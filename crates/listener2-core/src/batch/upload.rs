@@ -5,6 +5,9 @@ use anlg_audio_utils::Source;
 use owhisper_client::BatchUploadLimit;
 
 pub(in crate::batch) const CHANNEL_FILE_PREFIX: &str = "anarlog_channel_";
+const MP3_PADDING: Duration = Duration::from_millis(160);
+const WHOLE_FRAMES_STEP: Duration = Duration::from_millis(40);
+const MIN_LAST_SEGMENT: Duration = Duration::from_secs(1);
 
 pub(in crate::batch) fn is_recovery_directory(path: &std::path::Path) -> bool {
     path.file_name()
@@ -77,6 +80,28 @@ pub(super) fn segment_plan(
     let too_long = audio_duration.is_some_and(|duration| duration > limit.max_duration);
 
     (size > limit.max_bytes || too_long).then_some(limit.max_duration)
+}
+
+pub(super) fn limit_with_split_headroom(
+    file_path: &str,
+    audio_duration: Option<Duration>,
+    mut limit: BatchUploadLimit,
+) -> BatchUploadLimit {
+    if segment_plan(file_path, audio_duration, Some(limit)).is_none() {
+        return limit;
+    }
+    let mut segment = limit.max_duration.saturating_sub(MP3_PADDING);
+    if let Some(total) = audio_duration {
+        let last = |segment: Duration| total.as_nanos() % segment.as_nanos();
+        while total > segment
+            && segment > MIN_LAST_SEGMENT
+            && (1..MIN_LAST_SEGMENT.as_nanos()).contains(&last(segment))
+        {
+            segment -= WHOLE_FRAMES_STEP;
+        }
+    }
+    limit.max_duration = segment;
+    limit
 }
 
 pub(super) struct SegmentedUpload {
@@ -171,6 +196,51 @@ pub(super) async fn split_batch_upload_with_channels(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn split_uploads_fit_the_provider_cap_without_a_sliver_at_the_end() {
+        const RATE: usize = 16_000;
+        let cap = owhisper_client::AdapterKind::Zai
+            .batch_upload_limit(None)
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("audio.wav");
+        let source = path.to_str().unwrap();
+        for (frames, segments) in [
+            (25 * RATE, None),
+            (25 * RATE + 1, Some(2)),
+            (4968 * RATE / 100, Some(2)),
+            (4968 * RATE / 100 + 1, Some(3)),
+            (50 * RATE, Some(3)),
+        ] {
+            let spec = hound::WavSpec {
+                channels: 1,
+                sample_rate: RATE as u32,
+                bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            };
+            let mut writer = hound::WavWriter::create(&path, spec).unwrap();
+            for frame in 0..frames {
+                writer.write_sample((frame % 64) as i16 * 100).unwrap();
+            }
+            writer.finalize().unwrap();
+
+            let total = audio_duration(source);
+            let limit = limit_with_split_headroom(source, total, cap);
+            let plan = segment_plan(source, total, Some(limit));
+            assert_eq!(plan.is_some(), segments.is_some(), "{frames} frames");
+            let Some(segment) = plan else { continue };
+            let upload = split_batch_upload(source, segment, "zai").await.unwrap();
+            assert_eq!(Some(upload.paths().len()), segments, "{frames} frames");
+            for path in upload.paths() {
+                let decoded = audio_duration(path.to_str().unwrap()).unwrap();
+                assert!(
+                    (MIN_LAST_SEGMENT..=cap.max_duration).contains(&decoded),
+                    "{frames} frames: {decoded:?}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn recovery_uploads_stay_inside_the_capture_deletion_boundary() {

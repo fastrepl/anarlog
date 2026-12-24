@@ -1398,10 +1398,13 @@ impl Uploads {
                     Err(error) => {
                         let message = SharedString::from(message(&error));
                         if run.retranscribe {
+                            let title = crate::i18n::t_resolved("Re-transcription failed", cx);
+                            let (detail, _) = crate::i18n::service_error(&error, cx);
                             toasts::show(
-                                toasts::Toast::error("Re-transcription failed")
+                                toasts::Toast::error(title.text)
+                                    .locale(title.locale)
                                     .id(format!("transcript-regenerate-failed-{}", session.0))
-                                    .description(message.clone()),
+                                    .description(detail),
                                 cx,
                             );
                         }
@@ -1560,8 +1563,10 @@ impl Uploads {
             let audio = audio.await.ok().and_then(Result::ok);
             let _ = this.update(cx, |this, cx| {
                 let Some(audio) = audio else {
+                    let message = crate::i18n::t_resolved(MISSING_RECORDING, cx);
                     toasts::show(
-                        toasts::Toast::error(MISSING_RECORDING)
+                        toasts::Toast::error(message.text)
+                            .locale(message.locale)
                             .id(format!("transcript-regenerate-audio-missing-{}", session.0)),
                         cx,
                     );
@@ -1627,11 +1632,16 @@ impl Uploads {
             while let Some(update) = received.next().await {
                 let _ = this.update(cx, |this, cx| match update {
                     Update::AudioChanged => cx.emit(UploadEvent::AudioChanged(session.clone())),
-                    Update::Warning(description) => toasts::show(
-                        toasts::Toast::warning("Using a batch transcription provider")
-                            .description(description),
-                        cx,
-                    ),
+                    Update::Warning(description) => {
+                        let title =
+                            crate::i18n::t_resolved("Using a batch transcription provider", cx);
+                        toasts::show(
+                            toasts::Toast::warning(title.text)
+                                .locale(title.locale)
+                                .description(description),
+                            cx,
+                        )
+                    }
                     Update::Phase(_) | Update::Progress(_) => {
                         this.transition(&session, JobEvent::Update(id, update), cx);
                     }

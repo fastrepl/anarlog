@@ -131,10 +131,7 @@ export function SiteFooter({
                       key={link.label}
                       type="button"
                       onClick={link.onClick}
-                      className={cn([
-                        linkClass,
-                        "cursor-pointer text-left font-sans",
-                      ])}
+                      className={cn([linkClass, "cursor-pointer text-left"])}
                     >
                       {link.label}
                     </button>

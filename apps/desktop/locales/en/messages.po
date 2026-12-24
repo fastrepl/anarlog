@@ -37,6 +37,10 @@ msgstr "Could not save the label."
 msgid "Edit label"
 msgstr "Edit label"
 
+#: src/product/pages.rs
+msgid "Full width"
+msgstr "Full width"
+
 #: src/workspace/calendar_sidebar.rs
 msgid "Label"
 msgstr "Label"
@@ -124,6 +128,10 @@ msgstr "Share this folder"
 #: src/product/providers.rs
 msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
 msgstr "Sign in with a plan you already pay for. Calls count against that plan's limits."
+
+#: src/product/pages.rs
+msgid "Stretch note content across the window instead of matching the Ask anything bar."
+msgstr "Stretch note content across the window instead of matching the Ask anything bar."
 
 #: src/product/providers.rs
 msgid "Subscription"
@@ -221,7 +229,7 @@ msgstr "{day}, {time}"
 
 #: src/meeting/speaker.rs
 msgid "{name} (you)"
-msgstr "{name} (you)"
+msgstr "{name} (You)"
 
 #: src/settings/stats/insights.tsx
 msgid "{peakCount} of {total} conversations ({share}) started on this weekday in the selected period."
@@ -1996,6 +2004,14 @@ msgstr "Delete This Event"
 #: src/settings/team/index.tsx
 msgid "Delete workspace"
 msgstr "Delete workspace"
+
+#: src/workspace/undo_delete.rs
+msgid "Deleted {0} notes"
+msgstr "Deleted {0} notes"
+
+#: src/workspace/undo_delete.rs
+msgid "Deleted 1 note"
+msgstr "Deleted 1 note"
 
 #: src/settings/team/index.tsx
 msgid "Deleting removes the workspace for everyone. Transfer ownership first if you only want to leave."

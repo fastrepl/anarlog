@@ -7,7 +7,7 @@ use chrono_tz::Tz;
 use desktop_runtime::{LibraryPage, SessionId};
 use gpui::{
     Context, EventEmitter, FocusHandle, Hsla, ListAlignment, ListOffset, ListState, Pixels, Render,
-    Window, div, linear_color_stop, linear_gradient, list, prelude::*, px, svg,
+    Window, canvas, div, linear_color_stop, linear_gradient, list, prelude::*, px, svg,
 };
 
 use super::resource_list::{MenuItem, native_context_menu};
@@ -39,7 +39,6 @@ pub struct LibraryView {
     focus: FocusHandle,
     title_row: Option<(Pixels, Pixels)>,
     banner: Option<gpui::AnyElement>,
-    banner_shown: bool,
     top_focus: FocusHandle,
     calendar_focus: FocusHandle,
     scrolling_to_top: Option<(std::time::Instant, Pixels)>,
@@ -225,7 +224,6 @@ impl LibraryView {
             focus: cx.focus_handle(),
             title_row: None,
             banner: None,
-            banner_shown: false,
             top_focus: cx.focus_handle().tab_stop(true),
             calendar_focus: cx.focus_handle().tab_stop(true),
             scrolling_to_top: None,
@@ -274,16 +272,11 @@ impl LibraryView {
     pub fn set_title_row(&mut self, title_row: Option<(Pixels, Pixels)>, cx: &mut Context<Self>) {
         if self.title_row != title_row {
             self.title_row = title_row;
-            self.scroll.remeasure_items(0..self.keys.len().min(1));
             cx.notify();
         }
     }
 
     pub(super) fn set_banner(&mut self, banner: Option<gpui::AnyElement>) {
-        if self.banner_shown != banner.is_some() {
-            self.banner_shown = banner.is_some();
-            self.scroll.remeasure_items(0..self.keys.len().min(1));
-        }
         self.banner = banner;
     }
 
@@ -341,6 +334,8 @@ impl LibraryView {
             |id| active == Some(id) || recording.contains(id),
         );
         let keys = row_keys(&timeline, &self.page, &events);
+        let top = self.scroll.logical_scroll_top();
+        let at_top = top.item_ix <= 1 && top.offset_in_item == px(0.);
         let old = &self.keys;
         let prefix = old.iter().zip(&keys).take_while(|(a, b)| a == b).count();
         let suffix = old[prefix..]
@@ -351,7 +346,6 @@ impl LibraryView {
             .count();
         let (replaced, inserted) = (prefix..old.len() - suffix, keys.len() - prefix - suffix);
         if self.timeline.rows.is_empty() || inserted > BULK_ROWS {
-            let top = self.scroll.logical_scroll_top();
             self.scroll
                 .reset_with_uniform_height(keys.len(), px(NOTE_ROW_HEIGHT));
             if !old.is_empty() {
@@ -376,6 +370,9 @@ impl LibraryView {
             if remeasure {
                 self.scroll.remeasure_items(0..keys.len());
             }
+        }
+        if at_top {
+            self.scroll.scroll_to(ListOffset::default());
         }
         self.keys = keys;
         self.timeline = timeline;
@@ -410,8 +407,7 @@ impl LibraryView {
         let viewport = self.scroll.viewport_bounds();
         let margin = px(12.);
         let visible = self.scroll.bounds_for_item(row).is_some_and(|item| {
-            item.top() >= viewport.top() + self.list_top()
-                && item.bottom() <= viewport.bottom() - margin
+            item.top() >= viewport.top() && item.bottom() <= viewport.bottom() - margin
         });
         if !visible {
             self.scroll_row_to(row, 0.45);
@@ -545,16 +541,15 @@ impl LibraryView {
         let colors = theme(window);
         match self.timeline.rows.get(row).cloned() {
             None => div().into_any_element(),
-            Some(Row::Section { label, locale }) => self
-                .label_row(label.clone(), row, colors)
+            Some(Row::Section { .. } | Row::Heading { .. }) if row == 0 => div().into_any_element(),
+            Some(Row::Section { label, locale }) => label_row(label.clone(), colors)
                 .id(("timeline-section", row))
                 .a11y_heading(gpui::SharedString::from(label), 2)
                 .a11y_language(locale)
                 .block_mouse_except_scroll()
                 .into_any_element(),
             Some(Row::Upcoming) => self.upcoming_card(colors, window, cx),
-            Some(Row::Heading { label, locale }) => self
-                .label_row(label.clone(), row, colors)
+            Some(Row::Heading { label, locale }) => label_row(label.clone(), colors)
                 .id(("timeline-heading", row))
                 .a11y_heading(gpui::SharedString::from(label), 2)
                 .when_some(locale, |heading, locale| heading.a11y_language(locale))
@@ -1084,6 +1079,7 @@ impl LibraryView {
             .as_ref()
             .and_then(|id| super::note_lock::glyph(id, colors.muted_foreground, cx));
         let lock_right = if live { 40. } else { 12. } + if spinner { 22. } else { 0. };
+        let line = |text: &str| gpui::SharedString::from(text.replace('\n', " "));
         let extra_rows = usize::from(!folder.is_empty()) + usize::from(!tags.is_empty());
         let untitled = crate::i18n::t("Untitled", cx);
         let locked_note = crate::i18n::t("Locked note", cx);
@@ -1135,13 +1131,14 @@ impl LibraryView {
                     .hover(|style| style.bg(colors.destructive.opacity(0.9)))
             })
             .when(!folder.is_empty(), |view| {
-                view.child(
+                view.pt_1().child(
                     div()
                         .flex()
                         .items_center()
                         .min_w_0()
                         .flex_shrink_0()
                         .h(px(16.))
+                        .mb_1()
                         .gap(px(4.))
                         .text_size(px(11.))
                         .line_height(px(16.))
@@ -1153,18 +1150,25 @@ impl LibraryView {
                                 .flex_shrink_0()
                                 .text_color(secondary),
                         )
-                        .child(div().min_w_0().truncate().child(folder)),
+                        .child(
+                            div()
+                                .min_w_0()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .child(line(&folder)),
+                        ),
                 )
             })
             .child(
                 div()
                     .text_sm()
                     .line_height(px(20.))
-                    .truncate()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
                     .child(if title.is_empty() {
                         crate::i18n::t_shared("Untitled", cx)
                     } else {
-                        gpui::SharedString::from(title)
+                        line(&title)
                     }),
             )
             .when(!time.is_empty(), |view| {
@@ -1187,9 +1191,10 @@ impl LibraryView {
                         .text_size(px(11.))
                         .line_height(px(16.))
                         .text_color(secondary)
-                        .line_clamp(1)
+                        .mt_0p5()
+                        .whitespace_nowrap()
                         .text_ellipsis()
-                        .child(gpui::SharedString::from(tags)),
+                        .child(line(&tags)),
                 )
             });
         div()
@@ -1286,71 +1291,26 @@ impl LibraryView {
         self.title_row.map_or(px(40.), |(height, _)| height)
     }
 
-    fn list_top(&self) -> Pixels {
-        if self.banner_shown {
-            px(0.)
-        } else {
-            self.header_height()
-        }
-    }
-
-    fn label_row(&self, label: Arc<str>, row: usize, colors: Theme) -> gpui::Div {
-        if row == 0 {
-            div().h(self.list_top())
-        } else {
-            section_label(label, colors).pt(px(SECTION_GAP)).pb_2()
-        }
-    }
-
-    fn sticky_heading(&self, height: Pixels, colors: Theme) -> (gpui::Div, f32) {
+    fn title_label(&self, colors: Theme) -> Option<gpui::AnyElement> {
         let top = self.scroll.logical_scroll_top();
-        let mut slot = div().flex_1().min_w_0().h_full().overflow_hidden();
-        let Some((index, mut label)) = self.timeline.label_for(top.item_ix.saturating_sub(1))
-        else {
-            return (slot, 0.);
-        };
-        let mut fade = if top.item_ix == 0 {
-            (top.offset_in_item / px(FADE_HEIGHT)).clamp(0., 1.)
-        } else {
-            1.
-        };
-        let pin = (height - px(LABEL_HEIGHT)) / 2.;
-        let line = |index| {
-            self.scroll
-                .bounds_for_item(index)
-                .map(|bounds| bounds.top() - self.scroll.viewport_bounds().top() + px(SECTION_GAP))
-        };
-        let mut y = pin;
-        let mut next = self.timeline.label_after(index);
-        while let Some((index, text)) = next {
-            let Some(incoming) = line(index) else { break };
-            if self.banner_shown && incoming > px(0.) {
-                break;
-            }
-            if !self.banner_shown && incoming > pin {
-                y = y.min(incoming - height);
-                fade = fade.min(((incoming - height) / px(FADE_HEIGHT)).clamp(0., 1.));
-                if incoming < height {
-                    slot = slot.child(
-                        section_label(text.clone(), colors)
-                            .absolute()
-                            .top(incoming)
-                            .w_full(),
-                    );
-                }
-                break;
-            }
-            label = text;
-            next = self.timeline.label_after(index);
+        let passed = top.item_ix.saturating_sub(usize::from(
+            top.offset_in_item < px(SECTION_GAP + LABEL_HEIGHT),
+        ));
+        let (index, label) = self.timeline.label_for(passed)?;
+        let text = section_label(label.clone(), colors);
+        if index > 0 {
+            return Some(text.into_any_element());
         }
-        (
-            slot.child(
-                section_label(label.clone(), colors)
-                    .absolute()
-                    .top(y)
-                    .w_full(),
-            ),
-            fade,
+        let locale = match &self.timeline.rows[index] {
+            Row::Section { locale, .. } => Some(*locale),
+            Row::Heading { locale, .. } => *locale,
+            Row::Upcoming | Row::Item { .. } => None,
+        };
+        Some(
+            text.id("timeline-title")
+                .a11y_heading(gpui::SharedString::from(label.clone()), 2)
+                .when_some(locale, |heading, locale| heading.a11y_language(locale))
+                .into_any_element(),
         )
     }
 
@@ -1390,17 +1350,13 @@ impl LibraryView {
         window.request_animation_frame();
     }
 
-    fn title_band(
-        &self,
-        colors: Theme,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> (gpui::Div, f32) {
+    fn title_band(&self, colors: Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         let height = self.header_height();
         let scroll_top = self.shows_scroll_top();
-        let (id, text, icon, focus, hidden) = if scroll_top {
+        let (id, variant, text, icon, focus, hidden) = if scroll_top {
             (
                 "timeline-scroll-top",
+                ButtonVariant::Outline,
                 "Scroll to top",
                 "workspace/ArrowUp02Icon.svg",
                 &self.top_focus,
@@ -1409,6 +1365,7 @@ impl LibraryView {
         } else {
             (
                 "open-calendar",
+                ButtonVariant::Raised,
                 "Open calendar",
                 "workspace/Calendar03Icon.svg",
                 &self.calendar_focus,
@@ -1419,15 +1376,13 @@ impl LibraryView {
             self.focus.focus(window, cx);
         }
         let label = crate::i18n::t_resolved(text, cx);
-        let button = Button::new(id, ButtonVariant::Outline, &colors)
+        let button = Button::new(id, variant, &colors)
             .max_w_full()
             .a11y_button(label.text)
             .child(div().min_w_0().truncate().child(label.text))
             .a11y_language(label.locale)
             .track_focus(focus)
-            .when(focus.is_focused(window), |button| {
-                button.border_color(colors.ring)
-            })
+            .focus_visible(|style| style.border_color(colors.ring))
             .block_mouse_except_scroll()
             .child(
                 svg()
@@ -1442,32 +1397,21 @@ impl LibraryView {
                     cx.emit(OpenNote::Calendar);
                 }
             }));
-        let (heading, opacity) = self.sticky_heading(height, colors);
-        let band = div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .right_0()
-            .child(
-                div()
-                    .debug_selector(|| "home-header".into())
-                    .h(height)
-                    .pr_2()
-                    .flex()
-                    .items_center()
-                    .bg(colors.card)
-                    .block_mouse_except_scroll()
-                    .when_some(self.title_row, |row, (_, inset)| {
-                        row.pl(inset)
-                            .child(crate::platform::windows::title_area().absolute().inset_0())
-                    })
-                    .child(heading)
-                    .child(button),
-            )
-            .when(opacity > 0. && !self.banner_shown, |band| {
-                band.child(fade(colors.card, true).opacity(opacity))
-            });
-        (band, opacity)
+        div()
+            .debug_selector(|| "home-header".into())
+            .relative()
+            .h(height)
+            .flex_shrink_0()
+            .pr_2()
+            .flex()
+            .items_center()
+            .block_mouse_except_scroll()
+            .when_some(self.title_row, |row, (_, inset)| {
+                row.pl(inset)
+                    .child(crate::platform::windows::title_area().absolute().inset_0())
+            })
+            .child(div().flex_1().min_w_0().children(self.title_label(colors)))
+            .child(button)
     }
 
     fn tab_to_header(
@@ -1502,6 +1446,10 @@ impl LibraryView {
         cx.stop_propagation();
         cx.notify();
     }
+}
+
+fn label_row(label: Arc<str>, colors: Theme) -> gpui::Div {
+    section_label(label, colors).pt(px(SECTION_GAP)).pb_2()
 }
 
 fn section_label(label: Arc<str>, colors: Theme) -> gpui::Div {
@@ -1562,7 +1510,8 @@ impl Render for LibraryView {
         self.step_scroll_to_top(window, cx);
         let colors = theme(window);
         let remaining = self.remaining_scroll();
-        let (band, edge) = self.title_band(colors, window, cx);
+        let scroll = self.scroll.clone();
+        let title_row = self.title_band(colors, window, cx);
         let banner = self.banner.take();
         let timeline = div()
             .id("timeline")
@@ -1647,16 +1596,32 @@ impl Render for LibraryView {
                 )
                 .size_full(),
             )
-            .when(self.banner_shown && edge > 0., |view| {
-                view.child(
-                    fade(colors.card, true)
-                        .opacity(edge)
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .right_0(),
+            .child(
+                canvas(
+                    move |bounds, window, cx| {
+                        let scrolled = -scroll.scroll_px_offset_for_scrollbar().y;
+                        (scrolled > px(0.)).then(|| {
+                            let mut fade = fade(colors.card, true)
+                                .debug_selector(|| "home-top-fade".into())
+                                .opacity((scrolled / px(FADE_HEIGHT)).min(1.))
+                                .w_full()
+                                .into_any_element();
+                            fade.prepaint_as_root(bounds.origin, bounds.size.into(), window, cx);
+                            fade
+                        })
+                    },
+                    |_, fade, window, cx| {
+                        if let Some(mut fade) = fade {
+                            fade.paint(window, cx);
+                        }
+                    },
                 )
-            })
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .h(px(FADE_HEIGHT)),
+            )
             .when(remaining > px(12.), |view| {
                 view.child(
                     fade(colors.card, false)
@@ -1718,16 +1683,14 @@ impl Render for LibraryView {
             });
         div()
             .size_full()
-            .relative()
             .flex()
             .flex_col()
             .on_key_down(cx.listener(Self::tab_to_header))
+            .child(title_row)
             .when_some(banner, |view, banner| {
-                view.child(div().h(self.header_height()).flex_shrink_0())
-                    .child(div().pt_2().flex_shrink_0().child(banner))
+                view.child(div().pt_2().flex_shrink_0().child(banner))
             })
             .child(timeline)
-            .child(band)
     }
 }
 
@@ -1811,6 +1774,102 @@ mod tests {
         library.update(cx, |library, cx| library.set_page(page(60), cx));
         cx.run_until_parked();
         assert_shown("note-59", cx);
+    }
+
+    #[gpui::test]
+    fn the_top_fade_shows_only_while_rows_are_hidden_above(cx: &mut gpui::TestAppContext) {
+        let now = Utc::now();
+        let notes: Vec<_> = (0..30)
+            .map(|day| {
+                note(
+                    &format!("note-{day}"),
+                    now - chrono::Duration::days(day + 1),
+                )
+            })
+            .collect();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (library, cx) = cx.add_window_view(|_, cx| LibraryView::new(cx));
+        cx.simulate_resize(gpui::size(px(500.), px(400.)));
+        let show = |count: usize, cx: &mut gpui::VisualTestContext| {
+            let page = Arc::new(LibraryPage {
+                items: notes[..count].into(),
+                offset: 0,
+                has_more: false,
+            });
+            library.update(cx, |library, cx| library.set_page(page, cx));
+            cx.run_until_parked();
+        };
+        let wheel = |y: f32, cx: &mut gpui::VisualTestContext| {
+            cx.simulate_event(gpui::ScrollEvent {
+                position: gpui::point(px(140.), px(200.)),
+                delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(y))),
+                ..Default::default()
+            });
+            cx.run_until_parked();
+        };
+        let faded = |cx: &mut gpui::VisualTestContext| cx.debug_bounds("home-top-fade").is_some();
+
+        show(30, cx);
+        assert!(!faded(cx), "first load");
+        wheel(-90., cx);
+        assert!(faded(cx), "scrolled");
+        wheel(5000., cx);
+        assert!(!faded(cx), "back at the top");
+        wheel(-90., cx);
+        cx.simulate_resize(gpui::size(px(500.), px(6000.)));
+        assert!(!faded(cx), "a taller window shows every row");
+
+        show(0, cx);
+        library.update(cx, |library, cx| {
+            library.set_active(Some(SessionId("note-2".into())), cx)
+        });
+        show(3, cx);
+        assert!(!faded(cx), "opening a note in a list that fits");
+    }
+
+    #[gpui::test]
+    fn a_note_added_after_scrolling_back_to_the_top_is_visible(cx: &mut gpui::TestAppContext) {
+        let now = Utc::now();
+        let notes: Vec<_> = (0..30)
+            .map(|day| {
+                note(
+                    &format!("note-{day}"),
+                    now - chrono::Duration::days(day + 1),
+                )
+            })
+            .collect();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (library, cx) = cx.add_window_view(|_, cx| LibraryView::new(cx));
+        cx.simulate_resize(gpui::size(px(280.), px(400.)));
+        let set_page = |notes: &[desktop_runtime::SessionSummary],
+                        cx: &mut gpui::VisualTestContext| {
+            let page = Arc::new(LibraryPage {
+                items: notes.into(),
+                offset: 0,
+                has_more: false,
+            });
+            library.update(cx, |library, cx| library.set_page(page, cx));
+            cx.run_until_parked();
+        };
+        set_page(&notes[1..], cx);
+        for lines in [-20., 40.] {
+            cx.simulate_event(gpui::ScrollEvent {
+                position: gpui::point(px(140.), px(200.)),
+                delta: gpui::ScrollDelta::Lines(gpui::point(0., lines)),
+                ..Default::default()
+            });
+            cx.run_until_parked();
+        }
+        set_page(&notes, cx);
+        library.read_with(cx, |library, _| {
+            let row = library
+                .keys
+                .iter()
+                .position(|key| matches!(key, RowKey::Session(row) if row.0.as_ref() == "note-0"))
+                .unwrap();
+            let top = library.scroll.bounds_for_item(row).map(|row| row.top());
+            assert_eq!(top, Some(library.scroll.viewport_bounds().top()));
+        });
     }
 
     #[gpui::test]

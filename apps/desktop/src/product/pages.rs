@@ -297,6 +297,20 @@ impl PreferencesView {
             ),
             &colors,
         );
+        let appearance = [
+            (theme_row.into_any_element(), None),
+            self.grouped_switch_row(
+                "note_full_width",
+                i18n::t_resolved("Full width", cx),
+                Some(i18n::t(
+                    "Stretch note content across the window instead of matching the Ask anything bar.",
+                    cx,
+                )),
+                true,
+                &colors,
+                cx,
+            ),
+        ];
         let whats_new = i18n::t_resolved("What's new", cx);
         let mut about = vec![(
             controls::setting_row(
@@ -343,7 +357,7 @@ impl PreferencesView {
                     .child(section_title(i18n::t_resolved("Appearance", cx)).mb_4())
                     .child(controls::settings_group(
                         "appearance-settings",
-                        [(theme_row.into_any_element(), None)],
+                        appearance,
                         &colors,
                     ))
                     .child(controls::disclosure_section(
@@ -2510,7 +2524,10 @@ impl PreferencesView {
             ),
             cx,
         );
-        let error = current.error.clone();
+        let error = current
+            .error
+            .as_ref()
+            .map(|error| SharedString::from(i18n::message_resolved(error, cx).0));
         let cancel_unavailable =
             current.ready && current.cancel_shortcut_unavailable && error.is_none();
         let missing = self
@@ -2973,7 +2990,10 @@ impl PreferencesView {
         {
             invalid_shortcut(
                 DICTATION_SHORTCUT_INVALID,
-                "This shortcut is already used for meeting recording. Choose another shortcut.",
+                i18n::t_resolved(
+                    "This shortcut is already used for meeting recording. Choose another shortcut.",
+                    cx,
+                ),
                 cx,
             );
             cx.notify();
@@ -2984,7 +3004,11 @@ impl PreferencesView {
                 toasts::dismiss(DICTATION_SHORTCUT_INVALID, cx);
                 self.set("dictation_shortcut", json!(shortcut), cx);
             }
-            Err(error) => invalid_shortcut(DICTATION_SHORTCUT_INVALID, error.to_string(), cx),
+            Err(error) => invalid_shortcut(
+                DICTATION_SHORTCUT_INVALID,
+                i18n::service_error(&error, cx),
+                cx,
+            ),
         }
         cx.notify();
     }
@@ -3000,7 +3024,10 @@ impl PreferencesView {
         {
             invalid_shortcut(
                 RECORDING_SHORTCUT_INVALID,
-                "This shortcut is already used for dictation. Choose another shortcut.",
+                i18n::t_resolved(
+                    "This shortcut is already used for dictation. Choose another shortcut.",
+                    cx,
+                ),
                 cx,
             );
             cx.notify();
@@ -3011,7 +3038,11 @@ impl PreferencesView {
                 toasts::dismiss(RECORDING_SHORTCUT_INVALID, cx);
                 self.set("recording_shortcut", json!(shortcut), cx);
             }
-            Err(error) => invalid_shortcut(RECORDING_SHORTCUT_INVALID, error.to_string(), cx),
+            Err(error) => invalid_shortcut(
+                RECORDING_SHORTCUT_INVALID,
+                i18n::service_error(&error, cx),
+                cx,
+            ),
         }
         cx.notify();
     }
@@ -3047,8 +3078,9 @@ impl PreferencesView {
 pub(super) const DICTATION_SHORTCUT_INVALID: &str = "dictation-shortcut-invalid";
 pub(super) const RECORDING_SHORTCUT_INVALID: &str = "recording-shortcut-invalid";
 
-fn invalid_shortcut(id: &'static str, message: impl Into<SharedString>, cx: &mut gpui::App) {
-    toasts::show(toasts::Toast::error(message).id(id), cx);
+fn invalid_shortcut(id: &'static str, message: impl Into<toasts::Localized>, cx: &mut gpui::App) {
+    let (text, locale) = message.into().parts();
+    toasts::show(toasts::Toast::error(text).locale(locale).id(id), cx);
 }
 
 const SHIFT: u8 = 1;
@@ -3126,6 +3158,34 @@ fn fixed_keys(modifiers: u8, key: &str) -> Vec<String> {
         })
         .chain([key.to_owned()])
         .collect()
+}
+
+pub(crate) fn binding_label(binding: &gpui::KeyBinding) -> Option<String> {
+    let [keystroke] = binding.keystrokes() else {
+        return None;
+    };
+    let modifiers = keystroke.modifiers();
+    let mac = cfg!(target_os = "macos");
+    let (secondary, other) = if mac {
+        (modifiers.platform, modifiers.control)
+    } else {
+        (modifiers.control, modifiers.platform)
+    };
+    if other || modifiers.function {
+        return None;
+    }
+    let mask = [
+        (secondary, SECONDARY),
+        (modifiers.alt, ALT),
+        (modifiers.shift, SHIFT),
+    ]
+    .into_iter()
+    .filter(|(held, _)| *held)
+    .fold(0, |mask, (_, bit)| mask | bit);
+    Some(shortcut_label(&fixed_keys(
+        mask,
+        &keystroke.key().to_uppercase(),
+    )))
 }
 
 fn shortcut_matches(query: &str, label: &'static str, keys: &[String], cx: &gpui::App) -> bool {
@@ -3250,6 +3310,7 @@ fn shortcut_retry(
     retry: impl Fn(&mut gpui::App) + 'static,
 ) -> AnyElement {
     let label = i18n::t_resolved("Retry setup", cx);
+    let error = SharedString::from(i18n::message_resolved(&error, cx).0);
     i18n::locale_scope(
         SharedString::from(format!("locale:{id}")),
         label.locale,

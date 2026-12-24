@@ -14,6 +14,7 @@ pub(crate) mod navigation;
 pub mod onboarding;
 mod pages;
 mod preferences_view;
+pub(crate) use pages::binding_label;
 pub(crate) use preferences_view::GENERAL_SETTINGS_KEYS;
 pub mod processing;
 mod profile;
@@ -712,7 +713,12 @@ impl EventEmitter<OpenContact> for ProductPane {}
 impl EventEmitter<RestartToUpdate> for ProductPane {}
 
 const SIDEBAR_WIDTH: Pixels = px(224.);
+const DIVIDER_WIDTH: Pixels = px(1.);
 const CONTENT_TOP: Pixels = px(18.);
+
+pub(crate) fn navigation_width() -> Pixels {
+    SIDEBAR_WIDTH + DIVIDER_WIDTH
+}
 
 fn nav_item(
     id: &'static str,
@@ -1512,7 +1518,7 @@ impl Render for ProductPane {
                     .flex()
                     .flex_col()
                     .bg(surface)
-                    .border_l_1()
+                    .border_l(DIVIDER_WIDTH)
                     .border_color(colors.border)
                     .child(header)
                     .child(

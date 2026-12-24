@@ -30,6 +30,23 @@ macro_rules! event_filter {
     };
 }
 
+macro_rules! has_note {
+    () => {
+        concat!(
+            "(EXISTS(SELECT 1 FROM sessions s LEFT JOIN events linked ON linked.id = s.event_id
+        WHERE s.deleted_at IS NULL AND (s.event_id = e.id
+        OR (e.tracking_id_event <> '' AND s.external_event_id = '' AND CASE WHEN json_valid(s.event_json)
+            THEN json_extract(s.event_json,'$.tracking_id') = e.tracking_id_event
+                AND COALESCE(NULLIF(linked.calendar_id,''),
+                    NULLIF(json_extract(s.event_json,'$.calendar_id'),''),
+                    e.calendar_id) = e.calendar_id END)))
+    OR EXISTS(SELECT 1 ",
+            super::calendar::note_by_identity!(),
+            "))"
+        )
+    };
+}
+
 const EVENT_QUERY: &str = concat!(
     "SELECT EXISTS(SELECT 1 FROM calendars WHERE enabled = 1 AND deleted_at IS NULL) AS connected,
         e.* FROM (SELECT 1) LEFT JOIN (
@@ -39,16 +56,9 @@ const EVENT_QUERY: &str = concat!(
         e.participants_json AS participants
     FROM events e LEFT JOIN calendars c ON c.id = e.calendar_id AND c.deleted_at IS NULL WHERE ",
     event_filter!(),
-    " AND NOT EXISTS(SELECT 1 FROM sessions s LEFT JOIN events linked ON linked.id = s.event_id
-        WHERE s.deleted_at IS NULL AND (s.event_id = e.id
-        OR (e.tracking_id_event <> '' AND s.external_event_id = '' AND CASE WHEN json_valid(s.event_json)
-            THEN json_extract(s.event_json,'$.tracking_id') = e.tracking_id_event
-                AND COALESCE(NULLIF(linked.calendar_id,''),
-                    NULLIF(json_extract(s.event_json,'$.calendar_id'),''),
-                    e.calendar_id) = e.calendar_id END)))
-    AND NOT EXISTS(SELECT 1 ",
-    super::calendar::note_by_identity!(),
-    ")
+    " AND NOT ",
+    has_note!(),
+    "
     AND CASE WHEN e.is_all_day = 1
         THEN max(COALESCE(date(substr(e.ended_at,1,19),'-1 second'),''),
             date(substr(e.started_at,1,10))) >= ?1
@@ -56,6 +66,20 @@ const EVENT_QUERY: &str = concat!(
     AND julianday(e.started_at) < julianday('now','+5 days')
     ORDER BY e.started_at, e.id LIMIT 200) e ON 1
     ORDER BY e.started_at, e.id"
+);
+
+pub const MENU_BAR_QUERY: &str = concat!(
+    "SELECT e.id, substr(e.title,1,4096) AS title, e.meeting_link, e.started_at, e.ended_at,
+        e.is_all_day, trim(e.meeting_link) <> '' AS has_link, e.participants_json AS participants, ",
+    has_note!(),
+    " AS noted
+    FROM events e LEFT JOIN calendars c ON c.id = e.calendar_id AND c.deleted_at IS NULL
+    WHERE e.deleted_at IS NULL AND (noted OR (",
+    event_filter!(),
+    "))
+    AND julianday(COALESCE(NULLIF(e.ended_at,''), e.started_at)) > julianday('now')
+    AND julianday(e.started_at) < julianday('now','+7 days')
+    ORDER BY e.started_at, e.id LIMIT 200"
 );
 
 #[derive(Clone, Debug, PartialEq)]
@@ -124,9 +148,19 @@ fn event_row(row: &Value) -> Option<TimelineEvent> {
         tracking: text("tracking").into(),
         series: text("series").into(),
         color: text("color").into(),
-        meeting: row.get("has_link").and_then(Value::as_i64) == Some(1)
-            || crate::meeting::schedule::brief_schedule::has_other_attendees(text("participants")),
+        meeting: is_meeting(row),
     })
+}
+
+fn is_meeting(row: &Value) -> bool {
+    row["has_link"].as_i64() == Some(1)
+        || crate::meeting::schedule::brief_schedule::has_other_attendees(
+            row["participants"].as_str().unwrap_or_default(),
+        )
+}
+
+pub fn in_upcoming(row: &Value, meetings_only: bool) -> bool {
+    !meetings_only || row["noted"].as_i64() == Some(1) || is_meeting(row)
 }
 
 pub fn event_menu_labels_for(recurring: bool, locale: &str) -> Vec<String> {
@@ -429,14 +463,6 @@ impl Timeline {
             .iter()
             .enumerate()
             .rev()
-            .find_map(|(index, row)| row.label().map(|label| (index, label)))
-    }
-
-    pub fn label_after(&self, row: usize) -> Option<(usize, &Arc<str>)> {
-        self.rows
-            .iter()
-            .enumerate()
-            .skip(row + 1)
             .find_map(|(index, row)| row.label().map(|label| (index, label)))
     }
 
@@ -1335,14 +1361,11 @@ mod tests {
         );
         let sticky = |row| {
             let (index, label) = timeline.label_for(row).unwrap();
-            (
-                label.to_string(),
-                timeline.label_after(index).map(|(i, _)| i),
-            )
+            (index, label.to_string())
         };
-        assert_eq!(sticky(1), ("Upcoming".into(), Some(2)));
-        assert_eq!(sticky(3), ("Yesterday".into(), Some(4)));
-        assert_eq!(sticky(5), ("4 days ago".into(), None));
+        assert_eq!(sticky(1), (0, "Upcoming".into()));
+        assert_eq!(sticky(3), (2, "Yesterday".into()));
+        assert_eq!(sticky(5), (4, "4 days ago".into()));
     }
 
     #[test]

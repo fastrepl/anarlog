@@ -898,6 +898,110 @@ async fn watch_admission_is_bounded_and_released_by_unsubscribe() {
 }
 
 #[tokio::test]
+async fn note_watches_stay_current_without_a_slot_and_take_one_when_it_is_released() {
+    let directory = tempfile::tempdir().unwrap();
+    let runtime = start(&Profile {
+        database: directory.path().join("library.sqlite"),
+    })
+    .await;
+    let note = runtime
+        .create_note("Before".into())
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let document = note.note.unwrap();
+    let mut taken = Vec::new();
+    for _ in 0..desktop_runtime::MAX_WATCHES {
+        taken.push(runtime.watch_library().unwrap().receive().await.unwrap());
+    }
+
+    let mut title = runtime
+        .follow_query("SELECT title FROM sessions".into(), vec![])
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let mut body = runtime
+        .watch_document_by_id(document.id.clone())
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(
+        title.snapshots.borrow_and_update().rows[0]["title"],
+        "Before"
+    );
+    assert_eq!(
+        body.snapshots.borrow_and_update().rows[0]["body"],
+        document.body.as_ref()
+    );
+
+    let write = async |text: &'static str| {
+        runtime
+            .submit(move |services| async move {
+                for sql in [
+                    "UPDATE sessions SET title = ?",
+                    "UPDATE session_documents SET body = ?",
+                ] {
+                    services
+                        .executor
+                        .execute(sql.into(), vec![json!(text)])
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+                }
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    };
+    let reads = async |watch: &mut desktop_runtime::QueryWatch, field: &str, text: &str| {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            watch
+                .snapshots
+                .wait_for(|snapshot| snapshot.rows[0][field] == text),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    };
+    write("Waiting").await;
+    reads(&mut title, "title", "Waiting").await;
+    reads(&mut body, "body", "Waiting").await;
+    assert!(matches!(
+        runtime.watch_library().unwrap().receive().await,
+        Err(ServiceError::Busy)
+    ));
+
+    for _ in 0..2 {
+        taken.pop().unwrap().unsubscribe().await.unwrap();
+    }
+    write("Live").await;
+    reads(&mut title, "title", "Live").await;
+    reads(&mut body, "body", "Live").await;
+    assert!(matches!(
+        runtime.watch_library().unwrap().receive().await,
+        Err(ServiceError::Busy)
+    ));
+
+    title.unsubscribe().await.unwrap();
+    body.unsubscribe().await.unwrap();
+    for _ in 0..2 {
+        taken.push(runtime.watch_library().unwrap().receive().await.unwrap());
+    }
+    let _waiting = runtime
+        .follow_query("SELECT title FROM sessions".into(), vec![])
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn whole_library_orders_by_event_start_in_either_direction() {
     let directory = tempfile::tempdir().unwrap();
     let runtime = start(&Profile {

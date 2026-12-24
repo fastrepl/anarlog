@@ -8,6 +8,8 @@ import {
   useRouterState,
 } from "@tanstack/react-router";
 
+import { buttonVariants } from "@anlg/ui/components/ui/button";
+
 import { WebProviders } from "@/components/web-providers";
 import geistFont from "@/fonts/geist/geist-latin-wght-normal.woff2?url";
 import geistMonoFont from "@/fonts/geist/geist-mono-latin-wght-normal.woff2?url";
@@ -151,7 +153,7 @@ function NotFound() {
         </h1>
         <Link
           to="/"
-          className="mt-6 inline-flex rounded-full bg-[#181613] px-5 py-3 text-sm font-medium text-white"
+          className={buttonVariants({ size: "lg", className: "mt-6" })}
         >
           Back to Anarlog
         </Link>

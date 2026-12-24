@@ -45,18 +45,32 @@ On macOS 15 or later:
 brew install --cask anarlog
 ```
 
+On Windows 10 or 11, x64 (beta), in PowerShell:
+
+```powershell
+winget install --id Microsoft.VCRedist.2015+.x64 --exact --source winget
+winget install --id XPDLN196NKSW10 --source msstore
+```
+
+The first command adds the Microsoft Visual C++ runtime that anarlog needs. The second installs anarlog from Microsoft Store.
+
+On Linux (beta), copy the commands for [Debian and Ubuntu](#apt-repository-debian-and-ubuntu), [Arch Linux](#arch-linux), or [another distribution](#other-linux-distributions).
+
 Windows and Linux builds (beta) and the macOS DMG are on [anarlog.so/download](https://anarlog.so/download). Every option is under [Install](#install).
 
 <a id="get-started"></a>
 
 ## Install
 
-| Platform                                     | How to install                                                                                                                       | Status |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------ |
-| macOS 15 or later (Apple Silicon or Intel)   | `brew install --cask anarlog`, or the DMG from [anarlog.so/download](https://anarlog.so/download)                                     |        |
-| Linux: Debian, Ubuntu                        | Signed APT repository, [commands below](#apt-repository-debian-and-ubuntu)                                                           | Beta   |
-| Linux: AppImage, `.deb`, Arch Linux PKGBUILD | [anarlog.so/download](https://anarlog.so/download) and the [desktop installation guide](https://docs.anarlog.so/desktop-installation) | Beta   |
-| Windows x64                                  | Installer or Microsoft Store from [anarlog.so/download](https://anarlog.so/download)                                                 | Beta   |
+| Platform                                            | How to install                                                                                                                                    | Status |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| macOS 15 or later (Apple Silicon or Intel)          | `brew install --cask anarlog`, or the DMG from [anarlog.so/download](https://anarlog.so/download)                                                 |        |
+| Windows 10 or 11 (x64)                              | WinGet commands above, or the installer or Microsoft Store from [anarlog.so/download](https://anarlog.so/download)                                | Beta   |
+| Debian 13, Ubuntu 24.04, or later (x64 or ARM64)    | Signed APT repository, [commands below](#apt-repository-debian-and-ubuntu), or the `.deb` from [anarlog.so/download](https://anarlog.so/download) | Beta   |
+| Arch Linux (x64 or ARM64)                           | PKGBUILD, [commands below](#arch-linux)                                                                                                           | Beta   |
+| Other Linux with glibc 2.39 or later (x64 or ARM64) | [Homebrew](#other-linux-distributions), or the AppImage from [anarlog.so/download](https://anarlog.so/download)                                   | Beta   |
+
+The [desktop installation guide](https://docs.anarlog.so/desktop-installation) covers each option in more detail.
 
 Every release, with a SHA-256 checksum for each build, is on [GitHub Releases](https://github.com/fastrepl/anarlog/releases/latest).
 
@@ -64,7 +78,11 @@ Live on-device transcription (Soniqo, Apple Speech) needs a supported Apple Sili
 
 ### APT repository (Debian and Ubuntu)
 
+For Debian 13, Ubuntu 24.04, or later. On older releases the package installs, but anarlog doesn't start.
+
 ```bash
+sudo apt update && sudo apt install -y curl ca-certificates
+
 sudo install -d -m 0755 /etc/apt/keyrings
 curl -fsSL https://anarlog.so/apt/anarlog-archive-keyring.asc \
   | sudo tee /etc/apt/keyrings/anarlog.asc > /dev/null
@@ -81,7 +99,29 @@ EOF
 sudo apt update && sudo apt install anarlog
 ```
 
-New releases then arrive through `apt upgrade`. Next, [record your first meeting](https://docs.anarlog.so/quickstart).
+New releases then arrive through `apt upgrade`.
+
+### Arch Linux
+
+With `base-devel` installed, build the package from this repository's PKGBUILD:
+
+```bash
+mkdir -p anarlog-bin && cd anarlog-bin
+curl -fsSLO https://raw.githubusercontent.com/fastrepl/anarlog/main/packaging/aur/anarlog-bin/PKGBUILD
+makepkg -si
+```
+
+Run the same commands again to update.
+
+### Other Linux distributions
+
+With [Homebrew](https://brew.sh), the same command as on macOS installs the AppImage and adds it to your app menu:
+
+```bash
+brew install --cask anarlog
+```
+
+Next, [record your first meeting](https://docs.anarlog.so/quickstart).
 
 ## Why anarlog
 

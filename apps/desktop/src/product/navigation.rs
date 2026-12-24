@@ -53,6 +53,7 @@ pub const PAGES: &[Page] = &[
             "Light",
             "Dark",
             "System",
+            "Full width",
             "Use 24-hour time",
             "Timezone",
             "Week starts on",

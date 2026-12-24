@@ -1889,6 +1889,14 @@ msgstr "Удалить это событие"
 msgid "Delete workspace"
 msgstr "Удалить рабочее пространство"
 
+#: src/workspace/undo_delete.rs
+msgid "Deleted {0} notes"
+msgstr "Удалено заметок: {0}"
+
+#: src/workspace/undo_delete.rs
+msgid "Deleted 1 note"
+msgstr "Удалена 1 заметка"
+
 #: src/settings/team/index.tsx
 msgid "Deleting removes the workspace for everyone. Transfer ownership first if you only want to leave."
 msgstr "Рабочее пространство будет удалено для всех. Если вы хотите только выйти из него, сначала передайте владение."

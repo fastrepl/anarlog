@@ -42,7 +42,8 @@ pub struct NoteWindow {
     restore_focus: Option<FocusHandle>,
     close_state: CloseState,
     paused: bool,
-    status: String,
+    status: &'static str,
+    status_error: String,
     widened: Option<Pixels>,
     title: std::sync::Arc<str>,
     editor_subscriptions: Vec<Subscription>,
@@ -132,7 +133,7 @@ impl NoteWindow {
                     }
                     NoteEvent::RenameFailed if this.close_state == CloseState::WaitingForTitle => {
                         this.close_state = CloseState::Open;
-                        this.status = "Close paused; the title was not saved.".into();
+                        this.status = "Close paused; the title was not saved.";
                         cx.notify();
                     }
                     NoteEvent::Request(_) | NoteEvent::OpenTemplates | NoteEvent::Open(_) => {
@@ -168,7 +169,8 @@ impl NoteWindow {
             restore_focus: None,
             close_state: CloseState::Open,
             paused: false,
-            status: String::new(),
+            status: "",
+            status_error: String::new(),
             widened: None,
             title,
             editor_subscriptions: Vec::new(),
@@ -215,7 +217,10 @@ impl NoteWindow {
                     editor
                 });
                 self.editor_subscriptions = vec![
-                    cx.subscribe(&editor, |_, _, event: &EditorEvent, cx| {
+                    cx.subscribe(&editor, |this, _, event: &EditorEvent, cx| {
+                        if matches!(event, EditorEvent::Typed) {
+                            this.chat.update(cx, |chat, cx| chat.memo_typed(cx));
+                        }
                         cx.emit(event.clone())
                     }),
                     cx.subscribe(&editor, |_, _, event: &EditorRequest, cx| {
@@ -356,7 +361,7 @@ impl NoteWindow {
 
     #[cfg(test)]
     pub(crate) fn status(&self) -> &str {
-        &self.status
+        self.status
     }
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -364,13 +369,13 @@ impl NoteWindow {
             return;
         }
         if self.note.read(cx).is_versions_busy() {
-            self.status = "Close paused; finish resolving or restoring this note first.".into();
+            self.status = "Close paused; finish resolving or restoring this note first.";
             cx.notify();
             return;
         }
         if self.note.read(cx).has_unsaved_title(cx) {
             if self.paused {
-                self.status = "Close paused; writers are paused with an unsaved title.".into();
+                self.status = "Close paused; writers are paused with an unsaved title.";
                 cx.notify();
                 return;
             }
@@ -380,7 +385,7 @@ impl NoteWindow {
         }
         self.close_state = CloseState::Flushing;
         self.sync_input_blocked(cx);
-        self.status.clear();
+        self.status = "";
         cx.notify();
         let flush = self.flush_with_lock(Some(EditorReadOnlyReason::WindowClosing), cx);
         cx.spawn_in(window, async move |this, cx| {
@@ -397,10 +402,11 @@ impl NoteWindow {
                         this.sync_input_blocked(cx);
                         let revealed_transcript = this.reveal_transcript_conflict(cx);
                         this.status = if revealed_transcript {
-                            format!("Close paused; review transcript draft: {error}")
+                            "Close paused; review transcript draft: {error}"
                         } else {
-                            format!("Close paused; draft retained: {error}")
+                            "Close paused; draft retained: {error}"
                         };
+                        this.status_error = error.to_string();
                         cx.notify();
                     }
                 }
@@ -488,7 +494,7 @@ impl Render for NoteWindow {
             let record = self
                 .note
                 .update(cx, |note, cx| note.dock_record(window, cx));
-            let overlay = crate::chat::overlay(&self.chat, &route, record, window, cx);
+            let overlay = crate::chat::overlay(&self.chat, &route, record, None, window, cx);
             let inset = crate::chat::overlay_inset(&self.chat, &overlay, window, cx);
             self.note
                 .update(cx, |note, cx| note.set_bottom_inset(inset, cx));
@@ -550,13 +556,19 @@ impl Render for NoteWindow {
                                 })
                                 .child(div().flex_1().min_h_0().child(self.note.clone()))
                                 .when(!self.status.is_empty(), |card| {
+                                    let locale = crate::i18n::current_locale(cx);
+                                    let error = crate::i18n::t_for(locale, &self.status_error);
                                     card.child(
                                         div()
                                             .px_3()
                                             .py_1()
                                             .text_xs()
                                             .text_color(colors.muted_foreground)
-                                            .child(self.status.clone()),
+                                            .child(crate::i18n::tf_for(
+                                                locale,
+                                                self.status,
+                                                &[("error", &error)],
+                                            )),
                                     )
                                 })
                                 .children(overlay),
@@ -624,6 +636,38 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         panic!("note window did not settle");
+    }
+
+    fn standalone(
+        cx: &mut TestAppContext,
+    ) -> (
+        tempfile::TempDir,
+        RuntimeHandle,
+        Entity<NoteWindow>,
+        &mut gpui::VisualTestContext,
+    ) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("note-window.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let open = block_on(runtime.create_note("Standalone".into()).unwrap().receive()).unwrap();
+        let runtime_view = runtime.clone();
+        let vault = directory.path().to_path_buf();
+        let (note_window, cx) = cx.add_window_view(|window, cx| {
+            NoteWindow::new(
+                runtime_view,
+                open,
+                vault,
+                WeakEntity::new_invalid(),
+                window,
+                cx,
+            )
+        });
+        (directory, runtime, note_window, cx)
     }
 
     #[gpui::test]
@@ -810,27 +854,7 @@ mod tests {
 
     #[gpui::test]
     fn a_note_window_passes_routes_its_note_opens_to_the_main_window(cx: &mut TestAppContext) {
-        cx.executor().allow_parking();
-        cx.update(crate::ui::theme::UiFonts::init);
-        let directory = tempfile::tempdir().unwrap();
-        let (runtime, ready) = RuntimeHandle::start(Profile {
-            database: directory.path().join("note-window-routes.sqlite"),
-        })
-        .unwrap();
-        block_on(ready.receive()).unwrap();
-        let open = block_on(runtime.create_note("Standalone".into()).unwrap().receive()).unwrap();
-        let runtime_view = runtime.clone();
-        let vault = directory.path().to_path_buf();
-        let (note_window, cx) = cx.add_window_view(|window, cx| {
-            NoteWindow::new(
-                runtime_view,
-                open,
-                vault,
-                WeakEntity::new_invalid(),
-                window,
-                cx,
-            )
-        });
+        let (_directory, runtime, note_window, cx) = standalone(cx);
         let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let seen = opened.clone();
         let _subscription = cx.update(|_, cx| {
@@ -847,6 +871,73 @@ mod tests {
 
         assert_eq!(*opened.borrow(), [Route::settings("ai")]);
         drop((note, note_window));
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn the_dock_leaves_while_the_memo_is_typed_in_and_returns_on_pause_or_pointer(
+        cx: &mut TestAppContext,
+    ) {
+        let (_directory, runtime, note_window, cx) = standalone(cx);
+        cx.simulate_resize(gpui::size(px(600.), px(500.)));
+        settle(cx, |cx| {
+            note_window.read_with(cx, |win, cx| win.is_editor_loaded(cx))
+        });
+        let editor = note_window.read_with(cx, |win, _| win.editor().unwrap());
+        let dock_top = |cx: &mut gpui::VisualTestContext, after: u64| {
+            cx.executor().advance_clock(Duration::from_millis(after));
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+            cx.debug_bounds("chat-cta").unwrap().top()
+        };
+        let compose = |cx: &mut gpui::VisualTestContext, text: &str| {
+            editor.update_in(cx, |editor, window, cx| {
+                editor.replace_and_mark_text_in_range(None, text, None, window, cx);
+            });
+        };
+        let rest = dock_top(cx, 0);
+
+        cx.simulate_click(gpui::point(px(300.), px(200.)), gpui::Modifiers::none());
+        assert_eq!(dock_top(cx, 800), rest, "focus alone keeps the dock");
+
+        compose(cx, "\u{d558}");
+        let leaving = dock_top(cx, 100);
+        assert!(rest < leaving && leaving < px(500.));
+        assert!(dock_top(cx, 700) >= px(500.));
+        compose(cx, "\u{d55c}");
+        assert!(
+            dock_top(cx, 1100) >= px(500.),
+            "each edit restarts the pause"
+        );
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("notes".into()));
+        editor.update_in(cx, |editor, window, cx| {
+            editor.replace_text_in_range(None, "\u{d55c}", window, cx);
+        });
+        dock_top(cx, 900);
+        cx.simulate_keystrokes("secondary-v");
+        assert!(dock_top(cx, 900) >= px(500.), "a paste restarts the pause");
+        compose(cx, "\u{ae00}");
+        dock_top(cx, 1300);
+        assert_eq!(dock_top(cx, 800), rest);
+        assert!(editor.update_in(cx, |editor, window, cx| {
+            editor.marked_text_range(window, cx).is_some()
+        }));
+
+        compose(cx, "\u{ae00}\u{c790}");
+        assert!(dock_top(cx, 800) >= px(500.));
+        cx.simulate_mouse_move(
+            gpui::point(px(300.), px(470.)),
+            None,
+            gpui::Modifiers::none(),
+        );
+        assert_eq!(dock_top(cx, 800), rest, "the pointer brings the dock back");
+
+        let saved = editor.update_in(cx, |editor, window, cx| {
+            editor.unmark_text(window, cx);
+            editor.flush()
+        });
+        block_on(saved).unwrap().unwrap();
+        drop((editor, note_window));
         block_on(runtime.shutdown()).unwrap();
     }
 

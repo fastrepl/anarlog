@@ -1,14 +1,7 @@
 use std::sync::Arc;
 
 use desktop_gpui::{
-    meeting::{
-        MeetingServices, ai,
-        ai_view::AiViewServices,
-        automation::apps::MicApp,
-        config, context,
-        schedule::apps::{self, Reply},
-        tools,
-    },
+    meeting::{MeetingServices, ai, ai_view::AiViewServices, config, context, tools},
     product::{
         account::{self, Account, Claims, User},
         processing::{self, ProcessingRegion},
@@ -26,8 +19,11 @@ const ACCOUNT: &str = "6f0c2a8e-3b1d-4e57-9a64-0d2b7c5e1f93";
 const SPOKEN: &str = "Globex offered net sixty payment terms for the annual contract. Support moves to a shared Slack channel next month, and Maya sends the signed order form by Friday so legal can approve the reseller terms.";
 const SUMMARY: &str = "## Vendor terms\n\n- Globex offered net-60 payment terms for the annual contract.\n- Support moves to a shared Slack channel next month.\n\n## Next steps\n\n- Maya sends the signed order form by Friday.";
 
+static CAPTURE_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[test]
 fn eu_trial_asks_before_processing_then_a_recorded_note_reaches_summary_and_markdown_export() {
+    let _capture_lock = futures::executor::block_on(CAPTURE_TEST_LOCK.lock());
     let stt = FakeStt::start();
     let exports = tempfile::tempdir().unwrap();
     let app = Harness::start();
@@ -118,14 +114,9 @@ fn eu_trial_asks_before_processing_then_a_recorded_note_reaches_summary_and_mark
 
     use_local_providers(&app, &stt, &exports);
 
-    app.app.update(|cx| {
-        cx.set_global(desktop_gpui::meeting::schedule::apps::InstalledMeetingApps(
-            Arc::new(InCall(None)),
-        ))
-    });
     app.press(tree.find(Role::Button, "Go home").id);
-    app.press(app.tree().find(Role::Button, "New").id);
-    until_transcribed(&app);
+    app.press(app.tree().find(Role::Button, "Record").id);
+    until_transcribed(&app, "You");
 
     app.press(app.tree().find(Role::Button, "Stop").id);
     let summary_tab = app.until("the summary tab", |tree| {
@@ -195,6 +186,7 @@ fn eu_trial_asks_before_processing_then_a_recorded_note_reaches_summary_and_mark
 
 #[test]
 fn new_note_saves_a_pending_title_and_opens_while_the_stopped_note_is_summarized() {
+    let _capture_lock = futures::executor::block_on(CAPTURE_TEST_LOCK.lock());
     let stt = FakeStt::start();
     let exports = tempfile::tempdir().unwrap();
     let app = Harness::start();
@@ -248,6 +240,180 @@ fn new_note_saves_a_pending_title_and_opens_while_the_stopped_note_is_summarized
     assert_eq!(route(&app), opened);
 }
 
+#[test]
+fn record_on_home_starts_capture_in_one_new_note_when_pressed_twice() {
+    let _capture_lock = futures::executor::block_on(CAPTURE_TEST_LOCK.lock());
+    let stt = FakeStt::start();
+    let exports = tempfile::tempdir().unwrap();
+    let app = Harness::start();
+    use_model(&app, FakeModel::ready());
+    use_local_providers(&app, &stt, &exports);
+    let notes = crate::scenarios::note_count(&app);
+
+    let (release, held) = oneshot::channel::<()>();
+    let hold = app
+        .runtime
+        .submit(move |_| async move {
+            let _ = held.await;
+            Ok(())
+        })
+        .unwrap();
+    let record = app.tree().find(Role::Button, "Record").id;
+    app.press(record);
+    app.press(record);
+    assert_eq!(route(&app), Route::Home);
+    let tree = app.tree();
+    for role in [Role::Alert, Role::Status] {
+        assert!(
+            tree.try_find(
+                role,
+                "Save or restore unsaved edits before closing or changing tabs."
+            )
+            .is_none(),
+            "{}",
+            tree.outline()
+        );
+    }
+    release.send(()).unwrap();
+    futures::executor::block_on(hold.receive()).unwrap();
+
+    until_transcribed(&app, "Alex Rivera (You)");
+    assert!(matches!(route(&app), Route::Session(_)));
+    assert_eq!(crate::scenarios::note_count(&app), notes + 1);
+}
+
+#[test]
+fn new_note_pressed_while_record_waits_on_the_title_save_keeps_the_recording() {
+    let _capture_lock = futures::executor::block_on(CAPTURE_TEST_LOCK.lock());
+    let stt = FakeStt::start();
+    let exports = tempfile::tempdir().unwrap();
+    let app = Harness::start();
+    use_model(&app, FakeModel::ready());
+    use_local_providers(&app, &stt, &exports);
+    let (new_note, record) = if cfg!(target_os = "macos") {
+        ("cmd-n", "cmd-shift-n")
+    } else {
+        ("ctrl-n", "ctrl-shift-n")
+    };
+    app.keys(&[new_note]);
+    let Route::Session(first) = route(&app) else {
+        panic!("New note opened no note");
+    };
+    app.set_value(
+        app.tree().find(Role::TextInput, "Session title").id,
+        "Vendor sync",
+    );
+    let notes = crate::scenarios::note_count(&app);
+
+    let (release, held) = oneshot::channel::<()>();
+    let hold = app
+        .runtime
+        .submit(move |_| async move {
+            let _ = held.await;
+            Ok(())
+        })
+        .unwrap();
+    app.keys(&[record]);
+    app.keys(&[new_note]);
+    release.send(()).unwrap();
+    futures::executor::block_on(hold.receive()).unwrap();
+
+    until_transcribed(&app, "Alex Rivera (You)");
+    assert!(matches!(route(&app), Route::Session(id) if id != first));
+    assert_eq!(crate::scenarios::note_count(&app), notes + 1);
+}
+
+#[test]
+fn assistive_tech_can_stop_the_recording_while_typing_keeps_the_dock_away() {
+    use gpui::AppContext;
+
+    let _capture_lock = futures::executor::block_on(CAPTURE_TEST_LOCK.lock());
+    let stt = FakeStt::start();
+    let exports = tempfile::tempdir().unwrap();
+    let app = Harness::start();
+    use_model(&app, FakeModel::ready());
+    use_local_providers(&app, &stt, &exports);
+    record_until_transcribed(&app);
+    app.press(app.tree().find(Role::Tab, "Memos").id);
+    app.click(gpui::point(gpui::px(300.), gpui::px(250.)));
+    let stop_top = || {
+        app.tree()
+            .find(Role::Button, "Stop")
+            .raw()
+            .bounds()
+            .expect("a laid-out Stop button")
+            .y0
+    };
+    let rest = stop_top();
+    app.app.update(|cx| {
+        cx.update_window(app.window.into(), |_, window, cx| {
+            window.dispatch_keystroke(gpui::Keystroke::parse("a").unwrap(), cx);
+        })
+        .unwrap()
+    });
+    app.platform
+        .dispatcher
+        .advance_clock(std::time::Duration::from_millis(800));
+    app.platform.dispatcher.run_until_parked();
+    assert!(stop_top() > rest + 70., "the dock is out of view");
+
+    app.press(app.tree().find(Role::Button, "Stop").id);
+    app.until("the recording to stop", |tree| {
+        tree.try_find(Role::Button, "Stop").is_none().then_some(())
+    });
+}
+
+#[test]
+fn home_hides_record_while_a_capture_runs_and_restores_it_after_stop() {
+    let _capture_lock = futures::executor::block_on(CAPTURE_TEST_LOCK.lock());
+    let stt = FakeStt::start();
+    let exports = tempfile::tempdir().unwrap();
+    let app = Harness::start();
+    use_model(&app, FakeModel::ready());
+    use_local_providers(&app, &stt, &exports);
+    let bounds = |tree: &crate::tree::Tree, name| {
+        tree.find(Role::Button, name)
+            .raw()
+            .bounds()
+            .expect("a laid-out button")
+    };
+    let tree = app.tree();
+    let (record, ask) = (bounds(&tree, "Record"), bounds(&tree, "Ask anything"));
+
+    app.press(tree.find(Role::Button, "Record").id);
+    until_transcribed(&app, "Alex Rivera (You)");
+    assert!(matches!(route(&app), Route::Session(_)));
+    app.open(Route::Home);
+    let tree = app.tree();
+    assert!(
+        tree.try_find(Role::Button, "Record").is_none(),
+        "{}",
+        tree.outline()
+    );
+    let full = bounds(&tree, "Ask anything");
+    assert_eq!((full.x0, full.x1), (record.x0, ask.x1));
+    let notes = crate::scenarios::note_count(&app);
+    app.keys(&[if cfg!(target_os = "macos") {
+        "cmd-shift-n"
+    } else {
+        "ctrl-shift-n"
+    }]);
+    assert_eq!(crate::scenarios::note_count(&app), notes + 1);
+
+    app.open(Route::Home);
+    app.press(
+        app.tree()
+            .find(Role::List, "Timeline")
+            .find(Role::Button, "Stop listening")
+            .id,
+    );
+    app.until("Record back on Home", |tree| {
+        tree.try_find(Role::Button, "Record").map(|_| ())
+    });
+    let tree = app.tree();
+    assert_eq!(bounds(&tree, "Ask anything"), ask);
+}
+
 fn use_model(app: &Harness, model: Arc<FakeModel>) {
     assert!(
         (0..50).any(|_| {
@@ -299,10 +465,10 @@ fn use_local_providers(app: &Harness, stt: &FakeStt, exports: &tempfile::TempDir
 
 fn record_until_transcribed(app: &Harness) {
     app.press(app.tree().find(Role::Button, "Record").id);
-    until_transcribed(app);
+    until_transcribed(app, "Alex Rivera (You)");
 }
 
-fn until_transcribed(app: &Harness) {
+fn until_transcribed(app: &Harness, speaker: &str) {
     let transcript_tab = app.until("the recording note's Transcript tab", |tree| {
         tree.try_find(Role::Button, "Stop")?;
         let views = tree.try_find(Role::TabList, "Session note views")?;
@@ -313,52 +479,9 @@ fn until_transcribed(app: &Harness) {
         tree.try_find(Role::List, "Transcript")?
             .items(Role::ListItem)
             .into_iter()
-            .any(|segment| segment.label() == format!("You: {SPOKEN}"))
+            .any(|segment| segment.label() == format!("{speaker}: {SPOKEN}"))
             .then_some(())
     });
-}
-
-pub(crate) struct InCall(pub(crate) Option<Shared<oneshot::Receiver<()>>>);
-
-impl desktop_gpui::meeting::schedule::apps::MeetingApps for InCall {
-    fn mic_apps(&self) -> Reply<Vec<MicApp>> {
-        let gate = self.0.clone();
-        async move {
-            if let Some(gate) = gate {
-                let _ = gate.await;
-            }
-            Ok(vec![MicApp::new("com.microsoft.teams2", "Microsoft Teams")])
-        }
-        .boxed()
-    }
-
-    fn calls(&self) -> Reply<Vec<String>> {
-        futures::future::ready(Ok(Vec::new())).boxed()
-    }
-
-    fn inspect(&self) -> Reply<Vec<apps::Inspection>> {
-        futures::future::ready(Ok(Vec::new())).boxed()
-    }
-
-    fn send_chat(&self, _: String, _: Vec<String>) -> apps::ChatSendReply {
-        futures::future::ready(Err(apps::ChatSendError::BeforeSend("no call".into()))).boxed()
-    }
-
-    fn capture_chat(&self) -> Reply<apps::ChatCapture> {
-        futures::future::ready(Err("no call".into())).boxed()
-    }
-
-    fn capture_screen(&self, _: bool) -> Reply<apps::ScreenShare> {
-        futures::future::ready(Err("no call".into())).boxed()
-    }
-
-    fn screen_recording_denied(&self) -> bool {
-        false
-    }
-
-    fn open_url(&self, _: &str) -> Result<(), String> {
-        Ok(())
-    }
 }
 
 fn route(app: &Harness) -> Route {

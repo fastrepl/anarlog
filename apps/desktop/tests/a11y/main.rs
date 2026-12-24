@@ -481,6 +481,33 @@ impl Harness {
         ]);
     }
 
+    pub fn drag(&self, from: gpui::Point<gpui::Pixels>, to: gpui::Point<gpui::Pixels>) {
+        let motion = |position| {
+            gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                position,
+                pressed_button: Some(gpui::MouseButton::Left),
+                ..Default::default()
+            })
+        };
+        self.hover(from);
+        self.pointer([
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                button: gpui::MouseButton::Left,
+                position: from,
+                click_count: 1,
+                ..Default::default()
+            }),
+            motion(from - point(px(10.), px(0.))),
+            motion(to),
+            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                button: gpui::MouseButton::Left,
+                position: to,
+                click_count: 1,
+                ..Default::default()
+            }),
+        ]);
+    }
+
     pub fn right_click(&self, position: gpui::Point<gpui::Pixels>) {
         let modifiers = gpui::Modifiers::default();
         self.pointer([

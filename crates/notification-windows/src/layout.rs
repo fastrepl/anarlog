@@ -1,6 +1,8 @@
 #![cfg_attr(not(target_os = "windows"), allow(dead_code))]
 
-use anlg_notification_interface::{Notification, PrimaryAction};
+use std::time::Duration;
+
+use anlg_notification_interface::{Notification, NotificationLabels};
 
 pub const NOTIFICATION_WIDTH: i32 = 360;
 pub const COMPACT_HEIGHT: i32 = 64;
@@ -81,18 +83,13 @@ impl NotificationLayout {
             height: ICON_SIZE,
         });
         let text_x = if has_icon { 48 } else { 12 };
-        let action = match notification.primary_action() {
-            PrimaryAction::Accept { .. } | PrimaryAction::Options(_) => Some(Rect {
-                x: NOTIFICATION_WIDTH - ACTION_BUTTON_WIDTH - 12,
-                y: (COMPACT_HEIGHT - ACTION_BUTTON_HEIGHT) / 2,
-                width: ACTION_BUTTON_WIDTH,
-                height: ACTION_BUTTON_HEIGHT,
-            }),
+        let action = Rect {
+            x: NOTIFICATION_WIDTH - ACTION_BUTTON_WIDTH - 12,
+            y: (COMPACT_HEIGHT - ACTION_BUTTON_HEIGHT) / 2,
+            width: ACTION_BUTTON_WIDTH,
+            height: ACTION_BUTTON_HEIGHT,
         };
-        let text_right = action
-            .map(|rect| rect.x - 8)
-            .unwrap_or(NOTIFICATION_WIDTH - 12);
-        let text_width = (text_right - text_x).max(48);
+        let text_width = (action.x - 8 - text_x).max(48);
 
         Self {
             dpi: 96,
@@ -117,7 +114,7 @@ impl NotificationLayout {
                 width: text_width,
                 height: 16,
             },
-            action,
+            action: Some(action),
             footer_action: has_footer.then_some(Rect {
                 x: NOTIFICATION_WIDTH - 72,
                 y: COMPACT_HEIGHT + 4,
@@ -251,6 +248,42 @@ impl NotificationLayout {
     }
 }
 
+pub fn expanded_body(
+    notification: &Notification,
+    labels: &NotificationLabels,
+    remaining: Option<Duration>,
+) -> String {
+    let mut lines = Vec::new();
+    if let Some(details) = &notification.event_details {
+        lines.push(format!("{} {}", labels.what, details.what));
+        if let Some(timezone) = &details.timezone {
+            lines.push(format!("{} {timezone}", labels.time_zone));
+        }
+        if let Some(location) = &details.location {
+            lines.push(format!("{} {location}", labels.location));
+        }
+    }
+    if let Some(participants) = &notification.participants {
+        for participant in participants {
+            let name = participant.name.clone().unwrap_or_default();
+            let display = if name.is_empty() {
+                participant.email.clone()
+            } else {
+                format!("{name} ({})", participant.email)
+            };
+            lines.push(display);
+        }
+    }
+    if let Some(remaining) = remaining {
+        lines.push(labels.expanded_schedule(remaining));
+    }
+    if lines.is_empty() {
+        notification.message.clone()
+    } else {
+        lines.join("\n")
+    }
+}
+
 pub fn try_expand(
     layouts: &mut [NotificationLayout],
     index: usize,
@@ -333,7 +366,6 @@ pub fn stacked_origin(
 mod tests {
     use super::*;
     use anlg_notification_interface::{EventDetails, NotificationAction, NotificationSource};
-    use std::time::Duration;
 
     fn compact_notification() -> Notification {
         Notification::builder()
@@ -394,6 +426,30 @@ mod tests {
         assert_eq!(
             layout.action_hit(&notification, action.right() - 2, action.y + 2),
             HitTarget::Options
+        );
+    }
+
+    #[test]
+    fn expanded_body_labels_event_details_without_touching_their_values() {
+        let notification = Notification::builder()
+            .title("Design sync")
+            .message("")
+            .event_details(EventDetails {
+                what: "Where: Stop".to_string(),
+                timezone: Some("Asia/Seoul".to_string()),
+                location: Some("Zoom".to_string()),
+            })
+            .build();
+        let labels = NotificationLabels {
+            what: "내용:".into(),
+            time_zone: "참석자 시간대:".into(),
+            location: "장소:".into(),
+            begins_in: "{time} 후 시작".into(),
+            ..NotificationLabels::english()
+        };
+        assert_eq!(
+            expanded_body(&notification, &labels, Some(Duration::from_secs(75))),
+            "내용: Where: Stop\n참석자 시간대: Asia/Seoul\n장소: Zoom\n1:15 후 시작"
         );
     }
 

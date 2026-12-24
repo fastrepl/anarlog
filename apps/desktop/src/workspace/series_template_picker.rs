@@ -19,6 +19,9 @@ use crate::ui::{
 };
 
 const LIST_PADDING: Pixels = px(8.);
+const ICON_GAP: Pixels = px(8.);
+const INLINE_ICON_INSET: Pixels = px(11.);
+const INLINE_ICON_GAP: Pixels = px(7.);
 
 pub fn resolve_series_template<'a>(
     rules: &SeriesRules,
@@ -296,8 +299,11 @@ impl SeriesTemplatePicker {
             .flex_shrink_0()
             .flex()
             .items_center()
-            .gap_2()
+            .gap(ICON_GAP)
             .px_3()
+            .when(self.inline, |item| {
+                item.pl(INLINE_ICON_INSET - LIST_PADDING)
+            })
             .py(px(6.))
             .rounded(radius::nested(self.radius, floating::BORDER + LIST_PADDING))
             .text_sm()
@@ -313,7 +319,14 @@ impl SeriesTemplatePicker {
             }))
             .on_click(cx.listener(move |this, _, _, cx| this.choose(chosen.clone(), cx)))
             .child(glyph)
-            .child(div().flex_1().min_w_0().truncate().child(label))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .when(self.inline, |label| label.ml(INLINE_ICON_GAP - ICON_GAP))
+                    .truncate()
+                    .child(label),
+            )
             .when(favorite, |item| {
                 item.child(icon("editor/HeartIcon.svg", 14., colors.alert_foreground))
             })
@@ -352,13 +365,14 @@ impl Render for SeriesTemplatePicker {
                     div()
                         .h(px(32.))
                         .px(px(10.))
+                        .when(inline, |bar| bar.pl(INLINE_ICON_INSET))
                         .flex()
                         .items_center()
                         .border_b_1()
                         .border_color(colors.border)
                         .child(
                             icon("Search01Icon.svg", 16., colors.foreground)
-                                .mr_2()
+                                .mr(if inline { INLINE_ICON_GAP } else { ICON_GAP })
                                 .opacity(0.5),
                         )
                         .child(
