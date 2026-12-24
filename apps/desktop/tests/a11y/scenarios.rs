@@ -285,6 +285,108 @@ fn a_maximized_window_makes_room_for_the_sidebar_once_restored() {
 }
 
 #[test]
+fn settings_makes_room_for_its_page_and_returning_restores_the_window() {
+    let app = Harness::start();
+    let settings = |width: f32| {
+        app.keys(&["secondary-,"]);
+        let navigation = app
+            .tree()
+            .find(Role::Navigation, "Settings")
+            .raw()
+            .bounds()
+            .unwrap();
+        let page = f64::from(window_size(&app).0) - (navigation.x1 + navigation.x0) - 1.;
+        assert!(page >= 500., "{page} from {width}");
+    };
+    let back = || app.press(app.tree().find(Role::Button, "Go home").id);
+    for (before, during) in [(500., 725.), (600., 725.), (725., 725.), (910., 910.)] {
+        resize(&app, before, 606.);
+        settings(before);
+        assert_eq!(window_size(&app), (during, 606.), "opened at {before}");
+        for section in ["Shortcuts", "Voice", "General"] {
+            app.press(app.tree().find(Role::Button, section).id);
+            assert_eq!(window_size(&app).0, during, "{section}");
+        }
+        back();
+        assert_eq!(window_size(&app), (before, 606.), "returned");
+    }
+
+    resize(&app, 500., 606.);
+    settings(500.);
+    resize(&app, 800., 606.);
+    back();
+    assert_eq!(window_size(&app).0, 800., "a new width is kept");
+
+    resize(&app, 500., 900.);
+    settings(500.);
+    app.press(app.tree().find(Role::Button, "Calendar").id);
+    assert_eq!(window_size(&app).0, 500., "another page is not Settings");
+}
+
+#[test]
+fn settings_opened_from_a_notice_makes_room_for_its_page() {
+    let app = Harness::start();
+    let add = app.until("the transcription notice", |tree| {
+        Some(
+            tree.try_find(Role::Status, "Transcription provider needed")?
+                .try_find(Role::Button, "Add")?
+                .id,
+        )
+    });
+    resize(&app, 500., 606.);
+    app.press(add);
+    app.tree().find(Role::Navigation, "Settings");
+    assert_eq!(window_size(&app).0, 725.);
+    app.press(app.tree().find(Role::Button, "Go home").id);
+    assert_eq!(window_size(&app).0, 500.);
+}
+
+#[test]
+fn returning_from_settings_keeps_the_room_made_for_the_home_sidebar() {
+    let app = Harness::start();
+    resize(&app, 500., 606.);
+    show_sidebar(&app);
+    app.press(app.tree().find(Role::Button, "Settings").id);
+    assert_eq!(window_size(&app).0, 725.);
+    app.press(app.tree().find(Role::Button, "Go home").id);
+    assert_eq!(window_size(&app).0, 709.);
+    app.press(app.tree().find(Role::Button, "Hide sidebar").id);
+    assert_eq!(window_size(&app).0, 500.);
+
+    show_sidebar(&app);
+    app.open(Route::Session(SessionId("s-sync".into())));
+    resize(&app, 500., 606.);
+    app.keys(&["secondary-,"]);
+    assert_eq!(window_size(&app).0, 725.);
+    app.press(app.tree().find(Role::Button, "Go home").id);
+    assert_eq!(window_size(&app).0, 709.);
+    app.press(app.tree().find(Role::Button, "Hide sidebar").id);
+    assert_eq!(window_size(&app).0, 500.);
+}
+
+#[test]
+fn settings_opened_while_maximized_gets_its_room_once_restored() {
+    let app = Harness::start();
+    let maximize = |maximized, width| {
+        app.platform
+            .window(app.window.into())
+            .borrow_mut()
+            .maximized = maximized;
+        resize(&app, width, 606.);
+    };
+    app.platform
+        .screen
+        .set(gpui::size(gpui::px(700.), gpui::px(800.)));
+    maximize(true, 700.);
+    app.keys(&["secondary-,"]);
+    assert_eq!(window_size(&app).0, 700.);
+    maximize(false, 500.);
+    assert_eq!(window_size(&app).0, 700., "as wide as the screen allows");
+    app.press(app.tree().find(Role::Button, "Go home").id);
+    assert_eq!(window_size(&app).0, 500.);
+}
+
+#[test]
 fn home_keeps_its_sidebar_while_other_pages_start_without_one() {
     let app = Harness::start();
     let shown = || app.tree().try_find(Role::Navigation, "Workspace").is_some();

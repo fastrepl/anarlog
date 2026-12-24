@@ -13,7 +13,6 @@ pub mod edit_review;
 pub mod folder_picker;
 pub mod folders;
 pub mod folders_view;
-mod home_width;
 mod icon_picker;
 mod layout;
 mod library;
@@ -22,6 +21,7 @@ pub mod navigation;
 mod note_lock;
 pub mod notes;
 mod open_note;
+mod page_width;
 #[cfg(test)]
 mod persistence_tests;
 mod picker;
