@@ -88,9 +88,17 @@ fn scan(text: &str, done: bool) -> Scan<'_> {
             continue;
         }
         let tail = &plain[at..];
-        if !done && (OPEN.starts_with(tail) || CLOSE.starts_with(tail)) {
-            end = at;
-            break;
+        if OPEN.starts_with(tail) || CLOSE.starts_with(tail) {
+            if !done {
+                end = at;
+                break;
+            }
+            let after_answer = at == from && !answers.is_empty();
+            if after_answer || tail.len() >= "<note-".len() {
+                pieces.push(&text[from..at]);
+                from = text.len();
+                break;
+            }
         }
         if tail.starts_with(CLOSE) {
             pieces.push(&text[from..at]);
@@ -243,7 +251,8 @@ pub(super) async fn save(
             vec![json!(session), json!(kind.key())],
         ),
         Answer::Unsure => (
-            "DELETE FROM session_meeting_kinds WHERE session_id = ?",
+            "DELETE FROM session_meeting_kinds WHERE session_id = ?
+             AND EXISTS (SELECT 1 FROM sessions WHERE id = session_meeting_kinds.session_id AND deleted_at IS NULL)",
             vec![json!(session)],
         ),
         Answer::Invalid => return Ok(()),
@@ -307,6 +316,9 @@ mod tests {
             .await
             .unwrap();
         }
+        save(&runtime, SessionId("undoable".into()), Answer::Unsure)
+            .await
+            .unwrap();
         assert_eq!(
             execute("SELECT session_id, kind FROM session_meeting_kinds ORDER BY session_id").await,
             [
@@ -357,6 +369,9 @@ mod tests {
             ("<note-type>\n{}\n</note-type>", Answer::Invalid),
             ("<note-type>{}</note-type>", Answer::Invalid),
             ("{}\n\n<note-type", Answer::Invalid),
+            ("{}\n\n<note-ty", Answer::Invalid),
+            ("{}\n\n<note-type>interview</note-ty", interview),
+            ("{}\n\n<note-type>interview</", interview),
             ("{}\n\n<note-type>planning-retro", Answer::Invalid),
             ("{}", Answer::Invalid),
         ] {
@@ -401,6 +416,7 @@ mod tests {
                 format!("{SUMMARY}\n<note-type>planning"),
                 format!("{SUMMARY}\n"),
             ),
+            (format!("{SUMMARY}\n<note-ty"), format!("{SUMMARY}\n")),
             (format!("{SUMMARY} <"), format!("{SUMMARY} <")),
         ] {
             for size in [1, 3, 1000] {
