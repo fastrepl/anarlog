@@ -8,8 +8,8 @@ use serde_json::json;
 
 use super::shell::WorkspaceView;
 use crate::ui::a11y::Accessible;
-use crate::ui::components::{Button, ButtonVariant};
-use crate::ui::theme::{is_dark, radius, theme};
+use crate::ui::components::{Button, ButtonVariant, raised_shadow};
+use crate::ui::theme::{Theme, is_dark, radius, theme};
 
 pub(super) const REPOSITORY: &str = "https://github.com/fastrepl/anarlog";
 const ANSWERED_KEY: &str = "github_star_prompt_answered";
@@ -216,6 +216,11 @@ impl WorkspaceView {
             crate::telemetry::track("github_star_prompt_shown", &[]);
         }
         let colors = theme(window);
+        let inverse = if is_dark(window) {
+            Theme::light()
+        } else {
+            Theme::dark()
+        };
         let title = crate::i18n::t_resolved("Enjoying Anarlog?", cx);
         let body = crate::i18n::t_resolved("Give us a star on GitHub to let us know.", cx);
         let star = crate::i18n::t_resolved("Star on GitHub", cx);
@@ -291,7 +296,9 @@ impl WorkspaceView {
                             },
                         )
                         .child(
-                            Button::new("github-star-prompt-star", ButtonVariant::Raised, &colors)
+                            Button::new("github-star-prompt-star", ButtonVariant::Raised, &inverse)
+                                .shadow(raised_shadow(colors))
+                                .text_color(inverse.foreground)
                                 .debug_selector(|| "github-star-prompt-star".into())
                                 .track_focus(&self.star_prompt.star)
                                 .a11y_button(star.text)
@@ -302,7 +309,7 @@ impl WorkspaceView {
                                     this.hover_star(*hovered, cx)
                                 }))
                                 .on_click(cx.listener(|this, _, _, cx| this.star(cx)))
-                                .child(self.star_icon(colors.foreground, window))
+                                .child(self.star_icon(inverse.foreground, window))
                                 .child(star.text),
                         ),
                 )
@@ -345,9 +352,9 @@ impl WorkspaceView {
         } = self.star_prompt;
         let starring = self.star_prompt.starring.is_some();
         let amber: Hsla = if is_dark(window) {
-            rgb(0xfbbf24)
-        } else {
             rgb(0xd97706)
+        } else {
+            rgb(0xfbbf24)
         }
         .into();
         let icon = div().relative().size(px(14.)).flex_shrink_0();
