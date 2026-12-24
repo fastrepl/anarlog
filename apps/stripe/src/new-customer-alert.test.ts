@@ -49,7 +49,14 @@ function dependencies(
     charWebhookUrl: "https://hooks.example/char",
     getCustomer: async () =>
       customer(customerMetadata) as unknown as Stripe.Customer,
+    getSubscription: async () =>
+      subscription("active") as unknown as Stripe.Subscription,
+    hasBilledInvoice: async () => true,
     getProductName: async () => "Anarlog Pro",
+    deliverOnce: async (_key, post) => {
+      await post();
+      return true;
+    },
     postSlackMessage: async (webhookUrl, text) => {
       posts.push({ webhookUrl, text });
     },
@@ -141,18 +148,8 @@ describe("sendNewCustomerAlert", () => {
     const posts: Post[] = [];
     const results = await Promise.all([
       sendNewCustomerAlert(
-        stripeEvent("customer.subscription.created", subscription("trialing")),
-        dependencies(posts),
-      ),
-      sendNewCustomerAlert(
         stripeEvent("customer.subscription.updated", subscription("active"), {
           previous_attributes: { status: "past_due" },
-        }),
-        dependencies(posts),
-      ),
-      sendNewCustomerAlert(
-        stripeEvent("customer.subscription.updated", subscription("active"), {
-          previous_attributes: { cancel_at_period_end: true },
         }),
         dependencies(posts),
       ),
@@ -164,7 +161,7 @@ describe("sendNewCustomerAlert", () => {
       ),
     ]);
 
-    expect(results).toEqual([null, null, null, null]);
+    expect(results).toEqual([null, null]);
     expect(posts).toEqual([]);
   });
 
@@ -202,5 +199,258 @@ describe("sendNewCustomerAlert", () => {
 
     expect(result).toBeNull();
     expect(posts).toEqual([]);
+  });
+});
+
+const JAN_31 = Date.UTC(2027, 0, 31) / 1000;
+
+function invoice(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "in_1",
+    object: "invoice",
+    customer: "cus_new",
+    billing_reason: "subscription_cycle",
+    amount_paid: 800,
+    currency: "usd",
+    attempt_count: 1,
+    period_end: JAN_31,
+    parent: { subscription_details: { subscription: "sub_new" } },
+    ...overrides,
+  };
+}
+
+function claimOnce() {
+  const claimed = new Set<string>();
+  return async (key: string, post: () => Promise<void>) => {
+    if (claimed.has(key)) return false;
+    claimed.add(key);
+    await post();
+    return true;
+  };
+}
+
+describe("subscription lifecycle alerts", () => {
+  const updated = (
+    current: Record<string, unknown>,
+    previous: Record<string, unknown>,
+  ) =>
+    stripeEvent(
+      "customer.subscription.updated",
+      { ...subscription("active"), ...current },
+      { previous_attributes: previous },
+    );
+  const deleted = (overrides: Record<string, unknown> = {}) =>
+    stripeEvent("customer.subscription.deleted", {
+      ...subscription("canceled"),
+      ...overrides,
+    });
+  const unbilled = { hasBilledInvoice: async () => false };
+
+  const rows: Array<
+    [
+      string,
+      Stripe.Event,
+      string | null,
+      Partial<NewCustomerAlertDependencies>?,
+    ]
+  > = [
+    [
+      "trial start",
+      stripeEvent("customer.subscription.created", subscription("trialing")),
+      "started Pro trial",
+    ],
+    [
+      "paused cardless trial",
+      stripeEvent("customer.subscription.paused", subscription("paused")),
+      "Pro trial ended without upgrading",
+    ],
+    [
+      "web trial canceled at its end",
+      deleted({ trial_end: JAN_31 }),
+      "Pro trial ended without upgrading",
+      unbilled,
+    ],
+    [
+      "canceled plan that began as a trial",
+      deleted({ trial_end: JAN_31 }),
+      "canceled Pro plan",
+    ],
+    [
+      "canceled plan in a referral month",
+      deleted({
+        trial_end: JAN_31,
+        metadata: { referral_extension: "true" },
+      }),
+      "canceled Pro plan",
+      unbilled,
+    ],
+    ["canceled plan without a trial", deleted(), "canceled Pro plan", unbilled],
+    [
+      "cancellation at period end",
+      updated(
+        { cancel_at_period_end: true, cancel_at: JAN_31 },
+        { cancel_at_period_end: false, cancel_at: null },
+      ),
+      "scheduled cancellation of Pro plan (ends Jan 31, 2027)",
+    ],
+    [
+      "cancellation through cancel_at only",
+      updated(
+        { cancel_at_period_end: false, cancel_at: JAN_31 },
+        { cancel_at: null },
+      ),
+      "scheduled cancellation of Pro plan (ends Jan 31, 2027)",
+    ],
+    [
+      "moved cancellation date",
+      updated({ cancel_at: JAN_31 }, { cancel_at: JAN_31 - 86_400 }),
+      null,
+    ],
+    [
+      "undone cancellation",
+      updated(
+        { cancel_at_period_end: false, cancel_at: null },
+        { cancel_at_period_end: true, cancel_at: JAN_31 },
+      ),
+      "resumed Pro plan",
+    ],
+    [
+      "renewal",
+      stripeEvent("invoice.paid", invoice()),
+      "renewed Pro plan (USD\u00a08.00)",
+    ],
+    [
+      "first invoice after a trial",
+      stripeEvent("invoice.paid", invoice()),
+      null,
+      {
+        getSubscription: async () =>
+          ({
+            ...subscription("active"),
+            trial_end: JAN_31,
+          }) as unknown as Stripe.Subscription,
+      },
+    ],
+    [
+      "first invoice after a referral month",
+      stripeEvent("invoice.paid", invoice()),
+      "renewed Pro plan (USD\u00a08.00)",
+      {
+        getSubscription: async () =>
+          ({
+            ...subscription("active"),
+            trial_end: JAN_31,
+            metadata: { referral_extension: "true" },
+          }) as unknown as Stripe.Subscription,
+      },
+    ],
+    [
+      "initial invoice",
+      stripeEvent(
+        "invoice.paid",
+        invoice({ billing_reason: "subscription_create" }),
+      ),
+      null,
+    ],
+    [
+      "zero-amount renewal",
+      stripeEvent("invoice.paid", invoice({ amount_paid: 0 })),
+      null,
+    ],
+    [
+      "failed payment",
+      stripeEvent("invoice.payment_failed", invoice({ amount_paid: 0 })),
+      "payment failed for Pro plan",
+    ],
+    [
+      "invoice without a subscription",
+      stripeEvent("invoice.payment_failed", invoice({ parent: null })),
+      null,
+    ],
+    [
+      "cancellation caused by deleting the customer",
+      deleted(),
+      null,
+      { getCustomer: async () => null },
+    ],
+  ];
+
+  it.each(rows)("%s", async (_name, event, verb, overrides) => {
+    const posts: Post[] = [];
+    await sendNewCustomerAlert(event, dependencies(posts, overrides));
+    expect(posts).toEqual(
+      verb
+        ? [
+            {
+              webhookUrl: "https://hooks.example/anarlog",
+              text: `${LINK} ${verb}`,
+            },
+          ]
+        : [],
+    );
+  });
+
+  it("labels workspace subscriptions", async () => {
+    const posts: Post[] = [];
+    const deps = dependencies(
+      posts,
+      { getProductName: async () => "Anarlog Team" },
+      { workspaceId: "ws-1" },
+    );
+    for (const event of [
+      stripeEvent("customer.subscription.created", subscription("active")),
+      stripeEvent("invoice.paid", invoice()),
+      stripeEvent("invoice.payment_failed", invoice()),
+      updated({ cancel_at: JAN_31 }, { cancel_at: null }),
+      deleted(),
+    ]) {
+      await sendNewCustomerAlert(event, deps);
+    }
+    expect(posts.map((post) => post.text)).toEqual([
+      `${LINK} (workspace) started Team plan`,
+      `${LINK} (workspace) renewed Team plan (USD\u00a08.00)`,
+      `${LINK} (workspace) payment failed for Team plan`,
+      `${LINK} (workspace) scheduled cancellation of Team plan (ends Jan 31, 2027)`,
+      `${LINK} (workspace) canceled Team plan`,
+    ]);
+  });
+
+  it("keeps Char lifecycle events out of both channels", async () => {
+    const posts: Post[] = [];
+    const deps = dependencies(posts, {}, { autumn_id: "member-1" });
+    for (const [, event] of rows) {
+      await sendNewCustomerAlert(event, deps);
+    }
+    expect(posts).toEqual([]);
+  });
+
+  it("posts once for replays, paired trial-end events, and payment retries", async () => {
+    const posts: Post[] = [];
+    const deps = dependencies(posts, { deliverOnce: claimOnce() });
+    const events = [
+      stripeEvent("invoice.paid", invoice()),
+      stripeEvent("invoice.paid", invoice()),
+      {
+        ...updated({ status: "paused" }, { status: "trialing" }),
+        id: "evt_2",
+      },
+      {
+        ...stripeEvent("customer.subscription.paused", subscription("paused")),
+        id: "evt_3",
+      },
+      { ...stripeEvent("invoice.payment_failed", invoice()), id: "evt_4" },
+      {
+        ...stripeEvent("invoice.payment_failed", invoice({ attempt_count: 2 })),
+        id: "evt_5",
+      },
+    ] as Stripe.Event[];
+    for (const event of events) {
+      await sendNewCustomerAlert(event, deps);
+    }
+    expect(posts.map((post) => post.text)).toEqual([
+      `${LINK} renewed Pro plan (USD\u00a08.00)`,
+      `${LINK} Pro trial ended without upgrading`,
+      `${LINK} payment failed for Pro plan`,
+    ]);
   });
 });

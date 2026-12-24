@@ -12,6 +12,7 @@ use uuid::{Uuid, Version};
 use crate::{
     SubscriptionConfig,
     error::{Result, SubscriptionError},
+    slack_alert::SlackAlerts,
     supabase::SupabaseClient,
 };
 
@@ -35,6 +36,7 @@ const FULL_BATCH_POLL_INTERVAL: Duration = Duration::from_secs(5);
 const MAX_ACCOUNT_PREFIX_OBJECTS: usize = 20_000;
 const MAX_CIPHERTEXT_SIZE_BYTES: i64 = 545_259_520;
 const STRIPE_DELETE_TIMEOUT: Duration = Duration::from_secs(30);
+const EMAIL_LOOKUP_TIMEOUT: Duration = Duration::from_secs(3);
 
 fn full_batch_poll_delay(full_batch: bool) -> Option<Duration> {
     full_batch.then_some(FULL_BATCH_POLL_INTERVAL)
@@ -45,6 +47,7 @@ pub struct CleanupWorker {
     supabase: SupabaseClient,
     storage: anlg_supabase_storage::SupabaseStorage,
     stripe: stripe::Client,
+    slack_alerts: SlackAlerts,
 }
 
 #[derive(Serialize)]
@@ -169,6 +172,7 @@ impl CleanupWorker {
             supabase,
             storage,
             stripe,
+            slack_alerts: SlackAlerts::new(config.slack_alert_webhook_url.clone()),
         }
     }
 
@@ -494,6 +498,18 @@ impl CleanupWorker {
                     }
                 }
                 DeletionStep::DeleteAuthUser => {
+                    let email = if self.slack_alerts.is_enabled() {
+                        tokio::time::timeout(
+                            EMAIL_LOOKUP_TIMEOUT,
+                            self.supabase.admin_get_user_email(&row.owner_user_id),
+                        )
+                        .await
+                        .ok()
+                        .and_then(Result::ok)
+                        .flatten()
+                    } else {
+                        None
+                    };
                     self.supabase.admin_delete_user(&row.owner_user_id).await?;
                     let finished: bool = self
                         .supabase
@@ -505,7 +521,14 @@ impl CleanupWorker {
                             },
                         )
                         .await?;
-                    if !finished {
+                    if finished {
+                        self.slack_alerts
+                            .post_account_event(
+                                email.as_deref().unwrap_or(&row.owner_user_id),
+                                "account deleted",
+                            )
+                            .await;
+                    } else {
                         tracing::info!("account_deletion_already_finished");
                     }
                 }
