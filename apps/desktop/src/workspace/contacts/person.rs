@@ -1342,6 +1342,7 @@ impl Contacts {
         let Page::Person(page) = &self.page else {
             return div();
         };
+        let locale = crate::i18n::current_locale(cx);
         let search = page.notes_search.read(cx).buffer.text.clone();
         let focused = page.notes_search.focus_handle(cx).is_focused(window);
         let visible = visible_notes(notes, &search, page.notes_newest);
@@ -1474,7 +1475,7 @@ impl Contacts {
                                     .bg(colors.muted_foreground),
                             )
                             .child(text_sm(div()).flex_1().min_w_0().truncate().child(label))
-                            .when_some(note_date(&note.created_at), |view, date| {
+                            .when_some(note_date(&note.created_at, locale), |view, date| {
                                 view.child(
                                     text_xs(div())
                                         .flex_shrink_0()

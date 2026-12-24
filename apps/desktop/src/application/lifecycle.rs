@@ -205,13 +205,11 @@ pub fn build_schedule(
     now: DateTime<Utc>,
     timezone: Option<Tz>,
     use_24_hour_time: bool,
+    locale: &str,
 ) -> Arc<[ScheduleEvent]> {
-    let format = if use_24_hour_time {
-        "%H:%M"
-    } else {
-        "%-I:%M %p"
+    let time = |at: DateTime<Utc>| {
+        crate::i18n::date::time(locale, local_time(at, timezone).time(), use_24_hour_time)
     };
-    let time = |at: DateTime<Utc>| local_time(at, timezone).format(format).to_string();
     let horizon = now + chrono::Duration::days(SCHEDULE_HORIZON_DAYS);
     let mut events = rows
         .iter()
@@ -228,7 +226,7 @@ pub fn build_schedule(
             Some(ScheduleEvent {
                 id: text("id").into(),
                 title: if title.is_empty() {
-                    "Untitled event".into()
+                    crate::i18n::t_for(locale, "Untitled event").into()
                 } else {
                     title.into()
                 },
@@ -750,6 +748,12 @@ impl ApplicationView {
                         upcoming_meetings_only,
                         ..
                     } = settings::Timeline::new(&snapshot);
+                    let locale = crate::i18n::resolve_display_locale(
+                        snapshot
+                            .get("ai_language")
+                            .and_then(|setting| setting.value.as_str())
+                            .unwrap_or_default(),
+                    );
                     let read = runtime.read(CancellationToken::new(), move |services| async move {
                         services
                             .executor
@@ -760,8 +764,13 @@ impl ApplicationView {
                     match async { read?.receive().await }.await {
                         Ok(mut rows) => {
                             rows.retain(|row| timeline::in_upcoming(row, upcoming_meetings_only));
-                            let schedule =
-                                build_schedule(&rows, Utc::now(), timezone, use_24_hour_time);
+                            let schedule = build_schedule(
+                                &rows,
+                                Utc::now(),
+                                timezone,
+                                use_24_hour_time,
+                                locale,
+                            );
                             if this
                                 .update(cx, |this, _| this.lifecycle.schedule = schedule)
                                 .is_err()
@@ -1514,7 +1523,7 @@ mod tests {
             json!({"id":"holiday","title":"Holiday","started_at":"2026-11-17T00:00:00Z","ended_at":"2026-11-18T00:00:00Z","is_all_day":1}),
         ];
         let seoul: Tz = "Asia/Seoul".parse().unwrap();
-        let schedule = build_schedule(&rows, now, Some(seoul), false);
+        let schedule = build_schedule(&rows, now, Some(seoul), false, "en");
         let ids = schedule.iter().map(|event| &*event.id).collect::<Vec<_>>();
         assert_eq!(ids, ["standup", "later"]);
         assert_eq!(&*schedule[0].time_label, "6:00 PM – 6:30 PM");

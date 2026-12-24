@@ -28,7 +28,7 @@ fn tool_title(name: &str) -> String {
     text
 }
 
-fn local_time(value: &Value) -> Option<String> {
+fn local_time(value: &Value, locale: &str) -> Option<String> {
     let at = match value {
         Value::Number(ms) => chrono::DateTime::from_timestamp_millis(ms.as_f64()? as i64)?,
         Value::String(text) => chrono::DateTime::parse_from_rfc3339(text)
@@ -37,9 +37,12 @@ fn local_time(value: &Value) -> Option<String> {
         _ => return None,
     };
     (at.timestamp_millis() != 0).then(|| {
-        at.with_timezone(&chrono::Local)
-            .format("%-m/%-d/%Y, %-I:%M:%S %p")
-            .to_string()
+        crate::i18n::date::format(
+            locale,
+            at.with_timezone(&chrono::Local).naive_local(),
+            crate::i18n::date::Style::NumericDateTimeWithSeconds,
+            false,
+        )
     })
 }
 
@@ -63,7 +66,10 @@ fn search_input(input: &Value) -> (String, Vec<String>) {
         Some("absolute") => {
             let bounds = ["gte", "lte", "gt", "lt", "eq"]
                 .iter()
-                .filter_map(|key| local_time(&created[*key]).map(|at| format!("{key} {at}")))
+                .filter_map(|key| {
+                    local_time(&created[*key], crate::i18n::SOURCE_LOCALE)
+                        .map(|at| format!("{key} {at}"))
+                })
                 .collect::<Vec<_>>();
             if !bounds.is_empty() {
                 details.push(format!("Date: {}", bounds.join(", ")));
@@ -423,6 +429,7 @@ impl ChatView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        let locale = crate::i18n::current_locale(cx);
         let width = f32::from(window.viewport_size().width);
         let per_view = if width >= 1024. {
             3
@@ -482,7 +489,7 @@ impl ChatView {
                     .child(div().flex().ml(px(-8.)).children(
                         results.into_iter().skip(start).take(per_view).map(
                             |(session, title, excerpt, created)| {
-                                let date = local_time(&created);
+                                let date = local_time(&created, locale);
                                 let open = session.clone();
                                 div()
                                     .flex_basis(gpui::relative(1. / per_view as f32))

@@ -264,6 +264,15 @@ impl WorkspaceView {
                 cx,
             )
         });
+        if let Some(shared) = self.route_content.as_ref().and_then(|(_, view)| {
+            view.clone()
+                .downcast::<crate::product::sharing::shared_note::SharedNoteView>()
+                .ok()
+        }) {
+            shared.update(cx, |shared, cx| {
+                shared.set_clock(use_24_hour_time, timezone, cx)
+            });
+        }
     }
 
     fn watch_folders(&mut self, cx: &mut Context<Self>) {
@@ -915,6 +924,10 @@ impl WorkspaceView {
     #[cfg(test)]
     pub(crate) fn visited_routes(&self) -> Vec<Route> {
         self.navigation.visited()
+    }
+
+    pub fn clock(&self, cx: &App) -> super::open_note::Clock {
+        self.note.read(cx).clock()
     }
 
     pub fn current_route(&self) -> Route {

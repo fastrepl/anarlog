@@ -526,6 +526,8 @@ pub enum CommentsPopoverEvent {
 
 pub struct CommentsPopover {
     controller: Entity<CommentsController>,
+    use_24_hour_time: bool,
+    timezone: Option<chrono_tz::Tz>,
     composer: Entity<TextInput>,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -542,6 +544,8 @@ impl Focusable for CommentsPopover {
 impl CommentsPopover {
     pub fn new(
         controller: Entity<CommentsController>,
+        use_24_hour_time: bool,
+        timezone: Option<chrono_tz::Tz>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -564,10 +568,35 @@ impl CommentsPopover {
         focus.focus(window, cx);
         Self {
             controller,
+            use_24_hour_time,
+            timezone,
             composer,
             focus,
             _subscriptions: vec![sub_ctrl, sub_input, sub_ctrl_events],
         }
+    }
+
+    pub fn set_clock(
+        &mut self,
+        use_24_hour_time: bool,
+        timezone: Option<chrono_tz::Tz>,
+        cx: &mut Context<Self>,
+    ) {
+        if (self.use_24_hour_time, self.timezone) == (use_24_hour_time, timezone) {
+            return;
+        }
+        self.use_24_hour_time = use_24_hour_time;
+        self.timezone = timezone;
+        cx.notify();
+    }
+
+    fn timestamp(&self, ts: &str, cx: &App) -> String {
+        comment_time(
+            ts,
+            crate::i18n::current_locale(cx),
+            self.use_24_hour_time,
+            self.timezone,
+        )
     }
 
     fn submit(&mut self, cx: &mut Context<Self>) {
@@ -670,7 +699,7 @@ impl CommentsPopover {
                             .child(format!(
                                 "{}{}",
                                 if comment.is_author { "You · " } else { "" },
-                                short_timestamp(&comment.created_at)
+                                self.timestamp(&comment.created_at, cx)
                             )),
                     )
                     .when(can_delete, |row| {
@@ -975,10 +1004,25 @@ fn truncate_quote(quote: &str, max_chars: usize) -> String {
     }
 }
 
-fn short_timestamp(ts: &str) -> String {
-    ts.get(..16)
-        .map(|prefix| prefix.replace('T', " "))
-        .unwrap_or_else(|| ts.to_owned())
+fn comment_time(
+    ts: &str,
+    locale: &str,
+    use_24_hour_time: bool,
+    timezone: Option<chrono_tz::Tz>,
+) -> String {
+    let Ok(at) = chrono::DateTime::parse_from_rfc3339(ts) else {
+        return ts.to_owned();
+    };
+    let at = match timezone {
+        Some(zone) => at.with_timezone(&zone).naive_local(),
+        None => at.with_timezone(&chrono::Local).naive_local(),
+    };
+    crate::i18n::date::format(
+        locale,
+        at,
+        crate::i18n::date::Style::DateTime,
+        use_24_hour_time,
+    )
 }
 
 #[cfg(test)]
@@ -1093,6 +1137,23 @@ mod tests {
         })
     }
 
+    #[test]
+    fn comment_times_use_the_display_locale_clock_and_zone() {
+        let seoul = Some(chrono_tz::Asia::Seoul);
+        assert_eq!(
+            super::comment_time("2026-12-22T06:05:00Z", "en", false, seoul),
+            "Dec 22, 2026, 3:05 PM"
+        );
+        assert_eq!(
+            super::comment_time("2026-12-22T06:05:00Z", "ko", false, seoul),
+            "2026/12/22 오후 3:05"
+        );
+        assert_eq!(
+            super::comment_time("2026-12-22T06:05:00Z", "ko", true, seoul),
+            "2026/12/22 15:05"
+        );
+    }
+
     #[gpui::test]
     fn comments_popover_preserves_draft_across_refresh_delete_error_and_concurrent_typing(
         cx: &mut gpui::TestAppContext,
@@ -1167,8 +1228,9 @@ mod tests {
 
         let controller =
             cx.new(|cx| CommentsController::new(SHARE.into(), true, true, Some(1), cx));
-        let (popover, cx) =
-            cx.add_window_view(|window, cx| CommentsPopover::new(controller.clone(), window, cx));
+        let (popover, cx) = cx.add_window_view(|window, cx| {
+            CommentsPopover::new(controller.clone(), false, None, window, cx)
+        });
         settle(cx, |cx| controller.read_with(cx, |c, _| !c.loading));
 
         let composer_text = |cx: &mut gpui::VisualTestContext| {

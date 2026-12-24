@@ -330,6 +330,8 @@ type TestCacheReadBarrier = Arc<dyn Fn() -> futures::future::BoxFuture<'static, 
 
 pub struct SharedNoteView {
     runtime: RuntimeHandle,
+    use_24_hour_time: bool,
+    timezone: Option<chrono_tz::Tz>,
     id: String,
     preview: bool,
     state: State,
@@ -363,6 +365,21 @@ pub struct SharedNoteView {
 }
 
 impl SharedNoteView {
+    pub fn set_clock(
+        &mut self,
+        use_24_hour_time: bool,
+        timezone: Option<chrono_tz::Tz>,
+        cx: &mut Context<Self>,
+    ) {
+        self.use_24_hour_time = use_24_hour_time;
+        self.timezone = timezone;
+        if let Some((popover, _)) = &self.comments_popover {
+            popover.update(cx, |popover, cx| {
+                popover.set_clock(use_24_hour_time, timezone, cx)
+            });
+        }
+    }
+
     pub fn new(runtime: RuntimeHandle, id: String, preview: bool, cx: &mut Context<Self>) -> Self {
         let title_input = cx.new(|cx| TextInput::new("Untitled", cx));
         let title_sub = cx.subscribe(&title_input, |this, _, event: &InputEvent, cx| {
@@ -387,6 +404,8 @@ impl SharedNoteView {
         });
         let mut this = Self {
             runtime,
+            use_24_hour_time: false,
+            timezone: None,
             id,
             preview,
             state: State::Loading,
@@ -1347,7 +1366,9 @@ impl SharedNoteView {
         let Some(controller) = self.comments.clone() else {
             return;
         };
-        let popover = cx.new(|cx| CommentsPopover::new(controller, window, cx));
+        let (use_24_hour_time, timezone) = (self.use_24_hour_time, self.timezone);
+        let popover =
+            cx.new(|cx| CommentsPopover::new(controller, use_24_hour_time, timezone, window, cx));
         let sub = cx.subscribe(&popover, |this, _, event: &CommentsPopoverEvent, cx| {
             if matches!(event, CommentsPopoverEvent::Dismiss) {
                 this.comments_open = false;

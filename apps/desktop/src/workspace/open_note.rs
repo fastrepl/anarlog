@@ -965,7 +965,16 @@ impl NoteView {
             return;
         };
         let controller = controller.clone();
-        let popover = cx.new(|cx| CommentsPopover::new(controller, window, cx));
+        let clock = self.clock;
+        let popover = cx.new(|cx| {
+            CommentsPopover::new(
+                controller,
+                clock.use_24_hour_time,
+                clock.timezone,
+                window,
+                cx,
+            )
+        });
         let sub = cx.subscribe(&popover, |this, _, event: &CommentsPopoverEvent, cx| {
             if matches!(event, CommentsPopoverEvent::Dismiss) {
                 this.comments_open = false;
@@ -2318,6 +2327,10 @@ impl NoteView {
         ])
     }
 
+    pub fn clock(&self) -> Clock {
+        self.clock
+    }
+
     pub fn set_clock(&mut self, clock: Clock, cx: &mut Context<Self>) {
         if self.clock == clock {
             return;
@@ -2325,6 +2338,11 @@ impl NoteView {
         self.clock = clock;
         if let Some((info, _)) = &self.meeting_info {
             info.update(cx, |info, cx| info.set_clock(clock, cx));
+        }
+        if let Some((popover, _)) = &self.comments_popover {
+            popover.update(cx, |popover, cx| {
+                popover.set_clock(clock.use_24_hour_time, clock.timezone, cx)
+            });
         }
         cx.notify();
     }

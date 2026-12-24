@@ -158,9 +158,9 @@ fn section(colors: Theme, title: &'static str) -> gpui::Div {
         )
 }
 
-fn local_time(captured_at: &str) -> String {
+fn local_time(captured_at: &str, locale: &str) -> String {
     DateTime::parse_from_rfc3339(captured_at)
-        .map(|time| time.with_timezone(&Local).format("%-I:%M %p").to_string())
+        .map(|time| crate::i18n::date::time(locale, time.with_timezone(&Local).time(), false))
         .unwrap_or_default()
 }
 
@@ -247,6 +247,7 @@ fn chat_row(index: usize, record: &ChatRecord, colors: Theme) -> gpui::Div {
 impl Render for MeetingRecords {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme(window);
+        let locale = crate::i18n::current_locale(cx);
         let gallery = (!self.screens.is_empty()).then(|| {
             section(colors, crate::i18n::t("Shared screens", cx)).child(
                 div()
@@ -254,7 +255,7 @@ impl Render for MeetingRecords {
                     .grid_cols(2)
                     .gap_2()
                     .children(self.screens.iter().map(|record| {
-                        let time = local_time(&record.captured_at);
+                        let time = local_time(&record.captured_at, locale);
                         let label = match record
                             .platform
                             .as_deref()

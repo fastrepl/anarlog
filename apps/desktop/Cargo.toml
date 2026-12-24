@@ -173,6 +173,9 @@ gpui_platform = { git = "https://github.com/fastrepl/zed", rev = "8f2f1337a96cbe
 hound = { workspace = true }
 html5ever = "=0.38.0"
 httpdate = "1"
+icu_calendar = "2.4"
+icu_datetime = "2.4"
+icu_locale_core = "2.4"
 image = { workspace = true, features = ["png"] }
 keyring = { workspace = true }
 markup5ever_rcdom = "=0.38.0"

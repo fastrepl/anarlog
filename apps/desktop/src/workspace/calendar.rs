@@ -41,10 +41,19 @@ const HEADER_HEIGHT: f32 = 48.;
 const WEEKDAY_HEIGHT: f32 = 33.;
 const CELL_CHROME: f32 = 45.;
 const CHIP_HEIGHT: f32 = 15.;
+const CHIP_TITLE_MIN_WIDTH: f32 = 24.;
 const ALL_DAY_CHIP_HEIGHT: f32 = 19.;
 const CHIP_GAP: f32 = 2.;
 const PICKER_PADDING: Pixels = px(8.);
-const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const WEEKDAYS: [chrono::Weekday; 7] = [
+    chrono::Weekday::Sun,
+    chrono::Weekday::Mon,
+    chrono::Weekday::Tue,
+    chrono::Weekday::Wed,
+    chrono::Weekday::Thu,
+    chrono::Weekday::Fri,
+    chrono::Weekday::Sat,
+];
 
 pub fn visible_columns(width: f32) -> usize {
     if width >= 700. {
@@ -139,17 +148,17 @@ impl Clock {
         self.local(Utc::now()).date()
     }
 
-    fn time(&self, at: NaiveDateTime) -> String {
-        at.format(if self.use_24_hour_time {
-            "%H:%M"
-        } else {
-            "%-I:%M %p"
-        })
-        .to_string()
+    fn time(&self, at: NaiveDateTime, locale: &str) -> String {
+        crate::i18n::date::time(locale, at.time(), self.use_24_hour_time)
     }
 
-    fn date_time(&self, at: NaiveDateTime) -> String {
-        format!("{} {}", at.format("%b %-d, %Y"), self.time(at))
+    fn date_time(&self, at: NaiveDateTime, locale: &str) -> String {
+        crate::i18n::date::format(
+            locale,
+            at,
+            crate::i18n::date::Style::DateTime,
+            self.use_24_hour_time,
+        )
     }
 }
 
@@ -2001,7 +2010,9 @@ impl CalendarView {
         let color = parse_color(&item.color).unwrap_or_else(|| rgb(0x888888).into());
         let popover = Popover::Item(day, item.id.clone());
         let selected = self.popover.as_ref() == Some(&popover);
-        let start = parse_instant(&item.start).map(|at| self.clock.time(self.clock.local(at)));
+        let locale = crate::i18n::current_locale(cx);
+        let start =
+            parse_instant(&item.start).map(|at| self.clock.time(self.clock.local(at), locale));
         let title = item.title(cx);
         let chip = div()
             .id(SharedString::from(format!(
@@ -2062,26 +2073,38 @@ impl CalendarView {
                 .rounded(radius::FULL)
                 .flex_shrink_0()
                 .self_stretch();
-            chip.flex()
-                .items_center()
-                .gap_1()
-                .pl(px(2.))
-                .child(if item.note {
-                    marker.border_1().border_color(colors.border)
-                } else {
-                    marker.bg(color)
-                })
-                .child(div().min_w_0().truncate().child(title))
-                .when_some(start, |chip, start| {
-                    chip.child(
+            chip.child(
+                div()
+                    .h(px(CHIP_HEIGHT))
+                    .overflow_hidden()
+                    .flex()
+                    .flex_wrap()
+                    .content_start()
+                    .items_center()
+                    .gap_x_1()
+                    .pl(px(2.))
+                    .child(if item.note {
+                        marker.border_1().border_color(colors.border)
+                    } else {
+                        marker.bg(color)
+                    })
+                    .child(
                         div()
-                            .ml_auto()
-                            .flex_shrink_0()
-                            .font_family(monospace_font(cx))
-                            .text_color(colors.muted_foreground)
-                            .child(start),
+                            .flex_1()
+                            .min_w(px(CHIP_TITLE_MIN_WIDTH))
+                            .truncate()
+                            .child(title),
                     )
-                })
+                    .when_some(start, |row, start| {
+                        row.child(
+                            div()
+                                .flex_shrink_0()
+                                .font_family(monospace_font(cx))
+                                .text_color(colors.muted_foreground)
+                                .child(start),
+                        )
+                    }),
+            )
         };
         chip.when(selected, |chip| {
             chip.child(self.anchor(item.chip_height(), self.item_popover(item, colors, cx)))
@@ -2133,8 +2156,9 @@ impl CalendarView {
         } else if auto_add && !item.note {
             self.auto_add_view(item, colors, cx)
         } else if item.note {
-            let created =
-                parse_instant(&item.start).map(|at| self.clock.date_time(self.clock.local(at)));
+            let locale = crate::i18n::current_locale(cx);
+            let created = parse_instant(&item.start)
+                .map(|at| self.clock.date_time(self.clock.local(at), locale));
             div()
                 .flex()
                 .flex_col()
@@ -2162,18 +2186,25 @@ impl CalendarView {
                     primary_button("calendar-open-note", "Open note", false, colors).on_click(open),
                 )
         } else {
+            let locale = crate::i18n::current_locale(cx);
             let when = parse_instant(&item.start).map(|start| {
                 let start = self.clock.local(start);
-                let mut text = self.clock.date_time(start);
-                if let Some(end) = parse_instant(&item.end).map(|end| self.clock.local(end)) {
-                    text.push_str(" to ");
-                    text.push_str(&if end.date() == start.date() {
-                        self.clock.time(end)
-                    } else {
-                        self.clock.date_time(end)
-                    });
+                let text = self.clock.date_time(start, locale);
+                match parse_instant(&item.end).map(|end| self.clock.local(end)) {
+                    Some(end) => {
+                        let end = if end.date() == start.date() {
+                            self.clock.time(end, locale)
+                        } else {
+                            self.clock.date_time(end, locale)
+                        };
+                        crate::i18n::tf_for(
+                            locale,
+                            "{start} to {end}",
+                            &[("start", &text), ("end", &end)],
+                        )
+                    }
+                    None => text,
                 }
-                text
             });
             let location = (!item.location.trim().is_empty()
                 && url::Url::parse(&item.location).is_err())
@@ -2662,9 +2693,14 @@ impl CalendarView {
             .iter()
             .map(|item| self.chip(day, item, colors, cx))
             .collect::<Vec<_>>();
+        let locale = crate::i18n::current_locale(cx);
         div()
             .id("calendar-more-popover")
-            .a11y_dialog(day.format("%A, %B %-d").to_string())
+            .a11y_dialog(crate::i18n::date::date(
+                locale,
+                day,
+                crate::i18n::date::Style::WeekdayMonthDay,
+            ))
             .occlude()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.dismiss_popover(cx)))
             .child(
@@ -2682,7 +2718,11 @@ impl CalendarView {
                                     .line_height(px(20.))
                                     .font(crate::ui::theme::heading_font())
                                     .text_color(colors.foreground)
-                                    .child(day.format("%b %-d, %Y").to_string()),
+                                    .child(crate::i18n::date::date(
+                                        locale,
+                                        day,
+                                        crate::i18n::date::Style::Date,
+                                    )),
                             )
                             .child(div().flex().flex_col().gap(px(CHIP_GAP)).children(rows)),
                     ),
@@ -2716,14 +2756,23 @@ impl CalendarView {
             Popover::More(_) => None,
         });
         let weekend = weekend(day);
+        let locale = crate::i18n::current_locale(cx);
+        let name = crate::i18n::date::date(locale, day, crate::i18n::date::Style::WeekdayMonthDay);
         div()
             .id(SharedString::from(format!("calendar-day:{day}")))
             .a11y_group(
                 gpui::Role::Group,
                 if today {
-                    format!("Today, {}", day.format("%A, %B %-d"))
+                    crate::i18n::tf_for(
+                        locale,
+                        "{day}, {date}",
+                        &[
+                            ("day", crate::i18n::t_static(locale, "Today")),
+                            ("date", &name),
+                        ],
+                    )
                 } else {
-                    day.format("%A, %B %-d").to_string()
+                    name
                 },
             )
             .flex_1()
@@ -2987,13 +3036,15 @@ impl CalendarView {
         &self,
         id: gpui::ElementId,
         weekday_index: usize,
+        locale: &str,
         colors: Theme,
     ) -> gpui::Stateful<gpui::Div> {
         let weekday_index = weekday_index % 7;
+        let label = crate::i18n::date::weekday(locale, WEEKDAYS[weekday_index]);
         div()
             .id(id)
-            .a11y_text(WEEKDAYS[weekday_index])
-            .a11y_language(crate::i18n::SOURCE_LOCALE)
+            .a11y_text(label.clone())
+            .a11y_language(crate::i18n::date::format_locale(locale))
             .py_2()
             .flex()
             .justify_center()
@@ -3005,7 +3056,7 @@ impl CalendarView {
             } else {
                 colors.foreground
             })
-            .child(WEEKDAYS[weekday_index])
+            .child(label)
     }
 
     fn month_view(&self, colors: Theme, cx: &mut Context<Self>) -> gpui::Div {
@@ -3013,6 +3064,7 @@ impl CalendarView {
         let rows = days.len() / 7;
         let row_height = self.body_height.map(|height| height / rows.max(1) as f32);
         let weekdays = (0..7).map(|index| (index + usize::from(self.week_start)) % 7);
+        let locale = crate::i18n::current_locale(cx);
         div()
             .flex_1()
             .min_h_0()
@@ -3025,12 +3077,17 @@ impl CalendarView {
                     .border_b_1()
                     .border_color(colors.border)
                     .children(weekdays.enumerate().map(|(index, weekday)| {
-                        self.weekday_label(("calendar-weekday", index).into(), weekday, colors)
-                            .flex_1()
-                            .min_w_0()
-                            .when(index < 6, |label| {
-                                label.border_r_1().border_color(colors.border)
-                            })
+                        self.weekday_label(
+                            ("calendar-weekday", index).into(),
+                            weekday,
+                            locale,
+                            colors,
+                        )
+                        .flex_1()
+                        .min_w_0()
+                        .when(index < 6, |label| {
+                            label.border_r_1().border_color(colors.border)
+                        })
                     })),
             )
             .child(
@@ -3058,6 +3115,7 @@ impl CalendarView {
     fn compact_view(&self, colors: Theme, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let cell_height = self.body_height.map(|height| height - WEEKDAY_HEIGHT);
         let days = compact_days(self.compact_start);
+        let locale = crate::i18n::current_locale(cx);
         div()
             .id("calendar-compact")
             .relative()
@@ -3082,6 +3140,7 @@ impl CalendarView {
                                 self.weekday_label(
                                     ("calendar-compact-weekday", index).into(),
                                     day.weekday().num_days_from_sunday() as usize,
+                                    locale,
                                     colors,
                                 )
                                 .flex_shrink_0()
@@ -3130,11 +3189,15 @@ impl Render for CalendarView {
             self.scroll_compact_to(self.compact_start);
             self.compact_recentre = false;
         }
-        let title = if self.columns == 7 {
-            self.month.format("%B %Y").to_string()
-        } else {
-            self.compact_visible_start().format("%B %Y").to_string()
-        };
+        let title = crate::i18n::date::date(
+            crate::i18n::current_locale(cx),
+            if self.columns == 7 {
+                self.month
+            } else {
+                self.compact_visible_start()
+            },
+            crate::i18n::date::Style::MonthYear,
+        );
         div()
             .relative()
             .size_full()
@@ -4016,10 +4079,10 @@ mod tests {
         assert!(ko_tree.try_find(Role::Button, "Today").is_none());
         assert_eq!(
             weekday_labels(&ko_tree),
-            ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+            ["월", "화", "수", "목", "금", "토", "일"]
         );
         for label in ko_tree.root().items(Role::Label) {
-            assert_eq!(label.effective_language(), Some("en"));
+            assert_eq!(label.effective_language(), Some("ko"));
         }
 
         month_window.set_locale("es");
@@ -4038,11 +4101,11 @@ mod tests {
         );
         let compact_weekdays = weekday_labels(&compact_tree);
         assert!(compact_weekdays.len() > 7, "{compact_weekdays:?}");
-        assert!(
-            compact_weekdays
+        assert!(compact_weekdays.iter().all(|label| {
+            WEEKDAYS
                 .iter()
-                .all(|label| WEEKDAYS.contains(&label.as_str()))
-        );
+                .any(|weekday| crate::i18n::date::weekday("es", *weekday) == *label)
+        }));
 
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }

@@ -347,18 +347,15 @@ pub fn timestamp(
     precision: Precision,
     current_year: i32,
     use_24_hour_time: bool,
+    locale: &str,
 ) -> String {
-    let time = date
-        .format(if use_24_hour_time {
-            "%H:%M"
-        } else {
-            "%-I:%M %p"
-        })
-        .to_string();
-    if precision == Precision::Time {
-        return time;
-    }
-    format!("{}, {time}", day_label(date.date_naive(), current_year))
+    use crate::i18n::date::Style;
+    let style = match precision {
+        Precision::Time => Style::Time,
+        Precision::Date if date.year() == current_year => Style::MonthDayTime,
+        Precision::Date => Style::DateTime,
+    };
+    crate::i18n::date::format(locale, date.naive_local(), style, use_24_hour_time)
 }
 
 pub fn item_time(
@@ -367,6 +364,7 @@ pub fn item_time(
     timezone: Option<Tz>,
     current_year: i32,
     use_24_hour_time: bool,
+    locale: &str,
 ) -> String {
     let Some(start) = item.start else {
         return String::new();
@@ -377,19 +375,21 @@ pub fn item_time(
             precision,
             current_year,
             use_24_hour_time,
+            locale,
         ),
         (true, Precision::Time) => String::new(),
-        (true, Precision::Date) => day_label(start.date_naive(), current_year),
+        (true, Precision::Date) => day_label(start.date_naive(), current_year, locale),
     }
 }
 
-fn day_label(day: NaiveDate, current_year: i32) -> String {
-    day.format(if day.year() == current_year {
-        "%b %-d"
+fn day_label(day: NaiveDate, current_year: i32, locale: &str) -> String {
+    use crate::i18n::date::Style;
+    let style = if day.year() == current_year {
+        Style::MonthDay
     } else {
-        "%b %-d, %Y"
-    })
-    .to_string()
+        Style::Date
+    };
+    crate::i18n::date::date(locale, day, style)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1040,10 +1040,13 @@ mod tests {
             .find(|item| item.source == Source::Session(1))
             .unwrap()
             .clone();
-        assert_eq!(item_time(&holiday, true, los_angeles, 2026, false), "");
+        assert_eq!(
+            item_time(&holiday, true, los_angeles, 2026, false, "en"),
+            ""
+        );
         holiday.precision = Precision::Date;
         assert_eq!(
-            item_time(&holiday, true, los_angeles, 2026, false),
+            item_time(&holiday, true, los_angeles, 2026, false, "en"),
             "Dec 10"
         );
     }
@@ -1385,7 +1388,7 @@ mod tests {
 
     fn time(date: DateTime<FixedOffset>, today: NaiveDate, use_24_hour_time: bool) -> String {
         let precision = bucket(date.date_naive(), today).1;
-        timestamp(date, precision, today.year(), use_24_hour_time)
+        timestamp(date, precision, today.year(), use_24_hour_time, "en")
     }
 
     #[test]
