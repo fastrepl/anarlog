@@ -1715,7 +1715,7 @@ impl WorkspaceView {
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = stored.receive().await;
-            let failed = result.is_err();
+            let stored = result.is_ok();
             let _ = this.update(cx, |this, cx| {
                 this.creating = false;
                 match result {
@@ -1730,7 +1730,10 @@ impl WorkspaceView {
                 }
                 cx.notify();
             });
-            while failed {
+            if stored {
+                return;
+            }
+            loop {
                 cx.background_executor().timer(STORE_RETRY).await;
                 let retry = this.update(cx, |this, cx| {
                     this.has_draft(&id, cx)
@@ -2595,7 +2598,7 @@ mod tests {
         assert_eq!(*started.borrow(), []);
         release();
         settle(cx, |_| !started.borrow().is_empty());
-        assert_eq!(*started.borrow(), [id.clone()]);
+        assert_eq!(*started.borrow(), std::slice::from_ref(&id));
         workspace.update(cx, |workspace, cx| {
             workspace.note.update(cx, |note, cx| note.rename(cx))
         });

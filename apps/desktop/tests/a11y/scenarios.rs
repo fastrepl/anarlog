@@ -1559,6 +1559,64 @@ fn going_home_while_new_note_waits_on_the_title_save_creates_no_note() {
     assert_eq!(note_count(&app), notes);
 }
 
+#[test]
+fn text_typed_in_a_new_note_before_it_is_stored_is_kept_and_saved() {
+    for refused in [false, true] {
+        let _capture_lock = futures::executor::block_on(crate::journey::CAPTURE_TEST_LOCK.lock());
+        let app = Harness::start();
+        let sql = |sql: &'static str| {
+            let reply = app.runtime.submit(move |services| async move {
+                services
+                    .executor
+                    .execute(sql.into(), vec![])
+                    .await
+                    .map_err(|error| {
+                        desktop_runtime::ServiceError::Failed(error.to_string().into())
+                    })
+            });
+            futures::executor::block_on(reply.unwrap().receive()).unwrap()
+        };
+        if refused {
+            sql("CREATE TRIGGER refuse_note BEFORE INSERT ON sessions
+                 BEGIN SELECT RAISE(ABORT, 'disk is full'); END");
+        }
+        let (release, held) = futures::channel::oneshot::channel::<()>();
+        let hold = app
+            .runtime
+            .submit(move |_| async move {
+                let _ = held.await;
+                Ok(())
+            })
+            .unwrap();
+        app.keys(&["secondary-n"]);
+        app.keys(&["b", "u", "d", "g", "e", "t"]);
+        assert!(
+            app.tree().outline().contains("budget"),
+            "{}",
+            app.tree().outline()
+        );
+        release.send(()).unwrap();
+        futures::executor::block_on(hold.receive()).unwrap();
+        app.settle();
+        if refused {
+            assert!(app.tree().outline().contains("budget"));
+            sql("DROP TRIGGER refuse_note");
+        }
+        let stored = (0..50).any(|_| {
+            app.platform
+                .dispatcher
+                .advance_clock(std::time::Duration::from_secs(1));
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            app.settle();
+            if refused && let Some(keep) = app.tree().try_find(Role::Button, "Keep this version") {
+                app.press(keep.id);
+            }
+            !sql("SELECT id FROM session_documents WHERE body LIKE '%budget%'").is_empty()
+        });
+        assert!(stored, "{refused}: {}", app.tree().outline());
+    }
+}
+
 pub(crate) fn note_count(app: &Harness) -> i64 {
     let reply = app
         .runtime
