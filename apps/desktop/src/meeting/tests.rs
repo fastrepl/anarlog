@@ -4688,6 +4688,7 @@ async fn non_retryable_repair_failure_is_not_retried_on_next_launch() {
                     .acquire(fixture.session.clone())
                     .unwrap(),
                 fixture.providers(&server.url).recovery_resolver(),
+                CancellationToken::new(),
             )
             .await
             .unwrap()

@@ -101,6 +101,11 @@ pub enum CaptureEvent {
         background: bool,
         outcome: EndOutcome,
     },
+    Abandoned {
+        session: SessionId,
+        transcribed: bool,
+    },
+    Recovered(SessionId),
 }
 
 pub type EndOutcome = std::result::Result<Option<u64>, (&'static str, ServiceError)>;
@@ -116,6 +121,13 @@ struct RepairContext {
     inherited: Vec<CaptureTarget>,
     preserve_existing_archive: bool,
     job: Arc<tokio::sync::Mutex<()>>,
+}
+
+impl RepairContext {
+    fn cancel(&self) {
+        self.inherited_recovery.cancellation.cancel();
+        self.recovery.cancellation.cancel();
+    }
 }
 
 const LOCAL_ACCOUNT: &str = "local";
@@ -738,6 +750,7 @@ enum Effect {
 struct State {
     lifecycle: Lifecycle,
     finishing: Vec<ActiveCapture>,
+    abandoned: HashSet<SessionId>,
     ended: VecDeque<SavedInBackground>,
     #[cfg(test)]
     reported: usize,
@@ -844,6 +857,35 @@ impl State {
         Ok(())
     }
 
+    fn abandon(&mut self, sessions: &[SessionId]) -> Vec<SessionId> {
+        let active: Vec<_> = sessions
+            .iter()
+            .filter(|session| self.is_active(session))
+            .cloned()
+            .collect();
+        self.abandoned.extend(active.iter().cloned());
+        for capture in self.lifecycle.active().into_iter().chain(&self.finishing) {
+            if active.contains(&capture.session) {
+                capture.repair.cancel();
+            }
+        }
+        if matches!(&self.lifecycle, Lifecycle::Finalizing(front) if active.contains(&front.session))
+        {
+            let front = self.take_front();
+            self.finishing.push(front);
+            self.changed(Default::default());
+        }
+        active
+    }
+
+    fn finalize(&mut self, active: ActiveCapture) {
+        if self.abandoned.contains(&active.session) {
+            self.finishing.push(active);
+        } else {
+            self.lifecycle = Lifecycle::Finalizing(active);
+        }
+    }
+
     fn fail_start(&mut self, session: &SessionId, error: ServiceError) -> Option<ActiveCapture> {
         let aborted = match std::mem::take(&mut self.lifecycle) {
             Lifecycle::Preparing { session: s, .. } if &s == session => None,
@@ -859,6 +901,13 @@ impl State {
             error: error.clone(),
         });
         self.changed(Default::default());
+        if self.abandoned.remove(session) {
+            self.report(CaptureEvent::Abandoned {
+                session: session.clone(),
+                transcribed: false,
+            });
+            return aborted;
+        }
         self.report(CaptureEvent::Ended {
             session: session.clone(),
             setup: aborted.as_ref().and_then(|a| a.transcription.setup()),
@@ -944,13 +993,13 @@ impl State {
                 let mut active = self.take_front();
                 active.status = "Finalizing transcript…".into();
                 active.stopped_at = Some(Instant::now());
-                self.lifecycle = Lifecycle::Finalizing(active);
+                self.finalize(active);
                 self.changed(Default::default());
             }
             (Stage::Starting | Stage::Listening, Event::Inactive) => {
                 let active = self.take_front();
                 let snapshot = active.finish_snapshot();
-                self.lifecycle = Lifecycle::Finalizing(active);
+                self.finalize(active);
                 self.report_status(Default::default());
                 return Some(Effect::Finish(snapshot));
             }
@@ -995,6 +1044,14 @@ impl State {
                     .iter()
                     .position(|active| active.capture.capture_id == capture_id)?;
                 let active = self.finishing.remove(index);
+                if self.abandoned.remove(&active.session) {
+                    self.changed(Default::default());
+                    self.report(CaptureEvent::Abandoned {
+                        session: active.session.clone(),
+                        transcribed: outcome.is_ok(),
+                    });
+                    return Some(Effect::Ended(active));
+                }
                 let outcome = outcome.map(|(_, audio_stopped_at_ms)| audio_stopped_at_ms);
                 self.ended.push_back(SavedInBackground {
                     session: active.session.clone(),
@@ -7012,6 +7069,13 @@ impl CaptureService {
         Ok(receive)
     }
 
+    pub fn abandon_sessions(&self, sessions: &[SessionId]) -> Vec<SessionId> {
+        self.state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .abandon(sessions)
+    }
+
     pub fn devices(&self) -> Result<oneshot::Receiver<Result<Devices>>> {
         let (reply, receive) = oneshot::channel();
         self.sender
@@ -7518,6 +7582,9 @@ async fn start(
                 setup: config.setup,
                 substituted: config.substituted,
             });
+            if state.abandoned.contains(&session) {
+                active.repair.cancel();
+            }
             state.lifecycle = Lifecycle::Starting(active);
             state.report_status(Default::default());
         }
@@ -7651,8 +7718,7 @@ async fn start(
                     .lifecycle
                     .detach_starting_for_cleanup(&session);
                 let _activity = detached.map(|active| {
-                    active.repair.inherited_recovery.cancellation.cancel();
-                    active.repair.recovery.cancellation.cancel();
+                    active.repair.cancel();
                     meeting_router.finish_capture(&active.capture, CaptureEndReason::CaptureFailed);
                     drop(active.persistence);
                     active.activity
@@ -7707,8 +7773,7 @@ async fn start(
             .unwrap_or_else(|poison| poison.into_inner())
             .fail_start(&session, error.clone());
         if let Some(active) = aborted {
-            active.repair.inherited_recovery.cancellation.cancel();
-            active.repair.recovery.cancellation.cancel();
+            active.repair.cancel();
             meeting_router.finish_capture(&active.capture, CaptureEndReason::CaptureFailed);
             drop(active);
         }

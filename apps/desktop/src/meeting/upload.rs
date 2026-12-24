@@ -1263,6 +1263,12 @@ enum Slot {
     Deleting,
 }
 
+#[derive(Default)]
+struct Abandoned {
+    transcribed: bool,
+    resume: Option<gpui::Task<()>>,
+}
+
 enum JobEvent {
     Start(Run, Phase),
     Fail(SharedString),
@@ -1279,6 +1285,7 @@ pub struct Uploads {
     jobs: HashMap<SessionId, Job>,
     slots: HashMap<SessionId, Slot>,
     summaries: HashMap<SessionId, bool>,
+    abandoned: HashMap<SessionId, Abandoned>,
     next_run: u64,
 }
 
@@ -1355,6 +1362,44 @@ impl Uploads {
         self.transition(session, JobEvent::Stop, cx);
     }
 
+    pub fn abandon(&mut self, sessions: &[SessionId], cx: &mut Context<Self>) {
+        for session in sessions {
+            if self.running(session) {
+                self.stop(session, cx);
+                self.abandoned.insert(session.clone(), Abandoned::default());
+            } else if let Some(abandoned) = self.abandoned.get_mut(session) {
+                abandoned.resume = None;
+            }
+        }
+    }
+
+    pub fn forget_abandoned(&mut self, session: &SessionId) {
+        self.abandoned.remove(session);
+    }
+
+    pub fn resume(&mut self, runtime: &RuntimeHandle, session: &SessionId, cx: &mut Context<Self>) {
+        let Some(services) = cx.try_global::<MeetingServices>() else {
+            return;
+        };
+        let activities = services.capture.activities.clone();
+        let Some(abandoned) = self.abandoned.get_mut(session) else {
+            return;
+        };
+        let (runtime, session) = (runtime.clone(), session.clone());
+        abandoned.resume = Some(cx.spawn(async move |this, cx| {
+            if activities.acquire_for_recovery(&session).await.is_err() {
+                return;
+            }
+            let _ = this.update(cx, |this, cx| match this.abandoned.remove(&session) {
+                Some(Abandoned {
+                    transcribed: true, ..
+                }) => this.transcribed(session, true, cx),
+                Some(_) => this.retranscribe(&runtime, session, cx),
+                None => {}
+            });
+        }));
+    }
+
     pub fn clear_failed(&mut self, session: &SessionId, cx: &mut Context<Self>) {
         self.transition(session, JobEvent::ClearFailed, cx);
     }
@@ -1412,6 +1457,12 @@ impl Uploads {
                     }
                 }
                 self.slots.remove(session);
+            }
+            (None, JobEvent::Finish(_, Ok(()))) if self.abandoned.contains_key(session) => {
+                self.abandoned
+                    .entry(session.clone())
+                    .or_default()
+                    .transcribed = true;
             }
             (None, JobEvent::Finish(_, Ok(()))) => self.transcribed(session.clone(), true, cx),
             (_, JobEvent::ClearFailed) if matches!(self.job(session), Some(Job::Failed(_))) => {
@@ -3507,6 +3558,29 @@ mod tests {
         assert!(
             text.contains("Just in time.") && !text.contains("Too early."),
             "{text}"
+        );
+        drop(release);
+        futures::executor::block_on(busy.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn an_import_finishing_after_its_note_is_deleted_waits_for_undo(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let busy = Busy::new(cx);
+        let release = busy.start_held(cx);
+        let id = busy.uploads.read_with(cx, |uploads, _| uploads.next_run);
+        busy.uploads.update(cx, |uploads, cx| {
+            uploads.abandon(std::slice::from_ref(&busy.session), cx);
+            assert_eq!(uploads.job(&busy.session), None);
+            uploads.finish(&busy.session, id, Ok(()), cx);
+            assert_eq!(uploads.claim_summary(&busy.session), None);
+            uploads.resume(&busy.runtime, &busy.session, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            busy.uploads
+                .update(cx, |uploads, _| uploads.claim_summary(&busy.session)),
+            Some(true)
         );
         drop(release);
         futures::executor::block_on(busy.runtime.shutdown()).unwrap();

@@ -15,7 +15,7 @@ use crate::{
     application::toasts,
     contracts::{MeetingIntent, WorkspaceEvent},
     editor::{holds::NoteHolds, persistence::Flush},
-    meeting::capture::Phase,
+    meeting::{capture::Phase, live::LiveState, upload::Uploads},
     note_window::NoteWindow,
     product::sharing::SharingCloud,
 };
@@ -173,6 +173,12 @@ enum DeletionPhase {
     },
 }
 
+pub(super) enum Abandoned {
+    Deleted,
+    Transcribed,
+    Restored,
+}
+
 enum Event {
     Saved,
     Dropped(Vec<SessionId>),
@@ -299,13 +305,7 @@ impl WorkspaceView {
 
     fn tombstone(&mut self, pending: Pending, cx: &mut Context<Self>) {
         let Pending { key, ids, phase } = pending;
-        let capturing = cx
-            .try_global::<crate::meeting::MeetingServices>()
-            .is_some_and(|services| {
-                let phase = services.capture.take_update(u64::MAX).phase;
-                !matches!(phase, Phase::Idle | Phase::Failed)
-            });
-        if capturing {
+        if self.abandon_processing(&ids, cx) {
             let sessions = ids.to_vec();
             cx.emit(WorkspaceEvent::Meeting(MeetingIntent::Stop { sessions }));
         }
@@ -357,7 +357,13 @@ impl WorkspaceView {
             let _ = this.update(cx, |this, cx| {
                 let dropped = failed.iter().chain(&skipped).cloned().collect();
                 this.advance(&key, Event::Dropped(dropped), cx);
+                for id in &skipped {
+                    this.forget_processing(id, cx);
+                }
                 if !failed.is_empty() {
+                    for id in &failed {
+                        this.resume_processing(id.clone(), cx);
+                    }
                     toasts::localized_error(
                         crate::i18n::t_resolved(
                             "Could not delete this note. Please try again.",
@@ -373,6 +379,63 @@ impl WorkspaceView {
             });
         })
         .detach();
+    }
+
+    fn abandon_processing(&mut self, ids: &[SessionId], cx: &mut Context<Self>) -> bool {
+        Uploads::global(cx).update(cx, |uploads, cx| uploads.abandon(ids, cx));
+        for id in ids {
+            crate::application::lock::stop_recovery(id, cx);
+        }
+        let mut capturing = false;
+        if let Some(services) = cx.try_global::<crate::meeting::MeetingServices>() {
+            for id in services.capture.abandon_sessions(ids) {
+                self.abandoned.insert(id, Abandoned::Deleted);
+            }
+            let update = services.capture.take_update(u64::MAX);
+            capturing = matches!(update.phase, Phase::Loading | Phase::Listening)
+                && update.session.is_some_and(|session| ids.contains(&session));
+        }
+        for id in ids {
+            if let Some(abandoned) = self.abandoned.get_mut(id) {
+                *abandoned = Abandoned::Deleted;
+            }
+        }
+        if let Some(live) = LiveState::global(cx) {
+            live.update(cx, |live, cx| live.catch_up(cx));
+        }
+        capturing
+    }
+
+    fn resume_processing(&mut self, id: SessionId, cx: &mut Context<Self>) {
+        match self.abandoned.remove(&id) {
+            Some(Abandoned::Transcribed) => {
+                cx.emit(WorkspaceEvent::MeetingCompleted(id.clone()));
+            }
+            Some(_) => {
+                self.abandoned.insert(id.clone(), Abandoned::Restored);
+            }
+            None => {}
+        }
+        let runtime = self.runtime.clone();
+        Uploads::global(cx).update(cx, |uploads, cx| uploads.resume(&runtime, &id, cx));
+        crate::application::lock::resume_deferred_recovery(id, cx);
+    }
+
+    fn forget_processing(&mut self, id: &SessionId, cx: &mut Context<Self>) {
+        self.abandoned.remove(id);
+        Uploads::global(cx).update(cx, |uploads, _| uploads.forget_abandoned(id));
+        crate::application::lock::cancel_deferred_recovery(id, cx);
+    }
+
+    pub fn finish_abandoned(&mut self, id: &SessionId, cx: &mut Context<Self>) {
+        match self.abandoned.get_mut(id) {
+            Some(Abandoned::Restored) => {
+                self.abandoned.remove(id);
+                cx.emit(WorkspaceEvent::MeetingCompleted(id.clone()));
+            }
+            Some(abandoned) => *abandoned = Abandoned::Transcribed,
+            None => {}
+        }
     }
 
     pub(super) fn forget_sessions(&mut self, ids: &Arc<[SessionId]>, cx: &mut Context<Self>) {
@@ -533,7 +596,7 @@ impl WorkspaceView {
                     drop(recovery_holds);
                 }
                 for id in restored {
-                    crate::application::lock::resume_deferred_recovery(id, cx);
+                    this.resume_processing(id, cx);
                 }
                 this.reload(cx);
             });
@@ -548,7 +611,7 @@ impl WorkspaceView {
         let ids = pending.ids;
         for id in &ids {
             toasts::dismiss(&crate::application::recovery_toast_id(id), cx);
-            crate::application::lock::cancel_deferred_recovery(id, cx);
+            self.forget_processing(id, cx);
         }
         let finalized = ids
             .iter()

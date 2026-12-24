@@ -1525,6 +1525,7 @@ mod tests {
         );
     }
 
+    #[track_caller]
     fn wait_until(
         cx: &mut gpui::TestAppContext,
         mut ready: impl FnMut(&mut gpui::TestAppContext) -> bool,
@@ -8381,6 +8382,314 @@ mod tests {
             cx.update_window(fixture.main_window, |_, win, _| win.remove_window())
         });
         let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    struct HeldTranscriber {
+        url: String,
+        requests: Arc<std::sync::atomic::AtomicUsize>,
+        dropped: Arc<std::sync::atomic::AtomicUsize>,
+        answer: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    fn held_transcriber() -> HeldTranscriber {
+        use std::io::{ErrorKind, Read as _, Write as _};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let held = HeldTranscriber {
+            url: format!("http://{}", listener.local_addr().unwrap()),
+            requests: Arc::default(),
+            dropped: Arc::default(),
+            answer: Arc::default(),
+        };
+        let (requests, dropped, answer) = (
+            held.requests.clone(),
+            held.dropped.clone(),
+            held.answer.clone(),
+        );
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let (requests, dropped, answer) =
+                    (requests.clone(), dropped.clone(), answer.clone());
+                std::thread::spawn(move || {
+                    let (mut request, mut buffer) = (Vec::new(), [0; 4096]);
+                    loop {
+                        let count = stream.read(&mut buffer).unwrap_or(0);
+                        if count == 0 {
+                            return;
+                        }
+                        request.extend_from_slice(&buffer[..count]);
+                        let Some(end) = request.windows(4).position(|part| part == b"\r\n\r\n")
+                        else {
+                            continue;
+                        };
+                        let length = String::from_utf8_lossy(&request[..end])
+                            .to_ascii_lowercase()
+                            .lines()
+                            .find_map(|line| {
+                                line.strip_prefix("content-length:")?.trim().parse().ok()
+                            })
+                            .unwrap_or(0);
+                        if request.len() >= end + 4 + length {
+                            break;
+                        }
+                    }
+                    requests.fetch_add(1, Ordering::SeqCst);
+                    stream
+                        .set_read_timeout(Some(Duration::from_millis(10)))
+                        .unwrap();
+                    while !answer.load(Ordering::SeqCst) {
+                        match stream.read(&mut buffer) {
+                            Err(error)
+                                if matches!(
+                                    error.kind(),
+                                    ErrorKind::WouldBlock | ErrorKind::TimedOut
+                                ) => {}
+                            _ => {
+                                dropped.fetch_add(1, Ordering::SeqCst);
+                                return;
+                            }
+                        }
+                    }
+                    let body = json!({
+                        "metadata": {},
+                        "results": { "channels": [{ "alternatives": [{
+                            "transcript": "transcribed",
+                            "confidence": 1.0,
+                            "words": [{ "word": "transcribed", "start": 0.0, "end": 0.2, "confidence": 1.0, "speaker": 0 }]
+                        }] }] }
+                    })
+                    .to_string();
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                });
+            }
+        });
+        held
+    }
+
+    #[gpui::test]
+    fn deleting_a_note_being_transcribed_stops_it_and_lets_home_record_the_next_meeting(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        enum Ending {
+            Undone,
+            Expired,
+            Rejected,
+            ExpiredWhileRecording,
+        }
+
+        let _capture_lock =
+            futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        for ending in [
+            Ending::Undone,
+            Ending::Expired,
+            Ending::Rejected,
+            Ending::ExpiredWhileRecording,
+        ] {
+            let fixture = open_app_with_detached_note(cx);
+            let note = fixture.session_id.clone();
+            let provider = held_transcriber();
+            let query = |sql: &'static str, params: Vec<serde_json::Value>| {
+                futures::executor::block_on(
+                    fixture
+                        .runtime
+                        .submit(move |services| async move {
+                            services
+                                .executor
+                                .execute(sql.into(), params)
+                                .await
+                                .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                        })
+                        .unwrap()
+                        .receive(),
+                )
+                .unwrap()
+            };
+            let rows = |sql: &'static str| query(sql, vec![json!(note)]);
+            for (key, value) in [
+                ("current_stt_provider", json!("deepgram")),
+                ("current_stt_model", json!("nova-3")),
+                (
+                    "ai_provider:stt:deepgram",
+                    json!({ "base_url": provider.url }),
+                ),
+            ] {
+                query(
+                    "INSERT OR REPLACE INTO app_settings (id, value_json) VALUES (?, ?)",
+                    vec![json!(key), json!(value.to_string())],
+                );
+            }
+            let providers = crate::meeting::config::ProviderServices {
+                runtime: fixture.runtime.clone(),
+                api_url: provider.url.clone(),
+                cloud: Arc::new(|| Box::pin(async { Err(ServiceError::Closed) })),
+                local: Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
+                on_device: Arc::new(|| Box::pin(async { Default::default() })),
+                secret: Arc::new(|_, _| Box::pin(async { Ok(Some("fixture-key".into())) })),
+                secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
+                subscription_coordinator: Default::default(),
+                antigravity: None,
+            };
+            let resolver = providers.start_resolver();
+            let capture = crate::meeting::capture::CaptureService::spawn(
+                fixture.runtime.clone(),
+                Arc::new(anlg_audio_mock::MockAudio::new(1)),
+                Arc::new(super::super::ProfileStorage {
+                    root: fixture._profile.path().to_path_buf(),
+                    vault: cx
+                        .read(|cx| cx.global::<crate::meeting::MeetingServices>().vault.clone()),
+                }),
+                Arc::new(move |session| {
+                    let config = resolver(session);
+                    Box::pin(async move {
+                        let mut config = config.await?;
+                        config.params.transcription_mode =
+                            anlg_listener_core::TranscriptionMode::Batch;
+                        Ok(config)
+                    })
+                }),
+            )
+            .unwrap();
+            let mut ready = capture.devices().unwrap();
+            wait_until(cx, |_| ready.try_recv().is_ok());
+            let transcribed = Arc::new(std::sync::Mutex::new(Vec::new()));
+            cx.update(|cx| {
+                fixture.app_entity.update(cx, |app, _| {
+                    app.services.as_mut().unwrap().capture = capture.clone();
+                });
+                cx.global_mut::<crate::meeting::MeetingServices>().capture = capture.clone();
+                cx.set_global(providers);
+                let transcribed = transcribed.clone();
+                let uploads = crate::meeting::upload::Uploads::global(cx);
+                cx.subscribe(&uploads, move |_, event, _| {
+                    if let crate::meeting::upload::UploadEvent::Transcribed(session) = event {
+                        transcribed.lock().unwrap().push(session.clone());
+                    }
+                })
+                .detach();
+            });
+            let listening = |capture: &crate::meeting::capture::CaptureService| {
+                let update = capture.take_update(u64::MAX);
+                (update.phase == Phase::Listening)
+                    .then_some(update.session)
+                    .flatten()
+            };
+            let mut started = capture.start(note.clone()).unwrap();
+            wait_until(cx, |_| matches!(started.try_recv(), Ok(Ok(()))));
+            wait_until(cx, |_| listening(&capture).as_ref() == Some(&note));
+            wait_until(cx, |_| capture.take_update(u64::MAX).amplitude != (0, 0));
+            let requests = usize::from(ending != Ending::ExpiredWhileRecording);
+            if ending != Ending::ExpiredWhileRecording {
+                let mut stopped = capture.stop().unwrap();
+                wait_until(cx, |_| matches!(stopped.try_recv(), Ok(Ok(()))));
+                wait_until(cx, |_| provider.requests.load(Ordering::SeqCst) == 1);
+            }
+
+            let workspace = cx.read(|cx| fixture.app_entity.read(cx).workspace.clone());
+            workspace.update(cx, |workspace, cx| {
+                workspace.open_route(crate::workspace::navigation::Route::Home, false, cx)
+            });
+            if ending == Ending::Rejected {
+                query(
+                    "CREATE TRIGGER reject_delete BEFORE UPDATE OF deleted_at ON sessions WHEN NEW.deleted_at IS NOT NULL BEGIN SELECT RAISE(ABORT, 'rejected'); END",
+                    Vec::new(),
+                );
+            }
+            let mut visual = gpui::VisualTestContext::from_window(fixture.main_window, cx);
+            let bounds = |selector: &'static str, cx: &mut gpui::VisualTestContext| {
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+                cx.debug_bounds(selector)
+            };
+            assert!(
+                bounds("chat-new-note", &mut visual).is_none(),
+                "Home offers no Record while a note that still exists is saving"
+            );
+            workspace.update(&mut visual, |workspace, cx| {
+                workspace.handle_note(
+                    &crate::workspace::OpenNote::Delete(Arc::from([note.clone()])),
+                    cx,
+                )
+            });
+            let record = bounds("chat-new-note", &mut visual)
+                .expect("the first frame after deleting must offer Record");
+            visual.simulate_click(record.center(), gpui::Modifiers::default());
+            wait_until(&mut visual, |_| {
+                listening(&capture).is_some_and(|session| session != note)
+            });
+            let next = listening(&capture).unwrap();
+            wait_until(&mut visual, |_| {
+                !capture.is_active(&note) && provider.dropped.load(Ordering::SeqCst) == requests
+            });
+            assert!(
+                transcribed.lock().unwrap().is_empty(),
+                "{ending:?}: a deleted note must not go on to its summary and automations"
+            );
+
+            if ending == Ending::Undone {
+                let undo = bounds("toast-action-label", &mut visual).unwrap();
+                visual.simulate_click(undo.center(), gpui::Modifiers::default());
+                wait_until(&mut visual, |_| {
+                    provider.requests.load(Ordering::SeqCst) == 2
+                });
+                workspace.update(&mut visual, |workspace, cx| {
+                    workspace.handle_note(
+                        &crate::workspace::OpenNote::Delete(Arc::from([note.clone()])),
+                        cx,
+                    )
+                });
+                wait_until(&mut visual, |_| {
+                    provider.dropped.load(Ordering::SeqCst) == 2
+                });
+                assert!(transcribed.lock().unwrap().is_empty());
+            }
+            provider.answer.store(true, Ordering::SeqCst);
+            let transcript = "SELECT words_json FROM transcripts WHERE session_id = ? AND deleted_at IS NULL AND words_json LIKE '%transcribed%'";
+            let marker = "SELECT id FROM app_settings WHERE id = 'capture_lifecycle_pending:' || ?";
+            if matches!(ending, Ending::Expired | Ending::ExpiredWhileRecording) {
+                assert_eq!(rows(marker).len(), 1);
+                wait_until(&mut visual, |cx| {
+                    cx.executor().advance_clock(Duration::from_millis(250));
+                    rows(marker).is_empty()
+                });
+                assert_eq!(provider.requests.load(Ordering::SeqCst), requests);
+                assert!(rows(transcript).is_empty());
+                assert!(transcribed.lock().unwrap().is_empty());
+            } else {
+                if ending == Ending::Undone {
+                    let undo = bounds("toast-action-label", &mut visual).unwrap();
+                    visual.simulate_click(undo.center(), gpui::Modifiers::default());
+                }
+                wait_until(&mut visual, |_| !transcribed.lock().unwrap().is_empty());
+                assert_eq!(
+                    *transcribed.lock().unwrap(),
+                    std::slice::from_ref(&note),
+                    "{ending:?}"
+                );
+                assert_eq!(rows(transcript).len(), 1, "{ending:?}");
+                assert!(rows(marker).is_empty(), "{ending:?}");
+            }
+            assert_eq!(
+                listening(&capture),
+                Some(next),
+                "{ending:?}: the next recording must keep running"
+            );
+
+            let mut stopped = capture.stop().unwrap();
+            wait_until(&mut visual, |_| matches!(stopped.try_recv(), Ok(Ok(()))));
+            wait_until(&mut visual, |_| !(capture.active_probe())());
+            visual.update(|window, _| window.remove_window());
+            let _ = cx.update(|cx| {
+                cx.update_window(fixture.detached_window, |_, window, _| {
+                    window.remove_window()
+                })
+            });
+            let _ = futures::executor::block_on(fixture.runtime.shutdown());
+        }
     }
 
     #[gpui::test]

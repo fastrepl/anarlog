@@ -431,7 +431,7 @@ impl Render for WorkspaceView {
         let dock_button = if matches!(route, Route::Session(_)) {
             self.note
                 .update(cx, |note, cx| note.dock_record(window, cx))
-        } else if !self.recording.is_empty() {
+        } else if self.recording.iter().any(|id| !self.undo_offered(id)) {
             None
         } else {
             let label = crate::i18n::t_resolved("Record", cx);

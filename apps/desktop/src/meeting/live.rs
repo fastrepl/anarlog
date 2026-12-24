@@ -208,7 +208,9 @@ impl LiveState {
                 self.segments.clear();
                 false
             }
-            CaptureEvent::Ended { .. } => false,
+            CaptureEvent::Ended { .. }
+            | CaptureEvent::Abandoned { .. }
+            | CaptureEvent::Recovered(_) => false,
         }
     }
 
