@@ -37,7 +37,7 @@ pub mod task;
 mod template_text;
 pub mod templates;
 pub mod templates_view;
-mod timeline;
+pub(crate) mod timeline;
 mod undo_delete;
 
 pub use contacts::facehash;

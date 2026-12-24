@@ -31,6 +31,7 @@ use crate::{
         windows::Restart,
     },
     product::settings,
+    workspace::timeline,
 };
 
 const SCHEDULE_HORIZON_DAYS: i64 = 7;
@@ -170,20 +171,6 @@ async fn update_pass(
     }
     Some(())
 }
-
-const SCHEDULE_QUERY: &str = "SELECT e.id, substr(e.title,1,4096) AS title, e.meeting_link,
-        e.started_at, e.ended_at, e.is_all_day
-    FROM events e WHERE e.deleted_at IS NULL
-    AND NOT EXISTS(
-        SELECT 1 FROM app_settings a,
-            json_each(CASE WHEN json_valid(a.value_json) AND json_type(a.value_json) = 'array' THEN a.value_json ELSE '[]' END) ignored
-        WHERE e.tracking_id_event <> '' AND ignored.type = 'object' AND (
-            (a.id = 'ignored_events' AND json_extract(ignored.value,'$.tracking_id') = e.tracking_id_event)
-            OR (a.id = 'ignored_recurring_series' AND e.recurrence_series_id <> ''
-                AND json_extract(ignored.value,'$.id') = e.recurrence_series_id)))
-    AND julianday(COALESCE(NULLIF(e.ended_at,''), e.started_at)) > julianday('now')
-    AND julianday(e.started_at) < julianday('now','+7 days')
-    ORDER BY e.started_at, e.id LIMIT 200";
 
 fn parse_time(value: &str) -> Option<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(value)
@@ -717,7 +704,7 @@ impl ApplicationView {
         })
         .detach();
         let runtime = self.runtime.clone();
-        let events = runtime.watch_query(SCHEDULE_QUERY.into(), vec![]);
+        let events = runtime.watch_query(timeline::MENU_BAR_QUERY.into(), vec![]);
         let preferences = settings::watch(&runtime);
         self.lifecycle.schedule_task = Some(cx.spawn(async move |this, cx| {
             let watches = async {
@@ -748,23 +735,22 @@ impl ApplicationView {
                     events.snapshots.mark_unchanged();
                     let rows = preferences.snapshots.borrow_and_update().rows.clone();
                     let snapshot = settings::decode(&rows).unwrap_or_default();
-                    let use_24_hour_time = snapshot
-                        .get("use_24_hour_time")
-                        .and_then(|setting| setting.value.as_bool())
-                        .unwrap_or(false);
-                    let timezone = snapshot
-                        .get("timezone")
-                        .and_then(|setting| setting.value.as_str())
-                        .and_then(|timezone| timezone.parse::<Tz>().ok());
+                    let settings::Timeline {
+                        use_24_hour_time,
+                        timezone,
+                        upcoming_meetings_only,
+                        ..
+                    } = settings::Timeline::new(&snapshot);
                     let read = runtime.read(CancellationToken::new(), move |services| async move {
                         services
                             .executor
-                            .execute(SCHEDULE_QUERY.into(), vec![])
+                            .execute(timeline::MENU_BAR_QUERY.into(), vec![])
                             .await
                             .map_err(|error| ServiceError::Failed(error.to_string().into()))
                     });
                     match async { read?.receive().await }.await {
-                        Ok(rows) => {
+                        Ok(mut rows) => {
+                            rows.retain(|row| timeline::in_upcoming(row, upcoming_meetings_only));
                             let schedule =
                                 build_schedule(&rows, Utc::now(), timezone, use_24_hour_time);
                             if this
@@ -8395,6 +8381,113 @@ mod tests {
             cx.update_window(fixture.main_window, |_, win, _| win.remove_window())
         });
         let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn the_menu_bar_drops_events_that_home_leaves_out(cx: &mut gpui::TestAppContext) {
+        use anlg_db_app::IgnoredCalendarItemKind::{Events, Series};
+
+        let fixture = open_app_with_detached_note(cx);
+        let execute = |sql: &'static str, params: Vec<Value>| {
+            futures::executor::block_on(
+                fixture
+                    .runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(sql.into(), params)
+                            .await
+                            .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap();
+        };
+        let shows = |expected: &[&str], cx: &mut gpui::TestAppContext| {
+            wait_until(cx, |cx| {
+                cx.executor().advance_clock(Duration::from_secs(1));
+                let model = cx.read(|cx| fixture.app_entity.read(cx).tray_model(cx));
+                let agenda = model
+                    .items
+                    .iter()
+                    .filter_map(|item| match item {
+                        crate::platform::tray::TrayItem::Item { id, .. } => {
+                            id.strip_prefix("anlg_tray_agenda_")
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                let countdown = model
+                    .title
+                    .as_deref()
+                    .and_then(|title| title.split(" • ").next());
+                let next = expected.first().and_then(|id| id.split('-').next());
+                agenda == expected && countdown == next
+            });
+        };
+        let ignore = |kind, id: &'static str, cx: &mut gpui::TestAppContext| {
+            fixture.app_entity.update(cx, |app, cx| {
+                app.workspace.update(cx, |workspace, cx| {
+                    workspace.handle_note(&crate::workspace::OpenNote::Ignore(kind, id.into()), cx)
+                })
+            });
+        };
+
+        for (id, series, minutes, link, attendance) in [
+            ("Errand", "", 30, "", "accepted"),
+            ("Invite", "", 40, "https://meet.example/invite", "pending"),
+            (
+                "Sync-1",
+                "sync",
+                50,
+                "https://meet.example/sync",
+                "accepted",
+            ),
+            (
+                "Sync-2",
+                "sync",
+                60,
+                "https://meet.example/sync",
+                "accepted",
+            ),
+            ("Review", "", 70, "https://meet.example/review", "accepted"),
+        ] {
+            execute(
+                "INSERT INTO events(id,title,tracking_id_event,recurrence_series_id,meeting_link,attendance_json,started_at,ended_at)
+                 VALUES (?1,?2,?1,?3,?4,?5,strftime('%Y-%m-%dT%H:%M:%SZ','now',?6),
+                     strftime('%Y-%m-%dT%H:%M:%SZ','now',?6,'+5 minutes'))",
+                vec![
+                    json!(id),
+                    json!(id.split('-').next()),
+                    json!(series),
+                    json!(link),
+                    json!(json!({ "self_status": attendance }).to_string()),
+                    json!(format!("+{minutes} minutes")),
+                ],
+            );
+        }
+        shows(&["Sync-1", "Sync-2", "Review"], cx);
+
+        ignore(Events, "Sync-1", cx);
+        shows(&["Sync-2", "Review"], cx);
+        ignore(Series, "sync", cx);
+        shows(&["Review"], cx);
+        ignore(Events, "Review", cx);
+        shows(&[], cx);
+
+        execute(
+            "INSERT INTO app_settings(id,value_json) VALUES ('home_upcoming_meetings_only','false')",
+            vec![],
+        );
+        shows(&["Errand"], cx);
+        execute(
+            "INSERT INTO sessions(id,title,event_id) VALUES ('invite-note','Invite','Invite')",
+            vec![],
+        );
+        shows(&["Errand", "Invite"], cx);
+
+        close(fixture, cx);
     }
 
     #[gpui::test]
