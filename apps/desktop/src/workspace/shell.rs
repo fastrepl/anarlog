@@ -1992,6 +1992,7 @@ fn same_page(previous: &LibraryPage, page: &LibraryPage) -> bool {
                 && a.event_color == b.event_color
                 && a.has_event == b.has_event
                 && a.has_content == b.has_content
+                && a.meeting_kind == b.meeting_kind
         })
 }
 
@@ -2002,8 +2003,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_note_whose_event_turns_all_day_is_a_changed_page() {
-        let page = |event_all_day| LibraryPage {
+    fn a_note_whose_event_turns_all_day_or_meeting_kind_changes_is_a_changed_page() {
+        let page = |event_all_day, meeting_kind| LibraryPage {
             items: [SessionSummary {
                 id: SessionId("note".into()),
                 title: "Offsite".into(),
@@ -2017,12 +2018,15 @@ mod tests {
                 event_color: "".into(),
                 has_event: true,
                 has_content: false,
+                meeting_kind,
             }]
             .into(),
             offset: 0,
             has_more: false,
         };
-        assert!(!same_page(&page(false), &page(true)));
+        let kind = Some(desktop_runtime::MeetingKind::Interview);
+        assert!(!same_page(&page(false, None), &page(true, None)));
+        assert!(!same_page(&page(false, None), &page(false, kind)));
     }
 
     fn settle(
