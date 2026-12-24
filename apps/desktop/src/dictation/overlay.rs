@@ -1,9 +1,10 @@
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use gpui::{
-    Animation, AnimationExt, App, BoxShadow, Context, EventEmitter, Font, HighlightStyle, Hsla,
-    IndentAdjustment, LineFragment, Render, ScrollHandle, SharedString, Size, StyledText, TextRun,
-    TextStyle, Window, canvas, div, linear_color_stop, linear_gradient, point, prelude::*, px, rgb,
+    Animation, AnimationExt, App, BoxShadow, Context, EventEmitter, HighlightStyle, Hsla,
+    IndentAdjustment, LineFragment, Pixels, Render, ScrollHandle, SharedString, Size, StyledText,
+    TextRun, TextStyle, Window, WindowTextSystem, canvas, div, linear_color_stop, linear_gradient,
+    point, prelude::*, px, rgb,
 };
 
 use super::controller::Phase;
@@ -19,12 +20,15 @@ const COLLAPSED_WIDTH: f32 = 72.;
 const CANCEL_WIDTH: f32 = 40.;
 const LEVEL_WIDTH: f32 = 64.;
 const TEXT_INSET: f32 = 12.;
+const TEXT_GAP: f32 = 4.;
 const TEXT_SIZE: f32 = 14.;
 const LINE_HEIGHT: f32 = 20.;
 const ERROR_LINES: usize = 4;
 const TRANSCRIPT_HEIGHT: f32 = 220.;
 const FADE_WIDTH: f32 = 24.;
 const EXPAND_SIZE: f32 = 24.;
+const EXPAND_INSET: f32 = 4.;
+const EXPAND_SPACE: f32 = TEXT_GAP + EXPAND_SIZE + EXPAND_INSET - TEXT_INSET;
 pub const SHADOW_X: f32 = 20.;
 pub const SHADOW_TOP: f32 = 12.;
 pub const SHADOW_BOTTOM: f32 = 24.;
@@ -95,29 +99,57 @@ impl Panel {
         match self.phase {
             Phase::Idle | Phase::Starting => crate::i18n::t("Starting…", cx).to_owned(),
             Phase::Transcribing => crate::i18n::t("Finishing…", cx).to_owned(),
-            Phase::Recording if self.shortcut.is_empty() => {
-                crate::i18n::t("Listening…", cx).to_owned()
-            }
-            Phase::Recording if self.hands_free => {
-                crate::i18n::tf("Press {key} to finish", &[("key", &self.shortcut)], cx)
-            }
-            Phase::Recording => {
-                crate::i18n::tf("Release {key} to finish", &[("key", &self.shortcut)], cx)
-            }
+            Phase::Recording => self.recording_hint(cx),
+        }
+    }
+
+    fn recording_hint(&self, cx: &App) -> String {
+        if self.shortcut.is_empty() {
+            crate::i18n::t("Listening…", cx).to_owned()
+        } else if self.hands_free {
+            crate::i18n::tf("Press {key} to finish", &[("key", &self.shortcut)], cx)
+        } else {
+            crate::i18n::tf("Release {key} to finish", &[("key", &self.shortcut)], cx)
         }
     }
 }
 
-pub fn size(panel: &Panel, cx: &App) -> Size<gpui::Pixels> {
+pub fn size(panel: &Panel, cx: &App) -> Size<Pixels> {
     let transcript = if panel.expanded_view() {
         TRANSCRIPT_HEIGHT
     } else {
         0.
     };
     gpui::size(
-        px(BAR_WIDTH + SHADOW_X * 2.),
+        px(bar_width(panel, cx) + SHADOW_X * 2.),
         px(SHADOW_TOP + transcript + bar_height(error_lines(panel, cx)) + SHADOW_BOTTOM),
     )
+}
+
+fn bar_width(panel: &Panel, cx: &App) -> f32 {
+    let text = shaped_width(
+        &WindowTextSystem::new(cx.text_system().clone()),
+        panel.recording_hint(cx),
+    );
+    let wanted = text.as_f32().ceil() + EXPAND_SPACE + BAR_WIDTH - text_width(BAR_WIDTH);
+    let available = super::window::available_width(cx).map_or(f32::INFINITY, |width| {
+        (width.as_f32() / crate::zoom::factor(cx) - SHADOW_X * 2.).floor()
+    });
+    wanted.min(available).max(BAR_WIDTH)
+}
+
+fn shaped_width(text_system: &WindowTextSystem, text: String) -> Pixels {
+    let run = TextRun {
+        len: text.len(),
+        font: TextStyle::default().font(),
+        color: gpui::black(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    text_system
+        .shape_line(text.into(), px(TEXT_SIZE), &[run], None)
+        .width
 }
 
 fn error_lines(panel: &Panel, cx: &App) -> usize {
@@ -127,12 +159,13 @@ fn error_lines(panel: &Panel, cx: &App) -> usize {
     let mut wrapper = cx
         .text_system()
         .line_wrapper(TextStyle::default().font(), px(TEXT_SIZE));
+    let width = px(text_width(bar_width(panel, cx)));
     let lines: usize = error
         .lines()
         .map(|line| {
             let fragments = [LineFragment::text(line)];
             wrapper
-                .wrap_line(&fragments, px(text_width()), IndentAdjustment::NoIndent)
+                .wrap_line(&fragments, width, IndentAdjustment::NoIndent)
                 .count()
                 + 1
         })
@@ -148,8 +181,8 @@ fn bar_height(error_lines: usize) -> f32 {
     }
 }
 
-fn text_width() -> f32 {
-    BAR_WIDTH - CANCEL_WIDTH - LEVEL_WIDTH - 2. - TEXT_INSET * 2.
+fn text_width(bar_width: f32) -> f32 {
+    bar_width - CANCEL_WIDTH - LEVEL_WIDTH - 2. - TEXT_INSET * 2.
 }
 
 pub enum BarEvent {
@@ -347,28 +380,14 @@ impl DictationBar {
         cx.notify();
     }
 
-    fn overflowing(&self, words: &str, window: &Window, font: &Font) -> bool {
-        let run = TextRun {
-            len: words.len(),
-            font: font.clone(),
-            color: gpui::black(),
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        let shaped = window.text_system().shape_line(
-            SharedString::from(words.to_owned()),
-            px(TEXT_SIZE),
-            &[run],
-            None,
-        );
-        let available = text_width()
+    fn overflowing(&self, words: String, bar_width: f32, window: &Window) -> bool {
+        let available = text_width(bar_width)
             - if self.panel.can_expand() {
-                EXPAND_SIZE
+                EXPAND_SPACE
             } else {
                 0.
             };
-        shaped.width > px(available)
+        shaped_width(window.text_system(), words) > px(available)
     }
 
     fn live_words(&self, overflowing: bool, colors: &Colors) -> impl IntoElement {
@@ -569,6 +588,7 @@ impl DictationBar {
         &self,
         hint: String,
         overflowing: bool,
+        bar_width: f32,
         reduce_motion: bool,
         colors: &Colors,
         cx: &mut Context<Self>,
@@ -606,14 +626,17 @@ impl DictationBar {
                 }
                 cx.emit(BarEvent::Cancel);
             }));
+        let expandable =
+            panel.can_expand() && (self.hovered || panel.expanded || !panel.words().is_empty());
         let center = div()
             .flex_1()
             .min_w_0()
             .h_full()
-            .px(px(TEXT_INSET))
+            .pl(px(TEXT_INSET))
+            .pr(px(if expandable { EXPAND_INSET } else { TEXT_INSET }))
             .flex()
             .items_center()
-            .gap(px(4.))
+            .gap(px(TEXT_GAP))
             .child(
                 div()
                     .id("dictation-status")
@@ -647,10 +670,9 @@ impl DictationBar {
                         }
                     }),
             )
-            .when(
-                panel.can_expand() && (self.hovered || panel.expanded || !panel.words().is_empty()),
-                |view| view.child(self.expand_button(colors, cx)),
-            );
+            .when(expandable, |view| {
+                view.child(self.expand_button(colors, cx))
+            });
         let stop_hovered = self.stop_hovered && recording;
         let live = colors.live;
         let trailing = div()
@@ -703,7 +725,7 @@ impl DictationBar {
                 }
             });
         div()
-            .w(px(BAR_WIDTH))
+            .w(px(bar_width))
             .flex_shrink_0()
             .h_full()
             .flex()
@@ -720,7 +742,7 @@ impl Render for DictationBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let dark = crate::ui::theme::is_dark(window);
         let colors = Colors::new(&theme(window), dark);
-        let font = TextStyle::default().font();
+        let bar_width = bar_width(&self.panel, cx);
         let container = size(&self.panel, cx);
         if window.viewport_size() != container {
             window.defer(cx, move |window, _| {
@@ -734,7 +756,7 @@ impl Render for DictationBar {
         let words = self.panel.words();
         let overflowing = self.panel.shows_words()
             && !self.panel.expanded_view()
-            && self.overflowing(&words, window, &font);
+            && self.overflowing(words, bar_width, window);
         let hint = self.panel.hint(cx);
         let dictation_label = crate::i18n::t_resolved("Dictation", cx);
         let height = bar_height(error_lines(&self.panel, cx));
@@ -792,21 +814,21 @@ impl Render for DictationBar {
                 })
                 .child(
                     div()
-                        .w(px(BAR_WIDTH))
+                        .w(px(bar_width))
                         .h(px(height))
                         .flex_shrink_0()
                         .flex()
                         .justify_center()
-                        .child(self.row(hint, overflowing, reduce_motion, &colors, cx)),
+                        .child(self.row(hint, overflowing, bar_width, reduce_motion, &colors, cx)),
                 );
             if reduce_motion || self.panel.error.is_some() {
-                card.w(px(BAR_WIDTH)).into_any_element()
+                card.w(px(bar_width)).into_any_element()
             } else {
                 card.with_animation(
                     "dictation-open",
                     Animation::new(Duration::from_millis(400)).with_easing(back_out),
-                    |card, delta| {
-                        card.w(px(COLLAPSED_WIDTH + (BAR_WIDTH - COLLAPSED_WIDTH) * delta))
+                    move |card, delta| {
+                        card.w(px(COLLAPSED_WIDTH + (bar_width - COLLAPSED_WIDTH) * delta))
                     },
                 )
                 .into_any_element()
@@ -868,6 +890,54 @@ mod tests {
                 ..recording()
             };
             assert_eq!(failed.hint(cx), "No speech detected. Please try again.");
+        });
+    }
+
+    #[gpui::test]
+    fn the_bar_fits_the_whole_hint_without_leaving_the_display(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            let short = Panel {
+                shortcut: "F5".into(),
+                ..recording()
+            };
+            assert_eq!(bar_width(&short, cx), BAR_WIDTH);
+            let long = Panel {
+                shortcut: "Ctrl+Alt+Shift+Super+Space".into(),
+                preview_enabled: true,
+                ..recording()
+            };
+            let width = bar_width(&long, cx);
+            let hint = shaped_width(
+                &WindowTextSystem::new(cx.text_system().clone()),
+                long.hint(cx),
+            );
+            assert!(text_width(width) - EXPAND_SPACE >= hint.as_f32());
+            for panel in [
+                Panel {
+                    phase: Phase::Starting,
+                    ..long.clone()
+                },
+                Panel {
+                    expanded: true,
+                    ..long.clone()
+                },
+                Panel {
+                    phase: Phase::Transcribing,
+                    ..long.clone()
+                },
+                Panel {
+                    error: Some("Microphone access is off.".into()),
+                    ..long.clone()
+                },
+            ] {
+                assert_eq!(bar_width(&panel, cx), width);
+            }
+            let endless = Panel {
+                shortcut: long.shortcut.repeat(20),
+                ..long
+            };
+            let display = cx.primary_display().unwrap().visible_bounds().size;
+            assert_eq!(size(&endless, cx).width, display.width);
         });
     }
 
