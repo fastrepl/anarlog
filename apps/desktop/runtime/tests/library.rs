@@ -67,6 +67,49 @@ async fn a_meeting_kind_refreshes_the_library_and_an_unknown_one_reads_as_none()
 }
 
 #[tokio::test]
+async fn opening_the_library_clears_the_kinds_of_deleted_notes() {
+    let directory = tempfile::tempdir().unwrap();
+    let profile = Profile {
+        database: directory.path().join("kinds.sqlite"),
+    };
+    let runtime = start(&profile).await;
+    runtime
+        .submit(|services| async move {
+            for sql in [
+                "INSERT INTO sessions(id,deleted_at) VALUES ('kept',NULL),('deleted','2026-09-01T00:00:00Z')",
+                "INSERT INTO session_meeting_kinds(session_id,kind) VALUES ('kept','interview'),('deleted','planning'),('purged','planning')",
+            ] {
+                services.executor.execute(sql.into(), vec![]).await.unwrap();
+            }
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    runtime.shutdown().await.unwrap();
+
+    let runtime = start(&profile).await;
+    let rows = runtime
+        .submit(|services| async move {
+            Ok(services
+                .executor
+                .execute(
+                    "SELECT session_id, kind FROM session_meeting_kinds".into(),
+                    vec![],
+                )
+                .await
+                .unwrap())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(rows, [json!({"session_id": "kept", "kind": "interview"})]);
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn tags_refresh_cached_pages_and_watch_without_modifying_notes() {
     let directory = tempfile::tempdir().unwrap();
     let profile = Profile {

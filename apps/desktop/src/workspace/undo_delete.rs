@@ -131,6 +131,14 @@ fn finalize(
         if rows.is_empty() {
             return Ok(());
         }
+        services
+            .executor
+            .execute(
+                "DELETE FROM session_meeting_kinds WHERE session_id = ? AND NOT EXISTS (SELECT 1 FROM sessions WHERE id = session_meeting_kinds.session_id AND deleted_at IS NULL)".into(),
+                vec![json!(id.0)],
+            )
+            .await
+            .map_err(failure)?;
         let fs = super::folders::filesystem(&services.vault);
         let session_id = id.0.clone();
         tokio::task::spawn_blocking(move || {
@@ -1330,6 +1338,53 @@ mod tests {
         settle(cx, |_| !deleted(&runtime, &session));
         assert_eq!(tombstones.get(), 1);
         drop(editor);
+        shut_down(&runtime, cx);
+    }
+
+    #[gpui::test]
+    fn undo_keeps_the_kind_of_meeting_and_its_expiry_removes_it(cx: &mut gpui::TestAppContext) {
+        let (_directory, runtime, workspace, cx) = workspace(cx);
+        let [session, other] = ["Hiring", "Roadmap"].map(|title| {
+            block_on(runtime.create_note(title.into()).unwrap().receive())
+                .unwrap()
+                .summary
+                .id
+        });
+        for (id, kind) in [(&session, "interview"), (&other, "planning")] {
+            execute(
+                &runtime,
+                "INSERT INTO session_meeting_kinds (session_id, kind) VALUES (?, ?)".into(),
+                vec![json!(id.0), json!(kind)],
+            );
+        }
+        let kind = |id: &SessionId| {
+            execute(
+                &runtime,
+                "SELECT kind FROM session_meeting_kinds WHERE session_id = ?".into(),
+                vec![json!(id.0)],
+            )
+            .first()
+            .map(|row| row["kind"].clone())
+        };
+        let dir = session_dir(&runtime, &session);
+        let delete = |cx: &mut VisualTestContext| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.delete_notes(std::slice::from_ref(&session), false, cx)
+            });
+            settle(cx, |_| deleted(&runtime, &session));
+        };
+
+        delete(cx);
+        assert_eq!(kind(&session), Some(json!("interview")));
+        workspace.update(cx, |workspace, cx| workspace.undo_deletion(&session.0, cx));
+        settle(cx, |_| !deleted(&runtime, &session));
+        assert_eq!(kind(&session), Some(json!("interview")));
+
+        delete(cx);
+        cx.executor().advance_clock(UNDO_TIMEOUT * 3);
+        settle(cx, |_| !dir.exists());
+        assert_eq!(kind(&session), None);
+        assert_eq!(kind(&other), Some(json!("planning")));
         shut_down(&runtime, cx);
     }
 

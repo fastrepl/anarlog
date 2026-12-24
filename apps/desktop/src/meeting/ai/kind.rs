@@ -235,7 +235,8 @@ pub(super) async fn save(
 ) -> Result<()> {
     let (sql, params) = match answer {
         Answer::Kind(kind) => (
-            "INSERT INTO session_meeting_kinds (session_id, kind) VALUES (?, ?)
+            "INSERT INTO session_meeting_kinds (session_id, kind)
+             SELECT id, ?2 FROM sessions WHERE id = ?1 AND deleted_at IS NULL
              ON CONFLICT(session_id) DO UPDATE SET kind = excluded.kind,
                  updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
              WHERE kind <> excluded.kind",
@@ -265,6 +266,56 @@ mod tests {
     use super::*;
 
     const SUMMARY: &str = "Pricing\n\n- Ship the page on Thursday";
+
+    #[tokio::test]
+    async fn a_kind_arriving_after_its_note_was_deleted_is_not_saved() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let execute = async |sql: &'static str| {
+            runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute(sql.into(), vec![])
+                        .await
+                        .map_err(failure)
+                })
+                .unwrap()
+                .receive()
+                .await
+                .unwrap()
+        };
+        execute(
+            "INSERT INTO sessions (id, deleted_at)
+             VALUES ('live', NULL), ('deleted', '2026-12-24'), ('undoable', '2026-12-24')",
+        )
+        .await;
+        execute(
+            "INSERT INTO session_meeting_kinds (session_id, kind) VALUES ('undoable', 'planning')",
+        )
+        .await;
+        for id in ["live", "deleted", "undoable", "purged"] {
+            save(
+                &runtime,
+                SessionId(id.into()),
+                Answer::Kind(MeetingKind::Interview),
+            )
+            .await
+            .unwrap();
+        }
+        assert_eq!(
+            execute("SELECT session_id, kind FROM session_meeting_kinds ORDER BY session_id").await,
+            [
+                json!({"session_id": "live", "kind": "interview"}),
+                json!({"session_id": "undoable", "kind": "planning"}),
+            ]
+        );
+        runtime.shutdown().await.unwrap();
+    }
 
     #[test]
     fn the_note_type_is_read_and_never_left_in_the_summary() {
