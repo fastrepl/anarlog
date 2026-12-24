@@ -1,9 +1,14 @@
-use gpui::{Context, Pixels, Size, Window, px, size};
+use std::time::{Duration, Instant};
+
+use gpui::{App, Context, Pixels, Size, Task, Window, px, size};
 
 use super::{layout::folders_column_width, navigation::Route, shell::WorkspaceView};
 use crate::platform::windows::{
     FloatingFrame, FloatingPlacement, MAIN_MIN_WIDTH, floating_placement, set_floating_frame,
 };
+
+const SLIDE: Duration = Duration::from_millis(200);
+const NATIVE_LAG: Duration = Duration::from_millis(80);
 
 #[derive(Clone, Copy)]
 struct Span {
@@ -30,53 +35,197 @@ impl Widened {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Default, PartialEq)]
 enum Beside {
-    Nothing,
+    #[default]
+    Home,
     HomeSidebar,
     SettingsNavigation,
+    OtherPage,
+}
+
+impl Beside {
+    fn shown(self) -> f32 {
+        f32::from(self == Self::HomeSidebar)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Resize {
+    closed: f32,
+    open: f32,
+    to: Span,
+    asked: Option<Instant>,
+}
+
+impl Resize {
+    fn expects(&self, width: f32) -> bool {
+        [self.closed, self.open]
+            .iter()
+            .any(|rest| (rest - width).abs() < 1.)
+    }
+
+    fn waiting(&self, width: f32, now: Instant) -> bool {
+        (self.to.width - width).abs() >= 1.
+            && self
+                .asked
+                .is_some_and(|asked| now.saturating_duration_since(asked) < NATIVE_LAG)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Slide {
+    start: Option<Instant>,
+    from: f32,
+    to: f32,
+    resize: Option<Resize>,
+}
+
+impl Slide {
+    fn progress(&self, now: Instant) -> f32 {
+        self.start.map_or(0., |start| {
+            let elapsed = now.saturating_duration_since(start);
+            1. - (1. - elapsed.div_duration_f32(SLIDE).min(1.)).powi(3)
+        })
+    }
+
+    fn shown(&self, now: Instant) -> f32 {
+        self.from + (self.to - self.from) * self.progress(now)
+    }
+}
+
+pub(super) struct SidebarSlide {
+    pub shown: f32,
+    pub spare: f32,
 }
 
 #[derive(Default)]
 pub(super) struct PageWidth {
     settings: bool,
-    fitted: Option<(Beside, bool, f32, Option<Size<Pixels>>)>,
+    beside: Beside,
+    fitted: Option<(bool, f32, Option<Size<Pixels>>)>,
     for_sidebar: Option<Widened>,
     for_settings: Option<Widened>,
     pending: Option<Span>,
+    slide: Option<Slide>,
+    native_wait: Option<Task<()>>,
+}
+
+fn native_width(window: &Window, cx: &App) -> f32 {
+    f32::from(window.viewport_size().width) * crate::zoom::factor(cx)
 }
 
 impl WorkspaceView {
     pub(super) fn window_bounds_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.page_width.pending = None;
+        let width = native_width(window, cx);
+        let state = &mut self.page_width;
+        state.pending = None;
+        if let Some(resize) = state.slide.and_then(|slide| slide.resize)
+            && !resize.expects(width)
+        {
+            state.slide = None;
+            state.fitted = None;
+        }
         self.fit_page(self.page_width.settings, window, cx);
+    }
+
+    pub(super) fn sidebar_sliding(&self) -> bool {
+        self.page_width.slide.is_some()
+    }
+
+    pub(super) fn slide_sidebar(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<SidebarSlide> {
+        let state = &mut self.page_width;
+        let slide = state.slide.as_mut()?;
+        let now = cx.background_executor().now();
+        let width = native_width(window, cx);
+        let mut waiting = slide
+            .resize
+            .is_some_and(|resize| resize.waiting(width, now));
+        if slide.start.is_none() && !waiting {
+            slide.start = Some(now);
+        }
+        let done = slide.progress(now) == 1.;
+        if let Some(resize) = &mut slide.resize
+            && done
+            && resize.asked.is_none()
+        {
+            resize.asked = Some(now);
+            state.pending = Some(resize.to);
+            state.for_sidebar = None;
+            let wanted = px(resize.to.width / crate::zoom::factor(cx));
+            window.resize(size(wanted, window.viewport_size().height));
+            waiting = resize.waiting(width, now);
+        }
+        if done && !waiting {
+            state.slide = None;
+            return None;
+        }
+        if !waiting {
+            state.native_wait = None;
+            window.request_animation_frame();
+        } else if state.native_wait.is_none() {
+            state.native_wait = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(NATIVE_LAG).await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            }));
+        }
+        let shown = slide.shown(now);
+        let spare = slide.resize.map_or(0., |Resize { closed, open, .. }| {
+            width - closed - (open - closed) * shown
+        });
+        Some(SidebarSlide {
+            shown,
+            spare: spare.max(0.) / crate::zoom::factor(cx),
+        })
     }
 
     pub(crate) fn fit_page(&mut self, settings: bool, window: &mut Window, cx: &mut Context<Self>) {
         let beside = if settings {
             Beside::SettingsNavigation
-        } else if self.home_sidebar && self.current_route() == Route::Home {
+        } else if self.current_route() != Route::Home {
+            Beside::OtherPage
+        } else if self.home_sidebar {
             Beside::HomeSidebar
         } else {
-            Beside::Nothing
+            Beside::Home
         };
         let resizable = !window.is_fullscreen() && !window.is_maximized();
         let factor = crate::zoom::factor(cx);
         let screen = window
             .display(cx)
             .map(|display| display.visible_bounds().size);
-        let fitted = Some((beside, resizable, factor, screen));
+        let fitted = Some((resizable, factor, screen));
         let state = &mut self.page_width;
         state.settings = settings;
-        if state.fitted == fitted {
+        if state.beside == beside && state.fitted == fitted {
             return;
         }
         state.fitted = fitted;
+        let was = std::mem::replace(&mut state.beside, beside);
+        let interrupted = state.slide.take();
+        state.native_wait = None;
+        let start = cx.background_executor().now();
+        let toggled = matches!(
+            (was, beside),
+            (Beside::Home, Beside::HomeSidebar) | (Beside::HomeSidebar, Beside::Home)
+        );
+        let still = cx.reduce_motion() || (!cx.is_test() && crate::platform::os::reduce_motion());
+        let slide = (toggled && !still).then(|| Slide {
+            start: Some(start),
+            from: interrupted.map_or(was.shown(), |slide| slide.shown(start)),
+            to: beside.shown(),
+            resize: None,
+        });
         if !resizable {
+            state.slide = slide;
             return;
         }
         let column = match beside {
-            Beside::Nothing => 0.,
+            Beside::Home | Beside::OtherPage => 0.,
             Beside::HomeSidebar => folders_column_width(cx),
             Beside::SettingsNavigation => f32::from(crate::product::navigation_width()),
         };
@@ -85,10 +234,13 @@ impl WorkspaceView {
         let placement = floating_placement(window, cx).filter(|_| !cfg!(target_os = "linux"));
         let viewport = window.viewport_size();
         let width = f32::from(viewport.width) * factor;
-        let now = state.pending.unwrap_or(Span {
+        let current = state.pending.unwrap_or(Span {
             x: placement.map_or(0., |placement| placement.frame.x),
             width,
         });
+        let now = interrupted
+            .and_then(|slide| slide.resize)
+            .map_or(current, |resize| resize.to);
         let frame = |placement: FloatingPlacement, span: Span| FloatingFrame {
             x: span.x,
             width: placement.frame.width
@@ -123,6 +275,7 @@ impl WorkspaceView {
                 .and_then(|widened| widened.undo(from))
                 .unwrap_or(from)
         };
+        let for_sidebar = state.for_sidebar;
         let next = if settings {
             widen(&mut state.for_settings, now)
         } else {
@@ -137,8 +290,28 @@ impl WorkspaceView {
             width: next.width.max(minimum),
             ..next
         };
-        let moved = (next.x - now.x).abs() >= 1.;
-        if !moved && (next.width - now.width).abs() < 0.5 {
+        let resized = (next.width - now.width).abs() >= 0.5;
+        let opening = beside == Beside::HomeSidebar;
+        state.slide = slide
+            .filter(|slide| slide.from != slide.to && (next.x - now.x).abs() < 1.)
+            .map(|slide| Slide {
+                start: slide
+                    .start
+                    .filter(|_| !resized || !opening || (next.width - width).abs() < 1.),
+                resize: resized.then(|| Resize {
+                    closed: now.width.min(next.width),
+                    open: now.width.max(next.width),
+                    to: next,
+                    asked: opening.then_some(start),
+                }),
+                ..slide
+            });
+        if resized && !opening && state.slide.is_some() {
+            state.for_sidebar = for_sidebar;
+            return;
+        }
+        let moved = (next.x - current.x).abs() >= 1.;
+        if !moved && (next.width - current.width).abs() < 0.5 {
             return;
         }
         state.pending = Some(next);

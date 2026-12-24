@@ -663,18 +663,20 @@ impl ChatView {
         if !session && !home && self.sidebar_width == 0. {
             return width;
         }
-        let mut beside = if self.note.is_some() {
+        let page = if self.note.is_some() {
             crate::note_window::NOTE_MIN_WIDTH
         } else {
             crate::workspace::navigation::NOTE_SURFACE_MIN_WIDTH
         };
-        if session || home {
-            beside += self.sidebar_width;
-        }
-        if total < beside + RIGHT_PANEL_MIN_WIDTH {
+        let (sidebar, shown) = if session || home {
+            (self.sidebar_width, self.sidebar_shown)
+        } else {
+            (0., 0.)
+        };
+        if total < page + sidebar + RIGHT_PANEL_MIN_WIDTH {
             return 0.;
         }
-        width.min(total - beside)
+        width.min(total - page - shown)
     }
 
     fn toolbar_button(
