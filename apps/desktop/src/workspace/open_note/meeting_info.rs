@@ -1246,6 +1246,7 @@ impl MeetingInfo {
                 round_button("edit-date", "workspace/PencilIcon.svg", colors)
                     .a11y_button(edit_date.text)
                     .a11y_language(edit_date.locale)
+                    .hover(move |style| style.bg(colors.accent).text_color(colors.foreground))
                     .on_click(cx.listener(|this, _, window, cx| this.edit_date(window, cx))),
             )
             .into_any_element()
@@ -1972,7 +1973,6 @@ fn round_button(id: &'static str, path: &'static str, colors: Theme) -> gpui::St
         .justify_center()
         .text_color(muted)
         .cursor_pointer()
-        .hover(move |style| style.bg(colors.accent).text_color(colors.foreground))
         .child(
             icon(path, 16., muted)
                 .group_hover(id, move |style| style.text_color(colors.foreground)),
