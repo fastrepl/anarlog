@@ -195,15 +195,7 @@ fn quick_sidebar_toggles_settle_on_the_last_state() {
     let app = Harness::start();
     let toggle = |times| {
         for _ in 0..times {
-            app.app.update(|cx| {
-                app.window
-                    .update(cx, |root, _, cx| {
-                        root.workspace()
-                            .clone()
-                            .update(cx, |workspace, cx| workspace.toggle_sidebar(cx))
-                    })
-                    .unwrap()
-            });
+            toggle_sidebar(&app);
         }
         app.settle();
     };
@@ -216,6 +208,213 @@ fn quick_sidebar_toggles_settle_on_the_last_state() {
     assert_eq!(window_size(&app), (709., 606.));
     toggle(1);
     assert_eq!(window_size(&app), (500., 606.));
+}
+
+fn slide(app: &Harness, frames: usize) -> Vec<(f32, gpui::accesskit::Rect)> {
+    (0..frames)
+        .map(|_| {
+            app.platform
+                .dispatcher
+                .advance_clock(std::time::Duration::from_millis(16));
+            app.platform.dispatcher.run_until_parked();
+            let list = app.tree().find(Role::List, "Timeline").raw().bounds();
+            (window_size(app).0, list.unwrap())
+        })
+        .collect()
+}
+
+fn toggle_sidebar(app: &Harness) {
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |root, _, cx| {
+                root.workspace()
+                    .clone()
+                    .update(cx, |workspace, cx| workspace.toggle_sidebar(cx))
+            })
+            .unwrap()
+    });
+}
+
+#[test]
+fn the_sidebar_slides_in_and_out_without_squeezing_home() {
+    let app = Harness::start();
+    for (closed, open) in [(500., 709.), (1280., 1280.)] {
+        resize(&app, closed, 606.);
+        let list = app.tree().find(Role::List, "Timeline").raw().bounds();
+        let list = list.unwrap();
+        for ends in [[closed, open], [open, closed]] {
+            toggle_sidebar(&app);
+            let frames = slide(&app, 16);
+            let moving = |x: f64| (x - list.x0) > 10. && (x - frames[15].1.x0).abs() > 10.;
+            assert!(frames.iter().filter(|(_, now)| moving(now.x0)).count() > 2);
+            for (width, now) in &frames {
+                assert!((now.width() - list.width()).abs() < 1., "{now:?}");
+                assert!(now.x1 <= f64::from(*width), "{now:?} in {width}");
+            }
+            let end = frames[15].1.x0;
+            for pair in frames.windows(2) {
+                let (before, after) = (pair[0].1.x0, pair[1].1.x0);
+                assert!((end - after).abs() <= (end - before).abs(), "{pair:?}");
+            }
+            assert_eq!(frames[15].0, ends[1]);
+        }
+        app.settle();
+        let after = app.tree().find(Role::List, "Timeline").raw().bounds();
+        assert_eq!(after.unwrap(), list);
+    }
+}
+
+#[test]
+fn a_sidebar_slide_cut_short_leaves_the_window_as_it_would_have_ended() {
+    let app = Harness::start();
+    resize(&app, 500., 606.);
+    toggle_sidebar(&app);
+    let opening = slide(&app, 4)[3];
+    toggle_sidebar(&app);
+    let closing = slide(&app, 1)[0];
+    assert!(
+        closing.1.x0 <= opening.1.x0 && closing.1.x0 > 60.,
+        "{closing:?}"
+    );
+    app.settle();
+    assert_eq!(window_size(&app).0, 500.);
+
+    toggle_sidebar(&app);
+    slide(&app, 4);
+    app.open(Route::Session(SessionId("s-sync".into())));
+    assert_eq!(window_size(&app).0, 709.);
+    app.open(Route::Home);
+    toggle_sidebar(&app);
+    slide(&app, 4);
+    app.keys(&["secondary-,"]);
+    assert_eq!(window_size(&app).0, 725.);
+    app.press(app.tree().find(Role::Button, "Go home").id);
+    assert_eq!(window_size(&app).0, 500.);
+
+    for closing in [true, false] {
+        toggle_sidebar(&app);
+        if closing {
+            app.settle();
+            toggle_sidebar(&app);
+        }
+        slide(&app, 4);
+        app.open(Route::Calendar);
+        assert_eq!(window_size(&app).0, 709.);
+        app.open(Route::Home);
+        app.settle();
+        assert_eq!(window_size(&app).0, if closing { 500. } else { 709. });
+    }
+    toggle_sidebar(&app);
+    app.settle();
+    assert_eq!(window_size(&app).0, 500.);
+
+    toggle_sidebar(&app);
+    slide(&app, 4);
+    resize(&app, 800., 606.);
+    assert_eq!(window_size(&app).0, 800.);
+    toggle_sidebar(&app);
+    app.settle();
+    assert_eq!(window_size(&app).0, 800., "a new width is kept");
+
+    let report = |maximized, width| {
+        app.platform
+            .window(app.window.into())
+            .borrow_mut()
+            .maximized = maximized;
+        app.app.update(|cx| {
+            app.window
+                .update(cx, |_, window, cx| {
+                    window.resize(gpui::size(gpui::px(width), gpui::px(606.)));
+                    window.bounds_changed(cx);
+                })
+                .unwrap()
+        });
+    };
+    let maximize = |maximized, width| {
+        report(maximized, width);
+        app.settle();
+    };
+    resize(&app, 500., 606.);
+    toggle_sidebar(&app);
+    app.settle();
+    toggle_sidebar(&app);
+    slide(&app, 4);
+    maximize(true, 1920.);
+    maximize(false, 709.);
+    assert_eq!(window_size(&app).0, 500.);
+
+    toggle_sidebar(&app);
+    app.settle();
+    toggle_sidebar(&app);
+    slide(&app, 4);
+    report(false, 800.);
+    maximize(false, 709.);
+    maximize(true, 1600.);
+    maximize(false, 709.);
+    for _ in 0..2 {
+        assert_eq!(window_size(&app).0, 709., "a width set by hand is kept");
+        toggle_sidebar(&app);
+        app.settle();
+    }
+    assert_eq!(window_size(&app).0, 709., "a width set by hand is kept");
+    resize(&app, 500., 606.);
+
+    for case in 0..8 {
+        let [state_first, reopened, later] = [1, 2, 4].map(|bit| case & bit != 0);
+        toggle_sidebar(&app);
+        app.settle();
+        toggle_sidebar(&app);
+        slide(&app, 4);
+        report(false, 800.);
+        if later {
+            app.settle();
+        }
+        report(state_first, if state_first { 800. } else { 1600. });
+        maximize(true, 1600.);
+        if reopened {
+            toggle_sidebar(&app);
+            app.settle();
+        }
+        report(!state_first, if state_first { 1600. } else { 800. });
+        maximize(false, 800.);
+        assert_eq!(window_size(&app).0, 800.);
+        resize(&app, 709., 606.);
+        if reopened {
+            toggle_sidebar(&app);
+            app.settle();
+        }
+        assert_eq!(window_size(&app).0, 709., "a width set by hand is kept");
+        resize(&app, 500., 606.);
+    }
+
+    for case in 0..6 {
+        let (state_first, toggles) = (case % 2 == 1, case / 2);
+        toggle_sidebar(&app);
+        app.settle();
+        toggle_sidebar(&app);
+        slide(&app, 4);
+        report(state_first, if state_first { 709. } else { 1600. });
+        maximize(true, 1600.);
+        for _ in 0..toggles {
+            toggle_sidebar(&app);
+            app.settle();
+        }
+        report(!state_first, if state_first { 1600. } else { 709. });
+        maximize(false, 709.);
+        if toggles == 1 {
+            assert_eq!(window_size(&app).0, 709.);
+            toggle_sidebar(&app);
+            app.settle();
+        }
+        assert_eq!(window_size(&app).0, 500.);
+    }
+
+    app.app.update(|cx| cx.set_reduce_motion(true));
+    toggle_sidebar(&app);
+    let first = slide(&app, 1)[0];
+    assert_eq!(first.0, 709., "nothing moves");
+    app.settle();
+    assert_eq!(slide(&app, 1)[0], first, "nothing moves");
 }
 
 #[test]

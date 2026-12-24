@@ -1,6 +1,7 @@
-import { documentLanguage, landingAlternates } from "../landing-languages";
 import {
   getCanonicalUrl,
+  getFaqPageJsonLd,
+  getPageLocale,
   getSoftwareApplicationJsonLd,
   getStructuredDataGraph,
 } from "../seo";
@@ -73,22 +74,14 @@ export function landingHead(
       { name: "twitter:description", content: description },
       { name: "twitter:url", content: url },
     ],
-    links: [{ rel: "canonical", href: url }, ...landingAlternates],
+    links: [{ rel: "canonical", href: url }],
     scripts: [
       {
         type: "application/ld+json",
         children: JSON.stringify(
           getStructuredDataGraph([
             getSoftwareApplicationJsonLd({ url, description }),
-            {
-              "@type": "FAQPage",
-              inLanguage: documentLanguage(path),
-              mainEntity: faqs.map(({ question, answer }) => ({
-                "@type": "Question",
-                name: question,
-                acceptedAnswer: { "@type": "Answer", text: answer },
-              })),
-            },
+            { ...getFaqPageJsonLd(faqs), inLanguage: getPageLocale(path) },
           ]),
         ),
       },

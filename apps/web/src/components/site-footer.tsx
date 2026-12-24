@@ -7,7 +7,7 @@ import { cn } from "@anlg/utils";
 import { AnarlogLogo } from "@/components/anarlog-logo";
 import { openCookiePreferences } from "@/components/cookie-consent-banner";
 import { fetchUser } from "@/functions/auth";
-import { landingLanguages } from "@/lib/landing-languages";
+import { localeHubs } from "@/lib/seo";
 
 const linkClass =
   "text-brand-dark hover:text-fg w-fit text-sm hover:underline hover:decoration-dotted hover:underline-offset-4";
@@ -152,19 +152,19 @@ export function SiteFooter({
           className="text-brand-dark mx-auto flex max-w-6xl flex-wrap items-center gap-x-4 gap-y-2 px-4 pt-10 md:px-8"
         >
           <Globe size={16} aria-hidden="true" />
-          {landingLanguages.map(({ lang, label, path }) => (
+          {localeHubs.map(({ locale, name, path }) => (
             <Link
-              key={lang}
+              key={locale}
               to={path}
-              lang={lang}
-              hrefLang={lang}
+              lang={locale}
+              hrefLang={locale}
               activeOptions={{ exact: true }}
               activeProps={{
                 className: "font-semibold underline underline-offset-4",
               }}
               className={linkClass}
             >
-              {label}
+              {name}
             </Link>
           ))}
         </nav>

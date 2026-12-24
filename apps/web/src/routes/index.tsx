@@ -9,7 +9,6 @@ import {
   desktopSchemeSchema,
 } from "@/functions/desktop-flow";
 import { getGitHubStars } from "@/functions/github";
-import { landingAlternates } from "@/lib/landing-languages";
 import {
   ROOT_DESCRIPTION,
   getCanonicalUrl,
@@ -17,14 +16,6 @@ import {
   getSoftwareApplicationJsonLd,
   getStructuredDataGraph,
 } from "@/lib/seo";
-
-const featureList = [
-  "Bot-free meeting capture",
-  "Fully offline notes",
-  "On-device or bring-your-own-key AI",
-  "Local-first storage",
-  "Open source foundations",
-];
 
 const monthlyPrices = MARKETING_PLAN_TIERS.flatMap((plan) => {
   if (plan.price.kind === "free") return [0];
@@ -100,10 +91,7 @@ export const Route = createFileRoute("/")({
   component: Component,
   loader: async () => ({ githubStars: await getGitHubStars() }),
   head: () => ({
-    links: [
-      { rel: "canonical", href: getCanonicalUrl() },
-      ...landingAlternates,
-    ],
+    links: [{ rel: "canonical", href: getCanonicalUrl() }],
     scripts: [
       {
         type: "application/ld+json",
@@ -117,7 +105,6 @@ export const Route = createFileRoute("/")({
             },
             getSoftwareApplicationJsonLd({
               description: ROOT_DESCRIPTION,
-              featureList,
               aggregateOffer,
             }),
           ]),

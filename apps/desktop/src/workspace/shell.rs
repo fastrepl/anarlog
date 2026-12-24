@@ -1625,7 +1625,15 @@ impl WorkspaceView {
         .detach();
     }
 
-    fn show_page(&mut self, page: LibraryPage, cx: &mut Context<Self>) {
+    pub(super) fn show_page(&mut self, mut page: LibraryPage, cx: &mut Context<Self>) {
+        if !self.deletions.is_empty() {
+            page.items = page
+                .items
+                .iter()
+                .filter(|item| !self.undo_offered(&item.id))
+                .cloned()
+                .collect();
+        }
         if self
             .page
             .as_ref()

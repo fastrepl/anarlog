@@ -382,7 +382,7 @@ impl WorkspaceView {
                 .pl(gutter - left)
                 .flex()
                 .items_center()
-                .when(with_control, |row| {
+                .when(with_control && !self.sidebar_sliding(), |row| {
                     row.child(self.toolbar_leading(window, cx))
                 })
                 .child(crate::platform::windows::title_area()),
