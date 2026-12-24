@@ -224,7 +224,7 @@ async fn uses_hosted_llm(
     preferences: &crate::meeting::config::Preferences,
 ) -> bool {
     let provider = preferences.text("current_llm_provider");
-    if provider == "scaleway" {
+    if matches!(provider.as_str(), "scaleway" | "aimlapi") {
         return false;
     }
     if provider.is_empty() || preferences.text("current_llm_model").is_empty() {
@@ -507,6 +507,9 @@ impl Snapshot {
         clear_inline_key: bool,
     ) -> Result<Value> {
         if !base.is_empty() {
+            if provider == "aimlapi" && !owhisper_client::AimlapiAdapter::is_valid_base(base) {
+                return Err(failure("Use the HTTPS endpoint at api.aimlapi.com."));
+            }
             if provider == "scaleway" && !owhisper_client::ScalewayAdapter::is_valid_base(base) {
                 return Err(failure("Use the HTTPS endpoint at api.scaleway.ai."));
             }
@@ -2097,6 +2100,9 @@ impl ProviderView {
             return;
         }
         let base_url = self.discovery_base(&provider);
+        if provider == "aimlapi" && !owhisper_client::AimlapiAdapter::is_valid_base(&base_url) {
+            return;
+        }
         if provider == "scaleway" && !owhisper_client::ScalewayAdapter::is_valid_base(&base_url) {
             return;
         }
@@ -4936,6 +4942,14 @@ impl ProviderView {
             Some(host_of(&self.stored_base(id)).into())
         } else if connected {
             Some(crate::i18n::t("Key saved", cx).into())
+        } else if id == "aimlapi" {
+            Some(
+                match self.kind {
+                    ProviderKind::Stt => "During and after recording, Anarlog sends audio chunks and language preferences to AI/ML API for transcription with Deepgram Nova-3. Usage is billed to your API key.",
+                    ProviderKind::Llm => "Anarlog uses your API key to list models at api.aimlapi.com. AI/ML API receives chat or summary context, including messages, notes, transcripts, participants and dictionary terms. Chat tools can also send other meetings, contacts and calendar events.",
+                }
+                .into(),
+            )
         } else if id == "scaleway" {
             Some(
                 match self.kind {

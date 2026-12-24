@@ -85,6 +85,7 @@ pub fn supports_live_models(kind: ProviderKind, provider: &str) -> bool {
                 | "fireworks"
                 | "cloudflare_workers_ai"
                 | "cerebras"
+                | "aimlapi"
                 | "scaleway"
                 | "lmstudio"
                 | "unsloth"
@@ -512,6 +513,7 @@ pub async fn fetch_models(
                     "openai" => Some(is_openai_chat_item as fn(&str, &Value) -> bool),
                     "mistral" => Some(is_mistral_chat_item as fn(&str, &Value) -> bool),
                     "together" => Some(is_together_chat_item as fn(&str, &Value) -> bool),
+                    "aimlapi" => Some(is_aimlapi_chat_item as fn(&str, &Value) -> bool),
                     "scaleway" => Some(is_scaleway_chat_item as fn(&str, &Value) -> bool),
                     _ => None,
                 };
@@ -1300,6 +1302,10 @@ fn is_together_chat_item(id: &str, item: &Value) -> bool {
         return model_type.eq_ignore_ascii_case("chat");
     }
     !is_vertex_non_chat_id(id)
+}
+
+fn is_aimlapi_chat_item(_: &str, item: &Value) -> bool {
+    item["type"] == "openai/chat-completions"
 }
 
 fn is_scaleway_chat_item(id: &str, item: &Value) -> bool {
@@ -2109,6 +2115,47 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn aimlapi_lists_only_chat_completions_with_the_user_key() {
+        let server = MockServer::start().await;
+        assert!(
+            fetch_models(
+                ProviderKind::Llm,
+                "aimlapi",
+                &server.uri(),
+                Some(" "),
+                Some("cloud-token")
+            )
+            .await
+            .is_empty()
+        );
+        assert!(server.received_requests().await.unwrap().is_empty());
+        Mock::given(method("GET"))
+            .and(path("/models"))
+            .and(header("authorization", "Bearer llm-key"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({"data":[
+                    {"id":"deepgram/nova-3","type":"stt"},
+                    {"id":"openai/gpt-4.1-mini","type":"openai/responses"},
+                    {"id":"openai/gpt-4.1-mini","type":"openai/chat-completions"},
+                    {"id":"image-model","type":"image"}
+                ]})),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let models = fetch_models(
+            ProviderKind::Llm,
+            "aimlapi",
+            &server.uri(),
+            Some("llm-key"),
+            None,
+        )
+        .await;
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].id, "openai/gpt-4.1-mini");
     }
 
     #[tokio::test]
