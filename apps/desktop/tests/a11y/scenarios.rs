@@ -1602,18 +1602,13 @@ fn text_typed_in_a_new_note_before_it_is_stored_is_kept_and_saved() {
             assert!(app.tree().outline().contains("budget"));
             sql("DROP TRIGGER refuse_note");
         }
-        let stored = (0..50).any(|_| {
-            app.platform
-                .dispatcher
-                .advance_clock(std::time::Duration::from_secs(1));
-            std::thread::sleep(std::time::Duration::from_millis(100));
-            app.settle();
-            if refused && let Some(keep) = app.tree().try_find(Role::Button, "Keep this version") {
+        app.until("the typed text stored", |tree| {
+            if refused && let Some(keep) = tree.try_find(Role::Button, "Keep this version") {
                 app.press(keep.id);
             }
-            !sql("SELECT id FROM session_documents WHERE body LIKE '%budget%'").is_empty()
+            (!sql("SELECT id FROM session_documents WHERE body LIKE '%budget%'").is_empty())
+                .then_some(())
         });
-        assert!(stored, "{refused}: {}", app.tree().outline());
     }
 }
 
