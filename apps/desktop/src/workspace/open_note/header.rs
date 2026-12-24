@@ -80,6 +80,9 @@ impl NoteView {
         };
         let calendar = |name: SharedString| {
             info("note-calendar", name.clone())
+                .tab_index(0)
+                .focus_visible(|s| s.underline())
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                 .max_w_full()
                 .text_color(colors.foreground)
                 .child(icon("editor/Calendar04Icon.svg", 14., colors.foreground))

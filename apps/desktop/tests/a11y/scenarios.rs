@@ -2550,6 +2550,15 @@ fn the_event_in_a_note_opens_meeting_info_without_a_participant() {
     );
     app.keys(&["escape"]);
     assert!(app.tree().try_find(Role::Group, "Meeting info").is_none());
+    for key in ["enter", "space"] {
+        app.focus(app.tree().find(Role::Button, "Hiring debrief").id);
+        app.key_press(key);
+        app.tree().find(Role::Group, "Meeting info");
+        app.keys(&["escape"]);
+        let tree = app.tree();
+        assert!(tree.try_find(Role::Group, "Meeting info").is_none());
+        assert_eq!(tree.focused().label(), "Hiring debrief", "{key}");
+    }
 }
 
 #[test]
