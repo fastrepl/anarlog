@@ -142,6 +142,7 @@ pub struct ChatView {
     pub(crate) markdown: markdown::Interaction,
     right_fraction: f32,
     sidebar_width: f32,
+    sidebar_shown: f32,
     revealed_at: Option<std::time::Instant>,
     reveals: u64,
     panel_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
@@ -243,6 +244,7 @@ impl ChatView {
             markdown: markdown::Interaction::default(),
             right_fraction: 0.3,
             sidebar_width: 0.,
+            sidebar_shown: 0.,
             revealed_at: None,
             reveals: 0,
             panel_bounds: Default::default(),
@@ -267,8 +269,9 @@ impl ChatView {
         self.toasts = Some(toasts);
     }
 
-    pub(crate) fn set_sidebar_width(&mut self, width: f32) {
+    pub(crate) fn set_sidebar_width(&mut self, width: f32, shown: f32) {
         self.sidebar_width = width;
+        self.sidebar_shown = shown;
     }
 
     pub fn mode(&self) -> ChatMode {
