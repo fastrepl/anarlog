@@ -8,7 +8,8 @@ use serde_json::json;
 
 use super::shell::WorkspaceView;
 use crate::ui::a11y::Accessible;
-use crate::ui::theme::{MEDIUM, is_dark, radius, theme};
+use crate::ui::components::{Button, ButtonVariant};
+use crate::ui::theme::{is_dark, radius, theme};
 
 pub(super) const REPOSITORY: &str = "https://github.com/fastrepl/anarlog";
 const ANSWERED_KEY: &str = "github_star_prompt_answered";
@@ -281,6 +282,7 @@ impl WorkspaceView {
                         .border_1()
                         .border_color(
                             if self.star_prompt.star.is_focused(window)
+                                && window.last_input_was_keyboard()
                                 && self.star_prompt.starring.is_none()
                             {
                                 colors.ring
@@ -289,30 +291,18 @@ impl WorkspaceView {
                             },
                         )
                         .child(
-                            div()
-                                .id("github-star-prompt-star")
+                            Button::new("github-star-prompt-star", ButtonVariant::Raised, &colors)
                                 .debug_selector(|| "github-star-prompt-star".into())
                                 .track_focus(&self.star_prompt.star)
                                 .a11y_button(star.text)
                                 .a11y_language(star.locale)
-                                .h(px(28.))
-                                .px_3()
-                                .rounded(radius::FULL)
-                                .flex()
-                                .items_center()
+                                .px(px(11.))
                                 .gap_1p5()
-                                .text_xs()
-                                .line_height(px(16.))
-                                .font_weight(MEDIUM)
-                                .cursor_pointer()
-                                .bg(colors.foreground)
-                                .text_color(colors.background)
-                                .hover(|style| style.bg(colors.foreground.opacity(0.9)))
                                 .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                                     this.hover_star(*hovered, cx)
                                 }))
                                 .on_click(cx.listener(|this, _, _, cx| this.star(cx)))
-                                .child(self.star_icon(colors.background, window))
+                                .child(self.star_icon(colors.foreground, window))
                                 .child(star.text),
                         ),
                 )
@@ -355,9 +345,9 @@ impl WorkspaceView {
         } = self.star_prompt;
         let starring = self.star_prompt.starring.is_some();
         let amber: Hsla = if is_dark(window) {
-            rgb(0xd97706)
-        } else {
             rgb(0xfbbf24)
+        } else {
+            rgb(0xd97706)
         }
         .into();
         let icon = div().relative().size(px(14.)).flex_shrink_0();

@@ -17,7 +17,7 @@ const HOME_COLUMN_WIDTH: f32 = 640.;
 const SIDEBAR_GAP: f32 = 4.;
 const PAGE_DIVIDER: f32 = 1.;
 
-pub(super) fn folders_column_width(cx: &gpui::App) -> f32 {
+pub(super) fn sidebar_column_width(cx: &gpui::App) -> f32 {
     f32::from(crate::zoom::sidebar_min_width(cx)) + 2. * SIDEBAR_GAP + PAGE_DIVIDER
 }
 
@@ -311,14 +311,10 @@ impl Render for WorkspaceView {
             self.focus.focus(window, cx);
         }
         let sidebar_width = f32::from(crate::zoom::sidebar_min_width(cx));
-        let folders_width = if folders_column {
-            folders_column_width(cx)
-        } else {
-            0.
-        };
-        let folders_shown = folders_width * shown;
+        let column_width = if column { sidebar_column_width(cx) } else { 0. };
+        let column_shown = column_width * shown;
         self.chat.update(cx, |chat, _| {
-            chat.set_sidebar_width(folders_width, folders_shown)
+            chat.set_sidebar_width(column_width, column_shown)
         });
         let chat_width = crate::chat::reserved_width(&self.chat, window, cx);
         let resource_nav = match route {
@@ -374,7 +370,7 @@ impl Render for WorkspaceView {
             Some(if sliding {
                 div()
                     .relative()
-                    .w(px((folders_shown - PAGE_DIVIDER).max(0.)))
+                    .w(px((column_shown - PAGE_DIVIDER).max(0.)))
                     .h_full()
                     .flex_shrink_0()
                     .overflow_hidden()
@@ -406,7 +402,7 @@ impl Render for WorkspaceView {
             let title_row = home_in_title_bar.then(|| {
                 (
                     crate::zoom::title_bar_height(cx),
-                    Self::home_title_inset(folders_shown, chat_width + spare, window, cx),
+                    Self::home_title_inset(column_shown, chat_width + spare, window, cx),
                 )
             });
             self.library
@@ -496,7 +492,7 @@ impl Render for WorkspaceView {
             .overflow_hidden()
             .bg(colors.card)
             .when(
-                column && (!sliding || folders_shown >= PAGE_DIVIDER),
+                column && (!sliding || column_shown >= PAGE_DIVIDER),
                 |surface| {
                     surface
                         .border_l(px(PAGE_DIVIDER))

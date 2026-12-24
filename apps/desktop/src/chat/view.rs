@@ -668,7 +668,7 @@ impl ChatView {
         } else {
             crate::workspace::navigation::NOTE_SURFACE_MIN_WIDTH
         };
-        let (sidebar, shown) = if session || home {
+        let (sidebar, shown) = if session || home || self.route.custom_sidebar() {
             (self.sidebar_width, self.sidebar_shown)
         } else {
             (0., 0.)

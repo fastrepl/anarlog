@@ -291,6 +291,23 @@ fn a_sidebar_slide_cut_short_leaves_the_window_as_it_would_have_ended() {
     app.press(app.tree().find(Role::Button, "Go home").id);
     assert_eq!(window_size(&app).0, 500.);
 
+    for closing in [true, false] {
+        toggle_sidebar(&app);
+        if closing {
+            app.settle();
+            toggle_sidebar(&app);
+        }
+        slide(&app, 4);
+        app.open(Route::Calendar);
+        assert_eq!(window_size(&app).0, 709.);
+        app.open(Route::Home);
+        app.settle();
+        assert_eq!(window_size(&app).0, if closing { 500. } else { 709. });
+    }
+    toggle_sidebar(&app);
+    app.settle();
+    assert_eq!(window_size(&app).0, 500.);
+
     toggle_sidebar(&app);
     slide(&app, 4);
     resize(&app, 800., 606.);
@@ -460,7 +477,78 @@ fn settings_makes_room_for_its_page_and_returning_restores_the_window() {
     resize(&app, 500., 900.);
     settings(500.);
     app.press(app.tree().find(Role::Button, "Calendar").id);
-    assert_eq!(window_size(&app).0, 500., "another page is not Settings");
+    assert_eq!(window_size(&app).0, 725., "it already has room");
+    app.open(Route::Home);
+    assert_eq!(window_size(&app).0, 500.);
+}
+
+#[test]
+fn pages_with_a_list_make_room_for_their_content_and_returning_restores_the_window() {
+    let app = Harness::start();
+    let pages = [
+        Route::Calendar,
+        Route::Templates,
+        Route::Automations,
+        Route::Folders,
+        Route::Contacts,
+    ];
+    for page in &pages {
+        for (before, during) in [(500., 709.), (709., 709.), (910., 910.)] {
+            resize(&app, before, 606.);
+            app.open(page.clone());
+            assert_eq!(window_size(&app), (during, 606.), "{page:?} at {before}");
+            app.open(Route::Home);
+            assert_eq!(window_size(&app), (before, 606.), "back from {page:?}");
+        }
+    }
+
+    resize(&app, 500., 606.);
+    for page in &pages {
+        app.open(page.clone());
+        assert_eq!(window_size(&app).0, 709., "moved on to {page:?}");
+    }
+    app.keys(&["secondary-,"]);
+    assert_eq!(window_size(&app).0, 725.);
+    app.press(app.tree().find(Role::Button, "Go home").id);
+    app.open(Route::Session(SessionId("s-sync".into())));
+    assert_eq!(window_size(&app).0, 500., "a note has no list");
+
+    app.open(Route::Calendar);
+    resize(&app, 800., 606.);
+    app.open(Route::Templates);
+    app.open(Route::Home);
+    assert_eq!(window_size(&app).0, 800., "a new width is kept");
+
+    resize(&app, 500., 606.);
+    show_sidebar(&app);
+    app.open(Route::Templates);
+    assert_eq!(window_size(&app).0, 709.);
+    app.open(Route::Home);
+    assert_eq!(window_size(&app).0, 709., "Home still shows its folders");
+    app.press(app.tree().find(Role::Button, "Hide sidebar").id);
+    assert_eq!(window_size(&app).0, 500.);
+}
+
+#[test]
+fn docked_chat_leaves_room_for_a_page_with_a_list() {
+    use desktop_gpui::chat::state::ChatEvent;
+    let app = Harness::start();
+    app.chat(|chat, window, cx| chat.event(ChatEvent::OpenRightPanel, window, cx));
+    for page in [Route::Calendar, Route::Templates] {
+        app.open(page.clone());
+        for (width, docked) in [(1280., true), (1029., true), (1028., false), (709., false)] {
+            resize(&app, width, 606.);
+            let chat = app.tree().find(Role::Complementary, "Chat").raw().bounds();
+            let chat = chat.unwrap();
+            assert!(chat.x0 >= 209., "{chat:?} on {page:?} at {width}");
+            let beside = chat.x1 >= f64::from(width) - 1. && chat.y0 < 1.;
+            assert_eq!(beside, docked, "{chat:?} on {page:?} at {width}");
+            assert!(
+                !docked || chat.x0 >= 709.,
+                "{chat:?} on {page:?} at {width}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -2048,17 +2136,23 @@ fn folder_header_actions_line_up_with_the_note_toolbar() {
         app.open(Route::Session(SessionId("s-critique".into())));
         app.settle();
         let (note_share, note_more) = actions(&app);
+        let note_width = window_size(&app).0;
         app.open(Route::Folders);
         open_research_settings(&app);
         let (share, more) = actions(&app);
+        let from_right = |button, width| {
+            let center = center(button);
+            (gpui::px(width) - center.x, center.y)
+        };
+        let folder_width = window_size(&app).0;
         assert_eq!(
             (share.size(), more.size()),
             (note_share.size(), note_more.size()),
             "{width}"
         );
         assert_eq!(
-            (center(share), center(more)),
-            (center(note_share), center(note_more)),
+            [share, more].map(|button| from_right(button, folder_width)),
+            [note_share, note_more].map(|button| from_right(button, note_width)),
             "{width}"
         );
         let name = folder_name(&app.tree()).id;
