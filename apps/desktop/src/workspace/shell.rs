@@ -1104,6 +1104,10 @@ impl WorkspaceView {
         self.may_leave(Leave::Close, cx)
     }
 
+    pub fn can_open_settings(&mut self, cx: &mut Context<Self>) -> bool {
+        self.may_leave(Leave::Navigate, cx)
+    }
+
     pub fn can_flush_to_close(
         &mut self,
         mounted_editor: Option<&SessionId>,

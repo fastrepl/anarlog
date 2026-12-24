@@ -7092,6 +7092,111 @@ mod tests {
     }
 
     #[gpui::test]
+    fn settings_open_during_a_recording_and_while_a_memo_is_unsaved(cx: &mut gpui::TestAppContext) {
+        use crate::workspace::navigation::Route;
+
+        let fixture = open_app_with_detached_note(cx);
+        let record = |active: bool, cx: &mut gpui::TestAppContext| {
+            fixture.app_entity.update(cx, |app, cx| {
+                app.workspace.update(cx, |workspace, cx| {
+                    workspace.set_recording(fixture.session_id.clone(), active, cx)
+                })
+            })
+        };
+        let open = |cx: &mut gpui::TestAppContext| {
+            cx.run_until_parked();
+            cx.read(|cx| fixture.app_entity.read(cx).product.is_some())
+        };
+
+        record(true, cx);
+        move_to(&fixture, Route::settings("meetings"), cx);
+        let while_recording = open(cx);
+        let (close_allowed, quit_allowed) = fixture.app_entity.update(cx, |app, cx| {
+            app.workspace.update(cx, |workspace, cx| {
+                (
+                    workspace.can_close(cx),
+                    workspace.can_flush_to_close(None, cx),
+                )
+            })
+        });
+
+        fixture.app_entity.update(cx, |app, cx| {
+            app.leave_product(Route::Session(fixture.session_id.clone()), cx)
+        });
+        wait_until(cx, |cx| {
+            shown(&fixture, cx)
+                == (
+                    Route::Session(fixture.session_id.clone()),
+                    Some(fixture.session_id.clone()),
+                )
+        });
+        let release = hold_queue(&fixture.runtime);
+        assert!(try_edit(
+            fixture.main_window,
+            &fixture.main_memo,
+            " typed before settings",
+            cx
+        ));
+        move_to(&fixture, Route::settings("meetings"), cx);
+        let while_saving = open(cx);
+        release();
+        wait_until(cx, |cx| {
+            !cx.read(|cx| fixture.main_memo.read(cx).is_dirty())
+        });
+        let saved = stored_memo(&fixture.runtime, &fixture.session_id);
+
+        let reopen_note = |cx: &mut gpui::TestAppContext| {
+            fixture.app_entity.update(cx, |app, cx| {
+                app.leave_product(Route::Session(fixture.session_id.clone()), cx)
+            });
+            wait_until(cx, |cx| {
+                shown(&fixture, cx).0 == Route::Session(fixture.session_id.clone())
+            });
+        };
+        reopen_note(cx);
+        refuse_memo_saves(&fixture.runtime, true);
+        assert!(try_edit(
+            fixture.main_window,
+            &fixture.main_memo,
+            " kept after a failed save",
+            cx
+        ));
+        move_to(&fixture, Route::settings("meetings"), cx);
+        wait_until(cx, |cx| {
+            cx.read(|cx| crate::application::toasts::is_showing(LEFT_NOTE_UNSAVED, cx))
+        });
+        let after_failure = open(cx);
+        fixture
+            .app_entity
+            .update(cx, |app, cx| app.leave_product(Route::Home, cx));
+        move_to(&fixture, Route::settings("meetings"), cx);
+        let reopened = open(cx);
+        record(false, cx);
+        let close_with_draft = fixture.app_entity.update(cx, |app, cx| {
+            app.workspace
+                .update(cx, |workspace, cx| workspace.can_close(cx))
+        });
+        reopen_note(cx);
+        refuse_memo_saves(&fixture.runtime, false);
+        cx.update(|cx| fixture.main_memo.update(cx, |memo, cx| memo.retry_save(cx)));
+        wait_until(cx, |cx| {
+            !cx.read(|cx| fixture.main_memo.read(cx).is_dirty())
+        });
+        let retried = stored_memo(&fixture.runtime, &fixture.session_id);
+        close(fixture, cx);
+        assert!(while_recording, "Settings opens during a recording");
+        assert!(!close_allowed && !quit_allowed, "closing still waits");
+        assert!(while_saving, "Settings does not wait for the memo to save");
+        assert!(saved.contains("typed before settings"));
+        assert!(
+            after_failure && reopened,
+            "a failed save leaves Settings usable"
+        );
+        assert!(!close_with_draft, "the unsaved draft still blocks closing");
+        assert!(retried.contains("kept after a failed save"));
+    }
+
+    #[gpui::test]
     fn opening_another_note_right_after_typing_shows_it_while_the_memo_saves(
         cx: &mut gpui::TestAppContext,
     ) {

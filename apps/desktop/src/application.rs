@@ -2162,10 +2162,14 @@ impl ApplicationView {
         {
             return;
         }
-        if self
-            .editor
-            .as_ref()
-            .is_some_and(|editor| editor.read(cx).is_dirty())
+        let settings = !matches!(route, ProductRoute::Onboarding);
+        let left_note =
+            settings && matches!(self.workspace.read(cx).current_route(), Route::Settings(_));
+        if !left_note
+            && self
+                .editor
+                .as_ref()
+                .is_some_and(|editor| editor.read(cx).is_dirty())
         {
             self.status(
                 crate::i18n::t_resolved("Save the note before opening this service.", cx),
@@ -2173,9 +2177,14 @@ impl ApplicationView {
             );
             return;
         }
-        if !self
-            .workspace
-            .update(cx, |workspace, cx| workspace.can_close(cx))
+        if !left_note
+            && !self.workspace.update(cx, |workspace, cx| {
+                if settings {
+                    workspace.can_open_settings(cx)
+                } else {
+                    workspace.can_close(cx)
+                }
+            })
         {
             return;
         }
