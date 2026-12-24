@@ -11,7 +11,7 @@ use super::floating::{FloatingBar, FloatingEvent, Surface, shows_expand, transcr
 use super::live::{LiveState, SessionMode};
 use super::playback;
 
-type Reply<T = ()> = oneshot::Receiver<Result<T>>;
+pub type Reply<T = ()> = oneshot::Receiver<Result<T>>;
 
 struct SavedFloating {
     session: SessionId,
