@@ -57,9 +57,8 @@ fn read(body: &str, close: Option<usize>) -> (usize, Answer) {
     if let Some(close) = close {
         let value = body.get(start..close).unwrap_or_default().trim();
         let answer = Answer::parse(&normalized(value));
-        if answer != Answer::Invalid || !value.contains('\n') {
-            return (close + CLOSE.len(), answer);
-        }
+        let whole = answer != Answer::Invalid || !value.contains('\n');
+        return (if whole { close + CLOSE.len() } else { start }, answer);
     }
     let line = marker
         .split(['\n', '`', '*', '<'])
@@ -265,7 +264,7 @@ pub(super) async fn save(
 mod tests {
     use super::*;
 
-    const SUMMARY: &str = "# Pricing\n\n- Ship the page on Thursday";
+    const SUMMARY: &str = "Pricing\n\n- Ship the page on Thursday";
 
     #[test]
     fn the_note_type_is_read_and_never_left_in_the_summary() {
@@ -305,6 +304,7 @@ mod tests {
             ),
             ("{}\n\n<note-type></note-type>", Answer::Invalid),
             ("<note-type>\n{}\n</note-type>", Answer::Invalid),
+            ("<note-type>{}</note-type>", Answer::Invalid),
             ("{}\n\n<note-type", Answer::Invalid),
             ("{}\n\n<note-type>planning-retro", Answer::Invalid),
             ("{}", Answer::Invalid),
