@@ -940,7 +940,7 @@ pub(super) async fn persist_prepared_dirty_row_cancellable(
         u64::try_from(prepared.fields.len()).map_err(|_| E2eeReplicaError::InvalidRow)?;
     if let Some(held) = held {
         transaction.commit().await?;
-        held.withhold(prepared.dirty.generation);
+        held.withhold(&prepared.dirty.workspace_id, prepared.dirty.generation);
         check_e2ee_cancellation(is_cancelled)?;
         return Ok(encrypted_fields);
     }

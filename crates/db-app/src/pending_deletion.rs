@@ -93,14 +93,14 @@ impl HeldRow {
             }))
     }
 
-    pub(crate) fn withhold(self, generation: i64) {
+    pub(crate) fn withhold(self, workspace_id: &str, generation: i64) {
         let mut state = pending_deletions();
         if state.holds.contains_key(&self.session_id) {
             state
                 .withheld_rows
                 .entry(self.session_id)
                 .or_default()
-                .insert(self.key, generation);
+                .insert(format!("{workspace_id}/{}", self.key), generation);
         }
     }
 }
@@ -113,7 +113,7 @@ pub(crate) fn push_withheld_exclusion(query: &mut QueryBuilder<Sqlite>) {
         .map(|(row, generation)| format!("{row}/{generation}"))
         .collect();
     query
-        .push(" AND dirty.table_name || '/' || dirty.row_id || '/' || dirty.generation NOT IN (SELECT value FROM json_each(")
+        .push(" AND dirty.workspace_id || '/' || dirty.table_name || '/' || dirty.row_id || '/' || dirty.generation NOT IN (SELECT value FROM json_each(")
         .push_bind(withheld.to_string())
         .push("))");
 }

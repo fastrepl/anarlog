@@ -282,6 +282,40 @@ async fn tags_and_mentions_return_with_a_note_that_two_devices_deleted() {
     assert_eq!(links().await, (None, None));
 }
 
+#[tokio::test]
+async fn each_connected_account_uploads_edits_while_a_deletion_can_be_undone() {
+    let db = test_db().await;
+    crate::claim_cloudsync_workspace(db.pool(), "workspace-a")
+        .await
+        .unwrap();
+    seed(db.pool(), "shared").await;
+    encrypt_e2ee_replica_changes(db.pool(), &keys("workspace-a"))
+        .await
+        .unwrap();
+    crate::connect_local_library(db.pool(), "workspace-b", "workspace-a")
+        .await
+        .unwrap();
+    for account in ["workspace-b", "workspace-a"] {
+        encrypt_e2ee_replica_changes(db.pool(), &keys(account))
+            .await
+            .unwrap();
+    }
+
+    let _hold = PendingDeletionHold::acquire("shared");
+    sqlx::raw_sql("UPDATE sessions SET title = 'Renamed' WHERE id = 'shared'")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    tombstone(db.pool(), "shared", false).await;
+    for account in ["workspace-a", "workspace-b"] {
+        let uploaded = encrypt_e2ee_replica_changes(db.pool(), &keys(account))
+            .await
+            .unwrap()
+            .encrypted_fields;
+        assert!(uploaded > 0, "{account}");
+    }
+}
+
 async fn upload(
     source: &SqlitePool,
     target: &SqlitePool,
