@@ -2599,8 +2599,26 @@ fn the_event_in_a_note_opens_meeting_info_without_a_participant() {
         event.raw().bounds().unwrap().y0
             > tree.find(Role::Button, "More").raw().bounds().unwrap().y1
     );
+    assert_eq!(event.expanded(), Some(false));
     app.press(event.id);
-    app.tree().find(Role::Group, "Meeting info");
+    let tree = app.tree();
+    tree.find(Role::Group, "Meeting info");
+    assert!(tree.try_find(Role::Menu, "More").is_none());
+    assert_eq!(
+        tree.find(Role::Button, "Hiring debrief").expanded(),
+        Some(true)
+    );
+    app.keys(&["escape"]);
+    assert!(app.tree().try_find(Role::Group, "Meeting info").is_none());
+    for key in ["enter", "space"] {
+        app.focus(app.tree().find(Role::Button, "Hiring debrief").id);
+        app.key_press(key);
+        app.tree().find(Role::Group, "Meeting info");
+        app.keys(&["escape"]);
+        let tree = app.tree();
+        assert!(tree.try_find(Role::Group, "Meeting info").is_none());
+        assert_eq!(tree.focused().label(), "Hiring debrief", "{key}");
+    }
 }
 
 #[test]
@@ -2817,20 +2835,17 @@ fn note_header_has_view_tabs_folder_and_a_more_menu() {
     assert_eq!(tree.find(Role::Button, "More").expanded(), Some(true));
     let menu = tree.find(Role::Menu, "More");
     assert_eq!(menu.id, tree.focus, "the open menu takes focus");
-    for item in [
-        "Meeting info",
-        "Move to",
-        "Version history",
-        "Export",
-        "Delete",
-    ] {
+    for item in ["Move to", "Version history", "Export", "Delete"] {
         menu.find(Role::MenuItem, item);
     }
+    assert!(menu.try_find(Role::MenuItem, "Meeting info").is_none());
     menu.find(Role::MenuItemCheckBox, "Always on Top");
     app.keys(&["down"]);
     let tree = app.tree();
     assert_eq!(tree.focused().role(), Role::MenuItem, "{}", tree.outline());
-    assert_eq!(tree.focused().label(), "Meeting info");
+    assert_eq!(tree.focused().label(), "Resume listening");
+    app.keys(&["down"]);
+    assert_eq!(app.tree().focused().label(), "Move to");
 }
 
 #[test]
