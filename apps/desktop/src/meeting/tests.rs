@@ -7977,7 +7977,9 @@ async fn the_summary_request_also_remembers_the_kind_of_meeting() {
 }
 
 #[tokio::test]
-async fn a_meeting_that_only_just_fits_the_model_is_summarized_without_the_note_type() {
+async fn a_summary_not_asked_for_the_note_type_is_streamed_and_saved_as_written() {
+    use desktop_runtime::MeetingKind;
+
     let fixture = Fixture::new().await;
     let mut base = fixture
         .runtime
@@ -7994,6 +7996,13 @@ async fn a_meeting_that_only_just_fits_the_model_is_summarized_without_the_note_
             vec![json!(base.id)],
         )
         .await;
+    fixture
+        .sql(
+            "INSERT INTO session_meeting_kinds (session_id, kind) VALUES (?, 'planning')",
+            vec![json!(fixture.session)],
+        )
+        .await;
+    let reply = "# Pricing\n\nClose with </note-type>\n\nNote type: interview";
     let context = summary_context();
     let plain = anlg_template_app::render(anlg_template_app::Template::EnhanceSystem(
         context.system.clone(),
@@ -8005,9 +8014,17 @@ async fn a_meeting_that_only_just_fits_the_model_is_summarized_without_the_note_
         )))
         .unwrap()
         .len();
-    for (spare, asked) in [(10, false), (1000, true)] {
+    for (spare, asked, kept, kind) in [
+        (10, false, reply, MeetingKind::Planning),
+        (
+            1000,
+            true,
+            "# Pricing\n\nClose with",
+            MeetingKind::Interview,
+        ),
+    ] {
         let provider = Arc::new(ScriptedProvider {
-            replies: std::sync::Mutex::new(["# Pricing"].into()),
+            replies: std::sync::Mutex::new([reply].into()),
             prompts: Default::default(),
             window: Some(plain / 3 + 1024 + spare),
         });
@@ -8024,15 +8041,34 @@ async fn a_meeting_that_only_just_fits_the_model_is_summarized_without_the_note_
             Arc::new(|_| false),
         )
         .unwrap();
+        let shown = Arc::new(std::sync::Mutex::new(String::new()));
         base = services
             .summarize(
                 base,
                 summary_context(),
                 CancellationToken::new(),
-                Arc::new(|_| {}),
+                Arc::new({
+                    let shown = shown.clone();
+                    move |update| shown.lock().unwrap().push_str(&update.text)
+                }),
             )
             .await
             .unwrap();
+        let expected = super::ai::summary_document(kept).unwrap();
+        let saved: Value = serde_json::from_str(&base.body).unwrap();
+        assert_eq!(saved, expected);
+        assert_eq!(shown.lock().unwrap().contains("</note-type>"), !asked);
+        if !asked {
+            assert_eq!(*shown.lock().unwrap(), reply);
+        }
+        let page = fixture
+            .runtime
+            .library(Default::default(), CancellationToken::new())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(page.items[0].meeting_kind, Some(kind));
         let prompts = provider.prompts.lock().unwrap();
         assert_eq!(prompts.len(), 1);
         assert_eq!(prompts[0].contains("<note-type>"), asked);

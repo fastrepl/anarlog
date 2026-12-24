@@ -502,11 +502,11 @@ impl AiServices {
             .await?;
         }
         let classified = format!("{system}{}", kind::INSTRUCTIONS);
-        if classified.len() + user.len() <= MAX_TEXT
+        let asked = classified.len() + user.len() <= MAX_TEXT
             && provider
                 .context_window()
-                .is_none_or(|window| condense::fits(&classified, &user, window))
-        {
+                .is_none_or(|window| condense::fits(&classified, &user, window));
+        if asked {
             system = classified;
         }
         let request = Request {
@@ -531,15 +531,27 @@ impl AiServices {
             _ = cancellation.cancelled() => return Err(ServiceError::Cancelled),
             result = provider.stream(request) => result?,
         };
-        let (observe, finish) = kind::hide(observe);
+        let (observe, finish) = if asked {
+            let (observe, finish) = kind::hide(observe);
+            (observe, Some(finish))
+        } else {
+            (observe, None)
+        };
         let output = consume(stream, &cancellation, 0, &observe).await?;
-        finish();
+        if let Some(finish) = finish {
+            finish();
+        }
         if !output.tools.is_empty() {
             return Err(failure(
                 "Summary provider returned an unexpected tool call.",
             ));
         }
-        let (text, answer) = kind::split(&output.text);
+        let (text, answer) = if asked {
+            let (text, answer) = kind::split(&output.text);
+            (text, Some(answer))
+        } else {
+            (output.text, None)
+        };
         if text.trim().is_empty() {
             return Err(failure(
                 "Summary provider returned no content; existing summary preserved.",
@@ -561,7 +573,9 @@ impl AiServices {
             .save_document(SaveDocument { base, body })?
             .receive()
             .await?;
-        crate::log_err!(kind::save(&self.runtime, session.clone(), answer).await);
+        if let Some(answer) = answer {
+            crate::log_err!(kind::save(&self.runtime, session.clone(), answer).await);
+        }
         if crate::telemetry::telemetry_enabled()
             && let Some(event) = meeting_note_completion_event(&self.runtime, session).await
         {
