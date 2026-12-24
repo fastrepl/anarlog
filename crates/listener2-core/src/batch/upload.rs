@@ -90,15 +90,17 @@ pub(super) fn limit_with_split_headroom(
     if segment_plan(file_path, audio_duration, Some(limit)).is_none() {
         return limit;
     }
-    let mut segment = limit.max_duration.saturating_sub(MP3_PADDING).as_nanos();
-    if let Some(total) = audio_duration.map(|duration| duration.as_nanos()) {
-        let (full, last) = (total / segment, total % segment);
-        if full > 0 && last > 0 && last < MIN_LAST_SEGMENT.as_nanos() {
-            segment = (total - MIN_LAST_SEGMENT.as_nanos()) / full;
+    let mut segment = limit.max_duration.saturating_sub(MP3_PADDING);
+    if let Some(total) = audio_duration {
+        let last = |segment: Duration| total.as_nanos() % segment.as_nanos();
+        while total > segment
+            && segment > MIN_LAST_SEGMENT
+            && (1..MIN_LAST_SEGMENT.as_nanos()).contains(&last(segment))
+        {
+            segment -= WHOLE_FRAMES_STEP;
         }
     }
-    let steps = segment / WHOLE_FRAMES_STEP.as_nanos();
-    limit.max_duration = WHOLE_FRAMES_STEP * steps as u32;
+    limit.max_duration = segment;
     limit
 }
 
