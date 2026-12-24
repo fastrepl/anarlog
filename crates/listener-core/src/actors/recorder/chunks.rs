@@ -56,9 +56,15 @@ impl Encoder {
         Ok(bytes)
     }
 
-    fn finish(mut self) -> Result<Vec<u8>, ActorProcessingErr> {
+    fn flush(mut self) -> Result<Vec<u8>, ActorProcessingErr> {
         let mut bytes = Vec::new();
         self.encoder.flush(&mut bytes)?;
+        Ok(bytes)
+    }
+
+    fn finish(self) -> Result<Vec<u8>, ActorProcessingErr> {
+        let mut bytes = Vec::new();
+        self.encoder.finish(&mut bytes)?;
         Ok(bytes)
     }
 }
@@ -718,16 +724,19 @@ impl ChunkedSink {
             self.history_samples -= mic.len().max(speaker.len());
         }
         if self.chunk_samples >= CHUNK_SAMPLES {
-            self.close_chunk()?;
+            self.close_chunk(Encoder::flush)?;
         }
         Ok(())
     }
 
-    fn close_chunk(&mut self) -> Result<(), ActorProcessingErr> {
+    fn close_chunk(
+        &mut self,
+        close: fn(Encoder) -> Result<Vec<u8>, ActorProcessingErr>,
+    ) -> Result<(), ActorProcessingErr> {
         let Some(chunk) = self.chunk.take() else {
             return Ok(());
         };
-        self.push(Target::Chunk, chunk.finish()?, false)?;
+        self.push(Target::Chunk, close(chunk)?, false)?;
         let end_ms = self.start_ms + self.chunk_samples * 1000 / SAMPLE_RATE as u64;
         let ready = self.dir.join(format!(
             "{}-{}-{}-{}.mp3",
@@ -740,7 +749,7 @@ impl ChunkedSink {
     }
 
     pub fn finish(mut self) -> Result<(), ActorProcessingErr> {
-        let chunks = self.close_chunk();
+        let chunks = self.close_chunk(Encoder::finish);
         let archive = self
             .archive
             .take()
@@ -1175,6 +1184,55 @@ mod tests {
             false,
             test_config(),
         )
+    }
+
+    #[test]
+    fn stopping_keeps_the_last_samples_of_both_channels() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("audio.mp3");
+        let burst = |hertz: f32, length: usize| -> Vec<f32> {
+            (0..1_920)
+                .map(|index| {
+                    let audible = f32::from(index >= 1_920 - length);
+                    let time = index as f32 / SAMPLE_RATE as f32;
+                    (time * hertz * std::f32::consts::TAU).sin() * 0.5 * audible
+                })
+                .collect()
+        };
+        let (mic, speaker) = (burst(500.0, 800), burst(1_500.0, 400));
+        let energy = |samples: &[f32]| samples.iter().map(|sample| sample * sample).sum::<f32>();
+        let mut earlier = Vec::new();
+        for (capture, chunks) in [(1, 10), (2, 11), (3, 12)] {
+            let start =
+                anlg_audio_utils::source_from_path(&archive).map_or(0, |source| source.count() / 2);
+            let mut sink = new_sink(dir.path(), capture, 0, true).unwrap();
+            for _ in 1..chunks {
+                sink.write(&[0.0; 1_920], &[0.0; 1_920]).unwrap();
+            }
+            sink.write(&mic, &speaker).unwrap();
+            sink.finish().unwrap();
+
+            let saved = std::fs::read(&archive).unwrap();
+            assert!(saved.starts_with(&earlier));
+            earlier = saved;
+            let recovery = list_recovery_chunks(dir.path()).unwrap().pop().unwrap();
+            for (path, start) in [(&archive, start), (&PathBuf::from(recovery.path), 0)] {
+                let samples = anlg_audio_utils::source_from_path(path)
+                    .unwrap()
+                    .skip(start * 2)
+                    .collect::<Vec<_>>();
+                for (channel, source) in [&mic, &speaker].into_iter().enumerate() {
+                    let heard = samples.iter().skip(channel).step_by(2).copied();
+                    let kept = energy(&heard.collect::<Vec<_>>()) / energy(source);
+                    assert!(
+                        (0.9..1.1).contains(&kept),
+                        "capture {capture}, {path:?}, channel {channel}: {kept} was kept"
+                    );
+                }
+                let added = samples.len() / 2 - chunks * 1_920;
+                assert!(added < SAMPLE_RATE as usize * 3 / 20);
+            }
+        }
     }
 
     #[test]
