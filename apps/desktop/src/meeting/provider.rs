@@ -1187,6 +1187,7 @@ pub fn default_base(provider: &str) -> Option<String> {
             "together" => "https://api.together.xyz/v1",
             "fireworks" => "https://api.fireworks.ai/inference/v1",
             "cerebras" => "https://api.cerebras.ai/v1",
+            "aimlapi" => owhisper_client::AimlapiAdapter::API_BASE,
             "scaleway" => owhisper_client::ScalewayAdapter::API_BASE,
             "mistral" => "https://api.mistral.ai/v1",
             "meta" => "https://api.meta.ai/v1",
@@ -1329,6 +1330,15 @@ mod tests {
 
     #[tokio::test]
     async fn custom_gateway_requests_send_anarlog_user_agent() {
+        assert_chat_stream("custom", "test-model").await;
+    }
+
+    #[tokio::test]
+    async fn aimlapi_streams_the_selected_chat_model() {
+        assert_chat_stream("aimlapi", "openai/gpt-4.1-mini").await;
+    }
+
+    async fn assert_chat_stream(provider_id: &str, model: &str) {
         use wiremock::matchers::{header, method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -1336,6 +1346,10 @@ mod tests {
         Mock::given(method("POST"))
             .and(path("/v1/chat/completions"))
             .and(header("user-agent", "Anarlog"))
+            .and(header("authorization", "Bearer test-key"))
+            .and(wiremock::matchers::body_partial_json(
+                json!({"model":model}),
+            ))
             .respond_with(
                 ResponseTemplate::new(200)
                     .insert_header("content-type", "text/event-stream")
@@ -1349,8 +1363,8 @@ mod tests {
             .await;
 
         let provider = HttpProvider::new(Connection {
-            provider: "custom".into(),
-            model: "test-model".into(),
+            provider: provider_id.into(),
+            model: model.into(),
             base_url: format!("{}/v1", server.uri()),
             api_key: "test-key".into(),
             self_human_id: None,
