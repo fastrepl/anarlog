@@ -4,6 +4,8 @@ import { type Sitemap } from "tanstack-router-sitemap";
 
 import { type FileRouteTypes } from "@/routeTree.gen";
 
+import { localizedLandings } from "../lib/landing-languages.ts";
+
 export type TRoutes = FileRouteTypes["fullPaths"];
 
 function getArticleSlugs(): string[] {
@@ -26,6 +28,15 @@ export function getSitemap(): Sitemap<TRoutes | "/security/" | "/about/"> {
     defaultPriority: 0.5,
     defaultChangeFreq: "monthly",
     routes: {
+      ...Object.fromEntries(
+        localizedLandings.map(({ path }) => [
+          path,
+          {
+            priority: 0.8,
+            changeFrequency: "monthly",
+          },
+        ]),
+      ),
       "/": {
         priority: 1.0,
         changeFrequency: "monthly",

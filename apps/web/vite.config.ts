@@ -10,6 +10,7 @@ import { defineConfig, type UserConfig } from "vite";
 import { publishedChangelogs } from "./changelog-build.ts";
 import { fetchGitHubStars } from "./src/lib/github-stars.ts";
 import { canResize } from "./src/lib/image-cdn.ts";
+import { localizedLandings } from "./src/lib/landing-languages.ts";
 import { getSitemap } from "./src/utils/sitemap";
 import { vercelBuildConfig } from "./vercel-build-config";
 
@@ -45,6 +46,10 @@ const config = defineConfig(async ({ command }): Promise<UserConfig> => {
           filter: ({ path }) => {
             return [
               "/",
+              ...localizedLandings.flatMap(({ path }) => [
+                path,
+                path.slice(0, -1),
+              ]),
               "/download",
               "/download/",
               "/blog",

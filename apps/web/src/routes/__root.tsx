@@ -14,6 +14,7 @@ import { WebProviders } from "@/components/web-providers";
 import geistFont from "@/fonts/geist/geist-latin-wght-normal.woff2?url";
 import geistMonoFont from "@/fonts/geist/geist-mono-latin-wght-normal.woff2?url";
 import { isTelemetryPrivateLocation } from "@/lib/auth-route-privacy";
+import { documentLanguage } from "@/lib/landing-languages";
 import { redirectRootAuthReturn } from "@/lib/root-auth-callback";
 import {
   ANARLOG_SITE_NAME,
@@ -112,8 +113,11 @@ function RootApp() {
 }
 
 function RootDocument({ children }: { children: React.ReactNode }) {
+  const lang = useRouterState({
+    select: (state) => documentLanguage(state.location.pathname),
+  });
   return (
-    <html lang="en">
+    <html lang={lang}>
       <head>
         <script
           dangerouslySetInnerHTML={{

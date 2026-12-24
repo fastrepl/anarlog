@@ -9,6 +9,7 @@ import {
   desktopSchemeSchema,
 } from "@/functions/desktop-flow";
 import { getGitHubStars } from "@/functions/github";
+import { landingAlternates } from "@/lib/landing-languages";
 import {
   ROOT_DESCRIPTION,
   getCanonicalUrl,
@@ -99,7 +100,10 @@ export const Route = createFileRoute("/")({
   component: Component,
   loader: async () => ({ githubStars: await getGitHubStars() }),
   head: () => ({
-    links: [{ rel: "canonical", href: getCanonicalUrl() }],
+    links: [
+      { rel: "canonical", href: getCanonicalUrl() },
+      ...landingAlternates,
+    ],
     scripts: [
       {
         type: "application/ld+json",
