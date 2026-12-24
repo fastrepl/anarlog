@@ -531,7 +531,9 @@ impl AiServices {
             _ = cancellation.cancelled() => return Err(ServiceError::Cancelled),
             result = provider.stream(request) => result?,
         };
-        let output = consume(stream, &cancellation, 0, &kind::hide(observe)).await?;
+        let (observe, finish) = kind::hide(observe);
+        let output = consume(stream, &cancellation, 0, &observe).await?;
+        finish();
         if !output.tools.is_empty() {
             return Err(failure(
                 "Summary provider returned an unexpected tool call.",
