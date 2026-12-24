@@ -888,7 +888,7 @@ async fn save_whole_session(
             speaker_hints_json: anlg_transcript::serialize_batch_transcript_hints(&speaker_hints)
                 .map_err(failure)?,
         };
-        anlg_db_app::insert_batch_transcript(
+        let inserted = anlg_db_app::insert_batch_transcript(
             &mut transaction,
             &insert,
             &anlg_db_app::BatchTranscriptReplace {
@@ -898,6 +898,10 @@ async fn save_whole_session(
         )
         .await
         .map_err(failure)?;
+        if !inserted {
+            transaction.rollback().await.map_err(failure)?;
+            return Err(ServiceError::Cancelled);
+        }
     }
     let covered =
         mark_session_audio_archive_transcribed(&mut transaction, &session, audio_sha256.as_deref())
@@ -1651,6 +1655,7 @@ impl Uploads {
             let audio = loop {
                 match capture.audio_path(id.clone()) {
                     Ok(audio) => break audio,
+                    Err(ServiceError::Closed) => return,
                     Err(_) => {
                         cx.background_executor()
                             .timer(std::time::Duration::from_millis(50))
@@ -2285,6 +2290,41 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[tokio::test]
+    async fn a_transcript_for_a_note_deleted_before_it_is_saved_counts_as_canceled() {
+        let fixture = Fixture::new().await;
+        let session = fixture.session.clone();
+        fixture
+            .runtime
+            .submit(move |services| async move {
+                services
+                    .executor
+                    .execute(
+                        "UPDATE sessions SET deleted_at = '2026-01-01T00:00:00.000Z' WHERE id = ?"
+                            .into(),
+                        vec![json!(session)],
+                    )
+                    .await
+                    .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let error = transcribe(
+            &fixture.runtime,
+            fixture.session.clone(),
+            fixture.wav(),
+            fake(&["Hello"]),
+            quiet(),
+            Arc::new(|_| {}),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(error, ServiceError::Cancelled), "{error:?}");
     }
 
     #[tokio::test]

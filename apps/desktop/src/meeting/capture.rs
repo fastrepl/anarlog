@@ -7120,7 +7120,10 @@ impl CaptureService {
         let (reply, receive) = oneshot::channel();
         self.sender
             .try_send(Command::AudioPath(session, reply))
-            .map_err(|_| ServiceError::Busy)?;
+            .map_err(|error| match error {
+                mpsc::error::TrySendError::Full(_) => ServiceError::Busy,
+                mpsc::error::TrySendError::Closed(_) => ServiceError::Closed,
+            })?;
         Ok(receive)
     }
 
