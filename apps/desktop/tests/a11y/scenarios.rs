@@ -316,12 +316,23 @@ fn a_sidebar_slide_cut_short_leaves_the_window_as_it_would_have_ended() {
     app.settle();
     assert_eq!(window_size(&app).0, 800., "a new width is kept");
 
-    let maximize = |maximized, width| {
+    let report = |maximized, width| {
         app.platform
             .window(app.window.into())
             .borrow_mut()
             .maximized = maximized;
-        resize(&app, width, 606.);
+        app.app.update(|cx| {
+            app.window
+                .update(cx, |_, window, cx| {
+                    window.resize(gpui::size(gpui::px(width), gpui::px(606.)));
+                    window.bounds_changed(cx);
+                })
+                .unwrap()
+        });
+    };
+    let maximize = |maximized, width| {
+        report(maximized, width);
+        app.settle();
     };
     resize(&app, 500., 606.);
     toggle_sidebar(&app);
@@ -336,8 +347,8 @@ fn a_sidebar_slide_cut_short_leaves_the_window_as_it_would_have_ended() {
     app.settle();
     toggle_sidebar(&app);
     slide(&app, 4);
-    resize(&app, 800., 606.);
-    resize(&app, 709., 606.);
+    report(false, 800.);
+    maximize(false, 709.);
     maximize(true, 1600.);
     maximize(false, 709.);
     for _ in 0..2 {
@@ -348,20 +359,49 @@ fn a_sidebar_slide_cut_short_leaves_the_window_as_it_would_have_ended() {
     assert_eq!(window_size(&app).0, 709., "a width set by hand is kept");
     resize(&app, 500., 606.);
 
-    for (state_first, reopened) in [(false, false), (true, false), (false, true), (true, true)] {
+    for case in 0..8 {
+        let [state_first, reopened, later] = [1, 2, 4].map(|bit| case & bit != 0);
         toggle_sidebar(&app);
         app.settle();
         toggle_sidebar(&app);
         slide(&app, 4);
-        maximize(state_first, if state_first { 709. } else { 1600. });
+        report(false, 800.);
+        if later {
+            app.settle();
+        }
+        report(state_first, if state_first { 800. } else { 1600. });
         maximize(true, 1600.);
         if reopened {
             toggle_sidebar(&app);
             app.settle();
         }
-        maximize(!state_first, if state_first { 1600. } else { 709. });
-        maximize(false, 709.);
+        report(!state_first, if state_first { 1600. } else { 800. });
+        maximize(false, 800.);
+        assert_eq!(window_size(&app).0, 800.);
+        resize(&app, 709., 606.);
         if reopened {
+            toggle_sidebar(&app);
+            app.settle();
+        }
+        assert_eq!(window_size(&app).0, 709., "a width set by hand is kept");
+        resize(&app, 500., 606.);
+    }
+
+    for case in 0..6 {
+        let (state_first, toggles) = (case % 2 == 1, case / 2);
+        toggle_sidebar(&app);
+        app.settle();
+        toggle_sidebar(&app);
+        slide(&app, 4);
+        report(state_first, if state_first { 709. } else { 1600. });
+        maximize(true, 1600.);
+        for _ in 0..toggles {
+            toggle_sidebar(&app);
+            app.settle();
+        }
+        report(!state_first, if state_first { 1600. } else { 709. });
+        maximize(false, 709.);
+        if toggles == 1 {
             assert_eq!(window_size(&app).0, 709.);
             toggle_sidebar(&app);
             app.settle();

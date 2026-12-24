@@ -9,6 +9,7 @@ use crate::platform::windows::{
 
 const SLIDE: Duration = Duration::from_millis(200);
 const NATIVE_LAG: Duration = Duration::from_millis(80);
+const MAXIMIZE_LAG: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Copy)]
 struct Span {
@@ -33,6 +34,12 @@ impl Widened {
             ..self.before
         })
     }
+}
+
+struct Unclosed {
+    widened: Widened,
+    maximized: bool,
+    changing: Option<Instant>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -107,7 +114,7 @@ pub(super) struct PageWidth {
     fitted: Option<(bool, f32, Option<Size<Pixels>>)>,
     for_sidebar: Option<Widened>,
     for_page: Option<Widened>,
-    unclosed: Option<(Widened, bool)>,
+    unclosed: Option<Unclosed>,
     pending: Option<Span>,
     slide: Option<Slide>,
     native_wait: Option<Task<()>>,
@@ -121,27 +128,38 @@ impl WorkspaceView {
     pub(super) fn window_bounds_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let width = native_width(window, cx);
         let resizable = !window.is_fullscreen() && !window.is_maximized();
+        let now = cx.background_executor().now();
         let state = &mut self.page_width;
         state.pending = None;
         if let Some(resize) = state.slide.and_then(|slide| slide.resize)
             && (!resizable || !resize.expects(width))
         {
             if resize.asked.is_none() {
-                state.unclosed = state.for_sidebar.take().map(|widened| (widened, false));
+                state.unclosed = state.for_sidebar.take().map(|widened| Unclosed {
+                    widened,
+                    maximized: false,
+                    changing: Some(now),
+                });
             }
             state.slide = None;
             state.fitted = None;
         }
-        if let Some((_, maximized)) = &mut state.unclosed {
-            *maximized |= !resizable;
-        }
-        if resizable
-            && let Some((widened, true)) = state
-                .unclosed
-                .take_if(|(widened, _)| (widened.after.width - width).abs() < 1.)
+        if let Some(mut unclosed) = state.unclosed.take()
+            && unclosed
+                .changing
+                .is_none_or(|since| now.saturating_duration_since(since) < MAXIMIZE_LAG)
         {
-            state.for_sidebar = Some(widened);
-            state.fitted = None;
+            let open = unclosed.widened.after.width;
+            if resizable && (open - width).abs() < 1. {
+                if unclosed.maximized {
+                    state.for_sidebar = Some(unclosed.widened);
+                    state.fitted = None;
+                }
+            } else {
+                unclosed.maximized |= !resizable;
+                unclosed.changing = resizable.then(|| unclosed.changing.unwrap_or(now));
+                state.unclosed = Some(unclosed);
+            }
         }
         self.fit_page(self.page_width.settings, window, cx);
     }
@@ -226,11 +244,6 @@ impl WorkspaceView {
         }
         state.fitted = fitted;
         let was = std::mem::replace(&mut state.beside, beside);
-        if beside == Beside::HomeSidebar
-            && let Some((widened, true)) = state.unclosed.take()
-        {
-            state.for_sidebar = Some(widened);
-        }
         let interrupted = state.slide.take();
         state.native_wait = None;
         let start = cx.background_executor().now();
