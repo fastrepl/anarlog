@@ -32,13 +32,18 @@ test("an alert is attempted once even when Slack times out after accepting it", 
     };
 
     await expect(
-      deliverSlackAlertOnce(pool, "evt_1", async () => {
+      deliverSlackAlertOnce(pool, ["evt_1"], async () => {
         await post();
         throw new Error("timed out");
       }),
     ).rejects.toThrow("timed out");
-    expect(await deliverSlackAlertOnce(pool, "evt_1", post)).toBe(false);
-    expect(await deliverSlackAlertOnce(pool, "evt_2", post)).toBe(true);
+    expect(await deliverSlackAlertOnce(pool, ["evt_1"], post)).toBe(false);
+    expect(
+      await deliverSlackAlertOnce(pool, ["evt_2", "trial-ended:sub_1"], post),
+    ).toBe(true);
+    expect(
+      await deliverSlackAlertOnce(pool, ["evt_3", "trial-ended:sub_1"], post),
+    ).toBe(false);
     expect(posts).toBe(2);
   } finally {
     await db.close();

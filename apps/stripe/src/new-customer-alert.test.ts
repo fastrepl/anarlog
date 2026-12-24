@@ -54,7 +54,7 @@ function dependencies(
     hasPaidInvoice: async () => true,
     isClaimed: async () => false,
     getProductName: async () => "Anarlog Pro",
-    deliverOnce: async (_key, post) => {
+    deliverOnce: async (_keys, post) => {
       await post();
       return true;
     },
@@ -220,13 +220,16 @@ function invoice(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function claimOnce() {
+function claims() {
   const claimed = new Set<string>();
-  return async (key: string, post: () => Promise<void>) => {
-    if (claimed.has(key)) return false;
-    claimed.add(key);
-    await post();
-    return true;
+  return {
+    isClaimed: async (key: string) => claimed.has(key),
+    deliverOnce: async (keys: string[], post: () => Promise<void>) => {
+      const fresh = keys.every((key) => !claimed.has(key));
+      keys.forEach((key) => claimed.add(key));
+      if (fresh) await post();
+      return fresh;
+    },
   };
 }
 
@@ -471,30 +474,43 @@ describe("subscription lifecycle alerts", () => {
 
   it("reports a plan that went active but never paid as canceled, not as an ended trial", async () => {
     const posts: Post[] = [];
-    const claimed = new Set<string>();
-    const deps = dependencies(posts, {
-      ...unpaid,
-      isClaimed: async (key) => claimed.has(key),
-      deliverOnce: async (key, post) => {
-        claimed.add(key);
-        await post();
-        return true;
-      },
-    });
+    const deps = dependencies(posts, { ...unpaid, ...claims() });
     await sendNewCustomerAlert(
       updated({ trial_end: JAN_31 }, { status: "trialing" }),
       deps,
     );
-    await sendNewCustomerAlert(deleted({ trial_end: JAN_31 }), deps);
+    await sendNewCustomerAlert(
+      { ...deleted({ trial_end: JAN_31 }), id: "evt_2" } as Stripe.Event,
+      deps,
+    );
     expect(posts.map((post) => post.text)).toEqual([
       `${LINK} started Pro plan`,
       `${LINK} canceled Pro plan`,
     ]);
   });
 
+  it("does not repost a deletion whose plan start arrives late", async () => {
+    const posts: Post[] = [];
+    const deps = dependencies(posts, { ...unpaid, ...claims() });
+    const deletion = {
+      ...deleted({ trial_end: JAN_31 }),
+      id: "evt_deleted",
+    } as Stripe.Event;
+    await sendNewCustomerAlert(deletion, deps);
+    await sendNewCustomerAlert(
+      updated({ trial_end: JAN_31 }, { status: "trialing" }),
+      deps,
+    );
+    await sendNewCustomerAlert(deletion, deps);
+    expect(posts.map((post) => post.text)).toEqual([
+      `${LINK} Pro trial ended without upgrading`,
+      `${LINK} started Pro plan`,
+    ]);
+  });
+
   it("posts once for replays, paired trial-end events, and payment retries", async () => {
     const posts: Post[] = [];
-    const deps = dependencies(posts, { deliverOnce: claimOnce() });
+    const deps = dependencies(posts, claims());
     const events = [
       stripeEvent("invoice.paid", invoice()),
       stripeEvent("invoice.paid", invoice()),

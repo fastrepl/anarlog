@@ -15,7 +15,7 @@ export async function announceDeletedWorkspaces(
     reportError: (error: unknown) => void;
   },
 ) {
-  await claimSlackAlert(pool, BASELINE_KEY);
+  await claimSlackAlert(pool, [BASELINE_KEY]);
   const { rows } = await pool.query<{
     id: string;
     stripe_customer_id: string;
@@ -49,7 +49,7 @@ export async function announceDeletedWorkspaces(
         : workspace.stripe_customer_id;
       await deliverSlackAlertOnce(
         pool,
-        `workspace-deleted:${workspace.id}`,
+        [`workspace-deleted:${workspace.id}`],
         () =>
           dependencies.postSlackMessage(`${account} (workspace) was deleted`),
       );

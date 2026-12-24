@@ -29,7 +29,7 @@ export type NewCustomerAlertDependencies = {
   ) => Promise<boolean>;
   isClaimed: (key: string) => Promise<boolean>;
   getProductName: (productId: string) => Promise<string>;
-  deliverOnce: (key: string, post: () => Promise<void>) => Promise<boolean>;
+  deliverOnce: (keys: string[], post: () => Promise<void>) => Promise<boolean>;
   postSlackMessage: (webhookUrl: string, text: string) => Promise<void>;
 };
 
@@ -50,7 +50,7 @@ export async function sendNewCustomerAlert(
     if (!webhookUrl) {
       return null;
     }
-    const delivered = await deps.deliverOnce(event.id, () =>
+    const delivered = await deps.deliverOnce([event.id], () =>
       deps.postSlackMessage(
         webhookUrl,
         `${customerLink(event, customer)} signed up to Anarlog`,
@@ -133,7 +133,7 @@ export async function sendNewCustomerAlert(
   const text = `${customerLink(event, customer)}${workspace} ${describeAlert(kind, plan, subscription, invoice)}`;
 
   const delivered = await deps.deliverOnce(
-    alertKey(product, kind, event, subscription, invoice),
+    alertKeys(product, kind, event, subscription, invoice),
     () => deps.postSlackMessage(webhookUrl, text),
   );
   return delivered ? { product, kind } : null;
@@ -238,7 +238,7 @@ function planStartedKey(subscription: Stripe.Subscription) {
   return `plan-started:${subscription.id}`;
 }
 
-function alertKey(
+function alertKeys(
   product: Product,
   kind: AlertKind,
   event: Stripe.Event,
@@ -246,15 +246,15 @@ function alertKey(
   invoice: Stripe.Invoice | null,
 ) {
   if (kind === "plan" && product === "anarlog") {
-    return planStartedKey(subscription);
+    return [event.id, planStartedKey(subscription)];
   }
   if (kind === "trial_ended") {
-    return `trial-ended:${subscription.id}`;
+    return [event.id, `trial-ended:${subscription.id}`];
   }
   if (kind === "payment_failed" && invoice) {
-    return `payment-failed:${invoice.id}`;
+    return [event.id, `payment-failed:${invoice.id}`];
   }
-  return event.id;
+  return [event.id];
 }
 
 function endsTrialPaused(event: Stripe.Event) {
@@ -351,7 +351,8 @@ async function createDefaultDependencies(): Promise<NewCustomerAlertDependencies
       return invoices.data.length > 0;
     },
     isClaimed: (key) => delivery.isSlackAlertClaimed(pool, key),
-    deliverOnce: (key, post) => delivery.deliverSlackAlertOnce(pool, key, post),
+    deliverOnce: (keys, post) =>
+      delivery.deliverSlackAlertOnce(pool, keys, post),
     async getProductName(productId) {
       return (await stripe.products.retrieve(productId)).name;
     },
