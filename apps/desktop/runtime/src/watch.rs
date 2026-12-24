@@ -692,6 +692,7 @@ impl RuntimeHandle {
                 let task = registry.executor.spawn(follow_without_slot(
                     registry.clone(),
                     services.executor,
+                    services.background_database,
                     services.watch_slots,
                     sql,
                     params,
@@ -723,6 +724,7 @@ impl RuntimeHandle {
 async fn follow_without_slot<C: Clone>(
     registry: Arc<WatchRegistry>,
     executor: DbExecutor,
+    background_database: mpsc::Sender<Work>,
     watch_slots: Arc<Semaphore>,
     sql: String,
     params: Vec<Value>,
@@ -764,11 +766,22 @@ async fn follow_without_slot<C: Clone>(
                 accepted: accepted.clone(),
                 ..sink.clone()
             };
-            if let Ok(registration) = registry
-                .runtime
-                .subscribe(sql.clone(), params.clone(), live)
-                .await
-            {
+            let permit = tokio::select! {
+                biased;
+                _ = &mut ended => return,
+                permit = background_database.reserve() => match permit {
+                    Ok(permit) => permit,
+                    Err(_) => return,
+                },
+            };
+            let (done, registered) = oneshot::channel();
+            let (sql, params) = (sql.clone(), params.clone());
+            permit.send(Box::new(move |services| {
+                Box::pin(async move {
+                    let _ = done.send(services.watches.runtime.subscribe(sql, params, live).await);
+                })
+            }));
+            if let Ok(Ok(registration)) = registered.await {
                 let reactive = matches!(registration.analysis, DependencyAnalysis::Reactive { .. });
                 let promoted = *accepted.get_or_init(|| reactive);
                 if promoted {
@@ -780,19 +793,19 @@ async fn follow_without_slot<C: Clone>(
                 }
             }
         }
-        let sent = match executor.execute(sql.clone(), params.clone()).await {
+        match executor.execute(sql.clone(), params.clone()).await {
             Ok(rows) => {
                 retry = false;
-                sink.send_result(rows)
+                if sink.send_result(rows).is_err() {
+                    return;
+                }
             }
-            Err(_) if !retry => {
+            Err(error) => {
+                if !retry {
+                    tracing::warn!(%error, "open note refresh failed; retrying");
+                }
                 retry = true;
-                Ok(())
             }
-            Err(error) => sink.send_error(error.to_string()),
-        };
-        if sent.is_err() {
-            return;
         }
     }
 }
@@ -927,10 +940,11 @@ mod tests {
         drop(taken.split(1));
         execute(&["ALTER TABLE probe RENAME TO hidden"]).await;
         execute(&["UPDATE hidden SET value = 'after'"]).await;
-        let error = tokio::time::timeout(Duration::from_secs(20), watch.errors.recv())
-            .await
-            .unwrap();
-        assert!(error.is_some());
+        assert!(
+            tokio::time::timeout(WAITING_REFRESH * 3, watch.errors.recv())
+                .await
+                .is_err()
+        );
         assert!(watch.terminal_error().is_none());
         let slot = tokio::time::timeout(Duration::from_secs(20), slots.clone().acquire_owned())
             .await
