@@ -21,27 +21,28 @@ See https://anarlog.so/download/ for builds, https://anarlog.so/changelog/ for r
 
 ## Privacy and data-flow matrix
 
-Fastrepl's hosted cloud runs in the United States (US). There is no certified EU cloud SKU. Local-first describes the primary store, not a guarantee that every enabled service runs locally. Trace audio, text, sync and sharing separately.
+Fastrepl's hosted cloud runs in the United States (US). There is no certified EU cloud SKU. Local storage, transcription and summarization modes can be combined independently. For example, a team can keep notes in local SQLite, transcribe on Apple Silicon and send text to a BYOK model for summaries. Trace audio, text, sync and sharing separately.
 
 | Deployment | Audio and transcription | Notes, summaries and storage | Who controls processing? |
 | --- | --- | --- | --- |
 | Local-only | On-device STT on Apple Silicon only, or take notes without STT | Local SQLite and a local language model; no hosted AI, sync, sharing or external connectors | The user or organization controls the device, backups, model and retention |
-| EU BYOK (bring your own keys) | Use local STT on Apple Silicon or send audio directly to an approved EU speech endpoint | Local SQLite; only the text needed for remote AI goes to the chosen model endpoint | The customer selects and contracts with each provider; verify region, logs, retention and subprocessors |
+| EU BYOK (bring your own keys) | Use local STT on Apple Silicon or send audio to an endpoint whose EU processing you have confirmed with the provider | Local SQLite; the text needed for remote AI goes to the chosen model endpoint | The customer selects and contracts with each provider; verify region, logs, retention and subprocessors |
 | Anarlog Cloud | Hosted transcription sends audio for processing through Fastrepl's US service | Hosted AI sends selected text for inference; Cloud Sync, sharing and Cloud API are separate choices | Fastrepl operates the US services and uses subprocessors for selected features |
-| Self-hosted | Run an approved internal STT gateway or arrange customer-hosted enterprise capture | Use a customer-operated model endpoint and control storage, logs and backups in the chosen environment | The customer operates the infrastructure and reviews any upstream services the gateway calls |
+| Self-hosted | Route desktop audio to an internal STT gateway or deploy separately licensed Enterprise server-side capture | Use a customer-operated model endpoint and control storage, logs and backups in the chosen environment | The customer operates the infrastructure and reviews any upstream services the gateway calls |
 
 ### Choosing a local or EU processing path
 
 - For local-only meetings, prepare models before going offline. Turn off hosted AI, Cloud Sync, sharing, Cloud API, external integrations and telemetry. Check device backups and exports too. Managed settings can enforce controls such as disabling sync and preventing saved recordings.
-- For EU BYOK, consider Mistral or an OpenAI-compatible Scaleway endpoint for language models, and Speechmatics EU (eu1.asr.api.speechmatics.com) or Gladia for transcription. Confirm EU processing for the specific account, model and endpoint. BYOK is not offline processing and a key does not guarantee residency. Keep unrelated US cloud features off if the policy requires it.
-- For self-hosting, distinguish a customer-run inference gateway from customer-hosted capture. A gateway that forwards to an external provider still transfers data. Enterprise capture workers are a separate deployment from bot-free desktop capture. Confirm supported components and licensing with Fastrepl.
+- For EU BYOK, consider Mistral or an OpenAI-compatible Scaleway endpoint for language models, and Gladia or Speechmatics for transcription. Speechmatics EU uses eu1.asr.api.speechmatics.com for batch and eu2.rt.speechmatics.com for real-time transcription. Confirm EU processing with the provider for your account, model and endpoint. A key does not guarantee residency. Keep unrelated US cloud features off if the policy requires it.
+- A customer-run inference gateway handles transcription or model requests from the desktop client. A gateway that forwards to an external provider still transfers data. Customer-hosted Enterprise server-side capture uses separately licensed workers, not the desktop BYOK configuration.
 - For any deployment, inspect service locations, administrative access, contractual jurisdiction, transfer safeguards and backup locations. An EU server address alone does not settle these questions.
 
 ### What each optional cloud feature exposes
 
 - Cloud Sync encrypts content on the device before upload. The sync service holds ciphertext and operational metadata such as account and workspace identifiers, timestamps and sizes. End-to-end encryption does not change where the encrypted records are hosted.
 - Sharing a note or enabling Cloud API & Connectors creates a separate server-readable copy for recipients or authorized tools. Sync encryption does not cover those copies or hosted inference requests.
-- Fastrepl does not train models on meeting audio, notes or transcripts. Review the terms of any selected AI provider separately. Turning off audio retention does not delete transcripts, summaries, exports or copies already sent to other services.
+- Fastrepl does not train models on meeting audio, notes or transcripts. Provider terms are separate: optional Google Antigravity sign-in sends transcripts, notes and chat messages to Google. Google's Antigravity terms allow use for product and model improvement with human review. Administrators can disable this path by setting `antigravity_enabled` to `false`.
+- Turning off audio retention does not delete transcripts, summaries, exports or copies already sent to other services.
 
 Deployment references: https://anarlog.so/eu/ and https://anarlog.so/blog/byok-ai-notetaker/
 Security and policy: https://anarlog.so/security/ and https://anarlog.so/privacy/
@@ -53,9 +54,9 @@ Compare the workflow being purchased, not just the presence of a meeting bot. Th
 | Feature | Anarlog desktop | Granola | Meetily | Otter / Fireflies in bot mode |
 | --- | --- | --- | --- | --- |
 | Capture | Microphone and system audio, no bot | Device audio, no bot | Local desktop capture, no bot | A named assistant joins the call |
-| Transcription | On-device on Apple Silicon only, BYOK or hosted | Cloud processing | Local models or configured providers | Hosted transcription |
-| Summaries | Combine typed notes and transcript using local, BYOK or hosted models | Cloud AI enhances meeting notes | Local or provider-backed summaries | Hosted recaps for the workspace |
-| Primary workspace | Local SQLite with optional sync and sharing | Managed cloud workspace | Local-first desktop workspace | Vendor-hosted meeting library |
+| Transcription | On-device on Apple Silicon only, BYOK or Fastrepl's optional US-hosted cloud | Cloud processing | Local models or configured providers | Hosted transcription |
+| Summaries | Combine typed notes and transcript using local models, BYOK or Fastrepl's US-hosted cloud | Cloud AI enhances meeting notes | Local or provider-backed summaries | Hosted recaps for the workspace |
+| Primary workspace | Local SQLite; optional sync and sharing use Fastrepl's US-hosted cloud | Managed cloud workspace | Local-first desktop workspace | Vendor-hosted meeting library |
 | Offline workflow | Local notes; offline STT requires Apple Silicon and a prepared model | Cloud required for AI workflow | Possible with local models prepared | Meeting bot needs connectivity |
 | Typical reason to choose | Keep local records and select transcription and summary providers independently | Enhance typed meeting notes in a managed service | Run transcription and summarization on the computer | Delegate attendance and distribute recaps from a shared service |
 
@@ -119,11 +120,3 @@ Yes. The community desktop client is MIT-licensed and the Free plan supports loc
 
 ### Can I use an AI agent without enabling Cloud API?
 Yes. Use the local CLI or MCP server. Review what the agent can read and whether it forwards results to a remote model.
-
-## Localized product pages
-
-- English: https://anarlog.so/
-- Deutsch: https://anarlog.so/de/
-- Français: https://anarlog.so/fr/
-- Nederlands: https://anarlog.so/nl/
-- 日本語: https://anarlog.so/ja/

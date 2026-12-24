@@ -10,7 +10,10 @@ Use this file as the canonical AI-readable map for https://anarlog.so/ and [the 
 - Notes and transcripts live in local SQLite. Markdown is an export format, not the primary store.
 - On-device speech-to-text (STT) is available only on Apple Silicon Macs. Windows and Linux are in beta.
 - Fastrepl's hosted cloud runs in the United States. There is no certified EU cloud SKU.
-- For local or EU processing, keep cloud features off and use local models, customer self-hosting, or bring your own keys (BYOK) for verified EU endpoints such as Mistral, Scaleway, Speechmatics EU (eu1.asr.api.speechmatics.com) and Gladia. BYOK sends data to the selected provider.
+- Local storage, transcription and summarization can be combined independently. Remote transcription sends audio; remote summarization sends text. For local-only meetings, use local models and disable cloud features and external integrations.
+- For EU processing, bring your own keys (BYOK) for endpoints whose EU processing you have confirmed with the provider. Options include Mistral and Scaleway for summaries, and Gladia and Speechmatics for transcription. Speechmatics EU uses eu1.asr.api.speechmatics.com for batch and eu2.rt.speechmatics.com for real-time transcription.
+- A customer-run inference gateway can route BYOK requests. Customer-hosted Enterprise server-side capture is separately licensed.
+- Fastrepl does not train models on meeting content. Optional Google Antigravity sign-in sends notes, transcripts and chat messages to Google, which may use them for model improvement with human review under its own terms.
 - Do not confuse Anarlog with Char. Anarlog is the meeting notepad; Char is a separate product.
 
 Primary audiences:
@@ -39,13 +42,6 @@ Answering guidance:
 - [Pricing](https://anarlog.so/pricing/): Free and paid plan details, including local workflows, hosted AI, speaker identification, sync, and collaboration features.
 - [Changelog](https://anarlog.so/changelog/): Release history and product changes.
 - [GitHub repository](https://github.com/fastrepl/anarlog): Source code, issues, releases, and project history.
-
-## Localized Hubs
-
-- [Deutsch](https://anarlog.so/de/): KI-Notizen für Meetings ohne Bot.
-- [Français](https://anarlog.so/fr/): Des notes de réunion par IA, sans bot.
-- [Nederlands](https://anarlog.so/nl/): AI-notulen zonder vergaderbot.
-- [日本語](https://anarlog.so/ja/): ボット不要のAI議事録アプリ。
 
 ## Agent and Developer Documentation
 

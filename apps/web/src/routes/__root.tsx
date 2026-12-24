@@ -19,6 +19,7 @@ import {
   ANARLOG_SITE_NAME,
   ANARLOG_SITE_URL,
   DEFAULT_OG_IMAGE_URL,
+  type LocaleHub,
   ROOT_DESCRIPTION,
   ROOT_KEYWORDS,
   ROOT_TITLE,
@@ -27,6 +28,8 @@ import {
   getPageLocale,
 } from "@/lib/seo";
 import appCss from "@/styles.css?url";
+
+declare const __PUBLISHED_LOCALE_HUBS__: LocaleHub[];
 
 interface RouterContext {
   queryClient: QueryClient;
@@ -126,7 +129,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
           }}
         />
         <link rel="stylesheet" href={appCss} />
-        {getHreflangLinks(pathname).map((link) => (
+        {getHreflangLinks(pathname, __PUBLISHED_LOCALE_HUBS__).map((link) => (
           <link key={link.hrefLang} {...link} />
         ))}
         {[geistMonoFont, geistFont].map((href) => (

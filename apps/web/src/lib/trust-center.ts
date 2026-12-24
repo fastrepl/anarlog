@@ -11,7 +11,7 @@ export const securityReviewAnswers = [
   {
     question: "Where does data live, and which jurisdiction applies?",
     summary:
-      "Canonical meeting data stays on employee devices. Fastrepl-operated cloud services run in the United States, while Local-Only, EU BYOK, and customer-hosted deployments keep data out of US cloud servers.",
+      "Notes and transcripts live in local SQLite. Fastrepl operates its cloud in the United States. For EU processing, check the location of each chosen provider, gateway, sync service and integration.",
     detail:
       "Local notes, transcripts, and recordings live on the employee's computer in local SQLite (for example, ~/Library/Application Support/anarlog/app.db on macOS or %APPDATA%\\anarlog\\app.db on Windows). Fastrepl-operated cloud — accounts, optional Cloud Sync ciphertext, shared notes, and hosted AI/transcription gateways — currently runs in the United States, and we do not offer a certified-cloud EU SKU today. For EU, EEA, Swiss, and UK organizations that cannot send meeting data to US servers, lock cloud_sync_enabled, telemetry_consent, and antigravity_enabled (Google Antigravity sends meeting content to Google) to false via managed_settings.json and use on-device transcription (25 European languages via Soniqo on Apple Silicon) plus local models (Ollama/LM Studio), EU-hosted BYOK endpoints (Mistral, Gladia, Speechmatics EU, Azure EU), an internal gateway (such as Bifrost or LiteLLM), or the customer-hosted enterprise capture data plane.",
   },
@@ -219,9 +219,9 @@ export const euDeploymentModes = [
   {
     mode: "EU BYOK / Internal Gateway",
     whereDataGoes:
-      "Notes and audio stay local; transcription or LLM requests go directly from the desktop app to endpoints you contract with (Mistral, Gladia, Speechmatics EU, Azure EU, or internal gateways like Bifrost/LiteLLM).",
+      "Notes are stored in local SQLite. Remote transcription sends audio to your chosen speech provider or gateway. Remote summaries send text to your language model provider. On Apple Silicon Macs, you can transcribe on-device and send only text for summaries.",
     fastreplSubprocessors:
-      "Zero Fastrepl cloud AI/sync subprocessors when Cloud Sync is disabled; governed directly by your agreement with your chosen EU/internal provider.",
+      "Direct BYOK requests bypass Fastrepl’s hosted AI. Confirm EU processing with each provider, including any upstream service used by a gateway. Cloud Sync, sharing, Cloud API and external integrations can transfer data separately.",
     bestFor:
       "Consultancies and scaleups wanting frontier models or existing EU enterprise agreements without routing through Fastrepl.",
   },
@@ -248,7 +248,7 @@ export const euDeploymentModes = [
 export const euGovernancePoints = [
   {
     title: "Data minimization by architecture (GDPR Art. 25)",
-    body: 'Lock cloud_sync_enabled: false, telemetry_consent: false, crash_reporting_consent: false, antigravity_enabled: false, and audio_retention: "none" alongside an on-device STT provider (soniqo or apple_speech) and either a local LLM (ollama, lmstudio, unsloth, or apple_foundation) or intelligence_disabled: true via managed_settings.json so audio is deleted right after transcription; staying signed out of optional Anarlog Cloud features (sharing and Cloud API) keeps all data on the device.',
+    body: 'For local transcription on Apple Silicon Macs, select soniqo or apple_speech and use a local language model or set intelligence_disabled: true. In managed_settings.json, lock cloud_sync_enabled, telemetry_consent, crash_reporting_consent and antigravity_enabled to false and set audio_retention: "none". Stay signed out of sharing and Cloud API, disable external integrations and check device backups.',
   },
   {
     title: "Works council (Betriebsrat) friendly governance",

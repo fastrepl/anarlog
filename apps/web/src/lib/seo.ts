@@ -10,6 +10,8 @@ export const localeHubs = [
   { locale: "ja", path: "/ja/", name: "日本語" },
 ] as const;
 
+export type LocaleHub = (typeof localeHubs)[number];
+
 function canonicalPath(path: string) {
   const pathname = path.split(/[?#]/, 1)[0].replace(/^\/+|\/+$/g, "");
   return pathname ? `/${pathname}/` : "/";
@@ -27,13 +29,16 @@ export function getCanonicalUrl(path = "/") {
   return `${ANARLOG_SITE_URL}${canonicalPath(path)}`;
 }
 
-export function getHreflangLinks(path: string) {
+export function getHreflangLinks(
+  path: string,
+  hubs: readonly LocaleHub[] = localeHubs,
+) {
   const pathname = canonicalPath(path);
-  if (!localeHubs.some((hub) => hub.path === pathname)) {
+  if (hubs.length < 2 || !hubs.some((hub) => hub.path === pathname)) {
     return [];
   }
   return [
-    ...localeHubs.map(({ locale, path }) => ({
+    ...hubs.map(({ locale, path }) => ({
       rel: "alternate",
       hrefLang: locale,
       href: getCanonicalUrl(path),

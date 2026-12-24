@@ -20,7 +20,6 @@ import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as SecurityRouteImport } from './routes/security'
 import { Route as TermsRouteImport } from './routes/terms'
 import { Route as UpdatePasswordRouteImport } from './routes/update-password'
-import { Route as LocaleIndexRouteImport } from './routes/$locale/index'
 import { Route as ViewAppRouteRouteImport } from './routes/_view/app/route'
 import { Route as ApiPageCountRouteImport } from './routes/api/page-count'
 import { Route as ApiShortcutsRouteImport } from './routes/api/shortcuts'
@@ -122,11 +121,6 @@ const TermsRoute = TermsRouteImport.update({
 const UpdatePasswordRoute = UpdatePasswordRouteImport.update({
   id: '/update-password',
   path: '/update-password',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const LocaleIndexRoute = LocaleIndexRouteImport.update({
-  id: '/$locale/',
-  path: '/$locale/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ViewAppRouteRoute = ViewAppRouteRouteImport.update({
@@ -398,7 +392,6 @@ export interface FileRoutesByFullPath {
   '/oauth/consent': typeof OauthConsentRoute
   '/share/$shareId': typeof ShareShareIdRoute
   '/t/$linkId': typeof TLinkIdRoute
-  '/$locale/': typeof LocaleIndexRoute
   '/blog/': typeof BlogIndexRoute
   '/changelog/': typeof ChangelogIndexRoute
   '/enterprise/': typeof EnterpriseIndexRoute
@@ -458,7 +451,6 @@ export interface FileRoutesByTo {
   '/oauth/consent': typeof OauthConsentRoute
   '/share/$shareId': typeof ShareShareIdRoute
   '/t/$linkId': typeof TLinkIdRoute
-  '/$locale': typeof LocaleIndexRoute
   '/blog': typeof BlogIndexRoute
   '/changelog': typeof ChangelogIndexRoute
   '/enterprise': typeof EnterpriseIndexRoute
@@ -521,7 +513,6 @@ export interface FileRoutesById {
   '/oauth/consent': typeof OauthConsentRoute
   '/share/$shareId': typeof ShareShareIdRoute
   '/t/$linkId': typeof TLinkIdRoute
-  '/$locale/': typeof LocaleIndexRoute
   '/blog/': typeof BlogIndexRoute
   '/changelog/': typeof ChangelogIndexRoute
   '/enterprise/': typeof EnterpriseIndexRoute
@@ -584,7 +575,6 @@ export interface FileRouteTypes {
     | '/oauth/consent'
     | '/share/$shareId'
     | '/t/$linkId'
-    | '/$locale/'
     | '/blog/'
     | '/changelog/'
     | '/enterprise/'
@@ -644,7 +634,6 @@ export interface FileRouteTypes {
     | '/oauth/consent'
     | '/share/$shareId'
     | '/t/$linkId'
-    | '/$locale'
     | '/blog'
     | '/changelog'
     | '/enterprise'
@@ -706,7 +695,6 @@ export interface FileRouteTypes {
     | '/oauth/consent'
     | '/share/$shareId'
     | '/t/$linkId'
-    | '/$locale/'
     | '/blog/'
     | '/changelog/'
     | '/enterprise/'
@@ -768,7 +756,6 @@ export interface RootRouteChildren {
   OauthConsentRoute: typeof OauthConsentRoute
   ShareShareIdRoute: typeof ShareShareIdRoute
   TLinkIdRoute: typeof TLinkIdRoute
-  LocaleIndexRoute: typeof LocaleIndexRoute
   BlogIndexRoute: typeof BlogIndexRoute
   ChangelogIndexRoute: typeof ChangelogIndexRoute
   EnterpriseIndexRoute: typeof EnterpriseIndexRoute
@@ -869,13 +856,6 @@ declare module '@tanstack/react-router' {
       path: '/update-password'
       fullPath: '/update-password'
       preLoaderRoute: typeof UpdatePasswordRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/$locale/': {
-      id: '/$locale/'
-      path: '/$locale'
-      fullPath: '/$locale/'
-      preLoaderRoute: typeof LocaleIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_view/app': {
@@ -1293,7 +1273,6 @@ const rootRouteChildren: RootRouteChildren = {
   OauthConsentRoute: OauthConsentRoute,
   ShareShareIdRoute: ShareShareIdRoute,
   TLinkIdRoute: TLinkIdRoute,
-  LocaleIndexRoute: LocaleIndexRoute,
   BlogIndexRoute: BlogIndexRoute,
   ChangelogIndexRoute: ChangelogIndexRoute,
   EnterpriseIndexRoute: EnterpriseIndexRoute,

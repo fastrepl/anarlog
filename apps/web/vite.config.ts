@@ -10,8 +10,7 @@ import { defineConfig, type UserConfig } from "vite";
 import { publishedChangelogs } from "./changelog-build.ts";
 import { fetchGitHubStars } from "./src/lib/github-stars.ts";
 import { canResize } from "./src/lib/image-cdn.ts";
-import { localeHubs } from "./src/lib/seo.ts";
-import { getSitemap } from "./src/utils/sitemap";
+import { getSitemap, publishedLocaleHubs } from "./src/utils/sitemap";
 import { vercelBuildConfig } from "./vercel-build-config";
 
 const config = defineConfig(async ({ command }): Promise<UserConfig> => {
@@ -29,7 +28,10 @@ const config = defineConfig(async ({ command }): Promise<UserConfig> => {
   }
 
   return {
-    define: { __BUILD_GITHUB_STARS__: JSON.stringify(buildStars) },
+    define: {
+      __BUILD_GITHUB_STARS__: JSON.stringify(buildStars),
+      __PUBLISHED_LOCALE_HUBS__: JSON.stringify(publishedLocaleHubs),
+    },
     build: {
       sourcemap: generateSourceMaps ? ("hidden" as const) : false,
       rolldownOptions: { external: ["sharp"] },
@@ -39,7 +41,7 @@ const config = defineConfig(async ({ command }): Promise<UserConfig> => {
       contentCollections(),
       tailwindcss(),
       tanstackStart({
-        pages: localeHubs.map(({ path }) => ({ path })),
+        pages: publishedLocaleHubs.map(({ path }) => ({ path })),
         prerender: {
           enabled: true,
           concurrency: 3,
@@ -47,7 +49,7 @@ const config = defineConfig(async ({ command }): Promise<UserConfig> => {
           autoStaticPathsDiscovery: true,
           filter: ({ path }) => {
             return [
-              ...localeHubs.map((hub) => hub.path),
+              ...publishedLocaleHubs.map((hub) => hub.path),
               "/download",
               "/download/",
               "/blog",

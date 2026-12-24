@@ -19,7 +19,7 @@ import { useAnalytics } from "@/providers/posthog";
 
 const title = "EU & GDPR · Anarlog";
 const description =
-  "Open-source, local-first AI meeting notes for European organizations — zero Fastrepl cloud processors in Local-Only or EU BYOK mode, lockable zero audio retention, and customer-hosted capture.";
+  "Compare local transcription on Apple Silicon, EU BYOK providers and customer-hosted capture for European teams using Anarlog’s open-source meeting notepad.";
 
 export const Route = createFileRoute("/eu/")({
   component: EuPage,
@@ -54,10 +54,10 @@ function EuPage() {
               Open-source, local-first meeting notes for European teams
             </h1>
             <p className="text-fg-secondary mx-auto mt-6 max-w-2xl text-lg leading-8">
-              Instead of asking your Data Protection Officer to trust another US
-              cloud archive, Anarlog keeps notes in local SQLite, transcribes 25
-              European languages on-device, and lets you lock telemetry, cloud
-              sync, and audio retention off across your fleet.
+              Anarlog stores notes in local SQLite. On-device transcription is
+              available only on Apple Silicon Macs. On Windows and Linux (both
+              in beta), you can take notes without transcription or send audio
+              to a speech provider or gateway you choose.
             </p>
             <div className="mt-8 flex flex-col items-center gap-3">
               <BookFounderCall location="hero" page="eu" />
@@ -92,9 +92,10 @@ function EuPage() {
             </h2>
             <p className="text-fg-secondary mt-5 text-base leading-7">
               Fastrepl-operated cloud services run in the United States and we
-              do not offer a certified EU cloud SKU today. European teams that
-              require zero US data transfer choose Local-Only, EU BYOK /
-              internal gateway, or customer-hosted capture.
+              do not offer a certified EU cloud SKU today. For local or EU-only
+              processing, review transcription and summaries separately. Check
+              the endpoints, sync settings and external integrations before
+              recording.
             </p>
             <div className="relative left-1/2 mt-6 w-[100cqw] max-w-[1040px] -translate-x-1/2 px-5 md:px-8">
               <div className="border-border-subtle overflow-x-auto border">

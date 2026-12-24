@@ -1,10 +1,19 @@
-import { readdirSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { Readable } from "node:stream";
 import { SitemapStream, streamToPromise } from "sitemap";
 
 import type { FileRouteTypes } from "@/routeTree.gen";
 
-import { getCanonicalUrl, getHreflangLinks, localeHubs } from "../lib/seo.ts";
+import {
+  getCanonicalUrl,
+  getHreflangLinks,
+  localeHubs,
+  type LocaleHub,
+} from "../lib/seo.ts";
+
+export const publishedLocaleHubs = localeHubs.filter(({ path }) =>
+  existsSync(`src/routes${path}index.tsx`),
+);
 
 const pages = [
   { path: "/about", priority: 0.8 },
@@ -29,13 +38,16 @@ function getArticleSlugs() {
     .map((file) => file.replace(/\.mdx$/, ""));
 }
 
-export function getSitemap(articleSlugs = getArticleSlugs()) {
+export function getSitemap(
+  articleSlugs = getArticleSlugs(),
+  hubs: readonly LocaleHub[] = publishedLocaleHubs,
+) {
   const entries = [
-    ...localeHubs.map(({ path }) => ({
+    ...hubs.map(({ path }) => ({
       url: getCanonicalUrl(path),
       priority: 1,
       changefreq: "monthly",
-      links: getHreflangLinks(path).map(({ hrefLang, href }) => ({
+      links: getHreflangLinks(path, hubs).map(({ hrefLang, href }) => ({
         lang: hrefLang,
         url: href,
       })),
