@@ -357,9 +357,6 @@ impl WorkspaceView {
             let _ = this.update(cx, |this, cx| {
                 let dropped = failed.iter().chain(&skipped).cloned().collect();
                 this.advance(&key, Event::Dropped(dropped), cx);
-                for id in &skipped {
-                    this.forget_processing(id, cx);
-                }
                 if !failed.is_empty() {
                     for id in &failed {
                         this.resume_processing(id.clone(), cx);
@@ -419,12 +416,6 @@ impl WorkspaceView {
         let runtime = self.runtime.clone();
         Uploads::global(cx).update(cx, |uploads, cx| uploads.resume(&runtime, &id, cx));
         crate::application::lock::resume_deferred_recovery(id, cx);
-    }
-
-    fn forget_processing(&mut self, id: &SessionId, cx: &mut Context<Self>) {
-        self.abandoned.remove(id);
-        Uploads::global(cx).update(cx, |uploads, _| uploads.forget_abandoned(id));
-        crate::application::lock::cancel_deferred_recovery(id, cx);
     }
 
     pub fn finish_abandoned(&mut self, id: &SessionId, cx: &mut Context<Self>) {
@@ -611,7 +602,7 @@ impl WorkspaceView {
         let ids = pending.ids;
         for id in &ids {
             toasts::dismiss(&crate::application::recovery_toast_id(id), cx);
-            self.forget_processing(id, cx);
+            crate::application::lock::cancel_deferred_recovery(id, cx);
         }
         let finalized = ids
             .iter()

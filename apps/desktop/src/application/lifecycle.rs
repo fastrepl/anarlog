@@ -8673,6 +8673,31 @@ mod tests {
                 assert_eq!(rows(transcript).len(), 1, "{ending:?}");
                 assert!(rows(marker).is_empty(), "{ending:?}");
             }
+            if ending == Ending::Rejected {
+                provider.answer.store(false, Ordering::SeqCst);
+                let requests = provider.requests.load(Ordering::SeqCst);
+                let dropped = provider.dropped.load(Ordering::SeqCst);
+                visual.update(|_, cx| {
+                    crate::meeting::upload::Uploads::global(cx).update(cx, |uploads, cx| {
+                        uploads.retranscribe(&fixture.runtime, note.clone(), cx)
+                    })
+                });
+                wait_until(&mut visual, |_| {
+                    provider.requests.load(Ordering::SeqCst) == requests + 1
+                });
+                workspace.update(&mut visual, |workspace, cx| {
+                    workspace.handle_note(
+                        &crate::workspace::OpenNote::Delete(Arc::from([note.clone()])),
+                        cx,
+                    );
+                    workspace.confirm_pending_deletions(cx);
+                });
+                wait_until(&mut visual, |_| {
+                    provider.dropped.load(Ordering::SeqCst) == dropped + 1
+                });
+                provider.answer.store(true, Ordering::SeqCst);
+                wait_until(&mut visual, |_| transcribed.lock().unwrap().len() == 2);
+            }
             assert_eq!(
                 listening(&capture),
                 Some(next),

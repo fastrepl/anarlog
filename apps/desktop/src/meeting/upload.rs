@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 use super::config::{self, ProviderServices, normalize_keywords};
 use super::model::{Retention, failure};
 use super::playback::Command;
-use super::retention::{Activities, session_directory};
+use super::retention::{Activities, Activity, session_directory};
 use super::{MeetingServices, store::statement};
 use crate::application::toasts;
 use crate::platform::dialogs::{DialogAdapter, FileFilter, NativePicker, Picker};
@@ -1373,10 +1373,6 @@ impl Uploads {
         }
     }
 
-    pub fn forget_abandoned(&mut self, session: &SessionId) {
-        self.abandoned.remove(session);
-    }
-
     pub fn resume(&mut self, runtime: &RuntimeHandle, session: &SessionId, cx: &mut Context<Self>) {
         let Some(services) = cx.try_global::<MeetingServices>() else {
             return;
@@ -1387,16 +1383,20 @@ impl Uploads {
         };
         let (runtime, session) = (runtime.clone(), session.clone());
         abandoned.resume = Some(cx.spawn(async move |this, cx| {
-            if activities.acquire_for_recovery(&session).await.is_err() {
+            let Ok(activity) = activities.acquire_for_recovery(&session).await else {
                 return;
-            }
-            let _ = this.update(cx, |this, cx| match this.abandoned.remove(&session) {
-                Some(Abandoned {
-                    transcribed: true, ..
-                }) => this.transcribed(session, true, cx),
-                Some(_) => this.retranscribe(&runtime, session, cx),
-                None => {}
+            };
+            let restarted = this.update(cx, |this, cx| {
+                if this.abandoned.get(&session)?.transcribed {
+                    this.transcribed(session.clone(), true, cx);
+                    return None;
+                }
+                this.restart(&runtime, session.clone(), Some(activity), cx)
             });
+            if let Ok(Some(restarted)) = restarted {
+                restarted.await;
+            }
+            let _ = this.update(cx, |this, _| this.abandoned.remove(&session));
         }));
     }
 
@@ -1603,14 +1603,22 @@ impl Uploads {
         session: SessionId,
         cx: &mut Context<Self>,
     ) {
-        let Some(services) = cx.try_global::<MeetingServices>() else {
-            return;
-        };
-        let Ok(audio) = services.capture.audio_path(session.clone()) else {
-            return;
-        };
+        if let Some(restart) = self.restart(runtime, session, None, cx) {
+            restart.detach();
+        }
+    }
+
+    fn restart(
+        &mut self,
+        runtime: &RuntimeHandle,
+        session: SessionId,
+        activity: Option<Activity>,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Task<()>> {
+        let services = cx.try_global::<MeetingServices>()?;
+        let audio = services.capture.audio_path(session.clone()).ok()?;
         let runtime = runtime.clone();
-        cx.spawn(async move |this, cx| {
+        Some(cx.spawn(async move |this, cx| {
             let audio = audio.await.ok().and_then(Result::ok);
             let _ = this.update(cx, |this, cx| {
                 let Some(audio) = audio else {
@@ -1631,15 +1639,17 @@ impl Uploads {
                     cx,
                     move |host, session, updates, cancellation| {
                         Box::pin(async move {
-                            let _lease = host.activities.acquire(session.clone())?;
+                            let _lease = match activity {
+                                Some(activity) => activity,
+                                None => host.activities.acquire(session.clone())?,
+                            };
                             transcribe_and_retain(&host, session, audio, updates, cancellation)
                                 .await
                         })
                     },
                 );
             });
-        })
-        .detach();
+        }))
     }
 
     fn start(
