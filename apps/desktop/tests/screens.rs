@@ -8,7 +8,7 @@ use desktop_gpui::{
     meeting::{
         floating::{FloatingBar, container_size, shows_expand},
         live::{CaptureMode, LiveMeeting, LiveState, SessionMode},
-        upload::{Progress, Transcriber, TranscriberGlobal, Transcription, Warn},
+        upload::{Progress, Transcriber, TranscriberGlobal, Transcription, Uploads, Warn},
     },
     ui::theme::{UiFonts, radius},
     workspace::{assets::Assets, navigation::Route},
@@ -185,6 +185,10 @@ fn main() {
     }
     if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("self-label") {
         self_label(&mut cx, window, &runtime, &out);
+        return;
+    }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("recording-note") {
+        recording_note(&mut cx, window, &runtime, &out);
         return;
     }
     if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("meeting-info-self") {
@@ -664,7 +668,8 @@ fn self_label(
     live.segments = live_segments().into();
     set_live(cx, Some(live));
     open(cx, window, Route::Session(standup));
-    click(cx, window, TRANSCRIPT_TAB_LIVE.0, TRANSCRIPT_TAB_LIVE.1);
+    pointer(cx, window, LISTENING.0, LISTENING.1);
+    settle(cx);
     capture(cx, window, out, "self-label-live-transcript");
     floating(cx, out, "self-label-floating", true, false);
 }
@@ -998,6 +1003,106 @@ impl desktop_gpui::meeting::ai::ProviderAdapter for ScreensModel {
     }
 }
 
+fn install_model(
+    cx: &mut HeadlessAppContext,
+    runtime: &RuntimeHandle,
+    model: Arc<dyn desktop_gpui::meeting::ai::ProviderAdapter>,
+) {
+    cx.update(|cx| {
+        use desktop_gpui::meeting::{ai, ai_view::AiViewServices, context, tools};
+        let approvals = tools::Approvals::default();
+        cx.set_global(AiViewServices {
+            ai: Arc::new(
+                ai::AiServices::new(
+                    runtime.clone(),
+                    Arc::new(move |_| {
+                        let model = model.clone();
+                        Box::pin(async move { Ok(model) })
+                    }),
+                    tools::executor(runtime.clone(), approvals.clone(), None),
+                    Arc::new(|_| false),
+                )
+                .unwrap(),
+            ),
+            context: context::resolver(runtime.clone()),
+            approvals,
+        });
+    });
+}
+
+fn recording_note(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    runtime: &RuntimeHandle,
+    out: &std::path::Path,
+) {
+    script(
+        runtime,
+        r#"INSERT OR REPLACE INTO app_settings (id, value_json) VALUES
+          ('self_human_id', '"00000000-0000-0000-0000-000000000000"'),
+          ('current_llm_provider', '"openai"'),
+          ('current_llm_model', '"gpt-5"');"#,
+    );
+    install_model(cx, runtime, Arc::new(ScreensModel));
+    let standup = SessionId("s-standup".into());
+    let mut live = LiveMeeting::new(standup.clone(), SessionMode::Active);
+    live.amplitude = 0.5;
+    set_live(cx, Some(live.clone()));
+    open(cx, window, Route::Session(standup.clone()));
+    capture(cx, window, out, "recording-note-rest");
+    pointer(cx, window, LISTENING.0, LISTENING.1);
+    settle(cx);
+    capture(cx, window, out, "recording-note-hover-empty");
+    let segments = live_segments();
+    live.segments = segments[..2].to_vec().into();
+    set_live(cx, Some(live.clone()));
+    capture(cx, window, out, "recording-note-hover");
+    live.segments = segments.into();
+    set_live(cx, Some(live.clone()));
+    capture(cx, window, out, "recording-note-hover-streamed");
+
+    let mut stopped = live.clone();
+    stopped.mode = SessionMode::Finalizing;
+    set_live(cx, Some(stopped));
+    capture(cx, window, out, "recording-note-stopped");
+    sql(
+        runtime,
+        r#"INSERT INTO transcripts (id, session_id, words_json)
+           WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 60)
+           SELECT 't-standup-live', 's-standup', json_group_array(json_object(
+             'id', 'w' || i, 'text', 'checklist', 'start_ms', i * 100,
+             'end_ms', i * 100 + 80, 'channel', 0))
+           FROM n"#,
+    );
+    set_live(cx, None);
+    cx.update(|cx| {
+        Uploads::global(cx).update(cx, |uploads, cx| {
+            uploads.capture_transcribed(standup.clone(), cx)
+        })
+    });
+    settle(cx);
+    capture(cx, window, out, "recording-note-summarizing");
+    SUMMARY_GATE.send_replace(true);
+    settle(cx);
+    capture(cx, window, out, "recording-note-summary");
+
+    for width in [500., 420.] {
+        cx.update_window(window.into(), |_, window, cx| {
+            window.resize(size(px(width), px(WINDOW.1)));
+            window.bounds_changed(cx);
+        })
+        .unwrap();
+        live.mode = SessionMode::Active;
+        pointer(cx, window, 200., 200.);
+        set_live(cx, Some(live.clone()));
+        capture(cx, window, out, &format!("recording-note-rest-{width}"));
+        pointer(cx, window, 80., LISTENING.1);
+        settle(cx);
+        capture(cx, window, out, &format!("recording-note-hover-{width}"));
+    }
+    set_live(cx, None);
+}
+
 fn ai_features(
     cx: &mut HeadlessAppContext,
     window: WindowHandle<ApplicationView>,
@@ -1020,27 +1125,7 @@ fn ai_features(
         })
         .unwrap();
     futures::executor::block_on(reply.receive()).unwrap();
-    cx.update(|cx| {
-        use desktop_gpui::meeting::{ai, ai_view::AiViewServices, context, tools};
-        let approvals = tools::Approvals::default();
-        cx.set_global(AiViewServices {
-            ai: Arc::new(
-                ai::AiServices::new(
-                    runtime.clone(),
-                    Arc::new(|_| {
-                        Box::pin(async {
-                            Ok(Arc::new(ScreensModel) as Arc<dyn ai::ProviderAdapter>)
-                        })
-                    }),
-                    tools::executor(runtime.clone(), approvals.clone(), None),
-                    Arc::new(|_| false),
-                )
-                .unwrap(),
-            ),
-            context: context::resolver(runtime.clone()),
-            approvals,
-        });
-    });
+    install_model(cx, runtime, Arc::new(ScreensModel));
     open(
         cx,
         window,
@@ -1655,28 +1740,7 @@ fn chat_edits(
         chat.event(ChatEvent::Close, window, cx)
     });
 
-    cx.update(|cx| {
-        use desktop_gpui::meeting::{ai, ai_view::AiViewServices, context, tools};
-        let approvals = tools::Approvals::default();
-        let services = AiViewServices {
-            ai: Arc::new(
-                ai::AiServices::new(
-                    runtime.clone(),
-                    Arc::new(|_| {
-                        Box::pin(async {
-                            Ok(Arc::new(EditingModel) as Arc<dyn ai::ProviderAdapter>)
-                        })
-                    }),
-                    tools::executor(runtime.clone(), approvals.clone(), None),
-                    Arc::new(|_| false),
-                )
-                .unwrap(),
-            ),
-            context: context::resolver(runtime.clone()),
-            approvals,
-        };
-        cx.set_global(services);
-    });
+    install_model(cx, runtime, Arc::new(EditingModel));
     open(cx, window, Route::Session(SessionId("s-critique".into())));
     chat(cx, window, |chat, window, cx| {
         chat.event(ChatEvent::Open, window, cx)
@@ -2645,7 +2709,8 @@ fn meeting(
     set_live(cx, Some(live.clone()));
     open(cx, window, Route::Session(standup.clone()));
     capture(cx, window, out, "meeting-live-memos");
-    click(cx, window, TRANSCRIPT_TAB_LIVE.0, TRANSCRIPT_TAB_LIVE.1);
+    pointer(cx, window, LISTENING.0, LISTENING.1);
+    settle(cx);
     capture(cx, window, out, "meeting-listening");
     live.segments = live_segments().into();
     set_live(cx, Some(live.clone()));
@@ -2823,7 +2888,7 @@ const RETRANSCRIBE: (f32, f32) = (391., 446.);
 const STOP_TRANSCRIPTION: (f32, f32) = (455., 449.);
 
 const TRANSCRIPT_TAB_AFTER: (f32, f32) = (818., 23.);
-const TRANSCRIPT_TAB_LIVE: (f32, f32) = (845., 23.);
+const LISTENING: (f32, f32) = (190., 566.);
 
 fn set_live(cx: &mut HeadlessAppContext, live: Option<LiveMeeting>) {
     cx.update(|cx| {

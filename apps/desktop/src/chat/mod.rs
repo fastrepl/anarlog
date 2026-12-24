@@ -38,7 +38,8 @@ use search::MentionKind;
 use state::{ChatEvent, ChatMode, SentHistory};
 use store::{ChatGroup, ChatMessage, Display, ToolPart};
 pub use view::{
-    dock_button, home_inset, note_width, overlay, overlay_inset, reserved_width, right_panel,
+    LiveDock, dock_button, dock_shown, home_inset, note_width, overlay, overlay_inset,
+    reserved_width, right_panel,
 };
 
 struct Entry {

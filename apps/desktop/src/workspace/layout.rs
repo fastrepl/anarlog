@@ -428,11 +428,12 @@ impl Render for WorkspaceView {
         } else {
             (title_controls, None)
         };
-        let dock_button = if matches!(route, Route::Session(_)) {
+        let (dock_button, live_transcript) = if matches!(route, Route::Session(_)) {
+            let shown = crate::chat::dock_shown(&self.chat, window, cx);
             self.note
-                .update(cx, |note, cx| note.dock_record(window, cx))
+                .update(cx, |note, cx| note.dock(shown, window, cx))
         } else if !self.recording.is_empty() {
-            None
+            (None, None)
         } else {
             let label = crate::i18n::t_resolved("Record", cx);
             let shortcut = super::shortcut_hint(&StartMeeting, window);
@@ -443,24 +444,23 @@ impl Render for WorkspaceView {
                         .app_on_mic()
                         .map(crate::meeting::automation::apps::display_name)
                 });
-            Some(
-                crate::chat::dock_button(
-                    "chat-new-note",
-                    label,
-                    false,
-                    true,
-                    on_mic.as_deref(),
-                    shortcut,
-                    window,
-                    cx,
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.create(true, cx))),
+            let button = crate::chat::dock_button(
+                "chat-new-note",
+                label,
+                None,
+                on_mic.as_deref(),
+                shortcut,
+                window,
+                cx,
             )
+            .on_click(cx.listener(|this, _, _, cx| this.create(true, cx)));
+            (Some(button), None)
         };
         let overlay = crate::chat::overlay(
             &self.chat,
             &route,
             dock_button,
+            live_transcript,
             super::shortcut_hint(&ToggleChat, window),
             window,
             cx,
