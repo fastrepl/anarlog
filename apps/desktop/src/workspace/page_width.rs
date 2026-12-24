@@ -1,6 +1,6 @@
 use gpui::{Context, Pixels, Size, Window, px, size};
 
-use super::{layout::folders_column_width, navigation::Route, shell::WorkspaceView};
+use super::{layout::sidebar_column_width, navigation::Route, shell::WorkspaceView};
 use crate::platform::windows::{
     FloatingFrame, FloatingPlacement, MAIN_MIN_WIDTH, floating_placement, set_floating_frame,
 };
@@ -34,6 +34,7 @@ impl Widened {
 enum Beside {
     Nothing,
     HomeSidebar,
+    PageList,
     SettingsNavigation,
 }
 
@@ -42,7 +43,7 @@ pub(super) struct PageWidth {
     settings: bool,
     fitted: Option<(Beside, bool, f32, Option<Size<Pixels>>)>,
     for_sidebar: Option<Widened>,
-    for_settings: Option<Widened>,
+    for_page: Option<Widened>,
     pending: Option<Span>,
 }
 
@@ -53,9 +54,12 @@ impl WorkspaceView {
     }
 
     pub(crate) fn fit_page(&mut self, settings: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let route = self.current_route();
         let beside = if settings {
             Beside::SettingsNavigation
-        } else if self.home_sidebar && self.current_route() == Route::Home {
+        } else if route.custom_sidebar() {
+            Beside::PageList
+        } else if self.home_sidebar && route == Route::Home {
             Beside::HomeSidebar
         } else {
             Beside::Nothing
@@ -77,7 +81,7 @@ impl WorkspaceView {
         }
         let column = match beside {
             Beside::Nothing => 0.,
-            Beside::HomeSidebar => folders_column_width(cx),
+            Beside::HomeSidebar | Beside::PageList => sidebar_column_width(cx),
             Beside::SettingsNavigation => f32::from(crate::product::navigation_width()),
         };
         let minimum = crate::zoom::set_min_width(window, px(MAIN_MIN_WIDTH + column), cx);
@@ -123,14 +127,19 @@ impl WorkspaceView {
                 .and_then(|widened| widened.undo(from))
                 .unwrap_or(from)
         };
-        let next = if settings {
-            widen(&mut state.for_settings, now)
-        } else {
-            let left = undo(&mut state.for_settings, now);
-            match beside {
-                Beside::HomeSidebar => widen(&mut state.for_sidebar, left),
-                _ if self.home_sidebar => left,
-                _ => undo(&mut state.for_sidebar, left),
+        let next = match beside {
+            Beside::SettingsNavigation | Beside::PageList => widen(&mut state.for_page, now),
+            Beside::HomeSidebar => {
+                let left = undo(&mut state.for_page, now);
+                widen(&mut state.for_sidebar, left)
+            }
+            Beside::Nothing => {
+                let left = undo(&mut state.for_page, now);
+                if self.home_sidebar {
+                    left
+                } else {
+                    undo(&mut state.for_sidebar, left)
+                }
             }
         };
         let next = Span {
