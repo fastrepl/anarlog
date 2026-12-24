@@ -1370,6 +1370,7 @@ impl LibraryView {
         }
         let label = crate::i18n::t_resolved(text, cx);
         let button = Button::new(id, ButtonVariant::Outline, &colors)
+            .when(!scroll_top, |button| button.raised(&colors))
             .max_w_full()
             .a11y_button(label.text)
             .child(div().min_w_0().truncate().child(label.text))

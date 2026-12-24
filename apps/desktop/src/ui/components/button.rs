@@ -1,11 +1,12 @@
 use gpui::{
-    AnyElement, App, Div, ElementId, Hsla, InteractiveElement, Interactivity, IntoElement,
-    ParentElement, RenderOnce, SharedString, Stateful, StatefulInteractiveElement, StyleRefinement,
-    Styled, Window, div, prelude::*, px,
+    AnyElement, App, Background, BoxShadow, Div, ElementId, Hsla, InteractiveElement,
+    Interactivity, IntoElement, ParentElement, RenderOnce, SharedString, Stateful,
+    StatefulInteractiveElement, StyleRefinement, Styled, Window, div, prelude::*, px,
 };
 
 use crate::ui::{
     a11y::Accessible,
+    components::raised::relief,
     theme::{MEDIUM, Theme, radius},
 };
 
@@ -19,7 +20,9 @@ pub enum ButtonVariant {
 #[derive(IntoElement)]
 pub struct Button {
     base: Stateful<Div>,
-    hover: Hsla,
+    variant: ButtonVariant,
+    hover: Background,
+    sunk: Option<(Background, Vec<BoxShadow>)>,
     disabled: bool,
 }
 
@@ -40,7 +43,7 @@ impl Button {
             .font_weight(MEDIUM)
             .whitespace_nowrap()
             .relative();
-        let (base, hover) = match variant {
+        let (base, hover): (_, Hsla) = match variant {
             ButtonVariant::Primary => (
                 base.bg(colors.primary)
                     .text_color(colors.primary_foreground),
@@ -56,9 +59,19 @@ impl Button {
         };
         Self {
             base,
-            hover,
+            variant,
+            hover: hover.into(),
+            sunk: None,
             disabled: false,
         }
+    }
+
+    pub fn raised(mut self, colors: &Theme) -> Self {
+        let relief = relief(self.variant == ButtonVariant::Primary, colors);
+        self.base = self.base.bg(relief.rest).shadow(relief.raised);
+        self.hover = relief.hover;
+        self.sunk = Some((relief.pressed, relief.sunk));
+        self
     }
 
     pub fn large(mut self) -> Self {
@@ -84,7 +97,7 @@ impl Button {
 
 impl RenderOnce for Button {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let hover = self.hover;
+        let Self { hover, sunk, .. } = self;
         self.base.when_else(
             self.disabled,
             |button| button.opacity(0.5),
@@ -92,7 +105,10 @@ impl RenderOnce for Button {
                 button
                     .cursor_pointer()
                     .hover(move |style| style.bg(hover))
-                    .active(|style| style.top(px(1.)))
+                    .active(move |style| match sunk {
+                        Some((pressed, sunk)) => style.pt(px(2.)).bg(pressed).shadow(sunk),
+                        None => style.top(px(1.)),
+                    })
             },
         )
     }
