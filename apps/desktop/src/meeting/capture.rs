@@ -746,10 +746,16 @@ enum Effect {
     Ended(ActiveCapture),
 }
 
+struct StartRequest {
+    session: SessionId,
+    abandoned: bool,
+}
+
 #[derive(Default)]
 struct State {
     lifecycle: Lifecycle,
     finishing: Vec<ActiveCapture>,
+    requested: Vec<StartRequest>,
     abandoned: HashSet<SessionId>,
     ended: VecDeque<SavedInBackground>,
     #[cfg(test)]
@@ -832,6 +838,13 @@ impl State {
     }
 
     fn claim(&mut self, session: &SessionId) -> Result<()> {
+        let requested = self
+            .requested
+            .iter()
+            .position(|request| &request.session == session);
+        if requested.is_some_and(|index| self.requested.remove(index).abandoned) {
+            return Err(ServiceError::Cancelled);
+        }
         if self.lifecycle.is_active_session(session) && self.lifecycle.phase() != Phase::Finalizing
         {
             return Err(failure(ALREADY_RECORDING));
@@ -858,6 +871,9 @@ impl State {
     }
 
     fn abandon(&mut self, sessions: &[SessionId]) -> Vec<SessionId> {
+        for request in &mut self.requested {
+            request.abandoned |= sessions.contains(&request.session);
+        }
         let active: Vec<_> = sessions
             .iter()
             .filter(|session| self.is_active(session))
@@ -895,19 +911,20 @@ impl State {
                 return None;
             }
         };
-        self.lifecycle = Lifecycle::Idle(IdleState::Failed {
-            session: Some(session.clone()),
-            status: "Recording could not start.".into(),
-            error: error.clone(),
-        });
-        self.changed(Default::default());
         if self.abandoned.remove(session) {
+            self.changed(Default::default());
             self.report(CaptureEvent::Abandoned {
                 session: session.clone(),
                 transcribed: false,
             });
             return aborted;
         }
+        self.lifecycle = Lifecycle::Idle(IdleState::Failed {
+            session: Some(session.clone()),
+            status: "Recording could not start.".into(),
+            error: error.clone(),
+        });
+        self.changed(Default::default());
         self.report(CaptureEvent::Ended {
             session: session.clone(),
             setup: aborted.as_ref().and_then(|a| a.transcription.setup()),
@@ -6988,17 +7005,7 @@ impl CaptureService {
     }
 
     pub fn start(&self, session: SessionId) -> Result<oneshot::Receiver<Result<()>>> {
-        let account_id = self.effective_account();
-        let (reply, receive) = oneshot::channel();
-        self.sender
-            .try_send(Command::Start {
-                session,
-                account_id,
-                extension_start: None,
-                reply,
-            })
-            .map_err(|_| ServiceError::Busy)?;
-        Ok(receive)
+        self.request_start(session, self.effective_account(), None)
     }
 
     pub fn start_extension(
@@ -7007,15 +7014,32 @@ impl CaptureService {
         request_id: String,
         account_id: String,
     ) -> Result<oneshot::Receiver<Result<()>>> {
+        self.request_start(session, account_id, Some(request_id))
+    }
+
+    fn request_start(
+        &self,
+        session: SessionId,
+        account_id: String,
+        extension_start: Option<String>,
+    ) -> Result<oneshot::Receiver<Result<()>>> {
         let (reply, receive) = oneshot::channel();
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
         self.sender
             .try_send(Command::Start {
-                session,
+                session: session.clone(),
                 account_id,
-                extension_start: Some(request_id),
+                extension_start,
                 reply,
             })
             .map_err(|_| ServiceError::Busy)?;
+        state.requested.push(StartRequest {
+            session,
+            abandoned: false,
+        });
         Ok(receive)
     }
 
@@ -7337,6 +7361,13 @@ async fn start(
         .lock()
         .unwrap_or_else(|poison| poison.into_inner())
         .claim(&session)?;
+    let is_abandoned = || {
+        shared
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .abandoned
+            .contains(&session)
+    };
     let outcome = async {
         let mut config = match resolver(session.clone()).await {
             Ok(config) => config,
@@ -7547,6 +7578,12 @@ async fn start(
                 Some(stt_provider.as_ref()),
             );
             return Err(error);
+        }
+        if is_abandoned() {
+            drop(persistence);
+            drop(capture_guard);
+            cleanup_prepared_start(runtime, shared, &session, &transcript, previous_marker).await;
+            return Err(ServiceError::Cancelled);
         }
         let capture_identity = capture_guard.disarm();
         let capture_id = capture_identity.capture_id.clone();
@@ -7768,6 +7805,7 @@ async fn start(
     }
     .await;
     if let Err(error) = &outcome {
+        let abandoned = is_abandoned();
         let aborted = shared
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
@@ -7776,6 +7814,9 @@ async fn start(
             active.repair.cancel();
             meeting_router.finish_capture(&active.capture, CaptureEndReason::CaptureFailed);
             drop(active);
+        }
+        if abandoned {
+            return Err(ServiceError::Cancelled);
         }
     }
     outcome

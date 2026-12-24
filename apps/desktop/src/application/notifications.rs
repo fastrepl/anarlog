@@ -871,6 +871,9 @@ impl ApplicationView {
     }
 
     pub(super) fn capture_failed(&mut self, error: &ServiceError, cx: &mut Context<Self>) {
+        if matches!(error, ServiceError::Cancelled) {
+            return;
+        }
         if matches!(error, ServiceError::Failed(reason) if reason.as_ref() == ALREADY_RECORDING) {
             let reason = crate::i18n::t_resolved(ALREADY_RECORDING, cx);
             let toast = toasts::Toast::error(reason.text).locale(reason.locale);

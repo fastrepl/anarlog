@@ -1705,7 +1705,8 @@ impl WorkspaceView {
         };
         let id = session.summary.id.clone();
         self.creating = true;
-        if listen && !crate::meeting::live::LiveState::is_recording(cx) {
+        let recording = crate::meeting::live::LiveState::recording(cx);
+        if listen && recording.is_none_or(|recording| self.undo_offered(&recording)) {
             self.starting = Some(id.clone());
         }
         let new_slot = self
@@ -1807,6 +1808,13 @@ impl WorkspaceView {
         self.note
             .update(cx, |note, cx| note.set_starting(false, cx));
         self.reload_held(cx);
+    }
+
+    pub(super) fn cancel_start(&mut self, ids: &[SessionId], cx: &mut Context<Self>) {
+        if let Some(id) = self.starting.clone().filter(|id| ids.contains(id)) {
+            self.creating = false;
+            self.start_answered(&id, cx);
+        }
     }
 
     fn reload_held(&mut self, cx: &mut Context<Self>) {

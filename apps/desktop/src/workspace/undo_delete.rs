@@ -316,6 +316,7 @@ impl WorkspaceView {
 
     fn tombstone(&mut self, pending: Pending, cx: &mut Context<Self>) {
         let Pending { key, ids, phase } = pending;
+        self.cancel_start(&ids, cx);
         if self.abandon_processing(&ids, cx) {
             let sessions = ids.to_vec();
             cx.emit(WorkspaceEvent::Meeting(MeetingIntent::Stop { sessions }));
@@ -343,6 +344,7 @@ impl WorkspaceView {
             .collect::<Vec<_>>();
         let admitted = replies.iter().any(Result::is_ok);
         self.forget_sessions(&ids.clone().into(), cx);
+        let left_on = self.current_route();
         self.add_deletion(key.clone(), ids.clone(), tombstone, recovery_holds, cx);
         if admitted && matches!(phase, DeletionPhase::SavingDrafts { confirmed: true }) {
             self.confirm_deletion(&key, cx);
@@ -382,7 +384,9 @@ impl WorkspaceView {
                         ),
                         cx,
                     );
-                    if let Some(id) = failed.iter().find(|id| open.contains(id)) {
+                    if this.current_route() == left_on
+                        && let Some(id) = failed.iter().find(|id| open.contains(id))
+                    {
                         this.open_session(id.clone(), cx);
                     }
                     this.reload(cx);

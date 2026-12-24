@@ -8480,6 +8480,190 @@ mod tests {
         held
     }
 
+    fn install_capture(
+        fixture: &DetachedNoteFixture,
+        resolver: crate::meeting::capture::StartResolver,
+        cx: &mut gpui::TestAppContext,
+    ) -> crate::meeting::capture::CaptureService {
+        let capture = crate::meeting::capture::CaptureService::spawn(
+            fixture.runtime.clone(),
+            Arc::new(anlg_audio_mock::MockAudio::new(1)),
+            Arc::new(super::super::ProfileStorage {
+                root: fixture._profile.path().to_path_buf(),
+                vault: cx.read(|cx| cx.global::<crate::meeting::MeetingServices>().vault.clone()),
+            }),
+            resolver,
+        )
+        .unwrap();
+        let mut ready = capture.devices().unwrap();
+        wait_until(cx, |_| ready.try_recv().is_ok());
+        cx.update(|cx| {
+            fixture.app_entity.update(cx, |app, _| {
+                app.services.as_mut().unwrap().capture = capture.clone();
+            });
+            cx.global_mut::<crate::meeting::MeetingServices>().capture = capture.clone();
+        });
+        capture
+    }
+
+    fn listening(capture: &crate::meeting::capture::CaptureService) -> Option<SessionId> {
+        let update = capture.take_update(u64::MAX);
+        (update.phase == Phase::Listening)
+            .then_some(update.session)
+            .flatten()
+    }
+
+    #[gpui::test]
+    fn a_recording_deleted_before_it_starts_never_records(cx: &mut gpui::TestAppContext) {
+        use crate::meeting::capture::CaptureEvent;
+
+        let _capture_lock =
+            futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        for (stored, queued) in [(false, false), (true, false), (true, true)] {
+            let fixture = open_app_with_detached_note(cx);
+            let gate = Arc::new(tokio::sync::Semaphore::new(0));
+            let resolving = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let capture = install_capture(
+                &fixture,
+                {
+                    let (gate, resolving) = (gate.clone(), resolving.clone());
+                    Arc::new(move |session: SessionId| {
+                        resolving.fetch_add(1, Ordering::SeqCst);
+                        let gate = gate.clone();
+                        Box::pin(async move {
+                            gate.acquire().await.unwrap().forget();
+                            Ok(crate::meeting::capture::CaptureConfig {
+                                params: anlg_listener_core::actors::SessionParams {
+                                    session_id: session.0.to_string(),
+                                    retain_audio: Some(true),
+                                    languages: Vec::new(),
+                                    onboarding: false,
+                                    transcription_mode:
+                                        anlg_listener_core::TranscriptionMode::Batch,
+                                    model: "fixture-batch".into(),
+                                    base_url: "http://127.0.0.1:1".into(),
+                                    api_key: String::new(),
+                                    keywords: Vec::new(),
+                                    mic_device: None,
+                                    participant_human_ids: Vec::new(),
+                                    self_human_id: None,
+                                    speaker_assignments: Vec::new(),
+                                    capture_started_at_ms: None,
+                                    preserve_existing_archive: false,
+                                },
+                                provider: "fixture".into(),
+                                retention: crate::meeting::model::Retention::Forever,
+                                memo: String::new(),
+                                recovery: None,
+                                setup: None,
+                                substituted: None,
+                            })
+                        })
+                    })
+                },
+                cx,
+            );
+            let started = Arc::new(std::sync::Mutex::new(Vec::new()));
+            cx.update(|cx| {
+                let started = started.clone();
+                let live = crate::meeting::live::LiveState::global(cx).unwrap();
+                cx.subscribe(&live, move |_, event, _| {
+                    if let CaptureEvent::Started { session, .. } = event {
+                        started.lock().unwrap().push(session.clone());
+                    }
+                })
+                .detach();
+            });
+            let workspace = cx.read(|cx| fixture.app_entity.read(cx).workspace.clone());
+            let requested = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            cx.update(|cx| {
+                let requested = requested.clone();
+                cx.subscribe(&workspace, move |_, event, _| {
+                    if let crate::contracts::WorkspaceEvent::Meeting(MeetingIntent::Start {
+                        ..
+                    }) = event
+                    {
+                        requested.store(true, Ordering::SeqCst);
+                    }
+                })
+                .detach();
+            });
+            let held = queued.then(|| capture.start(fixture.session_id.clone()).unwrap());
+            wait_until(cx, |_| {
+                resolving.load(Ordering::SeqCst) == usize::from(queued)
+            });
+            let mut visual = gpui::VisualTestContext::from_window(fixture.main_window, cx);
+            let record = |cx: &mut gpui::VisualTestContext| {
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+                cx.debug_bounds("chat-new-note")
+            };
+            let opened = |cx: &mut gpui::VisualTestContext| match workspace
+                .read_with(cx, |workspace, _| workspace.current_route())
+            {
+                crate::workspace::navigation::Route::Session(id) => Some(id),
+                _ => None,
+            };
+            workspace.update(&mut visual, |workspace, cx| {
+                workspace.open_route(crate::workspace::navigation::Route::Home, false, cx)
+            });
+            workspace.update(&mut visual, |workspace, cx| workspace.new_recording(cx));
+            let deleted = opened(&mut visual).unwrap();
+            if stored {
+                wait_until(&mut visual, |_| {
+                    requested.load(Ordering::SeqCst) && resolving.load(Ordering::SeqCst) == 1
+                });
+            }
+            workspace.update(&mut visual, |workspace, cx| {
+                workspace.handle_note(
+                    &crate::workspace::OpenNote::Delete(Arc::from([deleted.clone()])),
+                    cx,
+                )
+            });
+            let record = record(&mut visual).expect("the first frame must offer Record");
+            visual.simulate_click(record.center(), gpui::Modifiers::default());
+            let next = opened(&mut visual).expect("Record must open the next note at once");
+            assert_ne!(next, deleted);
+            gate.add_permits(8);
+            let recording = if queued { &fixture.session_id } else { &next };
+            wait_until(&mut visual, |_| {
+                listening(&capture).as_ref() == Some(recording)
+            });
+            wait_until(&mut visual, |_| !capture.is_active(&deleted));
+            visual.run_until_parked();
+            assert!(
+                !started.lock().unwrap().contains(&deleted),
+                "stored {stored}, queued {queued}"
+            );
+            assert!(visual.update(|window, cx| {
+                crate::application::toasts::trigger_action(
+                    &format!("undo-delete:{}", deleted.0),
+                    window,
+                    cx,
+                )
+            }));
+            wait_until(&mut visual, |cx| {
+                workspace.read_with(cx, |workspace, _| {
+                    workspace.current_route()
+                        == crate::workspace::navigation::Route::Session(deleted.clone())
+                })
+            });
+            visual.run_until_parked();
+            assert!(!capture.is_active(&deleted));
+            assert_eq!(listening(&capture).as_ref(), Some(recording));
+            drop(held);
+            let mut stopped = capture.stop().unwrap();
+            wait_until(&mut visual, |_| matches!(stopped.try_recv(), Ok(Ok(()))));
+            wait_until(&mut visual, |_| !(capture.active_probe())());
+            visual.update(|window, _| window.remove_window());
+            let _ = cx.update(|cx| {
+                cx.update_window(fixture.detached_window, |_, window, _| {
+                    window.remove_window()
+                })
+            });
+            let _ = futures::executor::block_on(fixture.runtime.shutdown());
+        }
+    }
+
     #[gpui::test]
     fn deleting_a_note_being_transcribed_stops_it_and_lets_home_record_the_next_meeting(
         cx: &mut gpui::TestAppContext,
@@ -8545,14 +8729,8 @@ mod tests {
                 antigravity: None,
             };
             let resolver = providers.start_resolver();
-            let capture = crate::meeting::capture::CaptureService::spawn(
-                fixture.runtime.clone(),
-                Arc::new(anlg_audio_mock::MockAudio::new(1)),
-                Arc::new(super::super::ProfileStorage {
-                    root: fixture._profile.path().to_path_buf(),
-                    vault: cx
-                        .read(|cx| cx.global::<crate::meeting::MeetingServices>().vault.clone()),
-                }),
+            let capture = install_capture(
+                &fixture,
                 Arc::new(move |session| {
                     let config = resolver(session);
                     Box::pin(async move {
@@ -8562,16 +8740,10 @@ mod tests {
                         Ok(config)
                     })
                 }),
-            )
-            .unwrap();
-            let mut ready = capture.devices().unwrap();
-            wait_until(cx, |_| ready.try_recv().is_ok());
+                cx,
+            );
             let transcribed = Arc::new(std::sync::Mutex::new(Vec::new()));
             cx.update(|cx| {
-                fixture.app_entity.update(cx, |app, _| {
-                    app.services.as_mut().unwrap().capture = capture.clone();
-                });
-                cx.global_mut::<crate::meeting::MeetingServices>().capture = capture.clone();
                 cx.set_global(providers);
                 let transcribed = transcribed.clone();
                 let uploads = crate::meeting::upload::Uploads::global(cx);
@@ -8582,12 +8754,6 @@ mod tests {
                 })
                 .detach();
             });
-            let listening = |capture: &crate::meeting::capture::CaptureService| {
-                let update = capture.take_update(u64::MAX);
-                (update.phase == Phase::Listening)
-                    .then_some(update.session)
-                    .flatten()
-            };
             let mut started = capture.start(note.clone()).unwrap();
             wait_until(cx, |_| matches!(started.try_recv(), Ok(Ok(()))));
             wait_until(cx, |_| listening(&capture).as_ref() == Some(&note));
@@ -8636,7 +8802,23 @@ mod tests {
             });
             let record = bounds("chat-new-note", &mut visual)
                 .expect("the first frame after deleting must offer Record");
-            visual.simulate_click(record.center(), gpui::Modifiers::default());
+            visual.update(|window, cx| {
+                let position = record.center();
+                for event in [
+                    gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                        position,
+                        click_count: 1,
+                        ..Default::default()
+                    }),
+                    gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                        position,
+                        click_count: 1,
+                        ..Default::default()
+                    }),
+                ] {
+                    window.dispatch_event(event, cx);
+                }
+            });
             wait_until(&mut visual, |_| {
                 listening(&capture).is_some_and(|session| session != note)
             });
