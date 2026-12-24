@@ -130,6 +130,7 @@ pub fn dock_button(
     id: &'static str,
     label: crate::i18n::LocalizedText,
     listening: Option<LiveDock>,
+    enabled: bool,
     on_mic: Option<&str>,
     shortcut: Option<String>,
     window: &Window,
@@ -202,7 +203,7 @@ pub fn dock_button(
         .id(id)
         .debug_selector(move || id.to_string())
         .a11y_button(label.text)
-        .a11y_language(label.locale)
+        .a11y_disabled_language(!enabled, label.locale)
         .flex_shrink_0()
         .min_h(px(FIELD_HEIGHT))
         .pl(px(14.))
@@ -218,9 +219,16 @@ pub fn dock_button(
         .line_height(px(20.))
         .font_weight(crate::ui::theme::MEDIUM)
         .text_color(text)
-        .cursor_pointer()
-        .hover(move |style| style.bg(hover))
-        .active(move |style| style.bg(pressed).shadow(sunk))
+        .map(|button| {
+            if enabled {
+                button
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(hover))
+                    .active(move |style| style.bg(pressed).shadow(sunk))
+            } else {
+                button.opacity(0.5)
+            }
+        })
         .child(content)
         .when_some(shortcut.clone(), |button, keys| {
             button.aria_keyshortcuts(keys)

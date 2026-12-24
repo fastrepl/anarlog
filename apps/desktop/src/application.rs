@@ -798,10 +798,6 @@ impl ApplicationView {
     ) {
         use crate::native_events::NativeEvent;
         match event {
-            NativeEvent::NewNote => {
-                self.show_main(window, cx);
-                self.workspace.update(cx, |view, cx| view.create(false, cx));
-            }
             NativeEvent::About => self.show_about(cx),
             NativeEvent::Quit => self.quit_now(window, cx),
             NativeEvent::Action(action) => self.lifecycle_action(action, window, cx),
@@ -2082,6 +2078,42 @@ impl ApplicationView {
     }
 
     fn open_meeting(&mut self, intent: MeetingIntent, _: &mut Window, cx: &mut Context<Self>) {
+        let started = match &intent {
+            MeetingIntent::Start { session_id } => Some(session_id.clone()),
+            MeetingIntent::Stop { .. } => None,
+        };
+        let Some(reply) = self.send_meeting(intent, cx) else {
+            if let Some(session) = started {
+                self.start_answered(&session, cx);
+            }
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let result = host::acknowledged(reply).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(session) = &started {
+                    this.start_answered(session, cx);
+                }
+                match (result, started) {
+                    (Ok(()), Some(session)) => this.join_welcome_demo(session, cx),
+                    (Ok(()), None) => {}
+                    (Err(error), _) => this.capture_failed(&error, cx),
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn start_answered(&mut self, session: &SessionId, cx: &mut Context<Self>) {
+        self.workspace
+            .update(cx, |workspace, cx| workspace.start_answered(session, cx));
+    }
+
+    fn send_meeting(
+        &mut self,
+        intent: MeetingIntent,
+        cx: &mut Context<Self>,
+    ) -> Option<desktop_runtime::Result<host::Reply>> {
         match &intent {
             MeetingIntent::Start { .. } => self.cancel_recording_reminder(cx),
             MeetingIntent::Stop { sessions } => {
@@ -2097,7 +2129,7 @@ impl ApplicationView {
                 crate::i18n::t_resolved("Finish pending work before starting capture.", cx),
                 cx,
             );
-            return;
+            return None;
         }
         let Some(services) = self.services.clone() else {
             match &self.startup_error {
@@ -2117,30 +2149,13 @@ impl ApplicationView {
                     cx,
                 ),
             }
-            return;
+            return None;
         };
         self.pending_product = None;
-        let reply = match &intent {
-            MeetingIntent::Start { session_id } => host::start(&services, session_id.clone()),
-            MeetingIntent::Stop { sessions } => services.capture.stop_sessions(sessions.clone()),
-        };
-        let started = match intent {
-            MeetingIntent::Start { session_id } => Some(session_id),
-            MeetingIntent::Stop { .. } => None,
-        };
-        cx.spawn(
-            async move |this, cx| match host::acknowledged(reply).await {
-                Ok(()) => {
-                    if let Some(session) = started {
-                        let _ = this.update(cx, |this, cx| this.join_welcome_demo(session, cx));
-                    }
-                }
-                Err(error) => {
-                    let _ = this.update(cx, |this, cx| this.capture_failed(&error, cx));
-                }
-            },
-        )
-        .detach();
+        Some(match intent {
+            MeetingIntent::Start { session_id } => host::start(&services, session_id),
+            MeetingIntent::Stop { sessions } => services.capture.stop_sessions(sessions),
+        })
     }
 
     fn open_product(&mut self, route: ProductRoute, window: &mut Window, cx: &mut Context<Self>) {
@@ -4616,7 +4631,7 @@ mod attachment_pause_tests {
             gauge(&mut visual);
             let workspace = cx.read(|cx| app.app_entity.read(cx).workspace.clone());
             workspace.update(cx, |workspace, cx| {
-                workspace.create(false, cx);
+                workspace.create_note(false, None, "".into(), cx);
                 assert!(workspace.visible_session(cx).is_none());
             });
             cx.run_until_parked();

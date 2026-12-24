@@ -13,13 +13,11 @@ use futures::{FutureExt as _, SinkExt as _, StreamExt as _, channel::oneshot, fu
 use gpui::Role;
 use serde_json::{Value, json};
 
-use crate::Harness;
+use crate::{CAPTURE_TEST_LOCK, Harness};
 
 const ACCOUNT: &str = "6f0c2a8e-3b1d-4e57-9a64-0d2b7c5e1f93";
 const SPOKEN: &str = "Globex offered net sixty payment terms for the annual contract. Support moves to a shared Slack channel next month, and Maya sends the signed order form by Friday so legal can approve the reseller terms.";
 const SUMMARY: &str = "## Vendor terms\n\n- Globex offered net-60 payment terms for the annual contract.\n- Support moves to a shared Slack channel next month.\n\n## Next steps\n\n- Maya sends the signed order form by Friday.";
-
-static CAPTURE_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[test]
 fn eu_trial_asks_before_processing_then_a_recorded_note_reaches_summary_and_markdown_export() {
@@ -206,7 +204,7 @@ fn new_note_saves_a_pending_title_and_opens_while_the_stopped_note_is_summarized
         app.tree().find(Role::TextInput, "Session title").id,
         "Globex renewal",
     );
-    record_until_transcribed(&app);
+    until_transcribed(&app, "Alex Rivera (You)");
     app.press(app.tree().find(Role::Button, "Stop").id);
     app.keys(&[if cfg!(target_os = "macos") {
         "cmd-n"
@@ -241,7 +239,7 @@ fn new_note_saves_a_pending_title_and_opens_while_the_stopped_note_is_summarized
 }
 
 #[test]
-fn record_on_home_starts_capture_in_one_new_note_when_pressed_twice() {
+fn record_on_home_opens_one_new_note_at_once_and_captures_in_it_when_repeated() {
     let _capture_lock = futures::executor::block_on(CAPTURE_TEST_LOCK.lock());
     let stt = FakeStt::start();
     let exports = tempfile::tempdir().unwrap();
@@ -260,9 +258,18 @@ fn record_on_home_starts_capture_in_one_new_note_when_pressed_twice() {
         .unwrap();
     let record = app.tree().find(Role::Button, "Record").id;
     app.press(record);
-    app.press(record);
-    assert_eq!(route(&app), Route::Home);
+    assert!(matches!(route(&app), Route::Session(_)));
+    app.keys(&[if cfg!(target_os = "macos") {
+        "cmd-n"
+    } else {
+        "ctrl-n"
+    }]);
     let tree = app.tree();
+    assert!(
+        tree.try_find(Role::Button, "Stop").is_none(),
+        "{}",
+        tree.outline()
+    );
     for role in [Role::Alert, Role::Status] {
         assert!(
             tree.try_find(
@@ -274,31 +281,45 @@ fn record_on_home_starts_capture_in_one_new_note_when_pressed_twice() {
             tree.outline()
         );
     }
+    app.press(tree.find(Role::Button, "More").id);
+    app.press(app.tree().find(Role::MenuItem, "Start listening").id);
+    if app
+        .tree()
+        .try_find(Role::MenuItem, "Start listening")
+        .is_some()
+    {
+        app.keys(&["escape"]);
+    }
     release.send(()).unwrap();
     futures::executor::block_on(hold.receive()).unwrap();
 
     until_transcribed(&app, "Alex Rivera (You)");
     assert!(matches!(route(&app), Route::Session(_)));
     assert_eq!(crate::scenarios::note_count(&app), notes + 1);
+    let tree = app.tree();
+    assert!(
+        tree.try_find(Role::Alert, "This note is already recording.")
+            .is_none(),
+        "{}",
+        tree.outline()
+    );
 }
 
 #[test]
-fn new_note_pressed_while_record_waits_on_the_title_save_keeps_the_recording() {
+fn new_recording_pressed_twice_while_the_title_saves_records_in_one_new_note() {
     let _capture_lock = futures::executor::block_on(CAPTURE_TEST_LOCK.lock());
     let stt = FakeStt::start();
     let exports = tempfile::tempdir().unwrap();
     let app = Harness::start();
     use_model(&app, FakeModel::ready());
     use_local_providers(&app, &stt, &exports);
-    let (new_note, record) = if cfg!(target_os = "macos") {
-        ("cmd-n", "cmd-shift-n")
+    let record = if cfg!(target_os = "macos") {
+        "cmd-n"
     } else {
-        ("ctrl-n", "ctrl-shift-n")
+        "ctrl-n"
     };
-    app.keys(&[new_note]);
-    let Route::Session(first) = route(&app) else {
-        panic!("New note opened no note");
-    };
+    let first = desktop_runtime::SessionId("s-sync".into());
+    app.open(Route::Session(first.clone()));
     app.set_value(
         app.tree().find(Role::TextInput, "Session title").id,
         "Vendor sync",
@@ -314,7 +335,7 @@ fn new_note_pressed_while_record_waits_on_the_title_save_keeps_the_recording() {
         })
         .unwrap();
     app.keys(&[record]);
-    app.keys(&[new_note]);
+    app.keys(&[record]);
     release.send(()).unwrap();
     futures::executor::block_on(hold.receive()).unwrap();
 
@@ -395,9 +416,9 @@ fn home_hides_record_while_a_capture_runs_and_restores_it_after_stop() {
     assert_eq!((full.x0, full.x1), (record.x0, ask.x1));
     let notes = crate::scenarios::note_count(&app);
     app.keys(&[if cfg!(target_os = "macos") {
-        "cmd-shift-n"
+        "cmd-n"
     } else {
-        "ctrl-shift-n"
+        "ctrl-n"
     }]);
     assert_eq!(crate::scenarios::note_count(&app), notes + 1);
 
