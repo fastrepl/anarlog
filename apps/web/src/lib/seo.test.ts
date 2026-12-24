@@ -5,6 +5,8 @@ import {
   getBlogOgImageUrl,
   getBlogPostingJsonLd,
   getCanonicalUrl,
+  getHreflangLinks,
+  getPageLocale,
   getPublicPageLinkHref,
   getSoftwareApplicationJsonLd,
 } from "./seo.ts";
@@ -18,6 +20,32 @@ test("builds canonical urls with exactly one trailing slash", () => {
   );
   assert.equal(getCanonicalUrl("/download/"), "https://anarlog.so/download/");
   assert.equal(getCanonicalUrl("download"), "https://anarlog.so/download/");
+});
+
+test("localized links preserve queries and fragments without matching unrelated paths", () => {
+  assert.equal(getPageLocale("/ja/guide/"), "ja");
+  assert.equal(getPageLocale("/design/"), "en");
+  assert.equal(getPublicPageLinkHref("/fr"), "/fr/");
+  assert.equal(
+    getPublicPageLinkHref("https://anarlog.so/nl/over?ref=home#team"),
+    "https://anarlog.so/nl/over/?ref=home#team",
+  );
+  assert.equal(getPublicPageLinkHref("/de/guide.pdf"), "/de/guide.pdf");
+});
+
+test("only translated pages advertise reciprocal canonical alternates", () => {
+  const links = getHreflangLinks("/");
+  assert.deepEqual(getHreflangLinks("/de?ref=home"), links);
+  assert.equal(
+    links.find((link) => link.hrefLang === "de")?.href,
+    "https://anarlog.so/de/",
+  );
+  assert.equal(
+    links.find((link) => link.hrefLang === "x-default")?.href,
+    "https://anarlog.so/",
+  );
+  assert.deepEqual(getHreflangLinks("/pricing/"), []);
+  assert.deepEqual(getHreflangLinks("/fr/pricing/"), []);
 });
 
 test("article links skip canonical redirects without losing queries or anchors", () => {

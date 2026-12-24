@@ -23,6 +23,8 @@ import {
   ROOT_KEYWORDS,
   ROOT_TITLE,
   getCanonicalUrl,
+  getHreflangLinks,
+  getPageLocale,
 } from "@/lib/seo";
 import appCss from "@/styles.css?url";
 
@@ -112,8 +114,11 @@ function RootApp() {
 }
 
 function RootDocument({ children }: { children: React.ReactNode }) {
+  const pathname = useRouterState({
+    select: (state) => state.location.pathname,
+  });
   return (
-    <html lang="en">
+    <html lang={getPageLocale(pathname)}>
       <head>
         <script
           dangerouslySetInnerHTML={{
@@ -121,6 +126,9 @@ function RootDocument({ children }: { children: React.ReactNode }) {
           }}
         />
         <link rel="stylesheet" href={appCss} />
+        {getHreflangLinks(pathname).map((link) => (
+          <link key={link.hrefLang} {...link} />
+        ))}
         {[geistMonoFont, geistFont].map((href) => (
           <link
             key={href}

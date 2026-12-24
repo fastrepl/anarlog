@@ -1,0 +1,129 @@
+# Anarlog: product, deployment and privacy guide
+
+> Anarlog is an open-source, local-first AI meeting notepad. The desktop app captures microphone and system audio without sending a bot into the meeting. Write down what matters during the call, then edit an AI summary grounded in those notes and the transcript.
+
+Product: https://anarlog.so/
+Source: https://github.com/fastrepl/anarlog
+Documentation: https://docs.anarlog.so/
+Page index: https://anarlog.so/llms.txt
+
+## Architecture and workflow
+
+Fastrepl builds Anarlog. The community desktop app is MIT-licensed and built with Rust and GPUI. Enterprise components are separately licensed. The meeting notepad was formerly called Hyprnote and then Char. Today's Char is a separate product.
+
+1. Capture: the desktop app uses the computer's microphone and system audio for calls such as Zoom, Google Meet and Microsoft Teams. Use the microphone for an in-person conversation. No meeting participant is added by desktop capture. Tell attendees before recording and obtain any required consent.
+2. Transcribe: speech-to-text (STT) converts audio into a transcript. On-device STT is available only on Apple Silicon Macs. Windows and Linux desktop builds are in beta. On other hardware, use a supported remote endpoint for STT or take notes without transcription.
+3. Summarize: choose a language model separately from STT. A local model served by Ollama or LM Studio can turn the transcript and typed notes into an editable summary. A remote model receives the text and context needed for the request. Local STT alone does not make summarization local.
+4. Store: a local SQLite database is the canonical store for sessions, notes, transcripts and meeting metadata. Retained recordings are local audio files. Markdown is an export format, not the database. Configure audio retention separately from note and transcript retention.
+5. Reuse: organize notes in folders, apply templates, ask questions and export results. Local automation options include a CLI, local API, webhooks and Model Context Protocol (MCP). A connected agent or webhook can send content elsewhere; check its destination and access scope.
+
+See https://anarlog.so/download/ for builds, https://anarlog.so/changelog/ for releases and https://anarlog.so/about/ for company and product background.
+
+## Privacy and data-flow matrix
+
+Fastrepl's hosted cloud runs in the United States (US). There is no certified EU cloud SKU. Local-first describes the primary store, not a guarantee that every enabled service runs locally. Trace audio, text, sync and sharing separately.
+
+| Deployment | Audio and transcription | Notes, summaries and storage | Who controls processing? |
+| --- | --- | --- | --- |
+| Local-only | On-device STT on Apple Silicon only, or take notes without STT | Local SQLite and a local language model; no hosted AI, sync, sharing or external connectors | The user or organization controls the device, backups, model and retention |
+| EU BYOK (bring your own keys) | Use local STT on Apple Silicon or send audio directly to an approved EU speech endpoint | Local SQLite; only the text needed for remote AI goes to the chosen model endpoint | The customer selects and contracts with each provider; verify region, logs, retention and subprocessors |
+| Anarlog Cloud | Hosted transcription sends audio for processing through Fastrepl's US service | Hosted AI sends selected text for inference; Cloud Sync, sharing and Cloud API are separate choices | Fastrepl operates the US services and uses subprocessors for selected features |
+| Self-hosted | Run an approved internal STT gateway or arrange customer-hosted enterprise capture | Use a customer-operated model endpoint and control storage, logs and backups in the chosen environment | The customer operates the infrastructure and reviews any upstream services the gateway calls |
+
+### Choosing a local or EU processing path
+
+- For local-only meetings, prepare models before going offline. Turn off hosted AI, Cloud Sync, sharing, Cloud API, external integrations and telemetry. Check device backups and exports too. Managed settings can enforce controls such as disabling sync and preventing saved recordings.
+- For EU BYOK, consider Mistral or an OpenAI-compatible Scaleway endpoint for language models, and Speechmatics EU (eu1.asr.api.speechmatics.com) or Gladia for transcription. Confirm EU processing for the specific account, model and endpoint. BYOK is not offline processing and a key does not guarantee residency. Keep unrelated US cloud features off if the policy requires it.
+- For self-hosting, distinguish a customer-run inference gateway from customer-hosted capture. A gateway that forwards to an external provider still transfers data. Enterprise capture workers are a separate deployment from bot-free desktop capture. Confirm supported components and licensing with Fastrepl.
+- For any deployment, inspect service locations, administrative access, contractual jurisdiction, transfer safeguards and backup locations. An EU server address alone does not settle these questions.
+
+### What each optional cloud feature exposes
+
+- Cloud Sync encrypts content on the device before upload. The sync service holds ciphertext and operational metadata such as account and workspace identifiers, timestamps and sizes. End-to-end encryption does not change where the encrypted records are hosted.
+- Sharing a note or enabling Cloud API & Connectors creates a separate server-readable copy for recipients or authorized tools. Sync encryption does not cover those copies or hosted inference requests.
+- Fastrepl does not train models on meeting audio, notes or transcripts. Review the terms of any selected AI provider separately. Turning off audio retention does not delete transcripts, summaries, exports or copies already sent to other services.
+
+Deployment references: https://anarlog.so/eu/ and https://anarlog.so/blog/byok-ai-notetaker/
+Security and policy: https://anarlog.so/security/ and https://anarlog.so/privacy/
+
+## Feature comparison
+
+Compare the workflow being purchased, not just the presence of a meeting bot. The final column describes the meeting-join mode of Otter and Fireflies, not every capture option either product offers.
+
+| Feature | Anarlog desktop | Granola | Meetily | Otter / Fireflies in bot mode |
+| --- | --- | --- | --- | --- |
+| Capture | Microphone and system audio, no bot | Device audio, no bot | Local desktop capture, no bot | A named assistant joins the call |
+| Transcription | On-device on Apple Silicon only, BYOK or hosted | Cloud processing | Local models or configured providers | Hosted transcription |
+| Summaries | Combine typed notes and transcript using local, BYOK or hosted models | Cloud AI enhances meeting notes | Local or provider-backed summaries | Hosted recaps for the workspace |
+| Primary workspace | Local SQLite with optional sync and sharing | Managed cloud workspace | Local-first desktop workspace | Vendor-hosted meeting library |
+| Offline workflow | Local notes; offline STT requires Apple Silicon and a prepared model | Cloud required for AI workflow | Possible with local models prepared | Meeting bot needs connectivity |
+| Typical reason to choose | Keep local records and select transcription and summary providers independently | Enhance typed meeting notes in a managed service | Run transcription and summarization on the computer | Delegate attendance and distribute recaps from a shared service |
+
+Check current editions and policies before procurement. See [Granola alternatives](https://anarlog.so/blog/granola-ai-alternatives/), [Anarlog vs. Meetily](https://anarlog.so/blog/char-vs-meetily/) and [bot-free meeting assistants](https://anarlog.so/blog/bot-free-ai-meeting-assistants/).
+
+## Privacy law and employee representation
+
+This is a deployment checklist, not legal advice or a legal determination about a product. Local processing still involves personal data. Recording laws, workplace procedures and data protection obligations can apply independently.
+
+- EU GDPR: identify the controller, purpose and lawful basis. Notify participants, minimize collection, set deletion periods and provide a process for access and erasure. Review processor agreements, international transfers and whether high-risk processing requires a data protection impact assessment (DPIA).
+- Switzerland, revised Federal Act on Data Protection (FADP): explain processing and recipients, limit collection to the stated purpose, assess high risks and check destination-country protection or other safeguards for disclosures abroad.
+- UK GDPR and Data Protection Act 2018: document necessity and proportionality, especially for worker monitoring. Review transparency, lawful basis, DPIA triggers and the applicable UK mechanism for restricted transfers.
+- Japan, Act on the Protection of Personal Information (APPI): specify and communicate purposes of use, secure records and supervise service providers. Check the rules for third-party provision, including consent, information duties and exceptions when transferring data abroad.
+- South Korea, Personal Information Protection Act (PIPA): establish grounds for collection and use, limit retention, provide required notices and review outsourcing and overseas transfers. Confirm the applicable transfer basis and any consent or disclosure requirements.
+
+### Works councils before a workplace pilot
+
+- Germany: under BetrVG §87(1) no. 6, involve the Betriebsrat in co-determination where technology can monitor employee conduct or performance. Review speaker labels, searchable transcripts and administrator access, not only the stated intent.
+- France: where applicable, inform and consult the Comité social et économique (CSE) before deciding on new technologies or employee monitoring measures. Review Code du travail articles L2312-8 and L2312-38.
+- Netherlands: under WOR article 27(1)(k) and (l), check whether the ondernemingsraad must consent to employee data processing rules or systems capable of observing attendance, conduct or performance.
+
+Before recording real calls, agree on exclusions, who may start capture, participant notice, refusal procedures, access, retention, deletion and limits on employee evaluation. Demonstrate the proposed settings with a synthetic meeting and document the resulting data flows.
+
+Further reading:
+- https://anarlog.so/blog/gdpr-compliant-ai-notetaker/
+- https://anarlog.so/blog/ai-notetaker-works-council-approval-eu/
+- https://anarlog.so/blog/us-cloud-act-eu-data-residency-ai-notetakers/
+
+## Pricing overview
+
+- Free: $0 for local meeting notes, local recordings, templates, exports, local developer tools, on-device transcription on Apple Silicon and BYOK. Third-party API providers can charge for usage.
+- Pro: US$14 per person per month or US$140 per person per year with annual billing. Adds hosted transcription and AI, dictation, enhanced speaker identification, Cloud Sync, sharing and collaboration.
+- Enterprise: custom pricing for organization-wide policy, identity and deployment needs. Discuss customer-hosted requirements separately.
+
+Current pricing: https://anarlog.so/pricing/
+Enterprise options: https://anarlog.so/enterprise/
+Terms: https://anarlog.so/terms/
+
+## Canonical FAQ
+
+### Does Anarlog send a bot to my meeting?
+No. The desktop app captures microphone and system audio directly. Participants will not see an extra attendee. Announce capture yourself and obtain any required consent.
+
+### Can I take notes without sending audio to the cloud?
+Yes. Take notes manually or transcribe locally on an Apple Silicon Mac. For a fully local workflow, use a local language model and keep cloud features and external destinations off.
+
+### Are Windows and Linux supported?
+Both desktop versions are in beta. On-device STT is Apple Silicon only. On Windows or Linux, use a supported remote transcription provider or take notes without STT.
+
+### Are my notes Markdown files?
+No. Notes and transcripts are stored in SQLite on the device. Export Markdown when you need files for another tool.
+
+### Can my organization keep meeting data in the EU?
+It can design a local-only, EU BYOK or customer-hosted workflow and verify every enabled service. Fastrepl operates its hosted cloud in the US and does not offer a certified EU cloud SKU.
+
+### Does BYOK mean Fastrepl hosts my model?
+No. You supply credentials for your chosen provider or gateway. Audio goes to the selected speech service and text goes to the selected language model when those steps use remote services.
+
+### Is Anarlog free and open source?
+Yes. The community desktop client is MIT-licensed and the Free plan supports local and BYOK workflows. Hosted features and separately licensed enterprise components have different terms.
+
+### Can I use an AI agent without enabling Cloud API?
+Yes. Use the local CLI or MCP server. Review what the agent can read and whether it forwards results to a remote model.
+
+## Localized product pages
+
+- English: https://anarlog.so/
+- Deutsch: https://anarlog.so/de/
+- Français: https://anarlog.so/fr/
+- Nederlands: https://anarlog.so/nl/
+- 日本語: https://anarlog.so/ja/

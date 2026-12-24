@@ -2,10 +2,44 @@ export const ANARLOG_SITE_URL = "https://anarlog.so";
 export const ANARLOG_SITE_NAME = "anarlog";
 export const DEFAULT_OG_IMAGE_URL = `${ANARLOG_SITE_URL}/og.jpg`;
 
+export const localeHubs = [
+  { locale: "en", path: "/", name: "English" },
+  { locale: "de", path: "/de/", name: "Deutsch" },
+  { locale: "fr", path: "/fr/", name: "Français" },
+  { locale: "nl", path: "/nl/", name: "Nederlands" },
+  { locale: "ja", path: "/ja/", name: "日本語" },
+] as const;
+
+function canonicalPath(path: string) {
+  const pathname = path.split(/[?#]/, 1)[0].replace(/^\/+|\/+$/g, "");
+  return pathname ? `/${pathname}/` : "/";
+}
+
+export function getPageLocale(path: string) {
+  const pathname = canonicalPath(path);
+  return (
+    localeHubs.find((hub) => hub.path !== "/" && pathname.startsWith(hub.path))
+      ?.locale ?? "en"
+  );
+}
+
 export function getCanonicalUrl(path = "/") {
-  const normalized = path.startsWith("/") ? path : `/${path}`;
-  const withSlash = normalized.endsWith("/") ? normalized : `${normalized}/`;
-  return `${ANARLOG_SITE_URL}${withSlash}`;
+  return `${ANARLOG_SITE_URL}${canonicalPath(path)}`;
+}
+
+export function getHreflangLinks(path: string) {
+  const pathname = canonicalPath(path);
+  if (!localeHubs.some((hub) => hub.path === pathname)) {
+    return [];
+  }
+  return [
+    ...localeHubs.map(({ locale, path }) => ({
+      rel: "alternate",
+      hrefLang: locale,
+      href: getCanonicalUrl(path),
+    })),
+    { rel: "alternate", hrefLang: "x-default", href: getCanonicalUrl() },
+  ];
 }
 
 export function getPublicPageLinkHref(href: string) {
@@ -24,6 +58,7 @@ export function getPublicPageLinkHref(href: string) {
   }
   if (url.origin !== ANARLOG_SITE_URL) return href;
   const isPublicPage =
+    (getPageLocale(url.pathname) !== "en" && !/\.[^/]+$/.test(url.pathname)) ||
     url.pathname.startsWith("/blog/") ||
     url.pathname.startsWith("/guides/") ||
     [
@@ -31,6 +66,7 @@ export function getPublicPageLinkHref(href: string) {
       "/download",
       "/pricing",
       "/enterprise",
+      "/eu",
       "/security",
       "/about",
       "/privacy",
@@ -94,13 +130,37 @@ export function getOrganizationJsonLd() {
     name: "Anarlog",
     url: getCanonicalUrl(),
     logo: `${ANARLOG_SITE_URL}/logo.svg`,
+    sameAs: [
+      "https://github.com/fastrepl/anarlog",
+      "https://x.com/anarlogapp",
+      "https://www.linkedin.com/company/anarlog",
+    ],
+  };
+}
+
+export function getFaqPageJsonLd(
+  items: readonly { question: string; answer: string }[],
+) {
+  return {
+    "@type": "FAQPage",
+    mainEntity: items.map(({ question, answer }) => ({
+      "@type": "Question",
+      name: question,
+      acceptedAnswer: { "@type": "Answer", text: answer },
+    })),
   };
 }
 
 export function getSoftwareApplicationJsonLd({
   url = getCanonicalUrl(),
   description,
-  featureList,
+  featureList = [
+    "Bot-free microphone and system audio capture",
+    "Local-first SQLite storage and Markdown export",
+    "On-device transcription on Apple Silicon only",
+    "Bring your own API keys for transcription and summaries",
+    "Editable AI meeting summaries",
+  ],
   aggregateOffer,
 }: {
   url?: string;
@@ -118,10 +178,11 @@ export function getSoftwareApplicationJsonLd({
     url,
     description,
     applicationCategory: "BusinessApplication",
-    operatingSystem: ["macOS", "Windows", "Linux"],
+    license: "https://opensource.org/licenses/MIT",
+    operatingSystem: ["macOS", "Windows (beta)", "Linux (beta)"],
     downloadUrl: getCanonicalUrl("/download"),
     publisher: getOrganizationJsonLd(),
-    ...(featureList ? { featureList } : {}),
+    featureList,
     ...(aggregateOffer
       ? {
           offers: {
