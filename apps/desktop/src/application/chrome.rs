@@ -29,7 +29,7 @@ pub(super) struct Chrome {
 
 #[derive(Clone, Copy)]
 enum Command {
-    NewNote,
+    NewRecording,
     Settings,
     Close,
     Quit,
@@ -52,9 +52,9 @@ const MENUS: [(&str, &[Option<Entry>]); 4] = [
         "File",
         &[
             Some(Entry {
-                label: "New Note",
+                label: "Start Recording",
                 shortcut: "Ctrl+N",
-                command: Command::NewNote,
+                command: Command::NewRecording,
             }),
             Some(Entry {
                 label: "Settings",
@@ -205,14 +205,7 @@ impl ApplicationView {
             return;
         }
         match command {
-            Command::NewNote => {
-                if self.product.is_some() {
-                    self.leave_product(Route::Home, cx);
-                }
-                if self.product.is_none() {
-                    self.workspace.update(cx, |view, cx| view.create(false, cx));
-                }
-            }
+            Command::NewRecording => self.new_recording(cx),
             Command::Settings => self.leave_product(Route::settings("app"), cx),
             Command::Close => self.close_main(window, cx),
             Command::Quit => self.quit_now(window, cx),

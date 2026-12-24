@@ -658,6 +658,7 @@ fn settings_opened_while_maximized_gets_its_room_once_restored() {
 
 #[test]
 fn home_keeps_its_sidebar_while_other_pages_start_without_one() {
+    let _capture_lock = futures::executor::block_on(crate::journey::CAPTURE_TEST_LOCK.lock());
     let app = Harness::start();
     let shown = || app.tree().try_find(Role::Navigation, "Workspace").is_some();
     show_sidebar(&app);
@@ -1376,7 +1377,8 @@ fn zone_where_it_is(hour: i64, minute: i64) -> String {
 }
 
 #[test]
-fn the_dock_leads_with_record_on_home_and_the_notes_record_on_its_page() {
+fn the_dock_leads_with_record_on_home_and_stop_on_the_note_it_opens() {
+    let _capture_lock = futures::executor::block_on(crate::journey::CAPTURE_TEST_LOCK.lock());
     let app = Harness::start();
     let tree = app.tree();
     for name in ["Search", "Sort notes"] {
@@ -1410,24 +1412,20 @@ fn the_dock_leads_with_record_on_home_and_the_notes_record_on_its_page() {
     );
     assert_eq!(note_count(&app), notes + 1);
 
-    let tree = app.tree();
+    let tree = app.until("the recording", |tree| {
+        tree.try_find(Role::Button, "Stop")?;
+        Some(app.tree())
+    });
     assert!(
-        tree.try_find(Role::Button, "Stop").is_none(),
+        tree.try_find(Role::Button, "Record").is_none(),
         "{}",
         tree.outline()
     );
-    let records = tree
-        .root()
-        .items(Role::Button)
-        .into_iter()
-        .filter(|button| button.label() == "Record")
-        .count();
-    assert_eq!(records, 1, "{}", tree.outline());
-    let (record, ask_on_note) = (bounds(&tree, "Record"), bounds(&tree, "Ask anything"));
+    let (stop, ask_on_note) = (bounds(&tree, "Stop"), bounds(&tree, "Ask anything"));
     assert!(
-        ((record.y0 + record.y1) - (ask_on_note.y0 + ask_on_note.y1)).abs() < 2.
-            && record.x1 <= ask_on_note.x0,
-        "{record:?} {ask_on_note:?}"
+        ((stop.y0 + stop.y1) - (ask_on_note.y0 + ask_on_note.y1)).abs() < 2.
+            && stop.x1 <= ask_on_note.x0,
+        "{stop:?} {ask_on_note:?}"
     );
     new_note();
     assert_eq!(note_count(&app), notes + 2);
@@ -1485,9 +1483,9 @@ fn the_home_dock_names_the_ask_and_record_shortcuts() {
     let app = Harness::start();
     let tree = app.tree();
     let (ask, record) = if cfg!(target_os = "macos") {
-        ("⌘J", "⇧⌘N")
+        ("⌘J", "⌘N")
     } else {
-        ("Ctrl+J", "Ctrl+Shift+N")
+        ("Ctrl+J", "Ctrl+N")
     };
     assert_eq!(
         tree.find(Role::Button, "Ask anything")
@@ -1530,6 +1528,7 @@ fn the_home_dock_names_the_ask_and_record_shortcuts() {
 
 #[test]
 fn going_home_while_new_note_waits_on_the_title_save_creates_no_note() {
+    let _capture_lock = futures::executor::block_on(crate::journey::CAPTURE_TEST_LOCK.lock());
     let app = Harness::start();
     let new_note = if cfg!(target_os = "macos") {
         "cmd-n"
@@ -4872,6 +4871,7 @@ fn a_desktop_drawn_title_bar_leaves_window_buttons_and_dragging_to_the_desktop()
 fn linux_drops_the_app_menus_but_keeps_their_shortcuts_and_help_links() {
     use gpui::{Decorations, WindowButtonLayout, WindowControls};
 
+    let _capture_lock = futures::executor::block_on(crate::journey::CAPTURE_TEST_LOCK.lock());
     let app = Harness::start();
     pin_language(&app, "en");
     decorate(

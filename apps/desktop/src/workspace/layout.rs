@@ -4,12 +4,12 @@ use super::{
     navigation::Route,
     page_width::SidebarSlide,
     shell::{
-        GoBack, GoForward, KEY_CONTEXT, Navigate, OpenPicker, StartMeeting, ToggleChat,
-        ToggleSidebar, WorkspaceAction, WorkspaceView,
+        GoBack, GoForward, KEY_CONTEXT, Navigate, OpenPicker, ToggleChat, ToggleSidebar,
+        WorkspaceAction, WorkspaceView,
     },
 };
 use crate::chat::state::ChatEvent;
-use crate::native_events::{NewNote, Settings};
+use crate::native_events::{NewRecording, Settings};
 use crate::ui::a11y::Accessible;
 use crate::ui::theme::{monospace_font, radius, system_font, theme};
 
@@ -126,18 +126,10 @@ impl WorkspaceView {
                     .flex_col()
                     .gap_1()
                     .child(Self::empty_action(
-                        "New Note",
-                        crate::i18n::t_resolved("New Note", cx),
-                        "N",
-                        |this, cx| this.create(false, cx),
-                        window,
-                        cx,
-                    ))
-                    .child(Self::empty_action(
                         "Start Recording",
                         crate::i18n::t_resolved("Start Recording", cx),
-                        "⇧ N",
-                        |this, cx| this.create(true, cx),
+                        "N",
+                        Self::new_recording,
                         window,
                         cx,
                     ))
@@ -435,7 +427,7 @@ impl Render for WorkspaceView {
             None
         } else {
             let label = crate::i18n::t_resolved("Record", cx);
-            let shortcut = super::shortcut_hint(&StartMeeting, window);
+            let shortcut = super::shortcut_hint(&NewRecording, window);
             let on_mic =
                 crate::meeting::automation::MeetingAutomation::global(cx).and_then(|automation| {
                     let automation = automation.read(cx);
@@ -454,7 +446,7 @@ impl Render for WorkspaceView {
                     window,
                     cx,
                 )
-                .on_click(cx.listener(|this, _, _, cx| this.create(true, cx))),
+                .on_click(cx.listener(|this, _, _, cx| this.new_recording(cx))),
             )
         };
         let overlay = crate::chat::overlay(
@@ -619,8 +611,7 @@ impl Render for WorkspaceView {
                     && !crate::ui::a11y::is_window_input_blocked(window, cx),
                 |view| view.key_context(KEY_CONTEXT),
             )
-            .on_action(cx.listener(|this, _: &NewNote, _, cx| this.create(false, cx)))
-            .on_action(cx.listener(|this, _: &StartMeeting, _, cx| this.create(true, cx)))
+            .on_action(cx.listener(|this, _: &NewRecording, _, cx| this.new_recording(cx)))
             .on_action(cx.listener(|this, _: &OpenPicker, window, cx| this.show_picker(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleChat, window, cx| {
                 this.chat

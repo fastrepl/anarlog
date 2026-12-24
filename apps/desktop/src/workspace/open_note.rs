@@ -178,6 +178,7 @@ pub struct NoteView {
     newer_session: Option<(Arc<OpenSession>, Arc<OpenSession>)>,
     named_refresh: Option<Arc<str>>,
     mode: SessionMode,
+    starting: bool,
     audio: Option<PathBuf>,
     audio_task: Option<Task<()>>,
     batch: Option<Job>,
@@ -814,6 +815,7 @@ impl NoteView {
             newer_session: None,
             named_refresh: None,
             mode: SessionMode::Inactive,
+            starting: false,
             audio: None,
             audio_task: None,
             batch: None,
@@ -1682,6 +1684,7 @@ impl NoteView {
         });
         self.message.clear();
         self.mode = LiveState::mode(cx, &session.summary.id);
+        self.starting = false;
         let id = session.summary.id.0.clone();
         self.pending_edits
             .update(cx, |banner, cx| banner.set_session(Some(id), cx));
@@ -1692,6 +1695,11 @@ impl NoteView {
         self.load_model(cx);
         self.load_brief(cx);
         self.load_active_share(cx);
+        cx.notify();
+    }
+
+    pub(super) fn set_starting(&mut self, starting: bool, cx: &mut Context<Self>) {
+        self.starting = starting;
         cx.notify();
     }
 
@@ -3651,7 +3659,9 @@ impl NoteView {
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
         let current = self.current.as_ref()?;
+        let starting = self.starting && self.mode == SessionMode::Inactive;
         if self.mode == SessionMode::Inactive
+            && !starting
             && (self.load_phase.is_opening()
                 || self.details_pending
                 || !cx.has_global::<MeetingServices>()
@@ -3682,13 +3692,13 @@ impl NoteView {
                 "record-note",
                 label,
                 recording || finalizing,
-                !finalizing,
+                !finalizing && !starting,
                 None,
                 None,
                 window,
                 cx,
             )
-            .when(!finalizing, |button| {
+            .when(!finalizing && !starting, |button| {
                 button
                     .on_click(cx.listener(move |this, _, _, cx| this.start_or_stop(!recording, cx)))
                     .a11y_press(cx, move |this, _, cx| this.start_or_stop(!recording, cx))
