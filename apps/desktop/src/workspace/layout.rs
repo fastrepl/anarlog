@@ -159,7 +159,7 @@ impl WorkspaceView {
                 .flex()
                 .flex_col()
                 .px_2()
-                .pb(px(crate::chat::home_inset(&self.chat, cx)))
+                .pb(px(crate::chat::home_inset(&self.chat, window, cx)))
                 .child(
                     div()
                         .flex_1()

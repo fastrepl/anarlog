@@ -2133,9 +2133,21 @@ fn the_sidebar_and_docked_chat_leave_room_for_the_page_between_them() {
         assert_eq!(chat.x0 >= list.x1, docked, "{chat:?} at {width}");
     }
     app.press(app.tree().find(Role::Button, "Hide sidebar").id);
+    for (width, docked) in [(1280., true), (820., true), (819., false), (500., false)] {
+        resize(&app, width, 606.);
+        let list = bounds(Role::List, "Timeline");
+        let chat = bounds(Role::Complementary, "Chat");
+        assert!(list.width() > 480., "{list:?} at {width}");
+        assert_eq!(chat.x0 >= list.x1, docked, "{chat:?} at {width}");
+    }
+    resize(&app, 910., 606.);
+    let chat = bounds(Role::Complementary, "Chat");
+    let start = gpui::point(gpui::px(chat.x0 as f32 + 1.), center(chat).y);
+    app.drag(start, gpui::point(gpui::px(200.), start.y));
+    let dragged = bounds(Role::Complementary, "Chat");
     assert!(
-        bounds(Role::Complementary, "Chat").x0 >= bounds(Role::List, "Timeline").x1,
-        "it docks again without the sidebar"
+        dragged.x0 < chat.x0 && dragged.x0 >= 500.,
+        "{dragged:?} was {chat:?}"
     );
 }
 
@@ -2286,7 +2298,6 @@ fn the_note_picker_blocks_docked_chat_actions() {
 
 #[test]
 fn the_docked_chat_divider_resizes_from_the_note_title_row() {
-    use gpui::{MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput};
     let app = Harness::start();
     app.open(Route::Session(SessionId("s-critique".into())));
     app.chat(|chat, window, cx| {
@@ -2305,30 +2316,7 @@ fn the_docked_chat_divider_resizes_from_the_note_title_row() {
     let home = tree.find(Role::Button, "Home").raw().bounds().unwrap();
     let start = gpui::point(gpui::px(chat.x0 as f32 + 1.), center(home).y);
     let end = start - gpui::point(gpui::px(50.), gpui::px(0.));
-    app.hover(start);
-    let motion = |position| {
-        PlatformInput::MouseMove(MouseMoveEvent {
-            position,
-            pressed_button: Some(MouseButton::Left),
-            ..Default::default()
-        })
-    };
-    app.pointer([
-        PlatformInput::MouseDown(MouseDownEvent {
-            position: start,
-            button: MouseButton::Left,
-            click_count: 1,
-            ..Default::default()
-        }),
-        motion(start - gpui::point(gpui::px(10.), gpui::px(0.))),
-        motion(end),
-        PlatformInput::MouseUp(MouseUpEvent {
-            position: end,
-            button: MouseButton::Left,
-            click_count: 1,
-            ..Default::default()
-        }),
-    ]);
+    app.drag(start, end);
     let tree = app.tree();
     let resized = tree
         .find(Role::Complementary, "Chat")
