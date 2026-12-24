@@ -5449,13 +5449,9 @@ mod tests {
 
     #[gpui::test]
     fn closing_meeting_info_hands_focus_back(cx: &mut gpui::TestAppContext) {
-        cx.executor().allow_parking();
         let directory = tempfile::tempdir().unwrap();
-        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
-            database: directory.path().join("library.sqlite"),
-        })
-        .unwrap();
-        futures::executor::block_on(ready.receive()).unwrap();
+        let (runtime, workspace, cx) = recording_workspace(cx, directory.path());
+        let note = workspace.read_with(cx, |view, _| view.note().clone());
         let open = futures::executor::block_on(
             runtime
                 .create_note("Quarterly planning".into())
@@ -5463,10 +5459,7 @@ mod tests {
                 .receive(),
         )
         .unwrap();
-        cx.update(crate::ui::theme::UiFonts::init);
-        let (note, cx) =
-            cx.add_window_view(|window, cx| NoteView::new(runtime.clone(), window, cx));
-        note.update(cx, |note, cx| note.open(open.summary.id.clone(), cx));
+        workspace.update(cx, |view, cx| view.open_session(open.summary.id, cx));
         cx.simulate_resize(gpui::size(px(910.), px(600.)));
         settle(cx, |cx| cx.debug_bounds("note-calendar").is_some());
         let title = note.read_with(cx, |note, cx| note.title.focus_handle(cx));
@@ -5482,7 +5475,7 @@ mod tests {
             if outside {
                 cx.simulate_click(gpui::point(px(800.), px(500.)), gpui::Modifiers::none());
             } else {
-                cx.simulate_keystrokes("tab escape escape");
+                cx.simulate_keystrokes("tab escape");
             }
             settle(cx, |cx| cx.debug_bounds("note-meeting-info").is_none());
             assert!(cx.update(|window, _| title.is_focused(window)));
