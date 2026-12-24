@@ -560,50 +560,15 @@ impl RuntimeHandle {
     }
 
     pub fn create_note_in(&self, title: Arc<str>, folder: Arc<str>) -> Result<Reply<OpenSession>> {
+        let session = OpenSession::unstored(title, folder);
         self.submit(move |services| async move {
-            let id = Uuid::new_v4().to_string();
-            services
-                .executor
-                .execute_transaction(vec![
-                    TransactionStatement {
-                        sql: "INSERT INTO sessions (id, title, kind, workspace_id, owner_user_id, folder_path)
-                              SELECT ?1, ?2, 'note',
-                                COALESCE((SELECT workspace_id FROM new_note_folder_homes
-                                          WHERE workspace_id IS NOT NULL
-                                            AND (folder_path = ?3 OR substr(?3, 1, length(folder_path) + 1) = folder_path || '/')
-                                          ORDER BY length(folder_path) DESC LIMIT 1),
-                                         (SELECT workspace_id FROM new_note_homes WHERE event_id = ''), ''),
-                                COALESCE((SELECT library_workspace_id FROM local_library_connections WHERE active = 1),
-                                         NULLIF(binding.workspace_id, ''), ''),
-                                CASE WHEN ?3 <> '' AND EXISTS(
-                                    SELECT 1 FROM (SELECT path AS live FROM folders WHERE deleted_at IS NULL
-                                                   UNION ALL SELECT folder_path FROM sessions WHERE deleted_at IS NULL
-                                                   UNION ALL SELECT folder_path FROM folder_attachments WHERE deleted_at IS NULL)
-                                    WHERE live = ?3 OR substr(live, 1, length(?3) + 1) = ?3 || '/') THEN ?3 ELSE '' END
-                              FROM (SELECT (SELECT json_extract(value_json, '$.workspace_id') FROM app_settings
-                                            WHERE id = 'cloudsync_workspace_binding') AS workspace_id) AS binding"
-                            .into(),
-                        params: vec![json!(id), json!(title), json!(folder)],
-                        expected_rows_affected: Some(1),
-                    },
-                    TransactionStatement {
-                        sql: "INSERT INTO session_documents (id, session_id, body, workspace_id)
-                              SELECT ?, id, ?, workspace_id FROM sessions WHERE id = ?"
-                            .into(),
-                        params: vec![
-                            json!(id),
-                            json!({"type":"doc","content":[{"type":"paragraph"}]})
-                                .to_string()
-                                .into(),
-                            json!(id),
-                        ],
-                        expected_rows_affected: Some(1),
-                    },
-                ])
-                .await
-                .map_err(failure)?;
-            load_session(&services, id.into()).await
+            insert_note(&services, &session).await?;
+            load_session(&services, session.summary.id).await
         })
+    }
+
+    pub fn store_note(&self, session: OpenSession) -> Result<Reply<()>> {
+        self.submit(move |services| async move { insert_note(&services, &session).await })
     }
 
     pub fn rename_session(&self, input: RenameSession) -> Result<Reply<OpenSession>> {
@@ -689,6 +654,82 @@ impl RuntimeHandle {
             Ok(snapshot)
         })
     }
+}
+
+impl OpenSession {
+    pub fn unstored(title: Arc<str>, folder: Arc<str>) -> Self {
+        let id = SessionId(Uuid::new_v4().to_string().into());
+        let now: Arc<str> = chrono::Utc::now()
+            .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+            .to_string()
+            .into();
+        Self {
+            note: Some(DocumentSnapshot {
+                updated_at: now.clone(),
+                observed_seq: Some(0),
+                ..DocumentSnapshot::unsaved_note(id.clone())
+            }),
+            summary: SessionSummary {
+                id,
+                title,
+                updated_at: now.clone(),
+                created_at: now,
+                folder_path: folder,
+                tag_line: "".into(),
+                event_start: "".into(),
+                event_end: "".into(),
+                event_all_day: false,
+                event_color: "".into(),
+                has_event: false,
+                has_content: false,
+            },
+        }
+    }
+}
+
+async fn insert_note(services: &Services, session: &OpenSession) -> Result<()> {
+    let summary = &session.summary;
+    let note = session.note.as_ref().ok_or(ServiceError::Conflict)?;
+    services
+        .executor
+        .execute_transaction(vec![
+            TransactionStatement {
+                sql: "INSERT INTO sessions (id, title, kind, created_at, updated_at, workspace_id, owner_user_id, folder_path)
+                      SELECT ?1, ?2, 'note', ?4, ?4,
+                        COALESCE((SELECT workspace_id FROM new_note_folder_homes
+                                  WHERE workspace_id IS NOT NULL
+                                    AND (folder_path = ?3 OR substr(?3, 1, length(folder_path) + 1) = folder_path || '/')
+                                  ORDER BY length(folder_path) DESC LIMIT 1),
+                                 (SELECT workspace_id FROM new_note_homes WHERE event_id = ''), ''),
+                        COALESCE((SELECT library_workspace_id FROM local_library_connections WHERE active = 1),
+                                 NULLIF(binding.workspace_id, ''), ''),
+                        CASE WHEN ?3 <> '' AND EXISTS(
+                            SELECT 1 FROM (SELECT path AS live FROM folders WHERE deleted_at IS NULL
+                                           UNION ALL SELECT folder_path FROM sessions WHERE deleted_at IS NULL
+                                           UNION ALL SELECT folder_path FROM folder_attachments WHERE deleted_at IS NULL)
+                            WHERE live = ?3 OR substr(live, 1, length(?3) + 1) = ?3 || '/') THEN ?3 ELSE '' END
+                      FROM (SELECT (SELECT json_extract(value_json, '$.workspace_id') FROM app_settings
+                                    WHERE id = 'cloudsync_workspace_binding') AS workspace_id) AS binding"
+                    .into(),
+                params: vec![
+                    json!(summary.id),
+                    json!(summary.title),
+                    json!(summary.folder_path),
+                    json!(summary.created_at),
+                ],
+                expected_rows_affected: Some(1),
+            },
+            TransactionStatement {
+                sql: "INSERT INTO session_documents (id, session_id, body, created_at, updated_at, workspace_id)
+                      SELECT ?1, id, ?2, ?3, ?3, workspace_id FROM sessions WHERE id = ?1"
+                    .into(),
+                params: vec![json!(note.id), json!(note.body), json!(note.updated_at)],
+                expected_rows_affected: Some(1),
+            },
+        ])
+        .await
+        .map_err(failure)?;
+    Ok(())
 }
 
 async fn load_document_observation_inner(

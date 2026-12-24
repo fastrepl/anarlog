@@ -178,6 +178,7 @@ pub struct NoteView {
     newer_session: Option<(Arc<OpenSession>, Arc<OpenSession>)>,
     named_refresh: Option<Arc<str>>,
     mode: SessionMode,
+    starting: bool,
     stopped: bool,
     live_hover: LiveHover,
     live_focus: FocusHandle,
@@ -829,6 +830,7 @@ impl NoteView {
             newer_session: None,
             named_refresh: None,
             mode: SessionMode::Inactive,
+            starting: false,
             stopped: false,
             live_hover: LiveHover::default(),
             live_focus: cx.focus_handle().tab_stop(true),
@@ -1716,6 +1718,7 @@ impl NoteView {
         });
         self.message.clear();
         self.mode = LiveState::mode(cx, &session.summary.id);
+        self.starting = false;
         self.stopped = self.mode == SessionMode::Finalizing;
         let id = session.summary.id.0.clone();
         self.pending_edits
@@ -1727,6 +1730,11 @@ impl NoteView {
         self.load_model(cx);
         self.load_brief(cx);
         self.load_active_share(cx);
+        cx.notify();
+    }
+
+    pub(super) fn set_starting(&mut self, starting: bool, cx: &mut Context<Self>) {
+        self.starting = starting;
         cx.notify();
     }
 
@@ -2251,7 +2259,7 @@ impl NoteView {
         menu_rows(vec![
             vec![
                 MenuItem::new(Listen { start: !live }, listen_icon, listen_label)
-                    .disabled(self.mode == SessionMode::Finalizing),
+                    .disabled(!live && self.starting || self.mode == SessionMode::Finalizing),
                 MenuItem::new(
                     MoveTo,
                     "workspace/Folder01Icon.svg",
@@ -2896,6 +2904,9 @@ impl NoteView {
     }
 
     fn start_or_stop(&mut self, start: bool, cx: &mut Context<Self>) {
+        if start && self.starting {
+            return;
+        }
         if let Some(session) = &self.current {
             let session_id = session.summary.id.clone();
             cx.emit(WorkspaceEvent::Meeting(
@@ -3770,7 +3781,9 @@ impl NoteView {
         if self.mode == SessionMode::Finalizing {
             return None;
         }
+        let starting = self.starting && self.mode == SessionMode::Inactive;
         if self.mode == SessionMode::Inactive
+            && !starting
             && (self.load_phase.is_opening()
                 || self.details_pending
                 || !cx.has_global::<MeetingServices>()
@@ -3810,18 +3823,30 @@ impl NoteView {
             hovered: self.live_hover.stop || self.live_focus.is_focused(window),
         });
         Some(
-            crate::chat::dock_button("record-note", label, listening, None, None, window, cx)
-                .on_click(cx.listener(move |this, _, _, cx| this.start_or_stop(!recording, cx)))
-                .a11y_press(cx, move |this, _, cx| this.start_or_stop(!recording, cx))
-                .when(recording, |button| {
-                    button
-                        .track_focus(&self.live_focus)
-                        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                        .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                            let hovered = *hovered;
-                            this.hover_live(|hover| hover.stop = hovered, cx)
-                        }))
-                }),
+            crate::chat::dock_button(
+                "record-note",
+                label,
+                listening,
+                !starting,
+                None,
+                None,
+                window,
+                cx,
+            )
+            .when(!starting, |button| {
+                button
+                    .on_click(cx.listener(move |this, _, _, cx| this.start_or_stop(!recording, cx)))
+                    .a11y_press(cx, move |this, _, cx| this.start_or_stop(!recording, cx))
+            })
+            .when(recording, |button| {
+                button
+                    .track_focus(&self.live_focus)
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                        let hovered = *hovered;
+                        this.hover_live(|hover| hover.stop = hovered, cx)
+                    }))
+            }),
         )
     }
 

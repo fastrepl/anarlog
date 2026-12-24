@@ -21,6 +21,8 @@ use gpui::{
 use platform::A11yPlatform;
 use tree::Tree;
 
+pub(crate) static CAPTURE_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 pub struct Harness {
     pub platform: Rc<A11yPlatform>,
     pub app: ApplicationHandle,
