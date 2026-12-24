@@ -953,6 +953,7 @@ fn person_row(
     label: &str,
     name: AnyElement,
     detail: Option<SharedString>,
+    wrap_detail: bool,
     hover: bool,
     colors: Theme,
 ) -> Stateful<Div> {
@@ -975,7 +976,7 @@ fn person_row(
                 .when_some(detail, |view, detail| {
                     view.child(
                         div()
-                            .truncate()
+                            .when(!wrap_detail, |view| view.truncate())
                             .text_size(px(10.))
                             .line_height(px(15.))
                             .text_color(colors.muted_foreground)
@@ -1479,6 +1480,7 @@ impl SharePopover {
                                 .into_any_element(),
                             owner_email,
                             false,
+                            false,
                             colors,
                         )
                         .child(status(i18n::t("Full access", cx), colors)),
@@ -1792,6 +1794,7 @@ impl SharePopover {
                     &label,
                     name_line(label.clone()).into_any_element(),
                     (!recipient.name.is_empty()).then(|| recipient.email.to_string().into()),
+                    false,
                     true,
                     colors,
                 )
@@ -1852,6 +1855,7 @@ impl SharePopover {
             &label,
             name_line(label.clone()).into_any_element(),
             Some(detail.into()),
+            entry.kind == EntryKind::Request,
             true,
             colors,
         );
@@ -2745,6 +2749,38 @@ mod tests {
     fn sharing_a_note_kept_on_this_device_explains_how_to_share_it() {
         let refusal = ServiceError::Failed(DEVICE_HOME_SHARE_REFUSED.into());
         assert_eq!(recap_failure(&refusal), Some(DEVICE_HOME_SHARE_REFUSED));
+    }
+
+    struct RequestRow;
+
+    impl Render for RequestRow {
+        fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let row = |id: &'static str, wrap_detail| {
+                person_row(
+                    id,
+                    "Sam",
+                    name_line("Sam").into_any_element(),
+                    Some("Requested permission to edit this shared note".into()),
+                    wrap_detail,
+                    false,
+                    theme(window),
+                )
+                .debug_selector(|| id.into())
+            };
+            div()
+                .w(px(180.))
+                .child(row("request", true))
+                .child(row("member", false))
+        }
+    }
+
+    #[gpui::test]
+    fn a_long_access_request_wraps_instead_of_being_cut_off(cx: &mut gpui::TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| RequestRow);
+        cx.run_until_parked();
+        let request = cx.debug_bounds("request").unwrap().size.height;
+        let member = cx.debug_bounds("member").unwrap().size.height;
+        assert!(request >= member + px(15.), "{request:?} vs {member:?}");
     }
 
     const ACCOUNT: &str = "180dc97e-633a-4766-9184-799f89db530b";
