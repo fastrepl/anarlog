@@ -451,6 +451,15 @@ impl WorkspaceView {
             cx,
         );
         self.deletions.push(pending);
+        if let Some(page) = self.page.as_deref().cloned() {
+            self.show_page(page, cx);
+        }
+    }
+
+    pub(super) fn undo_offered(&self, id: &SessionId) -> bool {
+        self.deletions.iter().any(|pending| {
+            matches!(pending.phase, DeletionPhase::UndoWindow { .. }) && pending.ids.contains(id)
+        })
     }
 
     fn advance(&mut self, key: &str, event: Event, cx: &mut Context<Self>) -> Option<Pending> {
@@ -943,6 +952,147 @@ mod tests {
         );
         window.set_locale("en");
         delete_then_undo(&ids, 2, "en", "Deleted 2 notes");
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[test]
+    fn home_hides_a_note_while_its_undo_is_offered_even_when_the_database_is_behind() {
+        use gpui::Role;
+
+        use crate::{i18n, test_support::block_until, ui::a11y::TestA11yWindow};
+
+        struct Home(Host);
+        impl gpui::Render for Home {
+            fn render(
+                &mut self,
+                _: &mut gpui::Window,
+                _: &mut Context<Self>,
+            ) -> impl gpui::IntoElement {
+                gpui::div()
+                    .size_full()
+                    .child(self.0.workspace.clone())
+                    .child(self.0.toasts.clone())
+            }
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        let context = LaneContext {
+            runtime: runtime.clone(),
+        };
+        let window = TestA11yWindow::open(
+            gpui::size(gpui::px(800.), gpui::px(600.)),
+            |cx| cx.set_global(i18n::LocaleState::new("en")),
+            move |window, cx| {
+                Home(Host {
+                    workspace: cx.new(|cx| WorkspaceView::new(context, ready, window, cx)),
+                    toasts: toasts::install(cx),
+                })
+            },
+        );
+        block_until("the library", || {
+            matches!(
+                *runtime.state().borrow(),
+                desktop_runtime::RuntimeState::Ready
+            )
+        });
+        let ids = [
+            ("Untitled note", "-24 hours"),
+            ("Untitled note", "-72 hours"),
+            ("Sprint retro", "-72 hours"),
+        ]
+        .map(|(title, age)| {
+            let note = block_on(runtime.create_note(title.into()).unwrap().receive()).unwrap();
+            let id = note.summary.id;
+            execute(
+                &runtime,
+                "INSERT INTO session_documents (id, session_id, kind, body_format, body) VALUES (?1 || '-summary', ?1, 'summary', 'markdown', 'Summary')".into(),
+                vec![json!(id.0)],
+            );
+            execute(
+                &runtime,
+                "UPDATE sessions SET created_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?) WHERE id = ?".into(),
+                vec![json!(age), json!(id.0)],
+            );
+            id
+        });
+        let home = || {
+            window
+                .draw_tree()
+                .all()
+                .iter()
+                .filter(|node| {
+                    node.role() == Role::Heading
+                        || ["Untitled note, ", "Sprint retro, "]
+                            .iter()
+                            .any(|title| node.label().starts_with(title))
+                })
+                .map(|node| node.label().to_string())
+                .collect::<Vec<_>>()
+        };
+        let delete = |ids: &[SessionId]| {
+            window.update_view(|home, _, cx| {
+                home.0.workspace.update(cx, |workspace, cx| {
+                    workspace.delete_notes(ids, ids.len() > 1, cx)
+                })
+            })
+        };
+        let hold_database = || {
+            let (release, released) = futures::channel::oneshot::channel::<()>();
+            drop(
+                runtime
+                    .submit(move |_| async move {
+                        let _ = released.await;
+                        Ok(())
+                    })
+                    .unwrap(),
+            );
+            release
+        };
+        block_until("the seeded notes", || home().len() == 5);
+        let before = home();
+
+        let late_refresh = window
+            .update_view(|home, _, cx| home.0.workspace.read(cx).page.as_deref().cloned().unwrap());
+        let release_delete = hold_database();
+        delete(&ids[..1]);
+        assert_eq!(home(), before[2..]);
+        window.update_view(|home, _, cx| {
+            home.0
+                .workspace
+                .update(cx, |workspace, cx| workspace.show_page(late_refresh, cx))
+        });
+        assert_eq!(home(), before[2..]);
+        release_delete.send(()).unwrap();
+        assert!(deleted(&runtime, &ids[0]));
+        window.press(window.draw_tree().find(Role::Button, "Undo").id);
+        block_until("the restored note", || {
+            window.update_view(|home, _, cx| {
+                home.0.workspace.update(cx, |workspace, cx| {
+                    workspace.open_route(Route::Home, false, cx)
+                })
+            });
+            home() == before
+        });
+
+        execute(
+            &runtime,
+            format!(
+                "CREATE TRIGGER reject_one_delete BEFORE UPDATE OF deleted_at ON sessions WHEN NEW.deleted_at IS NOT NULL AND NEW.id = '{}' BEGIN SELECT RAISE(ABORT, 'rejected'); END",
+                ids[0].0
+            ),
+            Vec::new(),
+        );
+        let release_delete = hold_database();
+        delete(&ids);
+        assert!(home().is_empty());
+        release_delete.send(()).unwrap();
+        block_until("the note that could not be deleted", || {
+            home() == before[..2]
+        });
         block_on(runtime.shutdown()).unwrap();
     }
 
