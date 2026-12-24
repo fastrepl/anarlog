@@ -2005,6 +2005,14 @@ msgstr "Delete This Event"
 msgid "Delete workspace"
 msgstr "Delete workspace"
 
+#: src/workspace/undo_delete.rs
+msgid "Deleted {0} notes"
+msgstr "Deleted {0} notes"
+
+#: src/workspace/undo_delete.rs
+msgid "Deleted 1 note"
+msgstr "Deleted 1 note"
+
 #: src/settings/team/index.tsx
 msgid "Deleting removes the workspace for everyone. Transfer ownership first if you only want to leave."
 msgstr "Deleting removes the workspace for everyone. Transfer ownership first if you only want to leave."
