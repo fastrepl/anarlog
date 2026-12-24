@@ -7852,6 +7852,194 @@ async fn summaries_reject_notes_active_capture_and_stale_targets() {
     fixture.close().await;
 }
 
+struct ScriptedProvider {
+    replies: std::sync::Mutex<std::collections::VecDeque<&'static str>>,
+    prompts: std::sync::Mutex<Vec<String>>,
+    window: Option<usize>,
+}
+
+impl ProviderAdapter for ScriptedProvider {
+    fn stream(
+        &self,
+        request: Request,
+    ) -> BoxFuture<
+        'static,
+        desktop_runtime::Result<BoxStream<'static, desktop_runtime::Result<ProviderEvent>>>,
+    > {
+        let prompt = request
+            .messages
+            .iter()
+            .flat_map(|message| &message.parts)
+            .filter_map(|part| match part {
+                Part::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        self.prompts.lock().unwrap().push(prompt);
+        let reply = self.replies.lock().unwrap().pop_front().unwrap();
+        Box::pin(async move {
+            Ok(futures::stream::iter([Ok(ProviderEvent::Text(reply.into()))]).boxed())
+        })
+    }
+
+    fn context_window(&self) -> Option<usize> {
+        self.window
+    }
+}
+
+#[tokio::test]
+async fn the_summary_request_also_remembers_the_kind_of_meeting() {
+    use desktop_runtime::MeetingKind;
+
+    let fixture = Fixture::new().await;
+    let note = fixture
+        .runtime
+        .open_session(fixture.session.clone(), CancellationToken::new())
+        .unwrap()
+        .receive()
+        .await
+        .unwrap()
+        .note
+        .unwrap();
+    fixture
+        .sql(
+            "UPDATE session_documents SET kind = 'summary' WHERE id = ?",
+            vec![json!(note.id)],
+        )
+        .await;
+    let steps = [
+        (
+            "# Hiring\n\n- Mina walked through her Rust work\n\n<note-type>interview</note-type>",
+            Some(MeetingKind::Interview),
+        ),
+        ("# Hiring\n\n- No tag", Some(MeetingKind::Interview)),
+        (
+            "# Hiring\n\n- Made up\n\n<note-type>board-meeting</note-type>",
+            Some(MeetingKind::Interview),
+        ),
+        (
+            "# Hiring\n\n- Scope\n\n<note-type>planning</note-type>",
+            Some(MeetingKind::Planning),
+        ),
+        ("# Hiring\n\n- Mixed\n\n<note-type>other</note-type>", None),
+    ];
+    let provider = Arc::new(ScriptedProvider {
+        replies: std::sync::Mutex::new(steps.iter().map(|(reply, _)| *reply).collect()),
+        prompts: Default::default(),
+        window: None,
+    });
+    let services = AiServices::new(
+        fixture.runtime.clone(),
+        Arc::new({
+            let provider = provider.clone();
+            move |_| {
+                let provider: Arc<dyn ProviderAdapter> = provider.clone();
+                Box::pin(async move { Ok(provider) })
+            }
+        }),
+        Arc::new(|_, _, _| Box::pin(async { Ok(json!({})) })),
+        Arc::new(|_| false),
+    )
+    .unwrap();
+    let title = |page: &desktop_runtime::LibraryPage| page.items[0].title.clone();
+    let library = || async {
+        fixture
+            .runtime
+            .library(Default::default(), CancellationToken::new())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+    };
+    let named = title(&library().await);
+    let mut base = note;
+    for (index, (reply, expected)) in steps.into_iter().enumerate() {
+        let mut context = summary_context();
+        context.user.session.title = Some("Q3 planning".into());
+        base = services
+            .summarize(base, context, CancellationToken::new(), Arc::new(|_| {}))
+            .await
+            .unwrap();
+        assert!(base.body.contains("Hiring"), "{reply}");
+        assert!(!base.body.contains("note-type"), "{reply}");
+        let page = library().await;
+        assert_eq!(page.items[0].meeting_kind, expected, "{reply}");
+        assert_eq!(title(&page), named);
+        assert_eq!(provider.prompts.lock().unwrap().len(), index + 1);
+    }
+    assert!(provider.prompts.lock().unwrap().iter().all(|prompt| {
+        MeetingKind::ALL
+            .iter()
+            .all(|kind| prompt.contains(kind.key()))
+    }));
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn a_meeting_that_only_just_fits_the_model_is_summarized_without_the_note_type() {
+    let fixture = Fixture::new().await;
+    let mut base = fixture
+        .runtime
+        .open_session(fixture.session.clone(), CancellationToken::new())
+        .unwrap()
+        .receive()
+        .await
+        .unwrap()
+        .note
+        .unwrap();
+    fixture
+        .sql(
+            "UPDATE session_documents SET kind = 'summary' WHERE id = ?",
+            vec![json!(base.id)],
+        )
+        .await;
+    let context = summary_context();
+    let plain = anlg_template_app::render(anlg_template_app::Template::EnhanceSystem(
+        context.system.clone(),
+    ))
+    .unwrap()
+    .len()
+        + anlg_template_app::render(anlg_template_app::Template::EnhanceUser(Box::new(
+            context.user.clone(),
+        )))
+        .unwrap()
+        .len();
+    for (spare, asked) in [(10, false), (1000, true)] {
+        let provider = Arc::new(ScriptedProvider {
+            replies: std::sync::Mutex::new(["# Pricing"].into()),
+            prompts: Default::default(),
+            window: Some(plain / 3 + 1024 + spare),
+        });
+        let services = AiServices::new(
+            fixture.runtime.clone(),
+            Arc::new({
+                let provider = provider.clone();
+                move |_| {
+                    let provider: Arc<dyn ProviderAdapter> = provider.clone();
+                    Box::pin(async move { Ok(provider) })
+                }
+            }),
+            Arc::new(|_, _, _| Box::pin(async { Ok(json!({})) })),
+            Arc::new(|_| false),
+        )
+        .unwrap();
+        base = services
+            .summarize(
+                base,
+                summary_context(),
+                CancellationToken::new(),
+                Arc::new(|_| {}),
+            )
+            .await
+            .unwrap();
+        let prompts = provider.prompts.lock().unwrap();
+        assert_eq!(prompts.len(), 1);
+        assert_eq!(prompts[0].contains("<note-type>"), asked);
+    }
+    fixture.close().await;
+}
+
 struct SmallWindowProvider(Arc<std::sync::Mutex<Vec<String>>>, &'static str);
 
 impl ProviderAdapter for SmallWindowProvider {

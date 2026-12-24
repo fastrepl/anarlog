@@ -4,7 +4,7 @@ use crate::ui::a11y::Accessible;
 use crate::ui::components::{Button, ButtonVariant};
 use chrono::{Datelike, Utc};
 use chrono_tz::Tz;
-use desktop_runtime::{LibraryPage, SessionId};
+use desktop_runtime::{LibraryPage, MeetingKind, SessionId};
 use gpui::{
     Context, EventEmitter, FocusHandle, Hsla, ListAlignment, ListOffset, ListState, Pixels, Render,
     Window, canvas, div, linear_color_stop, linear_gradient, list, prelude::*, px, svg,
@@ -13,6 +13,7 @@ use gpui::{
 use super::resource_list::{MenuItem, native_context_menu};
 pub(super) use super::timeline::folder_label;
 use super::timeline::{self, EventWindow, Row, Source, Timeline, local_time};
+use crate::application::lock;
 use crate::meeting::{
     live::{LiveState, SessionMode},
     widgets::{dancing_sticks, spinner as spinner_icon},
@@ -24,6 +25,8 @@ const SECTION_GAP: f32 = 24.;
 const FADE_HEIGHT: f32 = 28.;
 const SCROLL_TOP_DURATION: std::time::Duration = std::time::Duration::from_millis(250);
 const NOTE_ROW_HEIGHT: f32 = 54.;
+const ICON_SIZE: f32 = 16.;
+const ICON_GAP: f32 = 10.;
 const BULK_ROWS: usize = 64;
 
 pub struct LibraryView {
@@ -1073,6 +1076,22 @@ impl LibraryView {
         let lock_glyph = session
             .as_ref()
             .and_then(|id| super::note_lock::glyph(id, colors.muted_foreground, cx));
+        let (icon, kind) = match entry.source {
+            Source::Session(index) => {
+                let session = &self.page.items[index];
+                let open = lock_glyph.is_none()
+                    && lock::note_access(&session.id, cx) == lock::NoteAccess::Open;
+                match session.meeting_kind.filter(|_| open) {
+                    Some(kind) => {
+                        let (icon, label) = meeting_kind(kind);
+                        (icon, Some(label))
+                    }
+                    None if session.has_event => ("Calendar03Icon", None),
+                    None => ("FileTextIcon", None),
+                }
+            }
+            Source::Event(_) => ("Calendar03Icon", None),
+        };
         let lock_right = if live { 40. } else { 12. } + if spinner { 22. } else { 0. };
         let line = |text: &str| gpui::SharedString::from(text.replace('\n', " "));
         let extra_rows = usize::from(!folder.is_empty()) + usize::from(!tags.is_empty());
@@ -1081,6 +1100,7 @@ impl LibraryView {
         let label = [
             folder.as_str(),
             if title.is_empty() { untitled } else { &title },
+            kind.map_or("", |kind| crate::i18n::t(kind, cx)),
             &time,
             &tags,
             if lock_glyph.is_some() {
@@ -1099,34 +1119,14 @@ impl LibraryView {
         } else {
             colors.muted_foreground
         };
-        let content = self
-            .interactive(div().id(id), entry.source, title.clone(), cx)
-            .a11y_row(label, selected)
-            .when(cursor, |view| view.aria_active_descendant())
-            .w_full()
+        let lines = div()
+            .flex_1()
             .min_w_0()
-            .h(px(NOTE_ROW_HEIGHT + 18. * extra_rows as f32))
             .flex()
             .flex_col()
             .gap(px(2.))
-            .px_3()
-            .py_2()
-            .when(live, |view| view.pr_10())
-            .when(lock_glyph.is_some(), |view| view.pr(px(lock_right + 22.)))
-            .cursor_pointer()
-            .rounded(radius::LG)
-            .overflow_hidden()
-            .when(!selected && !live, |view| {
-                view.hover(|style| style.bg(colors.accent.opacity(0.5)))
-            })
-            .when(selected, |view| view.bg(colors.accent))
-            .when(live, |view| {
-                view.bg(colors.destructive)
-                    .text_color(colors.destructive_foreground)
-                    .hover(|style| style.bg(colors.destructive.opacity(0.9)))
-            })
             .when(!folder.is_empty(), |view| {
-                view.pt_1().child(
+                view.child(
                     div()
                         .flex()
                         .items_center()
@@ -1192,6 +1192,37 @@ impl LibraryView {
                         .child(line(&tags)),
                 )
             });
+        let content = self
+            .interactive(div().id(id), entry.source, title.clone(), cx)
+            .a11y_row(label, selected)
+            .when(cursor, |view| view.aria_active_descendant())
+            .w_full()
+            .min_w_0()
+            .h(px(NOTE_ROW_HEIGHT + 18. * extra_rows as f32))
+            .flex()
+            .gap(px(ICON_GAP))
+            .px_3()
+            .py_2()
+            .when(!folder.is_empty(), |view| view.pt_1())
+            .when(live, |view| view.pr_10())
+            .when(lock_glyph.is_some(), |view| view.pr(px(lock_right + 22.)))
+            .cursor_pointer()
+            .rounded(radius::LG)
+            .overflow_hidden()
+            .when(!selected && !live, |view| {
+                view.hover(|style| style.bg(colors.accent.opacity(0.5)))
+            })
+            .when(selected, |view| view.bg(colors.accent))
+            .when(live, |view| {
+                view.bg(colors.destructive)
+                    .text_color(colors.destructive_foreground)
+                    .hover(|style| style.bg(colors.destructive.opacity(0.9)))
+            })
+            .child(
+                super::resource_list::icon(icon, ICON_SIZE, secondary)
+                    .mt(px(if folder.is_empty() { 2. } else { 24. })),
+            )
+            .child(lines);
         div()
             .w_full()
             .relative()
@@ -1440,6 +1471,18 @@ impl LibraryView {
         next.focus(window, cx);
         cx.stop_propagation();
         cx.notify();
+    }
+}
+
+fn meeting_kind(kind: MeetingKind) -> (&'static str, &'static str) {
+    match kind {
+        MeetingKind::OneOnOne => ("MessageMultiple01Icon", "1:1"),
+        MeetingKind::TeamSync => ("UsersIcon", "Team sync"),
+        MeetingKind::Interview => ("UserSearch01Icon", "Interview"),
+        MeetingKind::Planning => ("KanbanIcon", "Planning"),
+        MeetingKind::CustomerCall => ("HandshakeIcon", "Customer call"),
+        MeetingKind::DesignReview => ("PaletteIcon", "Design review"),
+        MeetingKind::Presentation => ("Presentation01Icon", "Presentation"),
     }
 }
 
@@ -1701,6 +1744,7 @@ mod tests {
                     event_color: "".into(),
                     has_event: false,
                     has_content: false,
+                    meeting_kind: None,
                 }
             })
             .collect();
@@ -1877,6 +1921,7 @@ mod tests {
                     event_color: "".into(),
                     has_event: false,
                     has_content: false,
+                    meeting_kind: None,
                 }
             })
             .collect();
@@ -2008,6 +2053,7 @@ mod tests {
                 event_color: "".into(),
                 has_event: false,
                 has_content: false,
+                meeting_kind: None,
             }
         };
         let page = Arc::new(LibraryPage {
@@ -2094,6 +2140,7 @@ mod tests {
             event_color: "".into(),
             has_event: false,
             has_content: true,
+            meeting_kind: None,
         }
     }
 
@@ -2112,6 +2159,44 @@ mod tests {
             }]),
             connected,
         }
+    }
+
+    #[test]
+    fn a_row_names_its_meeting_kind_unless_the_note_is_locked() {
+        let mut item = note("Weekly", Utc::now() - chrono::Duration::hours(1));
+        item.meeting_kind = Some(MeetingKind::Interview);
+        let id = item.id.clone();
+        let page = Arc::new(LibraryPage {
+            items: Arc::from([item]),
+            offset: 0,
+            has_more: false,
+        });
+        let window = crate::ui::a11y::TestA11yWindow::open(
+            gpui::size(px(280.), px(480.)),
+            |cx| cx.set_global(crate::i18n::LocaleState::default()),
+            move |_, cx| {
+                let mut library = LibraryView::new(cx);
+                library.set_page(page, cx);
+                library
+            },
+        );
+        let label = || {
+            window
+                .draw_tree()
+                .all()
+                .iter()
+                .map(|node| node.label().to_owned())
+                .find(|label| label.starts_with("Weekly, "))
+                .unwrap()
+        };
+        assert!(label().contains(", Interview, "));
+
+        window
+            .app
+            .update(|cx| crate::application::lock::note_lock_changed(id, true, cx));
+        let label = label();
+        assert!(label.contains("Locked note"));
+        assert!(!label.contains("Interview"));
     }
 
     #[gpui::test]
@@ -2220,6 +2305,7 @@ mod tests {
                     event_color: "".into(),
                     has_event: false,
                     has_content: true,
+                    meeting_kind: None,
                 },
                 desktop_runtime::SessionSummary {
                     id: SessionId("hidden-empty-event".into()),
@@ -2234,6 +2320,7 @@ mod tests {
                     event_color: "".into(),
                     has_event: true,
                     has_content: false,
+                    meeting_kind: None,
                 },
                 desktop_runtime::SessionSummary {
                     id: SessionId("visible-2".into()),
@@ -2248,6 +2335,7 @@ mod tests {
                     event_color: "".into(),
                     has_event: false,
                     has_content: true,
+                    meeting_kind: None,
                 },
             ]),
             offset: 0,

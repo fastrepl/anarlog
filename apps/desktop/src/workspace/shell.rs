@@ -1928,6 +1928,7 @@ mod tests {
                 event_color: "".into(),
                 has_event: true,
                 has_content: false,
+                meeting_kind: None,
             }]
             .into(),
             offset: 0,

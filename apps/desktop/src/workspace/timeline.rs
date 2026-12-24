@@ -814,6 +814,7 @@ mod tests {
             event_color: "".into(),
             has_event: false,
             has_content: false,
+            meeting_kind: None,
         }
     }
 

@@ -296,6 +296,10 @@ msgstr "1 record is waiting for an app update"
 msgid "1 week"
 msgstr "1 week"
 
+#: src/workspace/library.rs
+msgid "1:1"
+msgstr "1:1"
+
 #: src/settings/general/audio-settings.tsx
 msgid "3 days"
 msgstr "3 days"
@@ -1891,6 +1895,10 @@ msgstr "Current default"
 msgid "Current domain"
 msgstr "Current domain"
 
+#: src/workspace/library.rs
+msgid "Customer call"
+msgstr "Customer call"
+
 #: src/templates/template-sidebar.tsx
 msgid "Customized"
 msgstr "Customized"
@@ -2024,6 +2032,10 @@ msgstr "Deny"
 #: src/templates/template-form.tsx
 msgid "Describe the template purpose..."
 msgstr "Describe the template purpose..."
+
+#: src/workspace/library.rs
+msgid "Design review"
+msgstr "Design review"
 
 #: src/settings/general/notification.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -2818,6 +2830,10 @@ msgstr "Installed"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Intelligence"
 msgstr "Intelligence"
+
+#: src/workspace/library.rs
+msgid "Interview"
+msgstr "Interview"
 
 #: src/session-sharing/access-management.tsx
 #: src/settings/team/index.tsx
@@ -4017,6 +4033,10 @@ msgstr "Plan and billing"
 msgid "Plan limits"
 msgstr "Plan limits"
 
+#: src/workspace/library.rs
+msgid "Planning"
+msgstr "Planning"
+
 #: src/settings/general/billing.tsx
 msgid "Plans"
 msgstr "Plans"
@@ -4061,6 +4081,10 @@ msgstr "Prepare a brief before meetings"
 #: src/workspace/open_note/brief.rs
 msgid "Preparing a brief…"
 msgstr "Preparing a brief…"
+
+#: src/workspace/library.rs
+msgid "Presentation"
+msgstr "Presentation"
 
 #: src/settings/dictation-shortcut.tsx
 msgid "Press shortcut…"
@@ -5453,6 +5477,10 @@ msgstr "Team library"
 #: src/settings/general/billing.tsx
 msgid "Team seats"
 msgstr "Team seats"
+
+#: src/workspace/library.rs
+msgid "Team sync"
+msgstr "Team sync"
 
 #: src/settings/team/index.tsx
 msgid "teammate@company.com"
