@@ -289,26 +289,13 @@ impl NoteView {
         if !self.shows_home(cx) {
             return None;
         }
-        let (glyph, label, tooltip) = match self.details.home {
-            Home::Device => (
-                "product/CloudOffIcon.svg",
-                device_name(),
-                DEVICE_DESCRIPTION,
-            ),
+        let (label, tooltip) = match self.details.home {
+            Home::Device => (device_name(), DEVICE_DESCRIPTION),
             Home::Moving => (
-                "product/CloudOffIcon.svg",
                 moving_label(),
                 "Waiting for its files to leave cloud backup.",
             ),
-            _ => (
-                "catalog/CloudIcon.svg",
-                "Personal",
-                if crate::product::cloud::attachments::cloud_sync_enabled(cx) {
-                    "Synced to your devices, end-to-end encrypted."
-                } else {
-                    "Syncs to your devices when Cloud Sync is on."
-                },
-            ),
+            Home::Personal | Home::Other => return None,
         };
         let label: SharedString = i18n::t(label, cx).into();
         let tooltip = i18n::t(tooltip, cx);
@@ -324,7 +311,11 @@ impl NoteView {
                 .hover(|s| s.text_color(colors.foreground))
                 .tooltip(crate::ui::components::tooltip(tooltip))
                 .on_click(cx.listener(|this, _, window, cx| this.open_menu(window, cx)))
-                .child(icon(glyph, 14., colors.muted_foreground))
+                .child(icon(
+                    "product/CloudOffIcon.svg",
+                    14.,
+                    colors.muted_foreground,
+                ))
                 .child(label)
                 .into_any_element(),
         )
@@ -553,6 +544,13 @@ mod tests {
         })
     }
 
+    fn has_chip(window: &TestA11yWindow<NoteView>, label: &str) -> bool {
+        window
+            .draw_tree()
+            .try_find(gpui::Role::Button, label)
+            .is_some()
+    }
+
     fn set_pro(window: &TestA11yWindow<NoteView>, pro: bool) {
         window.app.update(|cx| account::set(account(pro), cx));
     }
@@ -567,6 +565,7 @@ mod tests {
 
         set_pro(&window, true);
         assert_eq!(home_item(&window), Some((keep_label(), false)));
+        assert!(!has_chip(&window, "Personal"));
         window.update_view(|note, _, cx| note.choose_home(cx));
         let (before, device) = workspace_of(&runtime, &session.0);
         assert_ne!(before, device);
@@ -577,6 +576,7 @@ mod tests {
         window.update_view(|note, _, cx| note.move_home(Home::Device, cx));
         settle(&window, Home::Device);
         assert_eq!(workspace_of(&runtime, &session.0), (device.clone(), device));
+        assert!(has_chip(&window, device_name()));
         assert_eq!(home_item(&window), Some(("Move to Personal", false)));
 
         set_pro(&window, false);
