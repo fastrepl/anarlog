@@ -1377,24 +1377,42 @@ impl Uploads {
         let Some(services) = cx.try_global::<MeetingServices>() else {
             return;
         };
-        let activities = services.capture.activities.clone();
+        let capture = services.capture.clone();
         let Some(abandoned) = self.abandoned.get_mut(session) else {
             return;
         };
         let (runtime, session) = (runtime.clone(), session.clone());
         abandoned.resume = Some(cx.spawn(async move |this, cx| {
-            let Ok(activity) = activities.acquire_for_recovery(&session).await else {
+            let Ok(activity) = capture.activities.acquire_for_recovery(&session).await else {
                 return;
             };
-            let restarted = this.update(cx, |this, cx| {
-                if this.abandoned.get(&session)?.transcribed {
+            let transcribed = this.update(cx, |this, cx| {
+                let transcribed = this
+                    .abandoned
+                    .get(&session)
+                    .is_some_and(|abandoned| abandoned.transcribed);
+                if transcribed {
                     this.transcribed(session.clone(), true, cx);
-                    return None;
                 }
-                this.restart(&runtime, session.clone(), Some(activity), cx)
+                transcribed
             });
-            if let Ok(Some(restarted)) = restarted {
-                restarted.await;
+            if matches!(transcribed, Ok(false)) {
+                let audio = loop {
+                    match capture.audio_path(session.clone()) {
+                        Ok(audio) => break audio,
+                        Err(_) => {
+                            cx.background_executor()
+                                .timer(std::time::Duration::from_millis(50))
+                                .await
+                        }
+                    }
+                };
+                let restarted = this.update(cx, |this, cx| {
+                    this.restart(&runtime, session.clone(), audio, Some(activity), cx)
+                });
+                if let Ok(restarted) = restarted {
+                    restarted.await;
+                }
             }
             let _ = this.update(cx, |this, _| this.abandoned.remove(&session));
         }));
@@ -1603,22 +1621,25 @@ impl Uploads {
         session: SessionId,
         cx: &mut Context<Self>,
     ) {
-        if let Some(restart) = self.restart(runtime, session, None, cx) {
-            restart.detach();
-        }
+        let Some(services) = cx.try_global::<MeetingServices>() else {
+            return;
+        };
+        let Ok(audio) = services.capture.audio_path(session.clone()) else {
+            return;
+        };
+        self.restart(runtime, session, audio, None, cx).detach();
     }
 
     fn restart(
         &mut self,
         runtime: &RuntimeHandle,
         session: SessionId,
+        audio: tokio::sync::oneshot::Receiver<Result<PathBuf>>,
         activity: Option<Activity>,
         cx: &mut Context<Self>,
-    ) -> Option<gpui::Task<()>> {
-        let services = cx.try_global::<MeetingServices>()?;
-        let audio = services.capture.audio_path(session.clone()).ok()?;
+    ) -> gpui::Task<()> {
         let runtime = runtime.clone();
-        Some(cx.spawn(async move |this, cx| {
+        cx.spawn(async move |this, cx| {
             let audio = audio.await.ok().and_then(Result::ok);
             let _ = this.update(cx, |this, cx| {
                 let Some(audio) = audio else {
@@ -1649,7 +1670,7 @@ impl Uploads {
                     },
                 );
             });
-        }))
+        })
     }
 
     fn start(
