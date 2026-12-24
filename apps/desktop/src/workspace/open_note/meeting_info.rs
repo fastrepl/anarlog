@@ -2775,9 +2775,9 @@ mod tests {
         let created_at = open.summary.created_at.clone();
         let (note, cx) = cx
             .add_window_view(|window, cx| super::super::NoteView::new(runtime.clone(), window, cx));
-        note.update(cx, |note, cx| {
+        note.update_in(cx, |note, window, cx| {
             note.show(open, cx);
-            note.open_meeting_info(cx);
+            note.open_meeting_info(window, cx);
         });
         let info = note.read_with(cx, |note, _| note.meeting_info.as_ref().unwrap().0.clone());
         cx.update(|window, cx| info.update(cx, |info, cx| info.edit_date(window, cx)));
@@ -2870,13 +2870,13 @@ mod tests {
         futures::executor::block_on(runtime.rename_session(renamed).unwrap().receive()).unwrap();
         let (note, cx) = cx
             .add_window_view(|window, cx| super::super::NoteView::new(runtime.clone(), window, cx));
-        note.update(cx, |note, cx| {
+        note.update_in(cx, |note, window, cx| {
             note.show(open, cx);
             if let Some(draft) = draft {
                 note.title
                     .update(cx, |title, cx| title.set_text(draft.into(), cx));
             }
-            note.open_meeting_info(cx);
+            note.open_meeting_info(window, cx);
         });
         let info = note.read_with(cx, |note, _| note.meeting_info.as_ref().unwrap().0.clone());
         cx.update(|window, cx| info.update(cx, |info, cx| info.edit_date(window, cx)));

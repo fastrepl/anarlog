@@ -14,8 +14,10 @@ pub use meeting_info::Clock;
 pub(crate) use summary::{SummaryEvent, SummaryJobs};
 
 use std::{
+    cell::Cell,
     collections::{HashMap, HashSet},
     path::PathBuf,
+    rc::Rc,
     sync::Arc,
     time::Duration,
 };
@@ -221,6 +223,7 @@ pub struct NoteView {
     meeting_info: Option<(Entity<MeetingInfo>, Subscription)>,
     window: gpui::AnyWindowHandle,
     menu_bounds: Option<gpui::Bounds<Pixels>>,
+    metadata_bounds: Rc<Cell<gpui::Bounds<Pixels>>>,
     export: Option<(Entity<ExportModal>, Subscription)>,
     tab_menu: Option<(Point<Pixels>, TabMenu)>,
     pending_edits: Entity<super::edit_review::PendingEdits>,
@@ -467,7 +470,6 @@ fn summary_document_has_body(mut document: Value, title: &str) -> bool {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum MenuAction {
-    MeetingInfo,
     MoveTo,
     Home,
     VersionHistory,
@@ -857,6 +859,7 @@ impl NoteView {
             meeting_info: None,
             window: window.window_handle(),
             menu_bounds: None,
+            metadata_bounds: Rc::default(),
             export: None,
             tab_menu: None,
             pending_edits,
@@ -2213,12 +2216,16 @@ impl NoteView {
         .disabled(self.always_on_top.is_none());
         always_on_top.checked = self.always_on_top == Some(true);
         menu_rows(vec![
+            vec![
+                MenuItem::new(Listen { start: !live }, listen_icon, listen_label)
+                    .disabled(self.mode == SessionMode::Finalizing),
+                MenuItem::new(
+                    MoveTo,
+                    "workspace/Folder01Icon.svg",
+                    crate::i18n::t("Move to", cx),
+                ),
+            ],
             [
-                Some(MenuItem::new(
-                    MeetingInfo,
-                    "editor/Calendar04Icon.svg",
-                    crate::i18n::t("Meeting info", cx),
-                )),
                 Some(MenuItem::new(
                     VersionHistory,
                     "editor/HistoryIcon.svg",
@@ -2231,18 +2238,8 @@ impl NoteView {
             .into_iter()
             .flatten()
             .collect(),
-            std::iter::once(
-                MenuItem::new(Listen { start: !live }, listen_icon, listen_label)
-                    .disabled(self.mode == SessionMode::Finalizing),
-            )
-            .chain(self.recording_menu_items(cx))
-            .collect(),
+            self.recording_menu_items(cx),
             [
-                Some(MenuItem::new(
-                    MoveTo,
-                    "workspace/Folder01Icon.svg",
-                    crate::i18n::t("Move to", cx),
-                )),
                 self.home_menu_item(cx),
                 Some(MenuItem::new(
                     Export,
@@ -2314,32 +2311,33 @@ impl NoteView {
         }
     }
 
-    fn open_meeting_info(&mut self, cx: &mut Context<Self>) {
+    fn open_meeting_info(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(session) = self.current.as_ref().map(|s| s.summary.id.clone()) else {
             return;
         };
         if self.meeting_info.is_some() {
             return;
         }
+        self.close_menu(window, cx);
+        self.return_focus = window.focused(cx);
         let runtime = self.runtime.clone();
         let clock = self.clock;
-        let window = self.window;
-        let info = cx.new(|cx| MeetingInfo::new(runtime, session, clock, window, cx));
+        let handle = self.window;
+        let info = cx.new(|cx| MeetingInfo::new(runtime, session, clock, handle, cx));
         let subscription = cx.subscribe(&info, |this, _, event, cx| match event {
             MeetingInfoEvent::OpenContact(human) => {
-                this.menu = false;
                 this.meeting_info = None;
                 cx.emit(NoteEvent::Open(Route::Human(human.clone())));
                 cx.notify();
             }
             MeetingInfoEvent::OpenTemplates => {
-                this.menu = false;
                 this.meeting_info = None;
                 cx.emit(NoteEvent::OpenTemplates);
                 cx.notify();
             }
             MeetingInfoEvent::DateChanged => this.refresh_session(None, cx),
         });
+        info.focus_handle(cx).focus(window, cx);
         self.meeting_info = Some((info, subscription));
         cx.notify();
     }
@@ -2355,7 +2353,6 @@ impl NoteView {
         if self.folder_open || self.current.is_none() {
             return;
         }
-        self.meeting_info = None;
         self.folder_open = true;
         let path = self.details.folder_path.clone();
         self.folder_picker
@@ -2363,39 +2360,10 @@ impl NoteView {
         cx.notify();
     }
 
-    fn close_submenus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let moving = std::mem::take(&mut self.folder_open);
-        let info = self.meeting_info.take();
-        if info.is_some() || moving {
-            if moving
-                || info
-                    .as_ref()
-                    .is_some_and(|(info, _)| info.focus_handle(cx).contains_focused(window, cx))
-            {
-                self.menu_focus.focus(window, cx);
-            }
+    fn close_move_to(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.folder_open) {
+            self.menu_focus.focus(window, cx);
             cx.notify();
-        }
-    }
-
-    fn submenu_open(&self, action: MenuAction) -> Option<bool> {
-        match action {
-            MenuAction::MeetingInfo => Some(self.meeting_info.is_some()),
-            MenuAction::MoveTo => Some(self.folder_open),
-            _ => None,
-        }
-    }
-
-    fn open_submenu(&mut self, action: MenuAction, window: &mut Window, cx: &mut Context<Self>) {
-        match action {
-            MenuAction::MeetingInfo => {
-                if self.folder_open {
-                    self.close_submenus(window, cx);
-                }
-                self.open_meeting_info(cx)
-            }
-            MenuAction::MoveTo => self.open_move_to(window, cx),
-            _ => {}
         }
     }
 
@@ -2750,7 +2718,7 @@ impl NoteView {
         let running = matches!(self.batch, Some(Job::Running { .. }));
         let inactive = self.mode == SessionMode::Inactive && !running;
         let mut items = Vec::new();
-        if self.audio.is_some() && inactive {
+        if self.audio.is_some() && !self.details.has_transcript && inactive {
             items.push(row(
                 MenuAction::Retranscribe,
                 "editor/RefreshIcon.svg",
@@ -2817,10 +2785,20 @@ impl NoteView {
     fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.menu = false;
         self.folder_open = false;
-        if self.meeting_info.take().is_some() {
-            self.load_brief(cx);
-        }
         if self.menu_focus.contains_focused(window, cx)
+            && let Some(focus) = self.return_focus.take()
+        {
+            focus.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn close_meeting_info(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((info, _)) = self.meeting_info.take() else {
+            return;
+        };
+        self.load_brief(cx);
+        if info.focus_handle(cx).contains_focused(window, cx)
             && let Some(focus) = self.return_focus.take()
         {
             focus.focus(window, cx);
@@ -2830,9 +2808,7 @@ impl NoteView {
 
     fn choose_menu(&mut self, action: MenuAction, window: &mut Window, cx: &mut Context<Self>) {
         match action {
-            MenuAction::MeetingInfo | MenuAction::MoveTo => {
-                return self.open_submenu(action, window, cx);
-            }
+            MenuAction::MoveTo => return self.open_move_to(window, cx),
             MenuAction::AlwaysOnTop => return self.toggle_always_on_top(window, cx),
             _ => {}
         }
@@ -2882,7 +2858,7 @@ impl NoteView {
             }
             MenuAction::Lock => super::note_lock::toggle_from_menu(id, cx),
             MenuAction::Home => self.choose_home(cx),
-            MenuAction::MeetingInfo | MenuAction::MoveTo | MenuAction::AlwaysOnTop => {}
+            MenuAction::MoveTo | MenuAction::AlwaysOnTop => {}
         }
     }
 
@@ -3697,6 +3673,7 @@ impl NoteView {
     }
 
     fn open_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_meeting_info(window, cx);
         self.return_focus = window.focused(cx);
         self.menu_note_content = self.current_note_has_content(cx);
         self.menu = true;
@@ -3862,8 +3839,6 @@ impl NoteView {
         let measured = self.menu_bounds;
         let more = crate::i18n::t_resolved("More", cx);
         let red = neutral(colors, 0xdc2626, 0xf87171);
-        let submenu = self.meeting_info.as_ref().map(|(info, _)| info.clone());
-        let meeting_info_top = menu_row_top(&items, MenuAction::MeetingInfo);
         let move_to_top = menu_row_top(&items, MenuAction::MoveTo).filter(|_| self.folder_open);
         floating::ring(colors)
             .id("note-actions")
@@ -3898,27 +3873,21 @@ impl NoteView {
                 .size_full(),
             )
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                let in_info = this
-                    .meeting_info
-                    .as_ref()
-                    .is_some_and(|(info, _)| info.focus_handle(cx).contains_focused(window, cx));
                 match event.keystroke.key.as_str() {
-                    "up" | "down" | "right" | "enter" if in_info => return,
                     "escape" => this.close_menu(window, cx),
                     "up" => this.step_menu(false, cx),
                     "down" => this.step_menu(true, cx),
                     "right" => {
                         let items = this.menu_items(cx);
-                        if let Some(item) = this.menu_index.and_then(|index| items.get(index)) {
-                            this.open_submenu(item.action, window, cx);
-                            if item.action == MenuAction::MeetingInfo
-                                && let Some((info, _)) = &this.meeting_info
-                            {
-                                info.focus_handle(cx).focus(window, cx);
-                            }
+                        if this
+                            .menu_index
+                            .and_then(|index| items.get(index))
+                            .is_some_and(|item| item.action == MenuAction::MoveTo)
+                        {
+                            this.open_move_to(window, cx);
                         }
                     }
-                    "left" => this.close_submenus(window, cx),
+                    "left" => this.close_move_to(window, cx),
                     "enter" => {
                         let items = this.menu_items(cx);
                         if let Some(item) = this.menu_index.and_then(|index| items.get(index)) {
@@ -3941,7 +3910,7 @@ impl NoteView {
                             .into_any_element()
                     });
                     let destructive = item.action == MenuAction::Delete;
-                    let sub_open = self.submenu_open(item.action);
+                    let sub_open = (item.action == MenuAction::MoveTo).then_some(self.folder_open);
                     let highlighted = self.menu_index == Some(index) || sub_open == Some(true);
                     let action = item.action;
                     let row = div()
@@ -3971,10 +3940,10 @@ impl NoteView {
                             if !*hovering {
                                 return;
                             }
-                            if this.submenu_open(action).is_some() {
-                                this.open_submenu(action, window, cx);
+                            if action == MenuAction::MoveTo {
+                                this.open_move_to(window, cx);
                             } else {
-                                this.close_submenus(window, cx);
+                                this.close_move_to(window, cx);
                             }
                         }))
                         .when_else(
@@ -4025,22 +3994,6 @@ impl NoteView {
                     separator.into_iter().chain([row])
                 }),
             ))
-            .when_some(submenu.zip(meeting_info_top), |view, (info, top)| {
-                let meeting_info = crate::i18n::t_resolved("Meeting info", cx);
-                view.child(note_submenu(
-                    top,
-                    288.,
-                    room,
-                    floating::ring(colors)
-                        .id("meeting-info-submenu")
-                        .debug_selector(|| "meeting-info-submenu".into())
-                        .a11y_group(gpui::Role::Group, meeting_info.text)
-                        .a11y_language(meeting_info.locale)
-                        .w_full()
-                        .occlude()
-                        .child(info),
-                ))
-            })
             .when_some(move_to_top, |view, top| {
                 let select_folder = crate::i18n::t_resolved("Select folder", cx);
                 view.child(note_submenu(
@@ -4068,6 +4021,51 @@ impl NoteView {
             })
     }
 
+    fn meeting_info_popover(
+        &self,
+        colors: Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        let (info, _) = self.meeting_info.as_ref()?;
+        let label = crate::i18n::t_resolved("Meeting info", cx);
+        let room =
+            window.viewport_size().width - window.client_inset().unwrap_or_default() * 2. - px(16.);
+        Some(
+            gpui::deferred(
+                gpui::anchored()
+                    .position(self.metadata_bounds.get().bottom_left())
+                    .offset(gpui::point(px(0.), px(SUBMENU_GAP)))
+                    .snap_to_window_with_margin(px(8.))
+                    .child(
+                        floating::ring(colors)
+                            .id("note-meeting-info")
+                            .debug_selector(|| "note-meeting-info".into())
+                            .a11y_group(gpui::Role::Group, label.text)
+                            .a11y_language(label.locale)
+                            .w(px(288.).min(room))
+                            .occlude()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_key_down(cx.listener(
+                                |this, event: &gpui::KeyDownEvent, window, cx| {
+                                    if event.keystroke.key == "escape" {
+                                        this.close_meeting_info(window, cx);
+                                        cx.stop_propagation();
+                                    }
+                                },
+                            ))
+                            .child(info.clone()),
+                    ),
+            )
+            .with_priority(2),
+        )
+    }
+
+    fn close_floating(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_menu(window, cx);
+        self.close_meeting_info(window, cx);
+    }
+
     fn menu_backdrop(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         gpui::deferred(
             gpui::anchored()
@@ -4080,11 +4078,11 @@ impl NoteView {
                         .occlude()
                         .on_mouse_down(
                             MouseButton::Left,
-                            cx.listener(|this, _, window, cx| this.close_menu(window, cx)),
+                            cx.listener(|this, _, window, cx| this.close_floating(window, cx)),
                         )
                         .on_mouse_down(
                             MouseButton::Right,
-                            cx.listener(|this, _, window, cx| this.close_menu(window, cx)),
+                            cx.listener(|this, _, window, cx| this.close_floating(window, cx)),
                         ),
                 ),
         )
@@ -4475,9 +4473,12 @@ impl Render for NoteView {
             .when_some(body, |view, content| {
                 view.child(div().flex().flex_col().flex_1().min_h_0().child(content))
             })
-            .when(self.menu, |view| {
+            .when(self.menu || self.meeting_info.is_some(), |view| {
                 view.child(self.menu_backdrop(window, cx))
-                    .child(gpui::deferred(self.menu(colors, window, cx)).with_priority(2))
+            })
+            .children(self.meeting_info_popover(colors, window, cx))
+            .when(self.menu, |view| {
+                view.child(gpui::deferred(self.menu(colors, window, cx)).with_priority(2))
             })
             .when_some(self.tab_menu.clone(), |view, (position, menu)| {
                 view.child(self.tab_menu_view(position, menu, colors, cx))
@@ -4583,7 +4584,7 @@ mod tests {
     fn overflow_menu_separates_only_groups_that_have_rows() {
         let row = |action| MenuItem::new(action, "", "");
         let rows = menu_rows(vec![
-            vec![row(MenuAction::MeetingInfo)],
+            vec![row(MenuAction::MoveTo)],
             vec![],
             vec![row(MenuAction::Export), row(MenuAction::OpenWindow)],
         ]);
@@ -4592,7 +4593,7 @@ mod tests {
                 .map(|row| (row.action, row.separator_before))
                 .collect::<Vec<_>>(),
             [
-                (MenuAction::MeetingInfo, false),
+                (MenuAction::MoveTo, false),
                 (MenuAction::Export, true),
                 (MenuAction::OpenWindow, false)
             ]
@@ -4809,7 +4810,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn meeting_info_opens_beside_the_more_menu(cx: &mut gpui::TestAppContext) {
+    fn meeting_info_opens_under_the_date_and_stays_in_the_window(cx: &mut gpui::TestAppContext) {
         struct Leading;
         impl Render for Leading {
             fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -4863,27 +4864,16 @@ mod tests {
         };
         for _ in 0..400 {
             draw(cx);
-            if note.read_with(cx, |note, _| note.current.is_some()) {
+            if cx.debug_bounds("note-calendar").is_some() {
                 break;
             }
             std::thread::sleep(Duration::from_millis(5));
         }
-        let more = cx.debug_bounds("note-more").expect("the header shows More");
-        cx.simulate_click(more.center(), gpui::Modifiers::none());
-        draw(cx);
-        let menu = cx
-            .debug_bounds("note-actions")
-            .expect("More opens its menu");
-        cx.simulate_click(
-            gpui::point(menu.left() + px(40.), menu.top() + px(25.)),
-            gpui::Modifiers::none(),
-        );
-        for (width, aside, opens_right) in [
-            (910., 0., false),
-            (910., 320., true),
-            (500., 0., false),
-            (420., 0., false),
-        ] {
+        let date = cx
+            .debug_bounds("note-calendar")
+            .expect("a note without an event shows its date");
+        cx.simulate_click(date.center(), gpui::Modifiers::none());
+        for (width, aside) in [(910., 0.), (910., 320.), (500., 0.), (420., 0.)] {
             let window = gpui::size(px(width), window.height);
             cx.simulate_resize(window);
             pane.update(cx, |pane, cx| {
@@ -4891,27 +4881,20 @@ mod tests {
                 cx.notify();
             });
             draw(cx);
-            let menu = cx
-                .debug_bounds("note-actions")
-                .expect("the menu stays open");
+            draw(cx);
+            let date = cx.debug_bounds("note-calendar").unwrap();
             let info = cx
-                .debug_bounds("meeting-info-submenu")
-                .expect("Meeting info opens its submenu");
+                .debug_bounds("note-meeting-info")
+                .expect("the date opens Meeting info");
+            assert!(cx.debug_bounds("note-actions").is_none());
+            assert_eq!(info.left(), date.left());
             assert!(
-                !info.intersects(&menu),
-                "Meeting info {info:?} covers the menu {menu:?}"
+                info.top() >= date.bottom() && info.top() <= date.bottom() + px(8.),
+                "Meeting info {info:?} isn't under the date {date:?}"
             );
             assert!(
-                info.left() >= px(0.)
-                    && info.top() >= px(0.)
-                    && info.right() <= window.width
-                    && info.bottom() <= window.height,
+                info.right() <= window.width && info.bottom() <= window.height,
                 "Meeting info {info:?} leaves the window"
-            );
-            assert_eq!(
-                info.left() >= menu.right(),
-                opens_right,
-                "Meeting info {info:?} opens on the wrong side of {menu:?}"
             );
         }
         futures::executor::block_on(runtime.shutdown()).unwrap();
@@ -5422,7 +5405,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn hovering_from_move_to_to_meeting_info_keeps_the_menu_focused(cx: &mut gpui::TestAppContext) {
+    fn leaving_move_to_keeps_the_menu_focused(cx: &mut gpui::TestAppContext) {
         cx.executor().allow_parking();
         let directory = tempfile::tempdir().unwrap();
         let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
@@ -5451,9 +5434,9 @@ mod tests {
         let move_to = menu_row(&note, MenuAction::MoveTo, cx);
         cx.simulate_mouse_move(move_to, None, gpui::Modifiers::none());
         settle(cx, |cx| cx.debug_bounds("note-folder-picker").is_some());
-        let meeting_info = menu_row(&note, MenuAction::MeetingInfo, cx);
-        cx.simulate_mouse_move(meeting_info, None, gpui::Modifiers::none());
-        settle(cx, |cx| cx.debug_bounds("meeting-info-submenu").is_some());
+        let history = menu_row(&note, MenuAction::VersionHistory, cx);
+        cx.simulate_mouse_move(history, None, gpui::Modifiers::none());
+        settle(cx, |cx| cx.debug_bounds("note-folder-picker").is_none());
         assert!(
             cx.update(|window, cx| note.read(cx).menu_focus.is_focused(window)),
             "the menu lost focus"
@@ -5461,22 +5444,110 @@ mod tests {
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
         assert!(note.read_with(cx, |note, _| !note.menu && note.current.is_some()));
-
-        cx.simulate_click(more.center(), gpui::Modifiers::none());
-        settle(cx, |cx| cx.debug_bounds("note-actions").is_some());
-        cx.simulate_keystrokes("down right");
-        settle(cx, |cx| cx.debug_bounds("meeting-info-submenu").is_some());
-        let selected = note.read_with(cx, |note, _| note.menu_index);
-        assert!(
-            cx.update(|window, cx| !note.read(cx).menu_focus.is_focused(window)),
-            "focus stayed on the menu"
-        );
-        cx.simulate_keystrokes("up enter");
-        cx.run_until_parked();
-        assert!(note.read_with(cx, |note, _| note.menu
-            && note.menu_index == selected
-            && note.meeting_info.is_some()));
         futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn closing_meeting_info_hands_focus_back(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let open = futures::executor::block_on(
+            runtime
+                .create_note("Quarterly planning".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (note, cx) =
+            cx.add_window_view(|window, cx| NoteView::new(runtime.clone(), window, cx));
+        note.update(cx, |note, cx| note.open(open.summary.id.clone(), cx));
+        cx.simulate_resize(gpui::size(px(910.), px(600.)));
+        settle(cx, |cx| cx.debug_bounds("note-calendar").is_some());
+        let title = note.read_with(cx, |note, cx| note.title.focus_handle(cx));
+        cx.update(|window, cx| title.focus(window, cx));
+        let date = cx.debug_bounds("note-calendar").unwrap().center();
+        for outside in [false, true] {
+            cx.simulate_click(date, gpui::Modifiers::none());
+            settle(cx, |cx| cx.debug_bounds("note-meeting-info").is_some());
+            assert!(cx.update(|window, cx| {
+                let (info, _) = note.read(cx).meeting_info.as_ref().unwrap();
+                info.focus_handle(cx).contains_focused(window, cx)
+            }));
+            if outside {
+                cx.simulate_click(gpui::point(px(800.), px(500.)), gpui::Modifiers::none());
+            } else {
+                cx.simulate_keystrokes("tab escape escape");
+            }
+            settle(cx, |cx| cx.debug_bounds("note-meeting-info").is_none());
+            assert!(cx.update(|window, _| title.is_focused(window)));
+        }
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn the_more_menu_offers_retranscribe_only_for_audio_without_a_transcript(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use futures::executor::block_on;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, cx) = recording_workspace(cx, directory.path());
+        install_recording_services(&runtime, directory.path(), cx);
+        let note = workspace.read_with(cx, |view, _| view.note().clone());
+        let open = block_on(runtime.create_note("Weekly sync".into()).unwrap().receive()).unwrap();
+        let session = open.summary.id.clone();
+        let actions = |cx: &mut gpui::VisualTestContext| {
+            note.read_with(cx, |note, cx| {
+                note.menu_items(cx)
+                    .iter()
+                    .map(|item| item.action)
+                    .collect::<Vec<_>>()
+            })
+        };
+        let first = [MenuAction::Listen { start: true }, MenuAction::MoveTo];
+
+        workspace.update(cx, |view, cx| view.open_session(session.clone(), cx));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                note.current.is_some() && !note.details_pending && note.audio_task.is_none()
+            })
+        });
+        let empty = actions(cx);
+        assert_eq!(empty[..2], first);
+        assert_eq!(empty.last(), Some(&MenuAction::Delete));
+        assert!(!empty.contains(&MenuAction::Retranscribe));
+
+        let audio =
+            crate::meeting::retention::session_directory(directory.path(), &session).unwrap();
+        std::fs::create_dir_all(&audio).unwrap();
+        std::fs::write(audio.join("audio.wav"), []).unwrap();
+        note.update(cx, |note, cx| note.load_audio(cx));
+        settle(cx, |cx| note.read_with(cx, |note, _| note.audio.is_some()));
+        let recorded = actions(cx);
+        assert_eq!(recorded[..2], first);
+        assert!(recorded.contains(&MenuAction::Retranscribe));
+        note.update(cx, |note, _| note.mode = SessionMode::Finalizing);
+        assert!(!actions(cx).contains(&MenuAction::Retranscribe));
+        note.update(cx, |note, _| note.mode = SessionMode::Inactive);
+
+        execute(
+            &runtime,
+            "INSERT INTO transcripts (id, session_id, words_json) VALUES ('t', ?, ?)",
+            vec![json!(session.0), json!(r#"[{"text":"Hello"}]"#)],
+        );
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.details.has_transcript)
+        });
+        let transcribed = actions(cx);
+        assert!(!transcribed.contains(&MenuAction::Retranscribe));
+        assert!(transcribed.contains(&MenuAction::ShowAudio));
+        block_on(runtime.shutdown()).unwrap();
     }
 
     #[gpui::test]
