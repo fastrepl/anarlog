@@ -67,7 +67,7 @@ pub(super) fn surface(window: &Window) -> Background {
 
 fn raised_field(dark: bool) -> (Div, Vec<BoxShadow>) {
     let (fill, edge, highlight) = if dark {
-        (gradient(0x332c22, 0x29241c), rgb(0x78350f), 0.08)
+        (gradient(0x3b3632, 0x322d29), rgb(0x746858), 0.08)
     } else {
         (gradient(0xffffff, 0xfff6d6), rgb(0xd97706), 0.9)
     };
@@ -139,10 +139,10 @@ pub fn dock_button(
             Theme::light().foreground,
         ),
         (false, true) => (
-            gradient(0xf5dc98, 0xe8be62),
-            gradient(0xf8e3a6, 0xedc671),
-            gradient(0xe3b95a, 0xf0d28a),
-            rgb(0x78350f),
+            gradient(0xddb365, 0xc4934a),
+            gradient(0xe5bf76, 0xcd9d55),
+            gradient(0xbc8b42, 0xd0a358),
+            rgb(0x5c4012),
             Theme::light().foreground,
         ),
         (true, false) => (
@@ -166,7 +166,8 @@ pub fn dock_button(
         gpui::white().opacity(match (live, dark) {
             (true, true) => 0.08,
             (true, false) => 0.9,
-            (false, _) => 0.7,
+            (false, true) => 0.35,
+            (false, false) => 0.7,
         }),
         dark,
     );
@@ -413,7 +414,11 @@ pub fn overlay(
     window: &Window,
     cx: &App,
 ) -> Option<AnyElement> {
-    let colors = theme(window);
+    let colors = if is_dark(window) {
+        chat_theme(window)
+    } else {
+        theme(window)
+    };
     let mode = match chat.read(cx).mode {
         ChatMode::RightPanelOpen if reserved_width(chat, window, cx) == 0. => {
             ChatMode::FloatingOpen
@@ -434,7 +439,7 @@ pub fn overlay(
             let dark = is_dark(window);
             let (field, sunk) = raised_field(dark);
             let (hover, pressed) = if dark {
-                (gradient(0x372f24, 0x2c261e), gradient(0x29241c, 0x30291f))
+                (gradient(0x423c37, 0x38332e), gradient(0x312c28, 0x39342f))
             } else {
                 (gradient(0xffffff, 0xfffae6), gradient(0xfff6d6, 0xfffbeb))
             };
