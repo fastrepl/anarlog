@@ -1348,9 +1348,10 @@ impl LibraryView {
     fn title_band(&self, colors: Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         let height = self.header_height();
         let scroll_top = self.shows_scroll_top();
-        let (id, text, icon, focus, hidden) = if scroll_top {
+        let (id, variant, text, icon, focus, hidden) = if scroll_top {
             (
                 "timeline-scroll-top",
+                ButtonVariant::Outline,
                 "Scroll to top",
                 "workspace/ArrowUp02Icon.svg",
                 &self.top_focus,
@@ -1359,6 +1360,7 @@ impl LibraryView {
         } else {
             (
                 "open-calendar",
+                ButtonVariant::Raised,
                 "Open calendar",
                 "workspace/Calendar03Icon.svg",
                 &self.calendar_focus,
@@ -1369,16 +1371,13 @@ impl LibraryView {
             self.focus.focus(window, cx);
         }
         let label = crate::i18n::t_resolved(text, cx);
-        let button = Button::new(id, ButtonVariant::Outline, &colors)
-            .when(!scroll_top, |button| button.raised(&colors))
+        let button = Button::new(id, variant, &colors)
             .max_w_full()
             .a11y_button(label.text)
             .child(div().min_w_0().truncate().child(label.text))
             .a11y_language(label.locale)
             .track_focus(focus)
-            .when(focus.is_focused(window), |button| {
-                button.border_color(colors.ring)
-            })
+            .focus_visible(|style| style.border_color(colors.ring))
             .block_mouse_except_scroll()
             .child(
                 svg()

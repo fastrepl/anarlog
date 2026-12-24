@@ -282,6 +282,7 @@ impl WorkspaceView {
                         .border_1()
                         .border_color(
                             if self.star_prompt.star.is_focused(window)
+                                && window.last_input_was_keyboard()
                                 && self.star_prompt.starring.is_none()
                             {
                                 colors.ring
@@ -290,19 +291,18 @@ impl WorkspaceView {
                             },
                         )
                         .child(
-                            Button::new("github-star-prompt-star", ButtonVariant::Primary, &colors)
-                                .raised(&colors)
+                            Button::new("github-star-prompt-star", ButtonVariant::Raised, &colors)
                                 .debug_selector(|| "github-star-prompt-star".into())
                                 .track_focus(&self.star_prompt.star)
                                 .a11y_button(star.text)
                                 .a11y_language(star.locale)
-                                .px_3()
+                                .px(px(11.))
                                 .gap_1p5()
                                 .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                                     this.hover_star(*hovered, cx)
                                 }))
                                 .on_click(cx.listener(|this, _, _, cx| this.star(cx)))
-                                .child(self.star_icon(colors.primary_foreground, window))
+                                .child(self.star_icon(colors.foreground, window))
                                 .child(star.text),
                         ),
                 )
@@ -345,9 +345,9 @@ impl WorkspaceView {
         } = self.star_prompt;
         let starring = self.star_prompt.starring.is_some();
         let amber: Hsla = if is_dark(window) {
-            rgb(0xd97706)
-        } else {
             rgb(0xfbbf24)
+        } else {
+            rgb(0xd97706)
         }
         .into();
         let icon = div().relative().size(px(14.)).flex_shrink_0();
