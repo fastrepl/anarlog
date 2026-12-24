@@ -281,8 +281,11 @@ function getProductId(subscription: Stripe.Subscription) {
   return typeof product === "string" ? product : product.id;
 }
 
-function customerLink(event: Stripe.Event, customer: Stripe.Customer) {
-  const dashboardUrl = `https://dashboard.stripe.com/${event.livemode ? "" : "test/"}customers/${customer.id}`;
+export function customerLink(
+  { livemode }: { livemode: boolean },
+  customer: Stripe.Customer,
+) {
+  const dashboardUrl = `https://dashboard.stripe.com/${livemode ? "" : "test/"}customers/${customer.id}`;
   return `<${dashboardUrl}|${escapeSlackText(customer.email ?? customer.name ?? customer.id)}>`;
 }
 
@@ -295,6 +298,18 @@ function escapeSlackText(value: string) {
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;");
+}
+
+export async function postSlackMessage(webhookUrl: string, text: string) {
+  const response = await fetch(webhookUrl, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ text }),
+    signal: AbortSignal.timeout(SLACK_TIMEOUT_MS),
+  });
+  if (!response.ok) {
+    throw new Error(`Slack webhook responded with ${response.status}`);
+  }
 }
 
 async function createDefaultDependencies(): Promise<NewCustomerAlertDependencies> {
@@ -326,16 +341,6 @@ async function createDefaultDependencies(): Promise<NewCustomerAlertDependencies
     async getProductName(productId) {
       return (await stripe.products.retrieve(productId)).name;
     },
-    async postSlackMessage(webhookUrl, text) {
-      const response = await fetch(webhookUrl, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ text }),
-        signal: AbortSignal.timeout(SLACK_TIMEOUT_MS),
-      });
-      if (!response.ok) {
-        throw new Error(`Slack webhook responded with ${response.status}`);
-      }
-    },
+    postSlackMessage,
   };
 }

@@ -4,4 +4,4 @@ CREATE TABLE private.slack_alert_deliveries (
 );
 ALTER TABLE private.slack_alert_deliveries ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON private.slack_alert_deliveries FROM PUBLIC, anon, authenticated;
-GRANT SELECT, INSERT, DELETE ON private.slack_alert_deliveries TO service_role;
+GRANT SELECT, INSERT ON private.slack_alert_deliveries TO service_role;

@@ -5,7 +5,7 @@ import type pg from "pg";
 
 import { deliverSlackAlertOnce } from "./slack-alert-delivery";
 
-test("a delivered alert is never reposted and a failed one can be retried", async () => {
+test("an alert is attempted once even when Slack times out after accepting it", async () => {
   const db = new PGlite();
   try {
     await db.exec(
@@ -33,12 +33,13 @@ test("a delivered alert is never reposted and a failed one can be retried", asyn
 
     await expect(
       deliverSlackAlertOnce(pool, "evt_1", async () => {
-        throw new Error("slack unavailable");
+        await post();
+        throw new Error("timed out");
       }),
-    ).rejects.toThrow("slack unavailable");
-    expect(await deliverSlackAlertOnce(pool, "evt_1", post)).toBe(true);
+    ).rejects.toThrow("timed out");
     expect(await deliverSlackAlertOnce(pool, "evt_1", post)).toBe(false);
-    expect(posts).toBe(1);
+    expect(await deliverSlackAlertOnce(pool, "evt_2", post)).toBe(true);
+    expect(posts).toBe(2);
   } finally {
     await db.close();
   }

@@ -13,14 +13,6 @@ export async function deliverSlackAlertOnce(
   if (claim.rows.length === 0) {
     return false;
   }
-  try {
-    await post();
-  } catch (error) {
-    await pool.query(
-      "DELETE FROM private.slack_alert_deliveries WHERE alert_key = $1",
-      [key],
-    );
-    throw error;
-  }
+  await post();
   return true;
 }
