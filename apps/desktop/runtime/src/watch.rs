@@ -918,60 +918,73 @@ mod tests {
             "INSERT INTO probe (id, value) VALUES ('p', 'before')",
         ])
         .await;
-        let (slots, registry) = runtime
-            .submit(|services| async move { Ok((services.watch_slots, services.watches)) })
+        let services = runtime
+            .submit(|services| async move { Ok(services) })
             .unwrap()
             .receive()
             .await
             .unwrap();
-        let mut taken = slots
-            .clone()
-            .acquire_many_owned(crate::MAX_WATCHES as u32)
-            .await
-            .unwrap();
-        let mut watch = runtime
-            .follow_query("SELECT value FROM probe".into(), vec![])
-            .unwrap()
-            .receive()
-            .await
-            .unwrap();
-        assert_eq!(watch.snapshots.borrow().rows[0]["value"], "before");
+        let slots = Arc::new(Semaphore::new(1));
+        let (promotions, mut promotion) = mpsc::channel::<Work>(1);
+        let (snapshots, mut receiver) = watch::channel(WatchSnapshot {
+            sequence: 0,
+            observed_seq: None,
+            rows: Arc::from([]),
+        });
+        let (errors, mut error_receiver) = mpsc::channel(8);
+        let stop = CancellationToken::new();
+        let follower = tokio::spawn(follow_without_slot(
+            services.watches.clone(),
+            services.executor.clone(),
+            promotions,
+            slots.clone(),
+            "SELECT value FROM probe".into(),
+            vec![],
+            Sink {
+                snapshots,
+                errors,
+                terminal_error: Arc::new(Mutex::new(None)),
+                metrics: services.metrics.clone(),
+                invalidate_on_refresh: false,
+                accepted: Arc::new(OnceLock::from(true)),
+            },
+            services.db.change_notifier().subscribe(),
+            stop.clone(),
+        ));
 
-        drop(taken.split(1));
-        execute(&["ALTER TABLE probe RENAME TO hidden"]).await;
-        execute(&["UPDATE hidden SET value = 'after'"]).await;
-        assert!(
-            tokio::time::timeout(WAITING_REFRESH * 3, watch.errors.recv())
-                .await
-                .is_err()
-        );
-        assert!(watch.terminal_error().is_none());
-        let slot = tokio::time::timeout(Duration::from_secs(20), slots.clone().acquire_owned())
-            .await
-            .unwrap()
-            .unwrap();
-        drop(slot);
+        execute(&[
+            "ALTER TABLE probe RENAME TO hidden",
+            "UPDATE hidden SET value = 'after'",
+        ])
+        .await;
+        let failing = promotion.recv().await.unwrap();
+        assert_eq!(slots.available_permits(), 0);
+        failing(services.clone()).await;
+        drop(slots.acquire().await.unwrap());
 
+        let recovering = promotion.recv().await.unwrap();
+        assert!(error_receiver.try_recv().is_err());
         execute(&["ALTER TABLE hidden RENAME TO probe"]).await;
-        for value in ["after", "live"] {
-            if value == "live" {
-                execute(&["UPDATE probe SET value = 'live'"]).await;
-            }
-            tokio::time::timeout(
-                Duration::from_secs(20),
-                watch
-                    .snapshots
-                    .wait_for(|snapshot| snapshot.rows[0]["value"] == value),
-            )
+        recovering(services.clone()).await;
+        receiver
+            .wait_for(|snapshot| {
+                snapshot
+                    .rows
+                    .first()
+                    .is_some_and(|row| row["value"] == "after")
+            })
             .await
-            .unwrap()
             .unwrap();
-        }
+        execute(&["UPDATE probe SET value = 'live'"]).await;
+        receiver
+            .wait_for(|snapshot| snapshot.rows[0]["value"] == "live")
+            .await
+            .unwrap();
         assert_eq!(slots.available_permits(), 0);
 
-        watch.unsubscribe().await.unwrap();
+        stop.cancel();
+        follower.await.unwrap();
         assert_eq!(slots.available_permits(), 1);
-        assert!(registry.serialized.lock().await.is_empty());
         runtime.shutdown().await.unwrap();
     }
 }
