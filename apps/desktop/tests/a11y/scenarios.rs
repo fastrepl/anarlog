@@ -315,6 +315,27 @@ fn a_sidebar_slide_cut_short_leaves_the_window_as_it_would_have_ended() {
     maximize(false, 709.);
     assert_eq!(window_size(&app).0, 500.);
 
+    for (state_first, reopened) in [(false, false), (true, false), (false, true), (true, true)] {
+        toggle_sidebar(&app);
+        app.settle();
+        toggle_sidebar(&app);
+        slide(&app, 4);
+        maximize(state_first, if state_first { 709. } else { 1600. });
+        maximize(true, 1600.);
+        if reopened {
+            toggle_sidebar(&app);
+            app.settle();
+        }
+        maximize(!state_first, if state_first { 1600. } else { 709. });
+        maximize(false, 709.);
+        if reopened {
+            assert_eq!(window_size(&app).0, 709.);
+            toggle_sidebar(&app);
+            app.settle();
+        }
+        assert_eq!(window_size(&app).0, 500.);
+    }
+
     app.app.update(|cx| cx.set_reduce_motion(true));
     toggle_sidebar(&app);
     assert_eq!(slide(&app, 1)[0].0, 709., "nothing moves");
