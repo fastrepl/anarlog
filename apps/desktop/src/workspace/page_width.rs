@@ -220,7 +220,7 @@ impl WorkspaceView {
         state.fitted = fitted;
         let was = std::mem::replace(&mut state.beside, beside);
         if beside == Beside::HomeSidebar
-            && let Some((widened, _)) = state.unclosed.take()
+            && let Some((widened, true)) = state.unclosed.take()
         {
             state.for_sidebar = Some(widened);
         }

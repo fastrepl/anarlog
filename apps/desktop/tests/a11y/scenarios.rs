@@ -321,6 +321,11 @@ fn a_sidebar_slide_cut_short_leaves_the_window_as_it_would_have_ended() {
     slide(&app, 4);
     resize(&app, 800., 606.);
     resize(&app, 709., 606.);
+    for _ in 0..2 {
+        assert_eq!(window_size(&app).0, 709., "a width set by hand is kept");
+        toggle_sidebar(&app);
+        app.settle();
+    }
     assert_eq!(window_size(&app).0, 709., "a width set by hand is kept");
     resize(&app, 500., 606.);
 
@@ -347,7 +352,10 @@ fn a_sidebar_slide_cut_short_leaves_the_window_as_it_would_have_ended() {
 
     app.app.update(|cx| cx.set_reduce_motion(true));
     toggle_sidebar(&app);
-    assert_eq!(slide(&app, 1)[0].0, 709., "nothing moves");
+    let first = slide(&app, 1)[0];
+    assert_eq!(first.0, 709., "nothing moves");
+    app.settle();
+    assert_eq!(slide(&app, 1)[0], first, "nothing moves");
 }
 
 #[test]
