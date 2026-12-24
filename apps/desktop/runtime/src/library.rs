@@ -14,8 +14,8 @@ use uuid::Uuid;
 
 use crate::{
     CancellationToken, DocumentId, DocumentSnapshot, DocumentWatchEvent, LibraryPage, LibraryQuery,
-    MAX_DOCUMENT_BYTES, OpenSession, RenameSession, Reply, Result, RuntimeHandle, SaveDocument,
-    ServiceError, Services, SessionId, SessionSummary, types::failure,
+    MAX_DOCUMENT_BYTES, MeetingKind, OpenSession, RenameSession, Reply, Result, RuntimeHandle,
+    SaveDocument, ServiceError, Services, SessionId, SessionSummary, types::failure,
 };
 
 const PAGE_STRIDE: u32 = 256;
@@ -355,6 +355,8 @@ fn library_sql(filter: &str, oldest: bool) -> String {
             COALESCE(CAST(event_color AS TEXT), '') AS event_color,
             has_event,
             has_related_content,
+            COALESCE((SELECT kind FROM session_meeting_kinds
+                WHERE session_id = timed.id), '') AS meeting_kind,
             CASE WHEN has_related_content = 0 THEN COALESCE(
                 (SELECT d.body FROM session_documents d
                     WHERE d.session_id = timed.id AND +d.kind = 'note' AND d.deleted_at IS NULL
@@ -388,6 +390,7 @@ struct LibraryRow {
     event_color: String,
     has_event: i64,
     has_related_content: i64,
+    meeting_kind: String,
     note_body: String,
     note_format: String,
 }
@@ -437,6 +440,7 @@ async fn read_rows(
                 event_color: row.event_color.into(),
                 has_event: row.has_event != 0,
                 has_content,
+                meeting_kind: MeetingKind::from_key(&row.meeting_kind),
             }
         })
         .collect();
@@ -682,6 +686,7 @@ impl OpenSession {
                 event_color: "".into(),
                 has_event: false,
                 has_content: false,
+                meeting_kind: None,
             },
         }
     }
@@ -802,7 +807,7 @@ async fn load_session(services: &Services, id: SessionId) -> Result<OpenSession>
             None
         }
     };
-    let (event_start, event_end, event_all_day, event_color, has_event, has_content) =
+    let (event_start, event_end, event_all_day, event_color, has_event, has_content, meeting_kind) =
         sqlx::query_as::<_, LibraryRow>(sqlx::AssertSqlSafe(library_sql("id = ?1", false)))
             .bind(id.0.as_ref())
             .bind(1_i64)
@@ -819,6 +824,7 @@ async fn load_session(services: &Services, id: SessionId) -> Result<OpenSession>
                     row.event_color,
                     row.has_event != 0,
                     has_content,
+                    MeetingKind::from_key(&row.meeting_kind),
                 )
             })
             .unwrap_or_default();
@@ -830,6 +836,7 @@ async fn load_session(services: &Services, id: SessionId) -> Result<OpenSession>
             event_color: event_color.into(),
             has_event,
             has_content,
+            meeting_kind,
             tag_line: services
                 .session_tag_lines(&[&id.0])
                 .await?
