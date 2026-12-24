@@ -1,13 +1,12 @@
 import type { LandingCopy } from "./index";
 
 export const fr: LandingCopy = {
-  title:
-    "Compte rendu de réunion par IA sans bot : le RGPD en pratique | Anarlog",
+  title: "Compte rendu de réunion par IA, sans bot | Anarlog",
   description:
     "Une alternative open source à Granola et Noota. Gardez vos notes en local et choisissez où transcrire vos réunions pour garder la maîtrise de vos données.",
-  headline: "Compte rendu de réunion par IA, en local et sans bot",
+  headline: "Vos comptes rendus de réunion par IA, sans bot",
   subtitle:
-    "Anarlog est l’alternative open source à Granola et Noota pour les équipes qui veulent garder la maîtrise de leurs données et respecter le RGPD.",
+    "Anarlog enregistre vos notes dans une base SQLite sur votre ordinateur. Seuls les Mac équipés d’une puce Apple Silicon permettent de transcrire vos réunions directement sur l’appareil.",
   download: "Télécharger Anarlog",
   platforms: "macOS · Windows et Linux en version bêta",
   example: {
@@ -19,7 +18,7 @@ export const fr: LandingCopy = {
   },
   capture: {
     title: "Prenez des notes sans inviter de robot",
-    body: "Vous lancez l’enregistrement. Anarlog capte le son du micro et celui de l’ordinateur, sans ajouter de participant à votre réunion Teams, Zoom ou Google Meet. Notez les décisions sur le vif, puis retrouvez les mots exacts dans la transcription. Avant de commencer, prévenez les participants et recueillez les autorisations nécessaires.",
+    body: "Vous lancez l’enregistrement. Anarlog capte le son du micro et celui de l’ordinateur, sans ajouter de participant à votre réunion Teams, Zoom ou Google Meet. Notez les décisions sur le vif, puis consultez la transcription pour compléter vos notes. Avant de commencer, prévenez les participants et recueillez les autorisations nécessaires.",
   },
   privacy: {
     title: "Souveraineté des données et conformité",
@@ -42,7 +41,7 @@ export const fr: LandingCopy = {
       },
     ],
     cloud:
-      "Besoin d’un cloud souverain ? Fastrepl héberge ses services cloud aux États-Unis et ne propose pas d’offre cloud certifiée dans l’UE. Vous pouvez travailler en local, choisir des services hébergés dans l’UE avec vos propres clés ou héberger vous-même l’infrastructure de capture.",
+      "Où vos données sont-elles traitées ? Fastrepl héberge ses services cloud aux États-Unis et ne propose pas d’offre cloud certifiée dans l’UE. Vous pouvez travailler en local, choisir des services hébergés dans l’UE avec vos propres clés ou héberger vous-même l’infrastructure de capture.",
   },
   comparison: {
     title: "Anarlog, Granola, Noota ou Meetily ?",
@@ -52,7 +51,7 @@ export const fr: LandingCopy = {
         product: "Anarlog",
         capture: "Micro et son de l’ordinateur, sans bot",
         processing:
-          "Notes dans SQLite en local, transcription sur Apple Silicon ou chez le prestataire choisi",
+          "Notes en local dans SQLite. Transcription sur Apple Silicon, chez le prestataire choisi ou, en option, via le cloud de Fastrepl aux États-Unis",
       },
       {
         product: "Granola",
@@ -62,8 +61,8 @@ export const fr: LandingCopy = {
       },
       {
         product: "Noota",
-        capture: "Extension Chrome sans bot",
-        processing: "Enregistrement de l’onglet, puis transcription dans Noota",
+        capture: "Audio de l’ordinateur sans bot, ou avec bot",
+        processing: "Hébergement dans l’UE, environnement français en option",
       },
       {
         product: "Meetily",
@@ -71,6 +70,15 @@ export const fr: LandingCopy = {
         processing: "Transcription et résumé possibles en local",
       },
     ],
+  },
+  procurement: {
+    title: "Déployer Anarlog dans votre organisation",
+    languageNote: "Les pages suivantes sont pour le moment en anglais.",
+    pricing: "Tarifs",
+    eu: "Union européenne et RGPD",
+    security: "Sécurité des données",
+    enterprise: "Offre entreprise",
+    contact: "Prendre rendez-vous",
   },
   faqTitle: "Questions fréquentes",
   faqs: [

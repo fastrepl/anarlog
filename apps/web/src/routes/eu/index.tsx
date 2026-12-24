@@ -6,7 +6,6 @@ import { PilotPath } from "@/components/pilot-path";
 import { SiteShell } from "@/components/site-shell";
 import { useMountEffect } from "@/hooks/useMountEffect";
 import { ENTERPRISE_EVENTS, PROCUREMENT_EMAIL } from "@/lib/enterprise";
-import { landingAlternates } from "@/lib/landing-languages";
 import { getCanonicalUrl } from "@/lib/seo";
 import {
   certificationStatus,
@@ -35,10 +34,7 @@ export const Route = createFileRoute("/eu/")({
       { name: "twitter:description", content: description },
       { name: "twitter:url", content: getCanonicalUrl("/eu") },
     ],
-    links: [
-      { rel: "canonical", href: getCanonicalUrl("/eu") },
-      ...landingAlternates,
-    ],
+    links: [{ rel: "canonical", href: getCanonicalUrl("/eu") }],
   }),
 });
 

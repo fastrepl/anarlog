@@ -1,13 +1,12 @@
 import type { LandingCopy } from "./index";
 
 export const ja: LandingCopy = {
-  title:
-    "AI議事録・文字起こしアプリ｜ボット不要・ローカル完結・オープンソースのGranola代替｜Anarlog",
+  title: "AI議事録・文字起こしアプリ｜会議ボット不要のAnarlog",
   description:
     "Anarlogは会議にボットを招待せず、音声の文字起こしと議事録の作成ができるオープンソースのデスクトップアプリです。メモは端末内のSQLiteに保存します。",
   headline: "ボット不要のAI議事録・文字起こしアプリ",
   subtitle:
-    "Granolaに代わるオープンソースのAnarlog。Apple Silicon搭載Macと対応モデルがあれば、文字起こしから要約までローカルで完結します。",
+    "Anarlogはメモを端末内のSQLiteに保存します。日本語の会議を端末内で文字起こしするには、Apple Silicon搭載Macと、Whisper Large Turboなどの日本語対応モデルが必要です。",
   download: "Anarlogをダウンロード",
   platforms: "macOS対応 · Windows版・Linux版はベータ版",
   example: {
@@ -26,7 +25,7 @@ export const ja: LandingCopy = {
     topics: [
       {
         title: "端末内で処理する場合",
-        body: "メモは端末内のSQLiteデータベースに保存されます。端末内での文字起こしはApple Silicon搭載Macのみ対応しています。日本語で使う際はモデルの対応言語をご確認ください。会議の内容を端末の外に出さない場合は、要約にもローカルモデルを選び、クラウド同期と共有をオフにします。",
+        body: "端末内での文字起こしはApple Silicon搭載Macでのみ利用できます。Parakeetは日本語に対応していません。会議の内容を端末の外に出さない場合は、要約にもローカルモデルを選び、クラウド同期と共有をオフにします。",
       },
       {
         title: "個人情報の取り扱い",
@@ -34,11 +33,11 @@ export const ja: LandingCopy = {
       },
       {
         title: "自社のAPIキーを使う場合（BYOK）",
-        body: "文字起こしと要約で別々のサービスを選べます。EU域内での処理を検討する場合、要約にはMistralやScaleway、文字起こしにはGladiaやSpeechmatics EUなどの選択肢があります。SpeechmaticsのEU向けバッチ処理用エンドポイントはeu1.asr.api.speechmatics.comです。契約ごとに処理地域と保存条件をご確認ください。",
+        body: "文字起こしと要約で別々のサービスを選べます。自社のAPIキーを使う場合も、音声やテキストは選択した事業者に送信されます。契約前に、データの処理地域や保存期間、削除方法をご確認ください。",
       },
     ],
     cloud:
-      "Fastreplのクラウドは米国で稼働しています。EUの認証を受けたクラウドプランはありません。会議データの保管先や処理地域に制約がある場合は、端末内での処理、指定地域のサービスとの直接契約、自社環境での録音基盤の運用をご検討ください。",
+      "Fastreplのクラウドは米国で稼働しています。会議データの保管先や処理地域に制約がある場合は、端末内での処理、指定地域のサービスとの直接契約、自社環境での録音基盤の運用をご検討ください。",
   },
   comparison: {
     title: "議事録ツールの録音方法と処理先を比較",
@@ -48,7 +47,7 @@ export const ja: LandingCopy = {
         product: "Anarlog",
         capture: "マイクとパソコンの音声を録音。ボット不要",
         processing:
-          "メモは端末内のSQLiteに保存。文字起こしはApple Silicon搭載Macまたは指定のサービスで処理",
+          "メモは端末内のSQLiteに保存。文字起こしはApple Silicon搭載Mac、指定のサービス、またはFastreplの米国クラウド（任意）で処理",
       },
       {
         product: "Granola",
@@ -68,12 +67,21 @@ export const ja: LandingCopy = {
       },
     ],
   },
+  procurement: {
+    title: "法人での導入をご検討の方へ",
+    languageNote: "以下のリンク先は現在、英語でご案内しています。",
+    pricing: "料金プラン",
+    eu: "データの処理先と運用方法",
+    security: "セキュリティ",
+    enterprise: "法人向けプラン",
+    contact: "導入相談を予約する",
+  },
   faqTitle: "よくあるご質問",
   faqs: [
     {
       question: "日本語の会議を文字起こしできますか？",
       answer:
-        "はい。文字起こしの設定で日本語に対応したモデルやサービスを選んでください。端末内で利用できる言語はモデルによって異なります。本番の前に短い録音で人名や専門用語の認識をお試しください。",
+        "はい。Apple Silicon搭載Macで端末内の文字起こしを使うには、Whisper Large Turboなどの日本語対応モデルを選んでください。Parakeetは日本語に対応していません。本番の前に短い録音で人名や専門用語の認識をお試しください。",
     },
     {
       question: "対面の打ち合わせでも使えますか？",
@@ -98,7 +106,7 @@ export const ja: LandingCopy = {
     {
       question: "録音後に音声だけを削除できますか？",
       answer:
-        "はい。音声を保持しない設定にすると、文字起こしが終わったあとに端末上の録音ファイルが削除されます。議事録や文字起こしの保存期間は別に決めてください。",
+        "はい。音声を保持しない設定にすると、文字起こしの結果が保存された場合に限り、端末上の録音ファイルが自動で削除されます。文字起こしに失敗した場合や結果が空の場合は削除されません。外部サービスに送信した音声のコピーは、この設定では削除されません。",
     },
     {
       question: "ソースコードは公開されていますか？",

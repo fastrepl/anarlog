@@ -1,17 +1,17 @@
 import type { LandingCopy } from "./index";
 
 export const de: LandingCopy = {
-  title: "Lokale KI-Meeting-Notizen ohne Bot: DSGVO-konform arbeiten | Anarlog",
+  title: "KI-Meeting-Protokolle ohne Bot, lokal gespeichert | Anarlog",
   description:
-    "Die Open-Source-Alternative zu Granola und Jamie AI: Meetings ohne Bot protokollieren, Notizen lokal speichern und auf Apple Silicon direkt am Mac transkribieren.",
+    "Mit Anarlog, der Open-Source-Alternative zu Granola, protokollieren Sie Meetings ohne Bot und speichern Ihre Notizen lokal in SQLite.",
   headline: "Lokale KI-Meeting-Notizen ohne Meeting-Bot",
   subtitle:
-    "Anarlog ist die Open-Source-Alternative zu Granola und Jamie AI für Teams, die Besprechungen DSGVO-konform protokollieren möchten.",
+    "Anarlog speichert Ihre Notizen lokal in SQLite. Auf einem Mac mit Apple Silicon können Sie Gespräche direkt auf dem Gerät transkribieren. Unter Windows und Linux nutzen Sie dafür einen externen Dienst oder einen eigenen Server.",
   download: "Anarlog herunterladen",
   platforms: "macOS · Windows und Linux in der Beta",
   example: {
     title: "Projektbesprechung",
-    quote: "„Ich schicke euch den überarbeiteten Entwurf bis Freitag.“",
+    quote: "„Ich schicke Ihnen den überarbeiteten Entwurf bis Freitag.“",
     nextStep: "Nächster Schritt",
     task: "Lea schickt den neuen Entwurf bis Freitag ans Team.",
     saved: "Auf diesem Gerät gespeichert",
@@ -51,7 +51,7 @@ export const de: LandingCopy = {
         product: "Anarlog",
         capture: "Mikrofon und Systemton, ohne Bot",
         processing:
-          "Lokale Notizen in SQLite, Transkription auf Apple Silicon oder über einen Anbieter Ihrer Wahl",
+          "Notizen lokal in SQLite. Transkription auf Apple Silicon, über einen Anbieter Ihrer Wahl oder optional über die US-Cloud von Fastrepl",
       },
       {
         product: "Granola",
@@ -71,6 +71,15 @@ export const de: LandingCopy = {
       },
     ],
   },
+  procurement: {
+    title: "Anarlog in Ihrem Unternehmen einsetzen",
+    languageNote: "Die folgenden Seiten sind derzeit auf Englisch verfügbar.",
+    pricing: "Preise",
+    eu: "EU und DSGVO",
+    security: "Datensicherheit",
+    enterprise: "Angebot für Unternehmen",
+    contact: "Beratungsgespräch vereinbaren",
+  },
   faqTitle: "Häufige Fragen",
   faqs: [
     {
@@ -79,9 +88,9 @@ export const de: LandingCopy = {
         "Nein. Lokale Verarbeitung kann die Weitergabe von Daten begrenzen. Sie müssen trotzdem Rechtsgrundlage, Informationspflichten, Zugriffsrechte und Löschfristen für Ihren konkreten Einsatz klären.",
     },
     {
-      question: "Darf ich ein Meeting ohne Bot heimlich aufzeichnen?",
+      question: "Müssen alle Teilnehmenden der Aufnahme zustimmen?",
       answer:
-        "Nein. Dass kein Bot beitritt, ersetzt keine Erlaubnis. Kündigen Sie die Aufnahme vor dem Start an und holen Sie die Zustimmung aller Beteiligten ein.",
+        "Holen Sie vor der Aufnahme die Zustimmung aller Teilnehmenden ein. In Deutschland ist es nach § 201 StGB strafbar, das nicht öffentlich gesprochene Wort einer anderen Person unbefugt aufzunehmen. Das gilt auch für Aufnahmen ohne Bot.",
     },
     {
       question: "Wie kann ich auf dem Mac offline transkribieren?",

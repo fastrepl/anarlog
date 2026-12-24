@@ -1,12 +1,12 @@
 import type { LandingCopy } from "./index";
 
 export const nl: LandingCopy = {
-  title: "AI-notuleren zonder bot: lokaal en AVG-proof werken | Anarlog",
+  title: "Notuleren met AI, zonder bot | Anarlog",
   description:
-    "Met Anarlog maak je lokaal notulen zonder vergaderbot. Ontdek het opensource-alternatief voor Granola en kies zelf waar je gesprekken worden verwerkt.",
+    "Anarlog is een opensource-alternatief voor Granola. Bewaar je notities lokaal en kies zelf waar je gesprekken worden uitgeschreven, zonder vergaderbot.",
   headline: "Notuleren met AI, zonder bot",
   subtitle:
-    "Werk lokaal met Anarlog, het opensource-alternatief voor Granola. Richt je vergaderproces AVG-proof in, van opname tot verslag.",
+    "Anarlog bewaart je notities lokaal in SQLite. Alleen op een Mac met Apple Silicon kun je gesprekken op het apparaat zelf laten uitschrijven. Op Windows en Linux gebruik je daarvoor een externe dienst of een server die je zelf beheert.",
   download: "Anarlog downloaden",
   platforms: "macOS · Windows en Linux in bèta",
   example: {
@@ -51,7 +51,7 @@ export const nl: LandingCopy = {
         product: "Anarlog",
         capture: "Microfoon en systeemgeluid, zonder bot",
         processing:
-          "Notities lokaal in SQLite, transcriptie op Apple Silicon of via je eigen aanbieder",
+          "Notities lokaal in SQLite. Transcriptie op Apple Silicon, via een provider naar keuze of optioneel via de Amerikaanse cloud van Fastrepl",
       },
       {
         product: "Granola",
@@ -70,6 +70,16 @@ export const nl: LandingCopy = {
         processing: "Live transcriptie en samenvatting in Otter",
       },
     ],
+  },
+  procurement: {
+    title: "Anarlog in je organisatie gebruiken",
+    languageNote:
+      "De volgende pagina’s zijn voorlopig alleen in het Engels beschikbaar.",
+    pricing: "Prijzen",
+    eu: "EU en AVG",
+    security: "Gegevensbeveiliging",
+    enterprise: "Zakelijk aanbod",
+    contact: "Een gesprek inplannen",
   },
   faqTitle: "Veelgestelde vragen",
   faqs: [
