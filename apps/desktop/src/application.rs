@@ -272,6 +272,11 @@ impl ApplicationView {
                     this.pending_product = None;
                 }
             }),
+            cx.subscribe_in(&workspace, window, |_, workspace, event, window, cx| {
+                if matches!(event, WorkspaceAction::SidebarChanged) {
+                    workspace.update(cx, |workspace, cx| workspace.fit_home(window, cx));
+                }
+            }),
             cx.subscribe(&workspace, |this, _, event, cx| match event {
                 WorkspaceAction::SidebarChanged => cx.notify(),
                 WorkspaceAction::OpenShared(id) => this.mount_shared(id.to_string(), false, cx),

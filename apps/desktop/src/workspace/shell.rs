@@ -111,6 +111,7 @@ pub struct WorkspaceView {
     pub(super) navigation: Navigation,
     pub(super) home_sidebar: bool,
     pub(super) page_sidebar: bool,
+    pub(super) home_width: super::home_width::HomeWidth,
     pub(super) query: LibraryQuery,
     pub(super) page: Option<Arc<LibraryPage>>,
     generation: Generation,
@@ -633,6 +634,7 @@ impl WorkspaceView {
             navigation,
             home_sidebar: false,
             page_sidebar: false,
+            home_width: Default::default(),
             query: startup_query(),
             page: first_page,
             generation: Generation::default(),
@@ -682,6 +684,7 @@ impl WorkspaceView {
                 templates_subscription,
                 automations_subscription,
                 folders_subscription,
+                cx.observe_window_bounds(window, Self::window_bounds_changed),
             ],
         }
     }

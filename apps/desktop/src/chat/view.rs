@@ -668,7 +668,7 @@ impl ChatView {
         } else {
             crate::workspace::navigation::NOTE_SURFACE_MIN_WIDTH
         };
-        if session {
+        if session || self.route == Route::Home {
             beside += self.sidebar_width;
         }
         if total < beside + RIGHT_PANEL_MIN_WIDTH {

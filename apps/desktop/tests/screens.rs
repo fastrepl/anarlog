@@ -461,6 +461,12 @@ fn sidebar(
     } else {
         (22., 23.)
     };
+    let press_toggle = |cx: &mut HeadlessAppContext| {
+        click(cx, window, toggle.0, toggle.1);
+        cx.update_window(window.into(), |_, window, cx| window.bounds_changed(cx))
+            .unwrap();
+        settle(cx);
+    };
     for (width, height) in [(500., 606.), (1280., 800.)] {
         cx.update_window(window.into(), |_, window, cx| {
             window.resize(size(px(width), px(height)));
@@ -475,13 +481,13 @@ fn sidebar(
         let name = |state: &str| format!("sidebar-{width}x{height}-{state}");
         pointer(cx, window, toggle.0, toggle.1);
         capture(cx, window, out, &name("closed"));
-        click(cx, window, toggle.0, toggle.1);
+        press_toggle(cx);
         capture(cx, window, out, &name("open"));
         for step in 1..=3 {
             scroll_at(cx, window, width / 2. + 100., -40.);
             capture(cx, window, out, &name(&format!("scrolled-{step}")));
         }
-        click(cx, window, toggle.0, toggle.1);
+        press_toggle(cx);
         capture(cx, window, out, &name("closed-again"));
         for (state, route) in [
             ("note", Route::Session(SessionId("s-sync".into()))),

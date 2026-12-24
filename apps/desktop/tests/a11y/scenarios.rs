@@ -90,6 +90,7 @@ fn the_sidebar_expands_beside_home_until_it_is_toggled_again() {
         app.hover(center(toggle));
         assert!(!shown(), "hovering the toggle does not open it");
         app.click(center(toggle));
+        let room = window_size(&app).0;
         let navigation = bounds(Role::Navigation, "Workspace");
         let beside = bounds(Role::List, "Timeline");
         assert_eq!(bounds(Role::Button, "Hide sidebar"), toggle);
@@ -97,7 +98,7 @@ fn the_sidebar_expands_beside_home_until_it_is_toggled_again() {
         for name in ["Open calendar", "Record", "Ask anything"] {
             let control = bounds(Role::Button, name);
             assert!(
-                control.x0 > navigation.x1 && control.x1 <= f64::from(width),
+                control.x0 > navigation.x1 && control.x1 <= f64::from(room),
                 "{name} {control:?} beside {navigation:?} at {width}"
             );
         }
@@ -106,9 +107,7 @@ fn the_sidebar_expands_beside_home_until_it_is_toggled_again() {
             "{beside:?} beside {navigation:?} at {width}"
         );
         assert_eq!((beside.y0, beside.y1), (list.y0, list.y1));
-        if width == 500. {
-            assert!(beside.width() < list.width(), "Home narrows to fit");
-        }
+        assert_eq!(beside.width(), list.width(), "Home keeps its width");
 
         let fixed =
             || ["Hide sidebar", "Record", "Ask anything"].map(|name| bounds(Role::Button, name));
@@ -139,6 +138,150 @@ fn the_sidebar_expands_beside_home_until_it_is_toggled_again() {
         assert_eq!(bounds(Role::List, "Timeline"), list);
         assert_eq!(bounds(Role::Button, "Open calendar"), calendar);
     }
+}
+
+#[test]
+fn the_window_makes_room_for_the_sidebar_and_only_takes_back_what_it_added() {
+    let app = Harness::start();
+    let toggle = || app.keys(&["secondary-\\"]);
+    for (closed, open) in [(500., 709.), (600., 709.), (709., 709.), (910., 910.)] {
+        resize(&app, closed, 606.);
+        toggle();
+        assert_eq!(window_size(&app), (open, 606.), "opened at {closed}");
+        toggle();
+        assert_eq!(window_size(&app), (closed, 606.), "closed again");
+    }
+
+    resize(&app, 500., 606.);
+    toggle();
+    resize(&app, 800., 606.);
+    toggle();
+    assert_eq!(window_size(&app), (800., 606.), "a new width is kept");
+
+    resize(&app, 500., 606.);
+    toggle();
+    resize(&app, 709., 700.);
+    toggle();
+    assert_eq!(window_size(&app), (500., 700.), "a new height is kept");
+}
+
+#[test]
+fn the_window_keeps_its_size_across_pages_until_the_home_sidebar_closes() {
+    let app = Harness::start();
+    resize(&app, 500., 606.);
+    show_sidebar(&app);
+    app.open(Route::Session(SessionId("s-sync".into())));
+    assert_eq!(window_size(&app).0, 709.);
+    app.keys(&["secondary-\\", "secondary-\\"]);
+    assert_eq!(
+        window_size(&app).0,
+        709.,
+        "a note's sidebar leaves it alone"
+    );
+    app.open(Route::Home);
+    app.press(app.tree().find(Role::Button, "Hide sidebar").id);
+    assert_eq!(window_size(&app).0, 500.);
+
+    show_sidebar(&app);
+    app.open(Route::Session(SessionId("s-sync".into())));
+    resize(&app, 500., 606.);
+    assert_eq!(window_size(&app).0, 500., "a note can still be narrow");
+    app.open(Route::Home);
+    assert_eq!(window_size(&app).0, 709.);
+}
+
+#[test]
+fn quick_sidebar_toggles_settle_on_the_last_state() {
+    let app = Harness::start();
+    let toggle = |times| {
+        for _ in 0..times {
+            app.app.update(|cx| {
+                app.window
+                    .update(cx, |root, _, cx| {
+                        root.workspace()
+                            .clone()
+                            .update(cx, |workspace, cx| workspace.toggle_sidebar(cx))
+                    })
+                    .unwrap()
+            });
+        }
+        app.settle();
+    };
+    resize(&app, 500., 606.);
+    toggle(2);
+    assert_eq!(window_size(&app), (500., 606.));
+    toggle(3);
+    assert_eq!(window_size(&app), (709., 606.));
+    toggle(2);
+    assert_eq!(window_size(&app), (709., 606.));
+    toggle(1);
+    assert_eq!(window_size(&app), (500., 606.));
+}
+
+#[test]
+fn the_room_for_the_sidebar_follows_the_screen_the_window_is_on() {
+    let app = Harness::start();
+    let screen = |width| {
+        app.platform
+            .screen
+            .set(gpui::size(gpui::px(width), gpui::px(800.)));
+    };
+    screen(600.);
+    resize(&app, 500., 606.);
+    show_sidebar(&app);
+    assert_eq!(window_size(&app).0, 600.);
+    screen(1920.);
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |_, window, cx| window.bounds_changed(cx))
+            .unwrap()
+    });
+    app.settle();
+    assert_eq!(window_size(&app).0, 709.);
+    app.press(app.tree().find(Role::Button, "Hide sidebar").id);
+    assert_eq!(window_size(&app).0, 500.);
+}
+
+#[test]
+fn clicking_inside_floating_chat_beside_the_sidebar_keeps_it_open() {
+    use desktop_gpui::chat::state::ChatEvent;
+    let app = Harness::start();
+    show_sidebar(&app);
+    app.chat(|chat, window, cx| chat.event(ChatEvent::OpenRightPanel, window, cx));
+    resize(&app, 900., 606.);
+    let bounds = |role, name| app.tree().find(role, name).raw().bounds().unwrap();
+    let chat = bounds(Role::Complementary, "Chat");
+    assert!(chat.x0 < bounds(Role::List, "Timeline").x1, "it floats");
+    app.click(center(bounds(Role::MultilineTextInput, "Chat draft")));
+    app.click(center(bounds(Role::Complementary, "Chat")));
+    let chat = bounds(Role::Complementary, "Chat");
+    app.click(gpui::point(
+        center(chat).x,
+        gpui::px((chat.y0 - 20.) as f32),
+    ));
+    assert!(app.tree().try_find(Role::Complementary, "Chat").is_none());
+}
+
+#[test]
+fn a_maximized_window_makes_room_for_the_sidebar_once_restored() {
+    let app = Harness::start();
+    let maximize = |maximized, width, height| {
+        app.platform
+            .window(app.window.into())
+            .borrow_mut()
+            .maximized = maximized;
+        resize(&app, width, height);
+    };
+    maximize(true, 640., 1080.);
+    show_sidebar(&app);
+    assert_eq!(window_size(&app), (640., 1080.));
+    maximize(false, 500., 606.);
+    assert_eq!(window_size(&app), (709., 606.));
+    maximize(true, 1920., 1080.);
+    app.press(app.tree().find(Role::Button, "Hide sidebar").id);
+    assert_eq!(window_size(&app), (1920., 1080.));
+    maximize(false, 709., 606.);
+    assert_eq!(window_size(&app), (500., 606.));
 }
 
 #[test]
@@ -1709,6 +1852,17 @@ fn resize(app: &Harness, width: f32, height: f32) {
     app.settle();
 }
 
+fn window_size(app: &Harness) -> (f32, f32) {
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |_, window, _| {
+                let size = window.viewport_size();
+                (f32::from(size.width), f32::from(size.height))
+            })
+            .unwrap()
+    })
+}
+
 fn show_sidebar(app: &Harness) {
     app.press(app.tree().find(Role::Button, "Show sidebar").id);
     app.tree().find(Role::Navigation, "Workspace");
@@ -1969,12 +2123,12 @@ fn the_sidebar_and_docked_chat_leave_room_for_the_page_between_them() {
     let bounds = |role, name| app.tree().find(role, name).raw().bounds().unwrap();
     app.chat(|chat, window, cx| chat.event(ChatEvent::OpenRightPanel, window, cx));
     show_sidebar(&app);
-    for (width, docked) in [(1280., true), (820., true), (819., false), (500., false)] {
+    for (width, docked) in [(1280., true), (1029., true), (1028., false), (709., false)] {
         resize(&app, width, 606.);
         let navigation = bounds(Role::Navigation, "Workspace");
         let list = bounds(Role::List, "Timeline");
         let chat = bounds(Role::Complementary, "Chat");
-        assert!(list.x0 > navigation.x1 && list.width() > 260., "{list:?}");
+        assert!(list.x0 > navigation.x1 && list.width() > 480., "{list:?}");
         assert!(chat.x0 > navigation.x1, "{chat:?} at {width}");
         assert_eq!(chat.x0 >= list.x1, docked, "{chat:?} at {width}");
     }
