@@ -694,8 +694,7 @@ fn meeting_info_self(
         VALUES ('sp-ops-maya', 's-ops-sync', 'h-maya', 'Maya Chen', 'maya@northwind.example', 'auto');"#,
     );
     open(cx, window, Route::Session(SessionId("s-ops-sync".into())));
-    click(cx, window, 888., 23.);
-    click(cx, window, 800., 65.);
+    click(cx, window, MEETING_INFO.0, MEETING_INFO.1);
     capture(cx, window, out, "meeting-info-self");
 }
 
@@ -1047,11 +1046,8 @@ fn ai_features(
         Route::Session(SessionId("s-ai-followup".into())),
     );
     capture(cx, window, out, "ai-brief-suggestion");
-    click(cx, window, 888., 23.);
     click(cx, window, MEETING_INFO.0, MEETING_INFO.1);
     capture(cx, window, out, "ai-meeting-info");
-    click(cx, window, ENHANCE_SAM.0, ENHANCE_SAM.1);
-    capture(cx, window, out, "ai-contact-enhanced");
     type_text(cx, window, &["escape"]);
     click(cx, window, BRIEF.0, BRIEF.1);
     capture(cx, window, out, "ai-brief-streaming");
@@ -1157,8 +1153,7 @@ fn ai_features(
 }
 
 const BRIEF: (f32, f32) = (273., 150.);
-const MEETING_INFO: (f32, f32) = (790., 64.);
-const ENHANCE_SAM: (f32, f32) = (589., 199.);
+const MEETING_INFO: (f32, f32) = (190., 106.);
 fn toasts(
     cx: &mut HeadlessAppContext,
     window: WindowHandle<ApplicationView>,
@@ -2339,26 +2334,24 @@ fn note_header(
 ) {
     open(cx, window, Route::Session(SessionId("s-sync".into())));
     click(cx, window, 888., 23.);
-    click(cx, window, 800., 179.);
+    click(cx, window, 800., 97.);
     capture(cx, window, out, "folder-picker");
     type_text(cx, window, &["n", "e", "w"]);
     capture(cx, window, out, "folder-picker-create");
     type_text(cx, window, &["escape"]);
-    click(cx, window, 888., 23.);
-    click(cx, window, 800., 65.);
+    click(cx, window, MEETING_INFO.0, MEETING_INFO.1);
     capture(cx, window, out, "meeting-info");
-    click(cx, window, 520., 163.);
+    click(cx, window, 268., 234.);
     type_text(cx, window, &["p", "r"]);
     capture(cx, window, out, "meeting-info-search");
     type_text(cx, window, &["escape", "escape"]);
     open(cx, window, Route::Session(SessionId("s-hiring".into())));
-    click(cx, window, 888., 23.);
-    click(cx, window, 800., 65.);
+    click(cx, window, MEETING_INFO.0, MEETING_INFO.1);
     capture(cx, window, out, "meeting-info-event");
     type_text(cx, window, &["escape"]);
     open(cx, window, Route::Session(SessionId("s-sync".into())));
     click(cx, window, 888., 23.);
-    click(cx, window, 800., 211.);
+    click(cx, window, 800., 179.);
     capture(cx, window, out, "export-modal");
     type_text(cx, window, &["escape"]);
     open(cx, window, Route::Session(SessionId("s-critique".into())));
@@ -2378,7 +2371,7 @@ fn note_menu(
     capture(cx, window, out, "note-header-summary");
     open(cx, window, Route::Session(SessionId("s-sync".into())));
     click(cx, window, 888., 23.);
-    click(cx, window, 800., 179.);
+    click(cx, window, 800., 97.);
     capture(cx, window, out, "note-menu-move-to");
     type_text(cx, window, &["escape"]);
     for (session, name) in [
@@ -2386,16 +2379,14 @@ fn note_menu(
         ("s-hiring", "note-menu-meeting-info-event"),
     ] {
         open(cx, window, Route::Session(SessionId(session.into())));
-        click(cx, window, 888., 23.);
-        click(cx, window, 800., 65.);
+        click(cx, window, MEETING_INFO.0, MEETING_INFO.1);
         capture(cx, window, out, name);
         type_text(cx, window, &["escape"]);
     }
     chat(cx, window, |chat, window, cx| {
         chat.event(ChatEvent::OpenRightPanel, window, cx)
     });
-    click(cx, window, 568., 23.);
-    click(cx, window, 480., 65.);
+    click(cx, window, 60., 106.);
     capture(cx, window, out, "note-menu-meeting-info-chat-docked");
     type_text(cx, window, &["escape"]);
     chat(cx, window, |chat, window, cx| {
@@ -2408,12 +2399,11 @@ fn note_menu(
         })
         .unwrap();
         settle(cx);
-        click(cx, window, width - 22., 23.);
-        click(cx, window, width - 110., 65.);
+        click(cx, window, 60., 106.);
         capture(cx, window, out, &format!("note-menu-meeting-info-{width}"));
         type_text(cx, window, &["escape"]);
         click(cx, window, width - 22., 23.);
-        click(cx, window, width - 110., 243.);
+        click(cx, window, width - 110., 97.);
         capture(cx, window, out, &format!("note-menu-move-to-{width}"));
         type_text(cx, window, &["escape"]);
     }
@@ -4015,7 +4005,7 @@ fn note_windows(
     capture(cx, window, out, "note-conflict");
     click(cx, window, 888., 23.);
     capture(cx, window, out, "note-menu-history");
-    click(cx, window, 800., 97.);
+    click(cx, window, 800., 138.);
     capture(cx, window, out, "version-history");
     type_text(cx, window, &["escape"]);
     let open_window = |cx: &mut HeadlessAppContext, id: &str| {

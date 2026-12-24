@@ -1,8 +1,9 @@
 use gpui::{
-    AnyElement, App, Context, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px,
+    AnyElement, App, Context, FontWeight, MouseButton, SharedString, Window, canvas, div,
+    prelude::*, px,
 };
 
-use super::{MenuAction, NoteEvent, NoteView, Route, Theme, folder_label, icon};
+use super::{NoteEvent, NoteView, Route, Theme, folder_label, icon};
 use crate::{
     i18n,
     ui::{
@@ -54,11 +55,19 @@ impl NoteView {
                 title.clone()
             }
         });
+        let title = event
+            .clone()
+            .or_else(|| date.clone().map(Into::into))
+            .or_else(|| (!self.details_pending).then(|| i18n::t_shared("Unknown date", cx)));
+        let info_open = self.meeting_info.is_some();
+        let measured = self.metadata_bounds.clone();
+        let note = cx.entity_id();
         let info = |id: &'static str, label: SharedString| {
             div()
                 .id(id)
                 .debug_selector(move || id.into())
                 .a11y_button(label)
+                .aria_expanded(info_open)
                 .flex()
                 .min_w_0()
                 .items_center()
@@ -66,12 +75,14 @@ impl NoteView {
                 .cursor_pointer()
                 .hover(|s| s.underline())
                 .on_click(cx.listener(|this, _, window, cx| {
-                    this.open_menu(window, cx);
-                    this.open_submenu(MenuAction::MeetingInfo, window, cx);
+                    this.open_meeting_info(window, cx);
                 }))
         };
         let calendar = |name: SharedString| {
             info("note-calendar", name.clone())
+                .tab_index(0)
+                .focus_visible(|s| s.underline())
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                 .max_w_full()
                 .text_color(colors.foreground)
                 .child(icon("editor/Calendar04Icon.svg", 14., colors.foreground))
@@ -86,10 +97,20 @@ impl NoteView {
             .text_size(px(13.))
             .line_height(px(20.))
             .text_color(colors.muted_foreground)
-            .when_some(
-                event.clone().or_else(|| date.clone().map(Into::into)),
-                |row, name| row.child(calendar(name)),
+            .relative()
+            .child(
+                canvas(
+                    move |bounds, window, cx| {
+                        if measured.replace(bounds) != bounds && info_open {
+                            window.defer(cx, move |_, cx| cx.notify(note));
+                        }
+                    },
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .inset_0(),
             )
+            .when_some(title, |row, name| row.child(calendar(name)))
             .children(
                 people
                     .iter()
