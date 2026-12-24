@@ -3920,7 +3920,7 @@ mod tests {
             brief.event_id = Some("ev-upcoming".into());
         });
         note.read_with(cx, |note, cx| {
-            use super::super::MenuAction::{MeetingInfo, VersionHistory};
+            use super::super::MenuAction::{Listen, MoveTo};
 
             let items = note.menu_items(cx);
             assert_eq!(
@@ -3929,7 +3929,7 @@ mod tests {
                     .take_while(|item| !item.separator_before)
                     .map(|item| item.action)
                     .collect::<Vec<_>>(),
-                [MeetingInfo, VersionHistory]
+                [Listen { start: true }, MoveTo]
             );
             assert!(items.iter().all(|item| item.label != "Regenerate brief"));
         });

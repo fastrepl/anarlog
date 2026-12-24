@@ -8609,6 +8609,16 @@ mod tests {
                 bounds("chat-new-note", &mut visual).is_none(),
                 "Home offers no Record while a note that still exists is saving"
             );
+            if matches!(ending, Ending::Expired | Ending::ExpiredWhileRecording) {
+                workspace.update(&mut visual, |workspace, cx| {
+                    workspace.open_session(note.clone(), cx)
+                });
+                wait_until(&mut visual, |cx| {
+                    workspace.read_with(cx, |workspace, cx| {
+                        workspace.visible_session(cx).as_ref() == Some(&note)
+                    })
+                });
+            }
             workspace.update(&mut visual, |workspace, cx| {
                 workspace.handle_note(
                     &crate::workspace::OpenNote::Delete(Arc::from([note.clone()])),
@@ -8700,9 +8710,16 @@ mod tests {
             }
             assert_eq!(
                 listening(&capture),
-                Some(next),
+                Some(next.clone()),
                 "{ending:?}: the next recording must keep running"
             );
+            if matches!(ending, Ending::Expired | Ending::ExpiredWhileRecording) {
+                assert_eq!(
+                    workspace.read_with(&visual, |workspace, cx| workspace.visible_session(cx)),
+                    Some(next),
+                    "{ending:?}: the deleted note must not come back into view"
+                );
+            }
 
             let mut stopped = capture.stop().unwrap();
             wait_until(&mut visual, |_| matches!(stopped.try_recv(), Ok(Ok(()))));

@@ -1829,8 +1829,11 @@ impl WorkspaceView {
         {
             cx.stop_propagation();
             if self
-                .folders
-                .update(cx, |folders, cx| folders.close_folder_menu(cx))
+                .note
+                .update(cx, |note, cx| note.dismiss_live_transcript(cx))
+                || self
+                    .folders
+                    .update(cx, |folders, cx| folders.close_folder_menu(cx))
             {
                 return;
             }

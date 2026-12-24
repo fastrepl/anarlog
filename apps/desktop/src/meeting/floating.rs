@@ -39,8 +39,8 @@ const BUBBLE_PADDING_Y: f32 = 8.;
 const OVERLAP_MS: i64 = 300;
 const OPACITY: f32 = 0.78;
 const DRAG_CLICK_THRESHOLD: f32 = 4.;
-const HOVER_OPEN_DELAY: Duration = Duration::from_millis(120);
-const HOVER_CLOSE_DELAY: Duration = Duration::from_millis(200);
+pub(crate) const HOVER_OPEN_DELAY: Duration = Duration::from_millis(120);
+pub(crate) const HOVER_CLOSE_DELAY: Duration = Duration::from_millis(200);
 
 #[derive(Default)]
 pub(crate) struct FloatingDrag {

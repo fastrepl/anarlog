@@ -24,7 +24,11 @@ If transcription fails, confirm the provider is configured, the model supports y
 
 ## No summary appears
 
-A summary needs an Intelligence model. Open **Settings → Intelligence**, then select Anarlog Cloud or configure another provider.
+A summary needs an Intelligence model. Open **Settings → Intelligence**, then select Anarlog Cloud, which needs Pro, or configure another provider.
+
+If your model is ready to use, check that **Summarize meetings automatically** is on under **Settings → Meetings → Summary**. When it's off, choose **Generate summary** in the note. This needs a transcript with at least 5 words and 160 characters.
+
+If automatic summaries were on when a shorter transcript finished, the note can offer **Summarize anyway** for a brief summary. If you don't see that option, Anarlog can't summarize a transcript that short. This happens if automatic summaries were off when the transcript finished, or if you've restarted Anarlog since. Turning the setting on later doesn't add the option.
 
 For LM Studio and Ollama, confirm the local server is running. See [Transcription and AI](/ai-setup).
 
