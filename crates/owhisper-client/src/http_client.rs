@@ -115,8 +115,9 @@ fn redirect_policy(
         }
         let next = attempt.url();
         let first = attempt.previous().first();
-        if first.is_some_and(|url| url.host_str() == Some("api.scaleway.ai"))
-            || next.host_str() == Some("api.scaleway.ai")
+        if first.is_some_and(|url| {
+            matches!(url.host_str(), Some("api.scaleway.ai" | "api.aimlapi.com"))
+        }) || matches!(next.host_str(), Some("api.scaleway.ai" | "api.aimlapi.com"))
         {
             return attempt.stop();
         }
