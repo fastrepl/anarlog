@@ -6,7 +6,7 @@ export const ja: LandingCopy = {
     "Anarlogは会議にボットを招待せず、音声の文字起こしと議事録の作成ができるオープンソースのデスクトップアプリです。メモは端末内のSQLiteに保存します。",
   headline: "ボット不要のAI議事録・文字起こしアプリ",
   subtitle:
-    "Anarlogはメモを端末内のSQLiteに保存します。日本語の会議を端末内で文字起こしするには、Apple Silicon搭載Macと、Whisper Large Turboなどの日本語対応モデルが必要です。",
+    "Anarlogはメモを端末内のSQLiteに保存します。Whisper Large Turboなどの日本語対応モデルを使えば、Apple Silicon搭載Mac、Windows、Linuxで、録音後に端末内で文字起こしできます。",
   download: "Anarlogをダウンロード",
   platforms: "macOS対応 · Windows版・Linux版はベータ版",
   example: {
@@ -25,7 +25,7 @@ export const ja: LandingCopy = {
     topics: [
       {
         title: "端末内で処理する場合",
-        body: "端末内での文字起こしはApple Silicon搭載Macでのみ利用できます。Parakeetは日本語に対応していません。会議の内容を端末の外に出さない場合は、要約にもローカルモデルを選び、クラウド同期と共有をオフにします。",
+        body: "Whisperの日本語対応モデルは、Apple Silicon搭載Mac、Windows、Linuxの端末内で、録音後に文字起こしします。Parakeetは日本語に対応していません。会議の内容を端末の外に出さない場合は、要約にもローカルモデルを選び、チャットのウェブ検索は使わず、クラウド同期と共有をオフにします。",
       },
       {
         title: "個人情報の取り扱い",
@@ -47,7 +47,7 @@ export const ja: LandingCopy = {
         product: "Anarlog",
         capture: "マイクとパソコンの音声を録音。ボット不要",
         processing:
-          "メモは端末内のSQLiteに保存。文字起こしはApple Silicon搭載Mac、指定のサービス、またはFastreplの米国クラウド（任意）で処理",
+          "メモは端末内のSQLiteに保存。文字起こしは端末内、指定のサービス、またはFastreplの米国クラウド（任意）で処理",
       },
       {
         product: "Granola",
@@ -81,7 +81,7 @@ export const ja: LandingCopy = {
     {
       question: "日本語の会議を文字起こしできますか？",
       answer:
-        "はい。Apple Silicon搭載Macで端末内の文字起こしを使うには、Whisper Large Turboなどの日本語対応モデルを選んでください。Parakeetは日本語に対応していません。本番の前に短い録音で人名や専門用語の認識をお試しください。",
+        "はい。端末内で文字起こしするには、Whisper Large Turboなどの日本語対応モデルを選んでください。Parakeetは日本語に対応していません。本番の前に短い録音で人名や専門用語の認識をお試しください。",
     },
     {
       question: "対面の打ち合わせでも使えますか？",
@@ -91,12 +91,12 @@ export const ja: LandingCopy = {
     {
       question: "インターネットに接続せずに議事録を作るには？",
       answer:
-        "Apple Silicon搭載Macに、会議の言語に対応する文字起こしモデルと要約用の言語モデルをあらかじめダウンロードし、それぞれの設定でローカルモデルを選択します。",
+        "Apple Silicon搭載Mac、またはWindowsやLinuxのパソコンに、会議の言語に対応する文字起こしモデルと要約用の言語モデルをあらかじめダウンロードし、それぞれの設定でローカルモデルを選択します。",
     },
     {
       question: "WindowsやLinuxでも使えますか？",
       answer:
-        "はい。Windows版とLinux版はベータ版です。メモは端末に保存できますが、文字起こしには外部サービスか自社で運用する対応サーバーが必要です。",
+        "はい。Windows版とLinux版はベータ版です。メモは端末に保存され、Whisperモデルを使うと録音後に端末内で文字起こしできます。会議中のリアルタイム文字起こしには、外部サービスか自社で運用する対応サーバーが必要です。",
     },
     {
       question: "自社のAPIキーを使うと何が送信されますか？",
@@ -106,7 +106,7 @@ export const ja: LandingCopy = {
     {
       question: "録音後に音声だけを削除できますか？",
       answer:
-        "はい。音声を保持しない設定にすると、文字起こしの結果が保存された場合に限り、端末上の録音ファイルが自動で削除されます。文字起こしに失敗した場合や結果が空の場合は削除されません。外部サービスに送信した音声のコピーは、この設定では削除されません。",
+        "はい。音声を保持しない設定にすると、文字起こしが完了した後に端末上の録音ファイルが自動で削除されます。文字起こしに失敗した場合は削除されません。外部サービスに送信した音声のコピーは、この設定では削除されません。なお、Whisperなど録音後に処理するモデルには音声の保存が必要なため、この設定では使えません。その場合は、保存期間を1日などに設定してください。",
     },
     {
       question: "ソースコードは公開されていますか？",

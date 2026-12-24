@@ -33,7 +33,7 @@ function MeetingNote({ example }: { example: LandingCopy["example"] }) {
         <p className="mb-2 text-sm font-medium">{example.nextStep}</p>
         <p className="flex items-start gap-2">
           <CheckCircle
-            className="text-ink mt-0.5 shrink-0"
+            className="text-brand-dark mt-0.5 shrink-0"
             size={20}
             aria-hidden="true"
           />

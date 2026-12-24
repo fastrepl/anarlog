@@ -6,7 +6,7 @@ export const nl: LandingCopy = {
     "Anarlog is een opensource-alternatief voor Granola. Bewaar je notities lokaal en kies zelf waar je gesprekken worden uitgeschreven, zonder vergaderbot.",
   headline: "Notuleren met AI, zonder bot",
   subtitle:
-    "Anarlog bewaart je notities lokaal in SQLite. Alleen op een Mac met Apple Silicon kun je gesprekken op het apparaat zelf laten uitschrijven. Op Windows en Linux gebruik je daarvoor een externe dienst of een server die je zelf beheert.",
+    "Anarlog bewaart je notities lokaal in SQLite. Op een Mac met Apple Silicon laat je gesprekken live uitschrijven op het apparaat zelf. Op Windows en Linux doet een Whisper-model dat na de opname, ook lokaal.",
   download: "Anarlog downloaden",
   platforms: "macOS · Windows en Linux in bèta",
   example: {
@@ -25,7 +25,7 @@ export const nl: LandingCopy = {
     topics: [
       {
         title: "Lokaal op je computer",
-        body: "Anarlog bewaart je notities in een lokale SQLite-database. Alleen op een Mac met Apple Silicon kun je de opname op het apparaat zelf laten uitschrijven. Wil je alles lokaal houden? Gebruik ook voor de samenvatting een lokaal model en schakel synchronisatie en delen via de cloud uit.",
+        body: "Anarlog bewaart je notities in een lokale SQLite-database. Voor live transcriptie op het apparaat heb je een Mac met Apple Silicon nodig. Whisper-modellen schrijven de opname achteraf ook lokaal uit op Windows en Linux. Wil je alles lokaal houden? Gebruik ook voor de samenvatting een lokaal model, zoek in de chat niet op het web en schakel synchronisatie en delen via de cloud uit.",
       },
       {
         title: "Nederland en Vlaanderen",
@@ -51,7 +51,7 @@ export const nl: LandingCopy = {
         product: "Anarlog",
         capture: "Microfoon en systeemgeluid, zonder bot",
         processing:
-          "Notities lokaal in SQLite. Transcriptie op Apple Silicon, via een provider naar keuze of optioneel via de Amerikaanse cloud van Fastrepl",
+          "Notities lokaal in SQLite. Transcriptie op het apparaat, via een provider naar keuze of optioneel via de Amerikaanse cloud van Fastrepl",
       },
       {
         product: "Granola",
@@ -96,12 +96,12 @@ export const nl: LandingCopy = {
     {
       question: "Kan ik zonder internet een gesprek laten uitschrijven?",
       answer:
-        "Ja, op een Mac met Apple Silicon. Download vooraf een geschikt transcriptiemodel. Als je ook offline een samenvatting wilt maken, heb je daarnaast een lokaal taalmodel nodig.",
+        "Ja, op een Mac met Apple Silicon en op Windows en Linux. Download vooraf een geschikt transcriptiemodel. Als je ook offline een samenvatting wilt maken, heb je daarnaast een lokaal taalmodel nodig.",
     },
     {
       question: "Werkt Anarlog op Windows en Linux?",
       answer:
-        "Ja, beide versies zijn in bèta. Je notities staan lokaal. Voor transcriptie gebruik je op deze systemen een externe dienst of een eigen compatibele server.",
+        "Ja, beide versies zijn in bèta. Je notities staan lokaal en Whisper-modellen schrijven de opname achteraf uit op het apparaat. Voor live transcriptie gebruik je op deze systemen een externe dienst of een eigen compatibele server.",
     },
     {
       question:

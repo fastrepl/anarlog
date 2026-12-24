@@ -6,7 +6,7 @@ export const de: LandingCopy = {
     "Mit Anarlog, der Open-Source-Alternative zu Granola, protokollieren Sie Meetings ohne Bot und speichern Ihre Notizen lokal in SQLite.",
   headline: "Lokale KI-Meeting-Notizen ohne Meeting-Bot",
   subtitle:
-    "Anarlog speichert Ihre Notizen lokal in SQLite. Auf einem Mac mit Apple Silicon können Sie Gespräche direkt auf dem Gerät transkribieren. Unter Windows und Linux nutzen Sie dafür einen externen Dienst oder einen eigenen Server.",
+    "Anarlog speichert Ihre Notizen lokal in SQLite. Auf einem Mac mit Apple Silicon transkribieren Sie Gespräche live auf dem Gerät. Unter Windows und Linux übernimmt das ein Whisper-Modell nach der Aufnahme, ebenfalls lokal.",
   download: "Anarlog herunterladen",
   platforms: "macOS · Windows und Linux in der Beta",
   example: {
@@ -25,7 +25,7 @@ export const de: LandingCopy = {
     topics: [
       {
         title: "Nur auf dem Gerät",
-        body: "Anarlog speichert Notizen in einer lokalen SQLite-Datenbank. Die Transkription auf dem Gerät ist nur auf Macs mit Apple Silicon verfügbar. Für einen rein lokalen Ablauf nutzen Sie auch für Zusammenfassungen ein lokales Modell und lassen Cloud-Sync und Freigaben ausgeschaltet.",
+        body: "Anarlog speichert Notizen in einer lokalen SQLite-Datenbank. Die Live-Transkription auf dem Gerät erfordert einen Mac mit Apple Silicon. Whisper-Modelle transkribieren nach der Aufnahme auch unter Windows und Linux lokal. Für einen rein lokalen Ablauf nutzen Sie auch für Zusammenfassungen ein lokales Modell, verzichten auf die Websuche im Chat und lassen Cloud-Sync und Freigaben ausgeschaltet.",
       },
       {
         title: "DSGVO und Schweizer DSG",
@@ -51,7 +51,7 @@ export const de: LandingCopy = {
         product: "Anarlog",
         capture: "Mikrofon und Systemton, ohne Bot",
         processing:
-          "Notizen lokal in SQLite. Transkription auf Apple Silicon, über einen Anbieter Ihrer Wahl oder optional über die US-Cloud von Fastrepl",
+          "Notizen lokal in SQLite. Transkription auf dem Gerät, über einen Anbieter Ihrer Wahl oder optional über die US-Cloud von Fastrepl",
       },
       {
         product: "Granola",
@@ -100,7 +100,7 @@ export const de: LandingCopy = {
     {
       question: "Funktioniert Anarlog auch unter Windows und Linux?",
       answer:
-        "Ja, beide Versionen sind in der Beta. Notizen liegen lokal. Für die Transkription benötigen Sie dort einen externen Dienst oder einen eigenen kompatiblen Server.",
+        "Ja, beide Versionen sind in der Beta. Notizen liegen lokal, und Whisper-Modelle transkribieren nach der Aufnahme auf dem Gerät. Für eine Live-Transkription benötigen Sie dort einen externen Dienst oder einen eigenen kompatiblen Server.",
     },
     {
       question: "Welche Daten erhält mein BYOK-Anbieter?",

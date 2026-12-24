@@ -6,7 +6,7 @@ export const fr: LandingCopy = {
     "Une alternative open source à Granola et Noota. Gardez vos notes en local et choisissez où transcrire vos réunions pour garder la maîtrise de vos données.",
   headline: "Vos comptes rendus de réunion par IA, sans bot",
   subtitle:
-    "Anarlog enregistre vos notes dans une base SQLite sur votre ordinateur. Seuls les Mac équipés d’une puce Apple Silicon permettent de transcrire vos réunions directement sur l’appareil.",
+    "Anarlog enregistre vos notes dans une base SQLite sur votre ordinateur. Sur un Mac avec puce Apple Silicon, la transcription se fait en direct sur l’appareil. Sous Windows et Linux, un modèle Whisper transcrit vos réunions en local après l’enregistrement.",
   download: "Télécharger Anarlog",
   platforms: "macOS · Windows et Linux en version bêta",
   example: {
@@ -25,7 +25,7 @@ export const fr: LandingCopy = {
     topics: [
       {
         title: "Tout garder en local",
-        body: "Vos notes sont enregistrées dans une base SQLite sur votre ordinateur. La transcription sur l’appareil est réservée aux Mac avec puce Apple Silicon. Pour travailler entièrement en local, choisissez aussi un modèle local pour les résumés et désactivez la synchronisation et le partage dans le cloud.",
+        body: "Vos notes sont enregistrées dans une base SQLite sur votre ordinateur. La transcription en direct sur l’appareil nécessite un Mac avec puce Apple Silicon. Les modèles Whisper transcrivent aussi en local sous Windows et Linux, après l’enregistrement. Pour travailler entièrement en local, choisissez aussi un modèle local pour les résumés, n’utilisez pas la recherche web dans le chat et désactivez la synchronisation et le partage dans le cloud.",
       },
       {
         title: "France et Belgique",
@@ -51,7 +51,7 @@ export const fr: LandingCopy = {
         product: "Anarlog",
         capture: "Micro et son de l’ordinateur, sans bot",
         processing:
-          "Notes en local dans SQLite. Transcription sur Apple Silicon, chez le prestataire choisi ou, en option, via le cloud de Fastrepl aux États-Unis",
+          "Notes en local dans SQLite. Transcription sur l’appareil, chez le prestataire choisi ou, en option, via le cloud de Fastrepl aux États-Unis",
       },
       {
         product: "Granola",
@@ -96,12 +96,12 @@ export const fr: LandingCopy = {
     {
       question: "Peut-on transcrire une réunion sans connexion Internet ?",
       answer:
-        "Oui, sur un Mac avec puce Apple Silicon, une fois le modèle de transcription téléchargé. Pour produire aussi le compte rendu hors ligne, installez un modèle de langue local, par exemple avec Ollama.",
+        "Oui, sur un Mac avec puce Apple Silicon, sous Windows ou sous Linux, une fois le modèle de transcription téléchargé. Pour produire aussi le compte rendu hors ligne, installez un modèle de langue local, par exemple avec Ollama.",
     },
     {
       question: "Quelles sont les possibilités sous Windows et Linux ?",
       answer:
-        "Les deux versions sont en bêta. Les notes restent sur votre ordinateur, mais la transcription nécessite un service distant ou un serveur compatible que vous hébergez.",
+        "Les deux versions sont en bêta. Les notes restent sur votre ordinateur et un modèle Whisper peut transcrire l’enregistrement en local une fois la réunion terminée. La transcription en direct nécessite un service distant ou un serveur compatible que vous hébergez.",
     },
     {
       question: "Que reçoit le prestataire si j’utilise ma propre clé API ?",
