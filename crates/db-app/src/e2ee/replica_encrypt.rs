@@ -295,8 +295,8 @@ async fn load_dirty_rows_after(
     query.push(E2EE_DIRTY_ROW_WRITE_COMPATIBILITY_PREDICATE);
     if defer_active_captures {
         push_active_capture_exclusion(&mut query);
-        push_withheld_exclusion(&mut query);
     }
+    push_withheld_exclusion(&mut query);
     if let Some(after) = after {
         query
             .push(" AND (dirty.workspace_id, dirty.table_name, dirty.row_id) > (")
@@ -940,7 +940,7 @@ pub(super) async fn persist_prepared_dirty_row_cancellable(
         u64::try_from(prepared.fields.len()).map_err(|_| E2eeReplicaError::InvalidRow)?;
     if let Some(held) = held {
         transaction.commit().await?;
-        held.withhold();
+        held.withhold(prepared.dirty.generation);
         check_e2ee_cancellation(is_cancelled)?;
         return Ok(encrypted_fields);
     }

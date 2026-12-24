@@ -120,8 +120,27 @@ async fn only_the_deletion_waits_while_it_can_be_undone() {
             .unwrap()
     );
     drop(first);
+    sqlx::raw_sql(
+        "UPDATE session_participants SET display_name = 'Sam' WHERE id = 'waiting-guest'",
+    )
+    .execute(a.pool())
+    .await
+    .unwrap();
     upload(a.pool(), b.pool(), &keys, &mut head).await;
     assert_eq!(live(b.pool(), "waiting").await, (true, 1));
+    let guest: String = sqlx::query_scalar(
+        "SELECT display_name FROM session_participants WHERE id = 'waiting-guest'",
+    )
+    .fetch_one(b.pool())
+    .await
+    .unwrap();
+    assert_eq!(guest, "Sam");
+    assert!(
+        !encrypt_e2ee_replica_changes_bounded(a.pool(), &keys, 64)
+            .await
+            .unwrap()
+            .remaining_replica_changes
+    );
 
     drop(second);
     upload(a.pool(), b.pool(), &keys, &mut head).await;
