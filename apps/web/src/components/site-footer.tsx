@@ -1,11 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 
+import { Globe } from "@anlg/ui/components/icons";
 import { cn } from "@anlg/utils";
 
 import { AnarlogLogo } from "@/components/anarlog-logo";
 import { openCookiePreferences } from "@/components/cookie-consent-banner";
 import { fetchUser } from "@/functions/auth";
+import { localeHubs } from "@/lib/seo";
 
 const linkClass =
   "text-brand-dark hover:text-fg w-fit text-sm hover:underline hover:decoration-dotted hover:underline-offset-4";
@@ -68,7 +70,7 @@ export function SiteFooter({
       : footerGroups;
 
   return (
-    <footer className="relative overflow-hidden">
+    <footer lang="en" className="relative overflow-hidden">
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0"
@@ -145,6 +147,27 @@ export function SiteFooter({
             ))}
           </nav>
         </div>
+        <nav
+          aria-label="Language"
+          className="text-brand-dark mx-auto flex max-w-6xl flex-wrap items-center gap-x-4 gap-y-2 px-4 pt-10 md:px-8"
+        >
+          <Globe size={16} aria-hidden="true" />
+          {localeHubs.map(({ locale, name, path }) => (
+            <Link
+              key={locale}
+              to={path}
+              lang={locale}
+              hrefLang={locale}
+              activeOptions={{ exact: true }}
+              activeProps={{
+                className: "font-semibold underline underline-offset-4",
+              }}
+              className={linkClass}
+            >
+              {name}
+            </Link>
+          ))}
+        </nav>
       </div>
       <div className="relative mx-auto w-full max-w-6xl px-4 pt-12 pb-4 md:px-8 md:pt-16 md:pb-6">
         {client === "ios" ? (
