@@ -80,7 +80,10 @@ export function landingHead(
         type: "application/ld+json",
         children: JSON.stringify(
           getStructuredDataGraph([
-            getSoftwareApplicationJsonLd({ url, description }),
+            {
+              ...getSoftwareApplicationJsonLd({ url, description }),
+              featureList: undefined,
+            },
             { ...getFaqPageJsonLd(faqs), inLanguage: getPageLocale(path) },
           ]),
         ),
