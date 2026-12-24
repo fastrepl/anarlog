@@ -15,6 +15,7 @@ mod legacy_import;
 mod managed_settings;
 mod meeting_notice_ops;
 mod note_homes;
+mod pending_deletion;
 mod pilot_usage_ops;
 mod session_audio_ops;
 mod session_content_ops;
@@ -51,6 +52,7 @@ pub use legacy_import::*;
 pub use managed_settings::*;
 pub use meeting_notice_ops::*;
 pub use note_homes::*;
+pub use pending_deletion::{PendingDeletionHold, pending_deletion_epoch};
 pub use pilot_usage_ops::*;
 pub use session_audio_ops::*;
 pub use session_content_ops::*;
@@ -645,6 +647,11 @@ pub const APP_MIGRATION_STEPS: &[anlg_db_migrate::MigrationStep] = &[
         id: "20261222090000_device_only_note_homes",
         scope: anlg_db_migrate::MigrationScope::Plain,
         sql: include_str!("../migrations/20261222090000_device_only_note_homes.sql"),
+    },
+    anlg_db_migrate::MigrationStep {
+        id: "20261224000000_session_meeting_kinds",
+        scope: anlg_db_migrate::MigrationScope::Plain,
+        sql: include_str!("../migrations/20261224000000_session_meeting_kinds.sql"),
     },
 ];
 

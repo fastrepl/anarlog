@@ -614,6 +614,7 @@ impl ExportModal {
         let disabled = self.is_exporting();
         div()
             .id(id)
+            .debug_selector(move || id.into())
             .a11y_checkbox(label.text, checked)
             .a11y_disabled_language(disabled, label.locale)
             .flex()
@@ -676,6 +677,7 @@ impl Render for ExportModal {
         };
         let card = div()
             .id("export-modal")
+            .debug_selector(|| "export-modal".into())
             .w(px(310.))
             .occlude()
             .flex()
@@ -764,8 +766,10 @@ impl Render for ExportModal {
                                     .a11y_group(gpui::Role::Group, include.text)
                                     .a11y_language(include.locale)
                                     .flex()
+                                    .flex_wrap()
                                     .justify_center()
-                                    .gap_4()
+                                    .gap_x_4()
+                                    .gap_y_2()
                                     .child(self.checkbox(
                                         "export-memo",
                                         crate::i18n::t_resolved("Memo", cx),
@@ -1190,6 +1194,48 @@ mod tests {
         let disabled_tree = window.draw_tree();
         assert_controls(&disabled_tree, "ko", true);
 
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn long_translated_include_options_wrap_inside_the_dialog(cx: &mut gpui::TestAppContext) {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        cx.update(|cx| crate::i18n::set_locale("en", cx));
+        let modal_runtime = runtime.clone();
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            ExportModal::new_inner(
+                modal_runtime,
+                SessionId("s".into()),
+                "Sync".into(),
+                None,
+                Vec::new(),
+                gpui::Task::ready(()),
+                window,
+                cx,
+            )
+        });
+        for (locale, rows) in [("en", 1), ("ru", 2)] {
+            cx.update(|_, cx| crate::i18n::set_locale(locale, cx));
+            cx.run_until_parked();
+            let modal = cx.debug_bounds("export-modal").unwrap();
+            let mut tops = Vec::new();
+            for option in ["export-memo", "export-summary", "export-transcript"] {
+                let option = cx.debug_bounds(option).unwrap();
+                assert!(
+                    option.left() >= modal.left() + px(20.)
+                        && option.right() <= modal.right() - px(20.),
+                    "{locale}: {option:?} leaves {modal:?}"
+                );
+                tops.push(option.top());
+            }
+            tops.dedup();
+            assert_eq!(tops.len(), rows, "{locale}: {tops:?}");
+        }
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 

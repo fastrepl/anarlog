@@ -272,6 +272,11 @@ impl ApplicationView {
                     this.pending_product = None;
                 }
             }),
+            cx.subscribe_in(&workspace, window, |this, _, event, window, cx| {
+                if matches!(event, WorkspaceAction::SidebarChanged) {
+                    this.fit_page(window, cx);
+                }
+            }),
             cx.subscribe(&workspace, |this, _, event, cx| match event {
                 WorkspaceAction::SidebarChanged => cx.notify(),
                 WorkspaceAction::OpenShared(id) => this.mount_shared(id.to_string(), false, cx),
@@ -793,10 +798,6 @@ impl ApplicationView {
     ) {
         use crate::native_events::NativeEvent;
         match event {
-            NativeEvent::NewNote => {
-                self.show_main(window, cx);
-                self.workspace.update(cx, |view, cx| view.create(false, cx));
-            }
             NativeEvent::About => self.show_about(cx),
             NativeEvent::Quit => self.quit_now(window, cx),
             NativeEvent::Action(action) => self.lifecycle_action(action, window, cx),
@@ -2062,6 +2063,42 @@ impl ApplicationView {
     }
 
     fn open_meeting(&mut self, intent: MeetingIntent, _: &mut Window, cx: &mut Context<Self>) {
+        let started = match &intent {
+            MeetingIntent::Start { session_id } => Some(session_id.clone()),
+            MeetingIntent::Stop { .. } => None,
+        };
+        let Some(reply) = self.send_meeting(intent, cx) else {
+            if let Some(session) = started {
+                self.start_answered(&session, cx);
+            }
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let result = host::acknowledged(reply).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(session) = &started {
+                    this.start_answered(session, cx);
+                }
+                match (result, started) {
+                    (Ok(()), Some(session)) => this.join_welcome_demo(session, cx),
+                    (Ok(()), None) => {}
+                    (Err(error), _) => this.capture_failed(&error, cx),
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn start_answered(&mut self, session: &SessionId, cx: &mut Context<Self>) {
+        self.workspace
+            .update(cx, |workspace, cx| workspace.start_answered(session, cx));
+    }
+
+    fn send_meeting(
+        &mut self,
+        intent: MeetingIntent,
+        cx: &mut Context<Self>,
+    ) -> Option<desktop_runtime::Result<host::Reply>> {
         match &intent {
             MeetingIntent::Start { .. } => self.cancel_recording_reminder(cx),
             MeetingIntent::Stop { sessions } => {
@@ -2077,7 +2114,7 @@ impl ApplicationView {
                 crate::i18n::t_resolved("Finish pending work before starting capture.", cx),
                 cx,
             );
-            return;
+            return None;
         }
         let Some(services) = self.services.clone() else {
             match &self.startup_error {
@@ -2097,30 +2134,13 @@ impl ApplicationView {
                     cx,
                 ),
             }
-            return;
+            return None;
         };
         self.pending_product = None;
-        let reply = match &intent {
-            MeetingIntent::Start { session_id } => host::start(&services, session_id.clone()),
-            MeetingIntent::Stop { sessions } => services.capture.stop_sessions(sessions.clone()),
-        };
-        let started = match intent {
-            MeetingIntent::Start { session_id } => Some(session_id),
-            MeetingIntent::Stop { .. } => None,
-        };
-        cx.spawn(
-            async move |this, cx| match host::acknowledged(reply).await {
-                Ok(()) => {
-                    if let Some(session) = started {
-                        let _ = this.update(cx, |this, cx| this.join_welcome_demo(session, cx));
-                    }
-                }
-                Err(error) => {
-                    let _ = this.update(cx, |this, cx| this.capture_failed(&error, cx));
-                }
-            },
-        )
-        .detach();
+        Some(match intent {
+            MeetingIntent::Start { session_id } => host::start(&services, session_id),
+            MeetingIntent::Stop { sessions } => services.capture.stop_sessions(sessions),
+        })
     }
 
     fn open_product(&mut self, route: ProductRoute, window: &mut Window, cx: &mut Context<Self>) {
@@ -2166,10 +2186,14 @@ impl ApplicationView {
         {
             return;
         }
-        if self
-            .editor
-            .as_ref()
-            .is_some_and(|editor| editor.read(cx).is_dirty())
+        let settings = !matches!(route, ProductRoute::Onboarding);
+        let left_note =
+            settings && matches!(self.workspace.read(cx).current_route(), Route::Settings(_));
+        if !left_note
+            && self
+                .editor
+                .as_ref()
+                .is_some_and(|editor| editor.read(cx).is_dirty())
         {
             self.status(
                 crate::i18n::t_resolved("Save the note before opening this service.", cx),
@@ -2177,9 +2201,14 @@ impl ApplicationView {
             );
             return;
         }
-        if !self
-            .workspace
-            .update(cx, |workspace, cx| workspace.can_close(cx))
+        if !left_note
+            && !self.workspace.update(cx, |workspace, cx| {
+                if settings {
+                    workspace.can_open_settings(cx)
+                } else {
+                    workspace.can_close(cx)
+                }
+            })
         {
             return;
         }
@@ -2232,8 +2261,18 @@ impl ApplicationView {
             }),
         ];
         self.product = Some(product);
+        self.fit_page(window, cx);
         self.sync_product_window_hidden(cx);
         cx.notify();
+    }
+
+    fn fit_page(&self, window: &mut Window, cx: &mut gpui::App) {
+        let settings = match &self.product {
+            Some(product) => !matches!(product.read(cx).route, ProductRoute::Onboarding),
+            None => matches!(self.workspace.read(cx).current_route(), Route::Settings(_)),
+        };
+        self.workspace
+            .update(cx, |workspace, cx| workspace.fit_page(settings, window, cx));
     }
 
     fn open_onboarding_if_needed(&mut self, cx: &mut Context<Self>) {
@@ -2276,9 +2315,10 @@ impl ApplicationView {
             let _ = view.update(cx, |this, cx| {
                 if this.product.is_none() {
                     let focus = this.workspace.read(cx).focus_handle(cx);
-                    let _ = this
-                        .window
-                        .update(cx, |_, window, cx| focus.focus(window, cx));
+                    let _ = this.window.update(cx, |_, window, cx| {
+                        this.fit_page(window, cx);
+                        focus.focus(window, cx)
+                    });
                 }
             });
         });
@@ -4576,7 +4616,7 @@ mod attachment_pause_tests {
             gauge(&mut visual);
             let workspace = cx.read(|cx| app.app_entity.read(cx).workspace.clone());
             workspace.update(cx, |workspace, cx| {
-                workspace.create(false, cx);
+                workspace.create_note(false, None, "".into(), cx);
                 assert!(workspace.visible_session(cx).is_none());
             });
             cx.run_until_parked();
@@ -5412,6 +5452,121 @@ mod attachment_pause_tests {
         assert_eq!(shown(cx), (false, Some(Setup::Provider)));
 
         stop_and_settle(&capture);
+        let _ = futures::executor::block_on(app.runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn scheduled_audio_cleanup_keeps_a_deleted_recording_until_undo_ends(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::test_support::wait_until;
+        use crate::workspace::{NoteEvent, OpenNote};
+
+        let _capture_lock =
+            futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        let app = start_pause_test_app(cx);
+        let capture = install_saving_capture(&app, cx);
+        let session = app.session_id.clone();
+        let sessions = app.vault.join("sessions");
+        futures::executor::block_on(capture.start(session.clone()).unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(settled(&capture), (Phase::Listening, Some(session.clone())));
+        stop_and_settle(&capture);
+        let recording = sessions.join(session.0.as_ref()).join("audio.mp3");
+        let recorded = std::fs::read(&recording).unwrap();
+
+        let flag = |sql: &'static str, id: String| {
+            futures::executor::block_on(
+                app.runtime
+                    .submit(move |services| async move {
+                        sqlx::query_scalar::<_, bool>(sql)
+                            .bind(id)
+                            .fetch_one(services.db.pool())
+                            .await
+                            .map_err(crate::meeting::model::failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+        let deleted = || {
+            flag(
+                "SELECT deleted_at IS NOT NULL FROM sessions WHERE id = ?",
+                session.0.to_string(),
+            )
+        };
+        let sweep = |id: &'static str, cx: &mut gpui::TestAppContext| {
+            let audio = sessions.join(id).join("audio.mp3");
+            std::fs::create_dir_all(audio.parent().unwrap()).unwrap();
+            std::fs::write(&audio, b"committed deletion").unwrap();
+            futures::executor::block_on(
+                app.runtime
+                    .submit(move |services| async move {
+                        for sql in [
+                            "INSERT INTO sessions (id, deleted_at) VALUES (?1, '2026-12-01T00:00:00.000Z')",
+                            "INSERT INTO session_attachments (id, session_id, source_type, source_id, deleted_at) VALUES ('session-audio:' || ?1, ?1, 'session_audio', 'primary', '2026-12-01T00:00:00.000Z')",
+                        ] {
+                            sqlx::query(sql)
+                                .bind(id)
+                                .execute(services.db.pool())
+                                .await
+                                .map_err(crate::meeting::model::failure)?;
+                        }
+                        Ok(())
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap();
+            wait_until(cx.executor(), "a scheduled audio sweep", || {
+                cx.executor().advance_clock(Duration::from_secs(1));
+                !audio.exists()
+            });
+        };
+        let delete = |cx: &mut gpui::TestAppContext| {
+            let note = cx.read(|cx| app.app_entity.read(cx).workspace.read(cx).note().clone());
+            note.update(cx, |_, cx| {
+                cx.emit(NoteEvent::Request(OpenNote::Delete(
+                    vec![session.clone()].into(),
+                )))
+            });
+            wait_until(cx.executor(), "the deleted note", deleted);
+        };
+        let hold_undo = |held: bool, cx: &mut gpui::TestAppContext| {
+            let toasts = cx.read(|cx| app.app_entity.read(cx).toasts.clone());
+            toasts.update(cx, |toasts, cx| toasts.set_hidden(held, cx));
+        };
+
+        delete(cx);
+        hold_undo(true, cx);
+        sweep("zz-during-undo", cx);
+        hold_undo(false, cx);
+        let window = cx.read(|cx| app.app_entity.read(cx).window);
+        let undone = cx.update(|cx| {
+            cx.update_window(window, |_, window, cx| {
+                toasts::trigger_action(&format!("undo-delete:{}", session.0), window, cx)
+            })
+            .unwrap()
+        });
+        assert!(undone);
+        wait_until(cx.executor(), "the restored note", || !deleted());
+        assert!(
+            std::fs::read(&recording).is_ok_and(|audio| audio == recorded),
+            "Undo must restore the note with its recording"
+        );
+
+        delete(cx);
+        wait_until(cx.executor(), "the end of the Undo window", || {
+            cx.executor().advance_clock(Duration::from_secs(1));
+            !recording.exists()
+        });
+        sweep("zz-after-undo", cx);
+        assert!(flag(
+            "SELECT availability = 'absent' FROM attachment_local_state WHERE session_id = ?",
+            session.0.to_string(),
+        ));
         let _ = futures::executor::block_on(app.runtime.shutdown());
     }
 }

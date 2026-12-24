@@ -3105,8 +3105,7 @@ const FIXED_SHORTCUTS: [(&str, &[FixedShortcut]); 3] = [
     (
         "In Anarlog",
         &[
-            ("New note", SECONDARY, "N"),
-            ("New note and start recording", SECONDARY | SHIFT, "N"),
+            ("New note and start recording", SECONDARY, "N"),
             ("Search", SECONDARY, "K"),
             ("Show or hide chat", SECONDARY, "J"),
             ("Settings", SECONDARY, ","),

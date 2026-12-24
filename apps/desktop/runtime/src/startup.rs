@@ -152,6 +152,14 @@ pub(crate) async fn open(
         db.pool().close().await;
         return Err(failure(error));
     }
+    if let Err(error) = sqlx::query(
+        "DELETE FROM session_meeting_kinds WHERE NOT EXISTS (SELECT 1 FROM sessions WHERE id = session_meeting_kinds.session_id AND deleted_at IS NULL)",
+    )
+    .execute(db.pool())
+    .await
+    {
+        tracing::warn!(%error, "could not clear the meeting kinds of deleted notes");
+    }
     Ok(db)
 }
 

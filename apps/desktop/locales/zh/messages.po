@@ -1831,6 +1831,14 @@ msgstr "删除此日程"
 msgid "Delete workspace"
 msgstr "删除工作区"
 
+#: src/workspace/undo_delete.rs
+msgid "Deleted {0} notes"
+msgstr "已删除 {0} 篇笔记"
+
+#: src/workspace/undo_delete.rs
+msgid "Deleted 1 note"
+msgstr "已删除 1 篇笔记"
+
 #: src/settings/team/index.tsx
 msgid "Deleting removes the workspace for everyone. Transfer ownership first if you only want to leave."
 msgstr "删除后，所有成员都将失去此工作区。如果你只想离开工作区，请先转让所有权。"

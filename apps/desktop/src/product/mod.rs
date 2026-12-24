@@ -729,7 +729,12 @@ const AI_KINDS: [crate::meeting::config::ProviderKind; 2] = [
     crate::meeting::config::ProviderKind::Llm,
 ];
 const SIDEBAR_WIDTH: Pixels = px(224.);
+const DIVIDER_WIDTH: Pixels = px(1.);
 const CONTENT_TOP: Pixels = px(18.);
+
+pub(crate) fn navigation_width() -> Pixels {
+    SIDEBAR_WIDTH + DIVIDER_WIDTH
+}
 
 fn nav_item(
     id: &'static str,
@@ -1535,7 +1540,7 @@ impl Render for ProductPane {
                     .flex()
                     .flex_col()
                     .bg(surface)
-                    .border_l_1()
+                    .border_l(DIVIDER_WIDTH)
                     .border_color(colors.border)
                     .child(header)
                     .child(

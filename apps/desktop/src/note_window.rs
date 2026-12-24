@@ -435,6 +435,12 @@ impl NoteWindow {
     }
 
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .note
+            .update(cx, |note, cx| note.dismiss_live_transcript(cx))
+        {
+            return;
+        }
         if self.chat.read(cx).mode() != ChatMode::FloatingClosed {
             self.chat
                 .update(cx, |chat, cx| chat.event(ChatEvent::Close, window, cx));
@@ -491,10 +497,19 @@ impl Render for NoteWindow {
         } else {
             let route = Route::Session(self.id.clone());
             let chat_panel = crate::chat::right_panel(&self.chat, window, cx);
-            let record = self
+            let shown = crate::chat::dock_shown(&self.chat, window, cx);
+            let (record, live_transcript) = self
                 .note
-                .update(cx, |note, cx| note.dock_record(window, cx));
-            let overlay = crate::chat::overlay(&self.chat, &route, record, None, window, cx);
+                .update(cx, |note, cx| note.dock(shown, window, cx));
+            let overlay = crate::chat::overlay(
+                &self.chat,
+                &route,
+                record,
+                live_transcript,
+                None,
+                window,
+                cx,
+            );
             let inset = crate::chat::overlay_inset(&self.chat, &overlay, window, cx);
             self.note
                 .update(cx, |note, cx| note.set_bottom_inset(inset, cx));

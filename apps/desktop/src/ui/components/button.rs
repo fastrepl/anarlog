@@ -1,11 +1,12 @@
 use gpui::{
-    AnyElement, App, Div, ElementId, Hsla, InteractiveElement, Interactivity, IntoElement,
+    AnyElement, App, Background, Div, ElementId, InteractiveElement, Interactivity, IntoElement,
     ParentElement, RenderOnce, SharedString, Stateful, StatefulInteractiveElement, StyleRefinement,
     Styled, Window, div, prelude::*, px,
 };
 
 use crate::ui::{
     a11y::Accessible,
+    components::{raised, raised_fill},
     theme::{MEDIUM, Theme, radius},
 };
 
@@ -13,13 +14,14 @@ use crate::ui::{
 pub enum ButtonVariant {
     Primary,
     Outline,
+    Raised,
     Ghost,
 }
 
 #[derive(IntoElement)]
 pub struct Button {
     base: Stateful<Div>,
-    hover: Hsla,
+    hover: Background,
     disabled: bool,
 }
 
@@ -44,15 +46,19 @@ impl Button {
             ButtonVariant::Primary => (
                 base.bg(colors.primary)
                     .text_color(colors.primary_foreground),
-                colors.primary.opacity(0.8),
+                colors.primary.opacity(0.8).into(),
             ),
             ButtonVariant::Outline => (
                 base.border_1()
                     .border_color(colors.input)
                     .bg(colors.background),
-                colors.accent,
+                colors.accent.into(),
             ),
-            ButtonVariant::Ghost => (base, colors.accent),
+            ButtonVariant::Raised => (
+                raised(base.border_1().border_color(colors.border), *colors),
+                raised_fill(*colors, true),
+            ),
+            ButtonVariant::Ghost => (base, colors.accent.into()),
         };
         Self {
             base,

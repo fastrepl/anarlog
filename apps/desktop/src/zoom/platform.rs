@@ -426,7 +426,7 @@ impl Platform for ZoomPlatform {
     }
 
     fn text_system(&self) -> Arc<dyn PlatformTextSystem> {
-        self.native.text_system()
+        crate::ui::heading_script::text_system(self.native.text_system())
     }
 
     fn run(&self, on_finish_launching: Box<dyn 'static + FnOnce()>) {

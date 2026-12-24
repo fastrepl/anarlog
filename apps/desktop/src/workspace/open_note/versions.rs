@@ -1510,7 +1510,7 @@ fn watch_rows(
     apply: impl Fn(&mut NoteView, std::result::Result<Vec<Value>, ServiceError>, &mut Context<NoteView>)
     + 'static,
 ) {
-    let reply = runtime.watch_query(sql.into(), params);
+    let reply = runtime.follow_query(sql.into(), params);
     cx.spawn(async move |this, cx| {
         let mut watch = match async { reply?.receive().await }.await {
             Ok(watch) => watch,

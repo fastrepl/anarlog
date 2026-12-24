@@ -337,7 +337,7 @@ impl TranscriptView {
         viewer: Option<&Arc<str>>,
         cx: &mut Context<Self>,
     ) -> Task<()> {
-        let reply = runtime.watch_query(
+        let reply = runtime.follow_query(
             format!("SELECT 'transcript' AS row_kind, t.id, t.started_at_ms, t.created_at, t.content_revision, t.words_json, t.speaker_hints_json, t.source,
                t.metadata_json AS transcript_metadata_json,
                NULL AS session_metadata_json,
@@ -1820,7 +1820,6 @@ fn status(
 ) -> gpui::Div {
     div()
         .size_full()
-        .min_h(px(400.))
         .pt_2()
         .flex()
         .flex_col()
@@ -2585,6 +2584,9 @@ impl Render for TranscriptView {
         let colors = theme(window);
         let dark = colors.background.l < 0.5;
         let live = self.live(cx);
+        let recording = live
+            .as_ref()
+            .is_some_and(|live| live.mode == SessionMode::Active);
         if !self.loaded && self.error.is_none() {
             return div().id("note-transcript").size_full();
         }
@@ -2939,7 +2941,7 @@ impl Render for TranscriptView {
                                 }
                             }))
                             .pt_2()
-                            .pb(px(80.))
+                            .pb(px(if recording { 16. } else { 80. }))
                             .when_some(self.error.clone(), |view, error| {
                                 view.child(width(
                                     div()
@@ -3020,7 +3022,6 @@ impl Render for TranscriptView {
                         requested_live: true,
                     } => div()
                         .size_full()
-                        .min_h(px(400.))
                         .pt_2()
                         .flex()
                         .flex_col()

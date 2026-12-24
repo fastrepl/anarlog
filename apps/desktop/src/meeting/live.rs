@@ -259,7 +259,7 @@ impl LiveState {
         let Some(session) = session else {
             return;
         };
-        let reply = runtime.watch_query(
+        let reply = runtime.follow_query(
             format!(
                 "SELECT inputs.*, {} AS profile FROM ({NOTE_SPEAKER_INPUTS_SQL}) inputs",
                 super::speaker::PROFILE_SQL
@@ -349,6 +349,15 @@ impl LiveState {
         Self::global(cx)
             .map(|state| state.read(cx).session_mode(session))
             .unwrap_or_default()
+    }
+
+    pub fn is_recording(cx: &App) -> bool {
+        Self::global(cx).is_some_and(|state| {
+            state
+                .read(cx)
+                .current()
+                .is_some_and(|live| live.mode == SessionMode::Active)
+        })
     }
 
     pub(super) fn session_mode(&self, session: &SessionId) -> SessionMode {

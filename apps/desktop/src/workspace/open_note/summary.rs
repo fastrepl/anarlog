@@ -18,7 +18,12 @@ use crate::{
     contracts::{ProductRoute, WorkspaceEvent},
     editor::holds::{EditorRevisions, NoteHolds},
     meeting::{
-        ai::StreamObserver, ai_view::AiViewServices, context, model::failure, widgets::spinner,
+        ai::StreamObserver,
+        ai_view::AiViewServices,
+        context,
+        live::{CaptureMode, LiveState, SessionMode},
+        model::failure,
+        widgets::spinner,
     },
     ui::{
         input::{InputEvent, TextInput},
@@ -704,6 +709,13 @@ impl SummaryJobs {
             Some(Slot::Failed(failed)) => Some(failed),
             _ => None,
         }
+    }
+
+    pub(super) fn claiming(&self, session: &SessionId) -> bool {
+        matches!(
+            self.slots.get(session),
+            Some(Slot::Claiming { .. } | Slot::Deferred { .. })
+        )
     }
 
     pub(super) fn too_short(&self, session: &SessionId) -> bool {
@@ -1599,11 +1611,7 @@ impl NoteView {
 
     fn active_summary_document(&self) -> Option<NoteTabTarget> {
         let tabs = self.tabs();
-        match super::current_tab(
-            self.view.as_ref(),
-            self.mode == crate::meeting::live::SessionMode::Active,
-            &tabs,
-        ) {
+        match super::current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs) {
             super::NoteTab::Summary(id) => Some(NoteTabTarget(
                 self.details
                     .summaries
@@ -1622,8 +1630,33 @@ impl NoteView {
         }
     }
 
+    pub(super) fn summary_stage(&self, id: &str, cx: &gpui::App) -> Option<SummaryStage> {
+        let session = self.session_id()?;
+        let written = self
+            .details
+            .summaries
+            .iter()
+            .find(|summary| summary.id.0.as_ref() == id)
+            .is_some_and(super::summary_written);
+        if written || self.summary_editors.contains_key(&DocumentId(id.into())) {
+            return None;
+        }
+        if self.mode == SessionMode::Finalizing {
+            let capture = LiveState::global(cx)
+                .and_then(|live| live.read(cx).session(session).map(|live| live.capture));
+            return Some(match capture {
+                Some(CaptureMode::SetupRequired(setup)) => SummaryStage::AudioOnly(setup),
+                _ => SummaryStage::Transcript,
+            });
+        }
+        SummaryJobs::try_global(cx)
+            .is_some_and(|jobs| jobs.read(cx).claiming(session))
+            .then_some(SummaryStage::Summary)
+    }
+
     pub(super) fn summary_state(
         &mut self,
+        id: &str,
         document: Option<&DocumentId>,
         has_content: bool,
         unwritten: bool,
@@ -1638,12 +1671,50 @@ impl NoteView {
                 .filter(|slot| document.is_none_or(|document| slot.shows(&document.0)))
         {
             match slot {
-                Slot::Failed(failed) => {
+                Slot::Failed(failed) if self.mode != SessionMode::Finalizing => {
                     return Some(self.enhance_error(failed.error.clone(), colors, cx));
                 }
                 Slot::Running(job) => return Some(self.streaming(job, colors, cx)),
-                Slot::Claiming { .. } | Slot::Deferred { .. } | Slot::TooShort => {}
+                Slot::Failed(_)
+                | Slot::Claiming { .. }
+                | Slot::Deferred { .. }
+                | Slot::TooShort => {}
             }
+        }
+        if let Some(stage) = self.summary_stage(id, cx) {
+            let (status, detail) = match stage {
+                SummaryStage::Transcript => (
+                    crate::i18n::t("Finalizing transcript...", cx),
+                    Some(crate::i18n::t("Transcript is still being written.", cx).to_owned()),
+                ),
+                SummaryStage::AudioOnly(setup) => (
+                    crate::i18n::t("Recording without a transcript", cx),
+                    Some(setup.saved_audio_message(cx)),
+                ),
+                SummaryStage::Summary => (crate::i18n::t("Preparing summary...", cx), None),
+            };
+            return Some(self.progress(status, detail.as_deref(), colors));
+        }
+        if document.is_none() && self.stopped && !self.details.has_transcript {
+            let empty = crate::i18n::t_resolved("No transcript available", cx);
+            return Some(
+                centered()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .px_6()
+                    .child(
+                        div()
+                            .id("summary-no-transcript")
+                            .debug_selector(|| "summary-no-transcript".into())
+                            .a11y_text(empty.text)
+                            .a11y_language(empty.locale)
+                            .text_sm()
+                            .text_color(colors.muted_foreground)
+                            .child(empty.text),
+                    )
+                    .into_any_element(),
+            );
         }
         let pro = crate::product::account::is_pro(cx);
         let config_error = self
@@ -1917,9 +1988,52 @@ impl NoteView {
             .into_any_element()
     }
 
+    fn progress(&self, status: &str, detail: Option<&str>, colors: Theme) -> AnyElement {
+        let status = SharedString::from(status.to_owned());
+        let frame = div()
+            .px_3()
+            .pt_2()
+            .pb_2()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .text_sm()
+            .text_color(colors.muted_foreground)
+            .child(pulse(
+                div()
+                    .id("summary-progress")
+                    .debug_selector(|| "summary-progress".into())
+                    .a11y_status(status.clone(), false)
+                    .line_height(px(20.))
+                    .child(status),
+                "summary-status",
+            ))
+            .when_some(detail, |frame, detail| {
+                frame.child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap(px(6.))
+                        .pl_4()
+                        .text_xs()
+                        .line_height(px(20.))
+                        .child(
+                            div()
+                                .mt(px(5.))
+                                .size_2()
+                                .flex_shrink_0()
+                                .border_b_1()
+                                .border_l_1()
+                                .border_color(colors.muted_foreground.opacity(0.6)),
+                        )
+                        .child(detail.to_owned()),
+                )
+            });
+        note_width(frame, self.full_width)
+    }
+
     fn streaming(&self, job: &ActiveSummaryJob, colors: Theme, cx: &gpui::App) -> AnyElement {
         let local = self.model.is_some_and(|model| model.local);
-        let frame = div().px_3().pt_2();
         if job.text.trim().is_empty() {
             let (status, tip) = if job.reasoning {
                 (
@@ -1943,39 +2057,11 @@ impl NoteView {
                     crate::i18n::t("Tip: The Anarlog team loves our users!", cx),
                 )
             };
-            let frame = frame
-                .pb_2()
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .text_sm()
-                .text_color(colors.muted_foreground)
-                .child(pulse(
-                    div().line_height(px(20.)).child(status),
-                    "summary-status",
-                ))
-                .child(
-                    div()
-                        .flex()
-                        .items_start()
-                        .gap(px(6.))
-                        .pl_4()
-                        .text_xs()
-                        .line_height(px(20.))
-                        .child(
-                            div()
-                                .mt(px(5.))
-                                .size_2()
-                                .flex_shrink_0()
-                                .border_b_1()
-                                .border_l_1()
-                                .border_color(colors.muted_foreground.opacity(0.6)),
-                        )
-                        .child(tip),
-                );
-            return note_width(frame, self.full_width);
+            return self.progress(status, Some(tip), colors);
         }
-        let body = frame
+        let body = div()
+            .px_3()
+            .pt_2()
             .pb(px(96.))
             .debug_selector(|| "summary-streaming".into())
             .children(
@@ -2316,6 +2402,13 @@ impl NoteView {
     pub(super) fn error_color(&self, colors: Theme) -> Hsla {
         neutral(colors, 0xdc2626, 0xf87171)
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum SummaryStage {
+    Transcript,
+    AudioOnly(crate::meeting::config::Setup),
+    Summary,
 }
 
 struct NoteTabTarget(Option<DocumentId>);

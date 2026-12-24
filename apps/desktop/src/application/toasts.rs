@@ -375,6 +375,18 @@ pub fn dismiss(id: &str, cx: &mut App) {
     });
 }
 
+pub(crate) fn relabel(id: &str, message: impl Into<Localized>, cx: &mut App) {
+    let Some(store) = cx.try_global::<ToastStore>().map(|store| store.0.clone()) else {
+        return;
+    };
+    store.update(cx, |toasts, cx| {
+        if let Some(item) = toasts.items.iter_mut().find(|item| item.toast.id == id) {
+            (item.toast.message, item.toast.locale) = message.into().parts();
+            cx.notify();
+        }
+    });
+}
+
 pub fn error(message: impl Into<SharedString>, cx: &mut App) {
     let message = message.into();
     show(Toast::error(message.clone()).id(message), cx);

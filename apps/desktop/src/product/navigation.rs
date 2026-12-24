@@ -113,7 +113,6 @@ pub const PAGES: &[Page] = &[
             "Right Command",
             "Recording shortcut",
             "In Anarlog",
-            "New note",
             "New note and start recording",
             "Search",
             "Show or hide chat",
