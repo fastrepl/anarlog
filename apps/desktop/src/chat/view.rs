@@ -384,12 +384,11 @@ pub fn note_width(content: impl IntoElement, full_width: bool) -> AnyElement {
         .into_any_element()
 }
 
-pub fn home_inset(chat: &Entity<ChatView>, cx: &App) -> f32 {
-    match chat.read(cx).mode {
-        ChatMode::RightPanelOpen => 0.,
-        ChatMode::FloatingClosed | ChatMode::FloatingOpen => {
-            FLOATING_BOTTOM + HOME_LIFT + FIELD_HEIGHT + DOCK_TOP
-        }
+pub fn home_inset(chat: &Entity<ChatView>, window: &Window, cx: &App) -> f32 {
+    if reserved_width(chat, window, cx) > 0. {
+        0.
+    } else {
+        FLOATING_BOTTOM + HOME_LIFT + FIELD_HEIGHT + DOCK_TOP
     }
 }
 
@@ -660,7 +659,8 @@ impl ChatView {
         let total = f32::from(window.viewport_size().width);
         let width = (total * self.right_fraction).max(RIGHT_PANEL_MIN_WIDTH);
         let session = matches!(self.route, Route::Session(_));
-        if !session && self.sidebar_width == 0. {
+        let home = self.route == Route::Home;
+        if !session && !home && self.sidebar_width == 0. {
             return width;
         }
         let mut beside = if self.note.is_some() {
@@ -668,7 +668,7 @@ impl ChatView {
         } else {
             crate::workspace::navigation::NOTE_SURFACE_MIN_WIDTH
         };
-        if session || self.route == Route::Home {
+        if session || home {
             beside += self.sidebar_width;
         }
         if total < beside + RIGHT_PANEL_MIN_WIDTH {
