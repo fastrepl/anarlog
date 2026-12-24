@@ -337,7 +337,7 @@ impl TranscriptView {
         viewer: Option<&Arc<str>>,
         cx: &mut Context<Self>,
     ) -> Task<()> {
-        let reply = runtime.watch_query(
+        let reply = runtime.follow_query(
             format!("SELECT 'transcript' AS row_kind, t.id, t.started_at_ms, t.created_at, t.content_revision, t.words_json, t.speaker_hints_json, t.source,
                t.metadata_json AS transcript_metadata_json,
                NULL AS session_metadata_json,
