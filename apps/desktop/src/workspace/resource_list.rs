@@ -29,6 +29,16 @@ pub fn watch<T: 'static>(
     spawn_watch(runtime.watch_query(sql.into(), vec![]), cancel, cx, apply);
 }
 
+pub fn follow<T: 'static>(
+    runtime: &RuntimeHandle,
+    sql: &'static str,
+    cancel: CancellationToken,
+    cx: &mut Context<T>,
+    apply: impl Fn(&mut T, Result<Vec<Value>, String>, &mut Context<T>) + 'static,
+) {
+    spawn_watch(runtime.follow_query(sql.into(), vec![]), cancel, cx, apply);
+}
+
 pub fn watch_changes<T: 'static>(
     runtime: &RuntimeHandle,
     sql: &'static str,
