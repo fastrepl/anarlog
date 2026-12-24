@@ -76,4 +76,4 @@ jobs:
       - uses: $/.github/actions/rust_install
         with:
           platform: linux
-      - run: cargo test --locked -p aec -p audio-actual
+      - run: cargo test --locked -p aec -p audio-actual -p audio-device
