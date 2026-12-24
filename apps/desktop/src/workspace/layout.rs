@@ -16,7 +16,7 @@ const HOME_COLUMN_WIDTH: f32 = 640.;
 const SIDEBAR_GAP: f32 = 4.;
 const PAGE_DIVIDER: f32 = 1.;
 
-pub(super) fn folders_column_width(cx: &gpui::App) -> f32 {
+pub(super) fn sidebar_column_width(cx: &gpui::App) -> f32 {
     f32::from(crate::zoom::sidebar_min_width(cx)) + 2. * SIDEBAR_GAP + PAGE_DIVIDER
 }
 
@@ -303,11 +303,7 @@ impl Render for WorkspaceView {
         }
         let sidebar_width = f32::from(crate::zoom::sidebar_min_width(cx));
         self.chat.update(cx, |chat, cx| {
-            chat.set_sidebar_width(if folders_column {
-                folders_column_width(cx)
-            } else {
-                0.
-            })
+            chat.set_sidebar_width(if column { sidebar_column_width(cx) } else { 0. })
         });
         let chat_width = crate::chat::reserved_width(&self.chat, window, cx);
         let resource_nav = match route {
