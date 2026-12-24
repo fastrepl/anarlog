@@ -132,13 +132,16 @@ impl WorkspaceView {
             state.slide = None;
             state.fitted = None;
         }
-        if let Some((widened, maximized)) = &mut state.unclosed {
+        if let Some((_, maximized)) = &mut state.unclosed {
             *maximized |= !resizable;
-            if resizable && *maximized && (widened.after.width - width).abs() < 1. {
-                state.for_sidebar = Some(*widened);
-                state.unclosed = None;
-                state.fitted = None;
-            }
+        }
+        if resizable
+            && let Some((widened, true)) = state
+                .unclosed
+                .take_if(|(widened, _)| (widened.after.width - width).abs() < 1.)
+        {
+            state.for_sidebar = Some(widened);
+            state.fitted = None;
         }
         self.fit_page(self.page_width.settings, window, cx);
     }

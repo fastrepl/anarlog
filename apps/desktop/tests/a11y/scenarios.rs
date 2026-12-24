@@ -338,6 +338,8 @@ fn a_sidebar_slide_cut_short_leaves_the_window_as_it_would_have_ended() {
     slide(&app, 4);
     resize(&app, 800., 606.);
     resize(&app, 709., 606.);
+    maximize(true, 1600.);
+    maximize(false, 709.);
     for _ in 0..2 {
         assert_eq!(window_size(&app).0, 709., "a width set by hand is kept");
         toggle_sidebar(&app);
