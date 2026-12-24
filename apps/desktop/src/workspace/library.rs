@@ -7,7 +7,7 @@ use chrono_tz::Tz;
 use desktop_runtime::{LibraryPage, SessionId};
 use gpui::{
     Context, EventEmitter, FocusHandle, Hsla, ListAlignment, ListOffset, ListState, Pixels, Render,
-    Window, div, linear_color_stop, linear_gradient, list, prelude::*, px, svg,
+    Window, canvas, div, linear_color_stop, linear_gradient, list, prelude::*, px, svg,
 };
 
 use super::resource_list::{MenuItem, native_context_menu};
@@ -1493,7 +1493,7 @@ impl Render for LibraryView {
         self.step_scroll_to_top(window, cx);
         let colors = theme(window);
         let remaining = self.remaining_scroll();
-        let scrolled = -self.scroll.scroll_px_offset_for_scrollbar().y;
+        let scroll = self.scroll.clone();
         let title_row = self.title_band(colors, window, cx);
         let banner = self.banner.take();
         let timeline = div()
@@ -1579,16 +1579,32 @@ impl Render for LibraryView {
                 )
                 .size_full(),
             )
-            .when(scrolled > px(0.), |view| {
-                view.child(
-                    fade(colors.card, true)
-                        .opacity((scrolled / px(FADE_HEIGHT)).min(1.))
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .right_0(),
+            .child(
+                canvas(
+                    move |bounds, window, cx| {
+                        let scrolled = -scroll.scroll_px_offset_for_scrollbar().y;
+                        (scrolled > px(0.)).then(|| {
+                            let mut fade = fade(colors.card, true)
+                                .debug_selector(|| "home-top-fade".into())
+                                .opacity((scrolled / px(FADE_HEIGHT)).min(1.))
+                                .w_full()
+                                .into_any_element();
+                            fade.prepaint_as_root(bounds.origin, bounds.size.into(), window, cx);
+                            fade
+                        })
+                    },
+                    |_, fade, window, cx| {
+                        if let Some(mut fade) = fade {
+                            fade.paint(window, cx);
+                        }
+                    },
                 )
-            })
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .h(px(FADE_HEIGHT)),
+            )
             .when(remaining > px(12.), |view| {
                 view.child(
                     fade(colors.card, false)
@@ -1741,6 +1757,57 @@ mod tests {
         library.update(cx, |library, cx| library.set_page(page(60), cx));
         cx.run_until_parked();
         assert_shown("note-59", cx);
+    }
+
+    #[gpui::test]
+    fn the_top_fade_shows_only_while_rows_are_hidden_above(cx: &mut gpui::TestAppContext) {
+        let now = Utc::now();
+        let notes: Vec<_> = (0..30)
+            .map(|day| {
+                note(
+                    &format!("note-{day}"),
+                    now - chrono::Duration::days(day + 1),
+                )
+            })
+            .collect();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (library, cx) = cx.add_window_view(|_, cx| LibraryView::new(cx));
+        cx.simulate_resize(gpui::size(px(500.), px(400.)));
+        let show = |count: usize, cx: &mut gpui::VisualTestContext| {
+            let page = Arc::new(LibraryPage {
+                items: notes[..count].into(),
+                offset: 0,
+                has_more: false,
+            });
+            library.update(cx, |library, cx| library.set_page(page, cx));
+            cx.run_until_parked();
+        };
+        let wheel = |y: f32, cx: &mut gpui::VisualTestContext| {
+            cx.simulate_event(gpui::ScrollEvent {
+                position: gpui::point(px(140.), px(200.)),
+                delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(y))),
+                ..Default::default()
+            });
+            cx.run_until_parked();
+        };
+        let faded = |cx: &mut gpui::VisualTestContext| cx.debug_bounds("home-top-fade").is_some();
+
+        show(30, cx);
+        assert!(!faded(cx), "first load");
+        wheel(-90., cx);
+        assert!(faded(cx), "scrolled");
+        wheel(5000., cx);
+        assert!(!faded(cx), "back at the top");
+        wheel(-90., cx);
+        cx.simulate_resize(gpui::size(px(500.), px(6000.)));
+        assert!(!faded(cx), "a taller window shows every row");
+
+        show(0, cx);
+        library.update(cx, |library, cx| {
+            library.set_active(Some(SessionId("note-2".into())), cx)
+        });
+        show(3, cx);
+        assert!(!faded(cx), "opening a note in a list that fits");
     }
 
     #[gpui::test]
