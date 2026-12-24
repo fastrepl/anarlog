@@ -1030,6 +1030,33 @@ fn install_model(
     });
 }
 
+fn summary_saved(cx: &mut HeadlessAppContext, runtime: &RuntimeHandle, session: &'static str) {
+    let saved = || {
+        let reply = runtime
+            .submit(move |services| async move {
+                services
+                    .executor
+                    .execute(
+                        "SELECT id FROM session_documents WHERE session_id = ? AND body LIKE '%Next steps%'".into(),
+                        vec![session.into()],
+                    )
+                    .await
+                    .map_err(|error| ServiceError::Failed(error.to_string().into()))
+            })
+            .unwrap();
+        !futures::executor::block_on(reply.receive())
+            .unwrap()
+            .is_empty()
+    };
+    assert!(
+        (0..30).any(|_| {
+            settle(cx);
+            saved()
+        }),
+        "the generated summary was never saved"
+    );
+}
+
 fn recording_note(
     cx: &mut HeadlessAppContext,
     window: WindowHandle<ApplicationView>,
@@ -1083,6 +1110,7 @@ fn recording_note(
     settle(cx);
     capture(cx, window, out, "recording-note-summarizing");
     SUMMARY_GATE.send_replace(true);
+    summary_saved(cx, runtime, "s-standup");
     settle(cx);
     capture(cx, window, out, "recording-note-summary");
 
@@ -1203,30 +1231,7 @@ fn ai_features(
     settle(cx);
     capture(cx, window, out, "ai-upload-summary");
     SUMMARY_GATE.send_replace(true);
-    let saved = || {
-        let reply = runtime
-            .submit(|services| async move {
-                services
-                    .executor
-                    .execute(
-                        "SELECT id FROM session_documents WHERE session_id = 's-blank-upload' AND body LIKE '%Next steps%'".into(),
-                        vec![],
-                    )
-                    .await
-                    .map_err(|error| ServiceError::Failed(error.to_string().into()))
-            })
-            .unwrap();
-        !futures::executor::block_on(reply.receive())
-            .unwrap()
-            .is_empty()
-    };
-    assert!(
-        (0..30).any(|_| {
-            settle(cx);
-            saved()
-        }),
-        "the generated summary was never saved"
-    );
+    summary_saved(cx, runtime, "s-blank-upload");
     settle(cx);
     capture(cx, window, out, "ai-upload-summary-saved");
 

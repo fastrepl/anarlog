@@ -428,10 +428,13 @@ impl Render for WorkspaceView {
         } else {
             (title_controls, None)
         };
-        let (dock_button, live_transcript) = if matches!(route, Route::Session(_)) {
-            let shown = crate::chat::dock_shown(&self.chat, window, cx);
-            self.note
-                .update(cx, |note, cx| note.dock(shown, window, cx))
+        let on_note = matches!(route, Route::Session(_));
+        let note_dock = on_note && crate::chat::dock_shown(&self.chat, window, cx);
+        let note_dock = self
+            .note
+            .update(cx, |note, cx| note.dock(note_dock, window, cx));
+        let (dock_button, live_transcript) = if on_note {
+            note_dock
         } else if !self.recording.is_empty() {
             (None, None)
         } else {

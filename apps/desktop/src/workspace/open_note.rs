@@ -5344,6 +5344,7 @@ mod tests {
         directory: &std::path::Path,
     ) -> (
         RuntimeHandle,
+        Entity<crate::workspace::WorkspaceView>,
         Entity<NoteView>,
         SessionId,
         &'a mut gpui::VisualTestContext,
@@ -5357,7 +5358,7 @@ mod tests {
         workspace.update(cx, |view, cx| view.open_session(id.clone(), cx));
         cx.simulate_resize(gpui::size(px(910.), px(600.)));
         settle(cx, |cx| cx.debug_bounds("record-note").is_some());
-        (runtime, note, id, cx)
+        (runtime, workspace, note, id, cx)
     }
 
     fn hover(cx: &mut gpui::VisualTestContext, at: gpui::Point<Pixels>) {
@@ -5369,7 +5370,7 @@ mod tests {
     #[gpui::test]
     fn listening_shows_stop_and_the_live_transcript_only_on_hover(cx: &mut gpui::TestAppContext) {
         let directory = tempfile::tempdir().unwrap();
-        let (runtime, note, id, cx) = live_note(cx, directory.path());
+        let (runtime, workspace, note, id, cx) = live_note(cx, directory.path());
         note.update(cx, |note, cx| note.select_transcript_tab(cx));
         for locale in ["en", "ru"] {
             cx.update(|_, cx| crate::i18n::set_locale(locale, cx));
@@ -5415,13 +5416,24 @@ mod tests {
         cx.simulate_keystrokes("escape");
         settle(cx, |_| true);
         assert!(cx.debug_bounds("live-transcript").is_none());
+
+        hover(cx, gpui::point(px(450.), px(120.)));
+        let button = cx.debug_bounds("record-note").unwrap();
+        hover(cx, button.center());
+        assert!(cx.debug_bounds("live-transcript").is_some());
+        workspace.update(cx, |view, cx| view.open_route(Route::Folders, false, cx));
+        settle(cx, |cx| cx.debug_bounds("record-note").is_none());
+        assert!(
+            !note.update(cx, |note, cx| note.dismiss_live_transcript(cx)),
+            "Esc is free for the next screen"
+        );
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
     #[gpui::test]
     fn an_accepted_stop_opens_the_summary_once(cx: &mut gpui::TestAppContext) {
         let directory = tempfile::tempdir().unwrap();
-        let (runtime, note, id, cx) = live_note(cx, directory.path());
+        let (runtime, _, note, id, cx) = live_note(cx, directory.path());
         let shown = |cx: &mut gpui::VisualTestContext| {
             note.read_with(cx, |note, _| {
                 current_tab(
