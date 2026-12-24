@@ -8,7 +8,7 @@ Use this file as the canonical AI-readable map for https://anarlog.so/ and [the 
 
 - The open-source, MIT-licensed desktop client is built with Rust and GPUI. Bot-free capture uses the microphone and system audio. Inform participants and obtain any required consent.
 - Notes and transcripts live in local SQLite. Markdown is an export format, not the primary store.
-- Built-in on-device speech-to-text (STT) models require an Apple Silicon Mac. On Windows, Linux and Intel Macs, a Deepgram-compatible transcription server can run on the same computer. Windows and Linux are in beta.
+- Built-in live speech-to-text (STT) models require an Apple Silicon Mac. Built-in Whisper models transcribe after recording on Apple Silicon Macs, Windows and Linux. Any computer, including an Intel Mac, can use a Deepgram-compatible transcription server on the same computer. Windows and Linux are in beta.
 - Fastrepl's hosted cloud runs in the United States. There is no certified EU cloud SKU.
 - Local storage, transcription and summarization can be combined independently. Remote transcription sends audio; remote summarization sends text. Chat web search sends queries to Fastrepl's hosted research endpoint, whichever model provider is selected. For local-only meetings, use local models, avoid Chat web search and disable cloud features and external integrations.
 - For EU processing, bring your own keys (BYOK) for endpoints whose EU processing you have confirmed with the provider. Options include Mistral and Scaleway for summaries, and Gladia and Speechmatics for transcription. Speechmatics EU uses eu1.asr.api.speechmatics.com for batch and eu2.rt.speechmatics.com for real-time transcription.

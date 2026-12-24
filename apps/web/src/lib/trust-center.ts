@@ -219,7 +219,7 @@ export const euDeploymentModes = [
   {
     mode: "EU BYOK / Internal Gateway",
     whereDataGoes:
-      "Notes are stored in local SQLite. Remote transcription sends audio to your chosen speech provider or gateway. Remote summaries send text to your language model provider. On Apple Silicon Macs, you can transcribe on-device and send only text for summaries.",
+      "Notes are stored in local SQLite. Remote transcription sends audio to your chosen speech provider or gateway. Remote summaries send text to your language model provider. On Apple Silicon Macs, Windows and Linux, you can transcribe on-device and send only text for summaries.",
     fastreplSubprocessors:
       "Direct BYOK requests bypass Fastrepl’s hosted AI. Confirm EU processing with each provider, including any upstream service used by a gateway. Cloud Sync, sharing, Cloud API, Chat web search and external integrations can transfer data separately.",
     bestFor:
@@ -248,7 +248,7 @@ export const euDeploymentModes = [
 export const euGovernancePoints = [
   {
     title: "Data minimization by architecture (GDPR Art. 25)",
-    body: 'Selecting a local model does not stop someone from switching to a remote one later. For local-only use on Apple Silicon Macs, lock current_stt_provider to soniqo or apple_speech in managed_settings.json. Then either lock intelligence_disabled to true, or lock current_llm_provider to apple_foundation, ollama, lmstudio or unsloth. For ollama, lmstudio and unsloth, also lock the matching ai_provider:llm base URL to a loopback address. Lock cloud_sync_enabled, telemetry_consent, crash_reporting_consent and antigravity_enabled to false and audio_retention to "none". Stay signed out so that sharing, Cloud API and Chat web search are unavailable, disable external integrations and check device backups.',
+    body: 'Selecting a local model does not stop someone from switching to a remote one later. For local-only use on Apple Silicon Macs, lock current_stt_provider to soniqo or apple_speech in managed_settings.json. Then either lock intelligence_disabled to true, or lock current_llm_provider to apple_foundation, ollama, lmstudio or unsloth. For ollama, lmstudio and unsloth, also lock the matching ai_provider:llm base URL to a loopback address. Lock cloud_sync_enabled, telemetry_consent, crash_reporting_consent and antigravity_enabled to false and audio_retention to "none". On Windows and Linux, lock current_stt_provider to local_file (Whisper) instead and audio_retention to "oneDay" or longer, because Whisper transcribes after the recording ends. Stay signed out so that sharing, Cloud API and Chat web search are unavailable, disable external integrations and check device backups.',
   },
   {
     title: "Works council (Betriebsrat) friendly governance",

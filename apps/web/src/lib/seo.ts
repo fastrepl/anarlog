@@ -164,7 +164,7 @@ export function getSoftwareApplicationJsonLd({
   featureList = [
     "Bot-free microphone and system audio capture",
     "Local-first SQLite storage and Markdown export",
-    "Built-in on-device transcription on Apple Silicon",
+    "On-device transcription on Apple Silicon Macs, Windows and Linux",
     "Bring your own API keys for transcription and summaries",
     "Editable AI meeting summaries",
   ],

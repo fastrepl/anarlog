@@ -12,7 +12,7 @@ Page index: https://anarlog.so/llms.txt
 Fastrepl builds Anarlog. The community desktop app is MIT-licensed and built with Rust and GPUI. Enterprise components are separately licensed. The meeting notepad was formerly called Hyprnote and then Char. Today's Char is a separate product.
 
 1. Capture: the desktop app uses the computer's microphone and system audio for calls such as Zoom, Google Meet and Microsoft Teams. Use the microphone for an in-person conversation. No meeting participant is added by desktop capture. Tell attendees before recording and obtain any required consent.
-2. Transcribe: speech-to-text (STT) converts audio into a transcript. Anarlog's built-in on-device models require an Apple Silicon Mac. On Windows, Linux and Intel Macs, connect a Deepgram-compatible transcription server running on the same computer, use a remote endpoint or take notes without transcription. Windows and Linux desktop builds are in beta.
+2. Transcribe: speech-to-text (STT) converts audio into a transcript. Built-in live models require an Apple Silicon Mac. Built-in Whisper models transcribe after the recording ends on Apple Silicon Macs, Windows and Linux (x86-64 processors need AVX2). On any computer, including Intel Macs, you can instead connect a Deepgram-compatible transcription server running on the same computer, use a remote endpoint or take notes without transcription. Windows and Linux desktop builds are in beta.
 3. Summarize: choose a language model separately from STT. A local model served by Ollama or LM Studio can turn the transcript and typed notes into an editable summary. A remote model receives the text and context needed for the request. Local STT alone does not make summarization local.
 4. Store: a local SQLite database is the canonical store for sessions, notes, transcripts and meeting metadata. Retained recordings are local audio files. Markdown is an export format, not the database. Configure audio retention separately from note and transcript retention.
 5. Reuse: organize notes in folders, apply templates, ask questions and export results. Local automation options include a CLI, local API, webhooks and Model Context Protocol (MCP). A connected agent or webhook can send content elsewhere; check its destination and access scope.
@@ -25,8 +25,8 @@ Fastrepl's hosted cloud runs in the United States (US). There is no certified EU
 
 | Deployment | Audio and transcription | Notes, summaries and storage | Who controls processing? |
 | --- | --- | --- | --- |
-| Local-only | Built-in STT on Apple Silicon, a Deepgram-compatible server on the same computer, or notes without STT | Local SQLite and a local language model; no hosted AI, Chat web search, sync, sharing or external connectors | The user or organization controls the device, backups, model and retention |
-| EU BYOK (bring your own keys) | Use built-in STT on Apple Silicon or a server on the same computer, or send audio to an endpoint whose EU processing you have confirmed with the provider | Local SQLite; the text needed for remote AI goes to the chosen model endpoint; Chat web search queries go to Fastrepl's US service | The customer selects and contracts with each provider; verify region, logs, retention and subprocessors |
+| Local-only | Built-in STT (live on Apple Silicon; Whisper after recording on Apple Silicon, Windows and Linux), a Deepgram-compatible server on the same computer, or notes without STT | Local SQLite and a local language model; no hosted AI, Chat web search, sync, sharing or external connectors | The user or organization controls the device, backups, model and retention |
+| EU BYOK (bring your own keys) | Use built-in STT or a server on the same computer, or send audio to an endpoint whose EU processing you have confirmed with the provider | Local SQLite; the text needed for remote AI goes to the chosen model endpoint; Chat web search queries go to Fastrepl's US service | The customer selects and contracts with each provider; verify region, logs, retention and subprocessors |
 | Anarlog Cloud | Hosted transcription sends audio for processing through Fastrepl's US service | Hosted AI sends selected text for inference; Cloud Sync, sharing and Cloud API are separate choices | Fastrepl operates the US services and uses subprocessors for selected features |
 | Self-hosted | Route desktop audio to an internal STT gateway or deploy separately licensed Enterprise server-side capture | Use a customer-operated model endpoint and control storage, logs and backups in the chosen environment | The customer operates the infrastructure and reviews any upstream services the gateway calls |
 
@@ -54,10 +54,10 @@ Compare the workflow being purchased, not just the presence of a meeting bot. Th
 | Feature | Anarlog desktop | Granola | Meetily | Otter / Fireflies in bot mode |
 | --- | --- | --- | --- | --- |
 | Capture | Microphone and system audio, no bot | Device audio, no bot | Local desktop capture, no bot | A named assistant joins the call |
-| Transcription | Built-in models on Apple Silicon, a local Deepgram-compatible server, BYOK or Fastrepl's optional US-hosted cloud | Cloud processing | Local models or configured providers | Hosted transcription |
+| Transcription | Built-in models (live on Apple Silicon only), a local Deepgram-compatible server, BYOK or Fastrepl's optional US-hosted cloud | Cloud processing | Local models or configured providers | Hosted transcription |
 | Summaries | Combine typed notes and transcript using local models, BYOK or Fastrepl's US-hosted cloud | Cloud AI enhances meeting notes | Local or provider-backed summaries | Hosted recaps for the workspace |
 | Primary workspace | Local SQLite; optional sync and sharing use Fastrepl's US-hosted cloud | Managed cloud workspace | Local-first desktop workspace | Vendor-hosted meeting library |
-| Offline workflow | Local notes; offline STT needs a prepared built-in model on Apple Silicon or a transcription server on the same computer | Cloud required for AI workflow | Possible with local models prepared | Meeting bot needs connectivity |
+| Offline workflow | Local notes; offline STT needs a built-in model downloaded in advance or a transcription server on the same computer | Cloud required for AI workflow | Possible with local models prepared | Meeting bot needs connectivity |
 | Typical reason to choose | Keep local records and select transcription and summary providers independently | Enhance typed meeting notes in a managed service | Run transcription and summarization on the computer | Delegate attendance and distribute recaps from a shared service |
 
 Check current editions and policies before procurement. See [Granola alternatives](https://anarlog.so/blog/granola-ai-alternatives/), [Anarlog vs. Meetily](https://anarlog.so/blog/char-vs-meetily/) and [bot-free meeting assistants](https://anarlog.so/blog/bot-free-ai-meeting-assistants/).
@@ -87,7 +87,7 @@ Further reading:
 
 ## Pricing overview
 
-- Free: $0 for local meeting notes, local recordings, templates, exports, local developer tools, built-in on-device transcription on Apple Silicon, local transcription servers and BYOK. Third-party API providers can charge for usage.
+- Free: $0 for local meeting notes, local recordings, templates, exports, local developer tools, built-in on-device transcription, local transcription servers and BYOK. Third-party API providers can charge for usage.
 - Pro: US$14 per person per month or US$140 per person per year with annual billing. Adds hosted transcription and AI, dictation, enhanced speaker identification, Cloud Sync, sharing and collaboration.
 - Enterprise: custom pricing for organization-wide policy, identity and deployment needs. Discuss customer-hosted requirements separately.
 
@@ -101,10 +101,10 @@ Terms: https://anarlog.so/terms/
 No. The desktop app captures microphone and system audio directly. Participants will not see an extra attendee. Announce capture yourself and obtain any required consent.
 
 ### Can I take notes without sending audio to the cloud?
-Yes. Take notes manually, transcribe with a built-in model on an Apple Silicon Mac or connect a Deepgram-compatible server on the same computer. For a fully local workflow, use a local language model, avoid web search in Chat and keep cloud features and external destinations off.
+Yes. Take notes manually, transcribe with a built-in model on an Apple Silicon Mac, Windows or Linux, or connect a Deepgram-compatible server on the same computer. For a fully local workflow, use a local language model, avoid web search in Chat and keep cloud features and external destinations off.
 
 ### Are Windows and Linux supported?
-Both desktop versions are in beta. The built-in on-device STT models require Apple Silicon. On Windows, Linux or an Intel Mac, connect a Deepgram-compatible server on the same computer, use a supported remote transcription provider or take notes without STT.
+Both desktop versions are in beta. The built-in Whisper models transcribe on the device after the recording ends. For live transcription, connect a Deepgram-compatible server on the same computer or use a supported remote provider. You can also take notes without STT.
 
 ### Are my notes Markdown files?
 No. Notes and transcripts are stored in SQLite on the device. Export Markdown when you need files for another tool.
