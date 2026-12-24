@@ -21,6 +21,7 @@ pub mod navigation;
 mod note_lock;
 pub mod notes;
 mod open_note;
+mod page_width;
 #[cfg(test)]
 mod persistence_tests;
 mod picker;
@@ -36,7 +37,7 @@ pub mod task;
 mod template_text;
 pub mod templates;
 pub mod templates_view;
-mod timeline;
+pub(crate) mod timeline;
 mod undo_delete;
 
 pub use contacts::facehash;

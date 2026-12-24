@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, HashSet},
     sync::Arc,
 };
 
@@ -109,7 +109,9 @@ pub struct WorkspaceView {
     pub(super) chat: Entity<ChatView>,
     pub(super) automations: Entity<AutomationsView>,
     pub(super) navigation: Navigation,
-    pub(super) drawer: super::sidebar::Drawer,
+    pub(super) home_sidebar: bool,
+    pub(super) page_sidebar: bool,
+    pub(super) page_width: super::page_width::PageWidth,
     pub(super) query: LibraryQuery,
     pub(super) page: Option<Arc<LibraryPage>>,
     generation: Generation,
@@ -123,13 +125,10 @@ pub struct WorkspaceView {
     pub(super) picker_open: bool,
     pub(super) sidebar_folders: super::sidebar::SidebarFolders,
     pub(super) new_folder_focus: FocusHandle,
-    pub(super) drawer_focus: FocusHandle,
-    pub(super) drawer_press_inside: bool,
+    pub(super) sidebar_focus: FocusHandle,
     pub(super) return_focus: Option<FocusHandle>,
     pub(super) pending: Option<Navigate>,
     pending_create: Option<(bool, Option<oneshot::Sender<SessionId>>, Arc<str>)>,
-    pub(super) titles: HashMap<SessionId, Arc<str>>,
-    pub(super) title_order: VecDeque<SessionId>,
     pub(super) dirty: HashSet<SessionId>,
     pub(crate) saving: HashMap<SessionId, (Entity<crate::editor::EditorPane>, Vec<Subscription>)>,
     pub(super) recording: HashSet<SessionId>,
@@ -231,6 +230,11 @@ impl WorkspaceView {
             library.set_metadata(show_folder, show_tags, cx);
             library.set_meetings_only(upcoming_meetings_only, cx);
         });
+    }
+
+    pub fn set_note_full_width(&mut self, full_width: bool, cx: &mut Context<Self>) {
+        self.note
+            .update(cx, |note, cx| note.set_full_width(full_width, cx));
     }
 
     pub fn set_floating_bar_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
@@ -462,7 +466,6 @@ impl WorkspaceView {
             );
         let note_subscription = cx.subscribe(&note, |this, _, event: &NoteEvent, cx| match event {
             NoteEvent::Opened(session) => {
-                this.cache_title(session.summary.id.clone(), session.summary.title.clone());
                 this.reload(cx);
                 if let Some(intent) = this.pending.take() {
                     this.apply_navigation(intent, cx);
@@ -478,8 +481,7 @@ impl WorkspaceView {
                 }
                 cx.notify();
             }
-            NoteEvent::TitleUpdated(session) => {
-                this.cache_title(session.summary.id.clone(), session.summary.title.clone());
+            NoteEvent::TitleUpdated(_) => {
                 this.reload(cx);
                 if let Some(intent) = this.pending.take() {
                     this.navigate(intent, cx);
@@ -556,6 +558,11 @@ impl WorkspaceView {
                     .take()
                     .and_then(|mut list| list.2.try_recv().ok().flatten());
                 let page = Arc::new(page);
+                if let Some(timeline) = &timeline {
+                    note.update(cx, |note, cx| {
+                        note.set_full_width(timeline.note_full_width, cx)
+                    });
+                }
                 library.update(cx, |library, cx| {
                     if let Some(timeline) = timeline {
                         library.set_clock(timeline.use_24_hour_time, timeline.timezone, cx);
@@ -621,7 +628,9 @@ impl WorkspaceView {
             chat,
             automations,
             navigation,
-            drawer: Default::default(),
+            home_sidebar: false,
+            page_sidebar: false,
+            page_width: Default::default(),
             query: startup_query(),
             page: first_page,
             generation: Generation::default(),
@@ -635,13 +644,10 @@ impl WorkspaceView {
             picker_open: false,
             sidebar_folders: Default::default(),
             new_folder_focus: cx.focus_handle().tab_stop(true),
-            drawer_focus: cx.focus_handle(),
-            drawer_press_inside: false,
+            sidebar_focus: cx.focus_handle(),
             return_focus: None,
             pending: None,
             pending_create: None,
-            titles: HashMap::new(),
-            title_order: VecDeque::new(),
             dirty: HashSet::new(),
             saving: HashMap::new(),
             recording: HashSet::new(),
@@ -672,6 +678,7 @@ impl WorkspaceView {
                 templates_subscription,
                 automations_subscription,
                 folders_subscription,
+                cx.observe_window_bounds(window, Self::window_bounds_changed),
             ],
         }
     }
@@ -1023,17 +1030,6 @@ impl WorkspaceView {
         self.pin_persistence = enabled;
     }
 
-    fn cache_title(&mut self, id: SessionId, title: Arc<str>) {
-        self.title_order.retain(|cached| cached != &id);
-        self.title_order.push_back(id.clone());
-        self.titles.insert(id, title);
-        if self.title_order.len() > 512
-            && let Some(oldest) = self.title_order.pop_front()
-        {
-            self.titles.remove(&oldest);
-        }
-    }
-
     pub fn open_session(&mut self, id: SessionId, cx: &mut Context<Self>) {
         self.navigate(Navigate::Open(Route::Session(id), false), cx);
     }
@@ -1089,6 +1085,10 @@ impl WorkspaceView {
 
     pub fn can_close(&mut self, cx: &mut Context<Self>) -> bool {
         self.may_leave(Leave::Close, cx)
+    }
+
+    pub fn can_open_settings(&mut self, cx: &mut Context<Self>) -> bool {
+        self.may_leave(Leave::Navigate, cx)
     }
 
     pub fn can_flush_to_close(
@@ -1257,7 +1257,10 @@ impl WorkspaceView {
             .current()
             .map(|tab| tab.route.clone())
             .unwrap_or(Route::Home);
-        self.close_drawer(cx);
+        self.page_sidebar = false;
+        self.folders
+            .update(cx, |folders, cx| folders.close_folder_menu(cx));
+        cx.emit(WorkspaceAction::SidebarChanged);
         self.chat
             .update(cx, |chat, cx| chat.set_route(route.clone(), cx));
         self.library.update(cx, |library, cx| {
@@ -1331,12 +1334,6 @@ impl WorkspaceView {
             Route::SharedSession(id) => cx.emit(WorkspaceAction::OpenShared(id.clone())),
             _ => {}
         }
-        self.titles.retain(|id, _| {
-            self.navigation
-                .tabs
-                .iter()
-                .any(|tab| tab.route == Route::Session(id.clone()))
-        });
         cx.notify();
     }
 
@@ -1612,6 +1609,7 @@ impl WorkspaceView {
                     return;
                 }
                 if let Ok(Some(timeline)) = timeline.try_recv() {
+                    this.set_note_full_width(timeline.note_full_width, cx);
                     this.library.update(cx, |library, cx| {
                         library.set_clock(timeline.use_24_hour_time, timeline.timezone, cx);
                         library.set_metadata(timeline.show_folder, timeline.show_tags, cx);
@@ -1737,11 +1735,7 @@ impl WorkspaceView {
         }
         self.return_focus = window.focused(cx);
         self.picker_open = true;
-        let offset = gpui::px(if self.current_route().custom_sidebar() {
-            2.
-        } else {
-            0.
-        });
+        let offset = gpui::px(if self.sidebar_expanded() { 2. } else { 0. });
         let active = match self.current_route() {
             Route::Session(id) => Some(id),
             _ => None,
@@ -1823,15 +1817,19 @@ impl WorkspaceView {
             && !modifiers.alt
             && !modifiers.shift
         {
-            if self.drawer.is_open() {
-                self.close_drawer(cx);
-            } else if self.chat.read(cx).is_open() {
+            cx.stop_propagation();
+            if self
+                .folders
+                .update(cx, |folders, cx| folders.close_folder_menu(cx))
+            {
+                return;
+            }
+            if self.chat.read(cx).is_open() {
                 self.chat
                     .update(cx, |chat, cx| chat.event(ChatEvent::Close, window, cx));
             } else {
                 self.leave_overlay(cx);
             }
-            cx.stop_propagation();
         }
     }
 
@@ -2046,7 +2044,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_folder_drawer_opens_only_on_request(cx: &mut gpui::TestAppContext) {
+    fn the_folder_sidebar_opens_only_on_request(cx: &mut gpui::TestAppContext) {
         use futures::executor::block_on;
 
         let directory = tempfile::tempdir().unwrap();

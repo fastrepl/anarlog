@@ -77,129 +77,437 @@ fn the_sidebar_toggle_stays_put_as_the_sidebar_opens_and_closes() {
 }
 
 #[test]
-fn the_sidebar_drawer_peeks_on_hover_and_holds_on_click() {
+fn the_sidebar_expands_beside_home_until_it_is_toggled_again() {
     let app = Harness::start();
     let bounds = |role, name| app.tree().find(role, name).raw().bounds().unwrap();
     let shown = || app.tree().try_find(Role::Navigation, "Workspace").is_some();
-    let toggle = center(bounds(Role::Button, "Show sidebar"));
-    let calendar = bounds(Role::Button, "Open calendar");
-    let away = gpui::point(gpui::px(calendar.x0 as f32 - 40.), toggle.y);
-    let timeline = bounds(Role::List, "Timeline");
+    for (width, height) in [(500., 606.), (1280., 800.)] {
+        resize(&app, width, height);
+        let toggle = bounds(Role::Button, "Show sidebar");
+        let list = bounds(Role::List, "Timeline");
+        let calendar = bounds(Role::Button, "Open calendar");
 
-    app.hover(toggle);
-    assert!(shown(), "hovering the toggle peeks");
-    assert_eq!(bounds(Role::List, "Timeline"), timeline, "over, not beside");
-    app.hover(center(bounds(Role::List, "Folders")));
-    assert!(shown(), "moving into the drawer keeps the peek");
-    app.hover(away);
-    assert!(!shown(), "leaving the drawer ends the peek");
+        app.hover(center(toggle));
+        assert!(!shown(), "hovering the toggle does not open it");
+        app.click(center(toggle));
+        let room = window_size(&app).0;
+        let navigation = bounds(Role::Navigation, "Workspace");
+        let beside = bounds(Role::List, "Timeline");
+        assert_eq!(bounds(Role::Button, "Hide sidebar"), toggle);
+        assert_eq!(navigation.y1, f64::from(height), "it reaches the bottom");
+        for name in ["Open calendar", "Record", "Ask anything"] {
+            let control = bounds(Role::Button, name);
+            assert!(
+                control.x0 > navigation.x1 && control.x1 <= f64::from(room),
+                "{name} {control:?} beside {navigation:?} at {width}"
+            );
+        }
+        assert!(
+            beside.x0 > navigation.x1,
+            "{beside:?} beside {navigation:?} at {width}"
+        );
+        assert_eq!((beside.y0, beside.y1), (list.y0, list.y1));
+        assert_eq!(beside.width(), list.width(), "Home keeps its width");
 
-    app.hover(toggle);
-    app.click(toggle);
-    app.hover(away);
-    assert!(shown(), "clicking while peeking holds the drawer");
-    app.click(toggle);
-    assert!(!shown(), "clicking again closes it");
-    app.hover(toggle);
-    assert!(
-        !shown(),
-        "the pointer left on the toggle does not reopen it"
-    );
-    app.hover(away);
+        let fixed =
+            || ["Hide sidebar", "Record", "Ask anything"].map(|name| bounds(Role::Button, name));
+        let controls = fixed();
+        let row = bounds(Role::Button, "Research");
+        let note = |tree: &crate::tree::Tree| {
+            tree.find(Role::List, "Timeline").items(Role::Button)[0]
+                .raw()
+                .bounds()
+                .unwrap()
+                .y0
+        };
+        let before = note(&app.tree());
+        app.wheel(center(beside), -60.);
+        assert!(note(&app.tree()) < before, "the list scrolls beside it");
+        assert_eq!(fixed(), controls);
+        assert_eq!(bounds(Role::Button, "Research"), row);
+        app.wheel(center(beside), 2000.);
 
-    app.click(toggle);
-    assert!(shown(), "clicking a closed toggle holds the drawer");
-    app.hover(away);
-    assert!(shown(), "a click before the slide ends still holds it");
-    app.click(away);
-    assert!(!shown(), "an outside click dismisses it");
-
-    app.keys(&["secondary-\\"]);
-    assert!(shown(), "the shortcut holds the drawer");
-    app.key_press("escape");
-    assert!(!shown(), "escape dismisses it");
-
-    show_sidebar(&app);
-    let row = center(bounds(Role::Button, "Research"));
-    app.pointer([
-        gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
-            button: gpui::MouseButton::Left,
-            position: row,
-            modifiers: gpui::Modifiers::default(),
-            click_count: 1,
-            first_mouse: false,
-        }),
-        gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
-            position: away,
-            pressed_button: Some(gpui::MouseButton::Left),
-            modifiers: gpui::Modifiers::default(),
-        }),
-        gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
-            button: gpui::MouseButton::Left,
-            position: away,
-            modifiers: gpui::Modifiers::default(),
-            click_count: 1,
-        }),
-    ]);
-    assert!(shown(), "a drag out of the drawer keeps it");
-    app.keys(&["secondary-n"]);
-    assert!(matches!(current_route(&app), Route::Session(_)));
-    assert!(!shown(), "a new note dismisses it");
-    app.open(Route::Home);
-
-    show_sidebar(&app);
-    app.press(app.tree().find(Role::Button, "Settings").id);
-    assert_eq!(current_route(&app), Route::settings("app"));
-    app.press(app.tree().find(Role::Button, "Go home").id);
-    assert!(!shown(), "navigating dismisses it");
+        app.click(gpui::point(
+            gpui::px((beside.x0 + 20.) as f32),
+            center(calendar).y,
+        ));
+        app.key_press("escape");
+        assert!(shown(), "using the page keeps it");
+        app.click(center(toggle));
+        assert!(!shown(), "clicking the toggle again closes it");
+        assert_eq!(bounds(Role::List, "Timeline"), list);
+        assert_eq!(bounds(Role::Button, "Open calendar"), calendar);
+    }
 }
 
 #[test]
-fn hiding_the_drawer_as_it_slides_over_a_note_does_not_also_go_home() {
+fn the_window_makes_room_for_the_sidebar_and_only_takes_back_what_it_added() {
     let app = Harness::start();
-    let note = Route::Session(SessionId("s-sync".into()));
-    app.open(note.clone());
-    app.keys(&["secondary-\\"]);
-    let toggle = center(
-        app.tree()
-            .find(Role::Button, "Hide sidebar")
+    let toggle = || app.keys(&["secondary-\\"]);
+    for (closed, open) in [(500., 709.), (600., 709.), (709., 709.), (910., 910.)] {
+        resize(&app, closed, 606.);
+        toggle();
+        assert_eq!(window_size(&app), (open, 606.), "opened at {closed}");
+        toggle();
+        assert_eq!(window_size(&app), (closed, 606.), "closed again");
+    }
+
+    resize(&app, 500., 606.);
+    toggle();
+    resize(&app, 800., 606.);
+    toggle();
+    assert_eq!(window_size(&app), (800., 606.), "a new width is kept");
+
+    resize(&app, 500., 606.);
+    toggle();
+    resize(&app, 709., 700.);
+    toggle();
+    assert_eq!(window_size(&app), (500., 700.), "a new height is kept");
+}
+
+#[test]
+fn the_window_keeps_its_size_across_pages_until_the_home_sidebar_closes() {
+    let app = Harness::start();
+    resize(&app, 500., 606.);
+    show_sidebar(&app);
+    app.open(Route::Session(SessionId("s-sync".into())));
+    assert_eq!(window_size(&app).0, 709.);
+    app.keys(&["secondary-\\", "secondary-\\"]);
+    assert_eq!(
+        window_size(&app).0,
+        709.,
+        "a note's sidebar leaves it alone"
+    );
+    app.open(Route::Home);
+    app.press(app.tree().find(Role::Button, "Hide sidebar").id);
+    assert_eq!(window_size(&app).0, 500.);
+
+    show_sidebar(&app);
+    app.open(Route::Session(SessionId("s-sync".into())));
+    resize(&app, 500., 606.);
+    assert_eq!(window_size(&app).0, 500., "a note can still be narrow");
+    app.open(Route::Home);
+    assert_eq!(window_size(&app).0, 709.);
+}
+
+#[test]
+fn quick_sidebar_toggles_settle_on_the_last_state() {
+    let app = Harness::start();
+    let toggle = |times| {
+        for _ in 0..times {
+            app.app.update(|cx| {
+                app.window
+                    .update(cx, |root, _, cx| {
+                        root.workspace()
+                            .clone()
+                            .update(cx, |workspace, cx| workspace.toggle_sidebar(cx))
+                    })
+                    .unwrap()
+            });
+        }
+        app.settle();
+    };
+    resize(&app, 500., 606.);
+    toggle(2);
+    assert_eq!(window_size(&app), (500., 606.));
+    toggle(3);
+    assert_eq!(window_size(&app), (709., 606.));
+    toggle(2);
+    assert_eq!(window_size(&app), (709., 606.));
+    toggle(1);
+    assert_eq!(window_size(&app), (500., 606.));
+}
+
+#[test]
+fn the_room_for_the_sidebar_follows_the_screen_the_window_is_on() {
+    let app = Harness::start();
+    let screen = |width| {
+        app.platform
+            .screen
+            .set(gpui::size(gpui::px(width), gpui::px(800.)));
+    };
+    screen(600.);
+    resize(&app, 500., 606.);
+    show_sidebar(&app);
+    assert_eq!(window_size(&app).0, 600.);
+    screen(1920.);
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |_, window, cx| window.bounds_changed(cx))
+            .unwrap()
+    });
+    app.settle();
+    assert_eq!(window_size(&app).0, 709.);
+    app.press(app.tree().find(Role::Button, "Hide sidebar").id);
+    assert_eq!(window_size(&app).0, 500.);
+}
+
+#[test]
+fn clicking_inside_floating_chat_beside_the_sidebar_keeps_it_open() {
+    use desktop_gpui::chat::state::ChatEvent;
+    let app = Harness::start();
+    show_sidebar(&app);
+    app.chat(|chat, window, cx| chat.event(ChatEvent::OpenRightPanel, window, cx));
+    resize(&app, 900., 606.);
+    let bounds = |role, name| app.tree().find(role, name).raw().bounds().unwrap();
+    let chat = bounds(Role::Complementary, "Chat");
+    assert!(chat.x0 < bounds(Role::List, "Timeline").x1, "it floats");
+    app.click(center(bounds(Role::MultilineTextInput, "Chat draft")));
+    app.click(center(bounds(Role::Complementary, "Chat")));
+    let chat = bounds(Role::Complementary, "Chat");
+    app.click(gpui::point(
+        center(chat).x,
+        gpui::px((chat.y0 - 20.) as f32),
+    ));
+    assert!(app.tree().try_find(Role::Complementary, "Chat").is_none());
+}
+
+#[test]
+fn a_maximized_window_makes_room_for_the_sidebar_once_restored() {
+    let app = Harness::start();
+    let maximize = |maximized, width, height| {
+        app.platform
+            .window(app.window.into())
+            .borrow_mut()
+            .maximized = maximized;
+        resize(&app, width, height);
+    };
+    maximize(true, 640., 1080.);
+    show_sidebar(&app);
+    assert_eq!(window_size(&app), (640., 1080.));
+    maximize(false, 500., 606.);
+    assert_eq!(window_size(&app), (709., 606.));
+    maximize(true, 1920., 1080.);
+    app.press(app.tree().find(Role::Button, "Hide sidebar").id);
+    assert_eq!(window_size(&app), (1920., 1080.));
+    maximize(false, 709., 606.);
+    assert_eq!(window_size(&app), (500., 606.));
+}
+
+#[test]
+fn settings_makes_room_for_its_page_and_returning_restores_the_window() {
+    let app = Harness::start();
+    let settings = |width: f32| {
+        app.keys(&["secondary-,"]);
+        let navigation = app
+            .tree()
+            .find(Role::Navigation, "Settings")
             .raw()
             .bounds()
-            .unwrap(),
-    );
-    app.keys(&["secondary-\\"]);
-    let shortcut = if cfg!(target_os = "macos") {
-        "cmd-\\"
-    } else {
-        "ctrl-\\"
+            .unwrap();
+        let page = f64::from(window_size(&app).0) - (navigation.x1 + navigation.x0) - 1.;
+        assert!(page >= 500., "{page} from {width}");
     };
-    let modifiers = gpui::Modifiers::default();
-    app.pointer([
-        gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
-            keystroke: gpui::Keystroke::parse(shortcut).unwrap(),
-            is_held: false,
-            prefer_character_input: false,
-        }),
-        gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
-            button: gpui::MouseButton::Left,
-            position: toggle,
-            modifiers,
-            click_count: 1,
-            first_mouse: false,
-        }),
-        gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
-            button: gpui::MouseButton::Left,
-            position: toggle,
-            modifiers,
-            click_count: 1,
-        }),
-    ]);
-    assert_eq!(current_route(&app), note);
-    assert!(app.tree().try_find(Role::Navigation, "Workspace").is_none());
+    let back = || app.press(app.tree().find(Role::Button, "Go home").id);
+    for (before, during) in [(500., 725.), (600., 725.), (725., 725.), (910., 910.)] {
+        resize(&app, before, 606.);
+        settings(before);
+        assert_eq!(window_size(&app), (during, 606.), "opened at {before}");
+        for section in ["Shortcuts", "Voice", "General"] {
+            app.press(app.tree().find(Role::Button, section).id);
+            assert_eq!(window_size(&app).0, during, "{section}");
+        }
+        back();
+        assert_eq!(window_size(&app), (before, 606.), "returned");
+    }
+
+    resize(&app, 500., 606.);
+    settings(500.);
+    resize(&app, 800., 606.);
+    back();
+    assert_eq!(window_size(&app).0, 800., "a new width is kept");
+
+    resize(&app, 500., 900.);
+    settings(500.);
+    app.press(app.tree().find(Role::Button, "Calendar").id);
+    assert_eq!(window_size(&app).0, 725., "it already has room");
+    app.open(Route::Home);
+    assert_eq!(window_size(&app).0, 500.);
 }
 
 #[test]
-fn closing_the_drawer_from_the_keyboard_drops_its_folder_menu() {
+fn pages_with_a_list_make_room_for_their_content_and_returning_restores_the_window() {
+    let app = Harness::start();
+    let pages = [
+        Route::Calendar,
+        Route::Templates,
+        Route::Automations,
+        Route::Folders,
+        Route::Contacts,
+    ];
+    for page in &pages {
+        for (before, during) in [(500., 709.), (709., 709.), (910., 910.)] {
+            resize(&app, before, 606.);
+            app.open(page.clone());
+            assert_eq!(window_size(&app), (during, 606.), "{page:?} at {before}");
+            app.open(Route::Home);
+            assert_eq!(window_size(&app), (before, 606.), "back from {page:?}");
+        }
+    }
+
+    resize(&app, 500., 606.);
+    for page in &pages {
+        app.open(page.clone());
+        assert_eq!(window_size(&app).0, 709., "moved on to {page:?}");
+    }
+    app.keys(&["secondary-,"]);
+    assert_eq!(window_size(&app).0, 725.);
+    app.press(app.tree().find(Role::Button, "Go home").id);
+    app.open(Route::Session(SessionId("s-sync".into())));
+    assert_eq!(window_size(&app).0, 500., "a note has no list");
+
+    app.open(Route::Calendar);
+    resize(&app, 800., 606.);
+    app.open(Route::Templates);
+    app.open(Route::Home);
+    assert_eq!(window_size(&app).0, 800., "a new width is kept");
+
+    resize(&app, 500., 606.);
+    show_sidebar(&app);
+    app.open(Route::Templates);
+    assert_eq!(window_size(&app).0, 709.);
+    app.open(Route::Home);
+    assert_eq!(window_size(&app).0, 709., "Home still shows its folders");
+    app.press(app.tree().find(Role::Button, "Hide sidebar").id);
+    assert_eq!(window_size(&app).0, 500.);
+}
+
+#[test]
+fn docked_chat_leaves_room_for_a_page_with_a_list() {
+    use desktop_gpui::chat::state::ChatEvent;
+    let app = Harness::start();
+    app.chat(|chat, window, cx| chat.event(ChatEvent::OpenRightPanel, window, cx));
+    for page in [Route::Calendar, Route::Templates] {
+        app.open(page.clone());
+        for (width, docked) in [(1280., true), (1029., true), (1028., false), (709., false)] {
+            resize(&app, width, 606.);
+            let chat = app.tree().find(Role::Complementary, "Chat").raw().bounds();
+            let chat = chat.unwrap();
+            assert!(chat.x0 >= 209., "{chat:?} on {page:?} at {width}");
+            let beside = chat.x1 >= f64::from(width) - 1. && chat.y0 < 1.;
+            assert_eq!(beside, docked, "{chat:?} on {page:?} at {width}");
+            assert!(
+                !docked || chat.x0 >= 709.,
+                "{chat:?} on {page:?} at {width}"
+            );
+        }
+    }
+}
+
+#[test]
+fn settings_opened_from_a_notice_makes_room_for_its_page() {
+    let app = Harness::start();
+    let add = app.until("the transcription notice", |tree| {
+        Some(
+            tree.try_find(Role::Status, "Transcription provider needed")?
+                .try_find(Role::Button, "Add")?
+                .id,
+        )
+    });
+    resize(&app, 500., 606.);
+    app.press(add);
+    app.tree().find(Role::Navigation, "Settings");
+    assert_eq!(window_size(&app).0, 725.);
+    app.press(app.tree().find(Role::Button, "Go home").id);
+    assert_eq!(window_size(&app).0, 500.);
+}
+
+#[test]
+fn returning_from_settings_keeps_the_room_made_for_the_home_sidebar() {
+    let app = Harness::start();
+    resize(&app, 500., 606.);
+    show_sidebar(&app);
+    app.press(app.tree().find(Role::Button, "Settings").id);
+    assert_eq!(window_size(&app).0, 725.);
+    app.press(app.tree().find(Role::Button, "Go home").id);
+    assert_eq!(window_size(&app).0, 709.);
+    app.press(app.tree().find(Role::Button, "Hide sidebar").id);
+    assert_eq!(window_size(&app).0, 500.);
+
+    show_sidebar(&app);
+    app.open(Route::Session(SessionId("s-sync".into())));
+    resize(&app, 500., 606.);
+    app.keys(&["secondary-,"]);
+    assert_eq!(window_size(&app).0, 725.);
+    app.press(app.tree().find(Role::Button, "Go home").id);
+    assert_eq!(window_size(&app).0, 709.);
+    app.press(app.tree().find(Role::Button, "Hide sidebar").id);
+    assert_eq!(window_size(&app).0, 500.);
+}
+
+#[test]
+fn settings_opened_while_maximized_gets_its_room_once_restored() {
+    let app = Harness::start();
+    let maximize = |maximized, width| {
+        app.platform
+            .window(app.window.into())
+            .borrow_mut()
+            .maximized = maximized;
+        resize(&app, width, 606.);
+    };
+    app.platform
+        .screen
+        .set(gpui::size(gpui::px(700.), gpui::px(800.)));
+    maximize(true, 700.);
+    app.keys(&["secondary-,"]);
+    assert_eq!(window_size(&app).0, 700.);
+    maximize(false, 500.);
+    assert_eq!(window_size(&app).0, 700., "as wide as the screen allows");
+    app.press(app.tree().find(Role::Button, "Go home").id);
+    assert_eq!(window_size(&app).0, 500.);
+}
+
+#[test]
+fn home_keeps_its_sidebar_while_other_pages_start_without_one() {
+    let app = Harness::start();
+    let shown = || app.tree().try_find(Role::Navigation, "Workspace").is_some();
+    show_sidebar(&app);
+    app.keys(&["secondary-n"]);
+    assert!(matches!(current_route(&app), Route::Session(_)));
+    assert!(!shown(), "a note opens at full width");
+    app.keys(&["secondary-\\"]);
+    let tree = app.tree();
+    let toggle = tree.find(Role::Button, "Hide sidebar").raw().bounds();
+    let home = tree.find(Role::Button, "Home").raw().bounds();
+    assert!(toggle.unwrap().x1 <= home.unwrap().x0);
+    app.press(tree.find(Role::Button, "Home").id);
+    assert!(shown(), "Home is as it was left");
+    app.keys(&["secondary-n"]);
+    assert!(!shown(), "the last note's sidebar was for that visit");
+    app.open(Route::Home);
+    app.keys(&["secondary-\\"]);
+    assert!(!shown());
+    app.keys(&["secondary-n"]);
+    app.open(Route::Home);
+    assert!(!shown());
+}
+
+#[test]
+fn escape_closes_a_folder_menu_before_the_chat_and_leaves_the_sidebar() {
+    use desktop_gpui::chat::state::ChatEvent;
+    let app = Harness::start();
+    show_sidebar(&app);
+    app.chat(|chat, window, cx| chat.event(ChatEvent::OpenRightPanel, window, cx));
+    let research = app
+        .tree()
+        .find(Role::List, "Folders")
+        .find(Role::Button, "Research")
+        .find(Role::Button, "Folder actions")
+        .id;
+    app.press(research);
+    app.tree().find(Role::MenuItem, "Delete folder");
+    app.key_press("escape");
+    let tree = app.tree();
+    assert!(tree.try_find(Role::MenuItem, "Delete folder").is_none());
+    tree.find(Role::Complementary, "Chat");
+    app.key_press("escape");
+    let tree = app.tree();
+    assert!(tree.try_find(Role::Complementary, "Chat").is_none());
+    tree.find(Role::Navigation, "Workspace");
+}
+
+#[test]
+fn closing_the_sidebar_from_the_keyboard_drops_its_folder_menu() {
     let app = Harness::start();
     show_sidebar(&app);
     app.press(
@@ -221,8 +529,9 @@ fn closing_the_drawer_from_the_keyboard_drops_its_folder_menu() {
 }
 
 #[test]
-fn a_folder_dialog_on_a_folder_page_is_not_covered_by_the_drawer() {
+fn escape_leaves_a_folder_page_reached_with_a_folder_menu_open() {
     let app = Harness::start();
+    app.open(Route::Folder("f-northwind".into()));
     app.open(Route::Folder("f-research".into()));
     show_sidebar(&app);
     app.press(
@@ -232,11 +541,11 @@ fn a_folder_dialog_on_a_folder_page_is_not_covered_by_the_drawer() {
             .find(Role::Button, "Folder actions")
             .id,
     );
-    app.press(app.tree().find(Role::MenuItem, "Delete folder").id);
-    app.keys(&["secondary-\\"]);
-    let tree = app.tree();
-    assert_eq!(tree.root().items(Role::Dialog).len(), 1);
-    assert!(tree.try_find(Role::Navigation, "Workspace").is_none());
+    app.tree().find(Role::MenuItem, "Delete folder");
+    app.keys(&["secondary-["]);
+    assert_eq!(current_route(&app), Route::Folder("f-northwind".into()));
+    app.key_press("escape");
+    assert_ne!(current_route(&app), Route::Folder("f-northwind".into()));
 }
 
 #[test]
@@ -327,12 +636,7 @@ fn the_new_folder_button_opens_from_the_keyboard() {
 fn a_new_folder_accepts_the_default_and_commits_only_nonempty_names_on_blur() {
     let app = Harness::start_with_fixtures(false);
     app.press(app.tree().find(Role::Button, "Show sidebar").id);
-    let begin = || {
-        if app.tree().try_find(Role::Button, "New folder").is_none() {
-            show_sidebar(&app);
-        }
-        app.press(app.tree().find(Role::Button, "New folder").id)
-    };
+    let begin = || app.press(app.tree().find(Role::Button, "New folder").id);
     let outside = gpui::point(gpui::px(340.), gpui::px(150.));
     begin();
     app.key_press("enter");
@@ -344,8 +648,6 @@ fn a_new_folder_accepts_the_default_and_commits_only_nonempty_names_on_blur() {
     begin();
     assert_eq!(app.tree().focused().value(), Some("New folder 2"));
     app.click(outside);
-    assert!(app.tree().try_find(Role::Navigation, "Workspace").is_none());
-    show_sidebar(&app);
     app.until("the unique name on blur", |tree| {
         tree.try_find(Role::List, "Folders")?
             .try_find(Role::Button, "New folder 2")
@@ -355,7 +657,6 @@ fn a_new_folder_accepts_the_default_and_commits_only_nonempty_names_on_blur() {
     app.key_press("backspace");
     assert_eq!(app.tree().focused().value(), Some(""));
     app.click(outside);
-    show_sidebar(&app);
     let tree = app.tree();
     let folders = tree.find(Role::List, "Folders");
     assert_eq!(
@@ -456,7 +757,7 @@ fn a_scrolled_folder_tree_reveals_the_input_then_the_saved_row() {
 }
 
 #[test]
-fn the_folder_drawer_stays_closed_until_requested_as_folders_come_and_go() {
+fn the_folder_sidebar_stays_closed_until_requested_as_folders_come_and_go() {
     use desktop_gpui::workspace::folders;
     let app = Harness::start_with_fixtures(false);
     app.tree().find(Role::Button, "Show sidebar");
@@ -485,7 +786,7 @@ fn the_folder_drawer_stays_closed_until_requested_as_folders_come_and_go() {
             .receive(),
     )
     .unwrap();
-    app.until("Ideas gone from the open drawer", |tree| {
+    app.until("Ideas gone from the open sidebar", |tree| {
         tree.try_find(Role::List, "Folders")?
             .try_find(Role::Button, "Ideas")
             .is_none()
@@ -1406,23 +1707,20 @@ fn home_starts_in_the_title_row_only_clear_of_its_controls() {
         "{timeline:?} scrolls between the {row}px row and {record:?}"
     );
 
-    app.press(app.tree().find(Role::Button, "Show sidebar").id);
-    app.tree().find(Role::Navigation, "Workspace");
-    assert_eq!(bounds(Role::Button, "Hide sidebar"), toggle);
-    assert_eq!(bounds(Role::Heading, "Upcoming"), upcoming);
-    assert_eq!(bounds(Role::List, "Timeline"), timeline);
-    assert_eq!(bounds(Role::Button, "Open calendar"), calendar);
+    show_sidebar(&app);
+    let navigation = bounds(Role::Navigation, "Workspace");
+    let upcoming = bounds(Role::Heading, "Upcoming");
+    assert!(
+        upcoming.x0 > navigation.x1 && upcoming.y0 < toggle.y1,
+        "{upcoming:?} stays in the title row beside {navigation:?}"
+    );
+    assert_eq!(
+        center(bounds(Role::Button, "Open calendar")).y,
+        center(toggle).y
+    );
     app.press(app.tree().find(Role::Button, "Hide sidebar").id);
 
-    app.app.update(|cx| {
-        app.window
-            .update(cx, |_, window, cx| {
-                window.resize(gpui::size(gpui::px(600.), gpui::px(600.)));
-                window.bounds_changed(cx);
-            })
-            .unwrap()
-    });
-    app.settle();
+    resize(&app, 600., 600.);
     let toggle = bounds(Role::Button, "Show sidebar");
     let upcoming = bounds(Role::Heading, "Upcoming");
     assert!(upcoming.y0 < toggle.y1, "{upcoming:?} beside {toggle:?}");
@@ -1681,17 +1979,23 @@ fn folder_header_actions_line_up_with_the_note_toolbar() {
         app.open(Route::Session(SessionId("s-critique".into())));
         app.settle();
         let (note_share, note_more) = actions(&app);
+        let note_width = window_size(&app).0;
         app.open(Route::Folders);
         open_research_settings(&app);
         let (share, more) = actions(&app);
+        let from_right = |button, width| {
+            let center = center(button);
+            (gpui::px(width) - center.x, center.y)
+        };
+        let folder_width = window_size(&app).0;
         assert_eq!(
             (share.size(), more.size()),
             (note_share.size(), note_more.size()),
             "{width}"
         );
         assert_eq!(
-            (center(share), center(more)),
-            (center(note_share), center(note_more)),
+            [share, more].map(|button| from_right(button, folder_width)),
+            [note_share, note_more].map(|button| from_right(button, note_width)),
             "{width}"
         );
         let name = folder_name(&app.tree()).id;
@@ -1711,6 +2015,29 @@ fn current_route(app: &Harness) -> Route {
     app.app.update(|cx| {
         app.window
             .update(cx, |root, _, cx| root.workspace().read(cx).current_route())
+            .unwrap()
+    })
+}
+
+fn resize(app: &Harness, width: f32, height: f32) {
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |_, window, cx| {
+                window.resize(gpui::size(gpui::px(width), gpui::px(height)));
+                window.bounds_changed(cx);
+            })
+            .unwrap()
+    });
+    app.settle();
+}
+
+fn window_size(app: &Harness) -> (f32, f32) {
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |_, window, _| {
+                let size = window.viewport_size();
+                (f32::from(size.width), f32::from(size.height))
+            })
             .unwrap()
     })
 }
@@ -1828,7 +2155,7 @@ fn the_navigation_keeps_folders_and_settings_and_the_other_pages_open_elsewhere(
             navigation.outline()
         );
     }
-    app.key_press("escape");
+    app.press(tree.find(Role::Button, "Hide sidebar").id);
     assert!(app.tree().try_find(Role::Navigation, "Workspace").is_none());
 
     let calendar = app
@@ -1969,25 +2296,38 @@ fn opening_a_note_from_home_with_the_right_panel_open_keeps_its_sidebar_hidden()
 }
 
 #[test]
-fn the_folder_drawer_opens_over_the_right_panel_without_resizing_it() {
+fn the_sidebar_and_docked_chat_leave_room_for_the_page_between_them() {
     use desktop_gpui::chat::state::ChatEvent;
     let app = Harness::start();
+    let bounds = |role, name| app.tree().find(role, name).raw().bounds().unwrap();
     app.chat(|chat, window, cx| chat.event(ChatEvent::OpenRightPanel, window, cx));
-    let chat = |app: &Harness| {
-        app.tree()
-            .find(Role::Complementary, "Chat")
-            .raw()
-            .bounds()
-            .unwrap()
-    };
-    let panel = chat(&app);
     show_sidebar(&app);
-    assert_eq!(chat(&app), panel);
-    app.chat(|chat, window, cx| chat.event(ChatEvent::Close, window, cx));
-    app.tree().find(Role::Navigation, "Workspace");
-    app.key_press("escape");
-    assert!(app.tree().try_find(Role::Navigation, "Workspace").is_none());
-    app.tree().find(Role::Button, "Show sidebar");
+    for (width, docked) in [(1280., true), (1029., true), (1028., false), (709., false)] {
+        resize(&app, width, 606.);
+        let navigation = bounds(Role::Navigation, "Workspace");
+        let list = bounds(Role::List, "Timeline");
+        let chat = bounds(Role::Complementary, "Chat");
+        assert!(list.x0 > navigation.x1 && list.width() > 480., "{list:?}");
+        assert!(chat.x0 > navigation.x1, "{chat:?} at {width}");
+        assert_eq!(chat.x0 >= list.x1, docked, "{chat:?} at {width}");
+    }
+    app.press(app.tree().find(Role::Button, "Hide sidebar").id);
+    for (width, docked) in [(1280., true), (820., true), (819., false), (500., false)] {
+        resize(&app, width, 606.);
+        let list = bounds(Role::List, "Timeline");
+        let chat = bounds(Role::Complementary, "Chat");
+        assert!(list.width() > 480., "{list:?} at {width}");
+        assert_eq!(chat.x0 >= list.x1, docked, "{chat:?} at {width}");
+    }
+    resize(&app, 910., 606.);
+    let chat = bounds(Role::Complementary, "Chat");
+    let start = gpui::point(gpui::px(chat.x0 as f32 + 1.), center(chat).y);
+    app.drag(start, gpui::point(gpui::px(200.), start.y));
+    let dragged = bounds(Role::Complementary, "Chat");
+    assert!(
+        dragged.x0 < chat.x0 && dragged.x0 >= 500.,
+        "{dragged:?} was {chat:?}"
+    );
 }
 
 #[test]
@@ -2137,7 +2477,6 @@ fn the_note_picker_blocks_docked_chat_actions() {
 
 #[test]
 fn the_docked_chat_divider_resizes_from_the_note_title_row() {
-    use gpui::{MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput};
     let app = Harness::start();
     app.open(Route::Session(SessionId("s-critique".into())));
     app.chat(|chat, window, cx| {
@@ -2156,30 +2495,7 @@ fn the_docked_chat_divider_resizes_from_the_note_title_row() {
     let home = tree.find(Role::Button, "Home").raw().bounds().unwrap();
     let start = gpui::point(gpui::px(chat.x0 as f32 + 1.), center(home).y);
     let end = start - gpui::point(gpui::px(50.), gpui::px(0.));
-    app.hover(start);
-    let motion = |position| {
-        PlatformInput::MouseMove(MouseMoveEvent {
-            position,
-            pressed_button: Some(MouseButton::Left),
-            ..Default::default()
-        })
-    };
-    app.pointer([
-        PlatformInput::MouseDown(MouseDownEvent {
-            position: start,
-            button: MouseButton::Left,
-            click_count: 1,
-            ..Default::default()
-        }),
-        motion(start - gpui::point(gpui::px(10.), gpui::px(0.))),
-        motion(end),
-        PlatformInput::MouseUp(MouseUpEvent {
-            position: end,
-            button: MouseButton::Left,
-            click_count: 1,
-            ..Default::default()
-        }),
-    ]);
+    app.drag(start, end);
     let tree = app.tree();
     let resized = tree
         .find(Role::Complementary, "Chat")

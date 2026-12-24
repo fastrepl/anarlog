@@ -11,15 +11,6 @@ use super::failure;
 
 const APT_INSTALL: [&str; 4] = ["install", "--yes", "--no-remove", "--no-install-recommends"];
 
-const PROMPT_ARGS: [&[&str]; 2] = [
-    &[
-        "--password",
-        "--title=Authentication Required",
-        "--text=Enter your password to install the update:",
-    ],
-    &["--password", "Enter your password to install the update:"],
-];
-
 struct Programs<'a> {
     apt_get: &'a str,
     env: &'a str,
@@ -268,7 +259,18 @@ fn non_interactive_auth_unavailable() -> ServiceError {
 }
 
 fn ask_password(programs: &Programs) -> Result<Option<String>> {
-    for (program, args) in programs.prompts.into_iter().zip(PROMPT_ARGS) {
+    let locale = crate::i18n::active_locale();
+    let title = crate::i18n::t_for(locale, "Authentication Required");
+    let text = crate::i18n::t_for(locale, "Enter your password to install the update:");
+    let prompt_args = [
+        vec![
+            "--password".to_owned(),
+            format!("--title={title}"),
+            format!("--text={text}"),
+        ],
+        vec!["--password".to_owned(), text.into_owned()],
+    ];
+    for (program, args) in programs.prompts.into_iter().zip(prompt_args) {
         let Ok(output) = crate::platform::process::command(program)
             .args(args)
             .output()

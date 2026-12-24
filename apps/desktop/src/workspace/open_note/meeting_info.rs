@@ -587,7 +587,7 @@ impl MeetingInfo {
         self.viewer = crate::product::account::current(cx)
             .user
             .map(|user| user.id);
-        let reply = self.runtime.watch_query(
+        let reply = self.runtime.follow_query(
             format!("SELECT info.*, {PROFILE_SQL} AS profile FROM ({INFO_QUERY}) info"),
             vec![json!(self.session), json!(self.viewer)],
         );

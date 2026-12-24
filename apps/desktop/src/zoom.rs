@@ -153,12 +153,12 @@ pub fn set(factor: f32, cx: &mut App) {
             .borrow_mut()
             .retain(|(handle, _)| windows.contains(handle));
         for handle in windows {
-            let base = min_sizes
-                .borrow()
-                .iter()
-                .find_map(|(window, base)| (*window == handle).then_some(*base));
             let _ = handle.update(cx, |_, window, cx| {
                 window.bounds_changed(cx);
+                let base = min_sizes
+                    .borrow()
+                    .iter()
+                    .find_map(|(window, base)| (*window == handle).then_some(*base));
                 if let Some(base) = base {
                     fit_min_size(window, base, factor, cx);
                 }
@@ -167,7 +167,22 @@ pub fn set(factor: f32, cx: &mut App) {
     });
 }
 
-fn fit_min_size(window: &mut Window, base: Size<Pixels>, factor: f32, cx: &App) {
+pub(crate) fn set_min_width(window: &mut Window, width: Pixels, cx: &App) -> Pixels {
+    let mut base = size(width, px(0.));
+    if let Some(zoom) = cx.try_global::<Zoom>()
+        && let Some((_, saved)) = zoom
+            .min_sizes
+            .borrow_mut()
+            .iter_mut()
+            .find(|(handle, _)| *handle == window.window_handle())
+    {
+        saved.width = width;
+        base = *saved;
+    }
+    apply_min_size(window, base, factor(cx), cx).width
+}
+
+fn apply_min_size(window: &mut Window, base: Size<Pixels>, factor: f32, cx: &App) -> Size<Pixels> {
     let area = window
         .display(cx)
         .map(|display| display.visible_bounds().size);
@@ -176,7 +191,14 @@ fn fit_min_size(window: &mut Window, base: Size<Pixels>, factor: f32, cx: &App) 
     if let Err(error) = crate::platform::windows::set_min_size(window, minimum, native_scale) {
         tracing::debug!(%error, "window minimum size is unchanged");
     }
-    let needed = minimum.map(|length| length / factor);
+    minimum.map(|length| length / factor)
+}
+
+fn fit_min_size(window: &mut Window, base: Size<Pixels>, factor: f32, cx: &App) {
+    let needed = apply_min_size(window, base, factor, cx);
+    if window.is_fullscreen() || window.is_maximized() {
+        return;
+    }
     let viewport = window.viewport_size();
     if viewport.width < needed.width || viewport.height < needed.height {
         window.resize(size(
@@ -211,14 +233,6 @@ pub fn sidebar_min_width(cx: &App) -> Pixels {
 
 pub fn window_controls_top(cx: &App) -> Pixels {
     px((23. / factor(cx) - 14.).max(0.))
-}
-
-pub fn drawer_inset(cx: &App) -> Pixels {
-    if cfg!(target_os = "macos") {
-        px(8. / factor(cx))
-    } else {
-        px(4.)
-    }
 }
 
 pub fn title_bar_height(cx: &App) -> Pixels {
@@ -327,6 +341,32 @@ mod tests {
         assert_eq!(Zoom::load(path).factor.get(), 1.);
         let changes = main.update(cx, |probe, _, _| probe.bounds_changes).unwrap();
         assert_eq!(changes, 4);
+    }
+
+    #[gpui::test]
+    fn a_zoom_step_fits_the_minimum_set_while_it_applies(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        cx.update(|cx| cx.set_global(Zoom::load(dir.path().join("zoom.json"))));
+        let window = cx.add_window(|window, cx| {
+            cx.observe_window_bounds(window, |_, window, cx| {
+                set_min_width(window, px(709.), cx);
+            })
+            .detach();
+            window.resize(size(px(500.), px(606.)));
+            Probe { bounds_changes: 0 }
+        });
+        cx.update(|cx| {
+            cx.global::<Zoom>()
+                .min_sizes
+                .borrow_mut()
+                .push((window.into(), size(px(500.), px(500.))));
+            apply(Step::Out, cx);
+        });
+        cx.run_until_parked();
+        let width = window
+            .update(cx, |_, window, _| window.bounds().size.width)
+            .unwrap();
+        assert!((f32::from(width) - 709.).abs() < 1., "{width:?}");
     }
 
     #[gpui::test]

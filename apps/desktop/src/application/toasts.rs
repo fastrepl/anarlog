@@ -362,6 +362,18 @@ pub fn dismiss(id: &str, cx: &mut App) {
     });
 }
 
+pub(crate) fn relabel(id: &str, message: impl Into<Localized>, cx: &mut App) {
+    let Some(store) = cx.try_global::<ToastStore>().map(|store| store.0.clone()) else {
+        return;
+    };
+    store.update(cx, |toasts, cx| {
+        if let Some(item) = toasts.items.iter_mut().find(|item| item.toast.id == id) {
+            (item.toast.message, item.toast.locale) = message.into().parts();
+            cx.notify();
+        }
+    });
+}
+
 pub fn error(message: impl Into<SharedString>, cx: &mut App) {
     let message = message.into();
     show(Toast::error(message.clone()).id(message), cx);
@@ -1302,6 +1314,16 @@ impl Render for Toasts {
 mod tests {
     use super::*;
 
+    struct ToastHost {
+        toasts: Entity<Toasts>,
+    }
+
+    impl Render for ToastHost {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(self.toasts.clone())
+        }
+    }
+
     fn store() -> Toasts {
         Toasts {
             items: Vec::new(),
@@ -1593,23 +1615,65 @@ mod tests {
     }
 
     #[test]
+    fn a_toast_announces_a_translation_only_when_its_whole_message_is_translated() {
+        use anlg_camera_watermark_core::{CameraApp, CameraGuidance, CameraGuidanceKind};
+        use gpui::{Role, size};
+
+        use crate::i18n::LocalizedText;
+        use crate::meeting::{camera, live::join_sentences};
+
+        let window = crate::ui::a11y::TestA11yWindow::open(
+            size(px(800.), px(600.)),
+            |cx| cx.set_global(crate::i18n::LocaleState::default()),
+            |_, cx| ToastHost {
+                toasts: install(cx),
+            },
+        );
+        let announced = |role, text: &str| {
+            let tree = window.draw_tree();
+            tree.find(role, text).raw().language().map(str::to_owned)
+        };
+
+        let guidance = CameraGuidance {
+            session_id: "s1".into(),
+            kind: CameraGuidanceKind::PickCamera,
+            app: CameraApp::Zoom,
+        };
+        for locale in ["ru", "ko"] {
+            window.set_locale(locale);
+            window.update_view(|_, _, cx| camera::show_guidance_toast(&guidance, cx));
+            let (text, language) = camera::guidance_message_for_locale(&guidance, locale);
+            assert_eq!(announced(Role::Status, &text).as_deref(), Some(language));
+        }
+        assert_eq!(camera::guidance_message_for_locale(&guidance, "ru").1, "ru");
+
+        let korean = LocalizedText {
+            text: "합성 문장.",
+            locale: "ko",
+        };
+        let english = LocalizedText::english("Synthetic sentence.");
+        for (first, second, language) in [
+            (korean, korean, "ko"),
+            (korean, english, "en"),
+            (english, korean, "en"),
+        ] {
+            let notice = join_sentences(first, second);
+            window.update_view(|_, _, cx| localized_info(notice.clone(), cx));
+            assert_eq!(
+                announced(Role::Status, &notice.0).as_deref(),
+                Some(language)
+            );
+        }
+    }
+
+    #[test]
     fn interrupted_recovery_toast_only_exposes_discard_action_and_closes_when_activated() {
         use std::sync::{
             Arc,
             atomic::{AtomicBool, Ordering},
         };
 
-        use gpui::{Entity, Role, size};
-
-        struct ToastHost {
-            toasts: Entity<Toasts>,
-        }
-
-        impl Render for ToastHost {
-            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-                div().size_full().child(self.toasts.clone())
-            }
-        }
+        use gpui::{Role, size};
 
         let discarded = Arc::new(AtomicBool::new(false));
         let capture = crate::meeting::recovery::InterruptedCapture {

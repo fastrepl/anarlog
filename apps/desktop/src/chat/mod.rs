@@ -37,7 +37,9 @@ use composer::{Composer, ComposerEvent, ContextRef};
 use search::MentionKind;
 use state::{ChatEvent, ChatMode, SentHistory};
 use store::{ChatGroup, ChatMessage, Display, ToolPart};
-pub use view::{dock_button, home_inset, overlay, overlay_inset, reserved_width, right_panel};
+pub use view::{
+    dock_button, home_inset, note_width, overlay, overlay_inset, reserved_width, right_panel,
+};
 
 struct Entry {
     message: ChatMessage,
@@ -139,6 +141,7 @@ pub struct ChatView {
     copied: Option<String>,
     pub(crate) markdown: markdown::Interaction,
     right_fraction: f32,
+    sidebar_width: f32,
     revealed_at: Option<std::time::Instant>,
     reveals: u64,
     panel_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
@@ -239,6 +242,7 @@ impl ChatView {
             copied: None,
             markdown: markdown::Interaction::default(),
             right_fraction: 0.3,
+            sidebar_width: 0.,
             revealed_at: None,
             reveals: 0,
             panel_bounds: Default::default(),
@@ -261,6 +265,10 @@ impl ChatView {
 
     pub fn set_toasts(&mut self, toasts: Entity<crate::application::toasts::Toasts>) {
         self.toasts = Some(toasts);
+    }
+
+    pub(crate) fn set_sidebar_width(&mut self, width: f32) {
+        self.sidebar_width = width;
     }
 
     pub fn mode(&self) -> ChatMode {

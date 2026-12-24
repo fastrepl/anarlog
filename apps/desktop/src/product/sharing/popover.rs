@@ -953,6 +953,7 @@ fn person_row(
     label: &str,
     name: AnyElement,
     detail: Option<SharedString>,
+    wrap_detail: bool,
     hover: bool,
     colors: Theme,
 ) -> Stateful<Div> {
@@ -975,7 +976,7 @@ fn person_row(
                 .when_some(detail, |view, detail| {
                     view.child(
                         div()
-                            .truncate()
+                            .when(!wrap_detail, |view| view.truncate())
                             .text_size(px(10.))
                             .line_height(px(15.))
                             .text_color(colors.muted_foreground)
@@ -1479,6 +1480,7 @@ impl SharePopover {
                                 .into_any_element(),
                             owner_email,
                             false,
+                            false,
                             colors,
                         )
                         .child(status(i18n::t("Full access", cx), colors)),
@@ -1790,6 +1792,7 @@ impl SharePopover {
                     &label,
                     name_line(label.clone()).into_any_element(),
                     (!recipient.name.is_empty()).then(|| recipient.email.to_string().into()),
+                    false,
                     true,
                     colors,
                 )
@@ -1850,6 +1853,7 @@ impl SharePopover {
             &label,
             name_line(label.clone()).into_any_element(),
             Some(detail.into()),
+            entry.kind == EntryKind::Request,
             true,
             colors,
         );
@@ -2302,7 +2306,9 @@ impl SharePopover {
             .pt(px(13.))
             .pb(px(12. + (ROW + 1.) * progress))
             .flex()
+            .flex_wrap()
             .items_center()
+            .justify_end()
             .gap_1()
             .child(
                 div()
@@ -2314,13 +2320,14 @@ impl SharePopover {
                     .bg(colors.border.opacity(0.6)),
             )
             .child(
-                div().flex_1().min_w_0().flex().items_center().child(
+                div().flex_auto().min_w_0().flex().items_center().child(
                     div()
                         .relative()
                         .min_w_0()
                         .child(
                             div()
                                 .id("share-general-access")
+                                .debug_selector(|| "share-general-access".into())
                                 .role(gpui::Role::ComboBox)
                                 .aria_label(general_access.text)
                                 .aria_value(value.label(&workspaces))
@@ -2444,6 +2451,7 @@ impl SharePopover {
                         .child(
                             div()
                                 .id("share-copy-link")
+                                .debug_selector(|| "share-copy-link".into())
                                 .a11y_button(copy_link.text)
                                 .a11y_disabled_language(!copy_enabled, copy_link.locale)
                                 .h_full()
@@ -2735,6 +2743,38 @@ mod tests {
         assert_eq!(recap_failure(&refusal), Some(DEVICE_HOME_SHARE_REFUSED));
     }
 
+    struct RequestRow;
+
+    impl Render for RequestRow {
+        fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let row = |id: &'static str, wrap_detail| {
+                person_row(
+                    id,
+                    "Sam",
+                    name_line("Sam").into_any_element(),
+                    Some("Requested permission to edit this shared note".into()),
+                    wrap_detail,
+                    false,
+                    theme(window),
+                )
+                .debug_selector(|| id.into())
+            };
+            div()
+                .w(px(180.))
+                .child(row("request", true))
+                .child(row("member", false))
+        }
+    }
+
+    #[gpui::test]
+    fn a_long_access_request_wraps_instead_of_being_cut_off(cx: &mut gpui::TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| RequestRow);
+        cx.run_until_parked();
+        let request = cx.debug_bounds("request").unwrap().size.height;
+        let member = cx.debug_bounds("member").unwrap().size.height;
+        assert!(request >= member + px(15.), "{request:?} vs {member:?}");
+    }
+
     const ACCOUNT: &str = "180dc97e-633a-4766-9184-799f89db530b";
     const SHARE: &str = "73d1e15a-9117-4260-8c78-5081a0c5012e";
     const WORKSPACE: &str = "5d8f2c1a-7b3e-4f6a-9c2d-1e0b7a6f5c4d";
@@ -3021,6 +3061,30 @@ mod tests {
                             .collect::<Vec<_>>(),
                     )
         })
+    }
+
+    #[gpui::test]
+    fn a_long_access_label_gets_its_own_row(cx: &mut gpui::TestAppContext) {
+        let (_fixture, popover, cx) = open_email(cx, ("restricted", None), &[]);
+        let team = GeneralAccess::Workspace("w-team".into());
+        for (access, wraps) in [(GeneralAccess::Restricted, false), (team, true)] {
+            popover.update(cx, |popover, cx| {
+                popover.workspaces = Arc::from([ShareWorkspace {
+                    id: "w-team".into(),
+                    name: "Northwind Traders International".into(),
+                }]);
+                popover.optimistic = Some(access);
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let access = cx.debug_bounds("share-general-access").unwrap();
+            let copy = cx.debug_bounds("share-copy-link").unwrap();
+            assert_eq!(
+                copy.top() >= access.bottom(),
+                wraps,
+                "{access:?} beside {copy:?}"
+            );
+        }
     }
 
     #[gpui::test]

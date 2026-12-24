@@ -13,6 +13,12 @@ use crate::ui::a11y::Accessible;
 use crate::ui::theme::{monospace_font, radius, system_font, theme};
 
 const HOME_COLUMN_WIDTH: f32 = 640.;
+const SIDEBAR_GAP: f32 = 4.;
+const PAGE_DIVIDER: f32 = 1.;
+
+pub(super) fn sidebar_column_width(cx: &gpui::App) -> f32 {
+    f32::from(crate::zoom::sidebar_min_width(cx)) + 2. * SIDEBAR_GAP + PAGE_DIVIDER
+}
 
 impl WorkspaceView {
     fn empty_action(
@@ -153,7 +159,7 @@ impl WorkspaceView {
                 .flex()
                 .flex_col()
                 .px_2()
-                .pb(px(crate::chat::home_inset(&self.chat, cx)))
+                .pb(px(crate::chat::home_inset(&self.chat, window, cx)))
                 .child(
                     div()
                         .flex_1()
@@ -166,6 +172,9 @@ impl WorkspaceView {
     }
 
     fn home_title_inset(&self, chat_width: f32, window: &Window, cx: &Context<Self>) -> Pixels {
+        if self.sidebar_expanded() {
+            return px(0.);
+        }
         let surface = window.viewport_size().width - px(chat_width);
         let column = ((surface - px(HOME_COLUMN_WIDTH)) / 2.).max(px(0.)) + px(8.);
         let controls =
@@ -287,7 +296,15 @@ impl Render for WorkspaceView {
             .current()
             .map(|tab| tab.route.clone())
             .unwrap_or(Route::Home);
-        let column = route.custom_sidebar();
+        let column = self.sidebar_expanded();
+        let folders_column = column && !route.custom_sidebar();
+        if !folders_column && self.sidebar_focus.contains_focused(window, cx) {
+            self.focus.focus(window, cx);
+        }
+        let sidebar_width = f32::from(crate::zoom::sidebar_min_width(cx));
+        self.chat.update(cx, |chat, cx| {
+            chat.set_sidebar_width(if column { sidebar_column_width(cx) } else { 0. })
+        });
         let chat_width = crate::chat::reserved_width(&self.chat, window, cx);
         let resource_nav = match route {
             Route::Templates => Some(
@@ -305,7 +322,6 @@ impl Render for WorkspaceView {
             _ => None,
         };
         let contacts = self.contacts.clone().filter(|_| route.contacts());
-        let sidebar_width = f32::from(crate::zoom::sidebar_min_width(cx));
         let sidebar = if !column {
             None
         } else if route == Route::Calendar {
@@ -319,7 +335,7 @@ impl Render for WorkspaceView {
         } else if let Some(nav) = resource_nav {
             Some(
                 div()
-                    .w(px(sidebar_width - 4.))
+                    .w(px(sidebar_width - SIDEBAR_GAP))
                     .h_full()
                     .flex_shrink_0()
                     .child(nav),
@@ -336,7 +352,7 @@ impl Render for WorkspaceView {
             )
         } else {
             Some(
-                self.library_nav(&route, false, window, cx)
+                self.library_nav(&route, window, cx)
                     .w(px(sidebar_width))
                     .h_full()
                     .flex_shrink_0(),
@@ -349,7 +365,7 @@ impl Render for WorkspaceView {
                 _ => false,
             };
         let top_row = self
-            .top_row(!column, false, px(0.), window, cx)
+            .top_row(!column, px(0.), window, cx)
             .filter(|_| !header_in_title_bar);
         let home_in_title_bar =
             route == Route::Home && self.route_content.is_none() && contacts.is_none();
@@ -372,16 +388,9 @@ impl Render for WorkspaceView {
                     .h(crate::zoom::title_bar_height(cx))
                     .flex()
                     .items_center()
-                    .child(
-                        self.toolbar_leading(false, window, cx)
-                            .block_mouse_except_scroll(),
-                    )
+                    .child(self.toolbar_leading(window, cx).block_mouse_except_scroll())
             });
-            (
-                None,
-                self.top_row(false, false, px(0.), window, cx),
-                controls,
-            )
+            (None, self.top_row(false, px(0.), window, cx), controls)
         } else {
             (top_row, None, None)
         };
@@ -433,12 +442,6 @@ impl Render for WorkspaceView {
             self.note
                 .update(cx, |note, cx| note.set_bottom_inset(inset, cx));
         }
-        let drawer = (!self
-            .folders
-            .read(cx)
-            .modal_open(matches!(route, Route::Folder(_))))
-        .then(|| self.drawer(&route, window, cx))
-        .flatten();
         let surface = div()
             .flex_1()
             .min_w_0()
@@ -455,7 +458,9 @@ impl Render for WorkspaceView {
             .overflow_hidden()
             .bg(colors.card)
             .when(column, |surface| {
-                surface.border_l_1().border_color(colors.border)
+                surface
+                    .border_l(px(PAGE_DIVIDER))
+                    .border_color(colors.border)
             })
             .children(top_row)
             .children(title_row_under.map(|row| row.absolute().top_0().left_0().right_0()))
@@ -562,8 +567,8 @@ impl Render for WorkspaceView {
             .size_full()
             .relative()
             .flex()
-            .when(column, |view| view.pl(px(4.)))
-            .gap(px(4.))
+            .when(column, |view| view.pl(px(SIDEBAR_GAP)))
+            .gap(px(SIDEBAR_GAP))
             .overflow_hidden()
             .font_family(system_font(cx))
             .text_color(colors.foreground)
@@ -607,7 +612,6 @@ impl Render for WorkspaceView {
                     .child(surface)
                     .children(crate::chat::right_panel(&self.chat, window, cx)),
             )
-            .children(drawer)
             .when_some(
                 self.confirm_delete.as_ref().map(|ids| ids.len()),
                 |view, count| {

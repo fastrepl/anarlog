@@ -59,10 +59,13 @@ pub fn guidance_toast_id(guidance: &CameraGuidance) -> String {
 }
 
 pub fn guidance_message(guidance: &CameraGuidance) -> String {
-    guidance_message_for_locale(guidance, crate::i18n::SOURCE_LOCALE)
+    guidance_message_for_locale(guidance, crate::i18n::SOURCE_LOCALE).0
 }
 
-pub fn guidance_message_for_locale(guidance: &CameraGuidance, locale: &str) -> String {
+pub fn guidance_message_for_locale(
+    guidance: &CameraGuidance,
+    locale: &str,
+) -> (String, &'static str) {
     let app = app_display_name(guidance.app);
     let msgid = match guidance.kind {
         CameraGuidanceKind::PickCamera => {
@@ -78,13 +81,14 @@ pub fn guidance_message_for_locale(guidance: &CameraGuidance, locale: &str) -> S
             "Anarlog left {app}'s blur or background on because it couldn't confirm Anarlog Camera hides your room yet."
         }
     };
-    crate::i18n::tf_for(locale, msgid, &[("app", app)])
+    crate::i18n::tf_resolved_for(locale, msgid, &[("app", app)])
 }
 
 pub fn show_guidance_toast(guidance: &CameraGuidance, cx: &mut gpui::App) {
-    let locale = crate::i18n::current_locale(cx);
+    let (message, locale) = guidance_message_for_locale(guidance, crate::i18n::current_locale(cx));
     toasts::show(
-        Toast::warning(guidance_message_for_locale(guidance, locale))
+        Toast::warning(message)
+            .locale(locale)
             .id(guidance_toast_id(guidance)),
         cx,
     );

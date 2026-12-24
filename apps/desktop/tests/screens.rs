@@ -147,8 +147,8 @@ fn main() {
         navigation(&mut cx, window, &runtime, &out);
         return;
     }
-    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("drawer") {
-        drawer(&mut cx, window, &out);
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("sidebar") {
+        sidebar(&mut cx, window, &out);
         return;
     }
     if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("list-sidebars") {
@@ -449,7 +449,7 @@ fn navigation(
     capture(cx, window, out, "nav-settings");
 }
 
-fn drawer(
+fn sidebar(
     cx: &mut HeadlessAppContext,
     window: WindowHandle<ApplicationView>,
     out: &std::path::Path,
@@ -461,48 +461,45 @@ fn drawer(
     } else {
         (22., 23.)
     };
-    let resize = |cx: &mut HeadlessAppContext, width: f32| {
+    let press_toggle = |cx: &mut HeadlessAppContext| {
+        click(cx, window, toggle.0, toggle.1);
+        cx.update_window(window.into(), |_, window, cx| window.bounds_changed(cx))
+            .unwrap();
+        settle(cx);
+    };
+    for (width, height) in [(500., 606.), (1280., 800.)] {
         cx.update_window(window.into(), |_, window, cx| {
-            window.resize(size(px(width), px(WINDOW.1)));
+            window.resize(size(px(width), px(height)));
             window.bounds_changed(cx);
         })
         .unwrap();
         settle(cx);
-    };
-    open(cx, window, Route::Home);
-    for width in [704., 1280.] {
-        resize(cx, width);
-        home_top(cx, window);
-        pointer(cx, window, width - 40., 300.);
-        capture(cx, window, out, &format!("drawer-{width}-closed"));
+        open(cx, window, Route::Home);
+        for _ in 0..3 {
+            scroll_at(cx, window, width / 2. + 100., 5000.);
+        }
+        let name = |state: &str| format!("sidebar-{width}x{height}-{state}");
         pointer(cx, window, toggle.0, toggle.1);
-        capture(cx, window, out, &format!("drawer-{width}-peek"));
-        pointer(cx, window, 120., 200.);
-        capture(cx, window, out, &format!("drawer-{width}-peek-inside"));
-        click(cx, window, toggle.0, toggle.1);
-        pointer(cx, window, width - 40., 300.);
-        capture(cx, window, out, &format!("drawer-{width}-pinned"));
-        type_text(cx, window, &["escape"]);
-        capture(cx, window, out, &format!("drawer-{width}-dismissed"));
+        capture(cx, window, out, &name("closed"));
+        press_toggle(cx);
+        capture(cx, window, out, &name("open"));
+        for step in 1..=3 {
+            scroll_at(cx, window, width / 2. + 100., -40.);
+            capture(cx, window, out, &name(&format!("scrolled-{step}")));
+        }
+        press_toggle(cx);
+        capture(cx, window, out, &name("closed-again"));
+        for (state, route) in [
+            ("note", Route::Session(SessionId("s-sync".into()))),
+            ("folder", Route::Folder("f-research".into())),
+        ] {
+            open(cx, window, route);
+            capture(cx, window, out, &name(&format!("{state}-closed")));
+            type_text(cx, window, &["secondary-\\"]);
+            capture(cx, window, out, &name(state));
+            type_text(cx, window, &["secondary-\\"]);
+        }
     }
-    resize(cx, 704.);
-    pointer(cx, window, 664., 300.);
-    let window_handle: AnyWindowHandle = window.into();
-    cx.update_window(window_handle, |_, window, cx| {
-        window.draw(cx).clear(cx);
-        let keystroke =
-            gpui::Keystroke::parse_with_os("secondary-\\", cx.platform_info().os).unwrap();
-        window.dispatch_keystroke(keystroke, cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    for frame in 0..8 {
-        capture(cx, window, out, &format!("drawer-motion-{frame}"));
-        cx.advance_clock(Duration::from_millis(24));
-        cx.run_until_parked();
-    }
-    settle(cx);
-    type_text(cx, window, &["escape"]);
 }
 
 fn list_sidebars(
@@ -659,7 +656,7 @@ fn self_label(
     open(cx, window, Route::Session(SessionId("s-vendor".into())));
     click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
     capture(cx, window, out, "self-label-transcript");
-    click(cx, window, 44., 152.);
+    click(cx, window, 167., 152.);
     capture(cx, window, out, "self-label-speaker");
     type_text(cx, window, &["escape"]);
     let standup = SessionId("s-standup".into());
@@ -846,8 +843,8 @@ fn app_links_and_transcript_selection(
     open(cx, window, Route::Session(SessionId("s-vendor".into())));
     click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
     click(cx, window, 777., 23.);
-    click(cx, window, 20., 460.);
-    click(cx, window, 20., 529.);
+    click(cx, window, 143., 460.);
+    click(cx, window, 143., 529.);
     capture(cx, window, out, "transcript-selection-bar");
     click(cx, window, 393., 521.);
     capture(cx, window, out, "transcript-selection-speaker");
@@ -1159,7 +1156,7 @@ fn ai_features(
     );
 }
 
-const BRIEF: (f32, f32) = (150., 150.);
+const BRIEF: (f32, f32) = (273., 150.);
 const MEETING_INFO: (f32, f32) = (790., 64.);
 const ENHANCE_SAM: (f32, f32) = (589., 199.);
 fn toasts(
@@ -2295,7 +2292,7 @@ fn note_depth(
     capture(cx, window, out, "transcript-vendor");
     click(cx, window, 777., 23.);
     capture(cx, window, out, "transcript-edit");
-    click(cx, window, 44., 152.);
+    click(cx, window, 167., 152.);
     capture(cx, window, out, "transcript-speaker");
     type_text(cx, window, &["escape"]);
     click(cx, window, 777., 23.);
@@ -2723,7 +2720,7 @@ fn note_title(
     set_live(cx, None);
     open(cx, window, Route::Session(SessionId("s-vendor".into())));
     capture(cx, window, out, "note-title-recorded");
-    click(cx, window, 40., 63.);
+    click(cx, window, 163., 63.);
     write(cx, window, "Vendor review");
     type_text(cx, window, &["enter"]);
     capture(cx, window, out, "note-title-recorded-typed");
@@ -2813,7 +2810,7 @@ fn transcript_files(
     capture(cx, window, out, "timeline-menu");
     click(cx, window, 600., 400.);
     click(cx, window, 777., 23.);
-    click(cx, window, 19., 205.);
+    click(cx, window, 142., 205.);
     type_text(cx, window, &["secondary-shift-down"]);
     capture(cx, window, out, "transcript-selection");
     type_text(cx, window, &["escape"]);
@@ -3921,11 +3918,15 @@ fn pointer(cx: &mut HeadlessAppContext, window: WindowHandle<ApplicationView>, x
 }
 
 fn scroll(cx: &mut HeadlessAppContext, window: WindowHandle<ApplicationView>, y: f32) {
+    scroll_at(cx, window, 500., y);
+}
+
+fn scroll_at(cx: &mut HeadlessAppContext, window: WindowHandle<ApplicationView>, x: f32, y: f32) {
     input(
         cx,
         window,
         [PlatformInput::Scroll(ScrollEvent {
-            position: point(px(500.), px(400.)),
+            position: point(px(x), px(400.)),
             delta: ScrollDelta::Pixels(point(px(0.), px(y))),
             modifiers: Modifiers::default(),
             touch_phase: TouchPhase::Moved,
@@ -4120,7 +4121,7 @@ fn sync_versions(
     });
 }
 
-const KEPT_VERSION_VIEW: Point = (238., 106.);
+const KEPT_VERSION_VIEW: Point = (361., 106.);
 
 fn shoot(cx: &mut HeadlessAppContext, window: AnyWindowHandle, out: &std::path::Path, name: &str) {
     cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))

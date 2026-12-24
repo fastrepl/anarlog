@@ -29,6 +29,16 @@ pub fn watch<T: 'static>(
     spawn_watch(runtime.watch_query(sql.into(), vec![]), cancel, cx, apply);
 }
 
+pub fn follow<T: 'static>(
+    runtime: &RuntimeHandle,
+    sql: &'static str,
+    cancel: CancellationToken,
+    cx: &mut Context<T>,
+    apply: impl Fn(&mut T, Result<Vec<Value>, String>, &mut Context<T>) + 'static,
+) {
+    spawn_watch(runtime.follow_query(sql.into(), vec![]), cancel, cx, apply);
+}
+
 pub fn watch_changes<T: 'static>(
     runtime: &RuntimeHandle,
     sql: &'static str,
@@ -675,7 +685,10 @@ pub fn dialog_button(
         (_, true) => ButtonVariant::Destructive,
         _ => ButtonVariant::Primary,
     };
-    Button::new(id, variant, &colors).label(label)
+    Button::new(id, variant, &colors)
+        .debug_selector(|| id.into())
+        .a11y_button(label)
+        .child(div().debug_selector(|| format!("{id}-label")).child(label))
 }
 
 pub fn share_button(id: &'static str, colors: Theme, cx: &gpui::App) -> Stateful<gpui::Div> {

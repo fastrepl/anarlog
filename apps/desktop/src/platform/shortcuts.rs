@@ -1707,10 +1707,12 @@ mod portal {
                 bindings: &'a [PortalBinding],
             ) -> BoxFuture<'a, std::result::Result<Vec<BoundShortcut>, BindError>> {
                 Box::pin(async move {
+                    let locale = crate::i18n::active_locale();
                     let shortcuts: Vec<NewShortcut> = bindings
                         .iter()
                         .map(|binding| {
-                            NewShortcut::new(binding.id.as_ref(), binding.description)
+                            let description = crate::i18n::t_static(locale, binding.description);
+                            NewShortcut::new(binding.id.as_ref(), description)
                                 .preferred_trigger(binding.trigger.as_str())
                         })
                         .collect();

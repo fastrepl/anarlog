@@ -6,6 +6,7 @@ use gpui::{
 
 use crate::ui::{
     a11y::Accessible,
+    components::{raised, raised_fill},
     theme::{MEDIUM, Theme, radius},
 };
 
@@ -16,6 +17,7 @@ pub enum ButtonVariant {
     Primary,
     Secondary,
     Outline,
+    Raised,
     Ghost,
     Muted,
     Link,
@@ -56,7 +58,7 @@ impl Button {
             ButtonVariant::Outline | ButtonVariant::OutlineDestructive => {
                 (Some(colors.background), colors.foreground)
             }
-            ButtonVariant::Ghost => (None, colors.foreground),
+            ButtonVariant::Raised | ButtonVariant::Ghost => (None, colors.foreground),
             ButtonVariant::Muted => (None, colors.muted_foreground),
             ButtonVariant::Link => (None, colors.primary),
             ButtonVariant::Destructive => (Some(colors.destructive), colors.destructive_foreground),
@@ -72,6 +74,9 @@ impl Button {
                 .when_some(background, |button, background| button.bg(background))
                 .when(outlined, |button| {
                     button.border_1().border_color(colors.input)
+                })
+                .when(variant == ButtonVariant::Raised, |button| {
+                    raised(button.border_1().border_color(colors.border), *colors)
                 }),
             variant,
             foreground,
@@ -114,6 +119,7 @@ impl RenderOnce for Button {
             ButtonVariant::Primary => style.bg(colors.primary.opacity(0.8)),
             ButtonVariant::Secondary => style.bg(colors.secondary.opacity(0.8)),
             ButtonVariant::Outline | ButtonVariant::Ghost => style.bg(colors.accent),
+            ButtonVariant::Raised => style.bg(raised_fill(colors, true)),
             ButtonVariant::Muted => style.bg(colors.accent).text_color(colors.accent_foreground),
             ButtonVariant::Link => style.underline(),
             ButtonVariant::Destructive => style.bg(colors.destructive.opacity(0.8)),

@@ -28,6 +28,7 @@ use crate::{
 
 const CTA_MAX_WIDTH: f32 = 640.;
 const CTA_MARGIN: f32 = 16.;
+const NOTE_INSET: f32 = 12.;
 const FIELD_HEIGHT: f32 = 40.;
 const SINGLE_LINE_BUBBLE_MAX_HEIGHT: f32 = 44.;
 const PANEL_INSET: f32 = 5.;
@@ -358,12 +359,36 @@ pub fn right_panel(chat: &Entity<ChatView>, window: &Window, cx: &App) -> Option
     )
 }
 
-pub fn home_inset(chat: &Entity<ChatView>, cx: &App) -> f32 {
-    match chat.read(cx).mode {
-        ChatMode::RightPanelOpen => 0.,
-        ChatMode::FloatingClosed | ChatMode::FloatingOpen => {
-            FLOATING_BOTTOM + HOME_LIFT + FIELD_HEIGHT + DOCK_TOP
-        }
+fn cta_column() -> Div {
+    div()
+        .w_full()
+        .max_w(px(CTA_MAX_WIDTH + 2. * CTA_MARGIN))
+        .px(px(CTA_MARGIN))
+}
+
+pub fn note_width(content: impl IntoElement, full_width: bool) -> AnyElement {
+    if full_width {
+        return content.into_any_element();
+    }
+    div()
+        .w_full()
+        .flex_shrink_0()
+        .flex()
+        .justify_center()
+        .child(
+            cta_column()
+                .min_w_0()
+                .px(px(CTA_MARGIN - NOTE_INSET))
+                .child(content),
+        )
+        .into_any_element()
+}
+
+pub fn home_inset(chat: &Entity<ChatView>, window: &Window, cx: &App) -> f32 {
+    if reserved_width(chat, window, cx) > 0. {
+        0.
+    } else {
+        FLOATING_BOTTOM + HOME_LIFT + FIELD_HEIGHT + DOCK_TOP
     }
 }
 
@@ -447,12 +472,9 @@ pub fn overlay(
                     .justify_end()
                     .items_center()
                     .child(
-                        div()
+                        cta_column()
                             .relative()
                             .top(px(OVERLAY_INSET * away))
-                            .w_full()
-                            .max_w(px(CTA_MAX_WIDTH + 2. * CTA_MARGIN))
-                            .px(px(CTA_MARGIN))
                             .pt(px(DOCK_TOP))
                             .pb(px(FLOATING_BOTTOM) + lift)
                             .flex()
@@ -636,18 +658,23 @@ impl ChatView {
         }
         let total = f32::from(window.viewport_size().width);
         let width = (total * self.right_fraction).max(RIGHT_PANEL_MIN_WIDTH);
-        if !matches!(self.route, Route::Session(_)) {
+        let session = matches!(self.route, Route::Session(_));
+        let home = self.route == Route::Home;
+        if !session && !home && self.sidebar_width == 0. {
             return width;
         }
-        let note = if self.note.is_some() {
+        let mut beside = if self.note.is_some() {
             crate::note_window::NOTE_MIN_WIDTH
         } else {
             crate::workspace::navigation::NOTE_SURFACE_MIN_WIDTH
         };
-        if total < note + RIGHT_PANEL_MIN_WIDTH {
+        if session || home || self.route.custom_sidebar() {
+            beside += self.sidebar_width;
+        }
+        if total < beside + RIGHT_PANEL_MIN_WIDTH {
             return 0.;
         }
-        width.min(total - note)
+        width.min(total - beside)
     }
 
     fn toolbar_button(
