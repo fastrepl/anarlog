@@ -37,6 +37,10 @@ msgstr "Could not save the label."
 msgid "Edit label"
 msgstr "Edit label"
 
+#: src/workspace/open_note/summary.rs
+msgid "Finalizing transcript..."
+msgstr "Finalizing transcript..."
+
 #: src/product/pages.rs
 msgid "Full width"
 msgstr "Full width"
@@ -4082,6 +4086,10 @@ msgstr "Prepare a brief before meetings"
 msgid "Preparing a brief…"
 msgstr "Preparing a brief…"
 
+#: src/workspace/open_note/summary.rs
+msgid "Preparing summary..."
+msgstr "Preparing summary..."
+
 #: src/workspace/library.rs
 msgid "Presentation"
 msgstr "Presentation"
@@ -5636,6 +5644,10 @@ msgstr "Transcribing…"
 #: src/settings/automations/markdown-export-options.tsx
 msgid "Transcript"
 msgstr "Transcript"
+
+#: src/workspace/open_note/summary.rs
+msgid "Transcript is still being written."
+msgstr "Transcript is still being written."
 
 #: src/workspace/open_note/summary.rs
 msgid "Transcript too short to summarize ({characters}/{minimum} characters minimum)"
