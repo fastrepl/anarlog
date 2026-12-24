@@ -2399,6 +2399,7 @@ impl Recovery {
             Ok::<_, TranscriptionError>(run_batch(Arc::new(BatchAdapter(batch)), params).await?)
         };
         let output = tokio::select! {
+            biased;
             _ = self.cancellation.cancelled() => return Err(ServiceError::Cancelled.into()),
             result = tokio::time::timeout(self.timeout, transcribe) => result.map_err(|_| TranscriptionError {
                 error: failure(REPAIR_TIMED_OUT),

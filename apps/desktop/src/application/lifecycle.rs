@@ -8707,6 +8707,41 @@ mod tests {
                 });
                 provider.answer.store(true, Ordering::SeqCst);
                 wait_until(&mut visual, |_| transcribed.lock().unwrap().len() == 2);
+
+                query("DROP TRIGGER reject_delete", Vec::new());
+                let requests = provider.requests.load(Ordering::SeqCst);
+                workspace.update(&mut visual, |workspace, cx| {
+                    crate::meeting::upload::Uploads::global(cx).update(cx, |uploads, cx| {
+                        uploads.retranscribe(&fixture.runtime, note.clone(), cx)
+                    });
+                    workspace.handle_note(
+                        &crate::workspace::OpenNote::Delete(Arc::from([note.clone()])),
+                        cx,
+                    );
+                });
+                let mut looked_up = capture.audio_path(note.clone()).unwrap();
+                wait_until(&mut visual, |_| looked_up.try_recv().is_ok());
+                visual.run_until_parked();
+                assert_eq!(
+                    visual.update(|_, cx| {
+                        crate::meeting::upload::Uploads::global(cx)
+                            .read(cx)
+                            .job(&note)
+                            .cloned()
+                    }),
+                    None,
+                    "a deleted note must not start the transcription it was about to"
+                );
+                assert_eq!(provider.requests.load(Ordering::SeqCst), requests);
+                assert!(visual.update(|window, cx| {
+                    crate::application::toasts::trigger_action(
+                        &format!("undo-delete:{}", note.0),
+                        window,
+                        cx,
+                    )
+                }));
+                wait_until(&mut visual, |_| transcribed.lock().unwrap().len() == 3);
+                assert_eq!(provider.requests.load(Ordering::SeqCst), requests + 1);
             }
             assert_eq!(
                 listening(&capture),

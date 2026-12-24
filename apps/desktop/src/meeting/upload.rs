@@ -176,6 +176,7 @@ pub fn provider_transcriber(services: ProviderServices) -> Transcriber {
                         progress,
                     });
                     let output = tokio::select! {
+                        biased;
                         _ = cancellation.cancelled() => return Err(ServiceError::Cancelled),
                         result = run_batch(batch, params) => result.map_err(|error| match error.kind() {
                             BatchFailureKind::Cancelled => ServiceError::Cancelled,
@@ -1263,10 +1264,20 @@ enum Slot {
     Deleting,
 }
 
-#[derive(Default)]
+enum Interrupted {
+    Running(u64),
+    Finished(Result<()>),
+}
+
+enum Deletion {
+    Pending,
+    Undone(RuntimeHandle),
+    Committed,
+}
+
 struct Abandoned {
-    transcribed: bool,
-    resume: Option<gpui::Task<()>>,
+    work: Interrupted,
+    deletion: Deletion,
 }
 
 enum JobEvent {
@@ -1286,6 +1297,7 @@ pub struct Uploads {
     slots: HashMap<SessionId, Slot>,
     summaries: HashMap<SessionId, bool>,
     abandoned: HashMap<SessionId, Abandoned>,
+    lookups: HashMap<SessionId, gpui::Task<()>>,
     next_run: u64,
 }
 
@@ -1364,58 +1376,53 @@ impl Uploads {
 
     pub fn abandon(&mut self, sessions: &[SessionId], cx: &mut Context<Self>) {
         for session in sessions {
-            if self.running(session) {
+            let work = match self.slots.get(session) {
+                Some(Slot::Running(run)) => Some(Interrupted::Running(run.id)),
+                _ => self
+                    .lookups
+                    .remove(session)
+                    .map(|_| Interrupted::Finished(Err(ServiceError::Cancelled))),
+            };
+            if let Some(work) = work {
                 self.stop(session, cx);
-                self.abandoned.insert(session.clone(), Abandoned::default());
+                let deletion = Deletion::Pending;
+                self.abandoned
+                    .insert(session.clone(), Abandoned { work, deletion });
             } else if let Some(abandoned) = self.abandoned.get_mut(session) {
-                abandoned.resume = None;
+                abandoned.deletion = Deletion::Pending;
             }
         }
     }
 
     pub fn resume(&mut self, runtime: &RuntimeHandle, session: &SessionId, cx: &mut Context<Self>) {
-        let Some(services) = cx.try_global::<MeetingServices>() else {
+        self.settle(session, Deletion::Undone(runtime.clone()), cx);
+    }
+
+    pub fn forget(&mut self, session: &SessionId, cx: &mut Context<Self>) {
+        self.settle(session, Deletion::Committed, cx);
+    }
+
+    fn settle(&mut self, session: &SessionId, deletion: Deletion, cx: &mut Context<Self>) {
+        let Some(abandoned) = self.abandoned.remove(session) else {
             return;
         };
-        let capture = services.capture.clone();
-        let Some(abandoned) = self.abandoned.get_mut(session) else {
-            return;
-        };
-        let (runtime, session) = (runtime.clone(), session.clone());
-        abandoned.resume = Some(cx.spawn(async move |this, cx| {
-            let Ok(activity) = capture.activities.acquire_for_recovery(&session).await else {
-                return;
-            };
-            let transcribed = this.update(cx, |this, cx| {
-                let transcribed = this
-                    .abandoned
-                    .get(&session)
-                    .is_some_and(|abandoned| abandoned.transcribed);
-                if transcribed {
-                    this.transcribed(session.clone(), true, cx);
-                }
-                transcribed
-            });
-            if matches!(transcribed, Ok(false)) {
-                let audio = loop {
-                    match capture.audio_path(session.clone()) {
-                        Ok(audio) => break audio,
-                        Err(_) => {
-                            cx.background_executor()
-                                .timer(std::time::Duration::from_millis(50))
-                                .await
-                        }
-                    }
-                };
-                let restarted = this.update(cx, |this, cx| {
-                    this.restart(&runtime, session.clone(), audio, Some(activity), cx)
-                });
-                if let Ok(restarted) = restarted {
-                    restarted.await;
-                }
+        match (abandoned.work, deletion) {
+            (Interrupted::Finished(_), Deletion::Committed) => {}
+            (Interrupted::Finished(Ok(())), Deletion::Undone(_)) => {
+                self.transcribed(session.clone(), true, cx)
             }
-            let _ = this.update(cx, |this, _| this.abandoned.remove(&session));
-        }));
+            (Interrupted::Finished(Err(ServiceError::Cancelled)), Deletion::Undone(runtime)) => {
+                self.restart(&runtime, session.clone(), cx)
+            }
+            (Interrupted::Finished(Err(error)), Deletion::Undone(_)) => {
+                let failed = JobEvent::Fail(message(&error).into());
+                self.transition(session, failed, cx);
+            }
+            (work, deletion) => {
+                self.abandoned
+                    .insert(session.clone(), Abandoned { work, deletion });
+            }
+        }
     }
 
     pub fn clear_failed(&mut self, session: &SessionId, cx: &mut Context<Self>) {
@@ -1475,12 +1482,6 @@ impl Uploads {
                     }
                 }
                 self.slots.remove(session);
-            }
-            (None, JobEvent::Finish(_, Ok(()))) if self.abandoned.contains_key(session) => {
-                self.abandoned
-                    .entry(session.clone())
-                    .or_default()
-                    .transcribed = true;
             }
             (None, JobEvent::Finish(_, Ok(()))) => self.transcribed(session.clone(), true, cx),
             (_, JobEvent::ClearFailed) if matches!(self.job(session), Some(Job::Failed(_))) => {
@@ -1627,50 +1628,79 @@ impl Uploads {
         let Ok(audio) = services.capture.audio_path(session.clone()) else {
             return;
         };
-        self.restart(runtime, session, audio, None, cx).detach();
+        let (runtime, id) = (runtime.clone(), session.clone());
+        let lookup = cx.spawn(async move |this, cx| {
+            let audio = audio.await.ok().and_then(Result::ok);
+            let _ = this.update(cx, |this, cx| {
+                this.found_audio(&runtime, id, audio, None, cx)
+            });
+        });
+        self.lookups.insert(session, lookup);
     }
 
-    fn restart(
+    fn restart(&mut self, runtime: &RuntimeHandle, session: SessionId, cx: &mut Context<Self>) {
+        let Some(services) = cx.try_global::<MeetingServices>() else {
+            return;
+        };
+        let capture = services.capture.clone();
+        let (runtime, id) = (runtime.clone(), session.clone());
+        let lookup = cx.spawn(async move |this, cx| {
+            let Ok(activity) = capture.activities.acquire_for_recovery(&id).await else {
+                return;
+            };
+            let audio = loop {
+                match capture.audio_path(id.clone()) {
+                    Ok(audio) => break audio,
+                    Err(_) => {
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_millis(50))
+                            .await
+                    }
+                }
+            };
+            let audio = audio.await.ok().and_then(Result::ok);
+            let _ = this.update(cx, |this, cx| {
+                this.found_audio(&runtime, id, audio, Some(activity), cx)
+            });
+        });
+        self.lookups.insert(session, lookup);
+    }
+
+    fn found_audio(
         &mut self,
         runtime: &RuntimeHandle,
         session: SessionId,
-        audio: tokio::sync::oneshot::Receiver<Result<PathBuf>>,
+        audio: Option<PathBuf>,
         activity: Option<Activity>,
         cx: &mut Context<Self>,
-    ) -> gpui::Task<()> {
-        let runtime = runtime.clone();
-        cx.spawn(async move |this, cx| {
-            let audio = audio.await.ok().and_then(Result::ok);
-            let _ = this.update(cx, |this, cx| {
-                let Some(audio) = audio else {
-                    let message = crate::i18n::t_resolved(MISSING_RECORDING, cx);
-                    toasts::show(
-                        toasts::Toast::error(message.text)
-                            .locale(message.locale)
-                            .id(format!("transcript-regenerate-audio-missing-{}", session.0)),
-                        cx,
-                    );
-                    return;
-                };
-                this.start(
-                    &runtime,
-                    session,
-                    Phase::Transcribing,
-                    true,
-                    cx,
-                    move |host, session, updates, cancellation| {
-                        Box::pin(async move {
-                            let _lease = match activity {
-                                Some(activity) => activity,
-                                None => host.activities.acquire(session.clone())?,
-                            };
-                            transcribe_and_retain(&host, session, audio, updates, cancellation)
-                                .await
-                        })
-                    },
-                );
-            });
-        })
+    ) {
+        self.lookups.remove(&session);
+        let Some(audio) = audio else {
+            let message = crate::i18n::t_resolved(MISSING_RECORDING, cx);
+            toasts::show(
+                toasts::Toast::error(message.text)
+                    .locale(message.locale)
+                    .id(format!("transcript-regenerate-audio-missing-{}", session.0)),
+                cx,
+            );
+            return;
+        };
+        self.start(
+            runtime,
+            session,
+            Phase::Transcribing,
+            true,
+            cx,
+            move |host, session, updates, cancellation| {
+                Box::pin(async move {
+                    let _lease = match activity {
+                        Some(activity) => activity,
+                        None => host.activities.acquire(session.clone())?,
+                    };
+                    transcribe_and_retain(&host, session, audio, updates, cancellation).await
+                })
+            },
+        );
     }
 
     fn start(
@@ -1740,7 +1770,25 @@ impl Uploads {
 
     fn finish(&mut self, session: &SessionId, id: u64, result: Result<()>, cx: &mut Context<Self>) {
         cx.emit(UploadEvent::AudioChanged(session.clone()));
-        self.transition(session, JobEvent::Finish(id, result), cx);
+        match self.abandoned.remove(session) {
+            Some(Abandoned {
+                work: Interrupted::Running(run),
+                deletion,
+            }) if run == id => {
+                let work = Interrupted::Finished(result);
+                let pending = Abandoned {
+                    work,
+                    deletion: Deletion::Pending,
+                };
+                self.abandoned.insert(session.clone(), pending);
+                self.settle(session, deletion, cx);
+            }
+            abandoned => {
+                self.abandoned
+                    .extend(abandoned.map(|abandoned| (session.clone(), abandoned)));
+                self.transition(session, JobEvent::Finish(id, result), cx);
+            }
+        }
     }
 
     fn import_transcript(
@@ -3596,25 +3644,35 @@ mod tests {
 
     #[gpui::test]
     fn an_import_finishing_after_its_note_is_deleted_waits_for_undo(cx: &mut gpui::TestAppContext) {
-        let busy = Busy::new(cx);
-        let release = busy.start_held(cx);
-        busy.uploads.update(cx, |uploads, cx| {
-            uploads.abandon(std::slice::from_ref(&busy.session), cx);
-            assert_eq!(uploads.job(&busy.session), None);
-        });
-        drop(release);
-        futures::executor::block_on(busy.runtime.shutdown()).unwrap();
-        cx.run_until_parked();
-        busy.uploads.update(cx, |uploads, cx| {
-            assert_eq!(uploads.claim_summary(&busy.session), None);
-            uploads.resume(&busy.runtime, &busy.session, cx);
-        });
-        cx.run_until_parked();
-        assert_eq!(
-            busy.uploads
-                .update(cx, |uploads, _| uploads.claim_summary(&busy.session)),
-            Some(true)
-        );
+        for undone_first in [false, true] {
+            let busy = Busy::new(cx);
+            let release = busy.start_held(cx);
+            busy.uploads.update(cx, |uploads, cx| {
+                uploads.abandon(std::slice::from_ref(&busy.session), cx);
+                assert_eq!(uploads.job(&busy.session), None);
+                if undone_first {
+                    uploads.resume(&busy.runtime, &busy.session, cx);
+                }
+            });
+            drop(release);
+            futures::executor::block_on(busy.runtime.shutdown()).unwrap();
+            cx.run_until_parked();
+            if !undone_first {
+                busy.uploads.update(cx, |uploads, cx| {
+                    assert_eq!(uploads.claim_summary(&busy.session), None);
+                    uploads.resume(&busy.runtime, &busy.session, cx);
+                });
+                cx.run_until_parked();
+            }
+            busy.uploads.update(cx, |uploads, _| {
+                assert_eq!(uploads.claim_summary(&busy.session), Some(true));
+                assert_eq!(
+                    uploads.job(&busy.session),
+                    None,
+                    "a finished import must not be transcribed again"
+                );
+            });
+        }
     }
 
     #[gpui::test]

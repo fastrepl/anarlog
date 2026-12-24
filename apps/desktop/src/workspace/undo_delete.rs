@@ -1,7 +1,7 @@
 use std::{sync::Arc, time::Duration};
 
 use anlg_db_app::IgnoredCalendarItemKind;
-use desktop_runtime::{Reply, Result, RuntimeHandle, SessionId};
+use desktop_runtime::{Reply, Result, RuntimeHandle, Services, SessionId};
 use gpui::{App, Context, Entity, Task};
 use serde_json::json;
 
@@ -118,7 +118,7 @@ fn finalize(
     runtime: &RuntimeHandle,
     id: SessionId,
     clear_recovery_marker: bool,
-) -> Result<Reply<()>> {
+) -> Result<Reply<bool>> {
     runtime.submit(move |services| async move {
         let rows = services
             .executor
@@ -129,18 +129,30 @@ fn finalize(
             .await
             .map_err(failure)?;
         if rows.is_empty() {
-            return Ok(());
+            return Ok(false);
         }
-        let fs = super::folders::filesystem(&services.vault);
-        let session_id = id.0.clone();
-        tokio::task::spawn_blocking(move || {
-            let path = fs.resolve_session_dir(&session_id).map_err(failure)?;
-            anlg_fs_sync_core::session::delete_session_dir(&path).map_err(failure)
-        })
-        .await
-        .map_err(failure)??;
-        if clear_recovery_marker {
-            services
+        if let Err(error) = remove_files(&services, &id, clear_recovery_marker).await {
+            tracing::warn!(%error, "deleted note folder was not removed");
+        }
+        Ok(true)
+    })
+}
+
+async fn remove_files(
+    services: &Services,
+    id: &SessionId,
+    clear_recovery_marker: bool,
+) -> Result<()> {
+    let fs = super::folders::filesystem(&services.vault);
+    let session_id = id.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let path = fs.resolve_session_dir(&session_id).map_err(failure)?;
+        anlg_fs_sync_core::session::delete_session_dir(&path).map_err(failure)
+    })
+    .await
+    .map_err(failure)??;
+    if clear_recovery_marker {
+        services
                 .executor
                 .execute(
                     "DELETE FROM app_settings WHERE id = ? AND NOT EXISTS (SELECT 1 FROM sessions WHERE id = ? AND deleted_at IS NULL)".into(),
@@ -151,9 +163,8 @@ fn finalize(
                 )
                 .await
                 .map_err(failure)?;
-        }
-        Ok(())
-    })
+    }
+    Ok(())
 }
 
 pub(super) struct Pending {
@@ -357,6 +368,9 @@ impl WorkspaceView {
             let _ = this.update(cx, |this, cx| {
                 let dropped = failed.iter().chain(&skipped).cloned().collect();
                 this.advance(&key, Event::Dropped(dropped), cx);
+                for id in &skipped {
+                    this.forget_processing(id, cx);
+                }
                 if !failed.is_empty() {
                     for id in &failed {
                         this.resume_processing(id.clone(), cx);
@@ -416,6 +430,11 @@ impl WorkspaceView {
         let runtime = self.runtime.clone();
         Uploads::global(cx).update(cx, |uploads, cx| uploads.resume(&runtime, &id, cx));
         crate::application::lock::resume_deferred_recovery(id, cx);
+    }
+
+    fn forget_processing(&mut self, id: &SessionId, cx: &mut Context<Self>) {
+        self.abandoned.remove(id);
+        Uploads::global(cx).update(cx, |uploads, cx| uploads.forget(id, cx));
     }
 
     pub fn finish_abandoned(&mut self, id: &SessionId, cx: &mut Context<Self>) {
@@ -610,16 +629,23 @@ impl WorkspaceView {
                 let capture_active = cx
                     .try_global::<crate::meeting::MeetingServices>()
                     .is_some_and(|services| services.capture.is_active(id));
-                finalize(&self.runtime, id.clone(), !capture_active)
+                (
+                    id.clone(),
+                    finalize(&self.runtime, id.clone(), !capture_active),
+                )
             })
             .collect::<Vec<_>>();
         let revoked = cx
             .try_global::<SharingCloud>()
             .map(|cloud| cloud.0.revoke_deleted_shares(ids));
-        cx.spawn(async move |_, cx| {
-            for reply in finalized {
-                if let Err(error) = async { reply?.receive().await }.await {
-                    tracing::warn!(%error, "deleted note folder was not removed");
+        cx.spawn(async move |this, cx| {
+            for (id, reply) in finalized {
+                match async { reply?.receive().await }.await {
+                    Ok(true) => {
+                        let _ = this.update(cx, |this, cx| this.forget_processing(&id, cx));
+                    }
+                    Ok(false) => {}
+                    Err(error) => tracing::warn!(%error, "deleted note was not finalized"),
                 }
             }
             if let Some(revoked) = revoked
