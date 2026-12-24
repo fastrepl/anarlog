@@ -13,13 +13,11 @@ use futures::{FutureExt as _, SinkExt as _, StreamExt as _, channel::oneshot, fu
 use gpui::Role;
 use serde_json::{Value, json};
 
-use crate::Harness;
+use crate::{CAPTURE_TEST_LOCK, Harness};
 
 const ACCOUNT: &str = "6f0c2a8e-3b1d-4e57-9a64-0d2b7c5e1f93";
 const SPOKEN: &str = "Globex offered net sixty payment terms for the annual contract. Support moves to a shared Slack channel next month, and Maya sends the signed order form by Friday so legal can approve the reseller terms.";
 const SUMMARY: &str = "## Vendor terms\n\n- Globex offered net-60 payment terms for the annual contract.\n- Support moves to a shared Slack channel next month.\n\n## Next steps\n\n- Maya sends the signed order form by Friday.";
-
-pub(crate) static CAPTURE_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[test]
 fn eu_trial_asks_before_processing_then_a_recorded_note_reaches_summary_and_markdown_export() {

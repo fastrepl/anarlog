@@ -2,7 +2,7 @@ use desktop_gpui::workspace::navigation::Route;
 use desktop_runtime::SessionId;
 use gpui::Role;
 
-use crate::Harness;
+use crate::{CAPTURE_TEST_LOCK, Harness};
 
 fn pin_language(app: &Harness, locale: &str) {
     let value_json = serde_json::json!(locale).to_string();
@@ -658,7 +658,7 @@ fn settings_opened_while_maximized_gets_its_room_once_restored() {
 
 #[test]
 fn home_keeps_its_sidebar_while_other_pages_start_without_one() {
-    let _capture_lock = futures::executor::block_on(crate::journey::CAPTURE_TEST_LOCK.lock());
+    let _capture_lock = futures::executor::block_on(CAPTURE_TEST_LOCK.lock());
     let app = Harness::start();
     let shown = || app.tree().try_find(Role::Navigation, "Workspace").is_some();
     show_sidebar(&app);
@@ -1378,7 +1378,7 @@ fn zone_where_it_is(hour: i64, minute: i64) -> String {
 
 #[test]
 fn the_dock_leads_with_record_on_home_and_stop_on_the_note_it_opens() {
-    let _capture_lock = futures::executor::block_on(crate::journey::CAPTURE_TEST_LOCK.lock());
+    let _capture_lock = futures::executor::block_on(CAPTURE_TEST_LOCK.lock());
     let app = Harness::start();
     let tree = app.tree();
     for name in ["Search", "Sort notes"] {
@@ -1528,7 +1528,7 @@ fn the_home_dock_names_the_ask_and_record_shortcuts() {
 
 #[test]
 fn going_home_while_new_note_waits_on_the_title_save_creates_no_note() {
-    let _capture_lock = futures::executor::block_on(crate::journey::CAPTURE_TEST_LOCK.lock());
+    let _capture_lock = futures::executor::block_on(CAPTURE_TEST_LOCK.lock());
     let app = Harness::start();
     let new_note = if cfg!(target_os = "macos") {
         "cmd-n"
@@ -1562,7 +1562,7 @@ fn going_home_while_new_note_waits_on_the_title_save_creates_no_note() {
 #[test]
 fn text_typed_in_a_new_note_before_it_is_stored_is_kept_and_saved() {
     for refused in [false, true] {
-        let _capture_lock = futures::executor::block_on(crate::journey::CAPTURE_TEST_LOCK.lock());
+        let _capture_lock = futures::executor::block_on(CAPTURE_TEST_LOCK.lock());
         let app = Harness::start();
         let sql = |sql: &'static str| {
             let reply = app.runtime.submit(move |services| async move {
@@ -1576,6 +1576,7 @@ fn text_typed_in_a_new_note_before_it_is_stored_is_kept_and_saved() {
             });
             futures::executor::block_on(reply.unwrap().receive()).unwrap()
         };
+        let notes = note_count(&app);
         if refused {
             sql("CREATE TRIGGER refuse_note BEFORE INSERT ON sessions
                  BEGIN SELECT RAISE(ABORT, 'disk is full'); END");
@@ -1589,6 +1590,7 @@ fn text_typed_in_a_new_note_before_it_is_stored_is_kept_and_saved() {
             })
             .unwrap();
         app.keys(&["secondary-n"]);
+        let typed = current_route(&app);
         app.keys(&["b", "u", "d", "g", "e", "t"]);
         assert!(
             app.tree().outline().contains("budget"),
@@ -1601,6 +1603,12 @@ fn text_typed_in_a_new_note_before_it_is_stored_is_kept_and_saved() {
         if refused {
             assert!(app.tree().outline().contains("budget"));
             sql("DROP TRIGGER refuse_note");
+            app.keys(&["secondary-n"]);
+            assert_ne!(current_route(&app), typed);
+            app.until("both notes stored", |_| {
+                (note_count(&app) == notes + 2).then_some(())
+            });
+            app.open(typed);
         }
         app.until("the typed text stored", |tree| {
             if refused && let Some(keep) = tree.try_find(Role::Button, "Keep this version") {
@@ -4924,7 +4932,7 @@ fn a_desktop_drawn_title_bar_leaves_window_buttons_and_dragging_to_the_desktop()
 fn linux_drops_the_app_menus_but_keeps_their_shortcuts_and_help_links() {
     use gpui::{Decorations, WindowButtonLayout, WindowControls};
 
-    let _capture_lock = futures::executor::block_on(crate::journey::CAPTURE_TEST_LOCK.lock());
+    let _capture_lock = futures::executor::block_on(CAPTURE_TEST_LOCK.lock());
     let app = Harness::start();
     pin_language(&app, "en");
     decorate(

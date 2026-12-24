@@ -1754,8 +1754,10 @@ impl WorkspaceView {
 
     fn has_draft(&self, id: &SessionId, cx: &App) -> bool {
         let note = self.note.read(cx);
-        note.session_id() == Some(id)
-            && (note.has_unsaved_title(cx) || note.dirty_memo(cx).is_some())
+        self.dirty.contains(id)
+            || self.saving.contains_key(id)
+            || note.session_id() == Some(id)
+                && (note.has_unsaved_title(cx) || note.dirty_memo(cx).is_some())
     }
 
     fn note_stored(
