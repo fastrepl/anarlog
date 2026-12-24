@@ -3565,14 +3565,16 @@ mod tests {
 
     #[gpui::test]
     fn an_import_finishing_after_its_note_is_deleted_waits_for_undo(cx: &mut gpui::TestAppContext) {
-        cx.executor().allow_parking();
         let busy = Busy::new(cx);
         let release = busy.start_held(cx);
-        let id = busy.uploads.read_with(cx, |uploads, _| uploads.next_run);
         busy.uploads.update(cx, |uploads, cx| {
             uploads.abandon(std::slice::from_ref(&busy.session), cx);
             assert_eq!(uploads.job(&busy.session), None);
-            uploads.finish(&busy.session, id, Ok(()), cx);
+        });
+        drop(release);
+        futures::executor::block_on(busy.runtime.shutdown()).unwrap();
+        cx.run_until_parked();
+        busy.uploads.update(cx, |uploads, cx| {
             assert_eq!(uploads.claim_summary(&busy.session), None);
             uploads.resume(&busy.runtime, &busy.session, cx);
         });
@@ -3582,8 +3584,6 @@ mod tests {
                 .update(cx, |uploads, _| uploads.claim_summary(&busy.session)),
             Some(true)
         );
-        drop(release);
-        futures::executor::block_on(busy.runtime.shutdown()).unwrap();
     }
 
     #[gpui::test]
