@@ -51,7 +51,8 @@ function dependencies(
       customer(customerMetadata) as unknown as Stripe.Customer,
     getSubscription: async () =>
       subscription("active") as unknown as Stripe.Subscription,
-    hasBilledInvoice: async () => true,
+    hasPaidInvoice: async () => true,
+    isClaimed: async () => false,
     getProductName: async () => "Anarlog Pro",
     deliverOnce: async (_key, post) => {
       await post();
@@ -244,7 +245,11 @@ describe("subscription lifecycle alerts", () => {
       ...subscription("canceled"),
       ...overrides,
     });
-  const unbilled = { hasBilledInvoice: async () => false };
+  const unpaid = { hasPaidInvoice: async () => false };
+  const paidInvoiceCreated = (created: number) => ({
+    hasPaidInvoice: async (_id: string, since: number | null) =>
+      created >= (since ?? 0),
+  });
 
   const rows: Array<
     [
@@ -265,15 +270,16 @@ describe("subscription lifecycle alerts", () => {
       "Pro trial ended without upgrading",
     ],
     [
-      "web trial canceled at its end",
+      "web trial canceled at its end, with only its trial invoice paid",
       deleted({ trial_end: JAN_31 }),
       "Pro trial ended without upgrading",
-      unbilled,
+      paidInvoiceCreated(JAN_31 - 86_400),
     ],
     [
-      "canceled plan that began as a trial",
+      "canceled plan with a paid or fully discounted invoice after its trial",
       deleted({ trial_end: JAN_31 }),
       "canceled Pro plan",
+      paidInvoiceCreated(JAN_31),
     ],
     [
       "canceled plan in a referral month",
@@ -282,9 +288,46 @@ describe("subscription lifecycle alerts", () => {
         metadata: { referral_extension: "true" },
       }),
       "canceled Pro plan",
-      unbilled,
+      unpaid,
     ],
-    ["canceled plan without a trial", deleted(), "canceled Pro plan", unbilled],
+    ["canceled plan without a trial", deleted(), "canceled Pro plan"],
+    [
+      "subscription whose first charge never succeeded",
+      deleted(),
+      null,
+      unpaid,
+    ],
+    [
+      "first charge that succeeds on retry",
+      updated({}, { status: "incomplete" }),
+      "started Pro plan",
+    ],
+    [
+      "subscription created before its first charge succeeds",
+      stripeEvent("customer.subscription.created", subscription("incomplete")),
+      null,
+    ],
+    [
+      "cancel_at replaced by cancellation at period end",
+      updated(
+        { cancel_at_period_end: true, cancel_at: JAN_31 },
+        { cancel_at_period_end: false, cancel_at: JAN_31 - 86_400 },
+      ),
+      null,
+    ],
+    [
+      "cancellation at period end replaced by cancel_at",
+      updated(
+        { cancel_at_period_end: false, cancel_at: JAN_31 },
+        { cancel_at_period_end: true },
+      ),
+      null,
+    ],
+    [
+      "undone cancel_at",
+      updated({ cancel_at: null }, { cancel_at: JAN_31 }),
+      "resumed Pro plan",
+    ],
     [
       "cancellation at period end",
       updated(
@@ -418,10 +461,35 @@ describe("subscription lifecycle alerts", () => {
   it("keeps Char lifecycle events out of both channels", async () => {
     const posts: Post[] = [];
     const deps = dependencies(posts, {}, { autumn_id: "member-1" });
-    for (const [, event] of rows) {
-      await sendNewCustomerAlert(event, deps);
+    for (const [, event, verb] of rows) {
+      if (verb !== "started Pro plan") {
+        await sendNewCustomerAlert(event, deps);
+      }
     }
     expect(posts).toEqual([]);
+  });
+
+  it("reports a plan that went active but never paid as canceled, not as an ended trial", async () => {
+    const posts: Post[] = [];
+    const claimed = new Set<string>();
+    const deps = dependencies(posts, {
+      ...unpaid,
+      isClaimed: async (key) => claimed.has(key),
+      deliverOnce: async (key, post) => {
+        claimed.add(key);
+        await post();
+        return true;
+      },
+    });
+    await sendNewCustomerAlert(
+      updated({ trial_end: JAN_31 }, { status: "trialing" }),
+      deps,
+    );
+    await sendNewCustomerAlert(deleted({ trial_end: JAN_31 }), deps);
+    expect(posts.map((post) => post.text)).toEqual([
+      `${LINK} started Pro plan`,
+      `${LINK} canceled Pro plan`,
+    ]);
   });
 
   it("posts once for replays, paired trial-end events, and payment retries", async () => {

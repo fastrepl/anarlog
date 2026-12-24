@@ -18,17 +18,16 @@ type AlertKind =
 
 const SLACK_TIMEOUT_MS = 3_000;
 
-const UNPAID_STATUSES: ReadonlySet<string> = new Set([
-  "trialing",
-  "incomplete",
-]);
-
 export type NewCustomerAlertDependencies = {
   anarlogWebhookUrl: string | undefined;
   charWebhookUrl: string | undefined;
   getCustomer: (customerId: string) => Promise<Stripe.Customer | null>;
   getSubscription: (subscriptionId: string) => Promise<Stripe.Subscription>;
-  hasBilledInvoice: (subscriptionId: string) => Promise<boolean>;
+  hasPaidInvoice: (
+    subscriptionId: string,
+    createdSince: number | null,
+  ) => Promise<boolean>;
+  isClaimed: (key: string) => Promise<boolean>;
   getProductName: (productId: string) => Promise<string>;
   deliverOnce: (key: string, post: () => Promise<void>) => Promise<boolean>;
   postSlackMessage: (webhookUrl: string, text: string) => Promise<void>;
@@ -112,10 +111,13 @@ export async function sendNewCustomerAlert(
   }
   if (
     kind === "canceled" &&
-    subscription.trial_end &&
     !isReferralExtension(subscription) &&
-    !(await deps.hasBilledInvoice(subscription.id))
+    !(await deps.isClaimed(planStartedKey(subscription))) &&
+    !(await deps.hasPaidInvoice(subscription.id, subscription.trial_end))
   ) {
+    if (!subscription.trial_end) {
+      return null;
+    }
     kind = "trial_ended";
   }
 
@@ -131,39 +133,35 @@ export async function sendNewCustomerAlert(
   const text = `${customerLink(event, customer)}${workspace} ${describeAlert(kind, plan, subscription, invoice)}`;
 
   const delivered = await deps.deliverOnce(
-    alertKey(kind, event, subscription, invoice),
+    alertKey(product, kind, event, subscription, invoice),
     () => deps.postSlackMessage(webhookUrl, text),
   );
   return delivered ? { product, kind } : null;
 }
 
 function classifyAlert(event: Stripe.Event): AlertKind | null {
-  if (startsPaidPlan(event)) {
-    return isReferralExtension(event.data.object as Stripe.Subscription)
-      ? null
-      : "plan";
-  }
   if (endsTrialPaused(event)) {
     return isReferralExtension(event.data.object as Stripe.Subscription)
       ? null
       : "trial_ended";
   }
-  if (event.type === "customer.subscription.updated") {
-    const subscription = event.data.object;
-    const scheduled = isCancellationScheduled(subscription);
-    const wasScheduled = isCancellationScheduled({
-      ...subscription,
-      ...(event.data.previous_attributes as Partial<Stripe.Subscription>),
-    });
-    if (scheduled === wasScheduled) {
-      return null;
-    }
-    return scheduled ? "cancel_scheduled" : "resumed";
-  }
 
   switch (getBillingAnalyticsPayload(event)?.event) {
     case "trial_started":
       return "trial_started";
+    case "subscription_activated": {
+      const subscription = event.data.object as Stripe.Subscription;
+      return subscription.status === "active" &&
+        !isReferralExtension(subscription)
+        ? "plan"
+        : null;
+    }
+    case "subscription_cancel_scheduled":
+      return previousCancelAt(event) ? null : "cancel_scheduled";
+    case "subscription_resumed":
+      return (event.data.object as Stripe.Subscription).cancel_at
+        ? null
+        : "resumed";
     case "subscription_canceled":
       return "canceled";
     case "subscription_payment_succeeded":
@@ -174,8 +172,34 @@ function classifyAlert(event: Stripe.Event): AlertKind | null {
     case "subscription_payment_failed":
       return "payment_failed";
     default:
-      return null;
+      return classifyUnreportedUpdate(event);
   }
+}
+
+function classifyUnreportedUpdate(event: Stripe.Event): AlertKind | null {
+  if (event.type !== "customer.subscription.updated") {
+    return null;
+  }
+  const subscription = event.data.object;
+  if (
+    subscription.status === "active" &&
+    event.data.previous_attributes?.status === "incomplete"
+  ) {
+    return isReferralExtension(subscription) ? null : "plan";
+  }
+  const wasScheduled = Boolean(previousCancelAt(event));
+  const isScheduled = Boolean(subscription.cancel_at);
+  if (subscription.cancel_at_period_end || wasScheduled === isScheduled) {
+    return null;
+  }
+  return isScheduled ? "cancel_scheduled" : "resumed";
+}
+
+function previousCancelAt(event: Stripe.Event) {
+  const { cancel_at } = event.data.object as Stripe.Subscription;
+  const previous = event.data
+    .previous_attributes as Partial<Stripe.Subscription>;
+  return previous?.cancel_at === undefined ? cancel_at : previous.cancel_at;
 }
 
 function describeAlert(
@@ -210,12 +234,20 @@ function describeAlert(
   }
 }
 
+function planStartedKey(subscription: Stripe.Subscription) {
+  return `plan-started:${subscription.id}`;
+}
+
 function alertKey(
+  product: Product,
   kind: AlertKind,
   event: Stripe.Event,
   subscription: Stripe.Subscription,
   invoice: Stripe.Invoice | null,
 ) {
+  if (kind === "plan" && product === "anarlog") {
+    return planStartedKey(subscription);
+  }
   if (kind === "trial_ended") {
     return `trial-ended:${subscription.id}`;
   }
@@ -225,21 +257,6 @@ function alertKey(
   return event.id;
 }
 
-function startsPaidPlan(event: Stripe.Event) {
-  if (event.type === "customer.subscription.created") {
-    return event.data.object.status === "active";
-  }
-  if (event.type === "customer.subscription.updated") {
-    const previousStatus = event.data.previous_attributes?.status;
-    return (
-      event.data.object.status === "active" &&
-      previousStatus !== undefined &&
-      UNPAID_STATUSES.has(previousStatus)
-    );
-  }
-  return false;
-}
-
 function endsTrialPaused(event: Stripe.Event) {
   return (
     event.type === "customer.subscription.paused" ||
@@ -247,10 +264,6 @@ function endsTrialPaused(event: Stripe.Event) {
       event.data.object.status === "paused" &&
       event.data.previous_attributes?.status === "trialing")
   );
-}
-
-function isCancellationScheduled(subscription: Stripe.Subscription) {
-  return Boolean(subscription.cancel_at_period_end || subscription.cancel_at);
 }
 
 function isReferralExtension(subscription: Stripe.Subscription) {
@@ -328,15 +341,16 @@ async function createDefaultDependencies(): Promise<NewCustomerAlertDependencies
     getCustomer: billingBridge.getStripeCustomer,
     getSubscription: (subscriptionId) =>
       stripe.subscriptions.retrieve(subscriptionId),
-    async hasBilledInvoice(subscriptionId) {
-      for await (const invoice of stripe.invoices.list({
+    async hasPaidInvoice(subscriptionId, createdSince) {
+      const invoices = await stripe.invoices.list({
         subscription: subscriptionId,
-        limit: 100,
-      })) {
-        if (invoice.total > 0) return true;
-      }
-      return false;
+        status: "paid",
+        ...(createdSince ? { created: { gte: createdSince } } : {}),
+        limit: 1,
+      });
+      return invoices.data.length > 0;
     },
+    isClaimed: (key) => delivery.isSlackAlertClaimed(pool, key),
     deliverOnce: (key, post) => delivery.deliverSlackAlertOnce(pool, key, post),
     async getProductName(productId) {
       return (await stripe.products.retrieve(productId)).name;
