@@ -168,7 +168,7 @@ enum DeletionPhase {
     },
     UndoWindow {
         tombstone: Arc<str>,
-        recovery_holds: Vec<(SessionId, crate::meeting::recovery::PendingDeletionHold)>,
+        recovery_holds: Vec<(SessionId, anlg_db_app::PendingDeletionHold)>,
         _timeout: Task<()>,
     },
 }
@@ -324,12 +324,7 @@ impl WorkspaceView {
             .into();
         let recovery_holds = ids
             .iter()
-            .map(|id| {
-                (
-                    id.clone(),
-                    crate::meeting::recovery::PendingDeletionHold::acquire(id),
-                )
-            })
+            .map(|id| (id.clone(), anlg_db_app::PendingDeletionHold::acquire(&id.0)))
             .collect();
         let replies = ids
             .iter()
@@ -414,7 +409,7 @@ impl WorkspaceView {
         key: Arc<str>,
         ids: Vec<SessionId>,
         tombstone: Arc<str>,
-        recovery_holds: Vec<(SessionId, crate::meeting::recovery::PendingDeletionHold)>,
+        recovery_holds: Vec<(SessionId, anlg_db_app::PendingDeletionHold)>,
         cx: &mut Context<Self>,
     ) {
         let toast_id = Pending::toast_id(&key);
@@ -1742,6 +1737,58 @@ mod tests {
         cx.run_until_parked();
         workspace.update(cx, |workspace, cx| workspace.undo_deletion(&session.0, cx));
         settle(cx, |_| !deleted(&runtime, &session));
+        shut_down(&runtime, cx);
+    }
+
+    #[gpui::test]
+    fn a_deletion_leaves_sync_only_after_every_note_is_restored_or_undo_ends(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (_directory, runtime, workspace, cx) = workspace(cx);
+        let toasts = cx.update(|_, cx| crate::application::toasts::install(cx));
+        let ids = ["First", "Second"].map(|title| {
+            block_on(runtime.create_note(title.into()).unwrap().receive())
+                .unwrap()
+                .summary
+                .id
+        });
+        let held = |id: &SessionId| anlg_db_app::pending_deletion_epoch(&id.0).is_none();
+        toasts.update(cx, |toasts, cx| toasts.set_hidden(true, cx));
+        workspace.update(cx, |workspace, cx| workspace.delete_notes(&ids, true, cx));
+        settle(cx, |_| ids.iter().all(|id| deleted(&runtime, id)));
+        cx.executor().advance_clock(UNDO_TIMEOUT * 3);
+        cx.run_until_parked();
+        assert!(ids.iter().all(held), "locking the app keeps Undo available");
+
+        execute(
+            &runtime,
+            format!(
+                "CREATE TRIGGER fail_restore BEFORE UPDATE OF deleted_at ON sessions
+                 WHEN OLD.id = '{}' AND NEW.deleted_at IS NULL
+                 BEGIN SELECT RAISE(ABORT, 'fixture'); END",
+                ids[1].0
+            ),
+            Vec::new(),
+        );
+        let undo = |cx: &mut VisualTestContext| {
+            workspace.update(cx, |workspace, cx| {
+                let key = workspace.deletions[0].key.clone();
+                workspace.undo_deletion(&key, cx);
+            });
+        };
+        undo(cx);
+        settle(cx, |_| {
+            assert!(held(&ids[0]) || !deleted(&runtime, &ids[0]));
+            !held(&ids[0])
+        });
+        assert!(deleted(&runtime, &ids[1]) && held(&ids[1]));
+
+        execute(&runtime, "DROP TRIGGER fail_restore".into(), Vec::new());
+        undo(cx);
+        settle(cx, |_| {
+            assert!(held(&ids[1]) || !deleted(&runtime, &ids[1]));
+            !held(&ids[1])
+        });
         shut_down(&runtime, cx);
     }
 

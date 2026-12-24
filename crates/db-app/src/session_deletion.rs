@@ -65,6 +65,32 @@ pub(crate) async fn reconcile_session_deletion(
     Ok(())
 }
 
+pub(crate) async fn follow_replaced_deletion(
+    transaction: &mut Transaction<'_, Sqlite>,
+    session_id: &str,
+    replaced: &str,
+) -> Result<(), sqlx::Error> {
+    for (table, owned) in [
+        ("session_tags", "session_id = ?1"),
+        (
+            "entity_mentions",
+            "((source_type = 'session' AND source_id = ?1)
+              OR (target_type = 'session' AND target_id = ?1))",
+        ),
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE {table} SET deleted_at = (SELECT deleted_at FROM sessions WHERE id = ?1)
+             WHERE {owned} AND deleted_at = ?2
+               AND deleted_at IS NOT (SELECT deleted_at FROM sessions WHERE id = ?1)"
+        )))
+        .bind(session_id)
+        .bind(replaced)
+        .execute(&mut **transaction)
+        .await?;
+    }
+    Ok(())
+}
+
 async fn reconcile_deleted_session(
     transaction: &mut Transaction<'_, Sqlite>,
     workspace_id: &str,
