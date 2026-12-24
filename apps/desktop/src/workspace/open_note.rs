@@ -8026,6 +8026,7 @@ mod tests {
         })
         .unwrap();
         futures::executor::block_on(ready.receive()).unwrap();
+        futures::executor::block_on(runtime.shutdown()).unwrap();
         let window = cx.add_window(|window, cx| NoteView::new(runtime.clone(), window, cx));
         window
             .update(cx, |note, _, cx| {
@@ -8048,6 +8049,5 @@ mod tests {
                 assert_eq!(uploads(note), 0);
             })
             .unwrap();
-        futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 }
