@@ -1998,7 +1998,7 @@ fn same_page(previous: &LibraryPage, page: &LibraryPage) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use desktop_runtime::SessionSummary;
 
     use super::*;
@@ -2030,7 +2030,7 @@ mod tests {
         assert!(!same_page(&page(false, None), &page(false, kind)));
     }
 
-    fn settle(
+    pub(in crate::workspace) fn settle(
         cx: &mut gpui::VisualTestContext,
         done: impl Fn(&mut gpui::VisualTestContext) -> bool,
     ) {
@@ -2104,7 +2104,7 @@ mod tests {
         let _ = futures::executor::block_on(runtime.shutdown());
     }
 
-    fn shortcut_workspace<'a>(
+    pub(in crate::workspace) fn shortcut_workspace<'a>(
         cx: &'a mut gpui::TestAppContext,
         directory: &std::path::Path,
     ) -> (
@@ -2136,7 +2136,9 @@ mod tests {
             .detach()
         });
         settle(cx, |cx| {
-            workspace.read_with(cx, |workspace, _| workspace.ready)
+            workspace.read_with(cx, |workspace, _| {
+                workspace.ready && workspace.page.is_some()
+            })
         });
         workspace.update_in(cx, |workspace, window, cx| {
             workspace.focus.focus(window, cx)
