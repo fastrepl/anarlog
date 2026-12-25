@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use cidre::{cf, core_audio as ca, io};
 
-use crate::device::name_suggests_speaker;
+use crate::device::bluetooth_output_is_headphone;
 use crate::{AudioDevice, AudioDeviceBackend, AudioDirection, DeviceId, Error, TransportType};
 
 pub struct MacOSBackend;
@@ -271,14 +271,14 @@ impl AudioDeviceBackend for MacOSBackend {
         }
 
         let uid = cf::String::from_str(device.id.as_str());
-        if let Ok(ca_device) = ca::Device::with_uid(&uid) {
-            if let Some(true) = Self::is_headphone_from_device(Some(ca_device)) {
-                return true;
-            }
-        }
+        let advertises_headphones =
+            Self::is_headphone_from_device(ca::Device::with_uid(&uid).ok()) == Some(true);
 
         match device.transport_type {
-            TransportType::Bluetooth => !name_suggests_speaker(&device.name),
+            TransportType::Bluetooth => {
+                bluetooth_output_is_headphone(&device.name, advertises_headphones)
+            }
+            _ if advertises_headphones => true,
             TransportType::Usb => {
                 let name_lower = device.name.to_lowercase();
                 name_lower.contains("headphone")

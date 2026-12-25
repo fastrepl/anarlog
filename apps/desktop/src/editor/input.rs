@@ -531,7 +531,7 @@ impl EditorPane {
                             let sample_y = if forward {
                                 b.top() + lh / 2.
                             } else {
-                                (b.bottom() - lh / 2.).max(b.top())
+                                layout.last_text_row_center().max(b.top())
                             };
                             moved = Some(
                                 layout.position_with_affinity(gpui::point(target_x, sample_y)),

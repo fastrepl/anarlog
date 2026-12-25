@@ -37,7 +37,10 @@ use composer::{Composer, ComposerEvent, ContextRef};
 use search::MentionKind;
 use state::{ChatEvent, ChatMode, SentHistory};
 use store::{ChatGroup, ChatMessage, Display, ToolPart};
-pub use view::{dock_button, home_inset, overlay, overlay_inset, reserved_width, right_panel};
+pub use view::{
+    LiveDock, dock_button, dock_shown, home_inset, note_width, overlay, overlay_inset,
+    reserved_width, right_panel,
+};
 
 struct Entry {
     message: ChatMessage,
@@ -139,6 +142,8 @@ pub struct ChatView {
     copied: Option<String>,
     pub(crate) markdown: markdown::Interaction,
     right_fraction: f32,
+    sidebar_width: f32,
+    sidebar_shown: f32,
     revealed_at: Option<std::time::Instant>,
     reveals: u64,
     panel_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
@@ -239,6 +244,8 @@ impl ChatView {
             copied: None,
             markdown: markdown::Interaction::default(),
             right_fraction: 0.3,
+            sidebar_width: 0.,
+            sidebar_shown: 0.,
             revealed_at: None,
             reveals: 0,
             panel_bounds: Default::default(),
@@ -261,6 +268,11 @@ impl ChatView {
 
     pub fn set_toasts(&mut self, toasts: Entity<crate::application::toasts::Toasts>) {
         self.toasts = Some(toasts);
+    }
+
+    pub(crate) fn set_sidebar_width(&mut self, width: f32, shown: f32) {
+        self.sidebar_width = width;
+        self.sidebar_shown = shown;
     }
 
     pub fn mode(&self) -> ChatMode {
@@ -1014,16 +1026,16 @@ impl ChatView {
     fn show_toast(
         &mut self,
         tone: voice::Tone,
-        message: impl Into<gpui::SharedString>,
+        message: impl Into<crate::application::toasts::Localized>,
         cx: &mut Context<Self>,
     ) {
         use crate::application::toasts::{self, Toast};
-        let message = message.into();
+        let (message, locale) = message.into().parts();
         let toast = match tone {
             voice::Tone::Warning => Toast::warning(message.clone()),
             voice::Tone::Error => Toast::error(message.clone()),
         };
-        let toast = toast.id(message);
+        let toast = toast.id(message).locale(locale);
         match &self.toasts {
             Some(stack) => toasts::show_in(stack, toast, cx),
             None => toasts::show(toast, cx),
@@ -1048,7 +1060,7 @@ impl ChatView {
                 if recording {
                     self.show_toast(
                         voice::Tone::Warning,
-                        crate::i18n::t(
+                        crate::i18n::t_resolved(
                             "Voice input is unavailable while Anarlog is recording a meeting.",
                             cx,
                         ),
@@ -1059,7 +1071,7 @@ impl ChatView {
                 let Some(backend) = cx.try_global::<voice::Voice>().cloned() else {
                     self.show_toast(
                         voice::Tone::Error,
-                        crate::i18n::t("Could not start voice input", cx),
+                        crate::i18n::t_resolved("Could not start voice input", cx),
                         cx,
                     );
                     return;
@@ -1098,7 +1110,7 @@ impl ChatView {
             (Starting(..), Started(Err(_))) => {
                 self.show_toast(
                     voice::Tone::Error,
-                    crate::i18n::t("Could not start voice input", cx),
+                    crate::i18n::t_resolved("Could not start voice input", cx),
                     cx,
                 );
                 Idle
@@ -1137,12 +1149,12 @@ impl ChatView {
                     }
                     Ok(_) => self.show_toast(
                         voice::Tone::Warning,
-                        crate::i18n::t("No speech detected", cx),
+                        crate::i18n::t_resolved("No speech detected", cx),
                         cx,
                     ),
                     Err(_) => self.show_toast(
                         voice::Tone::Error,
-                        crate::i18n::t("Could not transcribe voice input", cx),
+                        crate::i18n::t_resolved("Could not transcribe voice input", cx),
                         cx,
                     ),
                 }

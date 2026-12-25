@@ -19,6 +19,7 @@ use super::{
 use crate::ui::a11y::Accessible;
 use crate::{
     chat::state::{ChatEvent, ChatMode},
+    meeting::widgets::dancing_bars,
     ui::{
         components::floating,
         theme::{Theme, is_dark, monospace_font, radius, theme},
@@ -28,6 +29,7 @@ use crate::{
 
 const CTA_MAX_WIDTH: f32 = 640.;
 const CTA_MARGIN: f32 = 16.;
+const NOTE_INSET: f32 = 12.;
 const FIELD_HEIGHT: f32 = 40.;
 const SINGLE_LINE_BUBBLE_MAX_HEIGHT: f32 = 44.;
 const PANEL_INSET: f32 = 5.;
@@ -35,6 +37,7 @@ const FLOATING_MAX_WIDTH: f32 = CTA_MAX_WIDTH + 2. * PANEL_INSET;
 const PANEL_BOTTOM_RADIUS: f32 = FIELD_HEIGHT / 2. + PANEL_INSET;
 const FLOATING_BOTTOM: f32 = 12.;
 const HOME_LIFT: f32 = 6.;
+const DOCK_TOP: f32 = 8.;
 const OVERLAY_INSET: f32 = 80.;
 const RIGHT_PANEL_MIN_WIDTH: f32 = 320.;
 const REVEAL: Duration = Duration::from_millis(70);
@@ -65,7 +68,7 @@ pub(super) fn surface(window: &Window) -> Background {
 
 fn raised_field(dark: bool) -> (Div, Vec<BoxShadow>) {
     let (fill, edge, highlight) = if dark {
-        (gradient(0x332c22, 0x29241c), rgb(0x78350f), 0.08)
+        (gradient(0x3b3632, 0x322d29), rgb(0x746858), 0.08)
     } else {
         (gradient(0xffffff, 0xfff6d6), rgb(0xd97706), 0.9)
     };
@@ -117,10 +120,16 @@ fn relief(edge: Hsla, highlight: Hsla, dark: bool) -> (Vec<BoxShadow>, Vec<BoxSh
     (raised, sunk)
 }
 
+pub struct LiveDock {
+    pub listening: SharedString,
+    pub amplitude: f32,
+    pub hovered: bool,
+}
+
 pub fn dock_button(
     id: &'static str,
     label: crate::i18n::LocalizedText,
-    live: bool,
+    listening: Option<LiveDock>,
     enabled: bool,
     on_mic: Option<&str>,
     shortcut: Option<String>,
@@ -128,6 +137,7 @@ pub fn dock_button(
     cx: &App,
 ) -> Stateful<Div> {
     let dark = is_dark(window);
+    let live = listening.is_some();
     let (rest, hover, pressed, edge, text) = match (live, dark) {
         (false, false) => (
             gradient(0xfff3c6, 0xfcda86),
@@ -137,10 +147,10 @@ pub fn dock_button(
             Theme::light().foreground,
         ),
         (false, true) => (
-            gradient(0xf5dc98, 0xe8be62),
-            gradient(0xf8e3a6, 0xedc671),
-            gradient(0xe3b95a, 0xf0d28a),
-            rgb(0x78350f),
+            gradient(0xddb365, 0xc4934a),
+            gradient(0xe5bf76, 0xcd9d55),
+            gradient(0xbc8b42, 0xd0a358),
+            rgb(0x5c4012),
             Theme::light().foreground,
         ),
         (true, false) => (
@@ -164,24 +174,30 @@ pub fn dock_button(
         gpui::white().opacity(match (live, dark) {
             (true, true) => 0.08,
             (true, false) => 0.9,
-            (false, _) => 0.7,
+            (false, true) => 0.35,
+            (false, false) => 0.7,
         }),
         dark,
     );
-    let (glyph, size) = if live {
-        (
-            div()
-                .size(px(10.))
-                .rounded(px(2.))
-                .bg(text)
-                .into_any_element(),
-            12.,
-        )
-    } else {
-        (
-            icon("chat/Mic01Icon.svg", 16., text).into_any_element(),
-            16.,
-        )
+    let content = match listening {
+        Some(live) => live_label(live, label.text, text, cx),
+        None => div()
+            .flex()
+            .min_w_0()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .relative()
+                    .size(px(16.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon("chat/Mic01Icon.svg", 16., text))
+                    .when(on_mic.is_some(), |glyph| glyph.child(level(text, cx))),
+            )
+            .child(div().min_w_0().truncate().child(label.text)),
     };
     div()
         .id(id)
@@ -199,7 +215,6 @@ pub fn dock_button(
         .shadow(raised)
         .flex()
         .items_center()
-        .gap_2()
         .text_sm()
         .line_height(px(20.))
         .font_weight(crate::ui::theme::MEDIUM)
@@ -214,18 +229,7 @@ pub fn dock_button(
                 button.opacity(0.5)
             }
         })
-        .child(
-            div()
-                .relative()
-                .size(px(size))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(glyph)
-                .when(on_mic.is_some(), |glyph| glyph.child(level(text, cx))),
-        )
-        .child(div().min_w_0().truncate().child(label.text))
+        .child(content)
         .when_some(shortcut.clone(), |button, keys| {
             button.aria_keyshortcuts(keys)
         })
@@ -248,6 +252,44 @@ pub fn dock_button(
                 (None, keys) => keys,
             },
             |button, hint| button.tooltip(crate::ui::components::tooltip(hint)),
+        )
+}
+
+fn live_label(live: LiveDock, stop: &'static str, color: Hsla, cx: &App) -> Div {
+    let row = |shown: bool| {
+        div()
+            .flex()
+            .min_w_0()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .overflow_hidden()
+            .h(px(if shown { 20. } else { 0. }))
+    };
+    let bars = if cx.reduce_motion() {
+        icon("chat/Mic01Icon.svg", 16., color).into_any_element()
+    } else {
+        dancing_bars("dock-listening", live.amplitude, color).into_any_element()
+    };
+    div()
+        .flex()
+        .flex_col()
+        .min_w_0()
+        .child(
+            row(!live.hovered)
+                .when(!live.hovered, |row| {
+                    row.debug_selector(|| "dock-listening".into())
+                })
+                .child(bars)
+                .child(div().min_w_0().truncate().child(live.listening)),
+        )
+        .child(
+            row(live.hovered)
+                .when(live.hovered, |row| {
+                    row.debug_selector(|| "dock-stop".into())
+                })
+                .child(div().flex_none().size(px(10.)).rounded(px(2.)).bg(color))
+                .child(div().min_w_0().truncate().child(stop)),
         )
 }
 
@@ -357,12 +399,36 @@ pub fn right_panel(chat: &Entity<ChatView>, window: &Window, cx: &App) -> Option
     )
 }
 
-pub fn home_inset(chat: &Entity<ChatView>, cx: &App) -> f32 {
-    match chat.read(cx).mode {
-        ChatMode::RightPanelOpen => 0.,
-        ChatMode::FloatingClosed | ChatMode::FloatingOpen => {
-            FLOATING_BOTTOM + HOME_LIFT + FIELD_HEIGHT
-        }
+fn cta_column() -> Div {
+    div()
+        .w_full()
+        .max_w(px(CTA_MAX_WIDTH + 2. * CTA_MARGIN))
+        .px(px(CTA_MARGIN))
+}
+
+pub fn note_width(content: impl IntoElement, full_width: bool) -> AnyElement {
+    if full_width {
+        return content.into_any_element();
+    }
+    div()
+        .w_full()
+        .flex_shrink_0()
+        .flex()
+        .justify_center()
+        .child(
+            cta_column()
+                .min_w_0()
+                .px(px(CTA_MARGIN - NOTE_INSET))
+                .child(content),
+        )
+        .into_any_element()
+}
+
+pub fn home_inset(chat: &Entity<ChatView>, window: &Window, cx: &App) -> f32 {
+    if reserved_width(chat, window, cx) > 0. {
+        0.
+    } else {
+        FLOATING_BOTTOM + HOME_LIFT + FIELD_HEIGHT + DOCK_TOP
     }
 }
 
@@ -379,21 +445,34 @@ pub fn overlay_inset(
     }
 }
 
-pub fn overlay(
-    chat: &Entity<ChatView>,
-    route: &Route,
-    button: Option<Stateful<Div>>,
-    shortcut: Option<String>,
-    window: &Window,
-    cx: &App,
-) -> Option<AnyElement> {
-    let colors = theme(window);
-    let mode = match chat.read(cx).mode {
+fn shown_mode(chat: &Entity<ChatView>, window: &Window, cx: &App) -> ChatMode {
+    match chat.read(cx).mode {
         ChatMode::RightPanelOpen if reserved_width(chat, window, cx) == 0. => {
             ChatMode::FloatingOpen
         }
         mode => mode,
+    }
+}
+
+pub fn dock_shown(chat: &Entity<ChatView>, window: &Window, cx: &App) -> bool {
+    shown_mode(chat, window, cx) != ChatMode::FloatingOpen
+}
+
+pub fn overlay(
+    chat: &Entity<ChatView>,
+    route: &Route,
+    button: Option<Stateful<Div>>,
+    popover: Option<AnyElement>,
+    shortcut: Option<String>,
+    window: &Window,
+    cx: &App,
+) -> Option<AnyElement> {
+    let colors = if is_dark(window) {
+        chat_theme(window)
+    } else {
+        theme(window)
     };
+    let mode = shown_mode(chat, window, cx);
     let lift = if matches!(route, Route::Home) {
         px(HOME_LIFT)
     } else {
@@ -408,7 +487,7 @@ pub fn overlay(
             let dark = is_dark(window);
             let (field, sunk) = raised_field(dark);
             let (hover, pressed) = if dark {
-                (gradient(0x372f24, 0x2c261e), gradient(0x29241c, 0x30291f))
+                (gradient(0x423c37, 0x38332e), gradient(0x312c28, 0x39342f))
             } else {
                 (gradient(0xffffff, 0xfffae6), gradient(0xfff6d6, 0xfffbeb))
             };
@@ -446,17 +525,35 @@ pub fn overlay(
                     .justify_end()
                     .items_center()
                     .child(
-                        div()
+                        cta_column()
+                            .absolute()
+                            .bottom_0()
+                            .h(px(FLOATING_BOTTOM + FIELD_HEIGHT) + lift)
+                            .child(crate::application::toasts::keep_clear()),
+                    )
+                    .child(
+                        cta_column()
                             .relative()
                             .top(px(OVERLAY_INSET * away))
-                            .w_full()
-                            .max_w(px(CTA_MAX_WIDTH + 2. * CTA_MARGIN))
-                            .px(px(CTA_MARGIN))
-                            .pt_2()
+                            .pt(px(DOCK_TOP))
                             .pb(px(FLOATING_BOTTOM) + lift)
                             .flex()
                             .gap_1()
                             .when(!with_field, |bar| bar.justify_center())
+                            .children(popover.map(|popover| {
+                                deferred(
+                                    div()
+                                        .absolute()
+                                        .left(px(CTA_MARGIN))
+                                        .right(px(CTA_MARGIN))
+                                        .bottom(
+                                            px(FLOATING_BOTTOM + FIELD_HEIGHT + DOCK_TOP) + lift,
+                                        )
+                                        .flex()
+                                        .when(!with_field, |row| row.justify_center())
+                                        .child(popover),
+                                )
+                            }))
                             .children(button)
                             .when(with_field, |bar| {
                                 bar.block_mouse_except_scroll().child(
@@ -635,18 +732,25 @@ impl ChatView {
         }
         let total = f32::from(window.viewport_size().width);
         let width = (total * self.right_fraction).max(RIGHT_PANEL_MIN_WIDTH);
-        if !matches!(self.route, Route::Session(_)) {
+        let session = matches!(self.route, Route::Session(_));
+        let home = self.route == Route::Home;
+        if !session && !home && self.sidebar_width == 0. {
             return width;
         }
-        let note = if self.note.is_some() {
+        let page = if self.note.is_some() {
             crate::note_window::NOTE_MIN_WIDTH
         } else {
             crate::workspace::navigation::NOTE_SURFACE_MIN_WIDTH
         };
-        if total < note + RIGHT_PANEL_MIN_WIDTH {
+        let (sidebar, shown) = if session || home || self.route.custom_sidebar() {
+            (self.sidebar_width, self.sidebar_shown)
+        } else {
+            (0., 0.)
+        };
+        if total < page + sidebar + RIGHT_PANEL_MIN_WIDTH {
             return 0.;
         }
-        width.min(total - note)
+        width.min(total - page - shown)
     }
 
     fn toolbar_button(
@@ -1961,6 +2065,7 @@ impl ChatView {
                 let padding = px(PANEL_INSET - 1.);
                 view.px(padding).pb(padding)
             })
+            .child(crate::application::toasts::keep_clear())
             .children(indicator)
             .child(surface)
     }

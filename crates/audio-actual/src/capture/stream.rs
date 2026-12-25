@@ -224,10 +224,10 @@ async fn run_dual_loop(
     let mut mic_ready = false;
     let mut speaker_ready = false;
     let mut last_frame_at = None;
+    let mut drained_samples = 0;
+    let chunk_duration = std::time::Duration::from_secs_f64(chunk_size as f64 / sample_rate as f64);
     let mut gap = None;
-    let mut clock = tokio::time::interval(std::time::Duration::from_secs_f64(
-        chunk_size as f64 / sample_rate as f64,
-    ));
+    let mut clock = tokio::time::interval(chunk_duration);
     clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         let item = tokio::select! {
@@ -250,6 +250,7 @@ async fn run_dual_loop(
             linear_echo_gain = None;
             aec_reference = aec.as_ref().map(|_| AecReferenceAligner::new(sample_rate));
         }
+        let captured = matches!(item, ChannelItem::Chunk(..));
         match item {
             ChannelItem::Ready(channel, device) => {
                 if let Some(mut gap) = gap.take()
@@ -281,7 +282,7 @@ async fn run_dual_loop(
                     }
                 }
                 if !mic_ready && !speaker_ready && gap.is_none() {
-                    gap = last_frame_at.map(|at| (at, 0));
+                    gap = last_frame_at.map(|at| (at + chunk_duration, drained_samples));
                 }
                 if let Some(aec) = aec.as_mut() {
                     aec.reset();
@@ -303,7 +304,12 @@ async fn run_dual_loop(
         }
         while let Some((raw_mic, raw_speaker)) = joiner.pop_available_pair(mic_ready, speaker_ready)
         {
-            last_frame_at = Some(tokio::time::Instant::now());
+            if captured {
+                last_frame_at = Some(tokio::time::Instant::now());
+                drained_samples = 0;
+            } else {
+                drained_samples += raw_mic.len();
+            }
             let raw_mic = Arc::<[f32]>::from(raw_mic);
             let raw_speaker = Arc::<[f32]>::from(raw_speaker);
             let aec_mic = if mic_ready && speaker_ready {
@@ -977,6 +983,69 @@ mod tests {
         }
         cancel.cancel();
         task.await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn repeated_dual_stalls_keep_the_recording_as_long_as_the_clock() {
+        for mic_was_ahead in [false, true] {
+            let (chunks_tx, chunks_rx) = tokio::sync::mpsc::channel(32);
+            let (tx, mut rx) = tokio::sync::mpsc::channel(1024);
+            let task = tokio::spawn(run_dual_loop(
+                tx,
+                CancellationToken::new(),
+                100,
+                50,
+                Arc::new(AtomicBool::new(false)),
+                chunks_rx,
+            ));
+            let chunk = |channel| ChannelItem::Chunk(channel, vec![0.5; 50]);
+            let started = tokio::time::Instant::now();
+            for _ in 0..3 {
+                for item in [
+                    ChannelItem::Ready(CaptureChannel::Speaker, None),
+                    chunk(CaptureChannel::Speaker),
+                    ChannelItem::Ready(CaptureChannel::Mic, None),
+                    chunk(CaptureChannel::Mic),
+                ] {
+                    chunks_tx.send(item).await.unwrap();
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                chunks_tx.send(chunk(CaptureChannel::Mic)).await.unwrap();
+                if !mic_was_ahead {
+                    chunks_tx
+                        .send(chunk(CaptureChannel::Speaker))
+                        .await
+                        .unwrap();
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                for item in [
+                    ChannelItem::Failed(CaptureChannel::Speaker, Error::SpeakerStreamSetupFailed),
+                    ChannelItem::Failed(CaptureChannel::Mic, Error::MicOpenFailed),
+                ] {
+                    chunks_tx.send(item).await.unwrap();
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            }
+            for item in [
+                ChannelItem::Ready(CaptureChannel::Speaker, None),
+                chunk(CaptureChannel::Speaker),
+            ] {
+                chunks_tx.send(item).await.unwrap();
+            }
+            let expected = (started.elapsed().as_secs_f64() * 100.0) as usize + 50;
+            drop(chunks_tx);
+            task.await.unwrap();
+            let mut samples = 0;
+            while let Some(event) = rx.recv().await {
+                if let CaptureEvent::Frame(frame) | CaptureEvent::Gap(frame) = event.unwrap() {
+                    samples += frame.raw_mic.len();
+                }
+            }
+            assert!(
+                samples.abs_diff(expected) <= 3,
+                "{samples} samples for {expected}, mic ahead: {mic_was_ahead}"
+            );
+        }
     }
 
     #[test]

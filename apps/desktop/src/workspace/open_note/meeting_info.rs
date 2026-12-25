@@ -4,7 +4,7 @@ use std::{
     sync::Arc,
 };
 
-use chrono::{DateTime, Local, NaiveDateTime, TimeZone, Timelike, Utc};
+use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Timelike, Utc};
 use chrono_tz::Tz;
 use desktop_runtime::{CancellationToken, Result, RuntimeHandle, SessionId};
 use gpui::{
@@ -27,12 +27,12 @@ use crate::ui::a11y::Accessible;
 use crate::{
     application::toasts,
     meeting::{
-        speaker::{SelfIdentity, self_display_label},
+        speaker::{PROFILE_SQL, SelfIdentity, self_display_label},
         widgets::spinner,
     },
     ui::{
         components::floating,
-        input::{InputEvent, TextInput},
+        input::{InputEvent, TextInput, TitleDate},
         theme::{MEDIUM, Theme, radius, theme},
     },
 };
@@ -53,7 +53,7 @@ pub struct Clock {
     pub timezone: Option<Tz>,
 }
 
-pub(super) const INFO_QUERY: &str = "SELECT s.id, s.folder_path, s.started_at, s.created_at, s.event_json, s.series_id, e.title AS calendar_title, e.started_at AS calendar_start,
+pub(super) const INFO_QUERY: &str = "SELECT s.id, s.folder_path, s.started_at, s.created_at, s.event_json, s.series_id, e.title AS calendar_title, e.started_at AS calendar_start, e.is_all_day AS calendar_all_day,
                COALESCE(e.recurrence_series_id, '') AS event_series_id,
                (SELECT json_group_array(json_object('id', p.id, 'human_id', p.human_id, 'contact', p.contact,
                    'source', p.source, 'name', p.name, 'own_name', p.own_name, 'email', p.email,
@@ -91,7 +91,7 @@ pub(super) const INFO_QUERY: &str = "SELECT s.id, s.folder_path, s.started_at, s
                    WHEN json_valid(setting.value_json) THEN json_extract(setting.value_json, '$')
                    ELSE trim(setting.value_json) END
                  WHERE setting.id = 'self_human_id') AS me ON 1
-             WHERE s.id = ? AND s.deleted_at IS NULL";
+             WHERE s.id = ?1 AND s.deleted_at IS NULL";
 
 impl Clock {
     fn format(&self, at: DateTime<Utc>, date: bool) -> String {
@@ -127,7 +127,7 @@ impl Clock {
         crate::i18n::tf_for(locale, msgid, &[("time", &at.format("%-I:%M").to_string())])
     }
 
-    fn day(&self, at: DateTime<Utc>) -> chrono::NaiveDate {
+    pub(super) fn day(&self, at: DateTime<Utc>) -> NaiveDate {
         match self.timezone {
             Some(zone) => at.with_timezone(&zone).date_naive(),
             None => at.with_timezone(&Local).date_naive(),
@@ -255,7 +255,8 @@ fn people(row: &Value) -> People {
     let me = SelfIdentity::from_human(
         row["self_human_id"].as_str().map(str::to_owned),
         row["self_name"].as_str(),
-    );
+    )
+    .with_profile(&row["profile"]);
     let ids: Vec<&str> = [me.human_id.as_deref(), row["owner_id"].as_str()]
         .into_iter()
         .flatten()
@@ -342,11 +343,50 @@ impl Participant {
     }
 }
 
+fn series_id<'a>(row: &'a Value, event: &'a Value) -> &'a str {
+    [
+        row["series_id"].as_str(),
+        event["recurrence_series_id"].as_str(),
+        row["event_series_id"].as_str(),
+    ]
+    .into_iter()
+    .flatten()
+    .map(str::trim)
+    .find(|id| !id.is_empty())
+    .unwrap_or_default()
+}
+
+fn day_label(day: NaiveDate) -> String {
+    day.format("%b %-d, %Y").to_string()
+}
+
+#[derive(Clone, Copy)]
+enum AllDay {
+    On(NaiveDate),
+    From(DateTime<Utc>),
+}
+
+impl AllDay {
+    fn parse(start: &str) -> Option<Self> {
+        match parse_time(start) {
+            Some(at) if at.time() != NaiveTime::MIN => Some(Self::From(at)),
+            _ => start.get(..10)?.parse().ok().map(Self::On),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Metadata {
     pub event: Option<SharedString>,
     pub people: Vec<(Arc<str>, Arc<str>)>,
     start: Option<DateTime<Utc>>,
+    all_day: Option<AllDay>,
+    series_titles: Vec<String>,
+}
+
+pub(super) struct Upcoming {
+    pub relative: SharedString,
+    pub full: SharedString,
 }
 
 impl Metadata {
@@ -364,11 +404,99 @@ impl Metadata {
         .into_iter()
         .flatten()
         .find_map(parse_time);
+        let details = row["event_json"]
+            .as_str()
+            .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+            .unwrap_or_default();
+        let all_day = match row["calendar_all_day"].as_i64() {
+            Some(all_day) => all_day == 1,
+            None => details["is_all_day"] == true,
+        }
+        .then(|| {
+            row["calendar_start"]
+                .as_str()
+                .or_else(|| details["started_at"].as_str())
+                .and_then(AllDay::parse)
+        })
+        .flatten();
+        let series_titles = if series_id(row, &details).is_empty() {
+            Vec::new()
+        } else {
+            [
+                row["calendar_title"].as_str(),
+                event.as_ref().map(|e| e.title.as_str()),
+            ]
+            .into_iter()
+            .flatten()
+            .map(|title| title.trim().to_owned())
+            .filter(|title| !title.is_empty())
+            .collect()
+        };
         Self {
             event: title.map(|s| SharedString::from(s.trim().to_owned())),
             people: people(row).visible,
             start,
+            all_day,
+            series_titles,
         }
+    }
+
+    fn day(&self, clock: Clock) -> Option<NaiveDate> {
+        match self.all_day {
+            Some(AllDay::On(day)) => Some(day),
+            Some(AllDay::From(start)) => Some(clock.day(start)),
+            None => self.start.map(|start| clock.day(start)),
+        }
+    }
+
+    pub fn title_date(&self, title: &str, clock: Clock) -> Option<TitleDate> {
+        self.series_titles
+            .iter()
+            .any(|series| series == title.trim())
+            .then(|| {
+                Some(TitleDate {
+                    title: title.to_owned().into(),
+                    date: day_label(self.day(clock)?).into(),
+                })
+            })
+            .flatten()
+    }
+
+    pub fn upcoming(&self, clock: Clock, cx: &gpui::App) -> Option<Upcoming> {
+        self.upcoming_for(clock, Utc::now(), crate::i18n::current_locale(cx))
+    }
+
+    fn upcoming_for(&self, clock: Clock, now: DateTime<Utc>, locale: &str) -> Option<Upcoming> {
+        let day = self.day(clock)?;
+        let days = (day - clock.day(now)).num_days();
+        let time = self
+            .start
+            .filter(|_| self.all_day.is_none())
+            .map(|start| clock.time(start, locale));
+        let relative = match (days, &time) {
+            (0, Some(time)) => crate::i18n::tf_for(locale, "today at {time}", &[("time", time)]),
+            (1, Some(time)) => crate::i18n::tf_for(locale, "tomorrow at {time}", &[("time", time)]),
+            (0, None) => crate::i18n::t_static(locale, "Today").to_lowercase(),
+            (1, None) => crate::i18n::t_static(locale, "Tomorrow").to_lowercase(),
+            (2.., _) => crate::i18n::tf_for(
+                locale,
+                "in {absDays} days",
+                &[("absDays", &days.to_string())],
+            ),
+            _ => return None,
+        };
+        let full = match &time {
+            Some(time) => crate::i18n::tf_for(
+                locale,
+                "{day}, {time}",
+                &[("day", &day_label(day)), ("time", time)],
+            ),
+            None => day_label(day),
+        };
+        Some(Upcoming {
+            relative: relative.into(),
+            full: full.into(),
+        })
     }
 
     pub fn date(&self, clock: Clock, cx: &gpui::App) -> Option<String> {
@@ -382,7 +510,7 @@ impl Metadata {
             0 => crate::i18n::t_static(locale, "Today").to_owned(),
             1 => crate::i18n::t_static(locale, "Tomorrow").to_owned(),
             -1 => crate::i18n::t_static(locale, "Yesterday").to_owned(),
-            _ => clock.day(start).format("%b %-d, %Y").to_string(),
+            _ => day_label(clock.day(start)),
         };
         Some(crate::i18n::tf_for(
             locale,
@@ -477,9 +605,11 @@ pub struct MeetingInfo {
     window: gpui::AnyWindowHandle,
     enriched: HashSet<Arc<str>>,
     enriching: Option<Task<()>>,
+    viewer: Option<Arc<str>>,
     remove_focus: RefCell<HashMap<Arc<str>, FocusHandle>>,
     cancel: CancellationToken,
     _watch: Option<Task<()>>,
+    _account: Subscription,
     _input: Subscription,
     _template_picker: Subscription,
 }
@@ -508,6 +638,16 @@ impl MeetingInfo {
             }
             InputEvent::Submitted => this.add_selected(cx),
             InputEvent::Rejected => {}
+        });
+        let account = cx.observe_global::<crate::product::account::Account>(|this, cx| {
+            let viewer = crate::product::account::current(cx)
+                .user
+                .map(|user| user.id);
+            if this.viewer != viewer {
+                this.me.profile = None;
+                this.watch(cx);
+                cx.notify();
+            }
         });
         let template_picker = cx.new(|cx| {
             SeriesTemplatePicker::new(
@@ -552,9 +692,11 @@ impl MeetingInfo {
             window,
             enriched: HashSet::new(),
             enriching: None,
+            viewer: None,
             remove_focus: RefCell::default(),
             cancel: CancellationToken::new(),
             _watch: None,
+            _account: account,
             _input: subscription,
             _template_picker: template_picker_sub,
         };
@@ -569,9 +711,13 @@ impl MeetingInfo {
     }
 
     fn watch(&mut self, cx: &mut Context<Self>) {
-        let reply = self
-            .runtime
-            .watch_query(INFO_QUERY.into(), vec![json!(self.session)]);
+        self.viewer = crate::product::account::current(cx)
+            .user
+            .map(|user| user.id);
+        let reply = self.runtime.follow_query(
+            format!("SELECT info.*, {PROFILE_SQL} AS profile FROM ({INFO_QUERY}) info"),
+            vec![json!(self.session), json!(self.viewer)],
+        );
         self._watch = Some(cx.spawn(async move |this, cx| {
             let Ok(mut watch) = async { reply?.receive().await }.await else {
                 return;
@@ -610,17 +756,7 @@ impl MeetingInfo {
         let event_json = row["event_json"].as_str().unwrap_or_default();
         self.event = Event::parse(event_json);
         let event_value: Value = serde_json::from_str(event_json).unwrap_or(Value::Null);
-        let series: Arc<str> = [
-            row["series_id"].as_str(),
-            event_value["recurrence_series_id"].as_str(),
-            row["event_series_id"].as_str(),
-        ]
-        .into_iter()
-        .flatten()
-        .map(str::trim)
-        .find(|id| !id.is_empty())
-        .unwrap_or_default()
-        .into();
+        let series: Arc<str> = series_id(row, &event_value).into();
         let series_changed = self.series_id != series;
         self.series_id = series;
         if self.series_id.is_empty() {
@@ -778,10 +914,15 @@ impl MeetingInfo {
             });
             if let Err(error) = result {
                 cx.update(|cx| {
+                    let (error, _) = crate::i18n::service_error(&error, cx);
                     fail(
                         window,
                         TEMPLATE_FAILED,
-                        format!("Could not update default template: {error}"),
+                        crate::i18n::tf_resolved(
+                            "Could not update default template: {error}",
+                            &[("error", &error)],
+                            cx,
+                        ),
                         cx,
                     )
                 });
@@ -870,7 +1011,7 @@ impl MeetingInfo {
         let window = self.window;
         cx.spawn(async move |this, cx| {
             let result = async { reply?.receive().await }.await;
-            let error = result.as_ref().err().map(ToString::to_string);
+            let error = result.as_ref().err().cloned();
             let _ = this.update(cx, |this, cx| {
                 let added: Vec<Arc<str>> =
                     this.participants.iter().map(|p| p.human.clone()).collect();
@@ -891,10 +1032,15 @@ impl MeetingInfo {
             });
             if let Some(error) = error {
                 cx.update(|cx| {
+                    let (error, _) = crate::i18n::service_error(&error, cx);
                     fail(
                         window,
                         ADD_FAILED,
-                        format!("Could not add participant: {error}"),
+                        crate::i18n::tf_resolved(
+                            "Could not add participant: {error}",
+                            &[("error", &error)],
+                            cx,
+                        ),
                         cx,
                     )
                 });
@@ -916,10 +1062,15 @@ impl MeetingInfo {
         cx.spawn(async move |_, cx| {
             if let Err(error) = async { reply?.receive().await }.await {
                 cx.update(|cx| {
+                    let (error, _) = crate::i18n::service_error(&error, cx);
                     fail(
                         window,
                         REMOVE_FAILED,
-                        format!("Could not remove participant: {error}"),
+                        crate::i18n::tf_resolved(
+                            "Could not remove participant: {error}",
+                            &[("error", &error)],
+                            cx,
+                        ),
                         cx,
                     )
                 });
@@ -1009,7 +1160,7 @@ impl MeetingInfo {
             });
             if saved.is_err() {
                 cx.update(|cx| {
-                    let message = crate::i18n::t("Could not update the note date.", cx);
+                    let message = crate::i18n::t_resolved("Could not update the note date.", cx);
                     fail(window, DATE_FAILED, message, cx)
                 });
             }
@@ -1212,6 +1363,7 @@ impl MeetingInfo {
                 round_button("edit-date", "workspace/PencilIcon.svg", colors)
                     .a11y_button(edit_date.text)
                     .a11y_language(edit_date.locale)
+                    .hover(move |style| style.bg(colors.accent).text_color(colors.foreground))
                     .on_click(cx.listener(|this, _, window, cx| this.edit_date(window, cx))),
             )
             .into_any_element()
@@ -1578,7 +1730,7 @@ impl MeetingInfo {
         {
             return None;
         }
-        let label = SharedString::from(self_display_label(self.me.name.as_deref(), cx));
+        let label = SharedString::from(self_display_label(self.me.display_name(), cx));
         let avatar = avatar::facehash(&label, PERSON_AVATAR).into_any_element();
         Some(self.person_row(
             "self".into(),
@@ -1608,7 +1760,7 @@ impl MeetingInfo {
             .map(|participant| {
                 let name: SharedString = if participant.is_me {
                     let own = participant.own_name.as_ref();
-                    self_display_label(self.me.name.as_deref().or(Some(own)), cx).into()
+                    self_display_label(self.me.display_name().or(Some(own)), cx).into()
                 } else {
                     participant.name.clone().into()
                 };
@@ -1914,10 +2066,11 @@ impl Render for MeetingInfo {
 fn fail(
     window: gpui::AnyWindowHandle,
     id: &'static str,
-    message: impl Into<SharedString>,
+    message: impl Into<toasts::Localized>,
     cx: &mut gpui::App,
 ) {
-    toasts::show_for(window, toasts::Toast::error(message).id(id), cx);
+    let (text, locale) = message.into().parts();
+    toasts::show_for(window, toasts::Toast::error(text).locale(locale).id(id), cx);
 }
 
 fn separator(colors: Theme) -> gpui::Div {
@@ -1937,7 +2090,6 @@ fn round_button(id: &'static str, path: &'static str, colors: Theme) -> gpui::St
         .justify_center()
         .text_color(muted)
         .cursor_pointer()
-        .hover(move |style| style.bg(colors.accent).text_color(colors.foreground))
         .child(
             icon(path, 16., muted)
                 .group_hover(id, move |style| style.text_color(colors.foreground)),
@@ -2234,6 +2386,7 @@ mod tests {
             event: None,
             people: Vec::new(),
             start: Some(now),
+            ..Metadata::default()
         };
         assert_eq!(
             today.date_for(clock, "en").unwrap(),
@@ -2254,6 +2407,109 @@ mod tests {
                 ("https://example.com/doc.".to_owned(), true),
                 (" Thanks".to_owned(), false)
             ]
+        );
+    }
+
+    #[test]
+    fn recurring_titles_and_upcoming_times_follow_the_local_day() {
+        let zoned = |timezone| Clock {
+            use_24_hour_time: false,
+            timezone: Some(timezone),
+        };
+        let utc = zoned(chrono_tz::UTC);
+        let seoul = zoned(chrono_tz::Asia::Seoul);
+        let row = |start: &str, series: &str| {
+            json!({
+                "series_id": series,
+                "calendar_title": "Design sync 2",
+                "calendar_start": start,
+                "event_json": json!({"title": "Design sync 2", "started_at": start}).to_string(),
+            })
+        };
+        let dated = |row: &Value, title: &str, clock| {
+            Metadata::from_row(row)
+                .title_date(title, clock)
+                .and_then(|dated| dated.suffix(title))
+                .map(|suffix| suffix.replace('\u{a0}', " "))
+        };
+        let first = row("2026-12-28T20:00:00Z", "series");
+        let next = row("2027-01-04T20:00:00Z", "series");
+        assert_eq!(
+            dated(&first, "Design sync 2", utc).as_deref(),
+            Some(" — Dec 28, 2026")
+        );
+        assert_eq!(
+            dated(&first, "Design sync 2", seoul).as_deref(),
+            Some(" — Dec 29, 2026")
+        );
+        assert_eq!(
+            dated(&next, "Design sync 2", utc).as_deref(),
+            Some(" — Jan 4, 2027")
+        );
+        assert_eq!(dated(&first, "Roadmap with Alex", utc), None);
+        assert_eq!(
+            dated(&row("2026-12-28T20:00:00Z", ""), "Design sync 2", utc),
+            None
+        );
+
+        let meeting = Metadata::from_row(&first);
+        let relative = |now: &str, clock, locale| {
+            meeting
+                .upcoming_for(clock, parse_time(now).unwrap(), locale)
+                .map(|upcoming| upcoming.relative.to_string())
+        };
+        assert_eq!(
+            relative("2026-12-25T23:59:00Z", utc, "en").as_deref(),
+            Some("in 3 days")
+        );
+        assert_eq!(
+            relative("2026-12-26T00:00:00Z", utc, "en").as_deref(),
+            Some("in 2 days")
+        );
+        assert_eq!(
+            relative("2026-12-26T00:00:00Z", seoul, "en").as_deref(),
+            Some("in 3 days")
+        );
+        assert_eq!(
+            relative("2026-12-27T01:00:00Z", utc, "en").as_deref(),
+            Some("tomorrow at 8:00 PM")
+        );
+        assert_eq!(
+            relative("2026-12-28T01:00:00Z", utc, "en").as_deref(),
+            Some("today at 8:00 PM")
+        );
+        assert_eq!(relative("2026-12-29T00:00:00Z", utc, "en"), None);
+        assert_eq!(
+            relative("2026-12-25T01:00:00Z", utc, "ko").as_deref(),
+            Some("3일 후")
+        );
+        let now = parse_time("2026-12-25T01:00:00Z").unwrap();
+        assert_eq!(
+            meeting.upcoming_for(utc, now, "en").unwrap().full.as_ref(),
+            "Dec 28, 2026, 8:00 PM"
+        );
+
+        let mut all_day = row("2026-12-28", "series");
+        all_day["calendar_all_day"] = json!(1);
+        let west = zoned(chrono_tz::America::Los_Angeles);
+        assert_eq!(
+            dated(&all_day, "Design sync 2", west).as_deref(),
+            Some(" — Dec 28, 2026")
+        );
+        let all_day = Metadata::from_row(&all_day);
+        assert_eq!(
+            all_day
+                .upcoming_for(west, now, "en")
+                .unwrap()
+                .relative
+                .as_ref(),
+            "in 4 days"
+        );
+        let mut from_apple = row("2026-12-27T15:00:00+00:00", "series");
+        from_apple["calendar_all_day"] = json!(1);
+        assert_eq!(
+            dated(&from_apple, "Design sync 2", seoul).as_deref(),
+            Some(" — Dec 28, 2026")
         );
     }
 
@@ -2624,9 +2880,45 @@ mod tests {
         settle(&|view| view.attended && !view.participants.is_empty());
         assert_eq!(
             chips(),
-            ["Alex Rivera (you)", "Maya Chen", "Remove Maya Chen"]
+            ["Alex Rivera (You)", "Maya Chen", "Remove Maya Chen"]
         );
         assert_eq!(participants(), before);
+
+        sql("DELETE FROM app_settings WHERE id = 'self_human_id'");
+        sql(
+            "INSERT INTO humans (id,name) VALUES ('00000000-0000-0000-0000-000000000000','Alex Kim')",
+        );
+        settle(&|view| view.me.display_name() == Some("Alex Kim"));
+        assert!(
+            window
+                .draw_tree()
+                .all()
+                .iter()
+                .any(|node| node.value() == Some("Alex Kim (You)"))
+        );
+        let update = |update: &dyn Fn(&MeetingInfo, &mut Context<MeetingInfo>)| {
+            window.app.update(|cx| {
+                window
+                    .window
+                    .update(cx, |view, _, cx| update(view, cx))
+                    .unwrap()
+            })
+        };
+        update(&|_, cx| {
+            cx.set_global(crate::product::account::Account {
+                user: Some(crate::product::account::User {
+                    id: "h-maya".into(),
+                    email: None,
+                    created_at: None,
+                }),
+                ..Default::default()
+            })
+        });
+        update(&|view, _| assert_eq!(view.me.display_name(), None));
+        settle(&|view| view.me.display_name() == Some("Maya Chen"));
+        update(&|_, cx| cx.set_global(crate::product::account::Account::default()));
+        sql("DELETE FROM humans WHERE id = '00000000-0000-0000-0000-000000000000'");
+        sql(r#"INSERT INTO app_settings (id,value_json) VALUES ('self_human_id','"h-alex"')"#);
 
         sql(
             r#"UPDATE sessions SET event_json = '{"title":"Pricing sync","tracking_id":"trk","calendar_id":"cal"}' WHERE id = 's'"#,
@@ -2655,7 +2947,7 @@ mod tests {
         settle(&|view| view.attended && view.me.human_id.is_none() && view.participants.len() == 2);
         assert_eq!(
             chips(),
-            ["Alex Rivera (you)", "Maya Chen", "Remove Maya Chen"]
+            ["Alex Rivera (You)", "Maya Chen", "Remove Maya Chen"]
         );
 
         sql("UPDATE sessions SET owner_user_id = '' WHERE id = 's'");
@@ -2668,7 +2960,7 @@ mod tests {
         });
         assert_eq!(
             chips(),
-            ["Alex Rivera (you)", "Maya Chen", "Remove Maya Chen"]
+            ["Alex Rivera (You)", "Maya Chen", "Remove Maya Chen"]
         );
 
         sql("UPDATE session_participants SET human_id = 'h-alex', email = '' WHERE id = 'p-alex'");
@@ -2704,9 +2996,9 @@ mod tests {
         let created_at = open.summary.created_at.clone();
         let (note, cx) = cx
             .add_window_view(|window, cx| super::super::NoteView::new(runtime.clone(), window, cx));
-        note.update(cx, |note, cx| {
+        note.update_in(cx, |note, window, cx| {
             note.show(open, cx);
-            note.open_meeting_info(cx);
+            note.open_meeting_info(window, cx);
         });
         let info = note.read_with(cx, |note, _| note.meeting_info.as_ref().unwrap().0.clone());
         cx.update(|window, cx| info.update(cx, |info, cx| info.edit_date(window, cx)));
@@ -2799,13 +3091,13 @@ mod tests {
         futures::executor::block_on(runtime.rename_session(renamed).unwrap().receive()).unwrap();
         let (note, cx) = cx
             .add_window_view(|window, cx| super::super::NoteView::new(runtime.clone(), window, cx));
-        note.update(cx, |note, cx| {
+        note.update_in(cx, |note, window, cx| {
             note.show(open, cx);
             if let Some(draft) = draft {
                 note.title
                     .update(cx, |title, cx| title.set_text(draft.into(), cx));
             }
-            note.open_meeting_info(cx);
+            note.open_meeting_info(window, cx);
         });
         let info = note.read_with(cx, |note, _| note.meeting_info.as_ref().unwrap().0.clone());
         cx.update(|window, cx| info.update(cx, |info, cx| info.edit_date(window, cx)));

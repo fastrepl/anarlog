@@ -28,9 +28,13 @@ import { Route as BlogIndexRouteImport } from './routes/blog/index'
 import { Route as BlogSlugRouteImport } from './routes/blog/$slug'
 import { Route as ChangelogIndexRouteImport } from './routes/changelog/index'
 import { Route as ChangelogVersionRouteImport } from './routes/changelog/$version'
+import { Route as DeIndexRouteImport } from './routes/de/index'
 import { Route as EnterpriseIndexRouteImport } from './routes/enterprise/index'
 import { Route as EuIndexRouteImport } from './routes/eu/index'
+import { Route as FrIndexRouteImport } from './routes/fr/index'
 import { Route as InviteCodeRouteImport } from './routes/invite/$code'
+import { Route as JaIndexRouteImport } from './routes/ja/index'
+import { Route as NlIndexRouteImport } from './routes/nl/index'
 import { Route as OauthCallbackRouteImport } from './routes/oauth/callback'
 import { Route as OauthConsentRouteImport } from './routes/oauth/consent'
 import { Route as PricingIndexRouteImport } from './routes/pricing/index'
@@ -163,6 +167,11 @@ const ChangelogVersionRoute = ChangelogVersionRouteImport.update({
   path: '/changelog/$version',
   getParentRoute: () => rootRouteImport,
 } as any)
+const DeIndexRoute = DeIndexRouteImport.update({
+  id: '/de/',
+  path: '/de/',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const EnterpriseIndexRoute = EnterpriseIndexRouteImport.update({
   id: '/enterprise/',
   path: '/enterprise/',
@@ -173,9 +182,24 @@ const EuIndexRoute = EuIndexRouteImport.update({
   path: '/eu/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const FrIndexRoute = FrIndexRouteImport.update({
+  id: '/fr/',
+  path: '/fr/',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const InviteCodeRoute = InviteCodeRouteImport.update({
   id: '/invite/$code',
   path: '/invite/$code',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const JaIndexRoute = JaIndexRouteImport.update({
+  id: '/ja/',
+  path: '/ja/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const NlIndexRoute = NlIndexRouteImport.update({
+  id: '/nl/',
+  path: '/nl/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const OauthCallbackRoute = OauthCallbackRouteImport.update({
@@ -394,8 +418,12 @@ export interface FileRoutesByFullPath {
   '/t/$linkId': typeof TLinkIdRoute
   '/blog/': typeof BlogIndexRoute
   '/changelog/': typeof ChangelogIndexRoute
+  '/de/': typeof DeIndexRoute
   '/enterprise/': typeof EnterpriseIndexRoute
   '/eu/': typeof EuIndexRoute
+  '/fr/': typeof FrIndexRoute
+  '/ja/': typeof JaIndexRoute
+  '/nl/': typeof NlIndexRoute
   '/pricing/': typeof PricingIndexRoute
   '/yc/': typeof YcIndexRoute
   '/app/account': typeof ViewAppAccountRoute
@@ -453,8 +481,12 @@ export interface FileRoutesByTo {
   '/t/$linkId': typeof TLinkIdRoute
   '/blog': typeof BlogIndexRoute
   '/changelog': typeof ChangelogIndexRoute
+  '/de': typeof DeIndexRoute
   '/enterprise': typeof EnterpriseIndexRoute
   '/eu': typeof EuIndexRoute
+  '/fr': typeof FrIndexRoute
+  '/ja': typeof JaIndexRoute
+  '/nl': typeof NlIndexRoute
   '/pricing': typeof PricingIndexRoute
   '/yc': typeof YcIndexRoute
   '/app/account': typeof ViewAppAccountRoute
@@ -515,8 +547,12 @@ export interface FileRoutesById {
   '/t/$linkId': typeof TLinkIdRoute
   '/blog/': typeof BlogIndexRoute
   '/changelog/': typeof ChangelogIndexRoute
+  '/de/': typeof DeIndexRoute
   '/enterprise/': typeof EnterpriseIndexRoute
   '/eu/': typeof EuIndexRoute
+  '/fr/': typeof FrIndexRoute
+  '/ja/': typeof JaIndexRoute
+  '/nl/': typeof NlIndexRoute
   '/pricing/': typeof PricingIndexRoute
   '/yc/': typeof YcIndexRoute
   '/_view/app/account': typeof ViewAppAccountRoute
@@ -577,8 +613,12 @@ export interface FileRouteTypes {
     | '/t/$linkId'
     | '/blog/'
     | '/changelog/'
+    | '/de/'
     | '/enterprise/'
     | '/eu/'
+    | '/fr/'
+    | '/ja/'
+    | '/nl/'
     | '/pricing/'
     | '/yc/'
     | '/app/account'
@@ -636,8 +676,12 @@ export interface FileRouteTypes {
     | '/t/$linkId'
     | '/blog'
     | '/changelog'
+    | '/de'
     | '/enterprise'
     | '/eu'
+    | '/fr'
+    | '/ja'
+    | '/nl'
     | '/pricing'
     | '/yc'
     | '/app/account'
@@ -697,8 +741,12 @@ export interface FileRouteTypes {
     | '/t/$linkId'
     | '/blog/'
     | '/changelog/'
+    | '/de/'
     | '/enterprise/'
     | '/eu/'
+    | '/fr/'
+    | '/ja/'
+    | '/nl/'
     | '/pricing/'
     | '/yc/'
     | '/_view/app/account'
@@ -758,8 +806,12 @@ export interface RootRouteChildren {
   TLinkIdRoute: typeof TLinkIdRoute
   BlogIndexRoute: typeof BlogIndexRoute
   ChangelogIndexRoute: typeof ChangelogIndexRoute
+  DeIndexRoute: typeof DeIndexRoute
   EnterpriseIndexRoute: typeof EnterpriseIndexRoute
   EuIndexRoute: typeof EuIndexRoute
+  FrIndexRoute: typeof FrIndexRoute
+  JaIndexRoute: typeof JaIndexRoute
+  NlIndexRoute: typeof NlIndexRoute
   PricingIndexRoute: typeof PricingIndexRoute
   YcIndexRoute: typeof YcIndexRoute
   ApiCronJobRoute: typeof ApiCronJobRoute
@@ -914,6 +966,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChangelogVersionRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/de/': {
+      id: '/de/'
+      path: '/de'
+      fullPath: '/de/'
+      preLoaderRoute: typeof DeIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/enterprise/': {
       id: '/enterprise/'
       path: '/enterprise'
@@ -928,11 +987,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof EuIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/fr/': {
+      id: '/fr/'
+      path: '/fr'
+      fullPath: '/fr/'
+      preLoaderRoute: typeof FrIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/invite/$code': {
       id: '/invite/$code'
       path: '/invite/$code'
       fullPath: '/invite/$code'
       preLoaderRoute: typeof InviteCodeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/ja/': {
+      id: '/ja/'
+      path: '/ja'
+      fullPath: '/ja/'
+      preLoaderRoute: typeof JaIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/nl/': {
+      id: '/nl/'
+      path: '/nl'
+      fullPath: '/nl/'
+      preLoaderRoute: typeof NlIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/oauth/callback': {
@@ -1275,8 +1355,12 @@ const rootRouteChildren: RootRouteChildren = {
   TLinkIdRoute: TLinkIdRoute,
   BlogIndexRoute: BlogIndexRoute,
   ChangelogIndexRoute: ChangelogIndexRoute,
+  DeIndexRoute: DeIndexRoute,
   EnterpriseIndexRoute: EnterpriseIndexRoute,
   EuIndexRoute: EuIndexRoute,
+  FrIndexRoute: FrIndexRoute,
+  JaIndexRoute: JaIndexRoute,
+  NlIndexRoute: NlIndexRoute,
   PricingIndexRoute: PricingIndexRoute,
   YcIndexRoute: YcIndexRoute,
   ApiCronJobRoute: ApiCronJobRoute,

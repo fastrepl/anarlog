@@ -5,7 +5,7 @@ import { createKey, listKeys, revokeKey } from "@anlg/api-client";
 import type { CreatedApiKey } from "@anlg/api-client";
 import { Check, Copy } from "@anlg/ui/components/icons";
 
-import { authInputClassName } from "@/components/auth-shell";
+import { fieldClassName } from "@/components/controls";
 
 import { getAuthorizedApiClient } from "./-account-api";
 import { useAccountSession } from "./-account-session";
@@ -95,7 +95,7 @@ export function ApiKeysSection() {
   return (
     <div className={accountCardClassName}>
       {showCreateControls && (
-        <div className="border-b border-[#ede7dc] px-6 py-4 sm:px-8">
+        <div className="border-border-subtle border-b px-6 py-4 sm:px-8">
           {isCreating ? (
             <form
               onSubmit={handleCreateSubmit}
@@ -107,7 +107,7 @@ export function ApiKeysSection() {
                 onChange={(e) => setNewKeyName(e.target.value)}
                 placeholder="Key name, e.g. my-script"
                 maxLength={100}
-                className={authInputClassName}
+                className={fieldClassName}
                 autoFocus
               />
               <div className="flex shrink-0 gap-2">
@@ -158,7 +158,7 @@ export function ApiKeysSection() {
       )}
       {createdKey && (
         <div
-          className="border-b border-[#ede7dc] bg-[#fffaf0] px-6 py-4 sm:px-8"
+          className="border-border-subtle bg-surface-subtle border-b px-6 py-4 sm:px-8"
           data-ph-mask
           data-ph-no-capture
         >
@@ -167,7 +167,7 @@ export function ApiKeysSection() {
             again.
           </p>
           <div className="mt-3 flex flex-wrap items-center gap-3">
-            <code className="max-w-full overflow-x-auto rounded-lg border border-[#ede7dc] bg-white px-3 py-2 font-mono text-sm text-[#181613]">
+            <code className="border-border-subtle bg-surface max-w-full overflow-x-auto rounded-lg border px-3 py-2 font-mono text-sm text-[#181613]">
               {createdKey.key}
             </code>
             <button
@@ -176,12 +176,12 @@ export function ApiKeysSection() {
             >
               {copiedKey ? (
                 <>
-                  <Check className="mr-2 size-4" />
+                  <Check className="size-4" />
                   Copied
                 </>
               ) : (
                 <>
-                  <Copy className="mr-2 size-4" />
+                  <Copy className="size-4" />
                   Copy key
                 </>
               )}
@@ -204,7 +204,7 @@ export function ApiKeysSection() {
             : "Cloud API keys come with Pro."}
         </p>
       ) : (
-        <ul className="divide-y divide-[#ede7dc]">
+        <ul className="divide-border-subtle divide-y">
           {keys.map((key) => (
             <li
               key={key.id}

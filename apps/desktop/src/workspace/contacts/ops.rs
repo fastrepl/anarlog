@@ -503,10 +503,11 @@ async fn reassign_speakers(
 
 #[cfg(test)]
 mod tests {
-    use desktop_runtime::Profile;
+    use desktop_runtime::{CancellationToken, Profile, SessionId};
     use futures::executor::block_on;
 
     use super::*;
+    use crate::meeting::store::TranscriptStore;
 
     async fn start() -> (tempfile::TempDir, RuntimeHandle) {
         let directory = tempfile::tempdir().unwrap();
@@ -639,6 +640,84 @@ mod tests {
                 sql(&runtime, "SELECT group_concat(session_id) AS value FROM (SELECT session_id FROM session_participants WHERE human_id = 'me' AND deleted_at IS NULL ORDER BY session_id)").await,
                 "s1,s2"
             );
+            runtime.shutdown().await.unwrap();
+        });
+    }
+
+    #[test]
+    fn merging_a_named_speaker_moves_their_turns_without_touching_a_namesake() {
+        block_on(async {
+            let (_directory, runtime) = start().await;
+            sql(
+                &runtime,
+                "INSERT INTO sessions (id, title) VALUES ('s', 'Sync')",
+            )
+            .await;
+            sql(
+                &runtime,
+                "INSERT INTO humans (id, name) VALUES
+                    ('kept', 'Ana Lima'), ('duplicate', 'Ana Lima'), ('namesake', 'Ana Lima')",
+            )
+            .await;
+            sql(
+                &runtime,
+                r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json, speaker_hints_json)
+                VALUES ('t', 's', 0, 1000,
+                    '[{"id":"w1","text":"One","start_ms":0,"end_ms":100,"channel":1},
+                      {"id":"w2","text":"Two","start_ms":200,"end_ms":300,"channel":1},
+                      {"id":"w3","text":"Three","start_ms":400,"end_ms":500,"channel":1}]',
+                    '[{"id":"p1","word_id":"w1","type":"provider_speaker_index","value":"{\"channel\":1,\"speaker_index\":0}"},
+                      {"id":"p2","word_id":"w2","type":"provider_speaker_index","value":"{\"channel\":1,\"speaker_index\":1}"},
+                      {"id":"p3","word_id":"w3","type":"provider_speaker_index","value":"{\"channel\":1,\"speaker_index\":2}"},
+                      {"id":"a1","word_id":"w1","type":"user_speaker_assignment","value":"{\"human_id\":\"duplicate\",\"scope\":\"speaker\",\"channel\":1,\"speaker_index\":0}"},
+                      {"id":"a2","word_id":"w2","type":"automatic_speaker_assignment","value":{"human_id":"duplicate","scope":"speaker","channel":1,"speaker_index":1}},
+                      {"id":"a3","word_id":"w3","type":"user_speaker_assignment","value":"{\"human_id\":\"namesake\",\"scope\":\"speaker\",\"channel\":1,\"speaker_index\":2}"}]')"#,
+            )
+            .await;
+
+            apply(
+                &runtime,
+                Write::Merge {
+                    selected: "kept".into(),
+                    duplicate: "duplicate".into(),
+                },
+            )
+            .await;
+            apply(
+                &runtime,
+                Write::UpdateHuman {
+                    id: "kept".into(),
+                    field: Field::Name,
+                    value: "Ana Moreno".into(),
+                },
+            )
+            .await;
+
+            let loaded = TranscriptStore(runtime.clone())
+                .load(SessionId("s".into()), CancellationToken::new())
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+            let words: Vec<_> = loaded
+                .segments
+                .iter()
+                .flat_map(|segment| {
+                    segment
+                        .words
+                        .iter()
+                        .map(|word| (word.text.trim(), segment.speaker_label.as_str()))
+                })
+                .collect();
+            assert_eq!(
+                words,
+                [
+                    ("One", "Ana Moreno"),
+                    ("Two", "Ana Moreno"),
+                    ("Three", "Ana Lima")
+                ]
+            );
+
             runtime.shutdown().await.unwrap();
         });
     }

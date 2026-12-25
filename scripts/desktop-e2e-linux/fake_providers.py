@@ -72,9 +72,9 @@ state_path = None
 def save_state():
     with state_lock:
         text = json.dumps(state, indent=2)
-    with open(state_path + ".tmp", "w") as file:
-        file.write(text)
-    os.replace(state_path + ".tmp", state_path)
+        with open(state_path + ".tmp", "w") as file:
+            file.write(text)
+        os.replace(state_path + ".tmp", state_path)
 
 
 def results(channel, start, duration, sentence, channels):

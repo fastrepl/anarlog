@@ -278,7 +278,12 @@ pub fn open_checkout(cx: &mut App) {
     );
     cx.spawn(async move |cx| {
         if let Err(error) = open.await {
-            cx.update(|cx| crate::application::toasts::error(error.to_string(), cx));
+            cx.update(|cx| {
+                crate::application::toasts::localized_error(
+                    crate::i18n::service_error(&error, cx),
+                    cx,
+                )
+            });
         }
     })
     .detach();

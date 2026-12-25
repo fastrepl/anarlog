@@ -12,6 +12,7 @@ pub struct SubscriptionConfig {
     pub loops: LoopsEnv,
     pub analytics: Option<Arc<AnalyticsClient>>,
     pub durable_cleanup_enabled: bool,
+    pub slack_alert_webhook_url: Option<String>,
 }
 
 impl SubscriptionConfig {
@@ -22,6 +23,7 @@ impl SubscriptionConfig {
             loops: loops.clone(),
             analytics: None,
             durable_cleanup_enabled: false,
+            slack_alert_webhook_url: None,
         }
     }
 
@@ -32,6 +34,11 @@ impl SubscriptionConfig {
 
     pub fn with_durable_cleanup_enabled(mut self, enabled: bool) -> Self {
         self.durable_cleanup_enabled = enabled;
+        self
+    }
+
+    pub fn with_slack_alert_webhook_url(mut self, webhook_url: Option<String>) -> Self {
+        self.slack_alert_webhook_url = webhook_url;
         self
     }
 }

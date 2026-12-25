@@ -3,7 +3,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anlg_notification_interface::{Notification, NotificationActionVariant, NotificationIcon};
+use anlg_notification_interface::{
+    Notification, NotificationActionVariant, NotificationCountdown, NotificationIcon,
+};
 use desktop_runtime::SessionId;
 
 use super::apps::{Inspection, MeetingPlatform, MicApp, is_browser, is_meeting_capable};
@@ -368,13 +370,19 @@ pub fn parse(key: &str) -> Option<SessionId> {
 pub fn prompt(key: String, pending: &Pending) -> Notification {
     let mut notification = Notification::builder()
         .key(key)
-        .title("Did your meeting end?")
-        .message(format!(
-            "Anarlog will stop listening in {PROMPT_SECONDS} seconds."
+        .title(crate::i18n::t_static(
+            crate::i18n::active_locale(),
+            "Did your meeting end?",
+        ))
+        .message(crate::i18n::tf_for(
+            crate::i18n::active_locale(),
+            "Anarlog will stop listening in {seconds} seconds.",
+            &[("seconds", &PROMPT_SECONDS.to_string())],
         ))
         .timeout(Duration::from_secs(PROMPT_SECONDS))
-        .action_label("Stop")
-        .action_variant(NotificationActionVariant::Destructive);
+        .action_label(crate::i18n::t_static(crate::i18n::active_locale(), "Stop"))
+        .action_variant(NotificationActionVariant::Destructive)
+        .countdown(NotificationCountdown::StopListening);
     if let Some(app) = pending
         .primary_app()
         .filter(|app| !app.id.is_empty() && !app.id.starts_with("pid:"))
@@ -444,6 +452,19 @@ mod tests {
             Verdict::Recheck
         );
         assert_eq!(pending.decide(&triggers, None), Verdict::Prompt);
+    }
+
+    #[test]
+    fn the_stop_countdown_survives_a_translated_button() {
+        let pending = Pending::after_stop(session(), &[zoom().id], &[zoom()], None).unwrap();
+        let mut notification = prompt("key".into(), &pending);
+        notification.action_label = Some("중지".into());
+        assert!(notification.shows_stop_countdown());
+        assert!(notification.is_destructive_action());
+        assert_eq!(
+            notification.timeout,
+            Some(Duration::from_secs(PROMPT_SECONDS))
+        );
     }
 
     #[test]

@@ -41,6 +41,8 @@ pub enum ServiceError {
 
 pub type Result<T> = std::result::Result<T, ServiceError>;
 
+pub const PROFILE_IN_USE: &str = "Profile is already open in another process: {path}";
+
 pub(crate) fn failure(error: impl std::fmt::Display) -> ServiceError {
     ServiceError::Failed(error.to_string().into())
 }
@@ -113,6 +115,7 @@ pub struct SessionSummary {
     pub event_color: Arc<str>,
     pub has_event: bool,
     pub has_content: bool,
+    pub meeting_kind: Option<MeetingKind>,
 }
 
 impl SessionSummary {
@@ -122,6 +125,45 @@ impl SessionSummary {
         } else {
             &self.event_start
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MeetingKind {
+    OneOnOne,
+    TeamSync,
+    Interview,
+    Planning,
+    CustomerCall,
+    DesignReview,
+    Presentation,
+}
+
+impl MeetingKind {
+    pub const ALL: [Self; 7] = [
+        Self::OneOnOne,
+        Self::TeamSync,
+        Self::Interview,
+        Self::Planning,
+        Self::CustomerCall,
+        Self::DesignReview,
+        Self::Presentation,
+    ];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::OneOnOne => "one-on-one",
+            Self::TeamSync => "team-sync",
+            Self::Interview => "interview",
+            Self::Planning => "planning",
+            Self::CustomerCall => "customer-call",
+            Self::DesignReview => "design-review",
+            Self::Presentation => "presentation",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.key() == key)
     }
 }
 

@@ -23,12 +23,13 @@ pub(super) struct Chrome {
     item: usize,
     return_focus: Option<FocusHandle>,
     menu_bar: Rc<Cell<Bounds<Pixels>>>,
+    menu_lefts: Rc<Cell<[Pixels; MENUS.len()]>>,
     shortcuts: Option<Subscription>,
 }
 
 #[derive(Clone, Copy)]
 enum Command {
-    NewNote,
+    NewRecording,
     Settings,
     Close,
     Quit,
@@ -51,9 +52,9 @@ const MENUS: [(&str, &[Option<Entry>]); 4] = [
         "File",
         &[
             Some(Entry {
-                label: "New Note",
+                label: "Start Recording",
                 shortcut: "Ctrl+N",
-                command: Command::NewNote,
+                command: Command::NewRecording,
             }),
             Some(Entry {
                 label: "Settings",
@@ -204,14 +205,7 @@ impl ApplicationView {
             return;
         }
         match command {
-            Command::NewNote => {
-                if self.product.is_some() {
-                    self.leave_product(Route::Home, cx);
-                }
-                if self.product.is_none() {
-                    self.workspace.update(cx, |view, cx| view.create(false, cx));
-                }
-            }
+            Command::NewRecording => self.new_recording(cx),
             Command::Settings => self.leave_product(Route::settings("app"), cx),
             Command::Close => self.close_main(window, cx),
             Command::Quit => self.quit_now(window, cx),
@@ -299,6 +293,8 @@ impl ApplicationView {
                 .relative()
                 .ml_2()
                 .flex()
+                .min_w_0()
+                .overflow_hidden()
                 .child(
                     canvas(move |bounds, _, _| menu_bar.set(bounds), |_, (), _, _| {})
                         .absolute()
@@ -306,11 +302,16 @@ impl ApplicationView {
                 )
                 .children(MENUS.iter().enumerate().map(|(index, (label, _))| {
                     let label = crate::i18n::t_resolved(label, cx);
+                    let lefts = self.chrome.menu_lefts.clone();
                     div()
                         .id(("application-menu", index))
                         .a11y_button(label.text)
                         .a11y_language(label.locale)
-                        .w(px(46.))
+                        .relative()
+                        .flex_none()
+                        .min_w(px(46.))
+                        .px(px(6.))
+                        .whitespace_nowrap()
                         .h(px(28.))
                         .rounded(radius::FULL)
                         .flex()
@@ -337,6 +338,20 @@ impl ApplicationView {
                                 this.open_menu(index, window, cx);
                             }
                         }))
+                        .child(
+                            canvas(
+                                move |bounds, _, _| {
+                                    let mut all = lefts.get();
+                                    all[index] = bounds.left();
+                                    lefts.set(all);
+                                },
+                                |_, (), _, _| {},
+                            )
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full(),
+                        )
                         .child(label.text)
                 }))
                 .into_any_element()
@@ -351,12 +366,7 @@ impl ApplicationView {
         Some(
             deferred(
                 anchored()
-                    .position(point(
-                        self.chrome.menu_bar.get().origin.x
-                            + self.chrome.menu_bar.get().size.width
-                                * (menu as f32 / MENUS.len() as f32),
-                        px(STRIP_HEIGHT),
-                    ))
+                    .position(point(self.chrome.menu_lefts.get()[menu], px(STRIP_HEIGHT)))
                     .snap_to_window()
                     .child(
                         div()
@@ -366,7 +376,8 @@ impl ApplicationView {
                             })
                             .a11y_group(gpui::Role::Menu, menu_title.text)
                             .a11y_language(menu_title.locale)
-                            .w(px(224.))
+                            .min_w(px(224.))
+                            .whitespace_nowrap()
                             .p_1()
                             .rounded(radius::LG)
                             .border_1()
@@ -419,6 +430,7 @@ impl ApplicationView {
                                     .flex()
                                     .items_center()
                                     .justify_between()
+                                    .gap_4()
                                     .cursor_pointer()
                                     .when(index == self.chrome.item, |view| view.bg(colors.accent))
                                     .on_hover(cx.listener(move |this, hovered, _, cx| {

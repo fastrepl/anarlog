@@ -29,6 +29,16 @@ pub fn watch<T: 'static>(
     spawn_watch(runtime.watch_query(sql.into(), vec![]), cancel, cx, apply);
 }
 
+pub fn follow<T: 'static>(
+    runtime: &RuntimeHandle,
+    sql: &'static str,
+    cancel: CancellationToken,
+    cx: &mut Context<T>,
+    apply: impl Fn(&mut T, Result<Vec<Value>, String>, &mut Context<T>) + 'static,
+) {
+    spawn_watch(runtime.follow_query(sql.into(), vec![]), cancel, cx, apply);
+}
+
 pub fn watch_changes<T: 'static>(
     runtime: &RuntimeHandle,
     sql: &'static str,
@@ -672,6 +682,7 @@ pub fn dialog_button(
 ) -> Stateful<gpui::Div> {
     let button = div()
         .id(id)
+        .debug_selector(|| id.into())
         .h(px(32.))
         .px_4()
         .rounded(radius::FULL)
@@ -684,7 +695,7 @@ pub fn dialog_button(
         .cursor_pointer()
         .shadow_sm()
         .a11y_button(label)
-        .child(label);
+        .child(div().debug_selector(|| format!("{id}-label")).child(label));
     match (id, destructive) {
         ("dialog-cancel", _) => button
             .border_1()

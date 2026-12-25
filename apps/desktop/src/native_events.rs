@@ -33,7 +33,7 @@ gpui::actions!(
         HideOthers,
         ShowAll,
         Quit,
-        NewNote,
+        NewRecording,
         CloseWindow,
         Undo,
         Redo,
@@ -57,7 +57,7 @@ const FEEDBACK_URL: &str = "https://anarlog.so/discord";
 
 pub enum NativeEvent {
     Action(TrayAction),
-    NewNote,
+    ToggleRecording,
     About,
     Quit,
     DeepLink { id: u64, raw: String },
@@ -97,7 +97,7 @@ pub fn app_menus(state: &MenuState) -> Vec<Menu> {
         menu(
             tr("File"),
             vec![
-                MenuItem::action(tr("New Note"), NewNote),
+                MenuItem::action(tr("Start Recording"), NewRecording),
                 MenuItem::action(tr("Close Window"), CloseWindow),
             ],
         ),
@@ -172,15 +172,12 @@ fn menu_bindings() -> Vec<KeyBinding> {
 }
 
 pub fn workspace_bindings(cx: &App) -> Vec<KeyBinding> {
-    use crate::workspace::{
-        GoBack, GoForward, KEY_CONTEXT, OpenPicker, StartMeeting, ToggleChat, ToggleSidebar,
-    };
+    use crate::workspace::{GoBack, GoForward, KEY_CONTEXT, OpenPicker, ToggleChat, ToggleSidebar};
     let context = Some(Rc::new(KeyBindingContextPredicate::Identifier(
         KEY_CONTEXT.into(),
     )));
-    let bindings: [(&str, Box<dyn Action>); 8] = [
-        ("secondary-n", Box::new(NewNote)),
-        ("secondary-shift-n", Box::new(StartMeeting)),
+    let bindings: [(&str, Box<dyn Action>); 7] = [
+        ("secondary-n", Box::new(NewRecording)),
         ("secondary-k", Box::new(OpenPicker)),
         ("secondary-j", Box::new(ToggleChat)),
         ("secondary-,", Box::new(Settings)),
@@ -452,7 +449,7 @@ impl NativeEvents {
                         return;
                     }
                 }
-                let _ = sender.try_send(NativeEvent::Action(TrayAction::StartMeeting));
+                let _ = sender.try_send(NativeEvent::ToggleRecording);
             }
         });
         let (shortcuts, portal_outcomes_task) = match shortcuts {
@@ -559,7 +556,9 @@ impl NativeEvents {
             events.quit();
         });
         let events = self.clone();
-        cx.on_action(move |_: &NewNote, _| events.send(NativeEvent::NewNote));
+        cx.on_action(move |_: &NewRecording, _| {
+            events.send(NativeEvent::Action(TrayAction::StartMeeting))
+        });
         cx.on_action(|_: &HideApp, cx| cx.hide());
         cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
         cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
@@ -996,7 +995,7 @@ mod tests {
         let mut waiting = Waiting::default();
         let (now, refused) = waiting.take(
             [
-                NativeEvent::NewNote,
+                NativeEvent::Action(TrayAction::StartMeeting),
                 NativeEvent::Action(TrayAction::Open),
                 NativeEvent::Action(TrayAction::Settings),
                 NativeEvent::Action(TrayAction::Quit),
@@ -1017,7 +1016,7 @@ mod tests {
         assert!(matches!(
             now.as_slice(),
             [
-                NativeEvent::NewNote,
+                NativeEvent::Action(TrayAction::StartMeeting),
                 NativeEvent::Action(TrayAction::Settings),
                 NativeEvent::About
             ]
@@ -1180,7 +1179,10 @@ mod tests {
         );
 
         for _ in 0..QUEUE {
-            events.sender.try_send(NativeEvent::NewNote).unwrap();
+            events
+                .sender
+                .try_send(NativeEvent::Action(TrayAction::StartMeeting))
+                .unwrap();
         }
         assert!(!events.relaunched(Vec::new()));
     }

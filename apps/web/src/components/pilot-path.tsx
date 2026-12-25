@@ -5,7 +5,7 @@ export function PilotPath() {
     <ol className="mx-auto mt-8 flex max-w-2xl flex-col gap-6 text-left">
       {pilotSteps.map((step, index) => (
         <li key={step.title} className="flex gap-4">
-          <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#181613] text-xs font-medium text-white">
+          <span className="bg-fg text-surface mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-medium">
             {index + 1}
           </span>
           <div>

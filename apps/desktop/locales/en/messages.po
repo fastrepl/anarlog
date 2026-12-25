@@ -37,6 +37,14 @@ msgstr "Could not save the label."
 msgid "Edit label"
 msgstr "Edit label"
 
+#: src/workspace/open_note/summary.rs
+msgid "Finalizing transcript..."
+msgstr "Finalizing transcript..."
+
+#: src/product/pages.rs
+msgid "Full width"
+msgstr "Full width"
+
 #: src/workspace/calendar_sidebar.rs
 msgid "Label"
 msgstr "Label"
@@ -124,6 +132,10 @@ msgstr "Share this folder"
 #: src/product/providers.rs
 msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
 msgstr "Sign in with a plan you already pay for. Calls count against that plan's limits."
+
+#: src/product/pages.rs
+msgid "Stretch note content across the window instead of matching the Ask anything bar."
+msgstr "Stretch note content across the window instead of matching the Ask anything bar."
 
 #: src/product/providers.rs
 msgid "Subscription"
@@ -221,7 +233,7 @@ msgstr "{day}, {time}"
 
 #: src/meeting/speaker.rs
 msgid "{name} (you)"
-msgstr "{name} (you)"
+msgstr "{name} (You)"
 
 #: src/settings/stats/insights.tsx
 msgid "{peakCount} of {total} conversations ({share}) started on this weekday in the selected period."
@@ -287,6 +299,10 @@ msgstr "1 record is waiting for an app update"
 #: src/settings/general/audio-settings.tsx
 msgid "1 week"
 msgstr "1 week"
+
+#: src/workspace/library.rs
+msgid "1:1"
+msgstr "1:1"
 
 #: src/settings/general/audio-settings.tsx
 msgid "3 days"
@@ -671,10 +687,6 @@ msgstr "Also edited on another device"
 #: src/session/components/outer-header/overflow/always-on-top.tsx
 msgid "Always on Top"
 msgstr "Always on Top"
-
-#: src/product/pages.rs
-msgid "An hour before a meeting, writes a short brief from related earlier notes, such as past meetings with the same people or the same recurring series. Your AI model receives the meeting's details and those notes."
-msgstr "An hour before a meeting, writes a short brief from related earlier notes, such as past meetings with the same people or the same recurring series. Your AI model receives the meeting's details and those notes."
 
 #: src/shared/control.tsx
 msgid "An unexpected error occurred."
@@ -1883,6 +1895,10 @@ msgstr "Current default"
 msgid "Current domain"
 msgstr "Current domain"
 
+#: src/workspace/library.rs
+msgid "Customer call"
+msgstr "Customer call"
+
 #: src/templates/template-sidebar.tsx
 msgid "Customized"
 msgstr "Customized"
@@ -1997,6 +2013,14 @@ msgstr "Delete This Event"
 msgid "Delete workspace"
 msgstr "Delete workspace"
 
+#: src/workspace/undo_delete.rs
+msgid "Deleted {0} notes"
+msgstr "Deleted {0} notes"
+
+#: src/workspace/undo_delete.rs
+msgid "Deleted 1 note"
+msgstr "Deleted 1 note"
+
 #: src/settings/team/index.tsx
 msgid "Deleting removes the workspace for everyone. Transfer ownership first if you only want to leave."
 msgstr "Deleting removes the workspace for everyone. Transfer ownership first if you only want to leave."
@@ -2008,6 +2032,10 @@ msgstr "Deny"
 #: src/templates/template-form.tsx
 msgid "Describe the template purpose..."
 msgstr "Describe the template purpose..."
+
+#: src/workspace/library.rs
+msgid "Design review"
+msgstr "Design review"
 
 #: src/settings/general/notification.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -2802,6 +2830,10 @@ msgstr "Installed"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Intelligence"
 msgstr "Intelligence"
+
+#: src/workspace/library.rs
+msgid "Interview"
+msgstr "Interview"
 
 #: src/session-sharing/access-management.tsx
 #: src/settings/team/index.tsx
@@ -4001,6 +4033,10 @@ msgstr "Plan and billing"
 msgid "Plan limits"
 msgstr "Plan limits"
 
+#: src/workspace/library.rs
+msgid "Planning"
+msgstr "Planning"
+
 #: src/settings/general/billing.tsx
 msgid "Plans"
 msgstr "Plans"
@@ -4045,6 +4081,14 @@ msgstr "Prepare a brief before meetings"
 #: src/workspace/open_note/brief.rs
 msgid "Preparing a brief…"
 msgstr "Preparing a brief…"
+
+#: src/workspace/open_note/summary.rs
+msgid "Preparing summary..."
+msgstr "Preparing summary..."
+
+#: src/workspace/library.rs
+msgid "Presentation"
+msgstr "Presentation"
 
 #: src/settings/dictation-shortcut.tsx
 msgid "Press shortcut…"
@@ -5438,6 +5482,10 @@ msgstr "Team library"
 msgid "Team seats"
 msgstr "Team seats"
 
+#: src/workspace/library.rs
+msgid "Team sync"
+msgstr "Team sync"
+
 #: src/settings/team/index.tsx
 msgid "teammate@company.com"
 msgstr "teammate@company.com"
@@ -5574,9 +5622,17 @@ msgstr "Title"
 msgid "Today"
 msgstr "Today"
 
+#: src/workspace/open_note/meeting_info.rs
+msgid "today at {time}"
+msgstr "today at {time}"
+
 #: src/sidebar/timeline/utils/index.ts
 msgid "Tomorrow"
 msgstr "Tomorrow"
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "tomorrow at {time}"
+msgstr "tomorrow at {time}"
 
 #: src/chat/components/input/index.tsx
 msgid "Transcribing voice input"
@@ -5592,6 +5648,10 @@ msgstr "Transcribing…"
 #: src/settings/automations/markdown-export-options.tsx
 msgid "Transcript"
 msgstr "Transcript"
+
+#: src/workspace/open_note/summary.rs
+msgid "Transcript is still being written."
+msgstr "Transcript is still being written."
 
 #: src/workspace/open_note/summary.rs
 msgid "Transcript too short to summarize ({characters}/{minimum} characters minimum)"
@@ -6047,6 +6107,10 @@ msgstr "What's new in {version}?"
 #: src/settings/general/camera-watermark.tsx
 msgid "When Anarlog records a call in {switchApps}, switch its camera to Anarlog Camera."
 msgstr "When Anarlog records a call in {switchApps}, switch its camera to Anarlog Camera."
+
+#: src/product/pages.rs
+msgid "When you open an upcoming meeting, or an hour before it starts, writes a short brief from related earlier notes, such as past meetings with the same people or the same recurring series. Your AI model receives the meeting's details and those notes."
+msgstr "When you open an upcoming meeting, or an hour before it starts, writes a short brief from related earlier notes, such as past meetings with the same people or the same recurring series. Your AI model receives the meeting's details and those notes."
 
 #: src/billing/trial-payment-reminder-dialog.tsx
 msgid "When they start their free trial, yours gets one more month. Up to 3 friends."
