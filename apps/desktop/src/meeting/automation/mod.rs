@@ -1121,6 +1121,7 @@ pub(crate) mod tests {
     pub(crate) struct Recorder {
         pub shown: Mutex<Vec<Notification>>,
         pub opened: Mutex<Vec<String>>,
+        pub installed: Vec<MicApp>,
         sink: Mutex<Option<Sink>>,
         pub locked: std::sync::atomic::AtomicBool,
     }
@@ -1165,7 +1166,7 @@ pub(crate) mod tests {
         }
 
         fn installed_apps(&self) -> Vec<MicApp> {
-            Vec::new()
+            self.installed.clone()
         }
     }
 
