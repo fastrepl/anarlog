@@ -7,6 +7,7 @@ use serde_json::json;
 
 use super::NoteView;
 use crate::ui::a11y::Accessible;
+use crate::ui::direction::Directional;
 use crate::{
     editor::EditorPane,
     meeting::{live::SessionMode, model::failure},
@@ -139,12 +140,12 @@ impl NoteView {
             div()
                 .id(SharedString::from(format!("memo-template-{}", template.id)))
                 .a11y_button(title.clone())
-                .ml(px(-12.))
+                .ms(px(-12.))
                 .h_8()
                 .max_w_full()
                 .px_3()
                 .rounded(radius::FULL)
-                .flex()
+                .row()
                 .items_center()
                 .gap_2()
                 .text_color(colors.muted_foreground)
@@ -180,7 +181,7 @@ impl NoteView {
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .flex()
                 .flex_col()
-                .items_start()
+                .items_leading()
                 .children(self.brief_suggestion(colors, cx))
                 .children(rows)
                 .into_any_element(),

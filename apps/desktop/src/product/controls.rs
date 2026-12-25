@@ -8,6 +8,7 @@ use gpui::{
 
 use crate::ui::a11y::Accessible;
 use crate::ui::components::{Button, ButtonVariant};
+use crate::ui::direction::{Directional, along_reading, top_leading, top_trailing};
 use crate::ui::theme::{Theme, radius};
 
 pub const CONTROL_WIDTH: f32 = 192.;
@@ -78,7 +79,7 @@ pub fn locked_setting_row(
         .when_some(detail.clone(), |view, detail| view.aria_description(detail))
         .w_full()
         .min_w_0()
-        .flex()
+        .row()
         .items_center()
         .justify_between()
         .gap_4()
@@ -114,8 +115,8 @@ pub fn locked_setting_row(
         )
         .child(
             div()
-                .flex()
-                .justify_end()
+                .row()
+                .justify_trailing()
                 .when(fixed, |view| view.w(px(CONTROL_WIDTH)).min_w_0())
                 .when(!fixed, |view| view.flex_shrink_0())
                 .child(control),
@@ -150,7 +151,7 @@ pub fn settings_group(
                         .min_w_0()
                         .min_h(px(56.))
                         .p_4()
-                        .flex()
+                        .row()
                         .items_center()
                         .when(index > 0, |view| {
                             view.border_t_1().border_color(divider).pt(px(15.))
@@ -177,7 +178,7 @@ pub fn lock_note(
         .id(id)
         .a11y_text(lock.text)
         .a11y_language(lock.locale)
-        .flex()
+        .row()
         .items_center()
         .gap_1()
         .text_xs()
@@ -196,7 +197,7 @@ pub fn lock_banner(text: impl Into<SharedString>, colors: &Theme) -> Stateful<Di
     div()
         .id(SharedString::from(format!("lock-banner:{text}")))
         .a11y_text(text.clone())
-        .flex()
+        .row()
         .items_start()
         .gap_2()
         .px_3()
@@ -213,9 +214,9 @@ pub fn lock_banner(text: impl Into<SharedString>, colors: &Theme) -> Stateful<Di
 
 pub fn nested(colors: &Theme) -> Div {
     div()
-        .ml_3()
-        .pl_4()
-        .border_l_2()
+        .ms(gpui::rems(0.75))
+        .ps(gpui::rems(1.))
+        .border_s(px(2.))
         .border_color(colors.muted)
         .flex()
         .flex_col()
@@ -232,7 +233,7 @@ pub fn disclosure_section(toggle: AnyElement, content: Option<Div>) -> Div {
         .flex_col()
         .gap_2()
         .child(toggle)
-        .children(content.map(|view| view.pl(px(DISCLOSURE_ICON_SIZE + DISCLOSURE_GAP))))
+        .children(content.map(|view| view.ps(px(DISCLOSURE_ICON_SIZE + DISCLOSURE_GAP))))
 }
 
 pub fn disclosure(
@@ -247,7 +248,7 @@ pub fn disclosure(
         .id(id)
         .a11y_button(label.clone())
         .aria_expanded(open)
-        .flex()
+        .row()
         .items_center()
         .gap(px(DISCLOSURE_GAP))
         .py(px(6.))
@@ -257,15 +258,18 @@ pub fn disclosure(
         .text_color(colors.muted_foreground)
         .hover(|style| style.text_color(colors.foreground))
         .on_click(on_toggle)
-        .child(icon(
-            if open {
-                "product/ArrowDown01Icon.svg"
-            } else {
-                "product/ArrowRight01Icon.svg"
-            },
-            DISCLOSURE_ICON_SIZE,
-            colors.muted_foreground,
-        ))
+        .child(
+            icon(
+                if open {
+                    "product/ArrowDown01Icon.svg"
+                } else {
+                    "product/ArrowRight01Icon.svg"
+                },
+                DISCLOSURE_ICON_SIZE,
+                colors.muted_foreground,
+            )
+            .when(!open, along_reading),
+        )
         .child(label)
 }
 
@@ -310,13 +314,13 @@ pub fn switch(
                 .w(px(32.))
                 .h(px(18.))
                 .p(px(1.))
-                .flex()
+                .row()
                 .items_center()
                 .rounded(radius::FULL)
                 .border_1()
                 .border_color(border)
                 .bg(track)
-                .when(checked, |view| view.justify_end())
+                .when(checked, |view| view.justify_trailing())
                 .child(div().size(px(14.)).rounded(radius::FULL).bg(thumb)),
         )
         .when(enabled, |view| {
@@ -366,7 +370,7 @@ pub fn search_field(focused: bool, input: impl IntoElement, colors: &Theme) -> D
     div()
         .h(px(32.))
         .px_3()
-        .flex()
+        .row()
         .items_center()
         .gap_2()
         .rounded(radius::FULL)
@@ -396,7 +400,7 @@ pub fn search_field(focused: bool, input: impl IntoElement, colors: &Theme) -> D
                 .min_w_0()
                 .h(px(20.))
                 .line_height(px(20.))
-                .flex()
+                .row()
                 .items_center()
                 .overflow_hidden()
                 .when(!focused, |input| input.opacity(0.7))
@@ -427,9 +431,9 @@ pub fn select_trigger(
         .a11y_disabled(!enabled)
         .w_full()
         .h(px(32.))
-        .pl_3()
-        .pr(px(10.))
-        .flex()
+        .ps(gpui::rems(0.75))
+        .pe(px(10.))
+        .row()
         .items_center()
         .justify_between()
         .gap(px(6.))
@@ -542,16 +546,16 @@ pub fn dropdown_focusing<T: 'static>(
         div()
             .absolute()
             .top_full()
-            .when(!align_end, |view| view.left_0())
-            .when(align_end, |view| view.right_0())
+            .when(!align_end, |view| view.start(px(0.)))
+            .when(align_end, |view| view.end(px(0.)))
             .child(backdrop)
             .child(
                 deferred(
                     gpui::anchored()
                         .anchor(if align_end {
-                            gpui::Anchor::TopRight
+                            top_trailing()
                         } else {
-                            gpui::Anchor::TopLeft
+                            top_leading()
                         })
                         .snap_to_window_with_margin(px(8.))
                         .child(
@@ -559,6 +563,7 @@ pub fn dropdown_focusing<T: 'static>(
                                 .id("dropdown")
                                 .track_focus(&focus)
                                 .min_w(trigger)
+                                .text_leading()
                                 .on_key_down(on_key)
                                 .child(menu),
                         ),
@@ -627,9 +632,9 @@ pub fn select_item(
         .relative()
         .w_full()
         .py(px(6.))
-        .pl_3()
-        .pr_8()
-        .flex()
+        .ps(gpui::rems(0.75))
+        .pe(gpui::rems(2.))
+        .row()
         .items_center()
         .gap_2()
         .rounded(radius::FULL)
@@ -642,8 +647,8 @@ pub fn select_item(
                     .absolute()
                     .top_0()
                     .bottom_0()
-                    .right_3()
-                    .flex()
+                    .end(gpui::rems(0.75))
+                    .row()
                     .items_center()
                     .child(icon("product/CheckIcon.svg", 16., colors.foreground)),
             )
@@ -685,7 +690,7 @@ pub fn command_item(
         .w_full()
         .py(px(6.))
         .px_3()
-        .flex()
+        .row()
         .items_center()
         .gap_2()
         .rounded(radius::FULL)

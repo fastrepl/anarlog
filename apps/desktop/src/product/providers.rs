@@ -28,6 +28,7 @@ use super::{
     provider_catalog::{self, ProviderInfo},
 };
 use crate::ui::a11y::Accessible;
+use crate::ui::direction::{Directional, along_reading, is_rtl, moves_forward};
 
 mod antigravity;
 
@@ -610,7 +611,7 @@ pub(super) fn provider_logo(info: &ProviderInfo, size: f32, colors: &Theme) -> g
     }
     div()
         .size(px(size + 4.))
-        .flex()
+        .row()
         .items_center()
         .justify_center()
         .rounded(radius::SM)
@@ -3952,7 +3953,7 @@ impl ProviderView {
             .gap_3()
             .child(
                 div()
-                    .flex()
+                    .row()
                     .items_center()
                     .justify_between()
                     .gap_3()
@@ -3960,7 +3961,7 @@ impl ProviderView {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .flex()
+                            .row()
                             .items_start()
                             .gap_2()
                             .child(div().pt(px(2.)).child(controls::icon(
@@ -4045,7 +4046,7 @@ impl ProviderView {
             .when(active_flow.is_none(), |view| match state {
                 SubscriptionStatus::Disconnected if id == "chatgpt" && !self.chatgpt_accounts.is_empty() => view.child(
                     div()
-                        .flex()
+                        .row()
                         .flex_wrap()
                         .items_center()
                         .gap_2()
@@ -4075,7 +4076,7 @@ impl ProviderView {
                         )),
                 ),
                 SubscriptionStatus::Disconnected => view.child(
-                    div().flex().items_center().gap_2().child(
+                    div().row().items_center().gap_2().child(
                         outline_pill_button_with_icon(
                             SharedString::from(format!("subscription-connect-{id}")),
                             provider_logo(info, 12., colors),
@@ -4113,7 +4114,7 @@ impl ProviderView {
                         )
                         .child(
                             div()
-                                .flex()
+                                .row()
                                 .items_center()
                                 .gap_2()
                                 .child(outline_pill_button_with_icon(
@@ -4139,14 +4140,14 @@ impl ProviderView {
                 ),
                 SubscriptionStatus::Connected => view.child(
                     div()
-                        .flex()
+                        .row()
                         .flex_wrap()
                         .items_center()
                         .justify_between()
                         .gap_2()
                         .child(
                             div()
-                                .flex()
+                                .row()
                                 .items_center()
                                 .gap_2()
                                 .child(controls::icon(
@@ -4166,7 +4167,7 @@ impl ProviderView {
                         )
                         .child(
                             div()
-                                .flex()
+                                .row()
                                 .items_center()
                                 .gap_2()
                                 .when(!is_current, |row| {
@@ -4231,7 +4232,7 @@ impl ProviderView {
                         )
                         .child(
                             div()
-                                .flex()
+                                .row()
                                 .flex_wrap()
                                 .items_center()
                                 .gap_2()
@@ -4278,7 +4279,7 @@ impl ProviderView {
                         .gap_3()
                         .child(
                             div()
-                                .flex()
+                                .row()
                                 .items_start()
                                 .gap_2()
                                 .child(
@@ -4302,7 +4303,7 @@ impl ProviderView {
                         )
                         .child(
                             div()
-                                .flex()
+                                .row()
                                 .items_center()
                                 .gap_2()
                                 .child(primary_pill_button(
@@ -4364,7 +4365,7 @@ impl ProviderView {
                 })
                 .child(
                     div()
-                        .flex()
+                        .row()
                         .items_center()
                         .gap_2()
                         .when(flow.error.is_some(), |row| {
@@ -4463,7 +4464,7 @@ impl ProviderView {
                     })
                     .child(
                         div()
-                            .flex()
+                            .row()
                             .flex_wrap()
                             .items_center()
                             .gap_2()
@@ -4519,7 +4520,7 @@ impl ProviderView {
                             .border_1()
                             .border_color(colors.border)
                             .bg(colors.card)
-                            .flex()
+                            .row()
                             .items_center()
                             .justify_between()
                             .gap_3()
@@ -4568,7 +4569,7 @@ impl ProviderView {
                     })
                     .child(
                         div()
-                            .flex()
+                            .row()
                             .flex_wrap()
                             .items_center()
                             .gap_2()
@@ -4639,7 +4640,7 @@ impl ProviderView {
                     })
                     .child(
                         div()
-                            .flex()
+                            .row()
                             .items_center()
                             .gap_2()
                             .child(primary_pill_button(
@@ -4669,7 +4670,7 @@ impl ProviderView {
                 ))
                 .child(
                     div()
-                        .flex()
+                        .row()
                         .items_center()
                         .gap_2()
                         .child(primary_pill_button(
@@ -4694,7 +4695,7 @@ impl ProviderView {
                 ))
                 .child(
                     div()
-                        .flex()
+                        .row()
                         .items_center()
                         .gap_2()
                         .child(outline_pill_button(
@@ -4729,7 +4730,7 @@ impl ProviderView {
                 })
                 .child(
                     div()
-                        .flex()
+                        .row()
                         .flex_wrap()
                         .items_center()
                         .gap_2()
@@ -4957,7 +4958,7 @@ impl ProviderView {
                 .aria_expanded(open)
                 .size(px(28.))
                 .flex_shrink_0()
-                .flex()
+                .row()
                 .items_center()
                 .justify_center()
                 .rounded(radius::FULL)
@@ -5007,7 +5008,7 @@ impl ProviderView {
         } else if inline {
             self.keys.get(&(self.kind, id)).map(|input| {
                 div()
-                    .flex()
+                    .row()
                     .items_center()
                     .gap_2()
                     .when(openrouter_shareable && !typed, |view| {
@@ -5080,10 +5081,10 @@ impl ProviderView {
         };
         let (control, address_button, below) = if narrow && inline && control.is_some() {
             let below = div()
-                .pl(px(52.))
-                .pr_4()
+                .ps(px(52.))
+                .pe(gpui::rems(1.))
                 .pb_3()
-                .flex()
+                .row()
                 .items_center()
                 .gap_3()
                 .children(control)
@@ -5103,7 +5104,7 @@ impl ProviderView {
                     .min_h(px(60.))
                     .px_4()
                     .py_3()
-                    .flex()
+                    .row()
                     .items_center()
                     .gap_3()
                     .child(provider_icon(info, connected, colors, cx))
@@ -5116,7 +5117,7 @@ impl ProviderView {
                             .gap(px(2.))
                             .child(
                                 div()
-                                    .flex()
+                                    .row()
                                     .flex_wrap()
                                     .items_center()
                                     .gap_x_2()
@@ -5153,7 +5154,7 @@ impl ProviderView {
                     div()
                         .px_4()
                         .pb_4()
-                        .pl(px(48.))
+                        .ps(px(48.))
                         .flex()
                         .flex_col()
                         .gap_3()
@@ -5179,7 +5180,7 @@ impl ProviderView {
                         .when(gateway_key, |view| {
                             view.child(
                                 div()
-                                    .flex()
+                                    .row()
                                     .items_center()
                                     .justify_between()
                                     .gap_3()
@@ -5206,7 +5207,7 @@ impl ProviderView {
                         })
                         .when(self.adding == Some(id), |view| {
                             view.child(
-                                div().flex().justify_end().child(
+                                div().row().justify_trailing().child(
                                     Button::new("adding-save", ButtonVariant::Primary, colors)
                                         .label(crate::i18n::t("Save", cx))
                                         .debug_selector(|| "adding-save".into())
@@ -5298,7 +5299,7 @@ impl ProviderView {
                     .min_h(px(60.))
                     .px_4()
                     .py_3()
-                    .flex()
+                    .row()
                     .items_center()
                     .gap_3()
                     .cursor_pointer()
@@ -5308,7 +5309,7 @@ impl ProviderView {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .flex()
+                            .row()
                             .flex_wrap()
                             .items_center()
                             .gap_x_2()
@@ -5358,7 +5359,7 @@ impl ProviderView {
                     div()
                         .px_4()
                         .pb_4()
-                        .pl(px(48.))
+                        .ps(px(48.))
                         .child(self.render_subscription_section(info, colors, cx)),
                 )
             })
@@ -5505,14 +5506,14 @@ fn success(colors: &Theme) -> gpui::Hsla {
 fn check_badge(size: f32, ring: gpui::Hsla, colors: &Theme) -> Div {
     div()
         .absolute()
-        .right(px(-size / 3.))
+        .end(px(-size / 3.))
         .bottom(px(-size / 3.))
         .size(px(size))
         .rounded(radius::FULL)
         .border_2()
         .border_color(ring)
         .bg(success(colors))
-        .flex()
+        .row()
         .items_center()
         .justify_center()
         .child(controls::icon(
@@ -5533,7 +5534,7 @@ fn provider_icon(
         .relative()
         .size(px(20.))
         .flex_shrink_0()
-        .flex()
+        .row()
         .items_center()
         .justify_center()
         .child(provider_logo(info, 16., colors))
@@ -5555,7 +5556,7 @@ fn selected_logo(info: &ProviderInfo, selected: bool, colors: &Theme) -> Div {
         .relative()
         .size(px(16.))
         .flex_shrink_0()
-        .flex()
+        .row()
         .items_center()
         .justify_center()
         .child(provider_logo(info, 14., colors))
@@ -5569,7 +5570,7 @@ fn row_tag(text: &'static str, colors: &Theme) -> Div {
         .flex_shrink_0()
         .px(px(6.))
         .h(px(20.))
-        .flex()
+        .row()
         .items_center()
         .rounded(radius::MD)
         .bg(colors.muted)
@@ -5724,7 +5725,7 @@ fn field_frame(input: &Entity<TextInput>, window: &Window, colors: &Theme, cx: &
     div()
         .h(px(32.))
         .px(px(10.))
-        .flex()
+        .row()
         .flex_shrink_0()
         .items_center()
         .rounded(FIELD_RADIUS)
@@ -5965,7 +5966,7 @@ impl ProviderView {
                             .min_w_0()
                             .h(px(20.))
                             .line_height(px(20.))
-                            .flex()
+                            .row()
                             .items_center()
                             .child(self.model.clone()),
                     )
@@ -6065,7 +6066,7 @@ impl ProviderView {
             .max_w(px(340.))
             .min_w_0()
             .px_3()
-            .flex()
+            .row()
             .items_center()
             .gap(px(6.))
             .rounded(radius::FULL)
@@ -6122,7 +6123,7 @@ impl ProviderView {
         let picker = open.then(|| self.model_picker(colors, window, cx));
         div()
             .min_w_0()
-            .flex()
+            .row()
             .items_center()
             .gap_2()
             .children(choose_file)
@@ -6295,13 +6296,19 @@ impl ProviderView {
         match event.keystroke.key.as_str() {
             "down" => self.move_picker_highlight(1, cx),
             "up" => self.move_picker_highlight(-1, cx),
-            "right" if self.effort_for.is_none() && !searching => match self.picker_active(cx) {
-                Some((provider, model)) if !self.model_efforts(provider, &model).is_empty() => {
-                    self.open_effort(provider, model, cx)
+            key @ ("left" | "right")
+                if moves_forward(key) && self.effort_for.is_none() && !searching =>
+            {
+                match self.picker_active(cx) {
+                    Some((provider, model)) if !self.model_efforts(provider, &model).is_empty() => {
+                        self.open_effort(provider, model, cx)
+                    }
+                    _ => return,
                 }
-                _ => return,
-            },
-            "left" if self.effort_for.is_some() && !searching => {
+            }
+            key @ ("left" | "right")
+                if !moves_forward(key) && self.effort_for.is_some() && !searching =>
+            {
                 self.effort_for = None;
                 cx.notify();
             }
@@ -6350,7 +6357,7 @@ impl ProviderView {
                         div()
                             .h(px(24.))
                             .px_2()
-                            .flex()
+                            .row()
                             .items_center()
                             .gap(px(6.))
                             .text_xs()
@@ -6405,7 +6412,7 @@ impl ProviderView {
                         .min_h(px(32.))
                         .py_1()
                         .px_2()
-                        .flex()
+                        .row()
                         .flex_shrink_0()
                         .items_center()
                         .gap_2()
@@ -6466,17 +6473,17 @@ impl ProviderView {
                                     .a11y_button(crate::i18n::t("Reasoning effort", cx))
                                     .size(px(20.))
                                     .flex_shrink_0()
-                                    .flex()
+                                    .row()
                                     .items_center()
                                     .justify_center()
                                     .rounded(radius::MD)
                                     .cursor_pointer()
                                     .hover(|style| style.bg(colors.muted))
-                                    .child(controls::icon(
+                                    .child(along_reading(controls::icon(
                                         "product/ArrowRight01Icon.svg",
                                         12.,
                                         colors.muted_foreground,
-                                    ))
+                                    )))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         cx.stop_propagation();
                                         this.open_effort(provider, effort_model.clone(), cx);
@@ -6494,8 +6501,8 @@ impl ProviderView {
                         .a11y_button(crate::i18n::t("Enter a model ID…", cx))
                         .h(px(32.))
                         .px_2()
-                        .pl(px(32.))
-                        .flex()
+                        .ps(px(32.))
+                        .row()
                         .flex_shrink_0()
                         .items_center()
                         .rounded(radius::LG)
@@ -6551,7 +6558,7 @@ impl ProviderView {
                         .a11y_button(info.name)
                         .size(px(28.))
                         .flex_shrink_0()
-                        .flex()
+                        .row()
                         .items_center()
                         .justify_center()
                         .rounded(radius::LG)
@@ -6575,7 +6582,7 @@ impl ProviderView {
         let search = div()
             .h(px(36.))
             .px_3()
-            .flex()
+            .row()
             .flex_shrink_0()
             .items_center()
             .gap_2()
@@ -6628,7 +6635,7 @@ impl ProviderView {
             .w(px(if show_rail { 360. } else { 320. }))
             .max_w(window.viewport_size().width - px(32.))
             .max_h(px(352.))
-            .flex()
+            .row()
             .items_stretch()
             .overflow_hidden()
             .rounded(radius::XL)
@@ -6686,7 +6693,7 @@ impl ProviderView {
                     .a11y_button(crate::i18n::t("Back", cx))
                     .h(px(32.))
                     .px_2()
-                    .flex()
+                    .row()
                     .items_center()
                     .gap_2()
                     .rounded(radius::LG)
@@ -6700,9 +6707,11 @@ impl ProviderView {
                             12.,
                             colors.muted_foreground,
                         )
-                        .with_transformation(gpui::Transformation::rotate(
-                            gpui::radians(std::f32::consts::PI),
-                        )),
+                        .when(!is_rtl(), |arrow| {
+                            arrow.with_transformation(gpui::Transformation::rotate(gpui::radians(
+                                std::f32::consts::PI,
+                            )))
+                        }),
                     )
                     .when_some(info, |view, info| {
                         view.child(provider_logo(info, 14., colors))
@@ -6721,7 +6730,7 @@ impl ProviderView {
                     .pt(px(6.))
                     .border_t_1()
                     .border_color(colors.border.opacity(0.6))
-                    .flex()
+                    .row()
                     .items_center()
                     .text_xs()
                     .font_weight(crate::ui::theme::MEDIUM)
@@ -6743,8 +6752,8 @@ impl ProviderView {
                             .a11y_language(name.locale)
                             .h(px(32.))
                             .px_2()
-                            .pl(px(32.))
-                            .flex()
+                            .ps(px(32.))
+                            .row()
                             .items_center()
                             .gap_2()
                             .rounded(radius::LG)
@@ -6794,7 +6803,7 @@ fn pill(colors: &Theme) -> Div {
     div()
         .h(px(36.))
         .px_3()
-        .flex()
+        .row()
         .items_center()
         .gap_2()
         .rounded(radius::FULL)
@@ -6900,7 +6909,7 @@ impl Render for ProviderView {
                                 .min_h(px(60.))
                                 .px_4()
                                 .py_3()
-                                .flex()
+                                .row()
                                 .items_center()
                                 .justify_between()
                                 .gap_4()
@@ -6955,7 +6964,7 @@ impl Render for ProviderView {
                     .gap_3()
                     .child(
                         div()
-                            .flex()
+                            .row()
                             .flex_wrap()
                             .items_start()
                             .justify_between()

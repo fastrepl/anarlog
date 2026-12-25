@@ -4,6 +4,7 @@ use gpui::{
     StyleRefinement, Styled, Window, div, prelude::*, px, svg,
 };
 
+use crate::ui::direction::Directional;
 use crate::ui::{
     a11y::Accessible,
     components::{raised, raised_fill},
@@ -41,7 +42,7 @@ impl Button {
             .id(id)
             .h(BUTTON_HEIGHT)
             .px_3()
-            .flex()
+            .row()
             .flex_shrink_0()
             .items_center()
             .justify_center()

@@ -15,6 +15,7 @@ use super::catalog_icons::{self, TEMPLATE_ICONS};
 use crate::ui::a11y::Accessible;
 use crate::ui::{
     components::{BUTTON_HEIGHT, Button, ButtonVariant, floating},
+    direction::{Directional, along_reading, top_leading, top_trailing},
     input::TextInput,
     theme::{Theme, inset, is_dark, radius},
 };
@@ -193,7 +194,7 @@ impl Glyph {
             Self::Emoji(value) => div()
                 .size(px(size))
                 .flex_shrink_0()
-                .flex()
+                .row()
                 .items_center()
                 .justify_center()
                 .text_size(px(size - 2.))
@@ -231,12 +232,12 @@ pub fn sidebar_header(
     div()
         .h(header_height(cx))
         .flex_shrink_0()
-        .flex()
+        .row()
         .items_center()
-        .pr_2()
-        .pl(crate::zoom::window_controls_gutter(cx) - px(4.))
+        .pe(gpui::rems(0.5))
+        .ps(crate::zoom::leading_gutter(cx) - px(4.))
         .child(
-            div().flex_shrink_0().flex().items_center().child(
+            div().flex_shrink_0().row().items_center().child(
                 ghost_icon_button(id, "ArrowLeft02Icon", colors)
                     .a11y_button(go_home.text)
                     .a11y_language(go_home.locale)
@@ -246,9 +247,9 @@ pub fn sidebar_header(
         .child(crate::platform::windows::title_area())
         .child(
             div()
-                .ml_1()
+                .ms(gpui::rems(0.25))
                 .flex_shrink_0()
-                .flex()
+                .row()
                 .items_center()
                 .children(actions),
         )
@@ -266,13 +267,14 @@ pub fn ghost_icon_button(
         .size(px(28.))
         .rounded(radius::FULL)
         .flex_shrink_0()
-        .flex()
+        .row()
         .items_center()
         .justify_center()
         .cursor_pointer()
         .hover(|style| style.bg(colors.accent))
         .child(
             icon(icon_name, 16., colors.muted_foreground)
+                .when(icon_name == "ArrowLeft02Icon", along_reading)
                 .group_hover(id, |style| style.text_color(colors.foreground)),
         )
 }
@@ -295,7 +297,7 @@ pub fn search_field(
             .h(px(28.))
             .w_full()
             .flex_shrink_0()
-            .flex()
+            .row()
             .items_center()
             .gap_2()
             .px_2()
@@ -419,7 +421,7 @@ pub fn menu_item(
         .h(px(32.))
         .px_3()
         .rounded(floating::inner_radius(floating::MENU_PADDING))
-        .flex()
+        .row()
         .items_center()
         .text_sm()
         .line_height(px(20.))
@@ -454,7 +456,7 @@ pub fn context_item(
         .h(px(30.))
         .px_3()
         .rounded(radius::FULL)
-        .flex()
+        .row()
         .items_center()
         .text_sm()
         .cursor_pointer()
@@ -510,72 +512,78 @@ pub fn drawn_context_menu(
     let red: Hsla = rgb(if dark { 0xf87171 } else { 0xdc2626 }).into();
     let red_hover: Hsla = rgb(if dark { 0x450a0a } else { 0xfef2f2 }).into();
     gpui::deferred(
-        gpui::anchored().position(position).snap_to_window().child(
-            div()
-                .id(id)
-                .role(gpui::Role::Menu)
-                .w(px(224.))
-                .p(inset::MENU)
-                .rounded(ROW_HEIGHT / 2. + inset::MENU + floating::BORDER)
-                .bg(colors.card)
-                .border_1()
-                .border_color(colors.border)
-                .shadow_lg()
-                .text_color(colors.popover_foreground)
-                .occlude()
-                .on_mouse_down_out(move |_, window, cx| on_dismiss(&(), window, cx))
-                .children(items.into_iter().enumerate().map(|(index, item)| {
-                    let on_select = on_select.clone();
-                    div()
-                        .when(item.separator, |row| {
-                            row.child(div().my_1().h(px(1.)).bg(colors.border))
-                        })
-                        .child(
-                            div()
-                                .id(index)
-                                .a11y_menu_item(item.label.clone())
-                                .a11y_disabled(item.disabled)
-                                .h(ROW_HEIGHT)
-                                .px_3()
-                                .rounded(radius::FULL)
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .text_sm()
-                                .when(item.destructive, |row| row.text_color(red))
-                                .when_some(item.icon, |row, path| {
-                                    row.child(
-                                        svg().path(path).size(px(16.)).flex_shrink_0().text_color(
-                                            if item.destructive {
-                                                red
-                                            } else {
-                                                colors.popover_foreground
-                                            },
-                                        ),
-                                    )
-                                })
-                                .map(|row| {
-                                    if item.disabled {
-                                        row.opacity(0.5)
-                                    } else {
-                                        row.cursor_pointer()
-                                            .hover(move |style| {
-                                                style.bg(if item.destructive {
-                                                    red_hover
+        gpui::anchored()
+            .position(position)
+            .anchor(top_leading())
+            .snap_to_window()
+            .child(
+                div()
+                    .id(id)
+                    .role(gpui::Role::Menu)
+                    .w(px(224.))
+                    .p(inset::MENU)
+                    .rounded(ROW_HEIGHT / 2. + inset::MENU + floating::BORDER)
+                    .bg(colors.card)
+                    .border_1()
+                    .border_color(colors.border)
+                    .shadow_lg()
+                    .text_color(colors.popover_foreground)
+                    .occlude()
+                    .on_mouse_down_out(move |_, window, cx| on_dismiss(&(), window, cx))
+                    .children(items.into_iter().enumerate().map(|(index, item)| {
+                        let on_select = on_select.clone();
+                        div()
+                            .when(item.separator, |row| {
+                                row.child(div().my_1().h(px(1.)).bg(colors.border))
+                            })
+                            .child(
+                                div()
+                                    .id(index)
+                                    .a11y_menu_item(item.label.clone())
+                                    .a11y_disabled(item.disabled)
+                                    .h(ROW_HEIGHT)
+                                    .px_3()
+                                    .rounded(radius::FULL)
+                                    .row()
+                                    .items_center()
+                                    .gap_2()
+                                    .text_sm()
+                                    .when(item.destructive, |row| row.text_color(red))
+                                    .when_some(item.icon, |row, path| {
+                                        row.child(
+                                            svg()
+                                                .path(path)
+                                                .size(px(16.))
+                                                .flex_shrink_0()
+                                                .text_color(if item.destructive {
+                                                    red
                                                 } else {
-                                                    colors.accent
+                                                    colors.popover_foreground
+                                                }),
+                                        )
+                                    })
+                                    .map(|row| {
+                                        if item.disabled {
+                                            row.opacity(0.5)
+                                        } else {
+                                            row.cursor_pointer()
+                                                .hover(move |style| {
+                                                    style.bg(if item.destructive {
+                                                        red_hover
+                                                    } else {
+                                                        colors.accent
+                                                    })
                                                 })
-                                            })
-                                            .on_click(move |_, window, cx| {
-                                                cx.stop_propagation();
-                                                on_select(&index, window, cx)
-                                            })
-                                    }
-                                })
-                                .child(item.label),
-                        )
-                })),
-        ),
+                                                .on_click(move |_, window, cx| {
+                                                    cx.stop_propagation();
+                                                    on_select(&index, window, cx)
+                                                })
+                                        }
+                                    })
+                                    .child(item.label),
+                            )
+                    })),
+            ),
     )
     .with_priority(1)
 }
@@ -584,26 +592,25 @@ pub trait MenuOwner {
     fn close_menu(&mut self);
 }
 
-pub fn dropdown<T: MenuOwner + 'static>(
-    corner: gpui::Anchor,
-    menu: gpui::Div,
-    cx: &mut Context<T>,
-) -> AnyElement {
+pub fn dropdown<T: MenuOwner + 'static>(menu: gpui::Div, cx: &mut Context<T>) -> AnyElement {
     div()
         .absolute()
         .top(px(32.))
-        .right_0()
+        .end(px(0.))
         .child(gpui::deferred(
-            gpui::anchored().anchor(corner).snap_to_window().child(
-                menu.id("dropdown")
-                    .role(gpui::Role::Menu)
-                    .occlude()
-                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_mouse_down_out(cx.listener(|this: &mut T, _, _, cx| {
-                        this.close_menu();
-                        cx.notify();
-                    })),
-            ),
+            gpui::anchored()
+                .anchor(top_trailing())
+                .snap_to_window()
+                .child(
+                    menu.id("dropdown")
+                        .role(gpui::Role::Menu)
+                        .occlude()
+                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_mouse_down_out(cx.listener(|this: &mut T, _, _, cx| {
+                            this.close_menu();
+                            cx.notify();
+                        })),
+                ),
         ))
         .into_any_element()
 }
@@ -612,20 +619,23 @@ pub fn popover<T: MenuOwner + 'static>(content: AnyElement, cx: &mut Context<T>)
     div()
         .absolute()
         .top(px(34.))
-        .left_0()
+        .start(px(0.))
         .child(gpui::deferred(
-            gpui::anchored().snap_to_window().child(
-                div()
-                    .id("popover")
-                    .role(gpui::Role::Dialog)
-                    .occlude()
-                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_mouse_down_out(cx.listener(|this: &mut T, _, _, cx| {
-                        this.close_menu();
-                        cx.notify();
-                    }))
-                    .child(content),
-            ),
+            gpui::anchored()
+                .anchor(top_leading())
+                .snap_to_window()
+                .child(
+                    div()
+                        .id("popover")
+                        .role(gpui::Role::Dialog)
+                        .occlude()
+                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_mouse_down_out(cx.listener(|this: &mut T, _, _, cx| {
+                            this.close_menu();
+                            cx.notify();
+                        }))
+                        .child(content),
+                ),
         ))
         .into_any_element()
 }
@@ -641,7 +651,7 @@ pub fn modal(window: &Window, content: AnyElement) -> AnyElement {
                     .h(window.viewport_size().height)
                     .occlude()
                     .bg(gpui::rgba(0x00000066))
-                    .flex()
+                    .row()
                     .items_center()
                     .justify_center()
                     .child(content),
@@ -702,7 +712,7 @@ pub fn share_button(id: &'static str, colors: Theme, cx: &gpui::App) -> Stateful
         .px_3()
         .rounded(radius::FULL)
         .flex_shrink_0()
-        .flex()
+        .row()
         .items_center()
         .gap(px(6.))
         .text_xs()

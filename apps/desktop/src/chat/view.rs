@@ -17,6 +17,7 @@ use super::{
     voice::{self, VoicePhase},
 };
 use crate::ui::a11y::Accessible;
+use crate::ui::direction::{Directional, along_reading, is_rtl};
 use crate::{
     chat::state::{ChatEvent, ChatMode},
     meeting::widgets::dancing_bars,
@@ -77,7 +78,7 @@ fn raised_field(dark: bool) -> (Div, Vec<BoxShadow>) {
     let field = div()
         .min_h(px(FIELD_HEIGHT))
         .rounded(radius::LG)
-        .pl_4()
+        .ps(gpui::rems(1.))
         .border_1()
         .border_color(edge.opacity(if dark { 0.5 } else { 0.3 }))
         .bg(fill)
@@ -182,7 +183,7 @@ pub fn dock_button(
     let content = match listening {
         Some(live) => live_label(live, label.text, text, cx),
         None => div()
-            .flex()
+            .row()
             .min_w_0()
             .items_center()
             .gap_2()
@@ -191,7 +192,7 @@ pub fn dock_button(
                     .relative()
                     .size(px(16.))
                     .flex_none()
-                    .flex()
+                    .row()
                     .items_center()
                     .justify_center()
                     .child(icon("chat/Mic01Icon.svg", 16., text))
@@ -206,15 +207,16 @@ pub fn dock_button(
         .a11y_disabled_language(!enabled, label.locale)
         .flex_shrink_0()
         .min_h(px(FIELD_HEIGHT))
-        .pl(px(14.))
-        .pr_4()
+        .ps(px(14.))
+        .pe(gpui::rems(1.))
         .rounded(radius::LG)
         .border_1()
         .border_color(edge.opacity(if dark { 0.6 } else { 0.35 }))
         .bg(rest)
         .shadow(raised)
-        .flex()
+        .row()
         .items_center()
+        .text_leading()
         .text_sm()
         .line_height(px(20.))
         .font_weight(crate::ui::theme::MEDIUM)
@@ -258,7 +260,7 @@ pub fn dock_button(
 fn live_label(live: LiveDock, stop: &'static str, color: Hsla, cx: &App) -> Div {
     let row = |shown: bool| {
         div()
-            .flex()
+            .row()
             .min_w_0()
             .items_center()
             .justify_center()
@@ -369,14 +371,16 @@ pub fn right_panel(chat: &Entity<ChatView>, window: &Window, cx: &App) -> Option
             .h_full()
             .flex_shrink_0()
             .bg(surface(window))
-            .border_l_1()
-            .when(!cfg!(target_os = "macos"), |panel| panel.border_r_1())
+            .border_s(px(1.))
+            .when(!cfg!(target_os = "macos"), |panel| panel.border_x_1())
             .border_color(colors.border)
             .overflow_hidden()
             .on_drag_move(move |event: &gpui::DragMoveEvent<ResizeChat>, window, cx| {
                 let total = f32::from(window.viewport_size().width);
                 if total > 0. {
-                    let fraction = (total - f32::from(event.event.position.x)) / total;
+                    let x = f32::from(event.event.position.x);
+                    let width = if is_rtl() { x } else { total - x };
+                    let fraction = width / total;
                     resize.update(cx, |chat, cx| {
                         chat.right_fraction = fraction.clamp(0.2, 0.5);
                         cx.notify();
@@ -388,7 +392,7 @@ pub fn right_panel(chat: &Entity<ChatView>, window: &Window, cx: &App) -> Option
                 div()
                     .id("chat-right-panel-resize")
                     .absolute()
-                    .left_0()
+                    .start(px(0.))
                     .top_0()
                     .w(px(4.))
                     .h_full()
@@ -413,7 +417,7 @@ pub fn note_width(content: impl IntoElement, full_width: bool) -> AnyElement {
     div()
         .w_full()
         .flex_shrink_0()
-        .flex()
+        .row()
         .justify_center()
         .child(
             cta_column()
@@ -495,7 +499,7 @@ pub fn overlay(
             let with_button = button.is_some();
             let button = button.map(|button| {
                 if with_field {
-                    button.rounded_l(radius::FULL)
+                    button.rounded_s(radius::FULL)
                 } else {
                     button
                         .max_w_full()
@@ -542,19 +546,19 @@ pub fn overlay(
                             .top(px(OVERLAY_INSET * away))
                             .pt(px(DOCK_TOP))
                             .pb(px(FLOATING_BOTTOM) + lift)
-                            .flex()
+                            .row()
                             .gap_1()
                             .when(!with_field, |bar| bar.justify_center())
                             .children(popover.map(|popover| {
                                 deferred(
                                     div()
                                         .absolute()
-                                        .left(px(CTA_MARGIN))
-                                        .right(px(CTA_MARGIN))
+                                        .start(px(CTA_MARGIN))
+                                        .end(px(CTA_MARGIN))
                                         .bottom(
                                             px(FLOATING_BOTTOM + FIELD_HEIGHT + DOCK_TOP) + lift,
                                         )
-                                        .flex()
+                                        .row()
                                         .when(!with_field, |row| row.justify_center())
                                         .child(popover),
                                 )
@@ -563,8 +567,9 @@ pub fn overlay(
                             .when(with_field, |bar| {
                                 bar.block_mouse_except_scroll().child(
                                     field
-                                        .rounded_r(radius::FULL)
-                                        .when(!with_button, |field| field.rounded_l(radius::FULL))
+                                        .rounded_e(radius::FULL)
+                                        .when(!with_button, |field| field.rounded_s(radius::FULL))
+                                        .text_leading()
                                         .id("chat-cta")
                                         .debug_selector(|| "chat-cta".into())
                                         .a11y_button(cta.text)
@@ -574,9 +579,9 @@ pub fn overlay(
                                         })
                                         .flex_1()
                                         .min_w_0()
-                                        .flex()
+                                        .row()
                                         .items_center()
-                                        .pr_4()
+                                        .pe(gpui::rems(1.))
                                         .hover(move |style| style.bg(hover))
                                         .active(move |style| style.bg(pressed).shadow(sunk))
                                         .cursor_text()
@@ -601,10 +606,9 @@ pub fn overlay(
                                             },
                                         )
                                         .child(div().flex_1().min_w_0().truncate().child(cta.text))
-                                        .children(
-                                            shortcut
-                                                .map(|keys| div().flex_none().pl_2().child(keys)),
-                                        ),
+                                        .children(shortcut.map(|keys| {
+                                            div().flex_none().ps(gpui::rems(0.5)).child(keys)
+                                        })),
                                 )
                             }),
                     )
@@ -784,7 +788,7 @@ impl ChatView {
             .group(id)
             .size(px(size))
             .rounded(radius::FULL)
-            .flex()
+            .row()
             .flex_none()
             .items_center()
             .justify_center()
@@ -794,6 +798,7 @@ impl ChatView {
             .on_click(cx.listener(move |this, _, window, cx| listener(this, window, cx)))
             .child(
                 icon(path, 16., colors.muted_foreground)
+                    .when(path == "workspace/SidebarRightIcon.svg", along_reading)
                     .group_hover(id, |style| style.text_color(colors.foreground)),
             )
     }
@@ -803,7 +808,7 @@ impl ChatView {
         let right = self.mode == ChatMode::RightPanelOpen;
         let button = if right { 28. } else { 32. };
         let actions = div()
-            .flex()
+            .row()
             .flex_none()
             .items_center()
             .when(!self.entries.is_empty(), |actions| {
@@ -831,10 +836,10 @@ impl ChatView {
                 },
                 cx,
             ));
-        let note_bar =
-            right && matches!(self.route, Route::Session(_)) && self.docked_width(window) > 0.;
+        let docked = right && self.docked_width(window) > 0.;
+        let note_bar = docked && matches!(self.route, Route::Session(_));
         div()
-            .flex()
+            .row()
             .flex_shrink_0()
             .when(note_bar, |view| {
                 view.items_center().h(crate::zoom::title_bar_height(cx))
@@ -842,22 +847,28 @@ impl ChatView {
             .when(right && !note_bar, |view| {
                 view.h(px(36.)).items_start().pt(px(9.)).children(
                     crate::platform::windows::title_bar_space()
-                        .map(|space| space.absolute().top_0().left(px(4.)).right_0().h(px(9.))),
+                        .map(|space| space.absolute().top_0().start(px(4.)).end(px(0.)).h(px(9.))),
                 )
             })
             .when(!right, |view| view.h(px(44.)).items_center())
             .child(
                 div()
-                    .flex()
+                    .row()
                     .size_full()
                     .min_w_0()
                     .items_center()
                     .gap_2()
-                    .when(right, |view| view.pl_3().pr_1())
+                    .when(right, |view| {
+                        view.ps(gpui::rems(0.75)).pe(if docked {
+                            crate::zoom::trailing_gutter(cx) - px(4.)
+                        } else {
+                            px(4.)
+                        })
+                    })
                     .when(!right, |view| view.px_3())
                     .child(
                         div()
-                            .flex()
+                            .row()
                             .flex_1()
                             .min_w_0()
                             .items_center()
@@ -918,8 +929,8 @@ impl ChatView {
             .aria_expanded(open)
             .w(px(PILL - 2.))
             .h(px(button - 2.))
-            .pl(px(11.))
-            .flex()
+            .ps(px(11.))
+            .row()
             .items_center()
             .gap(px(6.))
             .cursor_pointer()
@@ -940,7 +951,7 @@ impl ChatView {
         let slot = div()
             .relative()
             .flex_none()
-            .ml(px(-8.))
+            .ms(px(-8.))
             .w(px(PILL))
             .h(px(button));
         let panel = div()
@@ -978,7 +989,13 @@ impl ChatView {
                     .h(px(body))
                     .opacity(fade),
             );
-        slot.child(div().absolute().top_0().left_0().child(deferred(panel)))
+        slot.child(
+            div()
+                .absolute()
+                .top_0()
+                .start(px(0.))
+                .child(deferred(panel)),
+        )
     }
 
     fn history_menu(&self, width: f32, colors: &Theme, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -1461,7 +1478,8 @@ impl ChatView {
                                 .a11y_language(display_label.locale)
                                 .group(label)
                                 .w_full()
-                                .flex()
+.text_leading()
+                                .row()
                                 .items_center()
                                 .gap(px(6.))
                                 .py_2()
@@ -1483,7 +1501,7 @@ impl ChatView {
                                     this.submit(translated_prompt.to_owned(), refs, summary, cx)
                                 }))
                                 .child(
-                                    div().size(px(24.)).flex().items_center().justify_center().child(
+                                    div().size(px(24.)).row().items_center().justify_center().child(
                                         icon(path, 16., colors.muted_foreground.opacity(0.75))
                                             .group_hover(label, |style| {
                                                 style.text_color(colors.foreground)
@@ -1936,9 +1954,9 @@ impl ChatView {
                         .a11y_button(label.text)
                         .h(px(28.))
                         .when(narrow, |view| view.w(px(28.)).justify_center())
-                        .when(!narrow, |view| view.pl(px(8.)).pr(px(10.)))
+                        .when(!narrow, |view| view.ps(px(8.)).pe(px(10.)))
                         .rounded(radius::FULL)
-                        .flex()
+                        .row()
                         .flex_none()
                         .items_center()
                         .gap(px(5.))
@@ -1965,7 +1983,7 @@ impl ChatView {
             self.voice_status(stop, send, show_send && !busy, &colors, cx)
         } else {
             div()
-                .flex()
+                .row()
                 .flex_none()
                 .items_center()
                 .gap_1()
@@ -2003,7 +2021,7 @@ impl ChatView {
         };
         self.composer.update(cx, |composer, _| {
             composer.max_height = max_height;
-            composer.padding_right = padding;
+            composer.padding_end = padding;
             composer.paragraph_gap = if right { 4. } else { 0. };
         });
         let (field, _) = raised_field(is_dark(window));
@@ -2014,18 +2032,18 @@ impl ChatView {
                 .flex_col()
                 .pt_3()
                 .pb_2()
-                .pr(px(6.))
+                .pe(px(6.))
                 .text_color(colors.card_foreground)
                 .child(
                     div()
                         .mb_1()
                         .min_h_0()
-                        .pr(px(10.))
+                        .pe(px(10.))
                         .text_sm()
                         .line_height(px(20.))
                         .child(self.composer.clone()),
                 )
-                .child(div().flex().justify_end().child(actions))
+                .child(div().row().justify_trailing().child(actions))
         } else {
             field
                 .rounded(radius::nested(px(PANEL_BOTTOM_RADIUS), px(PANEL_INSET)))
@@ -2034,7 +2052,7 @@ impl ChatView {
                 .when(!voice, |view| view.items_center().py(px(5.)))
                 .max_h(px(160.))
                 .overflow_hidden()
-                .pr(px(5.))
+                .pe(px(5.))
                 .text_color(colors.card_foreground)
                 .child(
                     div()
@@ -2057,7 +2075,7 @@ impl ChatView {
                         .child(if voice {
                             actions.mt_2()
                         } else {
-                            div().absolute().right_0().bottom_0().child(actions)
+                            div().absolute().end(px(0.)).bottom_0().child(actions)
                         }),
                 )
         };
@@ -2168,7 +2186,7 @@ impl ChatView {
                 }),
         );
         div()
-            .flex()
+            .row()
             .w_full()
             .min_h(px(28.))
             .items_center()

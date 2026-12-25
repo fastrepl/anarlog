@@ -11,6 +11,7 @@ use gpui::{
 
 use super::{mutations::failure, resource_list::Glyph};
 use crate::ui::a11y::Accessible;
+use crate::ui::direction::{Directional, along_reading};
 use crate::ui::{
     components::floating,
     input::{InputEvent, TextInput},
@@ -319,7 +320,7 @@ impl FolderPicker {
             .debug_selector(move || id.to_string())
             .h(px(28.))
             .flex_shrink_0()
-            .flex()
+            .row()
             .items_center()
             .gap_2()
             .px(ROW_PADDING)
@@ -364,13 +365,13 @@ impl Render for FolderPicker {
                         div()
                             .h(px(32.))
                             .px(inset::MENU + ROW_PADDING)
-                            .flex()
+                            .row()
                             .items_center()
                             .border_b_1()
                             .border_color(colors.border)
                             .child(
                                 icon("Search01Icon.svg", 16., colors.foreground)
-                                    .mr_2()
+                                    .me(gpui::rems(0.5))
                                     .opacity(0.5),
                             )
                             .child(
@@ -426,7 +427,7 @@ impl Render for FolderPicker {
                     .a11y_button(see_all.text)
                     .a11y_language(see_all.locale)
                     .w_full()
-                    .flex()
+                    .row()
                     .items_center()
                     .justify_center()
                     .gap_1()
@@ -440,11 +441,11 @@ impl Render for FolderPicker {
                     .cursor_pointer()
                     .hover(move |style| style.bg(colors.accent).text_color(colors.foreground))
                     .child(see_all.text)
-                    .child(icon(
+                    .child(along_reading(icon(
                         "workspace/ArrowRight01Icon.svg",
                         14.,
                         colors.muted_foreground,
-                    ))
+                    )))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(FolderPickerEvent::SeeAll)))
             })
     }

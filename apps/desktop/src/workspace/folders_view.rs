@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use desktop_runtime::{CancellationToken, Reply, RuntimeHandle};
 use gpui::{
-    Anchor, AnyElement, AnyView, App, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    KeyDownEvent, MouseButton, PathPromptOptions, Pixels, Point, Render, SharedString,
-    Subscription, Window, div, prelude::*, px, svg,
+    AnyElement, AnyView, App, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent,
+    MouseButton, PathPromptOptions, Pixels, Point, Render, SharedString, Subscription, Window, div,
+    prelude::*, px, svg,
 };
 
 use super::{
@@ -14,6 +14,7 @@ use super::{
     resource_list::{self as list, Glyph, MenuOwner, dropdown, ghost_icon_button, icon, menu_item},
 };
 use crate::ui::a11y::Accessible;
+use crate::ui::direction::{Directional, along_reading, is_rtl, moves_forward};
 use crate::{
     meeting::capture::CaptureService,
     product::{
@@ -1012,7 +1013,7 @@ impl FoldersView {
                                 div()
                                     .absolute()
                                     .inset_0()
-                                    .flex()
+                                    .row()
                                     .items_center()
                                     .justify_center()
                                     .opacity(0.)
@@ -1022,13 +1023,17 @@ impl FoldersView {
                                             .path("workspace/ArrowRight01Icon.svg")
                                             .size(px(14.))
                                             .text_color(colors.muted_foreground)
-                                            .when(expanded, |icon| {
-                                                icon.with_transformation(
-                                                    gpui::Transformation::rotate(gpui::percentage(
-                                                        0.25,
-                                                    )),
-                                                )
-                                            }),
+                                            .when_else(
+                                                expanded,
+                                                |icon| {
+                                                    icon.with_transformation(
+                                                        gpui::Transformation::rotate(
+                                                            gpui::percentage(0.25),
+                                                        ),
+                                                    )
+                                                },
+                                                along_reading,
+                                            ),
                                     ),
                             )
                             .into_any_element(),
@@ -1042,8 +1047,8 @@ impl FoldersView {
                         .a11y_row(name.clone(), active)
                         .aria_level(depth + 1)
                         .aria_expanded(expanded)
-                        .pl(indent(depth))
-                        .pr(px(3.))
+                        .ps(indent(depth))
+                        .pe(px(3.))
                         .child(div().flex_shrink_0().child(glyph))
                         .child(div().flex_1().min_w_0().truncate().child(name))
                         .child(
@@ -1054,7 +1059,7 @@ impl FoldersView {
                                 .tab_index(0)
                                 .size(px(20.))
                                 .flex_shrink_0()
-                                .flex()
+                                .row()
                                 .items_center()
                                 .justify_center()
                                 .rounded(radius::FULL)
@@ -1089,8 +1094,7 @@ impl FoldersView {
                         }))
                         .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
                             let open = match event.keystroke.key.as_str() {
-                                "right" => true,
-                                "left" => false,
+                                key @ ("left" | "right") => moves_forward(key),
                                 "escape" if this.folder_menu.is_some() => {
                                     this.folder_menu = None;
                                     cx.stop_propagation();
@@ -1131,12 +1135,12 @@ impl FoldersView {
                     ))
                     .a11y_row(title.clone(), active)
                     .aria_level(depth + 1)
-                    .pl(indent(depth))
+                    .ps(indent(depth))
                     .child(
                         div()
                             .size(px(16.))
                             .flex_shrink_0()
-                            .flex()
+                            .row()
                             .items_center()
                             .justify_center()
                             .child(icon("FileTextIcon", 14., colors.muted_foreground)),
@@ -1155,7 +1159,7 @@ impl FoldersView {
                         colors,
                     ))
                     .a11y_button(label.clone())
-                    .pl(indent(depth))
+                    .ps(indent(depth))
                     .text_color(colors.muted_foreground)
                     .child(div().size(px(16.)).flex_shrink_0())
                     .child(div().flex_1().min_w_0().truncate().child(label))
@@ -1171,8 +1175,8 @@ impl FoldersView {
                         .a11y_text(empty)
                         .h(px(28.))
                         .flex_shrink_0()
-                        .pl(indent(depth) + px(1.))
-                        .flex()
+                        .ps(indent(depth) + px(1.))
+                        .row()
                         .items_center()
                         .gap_2()
                         .text_size(px(13.))
@@ -1330,19 +1334,24 @@ impl FoldersView {
                     .when_else(
                         title_bar.is_some(),
                         |header| header.flex_1().min_w_0().h_full(),
-                        |header| header.h(list::header_height(cx)).flex_shrink_0().pl_3(),
+                        |header| {
+                            header
+                                .h(list::header_height(cx))
+                                .flex_shrink_0()
+                                .ps(gpui::rems(0.75))
+                        },
                     )
-                    .flex()
+                    .row()
                     .items_center()
                     .justify_between()
                     .gap_3()
-                    .pr(px(8.))
+                    .pe(crate::zoom::trailing_gutter(cx))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .h_full()
-                            .flex()
+                            .row()
                             .items_center()
                             .gap_2()
                             .child(
@@ -1350,7 +1359,7 @@ impl FoldersView {
                                     .id("folder-icon")
                                     .size(px(28.))
                                     .flex_shrink_0()
-                                    .flex()
+                                    .row()
                                     .items_center()
                                     .justify_center()
                                     .rounded(radius::FULL)
@@ -1398,7 +1407,7 @@ impl FoldersView {
                     )
                     .child(
                         div()
-                            .flex()
+                            .row()
                             .items_center()
                             .child(
                                 ghost_icon_button("folder-share", "Share08Icon", colors)
@@ -1422,7 +1431,6 @@ impl FoldersView {
                                     }))
                                     .when(self.actions_open, |button| {
                                         button.child(dropdown(
-                                            Anchor::TopRight,
                                             floating::ring(colors).w(px(128.)).child(
                                                 floating::menu(colors)
                                                     .child(
@@ -1486,9 +1494,11 @@ impl FoldersView {
                     .px_3()
                     .pt_3()
                     .pb_6()
+                    .text_leading()
                     .child(
                         div()
                             .max_w(px(672.))
+                            .when(is_rtl(), |page| page.ml_auto())
                             .flex()
                             .flex_col()
                             .gap_6()
@@ -1569,6 +1579,7 @@ impl FoldersView {
             .child(
                 tile()
                     .id("add-material")
+                    .grid_cell(0, 3)
                     .border_dashed()
                     .corner_smoothing(0.)
                     .text_color(colors.muted_foreground)
@@ -1593,6 +1604,7 @@ impl FoldersView {
                     .map(|(index, material)| {
                         let id = material.id.clone();
                         tile()
+                            .grid_cell(index + 1, 3)
                             .relative()
                             .px_3()
                             .py_2()
@@ -1611,9 +1623,9 @@ impl FoldersView {
                                     .id(("remove-material", index))
                                     .absolute()
                                     .top(px(6.))
-                                    .right(px(6.))
+                                    .end(px(6.))
                                     .size(px(24.))
-                                    .flex()
+                                    .row()
                                     .items_center()
                                     .justify_center()
                                     .rounded(radius::FULL)
@@ -1656,7 +1668,7 @@ impl FoldersView {
                         div()
                             .h(px(36.))
                             .px_3()
-                            .flex()
+                            .row()
                             .items_center()
                             .rounded(radius::FULL)
                             .border_1()
@@ -1736,10 +1748,12 @@ impl FoldersView {
                             false,
                             colors,
                         )
+                        .grid_cell(0, 2)
                         .on_click(cx.listener(|this, _, _, cx| this.close_dialog(cx))),
                     )
                     .child(
                         list::dialog_button("dialog-confirm", confirm, destructive, colors)
+                            .grid_cell(1, 2)
                             .when(self.busy, |button| button.opacity(0.5))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if matches!(this.dialog, Some(Dialog::Create { .. })) {
@@ -1793,7 +1807,7 @@ impl Render for FoldersView {
             None => div()
                 .size_full()
                 .px_6()
-                .flex()
+                .row()
                 .items_center()
                 .justify_center()
                 .text_sm()
@@ -1833,7 +1847,7 @@ impl Render for FoldersView {
                     div()
                         .absolute()
                         .bottom_2()
-                        .left_3()
+                        .start(gpui::rems(0.75))
                         .text_xs()
                         .text_color(colors.destructive)
                         .child(self.message.clone()),

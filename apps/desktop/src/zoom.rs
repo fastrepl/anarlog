@@ -13,6 +13,7 @@ use std::{
 
 use gpui::{AnyWindowHandle, App, Application, Global, Pixels, Size, Window, px, size};
 
+use crate::ui::direction::is_rtl;
 pub use input::ZoomedInput;
 
 pub const STEPS: [f32; 13] = [
@@ -218,6 +219,22 @@ const WINDOW_CONTROLS_GUTTER: f32 = 84.;
 pub fn window_controls_gutter(cx: &App) -> Pixels {
     if cfg!(target_os = "macos") {
         px(WINDOW_CONTROLS_GUTTER / factor(cx))
+    } else {
+        px(8.)
+    }
+}
+
+pub fn leading_gutter(cx: &App) -> Pixels {
+    if is_rtl() {
+        px(8.)
+    } else {
+        window_controls_gutter(cx)
+    }
+}
+
+pub fn trailing_gutter(cx: &App) -> Pixels {
+    if is_rtl() {
+        window_controls_gutter(cx)
     } else {
         px(8.)
     }
