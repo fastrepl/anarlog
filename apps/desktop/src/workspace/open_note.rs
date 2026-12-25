@@ -8,6 +8,7 @@ mod meeting_info;
 pub(super) mod meeting_records;
 mod memo;
 mod summary;
+mod tab_slide;
 mod versions;
 
 pub use meeting_info::Clock;
@@ -28,10 +29,12 @@ use desktop_runtime::{
 };
 use gpui::{
     AnyElement, AnyView, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, Hsla,
-    MouseButton, MouseDownEvent, Pixels, Point, Render, SharedString, Stateful, Subscription, Task,
-    Window, canvas, div, prelude::*, px, rgb, svg,
+    Interpolate, MouseButton, MouseDownEvent, Pixels, Point, Render, SharedString, Stateful,
+    Subscription, Task, Window, canvas, div, prelude::*, px, rgb, svg,
 };
 use serde_json::{Value, json};
+
+use tab_slide::{TabPill, TabSlide};
 
 use super::{
     folder_picker::{FolderPicker, FolderPickerEvent},
@@ -195,6 +198,8 @@ pub struct NoteView {
     return_focus: Option<FocusHandle>,
     details: Details,
     view: Option<NoteTab>,
+    tab_slide: Option<TabSlide>,
+    tab_room: Rc<Cell<(Pixels, Pixels)>>,
     summary_editors: HashMap<DocumentId, SummaryEditor>,
     summary_locks: EditorReadOnlyLocks,
     transcript: Option<Entity<TranscriptView>>,
@@ -859,6 +864,8 @@ impl NoteView {
             return_focus: None,
             details: Details::default(),
             view: None,
+            tab_slide: None,
+            tab_room: Rc::default(),
             summary_editors: HashMap::new(),
             summary_locks: EditorReadOnlyLocks::empty(),
             transcript: None,
@@ -1521,6 +1528,7 @@ impl NoteView {
         self.details_task = None;
         self.details_pending = false;
         self.view = None;
+        self.tab_slide = None;
         self.stopped = false;
         self.live_hover = LiveHover::default();
         self.summary_editors.clear();
@@ -2947,6 +2955,21 @@ impl NoteView {
             self.find.update(cx, |find, cx| find.close(cx));
             self.close_kept_version(cx);
         }
+        let tabs = self.tabs();
+        let current = current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs);
+        if current != tab {
+            let still =
+                cx.reduce_motion() || (!cx.is_test() && crate::platform::os::reduce_motion());
+            self.tab_slide = (!still).then(|| {
+                TabSlide::new(
+                    self.tab_slide.as_ref(),
+                    &tabs,
+                    &current,
+                    tab.clone(),
+                    cx.background_executor().now(),
+                )
+            });
+        }
         self.view = Some(tab);
         cx.notify();
     }
@@ -3323,25 +3346,34 @@ impl NoteView {
         tabs: &[NoteTab],
         current: &NoteTab,
         colors: Theme,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let now = cx.background_executor().now();
+        if self.tab_slide.is_some() {
+            window.request_animation_frame();
+        }
+        let shares: Vec<f32> = tabs
+            .iter()
+            .map(|tab| {
+                self.tab_slide
+                    .as_ref()
+                    .and_then(|slide| slide.share(tab, now))
+                    .unwrap_or(if tab == current { 1. } else { 0. })
+            })
+            .collect();
         let views_label = crate::i18n::t_resolved("Session note views", cx);
         let memos_label = crate::i18n::t_shared("Memos", cx);
         let transcript_label = crate::i18n::t_shared("Transcript", cx);
-        div()
-            .id("note-views")
-            .a11y_group(gpui::Role::TabList, views_label.text)
-            .a11y_language(views_label.locale)
-            .flex()
-            .min_w_0()
-            .overflow_x_scroll()
-            .h(px(28.))
-            .p(px(2.))
-            .gap(px(2.))
-            .items_center()
-            .rounded(radius::FULL)
-            .bg(colors.foreground.opacity(0.1))
-            .children(tabs.iter().enumerate().map(|(index, tab)| {
+        let (free, taken) = self.tab_room.get();
+        let icons: f32 = tabs.iter().map(|tab| tab_slide::icon_size(tab) + 22.).sum();
+        let room = free + taken - px(icons + 2.);
+        let mut pill_opacity = 1.;
+        let items: Vec<_> = tabs
+            .iter()
+            .zip(&shares)
+            .enumerate()
+            .map(|(index, (tab, &share))| {
                 let active = tab == current;
                 let summary = match tab {
                     NoteTab::Summary(id) => {
@@ -3373,21 +3405,19 @@ impl NoteView {
                     }
                     _ => None,
                 };
-                let (path, size, label): (&str, f32, SharedString) = match tab {
+                let size = tab_slide::icon_size(tab);
+                let (path, label): (&str, SharedString) = match tab {
                     NoteTab::Summary(_) => (
                         "editor/SparklesIcon.svg",
-                        16.,
                         summary
                             .as_ref()
                             .map(|summary| summary.0.clone())
                             .unwrap_or_default(),
                     ),
-                    NoteTab::Memos => ("editor/TextAlignLeftIcon.svg", 14., memos_label.clone()),
-                    NoteTab::Transcript => (
-                        "editor/TranscriptAudioIcon.svg",
-                        16.,
-                        transcript_label.clone(),
-                    ),
+                    NoteTab::Memos => ("editor/TextAlignLeftIcon.svg", memos_label.clone()),
+                    NoteTab::Transcript => {
+                        ("editor/TranscriptAudioIcon.svg", transcript_label.clone())
+                    }
                 };
                 let target = tab.clone();
                 let transcript = matches!(tab, NoteTab::Transcript);
@@ -3406,35 +3436,34 @@ impl NoteView {
                         .transcript
                         .as_ref()
                         .is_some_and(|transcript| transcript.read(cx).edit_mode());
+                let shown = active || share > 0.;
+                let full = if summary_tab { 62. } else { 40. };
+                let muted = colors.muted_foreground.opacity(0.7);
+                let tint = if active {
+                    colors.foreground
+                } else {
+                    Hsla::interpolate(muted, colors.foreground, share)
+                };
+                let text = if failed && shown {
+                    self.error_color(colors)
+                } else {
+                    tint
+                };
+                if generating {
+                    pill_opacity -= 0.3 * share;
+                }
                 let used = summary
                     .as_ref()
                     .map(|summary| summary.2.clone())
                     .unwrap_or_default();
                 let tab_icon = if let Some((_, template, _, _, _)) = &summary {
-                    self.summary_glyph(
-                        template.as_ref(),
-                        generating,
-                        if active {
-                            colors.foreground
-                        } else {
-                            colors.muted_foreground.opacity(0.7)
-                        },
-                    )
+                    self.summary_glyph(template.as_ref(), generating, tint)
                 } else if finalizing {
-                    spinner(
-                        "note-tab-finalizing",
-                        16.,
-                        if active {
-                            colors.foreground
-                        } else {
-                            colors.muted_foreground.opacity(0.7)
-                        },
-                    )
-                    .into_any_element()
+                    spinner("note-tab-finalizing", 16., tint).into_any_element()
                 } else if active {
-                    icon(path, size, colors.foreground).into_any_element()
+                    icon(path, size, tint).into_any_element()
                 } else {
-                    icon(path, size, colors.muted_foreground.opacity(0.7))
+                    icon(path, size, tint)
                         .group_hover(group.clone(), |style| style.text_color(colors.foreground))
                         .into_any_element()
                 };
@@ -3451,35 +3480,26 @@ impl NoteView {
                     .px(px(10.))
                     .rounded(radius::FULL)
                     .flex()
-                    .when(!active, |view| view.flex_shrink_0())
+                    .when(!shown, |view| view.flex_shrink_0())
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
-                    .when_else(
-                        active,
-                        |view| {
-                            let summary_tab = matches!(tab, NoteTab::Summary(_));
-                            view.min_w(px(if summary_tab { 62. } else { 40. }))
-                                .max_w(px(224.))
-                                .gap(px(6.))
-                                .map(|view| crate::ui::components::raised(view, colors))
+                    .text_color(text)
+                    .when(shown, |view| {
+                        let rest = size + 20.;
+                        view.min_w(px(rest + (full - rest) * share)).max_w(px(224.))
+                    })
+                    .hover(|view| {
+                        if active {
+                            let left = (1. - 2. * share).max(0.);
+                            view.bg(colors.background.opacity(0.6 * left))
+                        } else {
+                            view.bg(colors.background.opacity(0.6))
                                 .text_color(colors.foreground)
-                        },
-                        |view| {
-                            view.text_color(colors.muted_foreground.opacity(0.7))
-                                .hover(|view| {
-                                    view.bg(colors.background.opacity(0.6))
-                                        .text_color(colors.foreground)
-                                })
-                        },
-                    )
-                    .when(active && generating, |view| {
-                        view.opacity(0.7).cursor_not_allowed()
+                        }
                     })
-                    .when(active && failed, |view| {
-                        let red = self.error_color(colors);
-                        view.text_color(red)
-                    })
+                    .when(generating, |view| view.opacity(1. - 0.3 * share))
+                    .when(active && generating, |view| view.cursor_not_allowed())
                     .when(
                         active && matches!(tab, NoteTab::Summary(_) | NoteTab::Memos),
                         |view| {
@@ -3529,51 +3549,88 @@ impl NoteView {
                     })
                     .group(group)
                     .child(tab_icon)
-                    .when(active, |view| {
-                        view.child(
-                            div()
+                    .when(shown, |view| {
+                        let trailing = if summary_tab {
+                            Some("editor/ArrowDown01Icon.svg")
+                        } else if editable_transcript && transcript_editing {
+                            Some("editor/CheckmarkCircle02Icon.svg")
+                        } else {
+                            editable_transcript.then_some("editor/PencilEdit01Icon.svg")
+                        };
+                        let width = (share < 1.).then(|| {
+                            let label = tab_slide::label_width(&label, window) + px(6.);
+                            let trailing = px(if trailing.is_some() { 20. } else { 0. });
+                            (label + trailing)
+                                .min(px(204. - size))
+                                .min(room)
+                                .max(px(full - size - 20.))
+                        });
+                        let details = div()
+                            .flex()
+                            .min_w_0()
+                            .items_center()
+                            .gap(px(6.))
+                            .pl(px(6.))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_xs()
+                                    .line_height(px(16.))
+                                    .font_weight(crate::ui::theme::MEDIUM)
+                                    .child(label),
+                            )
+                            .children(trailing.map(|path| icon(path, 14., text)));
+                        view.child(match width {
+                            Some(width) => div()
+                                .flex()
                                 .min_w_0()
-                                .truncate()
-                                .text_xs()
-                                .line_height(px(16.))
-                                .font_weight(crate::ui::theme::MEDIUM)
-                                .child(label),
-                        )
-                    })
-                    .when(active && editable_transcript, |view| {
-                        view.child(icon(
-                            if transcript_editing {
-                                "editor/CheckmarkCircle02Icon.svg"
-                            } else {
-                                "editor/PencilEdit01Icon.svg"
-                            },
-                            14.,
-                            colors.foreground,
-                        ))
+                                .overflow_hidden()
+                                .w(width * share + px(10.))
+                                .mr(px(-10.))
+                                .child(
+                                    details
+                                        .flex_shrink_0()
+                                        .w(width)
+                                        .opacity((2. * share - 1.).max(0.)),
+                                ),
+                            None => details,
+                        })
                     })
                     .when(active && summary_tab, |view| {
-                        let color = if failed {
-                            self.error_color(colors)
-                        } else {
-                            colors.foreground
-                        };
-                        view.relative()
-                            .child(icon("editor/ArrowDown01Icon.svg", 14., color))
-                            .when_some(
-                                self.template_picker(used.clone(), generating, colors, cx),
-                                |view, picker| {
-                                    view.child(
-                                        div().absolute().top(px(28.)).left_0().child(
-                                            gpui::deferred(
-                                                gpui::anchored().snap_to_window().child(picker),
-                                            )
-                                            .with_priority(1),
-                                        ),
-                                    )
-                                },
-                            )
+                        view.relative().when_some(
+                            self.template_picker(used.clone(), generating, colors, cx),
+                            |view, picker| {
+                                view.child(
+                                    div().absolute().top(px(28.)).left_0().child(
+                                        gpui::deferred(
+                                            gpui::anchored().snap_to_window().child(picker),
+                                        )
+                                        .with_priority(1),
+                                    ),
+                                )
+                            },
+                        )
                     })
-            }))
+            })
+            .collect();
+        let pill = TabPill::new(shares, pill_opacity);
+        div()
+            .on_children_prepainted(pill.measure())
+            .id("note-views")
+            .a11y_group(gpui::Role::TabList, views_label.text)
+            .a11y_language(views_label.locale)
+            .flex()
+            .min_w_0()
+            .overflow_x_scroll()
+            .h(px(28.))
+            .p(px(2.))
+            .gap(px(2.))
+            .items_center()
+            .rounded(radius::FULL)
+            .bg(colors.foreground.opacity(0.1))
+            .child(pill.paint(colors))
+            .children(items)
     }
 
     fn top_player(&mut self, colors: Theme, cx: &mut Context<Self>) -> Option<impl IntoElement> {
@@ -3924,7 +3981,14 @@ impl NoteView {
             .items_center()
             .gap(px(2.))
             .on_mouse_down(MouseButton::Left, |_, window, cx| window.blur(cx))
-            .child(crate::platform::windows::title_area())
+            .child(crate::platform::windows::title_area().child({
+                let room = self.tab_room.clone();
+                canvas(
+                    move |free, _, _| room.set((free.size.width, room.get().1)),
+                    |_, (), _, _| {},
+                )
+                .size_full()
+            }))
             .child(
                 div()
                     .flex()
@@ -3936,7 +4000,13 @@ impl NoteView {
                                 .flex()
                                 .min_w_0()
                                 .mr_2()
-                                .child(self.view_switcher(&tabs, &current, colors, cx)),
+                                .on_children_prepainted({
+                                    let room = self.tab_room.clone();
+                                    move |tabs, _, _| {
+                                        room.set((room.get().0, tabs[0].size.width));
+                                    }
+                                })
+                                .child(self.view_switcher(&tabs, &current, colors, window, cx)),
                         )
                     })
                     .when(has_share_comments, |view| {
@@ -4435,6 +4505,9 @@ impl Render for NoteView {
         let ready = self.current.is_some() && !loading;
         let tabs = self.tabs();
         let current = current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs);
+        let now = cx.background_executor().now();
+        self.tab_slide
+            .take_if(|slide| !slide.running(&tabs, &current, now));
         let mut title_in_body = ready
             && current == NoteTab::Memos
             && self
@@ -5362,6 +5435,51 @@ mod tests {
             let more = cx.debug_bounds("note-more").unwrap();
             assert!(tab.right() <= more.left(), "{tab:?} covers {more:?}");
         }
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn reversing_a_tab_switch_continues_from_where_the_tab_is(cx: &mut gpui::TestAppContext) {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, cx) = recording_workspace(cx, directory.path());
+        let id = futures::executor::block_on(
+            runtime.create_note("Weekly sync".into()).unwrap().receive(),
+        )
+        .unwrap()
+        .summary
+        .id;
+        let note = workspace.read_with(cx, |view, _| view.note().clone());
+        workspace.update(cx, |view, cx| view.open_session(id, cx));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| !note.tabs().is_empty())
+        });
+        note.update(cx, |note, cx| {
+            note.mode = SessionMode::Finalizing;
+            cx.notify();
+        });
+        settle(cx, |cx| cx.debug_bounds("note-transcript-tab").is_some());
+        let width = |cx: &mut gpui::VisualTestContext, after: u64| {
+            cx.executor().advance_clock(Duration::from_millis(after));
+            note.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+            cx.debug_bounds("note-transcript-tab").unwrap().size.width
+        };
+        let closed = width(cx, 1000);
+        note.update(cx, |note, cx| note.select_transcript_tab(cx));
+        assert_eq!(width(cx, 0), closed);
+        let midway = width(cx, 60);
+        assert!(midway > closed);
+        note.update(cx, |note, cx| note.select_memos_tab(cx));
+        assert_eq!(width(cx, 0), midway);
+        assert_eq!(width(cx, 1000), closed);
+        note.update(cx, |note, cx| note.select_transcript_tab(cx));
+        let open = width(cx, 1000);
+        assert!(open > midway);
+        note.update(cx, |note, cx| note.select_memos_tab(cx));
+        width(cx, 1000);
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        note.update(cx, |note, cx| note.select_transcript_tab(cx));
+        assert_eq!(width(cx, 0), open);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
