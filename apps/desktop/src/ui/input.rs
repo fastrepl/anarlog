@@ -443,6 +443,18 @@ fn horizontal_scroll(scroll: Pixels, cursor: Pixels, text_width: Pixels, width: 
         .clamp(px(0.), (text_width - width).max(px(0.)))
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct TitleDate {
+    pub title: SharedString,
+    pub date: SharedString,
+}
+
+impl TitleDate {
+    pub fn suffix(&self, text: &str) -> Option<String> {
+        (text == self.title.as_ref()).then(|| format!(" — {}", self.date.replace(' ', "\u{a0}")))
+    }
+}
+
 pub struct TextInput {
     pub buffer: TextBuffer,
     focus: FocusHandle,
@@ -450,6 +462,7 @@ pub struct TextInput {
     ellipsized: Option<ShapedLine>,
     placeholder: String,
     label: Option<SharedString>,
+    title_date: Option<TitleDate>,
     scroll: Pixels,
     multiline: bool,
     secret: bool,
@@ -491,6 +504,7 @@ impl TextInput {
             ellipsized: None,
             placeholder: placeholder.into(),
             label: None,
+            title_date: None,
             scroll: px(0.),
             multiline: false,
             secret: false,
@@ -562,6 +576,10 @@ impl TextInput {
 
     pub fn set_editor_keys(&mut self, editor_keys: bool) {
         self.editor_keys = self.breadcrumb && editor_keys;
+    }
+
+    pub fn set_title_date(&mut self, title_date: Option<TitleDate>) {
+        self.title_date = title_date;
     }
 
     pub fn muted(mut self) -> Self {
@@ -1364,7 +1382,14 @@ impl Render for TextInput {
             } else {
                 Role::TextInput
             })
-            .when_some(self.label.clone(), |view, label| view.aria_label(label))
+            .when_some(self.label.clone(), |view, label| {
+                view.aria_label(match &self.title_date {
+                    Some(dated) if dated.title == self.buffer.text => {
+                        format!("{label}, {}", dated.date).into()
+                    }
+                    _ => label,
+                })
+            })
             .when(!self.placeholder.is_empty(), |view| {
                 view.aria_placeholder(self.placeholder.clone())
             })
@@ -1547,11 +1572,19 @@ impl TextInput {
         visible_height(content, line_height, self.min_rows, self.max_rows)
     }
 
+    pub fn dated_text(&self) -> String {
+        let suffix = self
+            .title_date
+            .as_ref()
+            .and_then(|dated| dated.suffix(&self.buffer.text));
+        format!("{}{}", self.buffer.text, suffix.unwrap_or_default())
+    }
+
     fn display_text(&self) -> String {
         if self.buffer.text.is_empty() {
             self.placeholder.clone()
         } else {
-            self.buffer.text.clone()
+            self.dated_text()
         }
     }
 
@@ -1949,8 +1982,13 @@ impl TextInput {
         let mut start = 0;
         let mut top = px(0.);
         let mut rows = Vec::with_capacity(lines.len());
+        let typed = if showing_placeholder {
+            usize::MAX
+        } else {
+            self.buffer.text.len()
+        };
         for line in lines {
-            let range = start..start + line.len();
+            let range = start..(start + line.len()).min(typed);
             start = range.end + 1;
             let height = line.size(line_height).height.max(line_height);
             rows.push((range, point(px(0.), top), line));
@@ -2263,8 +2301,12 @@ fn emit_input_a11y_runs<B: super::a11y::A11yTreeSink>(
             let vrows = wrapped_visual_rows(line);
             let last_vrow_ix = vrows.len().saturating_sub(1);
             for vrow in &vrows {
+                if vrow.row_ix > 0 && vrow.bytes.start >= range.len() {
+                    break;
+                }
                 let row_global_start = range.start + vrow.bytes.start;
-                let mut row_global_end = range.start + vrow.bytes.end;
+                let mut row_global_end = (range.start + vrow.bytes.end).min(range.end);
+                let soft_wrap_end = vrow.row_ix < last_vrow_ix && row_global_end < range.end;
                 if has_newline && vrow.row_ix == last_vrow_ix {
                     row_global_end += 1;
                 }
@@ -2288,7 +2330,7 @@ fn emit_input_a11y_runs<B: super::a11y::A11yTreeSink>(
                         row_origin_x: origin.x,
                         line_height,
                         scale,
-                        soft_wrap_end: vrow.row_ix < last_vrow_ix,
+                        soft_wrap_end,
                         measure_x: Some(&measure),
                     },
                 );
@@ -2689,6 +2731,38 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![(2, false), (2, true), (1, false)]
         );
+    }
+
+    #[gpui::test]
+    fn a_dated_title_keeps_the_caret_and_edits_in_the_typed_text(cx: &mut gpui::TestAppContext) {
+        let (input, cx) = cx.add_window_view(|_, cx| {
+            let mut field = TextInput::new("", cx).multiline();
+            field.set_text("Design sync".into(), cx);
+            field.set_title_date(Some(TitleDate {
+                title: "Design sync".into(),
+                date: "Dec 28, 2026".into(),
+            }));
+            field
+        });
+        cx.simulate_resize(size(px(120.), px(200.)));
+        cx.refresh().unwrap();
+        let end = input.update_in(cx, |input, window, cx| {
+            input.focus.focus(window, cx);
+            assert!(input.dated_text().ends_with("28,\u{a0}2026"));
+            let bounds = input.viewport_bounds.unwrap();
+            point(bounds.right() - px(2.), bounds.bottom() - px(2.))
+        });
+        cx.simulate_click(end, gpui::Modifiers::none());
+        assert_eq!(input.read_with(cx, |input, _| input.buffer.cursor), 11);
+        for keys in ["down", "end", "up", "secondary-a", "right"] {
+            cx.simulate_keystrokes(keys);
+            cx.refresh().unwrap();
+        }
+        cx.simulate_input("!");
+        input.read_with(cx, |input, _| {
+            assert_eq!(input.buffer.text, "Design sync!");
+            assert_eq!(input.dated_text(), "Design sync!");
+        });
     }
 
     #[gpui::test]

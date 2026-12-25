@@ -719,6 +719,7 @@ pub fn render_row(
     current: bool,
     place: RowPlace,
     placeholder: Option<SharedString>,
+    suffix: Option<String>,
     marked: Option<Range<usize>>,
     window: &mut Window,
     cx: &mut Context<EditorPane>,
@@ -833,7 +834,7 @@ pub fn render_row(
     if runs.is_empty() {
         runs.push(TextRun {
             len: text.len(),
-            ..base
+            ..base.clone()
         });
     }
     if let Some(marked) = marked
@@ -851,6 +852,17 @@ pub fn render_row(
             }
         }
     }
+    let text: SharedString = match &suffix {
+        Some(suffix) => {
+            base.font.weight = FontWeight::BOLD;
+            runs.push(TextRun {
+                len: suffix.len(),
+                ..base
+            });
+            format!("{text}{suffix}").into()
+        }
+        None => text,
+    };
     let text = StyledText::new(text).with_runs(runs);
     let layout = text.layout().clone();
     let visible = VisibleLayout {
@@ -964,7 +976,7 @@ pub fn render_row(
         if row.text.trim().is_empty() {
             SharedString::from(fallback)
         } else {
-            row.text.clone()
+            format!("{}{}", row.text, suffix.as_deref().unwrap_or_default()).into()
         }
     };
 

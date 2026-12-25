@@ -1533,6 +1533,7 @@ impl WorkspaceView {
                     }) {
                         this.reload_events(cx);
                     }
+                    this.note.update(cx, |note, cx| note.follow_day(cx));
                     this.library.update(cx, |library, cx| library.tick(cx))
                 }) else {
                     break;
