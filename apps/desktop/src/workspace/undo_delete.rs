@@ -392,7 +392,9 @@ impl WorkspaceView {
                         ),
                         cx,
                     );
-                    if this.current_route() == left_on
+                    if this.pending.is_none()
+                        && this.pending_create.is_none()
+                        && this.current_route() == left_on
                         && let Some(id) = failed.iter().find(|id| open.contains(id))
                     {
                         this.open_session(id.clone(), cx);
