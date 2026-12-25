@@ -2497,6 +2497,55 @@ async fn discarding_an_inherited_target_after_retry_removes_only_its_chunks_and_
 }
 
 #[tokio::test]
+async fn a_finished_recording_leaves_nothing_waiting_for_a_retry() {
+    let _lock = super::capture::CAPTURE_TEST_LOCK.lock().await;
+    let fixture = Fixture::new().await;
+    let server = provider_fixture().await;
+    fixture
+        .setting("current_stt_provider", json!("deepgram"))
+        .await;
+    fixture.setting("current_stt_model", json!("nova-3")).await;
+    fixture.setting("spoken_languages", json!("[\"en\"]")).await;
+    fixture
+        .setting("ai_provider:stt:deepgram", json!({"base_url": server.url}))
+        .await;
+    fixture
+        .setting(
+            &super::resend::setting(&fixture.session.0),
+            json!(["live:before-relaunch"]),
+        )
+        .await;
+    assert!(
+        super::resend::waiting(&fixture.runtime, &fixture.session)
+            .await
+            .unwrap()
+    );
+    let capture = super::capture::CaptureService::spawn(
+        fixture.runtime.clone(),
+        Arc::new(anlg_audio_mock::MockAudio::new(1)),
+        Arc::new(FixtureStorage(fixture.directory.clone())),
+        fixture.providers(&server.url).start_resolver(),
+    )
+    .unwrap();
+    capture
+        .start(fixture.session.clone())
+        .unwrap()
+        .await
+        .unwrap()
+        .unwrap();
+    wait_for_word(&fixture, "résumé").await;
+    capture.stop().unwrap().await.unwrap().unwrap();
+    wait_until_idle(&capture).await;
+    assert!(
+        !super::resend::waiting(&fixture.runtime, &fixture.session)
+            .await
+            .unwrap()
+    );
+    drop(capture);
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn healthy_retry_stop_finalizes_immediately_without_waiting_on_slow_inherited_repair() {
     let _lock = super::capture::CAPTURE_TEST_LOCK.lock().await;
     let fixture = Fixture::new().await;

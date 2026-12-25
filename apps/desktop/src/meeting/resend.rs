@@ -19,7 +19,7 @@ const DROP_EMPTY: &str =
 #[derive(Default)]
 struct Unstored {
     audio: BTreeSet<String>,
-    held: bool,
+    held: BTreeSet<String>,
 }
 
 static UNSTORED: Mutex<BTreeMap<String, Unstored>> = Mutex::new(BTreeMap::new());
@@ -85,7 +85,9 @@ fn settle_where(runtime: &RuntimeHandle, session: &SessionId, settles: impl Fn(&
         .into_iter()
         .partition::<BTreeSet<_>, _>(|audio| settles(audio));
     unstored.audio = waiting;
-    if unstored.held && !settled.is_empty() {
+    let held = unstored.held.len();
+    unstored.held.retain(|audio| !settled.contains(audio));
+    if unstored.held.len() < held {
         let id = setting(&session.0);
         write(
             runtime,
@@ -117,7 +119,7 @@ pub(crate) fn hold(runtime: &RuntimeHandle, session: &SessionId) {
     let Some(unstored) = sessions.get_mut(session.0.as_ref()) else {
         return;
     };
-    unstored.held = true;
+    unstored.held = unstored.audio.clone();
     write(
         runtime,
         vec![statement(
@@ -134,7 +136,7 @@ pub(crate) fn hold(runtime: &RuntimeHandle, session: &SessionId) {
 pub(super) fn stopped(session: &SessionId) {
     let held = unstored_audio()
         .get(session.0.as_ref())
-        .is_some_and(|unstored| unstored.held);
+        .is_some_and(|unstored| unstored.held.contains(SAVED_AUDIO));
     if !held {
         discard_saved_audio(session);
     }
@@ -144,6 +146,7 @@ pub(super) fn discard_saved_audio(session: &SessionId) {
     let mut sessions = unstored_audio();
     if let Some(unstored) = sessions.get_mut(session.0.as_ref()) {
         unstored.audio.remove(SAVED_AUDIO);
+        unstored.held.remove(SAVED_AUDIO);
         if unstored.audio.is_empty() {
             sessions.remove(session.0.as_ref());
         }
@@ -164,7 +167,7 @@ fn write(runtime: &RuntimeHandle, statements: Vec<TransactionStatement>) {
 pub(crate) async fn waiting(runtime: &RuntimeHandle, session: &SessionId) -> Result<bool> {
     if unstored_audio()
         .get(session.0.as_ref())
-        .is_some_and(|unstored| unstored.held)
+        .is_some_and(|unstored| !unstored.held.is_empty())
     {
         return Ok(true);
     }
@@ -213,7 +216,7 @@ pub(super) fn release(
     let mut sessions = unstored_audio();
     let held = sessions
         .get(session.0.as_ref())
-        .is_some_and(|unstored| unstored.held);
+        .is_some_and(|unstored| !unstored.held.is_empty());
     let id = session.0.clone();
     let reply = runtime.submit(move |services| async move {
         let pool = services.db.pool();
@@ -281,6 +284,9 @@ mod tests {
         sent(&session, &live("second"));
         settle(&runtime, &session, &live("second"));
         assert!(waiting(&runtime, &session).await.unwrap());
+        sent(&session, SAVED_AUDIO);
+        stopped(&session);
+        assert_eq!(sent_audio(&session), [live("first")]);
         forget(&session);
         assert!(waiting(&runtime, &session).await.unwrap());
 

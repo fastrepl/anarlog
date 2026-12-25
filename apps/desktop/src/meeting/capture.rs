@@ -8877,6 +8877,7 @@ async fn finish_inner(
     }
     let transcript = snapshot.transcript.clone();
     let session_for_db = session_id.clone();
+    let settled = resend::keep_saved_audio(&session);
     runtime.submit(move |services| async move {
         let delete_target = transcript.clone();
         let mut statements = vec![statement(
@@ -8890,6 +8891,7 @@ async fn finish_inner(
                 vec![json!(format!("capture_lifecycle_pending:{session_for_db}")), json!(delete_target)],
                 Some(1),
             ));
+            statements.extend(settled);
             for inherited in inherited {
                 statements.push(statement(
                     "UPDATE transcripts SET ended_at_ms = COALESCE(ended_at_ms, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)) WHERE id = ? AND session_id = ? AND deleted_at IS NULL",
