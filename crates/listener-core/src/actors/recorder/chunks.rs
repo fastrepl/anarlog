@@ -192,9 +192,9 @@ impl TargetState {
         } = self;
         let file = file.as_mut().expect("file is open");
         if *dirty {
-            file.set_len(*synced_len)?;
             file.seek(SeekFrom::Start(*synced_len))?;
             file.write_all(unsynced)?;
+            file.set_len(*synced_len + unsynced.len() as u64)?;
         } else {
             file.write_all(&unsynced[*written..])?;
         }
@@ -1480,6 +1480,39 @@ mod tests {
         let wav = dir.path().join("resumed.wav");
         anlg_mp3::decode_to_wav(&archive, &wav).unwrap();
         assert!(hound::WavReader::open(wav).unwrap().duration() >= SAMPLE_RATE * 3);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_retry_keeps_the_audio_already_in_the_file() {
+        const AUDIO: &str = "ANLG_TEST_FAILED_RETRY_AUDIO";
+        const CONFIRMED: usize = 4096;
+        let audio: Vec<u8> = (0..32_768u32).map(|index| (index / 3) as u8).collect();
+        if let Some(path) = std::env::var_os(AUDIO) {
+            let mut state = TargetState::new(path.into(), true);
+            state.open().unwrap();
+            state.synced_len = CONFIRMED as u64;
+            state.unsynced = audio[CONFIRMED..].to_vec();
+            state.dirty = true;
+            assert!(state.write_pending().is_err());
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("audio.mp3");
+        std::fs::write(&path, &audio).unwrap();
+        let status = std::process::Command::new("sh")
+            .args([
+                "-c",
+                "trap '' XFSZ; ulimit -f 16; exec \"$0\" --exact \"$1\"",
+            ])
+            .arg(std::env::current_exe().unwrap())
+            .arg("actors::recorder::chunks::tests::a_failed_retry_keeps_the_audio_already_in_the_file")
+            .env(AUDIO, &path)
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert_eq!(std::fs::read(&path).unwrap(), audio);
     }
 
     #[test]
