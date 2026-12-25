@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
+use std::sync::Mutex;
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use indexmap::IndexMap;
@@ -398,17 +398,17 @@ thread_local! {
 }
 
 fn command_window() -> Option<HWND> {
-    static WINDOW: OnceLock<Option<isize>> = OnceLock::new();
-    WINDOW
-        .get_or_init(|| {
-            let (ready_tx, ready_rx) = mpsc::channel();
-            std::thread::Builder::new()
-                .name("notification-windows".into())
-                .spawn(move || ui_thread(ready_tx))
-                .expect("failed to start Windows notification thread");
-            ready_rx.recv().ok()
-        })
-        .map(|window| HWND(window as *mut std::ffi::c_void))
+    static WINDOW: Mutex<Option<isize>> = Mutex::new(None);
+    let mut window = WINDOW.lock().unwrap();
+    if window.is_none() {
+        let (ready_tx, ready_rx) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("notification-windows".into())
+            .spawn(move || ui_thread(ready_tx))
+            .expect("failed to start Windows notification thread");
+        *window = ready_rx.recv().ok();
+    }
+    window.map(|window| HWND(window as *mut std::ffi::c_void))
 }
 
 fn ui_thread(ready: Sender<isize>) {
