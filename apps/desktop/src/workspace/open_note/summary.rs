@@ -1978,6 +1978,12 @@ impl NoteView {
     fn progress(&self, status: &str, detail: Option<&str>, colors: Theme) -> AnyElement {
         let status = SharedString::from(status.to_owned());
         let frame = div()
+            .id("summary-progress")
+            .debug_selector(|| "summary-progress".into())
+            .a11y_status(status.clone(), false)
+            .when_some(detail, |frame, detail| {
+                frame.aria_description(detail.to_owned())
+            })
             .px_3()
             .pt_2()
             .pb_2()
@@ -1987,15 +1993,13 @@ impl NoteView {
             .text_sm()
             .text_color(colors.muted_foreground)
             .child(pulse(
-                div()
-                    .id("summary-progress")
-                    .debug_selector(|| "summary-progress".into())
-                    .a11y_status(status.clone(), false)
-                    .line_height(px(20.))
-                    .child(status),
+                div().line_height(px(20.)).child(status),
                 "summary-status",
             ))
             .when_some(detail, |frame, detail| {
+                let rtl = detail
+                    .chars()
+                    .any(|character| matches!(character, '\u{590}'..='\u{8ff}'));
                 frame.child(
                     div()
                         .flex()
@@ -2013,7 +2017,13 @@ impl NoteView {
                                 .border_l_1()
                                 .border_color(colors.muted_foreground.opacity(0.6)),
                         )
-                        .child(detail.to_owned()),
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .when(rtl, |line| line.whitespace_nowrap())
+                                .child(detail.to_owned()),
+                        ),
                 )
             });
         note_width(frame, self.full_width)
