@@ -748,10 +748,6 @@ msgstr "Always on Top"
 msgid "An earlier version of Anarlog kept notes and recordings in a folder that isn't on one of this computer's own drives. Your organization keeps Anarlog on this computer, so Anarlog didn't open that folder, and nothing was changed. Ask your IT administrator for help with it."
 msgstr "An earlier version of Anarlog kept notes and recordings in a folder that isn't on one of this computer's own drives. Your organization keeps Anarlog on this computer, so Anarlog didn't open that folder, and nothing was changed. Ask your IT administrator for help with it."
 
-#: src/product/pages.rs
-msgid "An hour before a meeting, writes a short brief from related earlier notes, such as past meetings with the same people or the same recurring series. Your AI model receives the meeting's details and those notes."
-msgstr "An hour before a meeting, writes a short brief from related earlier notes, such as past meetings with the same people or the same recurring series. Your AI model receives the meeting's details and those notes."
-
 #: src/shared/control.tsx
 msgid "An unexpected error occurred."
 msgstr "An unexpected error occurred."
@@ -5701,9 +5697,17 @@ msgstr "Title"
 msgid "Today"
 msgstr "Today"
 
+#: src/workspace/open_note/meeting_info.rs
+msgid "today at {time}"
+msgstr "today at {time}"
+
 #: src/sidebar/timeline/utils/index.ts
 msgid "Tomorrow"
 msgstr "Tomorrow"
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "tomorrow at {time}"
+msgstr "tomorrow at {time}"
 
 #: src/chat/components/input/index.tsx
 msgid "Transcribing voice input"
@@ -6183,6 +6187,10 @@ msgstr "What's new in {version}?"
 #: src/settings/general/camera-watermark.tsx
 msgid "When Anarlog records a call in {switchApps}, switch its camera to Anarlog Camera."
 msgstr "When Anarlog records a call in {switchApps}, switch its camera to Anarlog Camera."
+
+#: src/product/pages.rs
+msgid "When you open an upcoming meeting, or an hour before it starts, writes a short brief from related earlier notes, such as past meetings with the same people or the same recurring series. Your AI model receives the meeting's details and those notes."
+msgstr "When you open an upcoming meeting, or an hour before it starts, writes a short brief from related earlier notes, such as past meetings with the same people or the same recurring series. Your AI model receives the meeting's details and those notes."
 
 #: src/billing/trial-payment-reminder-dialog.tsx
 msgid "When they start their free trial, yours gets one more month. Up to 3 friends."

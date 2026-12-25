@@ -288,7 +288,7 @@ impl DismissTimer {
     }
 
     pub fn resume(&mut self, now: Instant) {
-        if self.running_since.is_none() && !self.remaining.is_zero() {
+        if self.running_since.is_none() {
             self.running_since = Some(now);
         }
     }
@@ -830,6 +830,11 @@ mod tests {
         );
         assert!((timer.progress_ratio(resumed + Duration::from_secs(2)) - 0.4).abs() < 1e-9);
         assert!(timer.is_expired(resumed + Duration::from_secs(6)));
+
+        let expired = resumed + Duration::from_secs(6);
+        timer.pause(expired);
+        timer.resume(expired);
+        assert!(timer.is_running() && timer.is_expired(expired));
     }
 
     #[test]

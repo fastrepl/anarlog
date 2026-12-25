@@ -1364,7 +1364,7 @@ impl PreferencesView {
         &self,
         enabled: bool,
         colors: &Theme,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
         use crate::meeting::automation::detect;
@@ -1467,12 +1467,11 @@ impl PreferencesView {
                     .child(search_apps.text),
             )
             .when(writable, |view| {
-                view.on_click(cx.listener(move |this, _, window, cx| {
+                view.on_click(cx.listener(move |this, _, _, cx| {
                     this.menu = Some(MENU);
                     this.menu_search.update(cx, |search, cx| {
                         search.set_placeholder(search_apps.text);
                         search.set_text(String::new(), cx);
-                        search.focus_handle(cx).focus(window, cx);
                     });
                     cx.notify();
                 }))
@@ -1481,7 +1480,12 @@ impl PreferencesView {
             let query = self.menu_search.read(cx).buffer.text.clone();
             let apps = detect::excludable(&installed, &ignored, &included, &query);
             let empty = apps.is_empty();
-            floating::ring(*colors).occlude().child(
+            let options_height = px(250.).min(window.viewport_size().height - px(72.));
+            let ring = floating::ring(*colors)
+                .debug_selector(|| "excluded-apps-menu".into())
+                .mt_1()
+                .occlude();
+            ring.child(
                 floating::panel(*colors)
                     .overflow_hidden()
                     .child(
@@ -1520,7 +1524,9 @@ impl PreferencesView {
                         view.child(
                             div()
                                 .id("excluded-apps-options")
-                                .max_h(px(250.))
+                                .w_0()
+                                .min_w_full()
+                                .max_h(options_height)
                                 .overflow_y_scroll()
                                 .p(inset::MENU)
                                 .flex()
@@ -1558,25 +1564,15 @@ impl PreferencesView {
             .relative()
             .w_full()
             .child(trigger)
-            .when_some(menu, |view, menu| {
-                view.child(controls::backdrop(
-                    |this: &mut Self| this.menu = None,
-                    window,
-                    cx,
-                ))
-                .child(
-                    deferred(
-                        div()
-                            .absolute()
-                            .top_full()
-                            .left_0()
-                            .right_0()
-                            .mt_1()
-                            .child(menu),
-                    )
-                    .with_priority(1),
-                )
-            })
+            .child(controls::dropdown_focusing(
+                "excluded-apps-menu",
+                menu,
+                false,
+                Some(self.menu_search.read(cx).focus_handle(cx)),
+                |this: &mut Self| this.menu = None,
+                window,
+                cx,
+            ))
     }
 
     fn toggle_excluded(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -1691,7 +1687,7 @@ impl PreferencesView {
                 "auto_pre_meeting_brief",
                 i18n::t_resolved("Prepare a brief before meetings", cx),
                 Some(i18n::t(
-                    "An hour before a meeting, writes a short brief from related earlier notes, such as past meetings with the same people or the same recurring series. Your AI model receives the meeting's details and those notes.",
+                    "When you open an upcoming meeting, or an hour before it starts, writes a short brief from related earlier notes, such as past meetings with the same people or the same recurring series. Your AI model receives the meeting's details and those notes.",
                     cx,
                 )),
                 true,

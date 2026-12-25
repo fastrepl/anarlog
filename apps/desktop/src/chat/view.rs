@@ -526,6 +526,13 @@ pub fn overlay(
                     .items_center()
                     .child(
                         cta_column()
+                            .absolute()
+                            .bottom_0()
+                            .h(px(FLOATING_BOTTOM + FIELD_HEIGHT) + lift)
+                            .child(crate::application::toasts::keep_clear()),
+                    )
+                    .child(
+                        cta_column()
                             .relative()
                             .top(px(OVERLAY_INSET * away))
                             .pt(px(DOCK_TOP))
@@ -2059,6 +2066,7 @@ impl ChatView {
                 let padding = px(PANEL_INSET - 1.);
                 view.px(padding).pb(padding)
             })
+            .child(crate::application::toasts::keep_clear())
             .children(indicator)
             .child(surface)
     }

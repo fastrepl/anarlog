@@ -48,6 +48,16 @@ impl NoteView {
         let metadata = &self.details.metadata;
         let date = metadata.date(self.clock, cx);
         let people = &metadata.people;
+        let upcoming = metadata
+            .upcoming(self.clock, cx)
+            .filter(|_| metadata.event.is_some());
+        let comma = |text: SharedString, last: bool| -> SharedString {
+            if last && upcoming.is_some() {
+                format!("{text},").into()
+            } else {
+                text
+            }
+        };
         let event = metadata.event.as_ref().map(|title| {
             if title.is_empty() {
                 i18n::t_shared("Untitled", cx)
@@ -86,7 +96,7 @@ impl NoteView {
                 .max_w_full()
                 .text_color(colors.foreground)
                 .child(icon("editor/Calendar04Icon.svg", 14., colors.foreground))
-                .child(div().truncate().child(name))
+                .child(div().truncate().child(comma(name, people.is_empty())))
         };
         let row = div()
             .debug_selector(|| "note-metadata".into())
@@ -149,9 +159,9 @@ impl NoteView {
                                     })
                                     .child(div().min_w_0().truncate().child(
                                         if index == 0 && people.len() > 1 {
-                                            format!("{name},")
+                                            format!("{name},").into()
                                         } else {
-                                            name.to_string()
+                                            comma(name, index + 1 == people.len())
                                         },
                                     )),
                             )
@@ -172,13 +182,23 @@ impl NoteView {
                 row.child(
                     info("note-more-people", more.clone())
                         .tooltip(crate::ui::components::tooltip(names))
-                        .child(more),
+                        .child(comma(more, true)),
                 )
             })
-            .when_some(date.filter(|_| event.is_some()), |row, time| {
-                let label: SharedString = i18n::tf("at {time}", &[("time", &time)], cx).into();
-                row.child(info("note-time", label.clone()).child(label))
+            .when_some(upcoming.as_ref(), |row, upcoming| {
+                row.child(
+                    info("note-time", upcoming.relative.clone())
+                        .tooltip(crate::ui::components::tooltip(upcoming.full.clone()))
+                        .child(upcoming.relative.clone()),
+                )
             })
+            .when_some(
+                date.filter(|_| event.is_some() && upcoming.is_none()),
+                |row, time| {
+                    let label: SharedString = i18n::tf("at {time}", &[("time", &time)], cx).into();
+                    row.child(info("note-time", label.clone()).child(label))
+                },
+            )
             .when(!folder.is_empty() && self.tabs().len() == 1, |row| {
                 row.child("·").child(
                     div()
@@ -216,7 +236,7 @@ impl NoteView {
                         .text_color(colors.foreground)
                         .when_else(
                             self.has_unsaved_summary(cx),
-                            |v| v.child(self.title.read(cx).buffer.text.clone()),
+                            |v| v.child(self.title.read(cx).dated_text()),
                             |v| v.child(self.title.clone()),
                         ),
                 )

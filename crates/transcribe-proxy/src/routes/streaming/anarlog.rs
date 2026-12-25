@@ -718,8 +718,8 @@ mod tests {
 
         assert!(initial_msg.is_some());
         let msg = initial_msg.unwrap();
-        assert!(msg.contains("api_key"));
-        assert!(msg.contains("test-key"));
+        assert!(!msg.contains("api_key"));
+        assert!(!msg.contains("test-key"));
         assert!(msg.contains("stt-rt-v6"));
 
         let params = ListenParams {

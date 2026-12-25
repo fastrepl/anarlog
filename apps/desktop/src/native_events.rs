@@ -57,6 +57,7 @@ const FEEDBACK_URL: &str = "https://anarlog.so/discord";
 
 pub enum NativeEvent {
     Action(TrayAction),
+    ToggleRecording,
     About,
     Quit,
     DeepLink { id: u64, raw: String },
@@ -448,7 +449,7 @@ impl NativeEvents {
                         return;
                     }
                 }
-                let _ = sender.try_send(NativeEvent::Action(TrayAction::StartMeeting));
+                let _ = sender.try_send(NativeEvent::ToggleRecording);
             }
         });
         let (shortcuts, portal_outcomes_task) = match shortcuts {

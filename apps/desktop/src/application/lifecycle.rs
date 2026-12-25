@@ -560,6 +560,19 @@ impl ApplicationView {
         }
     }
 
+    pub(super) fn toggle_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.capture_phase() {
+            Some((Phase::Loading | Phase::Listening, Some(session), _)) => self.open_meeting(
+                MeetingIntent::Stop {
+                    sessions: vec![session],
+                },
+                window,
+                cx,
+            ),
+            _ => self.lifecycle_action(TrayAction::StartMeeting, window, cx),
+        }
+    }
+
     pub(super) fn new_recording(&mut self, cx: &mut Context<Self>) {
         if self.writers_paused || self.closing {
             self.status(

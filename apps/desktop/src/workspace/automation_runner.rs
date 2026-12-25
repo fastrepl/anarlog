@@ -1,5 +1,5 @@
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     io::{Read, Write},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock, PoisonError},
@@ -1342,19 +1342,81 @@ pub fn brief_access(setting: impl Fn(&str) -> Value, pro: bool) -> BriefAccess {
 }
 
 #[derive(Default)]
-pub struct PreparingBrief(Option<Arc<str>>);
+pub struct PreparingBrief(Vec<Arc<str>>);
 
 impl gpui::Global for PreparingBrief {}
 
 impl PreparingBrief {
-    pub fn set(event_id: Option<Arc<str>>, cx: &mut gpui::App) {
-        if cx.try_global::<Self>().map(|preparing| &preparing.0) != Some(&event_id) {
-            cx.set_global(Self(event_id));
+    pub fn set(events: impl IntoIterator<Item = Arc<str>>, cx: &mut gpui::App) {
+        let events: Vec<Arc<str>> = events.into_iter().collect();
+        if cx.try_global::<Self>().map(|preparing| &preparing.0) != Some(&events) {
+            cx.set_global(Self(events));
         }
     }
 
-    pub fn event(cx: &gpui::App) -> Option<&str> {
-        cx.try_global::<Self>()?.0.as_deref()
+    pub fn running(cx: &gpui::App) -> Option<&Arc<str>> {
+        cx.try_global::<Self>()?.0.first()
+    }
+
+    pub fn contains(event_id: &str, cx: &gpui::App) -> bool {
+        cx.try_global::<Self>()
+            .is_some_and(|preparing| preparing.0.iter().any(|id| id.as_ref() == event_id))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum OpenedMeeting {
+    AwaitingBrief(Arc<str>),
+    Edited(Arc<str>),
+}
+
+#[derive(Default)]
+pub struct OpenedMeetings(HashMap<gpui::EntityId, OpenedMeeting>);
+
+impl gpui::Global for OpenedMeetings {}
+
+impl OpenedMeetings {
+    pub fn set(view: gpui::EntityId, meeting: Option<OpenedMeeting>, cx: &mut gpui::App) {
+        let current = cx
+            .try_global::<Self>()
+            .and_then(|opened| opened.0.get(&view));
+        if current == meeting.as_ref() {
+            return;
+        }
+        let opened = &mut cx.default_global::<Self>().0;
+        match meeting {
+            Some(meeting) => opened.insert(view, meeting),
+            None => opened.remove(&view),
+        };
+    }
+
+    pub fn edited(cx: &gpui::App) -> HashSet<Arc<str>> {
+        let Some(opened) = cx.try_global::<Self>() else {
+            return HashSet::new();
+        };
+        opened
+            .0
+            .values()
+            .filter_map(|meeting| match meeting {
+                OpenedMeeting::Edited(id) => Some(id.clone()),
+                OpenedMeeting::AwaitingBrief(_) => None,
+            })
+            .collect()
+    }
+
+    pub fn awaiting_brief(cx: &gpui::App) -> HashSet<Arc<str>> {
+        let Some(opened) = cx.try_global::<Self>() else {
+            return HashSet::new();
+        };
+        let edited = Self::edited(cx);
+        opened
+            .0
+            .values()
+            .filter_map(|meeting| match meeting {
+                OpenedMeeting::AwaitingBrief(id) if !edited.contains(id) => Some(id.clone()),
+                _ => None,
+            })
+            .collect()
     }
 }
 
@@ -1669,9 +1731,11 @@ pub fn run_pre_meeting_briefs_with_options(
                 .await;
                 Ok(PreMeetingBriefRun::DoneNoOp)
             }
-            Ok(BriefOutcome::SkippedNoContext | BriefOutcome::SkippedExpired) => {
-                Ok(PreMeetingBriefRun::DoneNoOp)
-            }
+            Ok(
+                BriefOutcome::SkippedNoContext
+                | BriefOutcome::SkippedExpired
+                | BriefOutcome::SkippedCleared,
+            ) => Ok(PreMeetingBriefRun::DoneNoOp),
             Ok(BriefOutcome::SkippedRescheduled | BriefOutcome::DeferredMissingClient)
             | Err(ServiceError::Cancelled) => Ok(PreMeetingBriefRun::RetryLater),
             Err(error) => {
@@ -1805,9 +1869,12 @@ pub fn run_pre_meeting_briefs_for_event(
                 .await;
                 Ok(PreMeetingBriefRun::DoneNoOp)
             }
-            Ok((BriefOutcome::SkippedNoContext | BriefOutcome::SkippedExpired, _)) => {
-                Ok(PreMeetingBriefRun::DoneNoOp)
-            }
+            Ok((
+                BriefOutcome::SkippedNoContext
+                | BriefOutcome::SkippedExpired
+                | BriefOutcome::SkippedCleared,
+                _,
+            )) => Ok(PreMeetingBriefRun::DoneNoOp),
             Ok((BriefOutcome::SkippedRescheduled | BriefOutcome::DeferredMissingClient, _))
             | Err(ServiceError::Cancelled) => Ok(PreMeetingBriefRun::RetryLater),
             Err(error) => {
