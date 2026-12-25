@@ -40,6 +40,7 @@ use crate::{
         scroll::BottomAnchor,
         selectable_text::{self, SelectionRender, TextSelection},
         theme::{Theme, theme},
+        wrapped_text::wrapped_text,
     },
     workspace::resource_list,
 };
@@ -1847,7 +1848,7 @@ fn status(
                         .text_sm()
                         .line_height(px(22.75))
                         .text_color(colors.muted_foreground)
-                        .child(description.into()),
+                        .child(wrapped_text(description)),
                 ),
         )
 }
