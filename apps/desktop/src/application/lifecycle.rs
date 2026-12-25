@@ -562,13 +562,17 @@ impl ApplicationView {
 
     pub(super) fn toggle_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.capture_phase() {
-            Some((Phase::Loading | Phase::Listening, Some(session), _)) => self.open_meeting(
-                MeetingIntent::Stop {
-                    sessions: vec![session],
-                },
-                window,
-                cx,
-            ),
+            Some((Phase::Loading | Phase::Listening, Some(session), _))
+                if !self.workspace.read(cx).undo_offered(&session) =>
+            {
+                self.open_meeting(
+                    MeetingIntent::Stop {
+                        sessions: vec![session],
+                    },
+                    window,
+                    cx,
+                )
+            }
             _ => self.lifecycle_action(TrayAction::StartMeeting, window, cx),
         }
     }
@@ -8532,7 +8536,12 @@ mod tests {
 
         let _capture_lock =
             futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
-        for (stored, queued) in [(false, false), (true, false), (true, true)] {
+        for (stored, queued, shortcut) in [
+            (false, false, false),
+            (true, false, false),
+            (true, false, true),
+            (true, true, false),
+        ] {
             let fixture = open_app_with_detached_note(cx);
             let gate = Arc::new(tokio::sync::Semaphore::new(0));
             let resolving = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -8633,7 +8642,19 @@ mod tests {
                 )
             });
             let record = record(&mut visual).expect("the first frame must offer Record");
-            visual.simulate_click(record.center(), gpui::Modifiers::default());
+            if shortcut {
+                visual.update(|window, cx| {
+                    fixture.app_entity.update(cx, |app, cx| {
+                        app.native_event(
+                            crate::native_events::NativeEvent::ToggleRecording,
+                            window,
+                            cx,
+                        )
+                    })
+                });
+            } else {
+                visual.simulate_click(record.center(), gpui::Modifiers::default());
+            }
             let next = opened(&mut visual).expect("Record must open the next note at once");
             assert_ne!(next, deleted);
             gate.add_permits(8);

@@ -577,7 +577,7 @@ impl WorkspaceView {
         }
     }
 
-    pub(super) fn undo_offered(&self, id: &SessionId) -> bool {
+    pub(crate) fn undo_offered(&self, id: &SessionId) -> bool {
         self.deletions.iter().any(|pending| {
             matches!(pending.phase, DeletionPhase::UndoWindow { .. }) && pending.ids.contains(id)
         })
