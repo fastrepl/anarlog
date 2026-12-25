@@ -467,11 +467,7 @@ impl VisibleLayout {
             let line_bottom = line_top + line_h;
             let is_last = idx + 1 == lines.len();
             if point.y < line_bottom || is_last {
-                let rows = editable_visual_rows(line, self.row.text.len() - line_start_byte).len();
-                let local = gpui::point(
-                    point.x - bounds.left(),
-                    (point.y - line_top).min(line_height * (rows as f32 - 0.5)),
-                );
+                let local = gpui::point(point.x - bounds.left(), point.y - line_top);
                 let (local_byte, wrap_end) = hit_test_wrapped_line(line, local, line_height);
                 return (
                     (line_start_byte + local_byte).min(self.row.text.len()),
@@ -578,6 +574,16 @@ impl VisibleLayout {
                 .unwrap_or_default();
         }
         self.byte_rects(start_byte..end_byte)
+    }
+
+    pub fn last_text_row_center(&self) -> Pixels {
+        let after_text = self.layout.line_layouts().last().map_or(0, |line| {
+            let start = self.row.text.rfind('\n').map_or(0, |newline| newline + 1);
+            wrapped_visual_rows(line).len()
+                - editable_visual_rows(line, self.row.text.len() - start).len()
+        });
+        let line_height = self.layout.line_height();
+        self.layout.bounds().bottom() - line_height * (after_text as f32 + 0.5)
     }
 
     pub fn step_visual_row(
