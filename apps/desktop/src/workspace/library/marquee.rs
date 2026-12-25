@@ -21,7 +21,7 @@ pub(super) struct Marquee {
     pointer: Point<Pixels>,
     keeps: bool,
     toggles: bool,
-    before: Selection,
+    pub(super) before: Selection,
     dragging: bool,
     scrolled_at: Option<Instant>,
 }
@@ -593,6 +593,22 @@ mod tests {
 
         cx.simulate_click(gutter, Modifiers::none());
         assert!(home.selected(cx).is_empty(), "a blank click clears");
+        home.close();
+    }
+
+    #[gpui::test]
+    fn escape_does_not_reselect_a_note_that_left_and_came_back(cx: &mut gpui::TestAppContext) {
+        let (home, cx) = open(cx, past(6), 980.);
+        let secondary = cx.update(|_, cx| Modifiers::secondary_key(cx));
+        let [one, five] = ["note-1", "note-5"].map(|id| home.row(id, cx).center());
+        cx.simulate_click(five, secondary);
+        press(point(px(60.), one.y), Modifiers::shift(), cx);
+        drag(one, cx);
+        assert_eq!(home.selected(cx), ["note-1", "note-5"]);
+        home.show(past(5), cx);
+        home.show(past(6), cx);
+        cx.simulate_keystrokes("escape");
+        assert!(home.selected(cx).is_empty());
         home.close();
     }
 

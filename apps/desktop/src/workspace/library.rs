@@ -291,9 +291,10 @@ impl LibraryView {
     }
 
     pub fn set_page(&mut self, page: Arc<LibraryPage>, cx: &mut Context<Self>) {
-        self.selection
-            .ids
-            .retain(|id| page.items.iter().any(|item| &item.id == id));
+        let before = self.marquee.as_mut().map(|marquee| &mut marquee.before.ids);
+        for ids in std::iter::once(&mut self.selection.ids).chain(before) {
+            ids.retain(|id| page.items.iter().any(|item| &item.id == id));
+        }
         if page.offset != self.page.offset {
             self.timeline = Timeline::default();
         }
