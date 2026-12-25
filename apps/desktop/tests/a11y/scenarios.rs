@@ -1906,6 +1906,40 @@ fn a_click_on_a_stacked_toast_does_not_open_the_note_beneath() {
     assert!(behind.y1 <= front.y0, "the hovered stack fans out");
 }
 
+#[test]
+fn a_persistent_notice_covers_neither_the_dock_nor_the_chat_composer() {
+    use desktop_gpui::{application::toasts, chat::state::ChatEvent};
+
+    let app = Harness::start();
+    app.until("the startup notice", |tree| {
+        tree.try_find(Role::Status, "Transcription provider needed")
+            .map(|_| ())
+    });
+    app.app
+        .update(|cx| toasts::show(toasts::Toast::info("Saved to Clients").sticky(), cx));
+    app.settle();
+    let bounds = |role, name| app.tree().find(role, name).raw().bounds().unwrap();
+    let above = |role, name| {
+        let notice = bounds(Role::Status, "Saved to Clients");
+        let control = bounds(role, name);
+        assert!(notice.x1 > control.x0 && notice.y1 <= control.y0, "{name}");
+    };
+    for width in [500., 910.] {
+        resize(&app, width, 606.);
+        above(Role::Button, "Ask anything");
+        app.chat(|chat, window, cx| chat.event(ChatEvent::Open, window, cx));
+        above(Role::MultilineTextInput, "Chat draft");
+        app.chat(|chat, window, cx| chat.event(ChatEvent::Close, window, cx));
+    }
+    resize(&app, 1600., 900.);
+    let notice = bounds(Role::Status, "Saved to Clients");
+    assert_eq!(
+        notice.y1,
+        900. - 16.,
+        "it rests in the corner beside the dock"
+    );
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn a_double_click_on_the_empty_top_row_acts_like_the_macos_title_bar() {
