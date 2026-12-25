@@ -85,7 +85,7 @@ class ServiceSecretsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "DATABASE_URL"):
             select("billing", self.api, [])
 
-    def test_slack_alert_webhooks_are_optional_and_billing_only(self):
+    def test_slack_alert_webhooks_are_optional_and_limited_to_their_roles(self):
         slack = [
             {
                 "key": "SLACK_ALERT_ANARLOG_WEBHOOK_URL",
@@ -102,7 +102,16 @@ class ServiceSecretsTests(unittest.TestCase):
         )
         without_slack = select("billing", self.api, [], self.webhooks)
         self.assertNotIn("SLACK_ALERT_ANARLOG_WEBHOOK_URL", without_slack)
-        for role in ["core", "gateway", "ai", "sync"]:
+        core = select("core", self.api, [], self.webhooks + slack)
+        self.assertEqual(
+            core["SLACK_ALERT_ANARLOG_WEBHOOK_URL"], "https://hooks.example/a"
+        )
+        self.assertNotIn("SLACK_ALERT_CHAR_WEBHOOK_URL", core)
+        self.assertNotIn(
+            "SLACK_ALERT_ANARLOG_WEBHOOK_URL",
+            select("core", self.api, [], self.webhooks),
+        )
+        for role in ["gateway", "ai", "sync"]:
             result = select(role, self.api, [], self.webhooks + slack)
             self.assertNotIn("SLACK_ALERT_ANARLOG_WEBHOOK_URL", result)
             self.assertNotIn("SLACK_ALERT_CHAR_WEBHOOK_URL", result)

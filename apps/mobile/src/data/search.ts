@@ -3,7 +3,7 @@ import {
   mapTimelineRows,
   type TimelineRow,
   type TimelineSession,
-} from "@/data/timeline";
+} from "@/data/timeline-model";
 import { useLiveQuery } from "@/db";
 
 const SEARCH_SQL = `
@@ -32,7 +32,17 @@ LEFT JOIN session_documents AS note
   ON note.session_id = sessions.id AND note.kind = 'note' AND note.deleted_at IS NULL
 WHERE sessions.deleted_at IS NULL
   AND ${visibleToAccount("sessions")}
-  AND (sessions.title LIKE ? ESCAPE '\\' OR note.body LIKE ? ESCAPE '\\')
+  AND (
+    sessions.title LIKE ? ESCAPE '\\'
+    OR CASE
+      WHEN note.body_format = 'prosemirror_json' AND json_valid(note.body) THEN EXISTS (
+        SELECT 1 FROM json_tree(note.body, '$.content') AS part
+        WHERE part.key IN ('text', 'label', 'name', 'url', 'resourceTitle')
+          AND part.atom LIKE ?3 ESCAPE '\\'
+      )
+      ELSE note.body LIKE ?3 ESCAPE '\\'
+    END
+  )
 ORDER BY sessions.created_at DESC
 LIMIT 51
 `;

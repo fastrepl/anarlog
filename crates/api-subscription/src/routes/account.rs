@@ -69,16 +69,15 @@ pub async fn delete_account(
             .into_response();
     };
 
-    if let Err(error) = (|| state.supabase.begin_account_deletion(&user_id))
+    let Ok(was_created) = (|| state.supabase.begin_account_deletion(&user_id))
         .retry(retry_policy())
         .sleep(tokio::time::sleep)
         .await
-    {
+    else {
         tracing::error!(
             error.type = "account_deletion_handoff_failed",
             "account_deletion_handoff_failed"
         );
-        let _ = error;
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(DeleteAccountResponse {
@@ -88,7 +87,7 @@ pub async fn delete_account(
             }),
         )
             .into_response();
-    }
+    };
 
     try_delete_loops_contact(&state, &auth.token).await;
     let _ = (|| state.supabase.revoke_user_sessions(&auth.token))
@@ -101,6 +100,13 @@ pub async fn delete_account(
                 "account_session_revocation_failed"
             )
         });
+    if was_created {
+        let account = auth.claims.email.as_deref().unwrap_or(&user_id);
+        state
+            .slack_alerts
+            .post_account_event(account, "requested account deletion")
+            .await;
+    }
     tracing::info!("account_deletion_accepted");
     (
         StatusCode::ACCEPTED,
@@ -132,7 +138,7 @@ mod tests {
     use tower::ServiceExt;
     use wiremock::{
         Mock, MockServer, ResponseTemplate,
-        matchers::{method, path},
+        matchers::{body_json, method, path},
     };
 
     use crate::{SubscriptionConfig, router};
@@ -148,36 +154,41 @@ mod tests {
         owner: &str,
         cleanup_enabled: bool,
     ) -> axum::Router {
-        router(
-            SubscriptionConfig::new(
-                &SupabaseEnv {
-                    supabase_url: server.uri(),
-                    supabase_anon_key: "anon-key".to_string(),
-                    supabase_service_role_key: "service-role-key".to_string(),
-                },
-                &StripeEnv {
-                    stripe_secret_key: "sk_test_fake".to_string(),
-                    stripe_monthly_price_id: "price_monthly".to_string(),
-                    stripe_yearly_price_id: "price_yearly".to_string(),
-                },
-                &LoopsEnv {
-                    loops_key: "loops-key".to_string(),
-                },
-            )
-            .with_durable_cleanup_enabled(cleanup_enabled),
+        router(test_config(server).with_durable_cleanup_enabled(cleanup_enabled))
+            .layer(Extension(auth_context(owner, None)))
+    }
+
+    fn test_config(server: &MockServer) -> SubscriptionConfig {
+        SubscriptionConfig::new(
+            &SupabaseEnv {
+                supabase_url: server.uri(),
+                supabase_anon_key: "anon-key".to_string(),
+                supabase_service_role_key: "service-role-key".to_string(),
+            },
+            &StripeEnv {
+                stripe_secret_key: "sk_test_fake".to_string(),
+                stripe_monthly_price_id: "price_monthly".to_string(),
+                stripe_yearly_price_id: "price_yearly".to_string(),
+            },
+            &LoopsEnv {
+                loops_key: "loops-key".to_string(),
+            },
         )
-        .layer(Extension(AuthContext {
+    }
+
+    fn auth_context(owner: &str, email: Option<&str>) -> AuthContext {
+        AuthContext {
             token: "user-token".to_string(),
             claims: Claims {
                 sub: owner.to_string(),
-                email: None,
+                email: email.map(ToString::to_string),
                 entitlements: Vec::new(),
                 subscription_status: None,
                 trial_end: None,
                 has_payment_method: None,
                 referral_extension: None,
             },
-        }))
+        }
     }
 
     fn request() -> Request<Body> {
@@ -238,6 +249,54 @@ mod tests {
                 .iter()
                 .all(|request| request.method != Method::DELETE)
         );
+    }
+
+    #[tokio::test]
+    async fn announces_only_the_first_accepted_deletion_and_survives_slack_failures() {
+        for (was_created, slack_status, posts) in [(true, 200, 1), (true, 500, 1), (false, 200, 0)]
+        {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/rest/v1/rpc/begin_account_deletion"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+                    "owner_user_id": OWNER,
+                    "final_sweep_not_before": "2026-07-18T00:00:00Z",
+                    "was_created": was_created
+                }])))
+                .mount(&server)
+                .await;
+            Mock::given(method("GET"))
+                .and(path("/auth/v1/user"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "email": null })))
+                .mount(&server)
+                .await;
+            Mock::given(method("POST"))
+                .and(path("/auth/v1/logout"))
+                .respond_with(ResponseTemplate::new(204))
+                .mount(&server)
+                .await;
+            Mock::given(method("POST"))
+                .and(path("/slack"))
+                .and(body_json(json!({
+                    "text": "a&lt;b&gt;&amp;c@example.com requested account deletion"
+                })))
+                .respond_with(ResponseTemplate::new(slack_status))
+                .expect(posts)
+                .mount(&server)
+                .await;
+
+            let response = router(
+                test_config(&server)
+                    .with_durable_cleanup_enabled(true)
+                    .with_slack_alert_webhook_url(Some(format!("{}/slack", server.uri()))),
+            )
+            .layer(Extension(auth_context(OWNER, Some("a<b>&c@example.com"))))
+            .oneshot(request())
+            .await
+            .unwrap();
+
+            assert_eq!(response.status(), StatusCode::ACCEPTED);
+        }
     }
 
     #[tokio::test]
