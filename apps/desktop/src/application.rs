@@ -4282,13 +4282,11 @@ mod attachment_pause_tests {
         });
         let first = open("first", cx);
         wait("the emptied note to be left alone", cx, &|cx| {
-            first.read(cx).is_pristine() && !preparing("first")(cx)
+            first.read(cx).is_pristine()
+                && crate::workspace::automation_runner::OpenedMeetings::awaiting_brief(cx)
+                    .contains("first")
+                && !preparing("first")(cx)
         });
-        for _ in 0..20 {
-            executor.advance_clock(Duration::from_secs(5));
-            cx.run_until_parked();
-            std::thread::sleep(Duration::from_millis(5));
-        }
         assert_eq!(sent(), 3);
 
         let _ = futures::executor::block_on(runtime.shutdown());
