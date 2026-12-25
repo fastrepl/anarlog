@@ -219,6 +219,7 @@ pub struct NoteView {
     folder_open: bool,
     home: home::HomeState,
     clock: Clock,
+    day: Option<chrono::NaiveDate>,
     floating_bar_enabled: bool,
     full_width: bool,
     always_on_top: Option<bool>,
@@ -882,6 +883,7 @@ impl NoteView {
             folder_open: false,
             home: Default::default(),
             clock: Clock::default(),
+            day: None,
             floating_bar_enabled: true,
             full_width: false,
             always_on_top: None,
@@ -918,6 +920,7 @@ impl NoteView {
             self._subscriptions.push(cx.observe(main, |this, main, cx| {
                 this.set_clock(main.read(cx).clock, cx);
                 this.set_full_width(main.read(cx).full_width, cx);
+                this.follow_day(cx);
             }));
         }
     }
@@ -2338,6 +2341,13 @@ impl NoteView {
             info.update(cx, |info, cx| info.set_clock(clock, cx));
         }
         cx.notify();
+    }
+
+    pub(super) fn follow_day(&mut self, cx: &mut Context<Self>) {
+        let today = self.clock.day(chrono::Utc::now());
+        if self.day.replace(today) != Some(today) {
+            cx.notify();
+        }
     }
 
     pub fn set_floating_bar_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
@@ -4434,8 +4444,14 @@ impl Render for NoteView {
             && tabs.len() == 1
             && self.mode == SessionMode::Inactive
             && !self.meeting_over();
-        self.title
-            .update(cx, |title, _| title.set_editor_keys(plain));
+        let title_date = self
+            .details
+            .metadata
+            .title_date(&self.title.read(cx).buffer.text, self.clock);
+        self.title.update(cx, |title, _| {
+            title.set_editor_keys(plain);
+            title.set_title_date(title_date.clone());
+        });
         let body = match &current {
             NoteTab::Summary(id) if ready => {
                 self.summary_view(&id.clone(), window, cx)
@@ -4464,6 +4480,11 @@ impl Render for NoteView {
                     .into_any_element()
             }),
         };
+        for summary in self.summary_editors.values() {
+            summary.editor.update(cx, |editor, cx| {
+                editor.set_title_date(title_date.clone(), cx)
+            });
+        }
         let body = match (body, &self.current) {
             (Some(content), Some(session)) if current != NoteTab::Transcript => Some(
                 upload::audio_drop_target(

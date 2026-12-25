@@ -46,7 +46,7 @@ use crate::{
     ui::{
         a11y::Accessible,
         caret::Caret,
-        input::{InputEvent, TextInput, TitleToEditorAction},
+        input::{InputEvent, TextInput, TitleDate, TitleToEditorAction},
         theme::theme,
     },
     workspace::resource_list::{MenuItem, native_context_menu},
@@ -251,6 +251,7 @@ pub struct EditorPane {
     pub(super) slash_dismissed: Option<usize>,
     placeholder: Option<SharedString>,
     pub(super) title: Option<SharedString>,
+    title_date: Option<TitleDate>,
     pub(super) mention: Option<MentionMenu>,
     mention_results: MentionResults,
     mention_enabled: bool,
@@ -553,6 +554,7 @@ impl EditorPane {
             slash_dismissed: None,
             placeholder: (!read_only).then(|| "Start writing...".into()),
             title: None,
+            title_date: None,
             mention: None,
             mention_results: MentionResults::default(),
             mention_enabled: false,
@@ -921,6 +923,7 @@ impl EditorPane {
             slash_dismissed: None,
             placeholder: Some("Start writing...".into()),
             title,
+            title_date: None,
             mention: None,
             mention_results: MentionResults::default(),
             mention_enabled: true,
@@ -2732,6 +2735,14 @@ impl EditorPane {
     pub fn set_full_width(&mut self, full_width: bool, cx: &mut Context<Self>) {
         if self.full_width != full_width {
             self.full_width = full_width;
+            self.list.remeasure();
+            cx.notify();
+        }
+    }
+
+    pub fn set_title_date(&mut self, title_date: Option<TitleDate>, cx: &mut Context<Self>) {
+        if self.title_date != title_date {
+            self.title_date = title_date;
             self.list.remeasure();
             cx.notify();
         }
@@ -5841,6 +5852,7 @@ impl EditorPane {
                                         current,
                                         RowPlace::Cell,
                                         placeholder(row),
+                                        None,
                                         marked.clone(),
                                         window,
                                         cx,
@@ -5878,6 +5890,10 @@ impl EditorPane {
                             placeholder(row).or_else(|| {
                                 (is_title(row) && row.text.is_empty()).then(|| "Untitled".into())
                             }),
+                            self.title_date
+                                .as_ref()
+                                .filter(|_| is_title(row))
+                                .and_then(|dated| dated.suffix(&row.text)),
                             marked.clone(),
                             window,
                             cx,

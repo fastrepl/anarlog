@@ -5622,9 +5622,17 @@ msgstr "Title"
 msgid "Today"
 msgstr "Today"
 
+#: src/workspace/open_note/meeting_info.rs
+msgid "today at {time}"
+msgstr "today at {time}"
+
 #: src/sidebar/timeline/utils/index.ts
 msgid "Tomorrow"
 msgstr "Tomorrow"
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "tomorrow at {time}"
+msgstr "tomorrow at {time}"
 
 #: src/chat/components/input/index.tsx
 msgid "Transcribing voice input"
