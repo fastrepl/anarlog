@@ -18,6 +18,7 @@ use gpui::{
 use crate::ui::a11y::Accessible;
 use crate::ui::components::{BUTTON_HEIGHT, floating};
 use crate::ui::theme::{MEDIUM, Theme, radius, system_font, theme};
+use crate::ui::wrapped_text::wrapped_text;
 
 const SUCCESS: Duration = Duration::from_millis(3_000);
 const INFO: Duration = Duration::from_millis(4_000);
@@ -1314,7 +1315,7 @@ impl Toasts {
                                     .text_size(px(14.))
                                     .line_height(px(20.))
                                     .text_color(colors.muted_foreground)
-                                    .child(description)
+                                    .child(wrapped_text(description))
                             }))
                             .when(below.is_some() || dismiss.is_some(), |details| {
                                 details.child(

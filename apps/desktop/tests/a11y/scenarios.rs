@@ -79,15 +79,23 @@ fn a_recording_without_a_transcript_wraps_and_reads_out_why() {
         });
         app.settle();
     }
-    let why = app.app.update(|cx| Setup::Provider.saved_audio_message(cx));
-    let height = |width| {
-        resize(&app, width, 606.);
-        let tree = app.tree();
-        let status = tree.find(Role::Status, "Recording without a transcript");
-        assert_eq!(status.raw().description(), Some(why.as_str()));
-        status.raw().bounds().unwrap().height()
-    };
-    assert!(height(500.) > height(910.));
+    for locale in ["en", "ar"] {
+        let (label, why) = app.app.update(|cx| {
+            desktop_gpui::i18n::set_locale(locale, cx);
+            (
+                desktop_gpui::i18n::t("Recording without a transcript", cx),
+                Setup::Provider.saved_audio_message(cx),
+            )
+        });
+        let height = |width| {
+            resize(&app, width, 606.);
+            let tree = app.tree();
+            let status = tree.find(Role::Status, label);
+            assert_eq!(status.raw().description(), Some(why.as_str()));
+            status.raw().bounds().unwrap().height()
+        };
+        assert!(height(420.) > height(910.), "{locale}");
+    }
 }
 
 #[test]
