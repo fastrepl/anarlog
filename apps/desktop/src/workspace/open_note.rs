@@ -742,7 +742,18 @@ impl NoteView {
             cx.observe_global::<MeetingServices>(|this, cx| this.load_audio(cx)),
             cx.observe_global::<NoteHolds>(|this, cx| this.hold_title(cx)),
             cx.observe_global::<super::automation_runner::PreparingBrief>(|_, cx| cx.notify()),
-            cx.observe_global::<account::Account>(|this, cx| this.load_active_share(cx)),
+            cx.observe_global::<crate::application::lock::AppLock>(|this, cx| {
+                this.sync_opened_meeting(cx)
+            }),
+            cx.observe_self(|this, cx| this.sync_opened_meeting(cx)),
+            cx.on_release({
+                let view = cx.entity_id();
+                move |_, cx| super::automation_runner::OpenedMeetings::set(view, None, cx)
+            }),
+            cx.observe_global::<account::Account>(|this, cx| {
+                this.load_active_share(cx);
+                this.sync_opened_meeting(cx);
+            }),
             cx.observe_global::<SharedNotesSynced>(|this, cx| this.load_active_share(cx)),
             cx.observe(&uploads, |this, _, cx| this.sync_batch(cx)),
             cx.subscribe(&uploads, |this, _, event, cx| match event {

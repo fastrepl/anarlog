@@ -1157,6 +1157,10 @@ fn ai_features(
         .unwrap();
     futures::executor::block_on(reply.receive()).unwrap();
     install_model(cx, runtime, Arc::new(ScreensModel));
+    sql(
+        runtime,
+        "INSERT OR REPLACE INTO app_settings (id, value_json) VALUES ('auto_pre_meeting_brief', 'false')",
+    );
     open(
         cx,
         window,
@@ -1166,7 +1170,22 @@ fn ai_features(
     click(cx, window, MEETING_INFO.0, MEETING_INFO.1);
     capture(cx, window, out, "ai-meeting-info");
     type_text(cx, window, &["escape"]);
-    click(cx, window, BRIEF.0, BRIEF.1);
+    sql(
+        runtime,
+        "UPDATE app_settings SET value_json = 'true' WHERE id = 'auto_pre_meeting_brief'",
+    );
+    assert!(
+        (0..30).any(|_| {
+            settle(cx);
+            cx.update(|cx| {
+                desktop_gpui::workspace::automation_runner::PreparingBrief::contains(
+                    "evt-ai-followup",
+                    cx,
+                )
+            })
+        }),
+        "the brief was never requested"
+    );
     capture(cx, window, out, "ai-brief-streaming");
     BRIEF_GATE.send_replace(true);
     settle(cx);
@@ -1246,7 +1265,6 @@ fn ai_features(
     );
 }
 
-const BRIEF: (f32, f32) = (273., 150.);
 const MEETING_INFO: (f32, f32) = (190., 106.);
 fn toasts(
     cx: &mut HeadlessAppContext,

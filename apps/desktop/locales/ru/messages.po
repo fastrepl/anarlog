@@ -568,10 +568,6 @@ msgstr "Изменено и на другом устройстве"
 msgid "Always on Top"
 msgstr "Поверх всех окон"
 
-#: src/product/pages.rs
-msgid "An hour before a meeting, writes a short brief from related earlier notes, such as past meetings with the same people or the same recurring series. Your AI model receives the meeting's details and those notes."
-msgstr "За час до встречи Anarlog подготовит краткую справку по связанным заметкам, например о прошлых встречах с теми же участниками или из той же серии. Сведения о встрече и эти заметки будут переданы вашей модели ИИ."
-
 #: src/shared/control.tsx
 msgid "An unexpected error occurred."
 msgstr "Произошла непредвиденная ошибка."
@@ -5927,6 +5923,10 @@ msgstr "Что нового в {version}?"
 #: src/settings/general/camera-watermark.tsx
 msgid "When Anarlog records a call in {switchApps}, switch its camera to Anarlog Camera."
 msgstr "Когда Anarlog записывает звонок в {switchApps}, переключать камеру этого приложения на Anarlog Camera."
+
+#: src/product/pages.rs
+msgid "When you open an upcoming meeting, or an hour before it starts, writes a short brief from related earlier notes, such as past meetings with the same people or the same recurring series. Your AI model receives the meeting's details and those notes."
+msgstr "Когда вы открываете предстоящую встречу или за час до её начала Anarlog подготовит краткую справку по связанным заметкам, например о прошлых встречах с теми же участниками или из той же серии. Сведения о встрече и эти заметки будут переданы вашей модели ИИ."
 
 #: src/billing/trial-payment-reminder-dialog.tsx
 msgid "When they start their free trial, yours gets one more month. Up to 3 friends."

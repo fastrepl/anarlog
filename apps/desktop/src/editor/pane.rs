@@ -2268,6 +2268,10 @@ impl EditorPane {
             .is_some_and(|model| super::title::is_pristine(&model.document.root.children))
     }
 
+    pub fn is_edited(&self) -> bool {
+        self.is_dirty() || self.model.as_ref().is_some_and(EditorModel::has_history)
+    }
+
     pub fn document_body(&self) -> Option<String> {
         self.model
             .as_ref()

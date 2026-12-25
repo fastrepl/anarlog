@@ -89,6 +89,7 @@ pub enum BriefAttemptOutcome {
 #[derive(Default)]
 pub struct BriefScheduler {
     meetings: Vec<BriefMeeting>,
+    opened: HashSet<Arc<str>>,
     written: HashSet<Arc<str>>,
     skipped: HashSet<Arc<str>>,
     retry_after: HashMap<Arc<str>, i64>,
@@ -149,6 +150,14 @@ impl BriefScheduler {
         rescheduled
     }
 
+    pub fn set_opened(&mut self, opened: HashSet<Arc<str>>) {
+        self.opened = opened;
+    }
+
+    pub fn opened(&self, event_id: &str) -> bool {
+        self.opened.contains(event_id)
+    }
+
     fn written_on(&self, now_ms: i64) -> u32 {
         match (self.written_today, local_day(now_ms)) {
             (Some((day, count)), Some(today)) if day == today => count,
@@ -177,15 +186,19 @@ impl BriefScheduler {
                     .is_none_or(|until| now_ms >= *until)
             })
             .filter(|meeting| {
-                meeting
-                    .start_ms()
-                    .is_some_and(|start| now_ms <= start && start - now_ms <= lead_ms)
+                meeting.start_ms().is_some_and(|start| {
+                    now_ms <= start && (self.opened(&meeting.id) || start - now_ms <= lead_ms)
+                })
             })
             .collect();
         due.sort_by(|a, b| {
-            a.start_ms()
-                .unwrap_or(i64::MAX)
-                .cmp(&b.start_ms().unwrap_or(i64::MAX))
+            self.opened(&b.id)
+                .cmp(&self.opened(&a.id))
+                .then_with(|| {
+                    a.start_ms()
+                        .unwrap_or(i64::MAX)
+                        .cmp(&b.start_ms().unwrap_or(i64::MAX))
+                })
                 .then_with(|| a.id.cmp(&b.id))
         });
         due.into_iter().cloned().collect()
@@ -252,7 +265,11 @@ impl BriefScheduler {
             if start < now_ms {
                 continue;
             }
-            let mut wake_at = (start - lead_ms).max(now_ms);
+            let mut wake_at = if self.opened(&meeting.id) {
+                now_ms
+            } else {
+                (start - lead_ms).max(now_ms)
+            };
             if let Some(retry_at) = self.retry_after.get(&meeting.id) {
                 wake_at = wake_at.max(*retry_at);
             }
