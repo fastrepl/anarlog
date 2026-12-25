@@ -2265,11 +2265,7 @@ async fn finalize_marker(
 ) -> Result<()> {
     let settled = session.clone();
     runtime.submit(move |services| async move {
-        let mut statements = vec![statement(
-            "DELETE FROM app_settings WHERE id = ?",
-            vec![json!(resend::setting(&session.0))],
-            None,
-        )];
+        let mut statements = Vec::from(resend::keep_saved_audio(&session));
         if !matches!(options.primary_transcript, PrimaryTranscriptClose::Skip) {
             let expected = matches!(
                 options.primary_transcript,

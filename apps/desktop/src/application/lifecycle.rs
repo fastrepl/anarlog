@@ -9006,12 +9006,17 @@ mod tests {
                     provider.requests.load(Ordering::SeqCst) == requests + 1
                 });
                 workspace.update(&mut visual, |workspace, cx| {
+                    crate::meeting::upload::Uploads::global(cx).update(cx, |uploads, cx| {
+                        uploads.retranscribe(&fixture.runtime, note.clone(), cx)
+                    });
                     workspace.handle_note(
                         &crate::workspace::OpenNote::Delete(Arc::from([note.clone()])),
                         cx,
                     );
                     workspace.confirm_pending_deletions(cx);
                 });
+                let mut looked_up = capture.audio_path(note.clone()).unwrap();
+                wait_until(&mut visual, |_| looked_up.try_recv().is_ok());
                 wait_until(&mut visual, |_| {
                     provider.dropped.load(Ordering::SeqCst) == dropped + 1
                 });

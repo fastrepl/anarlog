@@ -3193,6 +3193,8 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
 
     #[tokio::test]
     async fn deleting_a_note_whose_recording_is_starting_never_leaves_the_microphone_on() {
+        use crate::test_support::poll_until;
+
         #[derive(Clone, Copy, Debug, PartialEq)]
         enum Deleted {
             Resolving,
@@ -3281,7 +3283,7 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
                     let note = note.clone();
                     capture.state.lock().unwrap().before_root_start_hook =
                         Some(Box::new(move || {
-                            assert!(resend::unstored(&note, resend::LIVE_AUDIO));
+                            assert!(!resend::sent_audio(&note).is_empty());
                             delete();
                         }))
                 }
@@ -3291,24 +3293,19 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
             let started = capture.start(note.clone()).unwrap().await.unwrap();
             if let Some(delete) = after_start {
                 started.clone().unwrap();
-                tokio::time::timeout(Duration::from_secs(15), async {
-                    while capture.take_update(0).amplitude == (0, 0) {
-                        tokio::time::sleep(Duration::from_millis(20)).await;
-                    }
+                poll_until("recorded sound", async || {
+                    capture.take_update(0).amplitude != (0, 0)
                 })
-                .await
-                .unwrap();
+                .await;
                 delete();
             }
-            tokio::time::timeout(Duration::from_secs(15), async {
-                while capture.is_active(&note) || (capture.active_probe())() {
-                    tokio::time::sleep(Duration::from_millis(20)).await;
-                }
-            })
-            .await
-            .unwrap_or_else(|_| panic!("{deleted:?}: the deleted note kept recording"));
+            poll_until(
+                &format!("the recording end when deleted: {deleted:?}"),
+                async || !capture.is_active(&note) && !(capture.active_probe())(),
+            )
+            .await;
 
-            assert!(!resend::unstored(&note, resend::LIVE_AUDIO), "{deleted:?}");
+            assert!(resend::sent_audio(&note).is_empty(), "{deleted:?}");
             let events: Vec<_> = std::iter::from_fn(|| reports.try_recv().ok()).collect();
             let abandoned: Vec<_> = events
                 .iter()
@@ -7821,7 +7818,7 @@ async fn start(
                     && config.params.transcription_mode == TranscriptionMode::Live
                     && !super::config::is_local(&config.provider, &config.params.model)
                 {
-                    resend::sent(&session, resend::LIVE_AUDIO);
+                    resend::sent(&session, &resend::live(&capture_id));
                 }
                 state.lifecycle = Lifecycle::Starting(active);
                 state.report_status(Default::default());
@@ -7972,7 +7969,7 @@ async fn start(
                 });
                 cleanup_prepared_start(runtime, shared, &session, &transcript, previous_marker)
                     .await;
-                resend::settle(runtime, &session, resend::LIVE_AUDIO);
+                resend::settle(runtime, &session, &resend::live(&capture_id));
                 if shared
                     .lock()
                     .unwrap_or_else(|poison| poison.into_inner())
@@ -8009,6 +8006,7 @@ async fn start(
                     }
                     anlg_listener_core::StartSessionError::CaptureEnded => "capture_ended",
                 };
+                resend::settle(runtime, &session, &resend::live(&capture_id));
                 let error = failure(format!(
                     "Capture failed: {error:?}; recovery marker retained."
                 ));
@@ -8904,7 +8902,7 @@ async fn finish_inner(
         Ok(())
     })?.receive().await?;
     if unresolved {
-        resend::settle(runtime, &session, resend::LIVE_AUDIO);
+        resend::settle(runtime, &session, &resend::live(&snapshot.capture_id));
     } else {
         resend::settle_capture(runtime, &session);
     }

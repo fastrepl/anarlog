@@ -1156,6 +1156,7 @@ pub async fn delete_audio(
         })?
         .receive()
         .await?;
+    resend::discard_saved_audio(&session);
     if let Some(ref sha) = fence_sha {
         begin_session_audio_unlink(runtime, session.clone(), sha.clone()).await?;
     }
@@ -3830,36 +3831,6 @@ mod tests {
                 );
             });
         }
-    }
-
-    #[gpui::test]
-    fn deleting_a_note_cancels_a_lookup_waiting_beside_its_running_job(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        cx.executor().allow_parking();
-        let busy = Busy::new(cx);
-        let directory = session_directory(busy.directory.path(), &busy.session).unwrap();
-        std::fs::create_dir_all(&directory).unwrap();
-        std::fs::write(directory.join("audio.mp3"), b"audio").unwrap();
-        let release = busy.start_held(cx);
-        busy.uploads.update(cx, |uploads, cx| {
-            uploads.retranscribe(&busy.runtime, busy.session.clone(), cx);
-            uploads.abandon(std::slice::from_ref(&busy.session), cx);
-        });
-        let looked_up = cx.update(|cx| {
-            cx.global::<MeetingServices>()
-                .capture
-                .audio_path(busy.session.clone())
-                .unwrap()
-        });
-        futures::executor::block_on(looked_up).unwrap().unwrap();
-        cx.run_until_parked();
-        busy.uploads.read_with(cx, |uploads, _| {
-            assert_eq!(uploads.job(&busy.session), None);
-            assert!(!uploads.running(&busy.session));
-        });
-        drop(release);
-        futures::executor::block_on(busy.runtime.shutdown()).unwrap();
     }
 
     #[gpui::test]

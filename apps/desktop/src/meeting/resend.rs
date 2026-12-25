@@ -3,6 +3,7 @@ use std::{
     sync::{Mutex, MutexGuard, PoisonError},
 };
 
+use anlg_db_execute::TransactionStatement;
 use anlg_listener2_core::BatchProvider;
 use desktop_runtime::{Reply, Result, RuntimeHandle, SessionId};
 use serde_json::json;
@@ -10,8 +11,10 @@ use serde_json::json;
 use super::{model::failure, store::statement};
 
 pub(crate) const SAVED_AUDIO: &str = "saved";
-pub(super) const LIVE_AUDIO: &str = "live";
-const CLEAR: &str = "DELETE FROM app_settings WHERE id = ?";
+const REMOVE: &str = "UPDATE app_settings SET value_json = (SELECT json_group_array(value) FROM json_each(app_settings.value_json) WHERE value NOT IN (SELECT value FROM json_each(?2))) WHERE id = ?1";
+const KEEP_SAVED: &str = "UPDATE app_settings SET value_json = (SELECT json_group_array(value) FROM json_each(app_settings.value_json) WHERE value = ?2) WHERE id = ?1";
+const DROP_EMPTY: &str =
+    "DELETE FROM app_settings WHERE id = ? AND json_array_length(value_json) = 0";
 
 #[derive(Default)]
 struct Unstored {
@@ -27,6 +30,10 @@ fn unstored_audio() -> MutexGuard<'static, BTreeMap<String, Unstored>> {
 
 pub(crate) fn setting(session: &str) -> String {
     format!("capture_retry:{session}")
+}
+
+pub(super) fn live(capture_id: &str) -> String {
+    format!("live:{capture_id}")
 }
 
 pub(super) fn on_device(provider: &BatchProvider) -> bool {
@@ -53,6 +60,14 @@ pub(crate) fn unstored(session: &SessionId, audio: &str) -> bool {
         .is_some_and(|unstored| unstored.audio.contains(audio))
 }
 
+#[cfg(test)]
+pub(super) fn sent_audio(session: &SessionId) -> Vec<String> {
+    unstored_audio()
+        .get(session.0.as_ref())
+        .map(|unstored| unstored.audio.iter().cloned().collect())
+        .unwrap_or_default()
+}
+
 pub(crate) fn settle(runtime: &RuntimeHandle, session: &SessionId, audio: &str) {
     settle_where(runtime, session, |settled| settled == audio);
 }
@@ -61,20 +76,40 @@ pub(super) fn settle_capture(runtime: &RuntimeHandle, session: &SessionId) {
     settle_where(runtime, session, |settled| settled != SAVED_AUDIO);
 }
 
-fn settle_where(runtime: &RuntimeHandle, session: &SessionId, settled: impl Fn(&str) -> bool) {
+fn settle_where(runtime: &RuntimeHandle, session: &SessionId, settles: impl Fn(&str) -> bool) {
     let mut sessions = unstored_audio();
     let Some(unstored) = sessions.get_mut(session.0.as_ref()) else {
         return;
     };
-    unstored.audio.retain(|audio| !settled(audio));
-    if !unstored.audio.is_empty() {
-        return;
+    let (settled, waiting) = std::mem::take(&mut unstored.audio)
+        .into_iter()
+        .partition::<BTreeSet<_>, _>(|audio| settles(audio));
+    unstored.audio = waiting;
+    if unstored.held && !settled.is_empty() {
+        let id = setting(&session.0);
+        write(
+            runtime,
+            vec![
+                statement(
+                    REMOVE,
+                    vec![json!(id), json!(json!(settled).to_string())],
+                    None,
+                ),
+                statement(DROP_EMPTY, vec![json!(id)], None),
+            ],
+        );
     }
-    let held = unstored.held;
-    sessions.remove(session.0.as_ref());
-    if held {
-        write(runtime, CLEAR, vec![json!(setting(&session.0))]);
+    if unstored.audio.is_empty() {
+        sessions.remove(session.0.as_ref());
     }
+}
+
+pub(super) fn keep_saved_audio(session: &SessionId) -> [TransactionStatement; 2] {
+    let id = setting(&session.0);
+    [
+        statement(KEEP_SAVED, vec![json!(id), json!(SAVED_AUDIO)], None),
+        statement(DROP_EMPTY, vec![json!(id)], None),
+    ]
 }
 
 pub(crate) fn hold(runtime: &RuntimeHandle, session: &SessionId) {
@@ -85,16 +120,31 @@ pub(crate) fn hold(runtime: &RuntimeHandle, session: &SessionId) {
     unstored.held = true;
     write(
         runtime,
-        "INSERT INTO app_settings (id, value_json) VALUES (?, 'true') ON CONFLICT(id) DO NOTHING",
-        vec![json!(setting(&session.0))],
+        vec![statement(
+            "INSERT INTO app_settings (id, value_json) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET value_json = (SELECT json_group_array(value) FROM (SELECT value FROM json_each(app_settings.value_json) UNION SELECT value FROM json_each(excluded.value_json)))",
+            vec![
+                json!(setting(&session.0)),
+                json!(json!(unstored.audio).to_string()),
+            ],
+            None,
+        )],
     );
 }
 
 pub(super) fn stopped(session: &SessionId) {
+    let held = unstored_audio()
+        .get(session.0.as_ref())
+        .is_some_and(|unstored| unstored.held);
+    if !held {
+        discard_saved_audio(session);
+    }
+}
+
+pub(super) fn discard_saved_audio(session: &SessionId) {
     let mut sessions = unstored_audio();
     if let Some(unstored) = sessions.get_mut(session.0.as_ref()) {
         unstored.audio.remove(SAVED_AUDIO);
-        if unstored.audio.is_empty() && !unstored.held {
+        if unstored.audio.is_empty() {
             sessions.remove(session.0.as_ref());
         }
     }
@@ -104,14 +154,9 @@ pub(crate) fn forget(session: &SessionId) {
     unstored_audio().remove(session.0.as_ref());
 }
 
-fn write(runtime: &RuntimeHandle, sql: &'static str, params: Vec<serde_json::Value>) {
+fn write(runtime: &RuntimeHandle, statements: Vec<TransactionStatement>) {
     crate::log_err!(runtime.submit(move |services| async move {
-        crate::log_err!(
-            services
-                .executor
-                .execute_transaction(vec![statement(sql, params, None)])
-                .await
-        );
+        crate::log_err!(services.executor.execute_transaction(statements).await);
         Ok(())
     }));
 }
@@ -140,8 +185,15 @@ pub(super) async fn clear_saved_audio(
     transaction: &mut sqlx::SqliteConnection,
     session: &str,
 ) -> Result<()> {
-    sqlx::query("DELETE FROM app_settings WHERE id = ? AND NOT EXISTS (SELECT 1 FROM app_settings WHERE id = ?)")
-        .bind(setting(session))
+    let id = setting(session);
+    sqlx::query(REMOVE)
+        .bind(&id)
+        .bind(json!([SAVED_AUDIO]).to_string())
+        .execute(&mut *transaction)
+        .await
+        .map_err(failure)?;
+    sqlx::query("DELETE FROM app_settings WHERE id = ? AND (json_array_length(value_json) = 0 OR NOT EXISTS (SELECT 1 FROM app_settings WHERE id = ?))")
+        .bind(&id)
         .bind(format!("capture_lifecycle_pending:{session}"))
         .execute(transaction)
         .await
@@ -165,7 +217,7 @@ pub(super) fn release(
     let id = session.0.clone();
     let reply = runtime.submit(move |services| async move {
         let pool = services.db.pool();
-        let cleared = sqlx::query(CLEAR)
+        let cleared = sqlx::query("DELETE FROM app_settings WHERE id = ?")
             .bind(setting(&id))
             .execute(pool)
             .await
@@ -188,4 +240,82 @@ pub(super) fn release(
     })?;
     sessions.remove(session.0.as_ref());
     Ok(reply)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn only_the_audio_that_was_stored_or_deleted_stops_waiting_for_a_retry() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("resend.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let session = runtime
+            .create_note("Budget".into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+            .summary
+            .id;
+        let id = session.0.clone();
+        runtime
+            .submit(move |services| async move {
+                sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, '{}')")
+                    .bind(format!("capture_lifecycle_pending:{id}"))
+                    .execute(services.db.pool())
+                    .await
+                    .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        sent(&session, &live("first"));
+        hold(&runtime, &session);
+        sent(&session, &live("second"));
+        settle(&runtime, &session, &live("second"));
+        assert!(waiting(&runtime, &session).await.unwrap());
+        forget(&session);
+        assert!(waiting(&runtime, &session).await.unwrap());
+
+        for deleted in [false, true] {
+            sent(&session, SAVED_AUDIO);
+            hold(&runtime, &session);
+            if deleted {
+                crate::meeting::upload::delete_audio(
+                    &runtime,
+                    directory.path().join("audio"),
+                    session.clone(),
+                )
+                .await
+                .unwrap();
+            } else {
+                settle(&runtime, &session, SAVED_AUDIO);
+            }
+            assert!(sent_audio(&session).is_empty());
+            assert!(waiting(&runtime, &session).await.unwrap());
+        }
+
+        assert!(matches!(
+            release(&runtime, &session)
+                .unwrap()
+                .receive()
+                .await
+                .unwrap(),
+            Some(Retry::Capture)
+        ));
+        assert!(!waiting(&runtime, &session).await.unwrap());
+
+        sent(&session, SAVED_AUDIO);
+        hold(&runtime, &session);
+        settle(&runtime, &session, SAVED_AUDIO);
+        assert!(!waiting(&runtime, &session).await.unwrap());
+        runtime.shutdown().await.unwrap();
+    }
 }
