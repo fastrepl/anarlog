@@ -1085,6 +1085,10 @@ impl ApplicationView {
                 if *transcribed {
                     self.workspace
                         .update(cx, |workspace, cx| workspace.finish_abandoned(session, cx));
+                } else {
+                    self.workspace.update(cx, |workspace, cx| {
+                        workspace.abandoned_unfinished(session, cx)
+                    });
                 }
                 return;
             }

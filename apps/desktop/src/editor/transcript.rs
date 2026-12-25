@@ -31,7 +31,7 @@ use crate::{
         playback::{Command, State},
         speaker::{self, SelfIdentity},
         store::TranscriptStore,
-        upload::{Job, Phase, Uploads},
+        upload::{Job, Phase, RETRY_DESCRIPTION, RETRY_TITLE, Uploads},
         widgets::{dancing_sticks, spinner},
     },
     product::account,
@@ -62,6 +62,7 @@ pub struct TranscriptView {
     speaker_context: Option<SpeakerContext>,
     latest_started_at: i64,
     sole_remote: Option<RenderTranscriptHuman>,
+    awaits_retry: bool,
     loaded: bool,
     audio: Option<PathBuf>,
     error: Option<String>,
@@ -291,6 +292,7 @@ impl TranscriptView {
             speaker_context: None,
             latest_started_at: 0,
             sole_remote: None,
+            awaits_retry: false,
             loaded: false,
             audio: None,
             error: None,
@@ -350,7 +352,7 @@ impl TranscriptView {
                     AND json_extract(t.metadata_json, '$.self_human_id') = h.id
                   )
                 )) AS humans,
-               NULL AS participants, NULL AS profile
+               NULL AS participants, 0 AS awaits_retry, NULL AS profile
              FROM transcripts t
              WHERE t.session_id = ?1 AND t.deleted_at IS NULL
              UNION ALL
@@ -373,6 +375,7 @@ impl TranscriptView {
                 FROM session_participants p LEFT JOIN humans h ON h.id = p.human_id AND h.deleted_at IS NULL
                 WHERE p.session_id = ?1 AND p.deleted_at IS NULL AND p.source <> 'excluded'
                   AND (p.human_id = '' OR p.human_id IS NOT (SELECT s.owner_user_id FROM sessions s WHERE s.id = p.session_id))) AS participants,
+               EXISTS (SELECT 1 FROM app_settings a WHERE a.id = 'capture_retry:' || ?1) AS awaits_retry,
                {} AS profile
              ORDER BY row_kind DESC, started_at_ms, created_at, id", speaker::PROFILE_SQL),
             vec![json!(session), json!(viewer)],
@@ -409,6 +412,7 @@ impl TranscriptView {
                                 this.speaker_context = rendered.speaker_context;
                                 this.latest_started_at = rendered.latest_started_at;
                                 this.sole_remote = rendered.sole_remote;
+                                this.awaits_retry = rendered.awaits_retry;
                                 this.clear_refreshed_splits();
                                 this.hovered = None;
                                 this.sync_editors(cx);
@@ -1164,6 +1168,7 @@ enum Screen {
         audio: bool,
         error: Option<SharedString>,
     },
+    Retry,
     Ready,
 }
 
@@ -1218,6 +1223,7 @@ struct RenderedTranscripts {
     speaker_context: Option<SpeakerContext>,
     latest_started_at: i64,
     sole_remote: Option<RenderTranscriptHuman>,
+    awaits_retry: bool,
 }
 
 fn segments(rows: &[Value]) -> Result<RenderedTranscripts, String> {
@@ -1236,6 +1242,7 @@ fn segments(rows: &[Value]) -> Result<RenderedTranscripts, String> {
     let mut raw_self_human_id = None;
     let mut profile = &Value::Null;
     let mut own_transcripts = HashSet::new();
+    let mut awaits_retry = false;
     for row in rows {
         for human in parse(row, "humans")? {
             if let (Some(human_id), Some(name)) = (human["id"].as_str(), human["name"].as_str())
@@ -1251,6 +1258,7 @@ fn segments(rows: &[Value]) -> Result<RenderedTranscripts, String> {
         }
         if row["row_kind"].as_str() == Some("context") {
             speaker_context = speaker::parse_speaker_context(row["session_metadata_json"].as_str());
+            awaits_retry = row["awaits_retry"].as_i64() == Some(1);
             raw_self_human_id = row["self_human_setting"]
                 .as_str()
                 .and_then(speaker::parse_self_human_id);
@@ -1347,6 +1355,7 @@ fn segments(rows: &[Value]) -> Result<RenderedTranscripts, String> {
         speaker_context,
         latest_started_at,
         sole_remote,
+        awaits_retry,
     })
 }
 
@@ -2607,6 +2616,16 @@ impl Render for TranscriptView {
             has_words || has_active_empty_editors,
             self.audio.is_some(),
         );
+        let retrying = self.uploads.read(cx).retrying(&self.session);
+        let awaits_retry = self.awaits_retry && !retrying && live.is_none() && job.is_none();
+        let screen = match screen {
+            Screen::Empty { .. } if retrying => Screen::RunningBatch {
+                phase: Phase::Transcribing,
+                percentage: 0.,
+            },
+            Screen::Empty { .. } if awaits_retry => Screen::Retry,
+            screen => screen,
+        };
         if !matches!(screen, Screen::Ready) {
             self.text_selection.reset();
             self.word_layouts.clear();
@@ -2957,6 +2976,21 @@ impl Render for TranscriptView {
                             .when_some(paused, |view, message| {
                                 view.child(div().pt_8().child(paused_notice(colors, message)))
                             })
+                            .when(awaits_retry, |view| {
+                                view.child(
+                                    div()
+                                        .pt_8()
+                                        .flex()
+                                        .flex_col()
+                                        .items_center()
+                                        .gap_3()
+                                        .child(paused_notice(
+                                            colors,
+                                            crate::i18n::t(RETRY_DESCRIPTION, cx).into(),
+                                        ))
+                                        .child(self.retry_button(colors, cx)),
+                                )
+                            })
                             .children(on_device)
                             .child(
                                 div()
@@ -2972,7 +3006,7 @@ impl Render for TranscriptView {
             other => {
                 let status_view: AnyElement = match other {
                     Screen::RunningBatch { phase, percentage } => {
-                        let stop = (phase == Phase::Transcribing).then(|| {
+                        let stop = (phase == Phase::Transcribing && !retrying).then(|| {
                             button(
                                 "transcript-stop",
                                 colors,
@@ -3156,6 +3190,18 @@ impl Render for TranscriptView {
                                 )),
                             ),
                     )
+                    .into_any_element(),
+                    Screen::Retry => status(
+                        colors,
+                        svg()
+                            .path("meeting/AlertCircleIcon.svg")
+                            .size(px(36.))
+                            .text_color(colors.muted_foreground)
+                            .into_any_element(),
+                        crate::i18n::t(RETRY_TITLE, cx),
+                        crate::i18n::t(RETRY_DESCRIPTION, cx),
+                    )
+                    .child(div().mt_6().child(self.retry_button(colors, cx)))
                     .into_any_element(),
                     Screen::Ready => unreachable!(),
                 };
@@ -3497,6 +3543,21 @@ impl TranscriptView {
         .on_click(cx.listener(|_, _, _, cx| cx.emit(TranscriptEvent::OpenTranscriptionSettings)))
     }
 
+    fn retry_button(&self, colors: Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        button(
+            "transcript-retry",
+            colors,
+            crate::i18n::t("Retry", cx),
+            Some(("meeting/RefreshIcon.svg", 16.)),
+            true,
+        )
+        .on_click(cx.listener(|this, _, _, cx| {
+            let (runtime, session) = (this.runtime.clone(), this.session.clone());
+            this.uploads
+                .update(cx, |uploads, cx| uploads.retry(&runtime, session, cx));
+        }))
+    }
+
     fn retranscribe_button(&self, colors: Theme, cx: &mut Context<Self>) -> impl IntoElement {
         button(
             "transcript-retranscribe",
@@ -3658,6 +3719,7 @@ impl TranscriptView {
                 .as_ref()
                 .is_none_or(|live| live.read(cx).session(&self.session).is_none());
         let uploads = self.uploads.read(cx);
+        let transcribing = uploads.running(&self.session) || uploads.retrying(&self.session);
         let has_words = self
             .segments
             .iter()
@@ -3666,10 +3728,10 @@ impl TranscriptView {
         if inactive {
             items.push((TabAction::ResumeListening, "Resume listening", false));
         }
-        if self.audio.is_some() && inactive && !uploads.running(&self.session) {
+        if self.audio.is_some() && inactive && !transcribing {
             items.push((TabAction::Retranscribe, "Re-transcribe", false));
         }
-        if inactive && !uploads.running(&self.session) {
+        if inactive && !transcribing {
             items.push((
                 TabAction::ClearTranscript,
                 "Clear transcript",

@@ -19,6 +19,7 @@ use serde_json::json;
 use tokio::sync::Mutex;
 
 use super::model::{Interval, MAX_TEXT, MAX_WORDS, TranscriptionError, Word, failure};
+use super::resend;
 use super::retention::{Activities, Activity, session_directory};
 use super::store::TranscriptStore;
 use super::store::{statement, string};
@@ -860,6 +861,13 @@ async fn recover_marker_row(
                 result: settled.map(|_| ()),
             }));
         }
+    }
+    if resend::waiting(runtime, &session).await? {
+        tracing::info!(
+            session_id = %session.0,
+            "leaving interrupted capture until its transcription is retried"
+        );
+        return Ok(None);
     }
     if failed_build.as_deref() == Some(crate::platform::package::VERSION) {
         if notice_pending {
@@ -2255,8 +2263,13 @@ async fn finalize_marker(
     transcript: Arc<str>,
     options: FinalizeMarkerOptions,
 ) -> Result<()> {
+    let settled = session.clone();
     runtime.submit(move |services| async move {
-        let mut statements = Vec::new();
+        let mut statements = vec![statement(
+            "DELETE FROM app_settings WHERE id = ?",
+            vec![json!(resend::setting(&session.0))],
+            None,
+        )];
         if !matches!(options.primary_transcript, PrimaryTranscriptClose::Skip) {
             let expected = matches!(
                 options.primary_transcript,
@@ -2286,7 +2299,9 @@ async fn finalize_marker(
         }
         services.executor.execute_transaction(statements).await.map_err(failure)?;
         Ok(())
-    })?.receive().await
+    })?.receive().await?;
+    resend::settle_capture(runtime, &settled);
+    Ok(())
 }
 
 pub fn chunk_interval(chunk: &RecoveryAudioChunk, started_at: i64) -> Interval {
@@ -2396,6 +2411,13 @@ impl Recovery {
             {
                 return Err(ServiceError::Conflict.into());
             }
+            let sent = !resend::on_device(&params.provider) && resend::sent(&session, &chunk.id);
+            if self.cancellation.is_cancelled() {
+                if sent {
+                    resend::settle(&store.0, &session, &chunk.id);
+                }
+                return Err(ServiceError::Cancelled.into());
+            }
             Ok::<_, TranscriptionError>(run_batch(Arc::new(BatchAdapter(batch)), params).await?)
         };
         let output = tokio::select! {
@@ -2463,7 +2485,10 @@ impl Recovery {
                 .receive()
                 .await?;
         }
-        self.check(generation)?;
+        resend::settle(&store.0, &session, &chunk.id);
+        if self.generation() != generation {
+            return Err(ServiceError::Cancelled.into());
+        }
         let directory = path
             .parent()
             .and_then(|path| path.parent())

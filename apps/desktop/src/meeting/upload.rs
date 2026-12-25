@@ -25,7 +25,7 @@ use super::config::{self, ProviderServices, normalize_keywords};
 use super::model::{Retention, failure};
 use super::playback::Command;
 use super::retention::{Activities, Activity, session_directory};
-use super::{MeetingServices, store::statement};
+use super::{MeetingServices, resend, store::statement};
 use crate::application::toasts;
 use crate::platform::dialogs::{DialogAdapter, FileFilter, NativePicker, Picker};
 use crate::ui::theme::{Theme, radius};
@@ -41,6 +41,13 @@ const NO_PROVIDER: &str =
 const MISSING_RECORDING: &str = "Recording not found. It may have been deleted.";
 const SYNTHETIC_TEXT_WORD_SECONDS: f64 = 0.4;
 const MIXED_CAPTURE: f64 = 2.;
+
+pub const RETRY_TITLE: &str = "Transcription stopped";
+pub const RETRY_DESCRIPTION: &str = "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry.";
+
+pub(crate) fn retry_toast_id(session: &SessionId) -> String {
+    format!("transcription-retry-{}", session.0)
+}
 
 fn extension(path: &Path) -> String {
     path.extension()
@@ -175,6 +182,14 @@ pub fn provider_transcriber(services: ProviderServices) -> Transcriber {
                         cancellation: cancellation.clone(),
                         progress,
                     });
+                    let sent = !resend::on_device(&params.provider)
+                        && resend::sent(&session, resend::SAVED_AUDIO);
+                    if cancellation.is_cancelled() {
+                        if sent {
+                            resend::settle(&services.runtime, &session, resend::SAVED_AUDIO);
+                        }
+                        return Err(ServiceError::Cancelled);
+                    }
                     let output = tokio::select! {
                         biased;
                         _ = cancellation.cancelled() => return Err(ServiceError::Cancelled),
@@ -910,6 +925,7 @@ async fn save_whole_session(
         anlg_db_app::clear_incomplete_capture_markers(&mut transaction, &session)
             .await
             .map_err(failure)?;
+        resend::clear_saved_audio(&mut transaction, &session).await?;
     }
     transaction.commit().await.map_err(failure)?;
     Ok(true)
@@ -1131,6 +1147,7 @@ pub async fn delete_audio(
             )
             .await
             .map_err(failure)?;
+            resend::clear_saved_audio(&mut transaction, &id).await?;
             transaction.commit().await.map_err(failure)?;
             anlg_db_app::get_session_audio_eviction_state(services.db.pool(), &id)
                 .await
@@ -1302,6 +1319,7 @@ pub struct Uploads {
     summaries: HashMap<SessionId, bool>,
     abandoned: HashMap<SessionId, Abandoned>,
     lookups: HashMap<SessionId, gpui::Task<()>>,
+    retrying: HashSet<SessionId>,
     next_run: u64,
 }
 
@@ -1371,24 +1389,26 @@ impl Uploads {
 
     fn transcribed(&mut self, session: SessionId, if_empty: bool, cx: &mut Context<Self>) {
         self.summaries.insert(session.clone(), if_empty);
+        toasts::dismiss(&retry_toast_id(&session), cx);
         cx.emit(UploadEvent::Transcribed(session));
     }
 
     pub fn stop(&mut self, session: &SessionId, cx: &mut Context<Self>) {
         self.transition(session, JobEvent::Stop, cx);
+        resend::stopped(session);
     }
 
     pub fn abandon(&mut self, sessions: &[SessionId], cx: &mut Context<Self>) {
         for session in sessions {
+            self.retrying.remove(session);
+            let lookup = self.lookups.remove(session);
             let work = match self.slots.get(session) {
                 Some(Slot::Running(run)) => Some(Interrupted::Running(run.id)),
-                _ => self
-                    .lookups
-                    .remove(session)
-                    .map(|_| Interrupted::Finished(Err(ServiceError::Cancelled))),
+                _ if self.abandoned.contains_key(session) => None,
+                _ => lookup.map(|_| Interrupted::Finished(Err(ServiceError::Cancelled))),
             };
             if let Some(work) = work {
-                self.stop(session, cx);
+                self.transition(session, JobEvent::Stop, cx);
                 let deletion = Deletion::Pending;
                 self.abandoned
                     .insert(session.clone(), Abandoned { work, deletion });
@@ -1416,7 +1436,9 @@ impl Uploads {
                 self.transcribed(session.clone(), true, cx)
             }
             (Interrupted::Finished(Err(ServiceError::Cancelled)), Deletion::Undone(runtime)) => {
-                self.restart(&runtime, session.clone(), cx)
+                if !resend::unstored(session, resend::SAVED_AUDIO) {
+                    self.restart(&runtime, session.clone(), cx)
+                }
             }
             (Interrupted::Finished(Err(error)), Deletion::Undone(_)) => {
                 let failed = JobEvent::Fail(message(&error).into());
@@ -1642,6 +1664,91 @@ impl Uploads {
         self.lookups.insert(session, lookup);
     }
 
+    pub fn offer_retry(
+        &mut self,
+        runtime: &RuntimeHandle,
+        session: SessionId,
+        cx: &mut Context<Self>,
+    ) {
+        let runtime = runtime.clone();
+        cx.spawn(async move |this, cx| {
+            if crate::log_err!(resend::waiting(&runtime, &session).await) != Some(true) {
+                return;
+            }
+            let uploads = this.clone();
+            let _ = this.update(cx, |_, cx| {
+                let title = crate::i18n::t_resolved(RETRY_TITLE, cx);
+                let id = retry_toast_id(&session);
+                toasts::show(
+                    toasts::Toast::warning(title.text)
+                        .locale(title.locale)
+                        .id(id)
+                        .description(crate::i18n::t(RETRY_DESCRIPTION, cx))
+                        .localized_action(crate::i18n::t_resolved("Retry", cx), move |_, cx| {
+                            let _ = uploads.update(cx, |uploads, cx| {
+                                uploads.retry(&runtime, session.clone(), cx)
+                            });
+                        }),
+                    cx,
+                );
+            });
+        })
+        .detach();
+    }
+
+    pub fn retry(&mut self, runtime: &RuntimeHandle, session: SessionId, cx: &mut Context<Self>) {
+        if !self.retrying.insert(session.clone()) {
+            return;
+        }
+        cx.notify();
+        crate::application::lock::stop_recovery(&session, cx);
+        let released = resend::release(runtime, &session);
+        let runtime = runtime.clone();
+        cx.spawn(async move |this, cx| {
+            let released = async { released?.receive().await }.await;
+            let _ = this.update(cx, |this, cx| {
+                if !this.retrying.contains(&session) {
+                    return;
+                }
+                if !matches!(released, Ok(Some(resend::Retry::Capture))) {
+                    this.retried(&session, cx);
+                }
+                match released {
+                    Ok(Some(resend::Retry::SavedAudio)) => {
+                        toasts::dismiss(&retry_toast_id(&session), cx);
+                        this.restart(&runtime, session, cx);
+                    }
+                    Ok(Some(resend::Retry::Capture)) => {
+                        let title = crate::i18n::t_resolved("Transcribing…", cx);
+                        toasts::show(
+                            toasts::Toast::info(title.text)
+                                .locale(title.locale)
+                                .id(retry_toast_id(&session)),
+                            cx,
+                        );
+                        crate::application::lock::resume_deferred_recovery(session, cx);
+                    }
+                    Ok(None) => toasts::dismiss(&retry_toast_id(&session), cx),
+                    Err(error) => {
+                        let (text, locale) = crate::i18n::service_error(&error, cx);
+                        toasts::localized_error((text, locale), cx);
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub fn retrying(&self, session: &SessionId) -> bool {
+        self.retrying.contains(session)
+    }
+
+    pub fn retried(&mut self, session: &SessionId, cx: &mut Context<Self>) {
+        if self.retrying.remove(session) {
+            cx.notify();
+        }
+    }
+
     fn restart(&mut self, runtime: &RuntimeHandle, session: SessionId, cx: &mut Context<Self>) {
         let Some(services) = cx.try_global::<MeetingServices>() else {
             return;
@@ -1742,6 +1849,7 @@ impl Uploads {
         if !self.transition(&session, JobEvent::Start(run, phase), cx) {
             return;
         }
+        self.lookups.remove(&session);
         let (updates, mut received) = mpsc::unbounded();
         let job_session = session.clone();
         let reply = runtime.service(move |_| work(host, job_session, updates, cancellation));
@@ -1788,9 +1896,14 @@ impl Uploads {
                 self.abandoned.insert(session.clone(), pending);
                 self.settle(session, deletion, cx);
             }
-            abandoned => {
-                self.abandoned
-                    .extend(abandoned.map(|abandoned| (session.clone(), abandoned)));
+            Some(abandoned) => {
+                let undone = matches!(abandoned.deletion, Deletion::Undone(_));
+                self.abandoned.insert(session.clone(), abandoned);
+                if undone {
+                    self.transition(session, JobEvent::Finish(id, result), cx);
+                }
+            }
+            None => {
                 self.transition(session, JobEvent::Finish(id, result), cx);
             }
         }
@@ -2034,7 +2147,7 @@ async fn transcribe_and_retain(
     cancellation: CancellationToken,
 ) -> Result<()> {
     let (progress, warnings) = (updates.clone(), updates.clone());
-    transcribe(
+    let transcribed = transcribe(
         &host.runtime,
         session.clone(),
         audio,
@@ -2047,7 +2160,11 @@ async fn transcribe_and_retain(
         }),
         cancellation,
     )
-    .await?;
+    .await;
+    if !matches!(transcribed, Err(ServiceError::Cancelled)) {
+        resend::settle(&host.runtime, &session, resend::SAVED_AUDIO);
+    }
+    transcribed?;
     let _audio_guard = host.activities.lock_session_audio(session.0.as_ref()).await;
     if apply_retention(&host.runtime, host.directory.clone(), session)
         .await
@@ -3713,6 +3830,63 @@ mod tests {
                 );
             });
         }
+    }
+
+    #[gpui::test]
+    fn deleting_a_note_cancels_a_lookup_waiting_beside_its_running_job(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        let busy = Busy::new(cx);
+        let directory = session_directory(busy.directory.path(), &busy.session).unwrap();
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("audio.mp3"), b"audio").unwrap();
+        let release = busy.start_held(cx);
+        busy.uploads.update(cx, |uploads, cx| {
+            uploads.retranscribe(&busy.runtime, busy.session.clone(), cx);
+            uploads.abandon(std::slice::from_ref(&busy.session), cx);
+        });
+        let looked_up = cx.update(|cx| {
+            cx.global::<MeetingServices>()
+                .capture
+                .audio_path(busy.session.clone())
+                .unwrap()
+        });
+        futures::executor::block_on(looked_up).unwrap().unwrap();
+        cx.run_until_parked();
+        busy.uploads.read_with(cx, |uploads, _| {
+            assert_eq!(uploads.job(&busy.session), None);
+            assert!(!uploads.running(&busy.session));
+        });
+        drop(release);
+        futures::executor::block_on(busy.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_replaced_job_finishing_after_its_note_is_deleted_again_stays_silent(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let busy = Busy::new(cx);
+        let delete = |cx: &mut gpui::TestAppContext| {
+            busy.uploads.update(cx, |uploads, cx| {
+                uploads.abandon(std::slice::from_ref(&busy.session), cx)
+            })
+        };
+        let first = busy.start_held(cx);
+        delete(cx);
+        busy.uploads.update(cx, |uploads, cx| {
+            uploads.resume(&busy.runtime, &busy.session, cx)
+        });
+        let second = busy.start_held(cx);
+        delete(cx);
+        drop((first, second));
+        futures::executor::block_on(busy.runtime.shutdown()).unwrap();
+        cx.run_until_parked();
+        busy.uploads.update(cx, |uploads, cx| {
+            assert_eq!(uploads.claim_summary(&busy.session), None);
+            uploads.resume(&busy.runtime, &busy.session, cx);
+            assert_eq!(uploads.claim_summary(&busy.session), Some(true));
+        });
     }
 
     #[gpui::test]

@@ -15,7 +15,12 @@ use crate::{
     application::toasts,
     contracts::{MeetingIntent, WorkspaceEvent},
     editor::{holds::NoteHolds, persistence::Flush},
-    meeting::{capture::Phase, live::LiveState, upload::Uploads},
+    meeting::{
+        capture::Phase,
+        live::LiveState,
+        resend,
+        upload::{Uploads, retry_toast_id},
+    },
     note_window::NoteWindow,
     product::sharing::SharingCloud,
 };
@@ -148,6 +153,14 @@ async fn remove_files(
         .execute(
             "DELETE FROM session_meeting_kinds WHERE session_id = ? AND NOT EXISTS (SELECT 1 FROM sessions WHERE id = session_meeting_kinds.session_id AND deleted_at IS NULL)".into(),
             vec![json!(id.0)],
+        )
+        .await
+        .map_err(failure)?;
+    services
+        .executor
+        .execute(
+            "DELETE FROM app_settings WHERE id = ? AND NOT EXISTS (SELECT 1 FROM sessions WHERE id = ? AND deleted_at IS NULL)".into(),
+            vec![json!(resend::setting(&id.0)), json!(id.0)],
         )
         .await
         .map_err(failure)?;
@@ -424,6 +437,8 @@ impl WorkspaceView {
             if let Some(abandoned) = self.abandoned.get_mut(id) {
                 *abandoned = Abandoned::Deleted;
             }
+            resend::hold(&self.runtime, id);
+            toasts::dismiss(&retry_toast_id(id), cx);
         }
         if let Some(live) = LiveState::global(cx) {
             live.update(cx, |live, cx| live.catch_up(cx));
@@ -442,12 +457,31 @@ impl WorkspaceView {
             None => {}
         }
         let runtime = self.runtime.clone();
-        Uploads::global(cx).update(cx, |uploads, cx| uploads.resume(&runtime, &id, cx));
+        resend::hold(&runtime, &id);
+        let saving = cx
+            .try_global::<crate::meeting::MeetingServices>()
+            .is_some_and(|services| services.capture.is_active(&id));
+        Uploads::global(cx).update(cx, |uploads, cx| {
+            uploads.resume(&runtime, &id, cx);
+            if !saving {
+                uploads.offer_retry(&runtime, id.clone(), cx);
+            }
+        });
         crate::application::lock::resume_deferred_recovery(id, cx);
+    }
+
+    pub fn abandoned_unfinished(&mut self, id: &SessionId, cx: &mut Context<Self>) {
+        if matches!(self.abandoned.get(id), Some(Abandoned::Restored)) {
+            let runtime = self.runtime.clone();
+            Uploads::global(cx).update(cx, |uploads, cx| {
+                uploads.offer_retry(&runtime, id.clone(), cx)
+            });
+        }
     }
 
     fn forget_processing(&mut self, id: &SessionId, cx: &mut Context<Self>) {
         self.abandoned.remove(id);
+        resend::forget(id);
         Uploads::global(cx).update(cx, |uploads, cx| uploads.forget(id, cx));
     }
 

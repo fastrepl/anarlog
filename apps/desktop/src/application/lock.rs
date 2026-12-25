@@ -616,7 +616,7 @@ pub(super) fn recover_interrupted(runtime: RuntimeHandle, sessions: Vec<SessionI
                         });
                         if let Some(transcript) = notice
                             && let Err(error) = crate::meeting::recovery::acknowledge_notice(
-                                &runtime, &activities, session, transcript,
+                                &runtime, &activities, session.clone(), transcript,
                             ).await
                         {
                             tracing::warn!(%error, "could not acknowledge interrupted recording notice");
@@ -656,6 +656,10 @@ pub(super) fn recover_interrupted(runtime: RuntimeHandle, sessions: Vec<SessionI
             }
             cx.update(|cx| {
                 cx.global_mut::<AppLock>().recovery_queue.pop_front();
+                if !cancellation.is_cancelled() {
+                    crate::meeting::upload::Uploads::global(cx)
+                        .update(cx, |uploads, cx| uploads.retried(&session, cx));
+                }
             });
         }
     })
