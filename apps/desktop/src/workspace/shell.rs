@@ -113,7 +113,7 @@ pub struct WorkspaceView {
     events_cancel: CancellationToken,
     events_loaded: Option<std::time::Instant>,
     events_watch: Option<(CancellationToken, chrono::NaiveDate)>,
-    creating: bool,
+    creating: Option<SessionId>,
     ready: bool,
     pub(super) picker_open: bool,
     pub(super) sidebar_folders: super::sidebar::SidebarFolders,
@@ -121,7 +121,7 @@ pub struct WorkspaceView {
     pub(super) sidebar_focus: FocusHandle,
     pub(super) return_focus: Option<FocusHandle>,
     pub(super) pending: Option<Navigate>,
-    pending_create: Option<(bool, Option<oneshot::Sender<SessionId>>, Arc<str>)>,
+    pub(super) pending_create: Option<(bool, Option<oneshot::Sender<SessionId>>, Arc<str>)>,
     pub(super) dirty: HashSet<SessionId>,
     pub(crate) saving: HashMap<SessionId, (Entity<crate::editor::EditorPane>, Vec<Subscription>)>,
     pub(super) recording: HashSet<SessionId>,
@@ -134,6 +134,7 @@ pub struct WorkspaceView {
     pub(crate) startup_retry: FocusHandle,
     pub(super) pin_persistence: bool,
     pub(super) deletions: Vec<super::undo_delete::Pending>,
+    pub(super) abandoned: HashMap<SessionId, super::undo_delete::Abandoned>,
     pub(super) confirm_delete: Option<Arc<[SessionId]>>,
     automation_client: Option<super::automation_runner::AutomationClient>,
     pub(super) edit_review: Option<Entity<super::edit_review::EditReview>>,
@@ -627,7 +628,7 @@ impl WorkspaceView {
             events_cancel: CancellationToken::new(),
             events_loaded: None,
             events_watch: None,
-            creating: false,
+            creating: None,
             ready: false,
             picker_open: false,
             sidebar_folders: Default::default(),
@@ -648,6 +649,7 @@ impl WorkspaceView {
             startup_retry: cx.focus_handle().tab_stop(true),
             pin_persistence: false,
             deletions: Vec::new(),
+            abandoned: HashMap::new(),
             confirm_delete: None,
             edit_review: None,
             star_prompt: super::star_prompt::StarPrompt::new(cx),
@@ -929,7 +931,7 @@ impl WorkspaceView {
             return None;
         };
         (self.pending.is_none()
-            && !self.creating
+            && self.creating.is_none()
             && self.pending_create.is_none()
             && !self.library.read(cx).opening()
             && self.note.read(cx).session_id() == Some(&session))
@@ -1104,7 +1106,7 @@ impl WorkspaceView {
         };
         if matches!(leave, Leave::Close | Leave::Quit(_)) && !self.recording.is_empty() {
             Some(LeaveBlocker::Recording)
-        } else if self.creating
+        } else if self.creating.is_some()
             && (!matches!(leave, Leave::Navigate | Leave::Switch(_)) || !self.dirty.is_empty())
         {
             Some(LeaveBlocker::Creating)
@@ -1657,7 +1659,7 @@ impl WorkspaceView {
     }
 
     pub(crate) fn is_creating(&self) -> bool {
-        self.creating || self.starting.is_some() || self.pending_create.is_some()
+        self.creating.is_some() || self.starting.is_some() || self.pending_create.is_some()
     }
 
     pub(crate) fn create_note(
@@ -1703,8 +1705,9 @@ impl WorkspaceView {
             Err(error) => return self.note_not_created(&error, cx),
         };
         let id = session.summary.id.clone();
-        self.creating = true;
-        if listen && !crate::meeting::live::LiveState::is_recording(cx) {
+        self.creating = Some(id.clone());
+        let recording = crate::meeting::live::LiveState::recording(cx);
+        if listen && recording.is_none_or(|recording| self.undo_offered(&recording)) {
             self.starting = Some(id.clone());
         }
         let new_slot = self
@@ -1721,7 +1724,7 @@ impl WorkspaceView {
             let result = stored.receive().await;
             let stored = result.is_ok();
             let _ = this.update(cx, |this, cx| {
-                this.creating = false;
+                this.creating.take_if(|creating| *creating == id);
                 match result {
                     Ok(()) => this.note_stored(id.clone(), created, cx),
                     Err(error) => {
@@ -1806,6 +1809,13 @@ impl WorkspaceView {
         self.note
             .update(cx, |note, cx| note.set_starting(false, cx));
         self.reload_held(cx);
+    }
+
+    pub(super) fn cancel_start(&mut self, ids: &[SessionId], cx: &mut Context<Self>) {
+        self.creating.take_if(|creating| ids.contains(creating));
+        if let Some(id) = self.starting.clone().filter(|id| ids.contains(id)) {
+            self.start_answered(&id, cx);
+        }
     }
 
     fn reload_held(&mut self, cx: &mut Context<Self>) {
@@ -2623,6 +2633,72 @@ mod tests {
     }
 
     #[gpui::test]
+    fn deleting_a_note_leaves_the_next_one_being_created_or_opened_alone(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, _, cx) = shortcut_workspace(cx, directory.path());
+        let opened = |cx: &mut gpui::VisualTestContext| {
+            let Route::Session(id) = workspace.read_with(cx, |w, _| w.current_route()) else {
+                panic!("a new note opens at once");
+            };
+            id
+        };
+        let create = |cx: &mut gpui::VisualTestContext| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.create_note(false, None, "".into(), cx)
+            });
+            opened(cx)
+        };
+
+        let release_deleted = hold(&runtime);
+        let deleted = create(cx);
+        workspace.update(cx, |workspace, cx| {
+            workspace.delete_notes(std::slice::from_ref(&deleted), false, cx)
+        });
+        let stored = runtime.submit(|_| async { Ok(()) }).unwrap();
+        let release_next = hold(&runtime);
+        let next = create(cx);
+        assert_ne!(next, deleted);
+        release_deleted();
+        futures::executor::block_on(stored.receive()).unwrap();
+        cx.run_until_parked();
+        assert!(workspace.read_with(cx, |w, _| w.is_creating()));
+        release_next();
+        settle(cx, |cx| workspace.read_with(cx, |w, _| !w.is_creating()));
+        assert_eq!(opened(cx), next);
+
+        run_sql(
+            &runtime,
+            "CREATE TRIGGER reject_delete BEFORE UPDATE OF deleted_at ON sessions
+             WHEN NEW.deleted_at IS NOT NULL BEGIN SELECT RAISE(ABORT, 'rejected'); END",
+        );
+        let other =
+            futures::executor::block_on(runtime.create_note("Other".into()).unwrap().receive())
+                .unwrap()
+                .summary
+                .id;
+        let release_delete = hold(&runtime);
+        workspace.update(cx, |workspace, cx| {
+            workspace.delete_notes(std::slice::from_ref(&next), false, cx)
+        });
+        let rejected = runtime.submit(|_| async { Ok(()) }).unwrap();
+        let release_open = hold(&runtime);
+        workspace.update(cx, |workspace, cx| {
+            workspace.open_session(other.clone(), cx)
+        });
+        release_delete();
+        futures::executor::block_on(rejected.receive()).unwrap();
+        cx.run_until_parked();
+        release_open();
+        settle(cx, |cx| {
+            workspace.read_with(cx, |w, cx| w.visible_session(cx).is_some())
+        });
+        assert_eq!(opened(cx), other);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
     fn a_note_that_cannot_be_stored_never_records_and_keeps_what_was_typed(
         cx: &mut gpui::TestAppContext,
     ) {
@@ -2648,7 +2724,9 @@ mod tests {
                 });
             }
             release();
-            settle(cx, |cx| workspace.read_with(cx, |w, _| !w.creating));
+            settle(cx, |cx| {
+                workspace.read_with(cx, |w, _| w.creating.is_none())
+            });
             let route = workspace.read_with(cx, |w, _| w.current_route());
             if typed {
                 assert_eq!(route, Route::Session(id.clone()));

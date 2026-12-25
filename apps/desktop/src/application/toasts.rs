@@ -1,6 +1,6 @@
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
@@ -296,6 +296,7 @@ pub struct Toasts {
     items: Vec<Item>,
     hovered: bool,
     hidden: bool,
+    covered: HashSet<SharedString>,
     ticker: Option<Task<()>>,
 }
 
@@ -312,6 +313,32 @@ impl Global for WindowStacks {}
 struct KeptClear(RefCell<HashMap<WindowId, Vec<Bounds<Pixels>>>>);
 
 impl Global for KeptClear {}
+
+#[derive(Default)]
+struct Covered(RefCell<HashMap<WindowId, HashSet<SharedString>>>);
+
+impl Global for Covered {}
+
+pub fn stands_in_for(id: impl Into<SharedString>) -> impl IntoElement {
+    let id = id.into();
+    canvas(
+        move |bounds, window, cx| {
+            if bounds.intersect(&window.content_mask().bounds) == bounds
+                && let Some(covered) = cx.try_global::<Covered>()
+            {
+                covered
+                    .0
+                    .borrow_mut()
+                    .entry(window.window_handle().window_id())
+                    .or_default()
+                    .insert(id);
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+}
 
 pub fn keep_clear() -> impl IntoElement {
     canvas(
@@ -341,10 +368,12 @@ pub fn install(cx: &mut App) -> Entity<Toasts> {
 
 pub fn stack(cx: &mut App) -> Entity<Toasts> {
     cx.default_global::<KeptClear>();
+    cx.default_global::<Covered>();
     cx.new(|_| Toasts {
         items: Vec::new(),
         hovered: false,
         hidden: false,
+        covered: HashSet::new(),
         ticker: None,
     })
 }
@@ -502,14 +531,14 @@ impl Toasts {
         let front = self
             .items
             .iter()
-            .rfind(|item| item.leaving.is_none())
+            .rfind(|item| self.on_screen(item))
             .map(|item| item.toast.id.clone());
         self.items.retain(|item| {
             !item.automatic() || (!self.hidden && Some(&item.toast.id) == front.as_ref())
         });
         let held = self.hovered || self.hidden;
         let live = (0..self.items.len())
-            .filter(|&index| self.items[index].leaving.is_none())
+            .filter(|&index| self.on_screen(&self.items[index]))
             .collect::<Vec<_>>();
         let shown = &live[live.len().saturating_sub(VISIBLE)..];
         let front = shown.last().copied();
@@ -527,6 +556,26 @@ impl Toasts {
                 None if run => item.deadline = item.remaining.map(|remaining| now + remaining),
                 _ => {}
             }
+        }
+    }
+
+    fn on_screen(&self, item: &Item) -> bool {
+        item.leaving.is_none() && !self.covered.contains(&item.toast.id)
+    }
+
+    fn cover(&mut self, covered: HashSet<SharedString>, now: Instant) {
+        self.covered = covered;
+        self.release_hover();
+        self.run_timers(now);
+    }
+
+    fn release_hover(&mut self) {
+        if !self
+            .items
+            .iter()
+            .any(|item| item.leaving.is_some() || self.on_screen(item))
+        {
+            self.hovered = false;
         }
     }
 
@@ -558,15 +607,12 @@ impl Toasts {
     }
 
     fn dismiss(&mut self, id: &str, now: Instant) -> bool {
-        if let Some(index) = self
-            .items
-            .iter()
-            .position(|item| item.toast.id == id && item.automatic())
-        {
+        if let Some(index) = self.items.iter().position(|item| {
+            item.toast.id == id && (item.automatic() || self.covered.contains(&item.toast.id))
+        }) {
             self.items.remove(index);
-            if self.items.is_empty() {
-                self.hovered = false;
-            }
+            self.release_hover();
+            self.run_timers(now);
             return true;
         }
         match self
@@ -635,10 +681,15 @@ impl Toasts {
                 timed_out.extend(item.toast.on_timeout.clone());
             }
         }
-        self.items
-            .retain(|item| item.leaving.is_none_or(|left| now < left + EXIT));
-        if self.items.is_empty() {
-            self.hovered = false;
+        self.items.retain(|item| {
+            item.leaving
+                .is_none_or(|left| now < left + EXIT && !self.covered.contains(&item.toast.id))
+        });
+        if self.hovered {
+            self.release_hover();
+            if !self.hovered {
+                self.run_timers(now);
+            }
         }
         timed_out
     }
@@ -1415,7 +1466,10 @@ fn toast_shadow(window: &Window) -> Vec<BoxShadow> {
 impl Render for Toasts {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = Instant::now();
-        if let Some(item) = self.items.last_mut()
+        if let Some(item) = self
+            .items
+            .iter_mut()
+            .rfind(|item| !self.covered.contains(&item.toast.id))
             && item.automatic()
             && item.leaving.is_none()
             && item.counting.is_none()
@@ -1424,15 +1478,13 @@ impl Render for Toasts {
             self.watch(cx);
         }
         let colors = theme(window);
-        if self
-            .items
-            .iter()
-            .any(|item| item.deadline.is_some() || item.counting.is_some())
-        {
+        if self.items.iter().any(|item| {
+            self.on_screen(item) && (item.deadline.is_some() || item.counting.is_some())
+        }) {
             window.request_animation_frame();
         }
         let live = (0..self.items.len())
-            .filter(|&index| self.items[index].leaving.is_none())
+            .filter(|&index| self.on_screen(&self.items[index]))
             .collect::<Vec<_>>();
         let visible = &live[live.len().saturating_sub(VISIBLE)..];
         let first = visible.first().copied().unwrap_or(0);
@@ -1499,14 +1551,31 @@ impl Render for Toasts {
                 )
                 .into_any_element()
         });
+        let toasts = cx.entity();
         canvas(
             move |bounds, window, cx| {
+                let window_id = window.window_handle().window_id();
                 let kept = cx
                     .global::<KeptClear>()
                     .0
                     .borrow_mut()
-                    .remove(&window.window_handle().window_id())
+                    .remove(&window_id)
                     .unwrap_or_default();
+                let covered = cx
+                    .global::<Covered>()
+                    .0
+                    .borrow_mut()
+                    .remove(&window_id)
+                    .unwrap_or_default();
+                if toasts.read(cx).covered != covered {
+                    cx.defer(move |cx| {
+                        toasts.update(cx, |toasts, cx| {
+                            toasts.cover(covered, Instant::now());
+                            toasts.watch(cx);
+                            cx.notify();
+                        })
+                    });
+                }
                 stack.map(|mut stack| {
                     let corner = bounds.bottom_right() - point(EDGE, bottom_gap(bounds, kept));
                     let size = stack.layout_as_root(gpui::AvailableSpace::min_size(), window, cx);
@@ -1559,6 +1628,7 @@ mod tests {
             items: Vec::new(),
             hovered: false,
             hidden: false,
+            covered: HashSet::new(),
             ticker: None,
         }
     }
@@ -1675,6 +1745,25 @@ mod tests {
         toasts.insert(Toast::success("Copied").id("copied"), at(64));
         toasts.expire(at(67));
         assert!(showing(&toasts).is_empty());
+    }
+
+    #[gpui::test]
+    fn closing_the_last_toast_on_screen_restarts_the_timers_beside_a_covered_one(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let start = cx.executor().now();
+        let at = |seconds: u64| start + Duration::from_secs(seconds);
+        let mut toasts = store();
+        toasts.insert(Toast::warning("Transcription stopped").id("retry"), start);
+        toasts.insert(Toast::info("Saved").id("saved"), start);
+        toasts.cover(HashSet::from(["retry".into()]), start);
+        toasts.hover(true, at(1));
+        assert!(toasts.dismiss("saved", at(1)));
+        toasts.expire(at(2));
+        toasts.insert(Toast::info("Copied").id("copied"), at(2));
+        toasts.expire(at(7));
+        assert!(!toasts.showing("copied"));
+        assert!(!toasts.showing("retry"));
     }
 
     #[gpui::test]

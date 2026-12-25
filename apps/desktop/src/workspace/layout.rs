@@ -427,7 +427,7 @@ impl Render for WorkspaceView {
             .update(cx, |note, cx| note.dock(note_dock, window, cx));
         let (dock_button, live_transcript) = if on_note {
             note_dock
-        } else if !self.recording.is_empty() {
+        } else if self.recording.iter().any(|id| !self.undo_offered(id)) {
             (None, None)
         } else {
             let label = crate::i18n::t_resolved("Record", cx);

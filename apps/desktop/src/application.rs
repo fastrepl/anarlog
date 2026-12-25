@@ -1077,6 +1077,27 @@ impl ApplicationView {
                 background,
                 outcome,
             } => (session.clone(), setup, background, outcome),
+            CaptureEvent::Abandoned {
+                session,
+                transcribed,
+            } => {
+                lock::capture_ended(session, cx);
+                self.capture_notice.take_if(|notice| notice == session);
+                if *transcribed {
+                    self.workspace
+                        .update(cx, |workspace, cx| workspace.finish_abandoned(session, cx));
+                } else {
+                    self.workspace.update(cx, |workspace, cx| {
+                        workspace.abandoned_unfinished(session, cx)
+                    });
+                }
+                return;
+            }
+            CaptureEvent::Recovered(session) => {
+                self.workspace
+                    .update(cx, |workspace, cx| workspace.finish_abandoned(session, cx));
+                return;
+            }
         };
         self.remember_recording(&session, cx);
         lock::capture_ended(&session, cx);
@@ -1113,6 +1134,10 @@ impl ApplicationView {
             );
             self.audio_stopped(stopped_at_ms, cx);
         }
+        self.meeting_completed(session, cx);
+    }
+
+    fn meeting_completed(&mut self, session: SessionId, cx: &mut Context<Self>) {
         crate::meeting::automation::capture_completed(cx);
         if !self.closing && !self.shutdown_begun() {
             crate::meeting::upload::Uploads::global(cx).update(cx, |uploads, cx| {
@@ -1748,6 +1773,9 @@ impl ApplicationView {
                 document,
             } => self.open_editor(session_id.clone(), document.clone(), window, cx),
             WorkspaceEvent::Meeting(intent) => self.open_meeting(intent.clone(), window, cx),
+            WorkspaceEvent::MeetingCompleted(session) => {
+                self.meeting_completed(session.clone(), cx)
+            }
             WorkspaceEvent::Product(route) => self.open_product(route.clone(), window, cx),
         }
     }

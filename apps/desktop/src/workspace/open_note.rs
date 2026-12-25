@@ -185,6 +185,7 @@ pub struct NoteView {
     audio: Option<PathBuf>,
     audio_task: Option<Task<()>>,
     batch: Option<Job>,
+    retrying: bool,
     menu_note_content: bool,
     transcript_events: Vec<Subscription>,
     transcript_state: (bool, bool),
@@ -291,6 +292,7 @@ struct Details {
     memo: (String, String),
     event_ended: bool,
     has_transcript: bool,
+    awaits_retry: bool,
     summaries: Vec<DocumentSnapshot>,
     summary_meta: HashMap<Arc<str>, (Arc<str>, Arc<str>)>,
     event_text: String,
@@ -849,6 +851,7 @@ impl NoteView {
             audio: None,
             audio_task: None,
             batch: None,
+            retrying: false,
             menu_note_content: false,
             transcript_events: Vec::new(),
             transcript_state: (false, false),
@@ -1374,6 +1377,13 @@ impl NoteView {
                 .job(&session.summary.id)
                 .cloned()
         });
+        let retrying = self
+            .session_id()
+            .is_some_and(|session| Uploads::global(cx).read(cx).retrying(session));
+        if retrying != self.retrying {
+            self.retrying = retrying;
+            cx.notify();
+        }
         if batch != self.batch {
             if matches!(batch, Some(Job::Running { .. })) {
                 self.stopped = false;
@@ -1777,6 +1787,8 @@ impl NoteView {
                EXISTS (SELECT 1 FROM transcripts t WHERE t.session_id = s.id AND t.deleted_at IS NULL
                  AND CASE WHEN json_valid(t.words_json) THEN json_array_length(t.words_json) ELSE 0 END > 0
                ) AS has_transcript,
+               EXISTS (SELECT 1 FROM app_settings a WHERE a.id = 'capture_retry:' || s.id
+               ) AS awaits_retry,
                (SELECT json_object('body', m.body, 'body_format', m.body_format)
                 FROM session_documents m WHERE m.session_id = s.id AND m.kind = 'note'
                   AND m.deleted_at IS NULL
@@ -1909,6 +1921,7 @@ impl NoteView {
                 .is_some_and(|ended| ended <= chrono::Utc::now()),
             has_transcript: row["has_transcript"].as_i64().unwrap_or(0) != 0
                 || row["has_transcript"].as_bool().unwrap_or(false),
+            awaits_retry: row["awaits_retry"].as_i64() == Some(1),
             summaries,
         };
     }
@@ -1931,7 +1944,11 @@ impl NoteView {
         };
         let transcript = self.transcript_state.0
             || self.mode != SessionMode::Active
-                && (self.has_recording() || !inactive || self.batch.is_some());
+                && (self.has_recording()
+                    || self.details.awaits_retry
+                    || self.retrying
+                    || !inactive
+                    || self.batch.is_some());
         note_tabs(&ids, transcript)
     }
 
@@ -5268,6 +5285,32 @@ mod tests {
             assert!(note.tabs().contains(&NoteTab::Transcript));
         });
         assert!(cx.debug_bounds("record-note").is_none());
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_note_offers_retry_when_its_interrupted_recording_is_all_it_has(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use futures::executor::block_on;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, cx) = recording_workspace(cx, directory.path());
+        install_recording_services(&runtime, directory.path(), cx);
+        let note = workspace.read_with(cx, |view, _| view.note().clone());
+        let open = block_on(runtime.create_note("Weekly sync".into()).unwrap().receive()).unwrap();
+        let session = open.summary.id.clone();
+        execute(
+            &runtime,
+            "INSERT INTO app_settings (id, value_json) VALUES ('capture_retry:' || ?, ?)",
+            vec![json!(session.0), json!(r#"["chunk"]"#)],
+        );
+        workspace.update(cx, |view, cx| view.open_session(session, cx));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.tabs().contains(&NoteTab::Transcript))
+        });
+        note.update(cx, |note, cx| note.select_transcript_tab(cx));
+        settle(cx, |cx| cx.debug_bounds("transcript-retry").is_some());
         block_on(runtime.shutdown()).unwrap();
     }
 
