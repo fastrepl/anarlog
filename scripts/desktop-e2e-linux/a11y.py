@@ -150,14 +150,16 @@ class Driver:
 
         settled(act)
 
-    def type_into(self, selector, text):
-        """Replace a text field's contents the way a user would, then press Return."""
-
+    def focus(self, selector):
         def act():
             self.reveal(selector)
             self.locator(selector).first().focus()
 
         settled(act)
+
+    def type_into(self, selector, text):
+        """Replace a text field's contents the way a user would, then press Return."""
+        self.focus(selector)
         time.sleep(0.2)
         self.input.chord("a", ["Ctrl"])
         self.input.type_text(text)
