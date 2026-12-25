@@ -25,11 +25,14 @@ use crate::{
     },
     ui::{
         a11y::Accessible,
+        components::Button,
         input::{InputEvent, TextInput},
         theme::{MEDIUM, Theme, radius, theme},
     },
     workspace::{contacts::facehash, resource_list as list},
 };
+
+pub(super) use crate::ui::components::ButtonVariant as Variant;
 
 type Load<T> = Option<std::result::Result<T, String>>;
 
@@ -1417,15 +1420,6 @@ fn logo_data_url(bytes: &[u8]) -> anyhow::Result<String> {
     Ok(url)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Variant {
-    Primary,
-    Outline,
-    Ghost,
-    Destructive,
-    OutlineDestructive,
-}
-
 pub(super) fn button(
     id: impl Into<gpui::ElementId>,
     label: impl Into<SharedString>,
@@ -1434,62 +1428,14 @@ pub(super) fn button(
     icon: Option<&'static str>,
     enabled: bool,
     colors: &Theme,
-) -> Stateful<Div> {
-    let (background, foreground, hover) = match variant {
-        Variant::Primary => (
-            Some(colors.primary),
-            colors.primary_foreground,
-            colors.primary.opacity(0.9),
-        ),
-        Variant::Destructive => (
-            Some(colors.destructive),
-            colors.destructive_foreground,
-            colors.destructive.opacity(0.9),
-        ),
-        Variant::Outline => (Some(colors.background), colors.foreground, colors.accent),
-        Variant::OutlineDestructive => (
-            Some(colors.background),
-            colors.foreground,
-            colors.destructive.opacity(0.1),
-        ),
-        Variant::Ghost => (None, colors.foreground, colors.accent),
-    };
-    let outline = matches!(variant, Variant::Outline | Variant::OutlineDestructive);
-    let destructive = colors.destructive;
-    div()
-        .id(id)
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap_2()
-        .rounded(radius::FULL)
-        .font_weight(MEDIUM)
-        .text_color(foreground)
-        .when(small, |view| view.h(px(28.)).px_3().text_xs())
-        .when(!small, |view| view.h(px(36.)).px_4().text_sm())
-        .when_some(background, |view, background| view.bg(background))
-        .when(variant != Variant::Ghost, |view| view.shadow_xs())
-        .when(outline, |view| view.border_1().border_color(colors.input))
-        .when_some(icon, |view, icon| {
-            view.child(controls::icon(
-                icon,
-                if small { 14. } else { 16. },
-                foreground,
-            ))
+) -> Button {
+    Button::new(id, variant, colors)
+        .when(!small, Button::large)
+        .when_some(icon, |button, icon| {
+            button.icon(icon, if small { 14. } else { 16. })
         })
         .child(label.into())
-        .when(!enabled, |view| view.opacity(0.5))
-        .when(enabled, |view| {
-            view.cursor_pointer().hover(move |style| {
-                let style = style.bg(hover);
-                if variant == Variant::OutlineDestructive {
-                    style.border_color(destructive).text_color(destructive)
-                } else {
-                    style
-                }
-            })
-        })
+        .disabled(!enabled)
 }
 
 fn waiting_record<'a>(

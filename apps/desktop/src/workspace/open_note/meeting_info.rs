@@ -31,7 +31,7 @@ use crate::{
         widgets::spinner,
     },
     ui::{
-        components::floating,
+        components::{Button, ButtonVariant, floating},
         input::{InputEvent, TextInput, TitleDate},
         theme::{MEDIUM, Theme, radius, theme},
     },
@@ -1431,23 +1431,8 @@ impl MeetingInfo {
                                 .child(div().min_w_0().truncate().child(domain)),
                         )
                         .child(
-                            div()
-                                .id("join-meeting")
+                            Button::new("join-meeting", ButtonVariant::Primary, &colors)
                                 .a11y_link("Join")
-                                .h(px(28.))
-                                .px_3()
-                                .rounded(radius::FULL)
-                                .flex()
-                                .flex_shrink_0()
-                                .items_center()
-                                .justify_center()
-                                .bg(colors.primary)
-                                .text_color(colors.primary_foreground)
-                                .text_xs()
-                                .font_weight(MEDIUM)
-                                .shadow_xs()
-                                .cursor_pointer()
-                                .hover(move |style| style.bg(colors.primary.opacity(0.9)))
                                 .child("Join")
                                 .on_click(move |_, _, cx| cx.open_url(&link)),
                         ),
