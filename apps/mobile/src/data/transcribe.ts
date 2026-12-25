@@ -101,7 +101,7 @@ type TranscriptionJob = {
 };
 
 type TranscriptionJobEvent =
-  | { type: "admitted"; task: Promise<void> }
+  | { type: "admitted"; task: Promise<void>; manual?: boolean }
   | { type: "cleared" | "completed" | "settled" }
   | { type: "language_unsupported"; language: string }
   | { type: "failed"; code: string };
@@ -121,7 +121,12 @@ export function nextTranscriptionJob(
 ): TranscriptionJob | null {
   switch (event.type) {
     case "admitted":
-      return { ...job, status: { state: "running" }, task: event.task };
+      return {
+        ...job,
+        status: { state: "running" },
+        task: event.task,
+        ...(event.manual && { retryBlocked: false }),
+      };
     case "cleared":
       return retainedJob({ ...job, status: { state: "idle" } });
     case "completed":
@@ -1112,7 +1117,11 @@ export function transcribeSession(
     dispatch(sessionId, { type: "settled" });
     finishOnDeviceTranscription(sessionId);
   });
-  dispatch(sessionId, { type: "admitted", task });
+  dispatch(sessionId, {
+    type: "admitted",
+    task,
+    manual: options?.automatic !== true,
+  });
   return task;
 }
 

@@ -303,6 +303,48 @@ test("a recording past Gemini Transcribe 1's speaker label limit is kept untrans
   assert.equal(await attempt("gemini-transcribe-1", 0, recorded), 1);
 });
 
+test("retrying a too-long recording by hand lets the new model's result decide automatic retries", async (t) => {
+  const previous = fixture.provider;
+  t.after(() => {
+    fixture.provider = previous;
+    fixture.requestError = null;
+    fixture.files.clear();
+    fixture.uploaded = [];
+  });
+  fixture.sessionId = "gemini-too-long-switched";
+  fixture.pending = true;
+  fixture.audioSeconds = 1_740;
+  fixture.files.set(
+    `/synthetic/sessions/${fixture.sessionId}/audio.wav`,
+    new Uint8Array(1024),
+  );
+  const select = (model) => {
+    fixture.provider = {
+      provider: "google_generative_ai",
+      model,
+      apiKey: "synthetic-key",
+    };
+  };
+  const requests = fixture.requests;
+
+  select("gemini-transcribe-1");
+  await transcribeSession(fixture.sessionId);
+  await transcribeSession(fixture.sessionId);
+  select("gemini-3.5-transcribe");
+  await retryPendingTranscriptions();
+  assert.equal(fixture.requests, requests);
+
+  fixture.requestError = new Error("synthetic network failure");
+  await transcribeSession(fixture.sessionId);
+  assert.equal(fixture.requests, requests + 1);
+  assert.equal(fixture.pending, true);
+
+  fixture.requestError = null;
+  await retryPendingTranscriptions();
+  assert.equal(fixture.requests, requests + 2);
+  assert.equal(fixture.pending, false);
+});
+
 test("Scaleway transcripts keep estimated timings distinct from provider words", async (t) => {
   const previous = fixture.provider;
   t.after(() => {
