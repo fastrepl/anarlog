@@ -9952,6 +9952,18 @@ mod tests {
             back.center().y,
             "{button:?} beside {back:?}"
         );
+        let profile = tempfile::tempdir().unwrap();
+        cx.update(|window, cx| {
+            cx.set_global(crate::zoom::Zoom::load_or(
+                profile.path().join("zoom"),
+                Some("2".into()),
+            ));
+            assert_eq!(crate::zoom::factor(cx), 2.);
+            window.refresh();
+        });
+        cx.run_until_parked();
+        let zoomed = cx.debug_bounds("add-model").expect("Add model at 200%");
+        assert!(zoomed.top() >= px(0.), "{zoomed:?} is cut off at the top");
         let listed = |pane: &gpui::Entity<super::super::ProductPane>,
                       cx: &mut gpui::VisualTestContext| {
             pane.read_with(cx, |pane, cx| {
