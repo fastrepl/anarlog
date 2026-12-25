@@ -1,4 +1,4 @@
-use std::{collections::HashSet, sync::Arc};
+use std::{cell::RefCell, collections::HashSet, rc::Rc, sync::Arc};
 
 use crate::ui::a11y::Accessible;
 use crate::ui::components::{Button, ButtonVariant};
@@ -20,6 +20,9 @@ use crate::meeting::{
 };
 use crate::ui::theme::{Theme, monospace_font, radius, theme};
 
+mod marquee;
+use marquee::{Marquee, UpcomingRows};
+
 const LABEL_HEIGHT: f32 = 16.;
 const SECTION_GAP: f32 = 24.;
 const FADE_HEIGHT: f32 = 28.;
@@ -35,6 +38,8 @@ pub struct LibraryView {
     timeline: Timeline,
     keys: Vec<RowKey>,
     selection: Selection,
+    marquee: Option<Marquee>,
+    upcoming_rows: Rc<RefCell<UpcomingRows>>,
     active: Option<SessionId>,
     recording: HashSet<SessionId>,
     opening: Option<Arc<str>>,
@@ -118,7 +123,7 @@ pub enum OpenNote {
 }
 impl EventEmitter<OpenNote> for LibraryView {}
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Selection {
     ids: HashSet<SessionId>,
     anchor: Option<SessionId>,
@@ -220,6 +225,8 @@ impl LibraryView {
             timeline: Timeline::default(),
             keys: Vec::new(),
             selection: Selection::default(),
+            marquee: None,
+            upcoming_rows: Rc::default(),
             active: None,
             recording: HashSet::new(),
             opening: None,
@@ -348,23 +355,29 @@ impl LibraryView {
             .take_while(|(a, b)| a == b)
             .count();
         let (replaced, inserted) = (prefix..old.len() - suffix, keys.len() - prefix - suffix);
+        let moved = |at: ListOffset| {
+            if at.item_ix < replaced.start {
+                at
+            } else if at.item_ix >= replaced.end {
+                ListOffset {
+                    item_ix: at.item_ix - replaced.len() + inserted,
+                    ..at
+                }
+            } else {
+                ListOffset {
+                    item_ix: replaced.start,
+                    offset_in_item: px(0.),
+                }
+            }
+        };
+        if let Some(marquee) = &mut self.marquee {
+            marquee.origin = moved(marquee.origin);
+        }
         if self.timeline.rows.is_empty() || inserted > BULK_ROWS {
             self.scroll
                 .reset_with_uniform_height(keys.len(), px(NOTE_ROW_HEIGHT));
             if !old.is_empty() {
-                self.scroll.scroll_to(if top.item_ix < replaced.start {
-                    top
-                } else if top.item_ix >= replaced.end {
-                    ListOffset {
-                        item_ix: top.item_ix - replaced.len() + inserted,
-                        ..top
-                    }
-                } else {
-                    ListOffset {
-                        item_ix: replaced.start,
-                        offset_in_item: px(0.),
-                    }
-                });
+                self.scroll.scroll_to(moved(top));
             }
         } else {
             if !replaced.is_empty() || inserted > 0 {
@@ -386,6 +399,7 @@ impl LibraryView {
     }
 
     pub fn set_active(&mut self, active: Option<SessionId>, cx: &mut Context<Self>) {
+        self.marquee = None;
         if self.active != active {
             self.active = active;
             self.reveal_active = self.active.is_some();
@@ -633,7 +647,30 @@ impl LibraryView {
         } else {
             px(0.)
         };
+        let measured = self.upcoming_rows.clone();
+        let card = card.relative().child(
+            canvas(
+                move |bounds, _, _| {
+                    *measured.borrow_mut() = UpcomingRows {
+                        top: bounds.top(),
+                        rows: Vec::new(),
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        );
         card.children(days.into_iter().enumerate().map(|(index, day)| {
+            let measured = self.upcoming_rows.clone();
+            let ids: Vec<_> = day
+                .items
+                .iter()
+                .map(|&item| match self.timeline.items[item].source {
+                    Source::Session(index) => Some(self.page.items[index].id.clone()),
+                    Source::Event(_) => None,
+                })
+                .collect();
             let date = day.date;
             let (name, caption) = upcoming_date(date, today);
             div()
@@ -692,11 +729,23 @@ impl LibraryView {
                         ),
                 )
                 .child(
-                    div().flex_1().min_w_0().flex().flex_col().children(
-                        day.items
-                            .iter()
-                            .map(|&item| self.upcoming_entry(item, colors, cx)),
-                    ),
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .on_children_prepainted(move |bounds, _, _| {
+                            measured.borrow_mut().rows.extend(
+                                ids.iter()
+                                    .zip(bounds)
+                                    .filter_map(|(id, bounds)| Some((id.clone()?, bounds))),
+                            )
+                        })
+                        .children(
+                            day.items
+                                .iter()
+                                .map(|&item| self.upcoming_entry(item, colors, cx)),
+                        ),
                 )
         }))
         .into_any_element()
@@ -1534,6 +1583,7 @@ impl Render for LibraryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.centre_row(window);
         self.step_scroll_to_top(window, cx);
+        self.update_marquee(window, cx);
         let colors = theme(window);
         let remaining = self.remaining_scroll();
         let scroll = self.scroll.clone();
@@ -1548,6 +1598,13 @@ impl Render for LibraryView {
             .relative()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                if this.marquee_dragging() {
+                    if event.keystroke.key == "escape" {
+                        this.cancel_marquee(cx);
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
                 if let Some(menu) = &this.menu {
                     let count = menu.labels(cx).len();
                     match event.keystroke.key.as_str() {
@@ -2125,7 +2182,7 @@ mod tests {
         );
     }
 
-    fn note(id: &str, at: chrono::DateTime<Utc>) -> desktop_runtime::SessionSummary {
+    pub(super) fn note(id: &str, at: chrono::DateTime<Utc>) -> desktop_runtime::SessionSummary {
         let at: Arc<str> = at.to_rfc3339().into();
         desktop_runtime::SessionSummary {
             id: SessionId(id.into()),
