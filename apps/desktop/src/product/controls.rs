@@ -10,6 +10,7 @@ use crate::ui::a11y::Accessible;
 use crate::ui::components::{Button, ButtonVariant};
 use crate::ui::direction::{Directional, along_reading, top_leading, top_trailing};
 use crate::ui::theme::{Theme, radius};
+use crate::ui::wrapped_text::wrapped_text;
 
 pub const CONTROL_WIDTH: f32 = 192.;
 
@@ -38,7 +39,7 @@ pub fn section_title(title: impl Into<SharedString>) -> Stateful<Div> {
         .text_size(px(16.))
         .line_height(px(24.))
         .font_weight(gpui::FontWeight::SEMIBOLD)
-        .child(title)
+        .child(wrapped_text(title))
 }
 
 pub fn description(text: impl Into<SharedString>, colors: &Theme) -> Stateful<Div> {
@@ -49,7 +50,7 @@ pub fn description(text: impl Into<SharedString>, colors: &Theme) -> Stateful<Di
         .text_xs()
         .line_height(px(16.))
         .text_color(colors.muted_foreground)
-        .child(text)
+        .child(wrapped_text(text))
 }
 
 pub fn setting_row(
@@ -96,7 +97,7 @@ pub fn locked_setting_row(
                         .text_sm()
                         .line_height(px(20.))
                         .font_weight(crate::ui::theme::MEDIUM)
-                        .child(title),
+                        .child(wrapped_text(title)),
                 )
                 .when_some(detail, |view, detail| {
                     view.child(
@@ -104,7 +105,7 @@ pub fn locked_setting_row(
                             .text_xs()
                             .line_height(px(16.))
                             .text_color(colors.muted_foreground)
-                            .child(detail),
+                            .child(wrapped_text(detail)),
                     )
                 })
                 .when_some(lock, |view, lock| {
@@ -209,7 +210,7 @@ pub fn lock_banner(text: impl Into<SharedString>, colors: &Theme) -> Stateful<Di
         .text_sm()
         .line_height(px(20.))
         .child(icon("product/LockPasswordIcon.svg", 14., colors.muted_foreground).mt(px(3.)))
-        .child(div().flex_1().min_w_0().child(text))
+        .child(div().flex_1().min_w_0().child(wrapped_text(text)))
 }
 
 pub fn nested(colors: &Theme) -> Div {
