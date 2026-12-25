@@ -20,6 +20,7 @@ use gpui::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
+use super::direction::is_rtl;
 use super::{
     caret::Caret,
     text::TextBuffer,
@@ -1688,7 +1689,12 @@ impl TextInput {
                     .text_system()
                     .shape_line(text, self.text_size, &runs, None)
             });
-        let origin = point(bounds.left() - self.scroll, bounds.top());
+        let indent = if is_rtl() {
+            (available - line.width).max(px(0.))
+        } else {
+            px(0.)
+        };
+        let origin = point(bounds.left() + indent - self.scroll, bounds.top());
         let line_bounds = Bounds::new(origin, bounds.size);
         {
             let mut a11y = self.a11y_layout.borrow_mut();
@@ -1724,7 +1730,8 @@ impl TextInput {
                     .is_some_and(|caret| caret.read(cx).visible(window)))
         {
             let (left, right) = if self.buffer.text.is_empty() {
-                (px(0.), px(0.))
+                let x = if is_rtl() { line.width } else { px(0.) };
+                (x, x)
             } else {
                 (
                     line.x_for_index(selected.start),
@@ -2905,6 +2912,37 @@ mod tests {
             assert!(up2 <= 11);
             cx.notify();
         });
+    }
+
+    #[gpui::test]
+    fn a_right_to_left_interface_leads_short_input_from_the_right(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        cx.update(|cx| crate::i18n::set_locale("ar", cx));
+        let (input, cx) = cx.add_window_view(|_, cx| {
+            let mut field = TextInput::new("", cx);
+            field.set_text("hello".into(), cx);
+            field
+        });
+        cx.simulate_resize(size(px(300.), px(40.)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        input.update_in(cx, |this, window, cx| {
+            let (bounds, line) = this.layout.clone().unwrap();
+            assert!(line.width > px(0.));
+            assert!((bounds.left() + line.width - px(285.)).abs() < px(1.));
+            let y = bounds.center().y;
+            let mut hit = |x| this.character_index_for_point(point(x, y), window, cx);
+            assert_eq!(hit(px(10.)), Some(0));
+            assert_eq!(hit(px(299.)), Some(5));
+            assert_eq!(hit(bounds.left() + line.x_for_index(3)), Some(3));
+        });
+        input.update(cx, |this, cx| {
+            this.set_text("long ".repeat(80), cx);
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        input.read_with(cx, |this, _| {
+            assert_eq!(this.layout.as_ref().unwrap().0.left(), px(13.));
+        });
+        cx.update(|_, cx| crate::i18n::set_locale("en", cx));
     }
 
     #[gpui::test]
