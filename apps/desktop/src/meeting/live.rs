@@ -351,6 +351,15 @@ impl LiveState {
             .unwrap_or_default()
     }
 
+    pub fn is_recording(cx: &App) -> bool {
+        Self::global(cx).is_some_and(|state| {
+            state
+                .read(cx)
+                .current()
+                .is_some_and(|live| live.mode == SessionMode::Active)
+        })
+    }
+
     pub(super) fn session_mode(&self, session: &SessionId) -> SessionMode {
         match self.session(session) {
             Some(live) => live.mode,

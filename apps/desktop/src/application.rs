@@ -798,13 +798,10 @@ impl ApplicationView {
     ) {
         use crate::native_events::NativeEvent;
         match event {
-            NativeEvent::NewNote => {
-                self.show_main(window, cx);
-                self.workspace.update(cx, |view, cx| view.create(false, cx));
-            }
             NativeEvent::About => self.show_about(cx),
             NativeEvent::Quit => self.quit_now(window, cx),
             NativeEvent::Action(action) => self.lifecycle_action(action, window, cx),
+            NativeEvent::ToggleRecording => self.toggle_recording(window, cx),
             NativeEvent::DeepLink { raw, .. } => {
                 let link = desktop_runtime::deeplink::DeepLink::parse(&raw);
                 if let Ok(desktop_runtime::deeplink::DeepLink::Integration(callback)) = &link
@@ -2058,6 +2055,42 @@ impl ApplicationView {
     }
 
     fn open_meeting(&mut self, intent: MeetingIntent, _: &mut Window, cx: &mut Context<Self>) {
+        let started = match &intent {
+            MeetingIntent::Start { session_id } => Some(session_id.clone()),
+            MeetingIntent::Stop { .. } => None,
+        };
+        let Some(reply) = self.send_meeting(intent, cx) else {
+            if let Some(session) = started {
+                self.start_answered(&session, cx);
+            }
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let result = host::acknowledged(reply).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(session) = &started {
+                    this.start_answered(session, cx);
+                }
+                match (result, started) {
+                    (Ok(()), Some(session)) => this.join_welcome_demo(session, cx),
+                    (Ok(()), None) => {}
+                    (Err(error), _) => this.capture_failed(&error, cx),
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn start_answered(&mut self, session: &SessionId, cx: &mut Context<Self>) {
+        self.workspace
+            .update(cx, |workspace, cx| workspace.start_answered(session, cx));
+    }
+
+    fn send_meeting(
+        &mut self,
+        intent: MeetingIntent,
+        cx: &mut Context<Self>,
+    ) -> Option<desktop_runtime::Result<host::Reply>> {
         match &intent {
             MeetingIntent::Start { .. } => self.cancel_recording_reminder(cx),
             MeetingIntent::Stop { sessions } => {
@@ -2073,7 +2106,7 @@ impl ApplicationView {
                 crate::i18n::t_resolved("Finish pending work before starting capture.", cx),
                 cx,
             );
-            return;
+            return None;
         }
         let Some(services) = self.services.clone() else {
             match &self.startup_error {
@@ -2093,30 +2126,13 @@ impl ApplicationView {
                     cx,
                 ),
             }
-            return;
+            return None;
         };
         self.pending_product = None;
-        let reply = match &intent {
-            MeetingIntent::Start { session_id } => host::start(&services, session_id.clone()),
-            MeetingIntent::Stop { sessions } => services.capture.stop_sessions(sessions.clone()),
-        };
-        let started = match intent {
-            MeetingIntent::Start { session_id } => Some(session_id),
-            MeetingIntent::Stop { .. } => None,
-        };
-        cx.spawn(
-            async move |this, cx| match host::acknowledged(reply).await {
-                Ok(()) => {
-                    if let Some(session) = started {
-                        let _ = this.update(cx, |this, cx| this.join_welcome_demo(session, cx));
-                    }
-                }
-                Err(error) => {
-                    let _ = this.update(cx, |this, cx| this.capture_failed(&error, cx));
-                }
-            },
-        )
-        .detach();
+        Some(match intent {
+            MeetingIntent::Start { session_id } => host::start(&services, session_id),
+            MeetingIntent::Stop { sessions } => services.capture.stop_sessions(sessions),
+        })
     }
 
     fn open_product(&mut self, route: ProductRoute, window: &mut Window, cx: &mut Context<Self>) {
@@ -4592,7 +4608,7 @@ mod attachment_pause_tests {
             gauge(&mut visual);
             let workspace = cx.read(|cx| app.app_entity.read(cx).workspace.clone());
             workspace.update(cx, |workspace, cx| {
-                workspace.create(false, cx);
+                workspace.create_note(false, None, "".into(), cx);
                 assert!(workspace.visible_session(cx).is_none());
             });
             cx.run_until_parked();
@@ -4866,6 +4882,86 @@ mod attachment_pause_tests {
         assert!(!restarted(&mut visual), "Later cancels the countdown");
         assert!(visual.read(|cx| !is_showing(ready, cx)));
         block_on(app.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn the_recording_shortcut_stops_what_records_while_start_recording_only_adds_a_note(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::{
+            native_events::NativeEvent, platform::tray::TrayAction, test_support::wait_until,
+        };
+
+        let _capture_lock =
+            futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        let app = start_pause_test_app(cx);
+        let (release, gate) = oneshot::channel();
+        let capture = install_capture(&app, Some(gate), cx);
+        let window = cx.read(|cx| app.app_entity.read(cx).window);
+        let send = |event: NativeEvent, cx: &mut gpui::TestAppContext| {
+            cx.update_window(window, |_, window, cx| {
+                app.app_entity
+                    .update(cx, |app, cx| app.native_event(event, window, cx))
+            })
+            .unwrap();
+        };
+        let reach = |phases: &[Phase], cx: &mut gpui::TestAppContext| {
+            wait_until(cx.executor(), "the capture phase", || {
+                cx.update(|cx| app.app_entity.update(cx, |app, cx| app.native_tick(cx)));
+                phases.contains(&capture.take_update(u64::MAX).phase)
+            });
+        };
+        let notes = || {
+            futures::executor::block_on(
+                app.runtime
+                    .submit(|services| async move {
+                        sqlx::query_scalar::<_, i64>(
+                            "SELECT COUNT(*) FROM sessions WHERE deleted_at IS NULL",
+                        )
+                        .fetch_one(services.db.pool())
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+        let before = notes();
+        let stopped = [Phase::Idle, Phase::Failed];
+
+        send(NativeEvent::ToggleRecording, cx);
+        reach(&[Phase::Loading], cx);
+        send(NativeEvent::ToggleRecording, cx);
+        release.send(()).unwrap();
+        reach(&stopped, cx);
+        assert!(capture.active_capture().is_none());
+        assert_eq!(notes(), before + 1);
+
+        send(NativeEvent::ToggleRecording, cx);
+        reach(&[Phase::Listening], cx);
+        assert_eq!(notes(), before + 2);
+        let recording = capture.take_update(u64::MAX).session;
+
+        send(NativeEvent::Action(TrayAction::StartMeeting), cx);
+        wait_until(cx.executor(), "a plain note", || notes() == before + 3);
+        cx.run_until_parked();
+        assert_eq!(settled(&capture), (Phase::Listening, recording.clone()));
+        assert_ne!(
+            cx.read(|cx| app
+                .app_entity
+                .read(cx)
+                .workspace()
+                .read(cx)
+                .visible_session(cx)),
+            recording
+        );
+
+        send(NativeEvent::ToggleRecording, cx);
+        reach(&stopped, cx);
+        assert!(capture.active_capture().is_none());
+        assert_eq!(notes(), before + 3);
+        futures::executor::block_on(app.runtime.shutdown()).unwrap();
     }
 
     #[gpui::test]

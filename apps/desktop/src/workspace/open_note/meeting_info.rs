@@ -1246,6 +1246,7 @@ impl MeetingInfo {
                 round_button("edit-date", "workspace/PencilIcon.svg", colors)
                     .a11y_button(edit_date.text)
                     .a11y_language(edit_date.locale)
+                    .hover(move |style| style.bg(colors.accent).text_color(colors.foreground))
                     .on_click(cx.listener(|this, _, window, cx| this.edit_date(window, cx))),
             )
             .into_any_element()
@@ -1957,7 +1958,6 @@ fn round_button(id: &'static str, path: &'static str, colors: Theme) -> gpui::St
         .justify_center()
         .text_color(muted)
         .cursor_pointer()
-        .hover(move |style| style.bg(colors.accent).text_color(colors.foreground))
         .child(
             icon(path, 16., muted)
                 .group_hover(id, move |style| style.text_color(colors.foreground)),
@@ -2760,9 +2760,9 @@ mod tests {
         let created_at = open.summary.created_at.clone();
         let (note, cx) = cx
             .add_window_view(|window, cx| super::super::NoteView::new(runtime.clone(), window, cx));
-        note.update(cx, |note, cx| {
+        note.update_in(cx, |note, window, cx| {
             note.show(open, cx);
-            note.open_meeting_info(cx);
+            note.open_meeting_info(window, cx);
         });
         let info = note.read_with(cx, |note, _| note.meeting_info.as_ref().unwrap().0.clone());
         cx.update(|window, cx| info.update(cx, |info, cx| info.edit_date(window, cx)));
@@ -2855,13 +2855,13 @@ mod tests {
         futures::executor::block_on(runtime.rename_session(renamed).unwrap().receive()).unwrap();
         let (note, cx) = cx
             .add_window_view(|window, cx| super::super::NoteView::new(runtime.clone(), window, cx));
-        note.update(cx, |note, cx| {
+        note.update_in(cx, |note, window, cx| {
             note.show(open, cx);
             if let Some(draft) = draft {
                 note.title
                     .update(cx, |title, cx| title.set_text(draft.into(), cx));
             }
-            note.open_meeting_info(cx);
+            note.open_meeting_info(window, cx);
         });
         let info = note.read_with(cx, |note, _| note.meeting_info.as_ref().unwrap().0.clone());
         cx.update(|window, cx| info.update(cx, |info, cx| info.edit_date(window, cx)));

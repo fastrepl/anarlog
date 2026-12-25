@@ -26,50 +26,8 @@ use super::store::{statement, string};
 pub type RecoveryResolver =
     Arc<dyn Fn(SessionId, PathBuf) -> BoxFuture<'static, Result<BatchParams>> + Send + Sync>;
 
-struct PendingDeletionState {
-    holds: BTreeMap<String, usize>,
-    epoch: u64,
-}
-
-static PENDING_DELETIONS: std::sync::Mutex<PendingDeletionState> =
-    std::sync::Mutex::new(PendingDeletionState {
-        holds: BTreeMap::new(),
-        epoch: 0,
-    });
-
-pub(crate) struct PendingDeletionHold(String);
-
-impl PendingDeletionHold {
-    pub(crate) fn acquire(session: &SessionId) -> Self {
-        let mut state = PENDING_DELETIONS
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        state.epoch = state.epoch.wrapping_add(1);
-        *state.holds.entry(session.0.to_string()).or_insert(0) += 1;
-        Self(session.0.to_string())
-    }
-}
-
-impl Drop for PendingDeletionHold {
-    fn drop(&mut self) {
-        let mut state = PENDING_DELETIONS
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        state.epoch = state.epoch.wrapping_add(1);
-        if let Some(count) = state.holds.get_mut(&self.0) {
-            *count -= 1;
-            if *count == 0 {
-                state.holds.remove(&self.0);
-            }
-        }
-    }
-}
-
 pub(crate) fn pending_deletion_epoch(session: &SessionId) -> Option<u64> {
-    let state = PENDING_DELETIONS
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner());
-    (!state.holds.contains_key(session.0.as_ref())).then_some(state.epoch)
+    anlg_db_app::pending_deletion_epoch(&session.0)
 }
 
 #[cfg(test)]

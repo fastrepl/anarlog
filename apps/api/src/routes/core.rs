@@ -30,6 +30,7 @@ pub(crate) fn router(
         anlg_api_subscription::SubscriptionConfig::new(&env.supabase, stripe, loops)
             .with_analytics(analytics.clone())
             .with_durable_cleanup_enabled(env.anarlog_attachment_backup_gc_enabled)
+            .with_slack_alert_webhook_url(env.slack_alert_anarlog_webhook_url.clone())
     });
     use anlg_api_nango::NangoIntegrationId;
     let nango_webhook_routes = match nango_config.clone() {

@@ -524,14 +524,7 @@ impl ApplicationView {
             TrayAction::Open => self.show_main(window, cx),
             TrayAction::StartMeeting => {
                 self.show_main(window, cx);
-                if self.writers_paused || self.closing {
-                    self.status(
-                        crate::i18n::t_resolved("Finish pending work before starting capture.", cx),
-                        cx,
-                    );
-                } else {
-                    self.workspace.update(cx, |view, cx| view.create(true, cx));
-                }
+                self.new_recording(cx);
             }
             TrayAction::Settings => {
                 self.show_main(window, cx);
@@ -564,6 +557,35 @@ impl ApplicationView {
             }
             TrayAction::Quit => self.quit_now(window, cx),
             TrayAction::Agenda(id) => self.open_agenda_event(id, window, cx),
+        }
+    }
+
+    pub(super) fn toggle_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.capture_phase() {
+            Some((Phase::Loading | Phase::Listening, Some(session), _)) => self.open_meeting(
+                MeetingIntent::Stop {
+                    sessions: vec![session],
+                },
+                window,
+                cx,
+            ),
+            _ => self.lifecycle_action(TrayAction::StartMeeting, window, cx),
+        }
+    }
+
+    pub(super) fn new_recording(&mut self, cx: &mut Context<Self>) {
+        if self.writers_paused || self.closing {
+            self.status(
+                crate::i18n::t_resolved("Finish pending work before starting capture.", cx),
+                cx,
+            );
+            return;
+        }
+        if self.product.is_some() {
+            self.leave_product(crate::workspace::navigation::Route::Home, cx);
+        }
+        if self.product.is_none() {
+            self.workspace.update(cx, |view, cx| view.new_recording(cx));
         }
     }
 
