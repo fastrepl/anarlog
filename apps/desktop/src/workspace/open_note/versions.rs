@@ -290,6 +290,7 @@ impl NoteView {
         };
         self.versions.memo_conflict = editor.read(cx).save_conflict();
         self.versions.memo_observer = Some(cx.observe(&editor, |this, editor, cx| {
+            this.sync_opened_meeting(cx);
             let conflict = editor.read(cx).save_conflict();
             if conflict != this.versions.memo_conflict || editor.read(cx).load_failed() {
                 this.versions.memo_conflict = conflict;
