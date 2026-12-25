@@ -115,24 +115,29 @@ impl Panel {
 }
 
 pub fn size(panel: &Panel, cx: &App) -> Size<Pixels> {
+    size_within(panel, super::window::available_width(cx), cx)
+}
+
+fn size_within(panel: &Panel, available: Option<Pixels>, cx: &App) -> Size<Pixels> {
+    let bar_width = bar_width(panel, available, cx);
     let transcript = if panel.expanded_view() {
         TRANSCRIPT_HEIGHT
     } else {
         0.
     };
     gpui::size(
-        px(bar_width(panel, cx) + SHADOW_X * 2.),
-        px(SHADOW_TOP + transcript + bar_height(error_lines(panel, cx)) + SHADOW_BOTTOM),
+        px(bar_width + SHADOW_X * 2.),
+        px(SHADOW_TOP + transcript + bar_height(error_lines(panel, bar_width, cx)) + SHADOW_BOTTOM),
     )
 }
 
-fn bar_width(panel: &Panel, cx: &App) -> f32 {
+fn bar_width(panel: &Panel, available: Option<Pixels>, cx: &App) -> f32 {
     let text = shaped_width(
         &WindowTextSystem::new(cx.text_system().clone()),
         panel.recording_hint(cx),
     );
     let wanted = text.as_f32().ceil() + EXPAND_SPACE + BAR_WIDTH - text_width(BAR_WIDTH);
-    let available = super::window::available_width(cx).map_or(f32::INFINITY, |width| {
+    let available = available.map_or(f32::INFINITY, |width| {
         (width.as_f32() / crate::zoom::factor(cx) - SHADOW_X * 2.).floor()
     });
     wanted.min(available).max(BAR_WIDTH)
@@ -152,14 +157,14 @@ fn shaped_width(text_system: &WindowTextSystem, text: String) -> Pixels {
         .width
 }
 
-fn error_lines(panel: &Panel, cx: &App) -> usize {
+fn error_lines(panel: &Panel, bar_width: f32, cx: &App) -> usize {
     let Some(error) = &panel.error else {
         return 1;
     };
     let mut wrapper = cx
         .text_system()
         .line_wrapper(TextStyle::default().font(), px(TEXT_SIZE));
-    let width = px(text_width(bar_width(panel, cx)));
+    let width = px(text_width(bar_width));
     let lines: usize = error
         .lines()
         .map(|line| {
@@ -193,6 +198,7 @@ pub enum BarEvent {
 
 pub struct DictationBar {
     panel: Panel,
+    available: Option<Pixels>,
     hovered: bool,
     stop_hovered: bool,
     pinned: bool,
@@ -354,6 +360,7 @@ impl DictationBar {
     pub fn new(panel: Panel) -> Self {
         Self {
             panel,
+            available: None,
             hovered: false,
             stop_hovered: false,
             pinned: true,
@@ -742,8 +749,11 @@ impl Render for DictationBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let dark = crate::ui::theme::is_dark(window);
         let colors = Colors::new(&theme(window), dark);
-        let bar_width = bar_width(&self.panel, cx);
-        let container = size(&self.panel, cx);
+        if self.available.is_none() {
+            self.available = super::window::available_width(cx);
+        }
+        let bar_width = bar_width(&self.panel, self.available, cx);
+        let container = size_within(&self.panel, self.available, cx);
         if window.viewport_size() != container {
             window.defer(cx, move |window, _| {
                 if !crate::platform::windows::resize_x11_floating_panel(window, container) {
@@ -759,7 +769,7 @@ impl Render for DictationBar {
             && self.overflowing(words, bar_width, window);
         let hint = self.panel.hint(cx);
         let dictation_label = crate::i18n::t_resolved("Dictation", cx);
-        let height = bar_height(error_lines(&self.panel, cx));
+        let height = bar_height(error_lines(&self.panel, bar_width, cx));
         let shadows = vec![
             BoxShadow {
                 color: colors.ambient,
@@ -896,6 +906,8 @@ mod tests {
     #[gpui::test]
     fn the_bar_fits_the_whole_hint_without_leaving_the_display(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| {
+            let display = cx.primary_display().unwrap().visible_bounds().size;
+            let bar_width = |panel: &Panel, cx: &App| bar_width(panel, Some(display.width), cx);
             let short = Panel {
                 shortcut: "F5".into(),
                 ..recording()
@@ -936,9 +948,42 @@ mod tests {
                 shortcut: long.shortcut.repeat(20),
                 ..long
             };
-            let display = cx.primary_display().unwrap().visible_bounds().size;
             assert_eq!(size(&endless, cx).width, display.width);
         });
+    }
+
+    #[gpui::test]
+    fn the_bar_keeps_the_width_of_the_display_it_opened_on(cx: &mut gpui::TestAppContext) {
+        let long = Panel {
+            shortcut: "Ctrl+Alt+Shift+Super+Space".repeat(20),
+            ..recording()
+        };
+        let opened_on = px(500.);
+        let bar = cx.add_window(|_, _| DictationBar {
+            available: Some(opened_on),
+            ..DictationBar::new(long.clone())
+        });
+        cx.run_until_parked();
+        let width = |cx: &mut gpui::TestAppContext| {
+            bar.update(cx, |_, window, _| window.bounds().size.width)
+                .unwrap()
+        };
+        assert_eq!(width(cx), opened_on);
+        bar.update(cx, |bar, _, cx| {
+            bar.set(
+                Panel {
+                    phase: Phase::Transcribing,
+                    ..long
+                },
+                cx,
+            )
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert_eq!(width(cx), opened_on);
+        assert!(
+            cx.update(|cx| cx.primary_display().unwrap().visible_bounds().size.width) > opened_on
+        );
     }
 
     #[gpui::test]
