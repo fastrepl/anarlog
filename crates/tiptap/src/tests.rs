@@ -1172,3 +1172,61 @@ fn unicode_minus_with_markdown_punctuation_does_not_panic_or_corrupt_text() {
 
     assert_eq!(tiptap_json_to_md(&json).unwrap().trim_end(), text);
 }
+
+#[test]
+fn inline_code_with_newline_break_syntax_does_not_panic() {
+    for (input, expected) in [
+        ("abc\n- item", "`abc - item`"),
+        ("한\n- item", "`한 - item`"),
+        ("abc\r\n- item", "`abc - item`"),
+        ("한\r\n# heading", "`한 # heading`"),
+    ] {
+        let json = serde_json::json!({
+            "type": "doc",
+            "content": [{
+                "type": "paragraph",
+                "content": [{
+                    "type": "text",
+                    "text": input,
+                    "marks": [{ "type": "code" }]
+                }]
+            }]
+        });
+
+        assert_eq!(
+            tiptap_json_to_md(&json).unwrap().trim_end(),
+            expected,
+            "failed for inline code input {input:?}"
+        );
+    }
+}
+
+#[test]
+fn inline_math_with_newline_break_syntax_does_not_panic() {
+    for (input, expected) in [
+        ("abc\n- item", "$abc - item$"),
+        ("한\n- item", "$한 - item$"),
+        ("abc\r\n- item", "$abc - item$"),
+    ] {
+        let root = markdown::mdast::Node::Root(markdown::mdast::Root {
+            children: vec![markdown::mdast::Node::Paragraph(
+                markdown::mdast::Paragraph {
+                    children: vec![markdown::mdast::Node::InlineMath(
+                        markdown::mdast::InlineMath {
+                            value: input.to_string(),
+                            position: None,
+                        },
+                    )],
+                    position: None,
+                },
+            )],
+            position: None,
+        });
+
+        assert_eq!(
+            mdast_to_markdown(&root).unwrap().trim_end(),
+            expected,
+            "failed for inline math input {input:?}"
+        );
+    }
+}

@@ -51,8 +51,8 @@ impl Handle for InlineCode {
                     let position = m.start();
 
                     let position = if position > 0
-                        && &value[position..m.len()] == "\n"
-                        && &value[position - 1..position] == "\r"
+                        && value.as_bytes()[position] == b'\n'
+                        && value.as_bytes()[position - 1] == b'\r'
                     {
                         position - 1
                     } else {

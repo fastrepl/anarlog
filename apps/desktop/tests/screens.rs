@@ -207,6 +207,10 @@ fn main() {
         sync_versions(&mut cx, window, &out);
         return;
     }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("recurring-note") {
+        recurring_note(&mut cx, window, &runtime, &out);
+        return;
+    }
     if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("star-prompt") {
         star_prompt(&mut cx, window, &out);
         return;
@@ -707,6 +711,61 @@ fn meeting_info_self(
     capture(cx, window, out, "meeting-info-self");
 }
 
+fn recurring_note(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    runtime: &RuntimeHandle,
+    out: &std::path::Path,
+) {
+    script(
+        runtime,
+        r#"WITH occurrence(id, day, title, series) AS (VALUES
+          ('later', '+3 days', 'Design sync', 'design-sync'),
+          ('tomorrow', '+1 day', 'Design sync', 'design-sync'),
+          ('past', '-7 days', 'Design sync', 'design-sync'),
+          ('renamed', '+3 days', 'Design sync', 'design-sync'),
+          ('one-off', '+3 days', 'Vendor intro', ''),
+          ('long', '+10 days', 'Weekly product design and engineering sync 2', 'long-sync'))
+        INSERT INTO events (id, calendar_id, title, started_at, ended_at, provider, recurrence_series_id, participants_json)
+        SELECT 'evt-' || id, 'cal-work', title,
+          strftime('%Y-%m-%dT%H:%M:%SZ', 'now', day, 'start of day', '+15 hours'),
+          strftime('%Y-%m-%dT%H:%M:%SZ', 'now', day, 'start of day', '+16 hours'),
+          'apple', series, '[{"name":"Alex Rivera","email":"alex@lumen.example"}]'
+        FROM occurrence;
+        INSERT INTO sessions (id, title, created_at, event_id, series_id, event_json, folder_path)
+        SELECT 's-' || id, CASE id WHEN 'evt-renamed' THEN 'Icon review' ELSE title END,
+          strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), id, recurrence_series_id,
+          json_object('title', title, 'started_at', started_at, 'ended_at', ended_at,
+            'recurrence_series_id', recurrence_series_id), ''
+        FROM events WHERE id IN ('evt-later', 'evt-tomorrow', 'evt-past', 'evt-renamed', 'evt-one-off', 'evt-long');
+        INSERT INTO session_participants (id, session_id, human_id, display_name, email, source)
+        SELECT 'sp-' || id, id, '', 'Alex Rivera', 'alex@lumen.example', 'auto'
+        FROM sessions WHERE event_id IN ('evt-later', 'evt-tomorrow', 'evt-past', 'evt-renamed', 'evt-one-off', 'evt-long');"#,
+    );
+    cx.update_window(window.into(), |_, window, cx| {
+        window.resize(size(px(500.), px(WINDOW.1)));
+        window.bounds_changed(cx);
+    })
+    .unwrap();
+    settle(cx);
+    for id in ["later", "tomorrow", "past", "renamed", "one-off", "long"] {
+        open(
+            cx,
+            window,
+            Route::Session(SessionId(format!("s-evt-{id}").into())),
+        );
+        capture(cx, window, out, &format!("recurring-note-{id}"));
+    }
+    open(cx, window, Route::Session(SessionId("s-evt-later".into())));
+    click(cx, window, 60., 106.);
+    capture(cx, window, out, "recurring-note-info");
+    type_text(cx, window, &["escape"]);
+    cx.update(|cx| desktop_gpui::i18n::set_locale("ko", cx));
+    settle(cx);
+    capture(cx, window, out, "recurring-note-ko");
+    cx.update(|cx| desktop_gpui::i18n::set_locale("en", cx));
+}
+
 #[cfg(debug_assertions)]
 fn startup_error(
     cx: &mut HeadlessAppContext,
@@ -1157,6 +1216,10 @@ fn ai_features(
         .unwrap();
     futures::executor::block_on(reply.receive()).unwrap();
     install_model(cx, runtime, Arc::new(ScreensModel));
+    sql(
+        runtime,
+        "INSERT OR REPLACE INTO app_settings (id, value_json) VALUES ('auto_pre_meeting_brief', 'false')",
+    );
     open(
         cx,
         window,
@@ -1166,7 +1229,22 @@ fn ai_features(
     click(cx, window, MEETING_INFO.0, MEETING_INFO.1);
     capture(cx, window, out, "ai-meeting-info");
     type_text(cx, window, &["escape"]);
-    click(cx, window, BRIEF.0, BRIEF.1);
+    sql(
+        runtime,
+        "UPDATE app_settings SET value_json = 'true' WHERE id = 'auto_pre_meeting_brief'",
+    );
+    assert!(
+        (0..30).any(|_| {
+            settle(cx);
+            cx.update(|cx| {
+                desktop_gpui::workspace::automation_runner::PreparingBrief::contains(
+                    "evt-ai-followup",
+                    cx,
+                )
+            })
+        }),
+        "the brief was never requested"
+    );
     capture(cx, window, out, "ai-brief-streaming");
     BRIEF_GATE.send_replace(true);
     settle(cx);
@@ -1246,7 +1324,6 @@ fn ai_features(
     );
 }
 
-const BRIEF: (f32, f32) = (273., 150.);
 const MEETING_INFO: (f32, f32) = (190., 106.);
 fn toasts(
     cx: &mut HeadlessAppContext,

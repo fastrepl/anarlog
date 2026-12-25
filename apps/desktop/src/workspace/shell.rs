@@ -1535,6 +1535,7 @@ impl WorkspaceView {
                     }) {
                         this.reload_events(cx);
                     }
+                    this.note.update(cx, |note, cx| note.follow_day(cx));
                     this.library.update(cx, |library, cx| library.tick(cx))
                 }) else {
                     break;
@@ -1657,7 +1658,7 @@ impl WorkspaceView {
         answer
     }
 
-    pub(super) fn is_creating(&self) -> bool {
+    pub(crate) fn is_creating(&self) -> bool {
         self.creating.is_some() || self.starting.is_some() || self.pending_create.is_some()
     }
 
