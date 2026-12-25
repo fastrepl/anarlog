@@ -6742,6 +6742,7 @@ impl Render for EditorPane {
             container()
         };
         let document_input = document_input
+            .text_left()
             .track_focus(&self.focus)
             .on_action(cx.listener(
                 |this, action: &crate::ui::input::TypeDictation, window, cx| {

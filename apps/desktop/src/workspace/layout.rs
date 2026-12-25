@@ -12,6 +12,7 @@ use super::{
 use crate::chat::state::ChatEvent;
 use crate::native_events::{NewRecording, Settings};
 use crate::ui::a11y::Accessible;
+use crate::ui::direction::{Directional, is_rtl};
 use crate::ui::theme::{monospace_font, radius, system_font, theme};
 
 const HOME_COLUMN_WIDTH: f32 = 640.;
@@ -58,7 +59,7 @@ impl WorkspaceView {
             .a11y_language(label.locale)
             .aria_keyshortcuts(format!("{modifier} {keys}"))
             .group(group.clone())
-            .flex()
+            .row()
             .items_center()
             .justify_between()
             .gap_8()
@@ -80,7 +81,7 @@ impl WorkspaceView {
                     .min_w(px(20.))
                     .px_1()
                     .rounded(radius::SM)
-                    .flex()
+                    .row()
                     .items_center()
                     .justify_center()
                     .border_1()
@@ -104,7 +105,7 @@ impl WorkspaceView {
 impl WorkspaceView {
     fn home(&mut self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let colors = theme(window);
-        let column = div().size_full().flex().justify_center();
+        let column = div().size_full().row().justify_center();
         let timeline = self.home_shows_timeline(cx);
         let card = timeline
             .then(|| self.star_prompt_card(window, cx))
@@ -168,12 +169,21 @@ impl WorkspaceView {
             .child(LibraryView::marquee_layer(self.library.clone(), cx))
     }
 
-    fn home_title_inset(beside: f32, chat_width: f32, window: &Window, cx: &gpui::App) -> Pixels {
-        let surface = window.viewport_size().width - px(beside + chat_width);
+    fn home_title_insets(
+        leading: f32,
+        trailing: f32,
+        window: &Window,
+        cx: &gpui::App,
+    ) -> (Pixels, Pixels) {
+        let surface = window.viewport_size().width - px(leading + trailing);
         let column = ((surface - px(HOME_COLUMN_WIDTH)) / 2.).max(px(0.)) + px(8.);
         let controls =
-            crate::zoom::window_controls_gutter(cx) + px(super::sidebar::CHROME_BUTTON_SIZE + 8.);
-        (controls - px(beside) - column).max(px(0.))
+            crate::zoom::leading_gutter(cx) + px(super::sidebar::CHROME_BUTTON_SIZE + 8.);
+        let inset = |gutter: Pixels, beside: f32| (gutter - px(beside) - column).max(px(0.));
+        (
+            inset(controls, leading),
+            inset(crate::zoom::trailing_gutter(cx), trailing),
+        )
     }
 
     pub(super) fn home_shows_timeline(&self, cx: &gpui::App) -> bool {
@@ -241,6 +251,7 @@ impl WorkspaceView {
                         .gap_2()
                         .child(
                             dialog_button("dialog-cancel", cancel.text, false, colors)
+                                .grid_cell(0, 2)
                                 .a11y_language(cancel.locale)
                                 .on_click(
                                     cx.listener(|this, _, _, cx| {
@@ -250,6 +261,7 @@ impl WorkspaceView {
                         )
                         .child(
                             dialog_button("dialog-confirm", delete.text, true, colors)
+                                .grid_cell(1, 2)
                                 .a11y_language(delete.locale)
                                 .on_click(
                                     cx.listener(|this, _, _, cx| this.confirm_delete_selected(cx)),
@@ -373,7 +385,7 @@ impl Render for WorkspaceView {
                     .child(
                         nav.absolute()
                             .top_0()
-                            .left(px(SIDEBAR_GAP))
+                            .start(px(SIDEBAR_GAP))
                             .opacity(shown * shown),
                     )
                     .when(!expanded, |sidebar| {
@@ -396,9 +408,14 @@ impl Render for WorkspaceView {
             route == Route::Home && self.route_content.is_none() && contacts.is_none();
         if route == Route::Home {
             let title_row = home_in_title_bar.then(|| {
+                let (leading, trailing) = if is_rtl() {
+                    (column_shown + spare, chat_width)
+                } else {
+                    (column_shown, chat_width + spare)
+                };
                 (
                     crate::zoom::title_bar_height(cx),
-                    Self::home_title_inset(column_shown, chat_width + spare, window, cx),
+                    Self::home_title_insets(leading, trailing, window, cx),
                 )
             });
             self.library
@@ -409,9 +426,9 @@ impl Render for WorkspaceView {
                 div()
                     .absolute()
                     .top_0()
-                    .left(crate::zoom::window_controls_gutter(cx))
+                    .start(crate::zoom::leading_gutter(cx))
                     .h(crate::zoom::title_bar_height(cx))
-                    .flex()
+                    .row()
                     .items_center()
                     .child(self.toolbar_leading(window, cx).block_mouse_except_scroll())
             });
@@ -498,7 +515,7 @@ impl Render for WorkspaceView {
                 column && (!sliding || column_shown >= PAGE_DIVIDER),
                 |surface| {
                     surface
-                        .border_l(px(PAGE_DIVIDER))
+                        .border_s(px(PAGE_DIVIDER))
                         .border_color(colors.border)
                 },
             )
@@ -540,7 +557,8 @@ impl Render for WorkspaceView {
                                         .p_6()
                                         .flex()
                                         .flex_col()
-                                        .items_start()
+                                        .items_leading()
+                                        .text_leading()
                                         .gap_3()
                                         .text_sm()
                                         .child(
@@ -564,7 +582,7 @@ impl Render for WorkspaceView {
                                                 .a11y_language(retry.locale)
                                                 .h(px(32.))
                                                 .px_4()
-                                                .flex()
+                                                .row()
                                                 .items_center()
                                                 .rounded(radius::FULL)
                                                 .border_1()
@@ -606,10 +624,10 @@ impl Render for WorkspaceView {
             .id("workspace")
             .size_full()
             .relative()
-            .flex()
+            .row()
             .when(!sliding, |view| {
                 view.gap(px(SIDEBAR_GAP))
-                    .when(column, |view| view.pl(px(SIDEBAR_GAP)))
+                    .when(column, |view| view.ps(px(SIDEBAR_GAP)))
             })
             .overflow_hidden()
             .font_family(system_font(cx))
@@ -649,7 +667,7 @@ impl Render for WorkspaceView {
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .flex()
+                    .row()
                     .when(sliding, |page| page.pr(px(spare)).bg(colors.card))
                     .child(surface)
                     .children(crate::chat::right_panel(&self.chat, window, cx)),

@@ -13,6 +13,7 @@ use serde_json::{Map, Value, json};
 
 use super::search::{MentionItem, MentionKind};
 use crate::ui::a11y::Accessible;
+use crate::ui::direction::Directional;
 use crate::{
     editor::{
         document::{Document, NodeRef},
@@ -78,7 +79,7 @@ pub struct Composer {
     dragging: bool,
     draft: u64,
     thumbnails: std::collections::HashMap<String, Arc<gpui::Image>>,
-    pub padding_right: f32,
+    pub padding_end: f32,
     pub paragraph_gap: f32,
     pub max_height: f32,
     pub placeholder: SharedString,
@@ -137,7 +138,7 @@ impl Composer {
             dragging: false,
             draft: 0,
             thumbnails: Default::default(),
-            padding_right: 0.,
+            padding_end: 0.,
             paragraph_gap: 0.,
             max_height: 144.,
             placeholder,
@@ -1473,7 +1474,7 @@ impl Render for Composer {
                             .flex()
                             .flex_col()
                             .w_full()
-                            .pr(px(self.padding_right))
+                            .pe(px(self.padding_end))
                             .children(rows),
                     ),
             )

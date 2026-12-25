@@ -4,6 +4,7 @@ use gpui::{
 };
 use serde_json::json;
 
+use crate::ui::direction::Directional;
 use crate::{
     application::toasts,
     dictation::controller::Phase,
@@ -467,7 +468,7 @@ impl PreferencesView {
             .w_full()
             .px_2()
             .py(px(6.))
-            .flex()
+            .row()
             .flex_wrap()
             .items_center()
             .gap(px(6.))
@@ -495,7 +496,7 @@ impl PreferencesView {
                     .debug_selector(|| format!("spoken-language-{code}"))
                     .h(px(24.))
                     .px_2()
-                    .flex()
+                    .row()
                     .items_center()
                     .gap_1()
                     .rounded(radius::FULL)
@@ -514,7 +515,7 @@ impl PreferencesView {
                                 .id(SharedString::from(format!("remove-language-{code}")))
                                 .a11y_button(remove_label)
                                 .a11y_disabled(!writable)
-                                .ml(px(2.))
+                                .ms(px(2.))
                                 .when(writable, |view| {
                                     view.cursor_pointer().on_click(cx.listener(
                                         move |this, _, _, cx| {
@@ -708,7 +709,7 @@ impl PreferencesView {
         let hover = colors.muted.opacity(0.4);
         let open_folder = i18n::t_resolved("Open folder", cx);
         div()
-            .flex()
+            .row()
             .items_center()
             .gap_3()
             .flex_wrap()
@@ -718,13 +719,13 @@ impl PreferencesView {
                     .id(row_id)
                     .a11y_button(format!("{}, {shown}", title.text))
                     .a11y_language(title.locale)
-                    .ml(px(-8.))
+                    .ms(px(-8.))
                     .my(px(-8.))
                     .flex_1()
                     .min_w(px(144.))
                     .px_2()
                     .py_2()
-                    .flex()
+                    .row()
                     .items_center()
                     .gap_2()
                     .rounded(radius::MD)
@@ -753,7 +754,7 @@ impl PreferencesView {
                     ),
             )
             .child(
-                div().w(px(144.)).flex().child(i18n::locale_scope(
+                div().w(px(144.)).row().child(i18n::locale_scope(
                     SharedString::from(format!("locale:{button_id}")),
                     open_folder.locale,
                     (if repeated {
@@ -860,7 +861,7 @@ impl PreferencesView {
             .gap_3()
             .child(
                 div()
-                    .flex()
+                    .row()
                     .items_center()
                     .gap_3()
                     .flex_wrap()
@@ -870,13 +871,13 @@ impl PreferencesView {
                             .id("open-export-location")
                             .a11y_button(format!("{}, {shown}", export_label.text))
                             .a11y_language(export_label.locale)
-                            .ml(px(-8.))
+                            .ms(px(-8.))
                             .my(px(-8.))
                             .flex_1()
                             .min_w(px(144.))
                             .px_2()
                             .py_2()
-                            .flex()
+                            .row()
                             .items_center()
                             .gap_2()
                             .rounded(radius::MD)
@@ -907,7 +908,7 @@ impl PreferencesView {
                             ),
                     )
                     .child(
-                        div().w(px(144.)).flex().child(i18n::locale_scope(
+                        div().w(px(144.)).row().child(i18n::locale_scope(
                             "locale:choose-export-folder",
                             choose_folder.locale,
                             controls::outline_button(
@@ -929,7 +930,7 @@ impl PreferencesView {
                         .id("reset-export-folder")
                         .a11y_button(reset_label.text)
                         .a11y_language(reset_label.locale)
-                        .ml(px(-8.))
+                        .ms(px(-8.))
                         .px_2()
                         .text_xs()
                         .font_weight(crate::ui::theme::MEDIUM)
@@ -1009,7 +1010,7 @@ impl PreferencesView {
             .gap_4()
             .child(section_title(i18n::t_resolved("App icon", cx)))
             .child(
-                div().flex().flex_wrap().gap_3().children(
+                div().row().flex_wrap().gap_3().children(
                     OPTIONS
                         .into_iter()
                         .filter(|(value, _)| *value == "default" || *value != default)
@@ -1051,7 +1052,7 @@ impl PreferencesView {
                                         div()
                                             .absolute()
                                             .bottom(px(2.))
-                                            .left(px(11.))
+                                            .start(px(11.))
                                             .w(px(56.))
                                             .h(px(16.))
                                             .rounded(radius::FULL)
@@ -1067,7 +1068,7 @@ impl PreferencesView {
                                         div()
                                             .absolute()
                                             .bottom(px(6.))
-                                            .left(px(23.))
+                                            .start(px(23.))
                                             .w(px(32.))
                                             .h(px(6.))
                                             .rounded(radius::FULL)
@@ -1085,7 +1086,7 @@ impl PreferencesView {
                                         .relative()
                                         .size(px(64.))
                                         .when(selected, |view| view.top(px(-6.)))
-                                        .flex()
+                                        .row()
                                         .items_center()
                                         .justify_center()
                                         .rounded(radius::XL)
@@ -1104,10 +1105,10 @@ impl PreferencesView {
                                     view.child(
                                         div()
                                             .absolute()
-                                            .right(px(4.))
+                                            .end(px(4.))
                                             .bottom(px(12.))
                                             .size(px(20.))
-                                            .flex()
+                                            .row()
                                             .items_center()
                                             .justify_center()
                                             .rounded(radius::FULL)
@@ -1196,7 +1197,7 @@ impl PreferencesView {
                     true,
                     div()
                         .w_full()
-                        .flex()
+                        .row()
                         .items_center()
                         .gap_2()
                         .child(div().flex_1().min_w_0().child(self.dropdown_select(
@@ -1395,7 +1396,7 @@ impl PreferencesView {
                 let (remove_label, remove_locale) =
                     i18n::tf_resolved("Remove {0}", &[("0", &name(&id))], cx);
                 div()
-                    .flex()
+                    .row()
                     .items_center()
                     .gap_1()
                     .px_2()
@@ -1424,9 +1425,9 @@ impl PreferencesView {
                             .id(("excluded-app-remove", index))
                             .a11y_button(remove_label)
                             .a11y_disabled(!writable)
-                            .ml(px(2.))
+                            .ms(px(2.))
                             .size(px(12.))
-                            .flex()
+                            .row()
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
@@ -1448,7 +1449,7 @@ impl PreferencesView {
             .min_h(px(38.))
             .w_full()
             .p_2()
-            .flex()
+            .row()
             .flex_wrap()
             .items_center()
             .gap_2()
@@ -1489,7 +1490,7 @@ impl PreferencesView {
                         div()
                             .h(px(40.))
                             .px_3()
-                            .flex()
+                            .row()
                             .items_center()
                             .gap_2()
                             .border_b_1()
@@ -1504,7 +1505,7 @@ impl PreferencesView {
                     )
                     .when(empty, |view| {
                         view.child(
-                            div().py_6().flex().justify_center().child(
+                            div().py_6().row().justify_center().child(
                                 div()
                                     .id("no-excluded-apps")
                                     .a11y_text(no_apps.text)
@@ -1535,7 +1536,7 @@ impl PreferencesView {
                                         .a11y_option(app.name.clone(), false)
                                         .px_3()
                                         .py(px(6.))
-                                        .flex()
+                                        .row()
                                         .items_center()
                                         .gap_2()
                                         .rounded(floating::inner_radius(inset::MENU))
@@ -2245,7 +2246,7 @@ impl PreferencesView {
             ),
             false,
             div()
-                .flex()
+                .row()
                 .items_center()
                 .gap_3()
                 .child(
@@ -2385,7 +2386,7 @@ impl PreferencesView {
             .h(px(28.))
             .min_w(px(28.))
             .px(px(6.))
-            .flex()
+            .row()
             .flex_shrink_0()
             .items_center()
             .justify_center()
@@ -2409,7 +2410,7 @@ impl PreferencesView {
             .a11y_language(cancel.locale)
             .h(px(28.))
             .px(px(6.))
-            .flex()
+            .row()
             .flex_shrink_0()
             .items_center()
             .rounded(radius::FULL)
@@ -2461,7 +2462,7 @@ impl PreferencesView {
                                 .debug_selector(|| format!("shortcut-keys:{label}"))
                                 .a11y_text(keys.join(" "))
                                 .h(px(32.))
-                                .flex()
+                                .row()
                                 .items_center()
                                 .child(keycap(shortcut_label(&keys), &colors)),
                             &colors,
@@ -2675,7 +2676,7 @@ impl PreferencesView {
                         .text_sm()
                         .child(transcript),
                 )
-                .child(div().flex().child(i18n::locale_scope(
+                .child(div().row().child(i18n::locale_scope(
                     "locale:dictation-copy",
                     copy_label.locale,
                     controls::outline_button(
@@ -2717,9 +2718,9 @@ impl PreferencesView {
                     .child(
                         div()
                             .h(px(36.))
-                            .pl_4()
-                            .pr_1()
-                            .flex()
+                            .ps(gpui::rems(1.))
+                            .pe(gpui::rems(0.25))
+                            .row()
                             .items_center()
                             .gap_2()
                             .rounded(radius::FULL)
@@ -2733,7 +2734,7 @@ impl PreferencesView {
                                     .min_w_0()
                                     .h(px(20.))
                                     .line_height(px(20.))
-                                    .flex()
+                                    .row()
                                     .items_center()
                                     .child(self.dictionary_input.clone()),
                             )
@@ -2745,7 +2746,7 @@ impl PreferencesView {
                                     .a11y_disabled_language(!enabled, add_label.locale)
                                     .h(px(28.))
                                     .px_3()
-                                    .flex()
+                                    .row()
                                     .items_center()
                                     .gap_1()
                                     .rounded(radius::FULL)
@@ -2828,9 +2829,9 @@ impl PreferencesView {
                                     div()
                                         .min_h(px(48.))
                                         .py_3()
-                                        .pl_4()
-                                        .pr_3()
-                                        .flex()
+                                        .ps(gpui::rems(1.))
+                                        .pe(gpui::rems(0.75))
+                                        .row()
                                         .items_center()
                                         .justify_between()
                                         .gap_3()
@@ -2844,7 +2845,7 @@ impl PreferencesView {
                                                     "remove-term-{index}"
                                                 )))
                                                 .size(px(28.))
-                                                .flex()
+                                                .row()
                                                 .items_center()
                                                 .justify_center()
                                                 .rounded(radius::FULL)
@@ -3215,7 +3216,7 @@ fn keycap(label: String, colors: &Theme) -> Div {
         .h(px(20.))
         .min_w(px(20.))
         .px_1()
-        .flex()
+        .row()
         .flex_shrink_0()
         .items_center()
         .justify_center()
@@ -3270,7 +3271,7 @@ fn shortcut_button(
         .a11y_disabled_language(disabled, locale)
         .track_focus(focus)
         .h(px(32.))
-        .flex()
+        .row()
         .flex_shrink_0()
         .items_center()
         .rounded(radius::FULL)
@@ -3279,7 +3280,7 @@ fn shortcut_button(
     match capturing {
         Some(press) => button
             .w(px(176.))
-            .justify_end()
+            .justify_trailing()
             .px(px(10.))
             .border_1()
             .border_color(colors.input)
@@ -3329,9 +3330,9 @@ fn shortcut_controls(
     extras: impl IntoIterator<Item = AnyElement>,
 ) -> Div {
     div()
-        .flex()
+        .row()
         .flex_wrap()
-        .justify_end()
+        .justify_trailing()
         .items_center()
         .gap_1()
         .children(retry)

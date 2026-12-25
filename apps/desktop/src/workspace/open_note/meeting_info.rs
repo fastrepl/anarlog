@@ -24,6 +24,7 @@ use super::super::{
     templates::{self, Library as TemplateLibrary},
 };
 use crate::ui::a11y::Accessible;
+use crate::ui::direction::{Directional, top_leading};
 use crate::{
     application::toasts,
     meeting::{
@@ -1270,7 +1271,7 @@ impl MeetingInfo {
                             div()
                                 .h(px(28.))
                                 .w_full()
-                                .flex()
+                                .row()
                                 .items_center()
                                 .text_sm()
                                 .line_height(px(20.))
@@ -1278,10 +1279,10 @@ impl MeetingInfo {
                         )
                         .child(
                             div()
-                                .flex()
+                                .row()
                                 .flex_shrink_0()
                                 .items_center()
-                                .justify_end()
+                                .justify_trailing()
                                 .child({
                                     let cancel_date =
                                         crate::i18n::t_resolved("Cancel date edit", cx);
@@ -1344,7 +1345,7 @@ impl MeetingInfo {
         let edit_date = crate::i18n::t_resolved("Edit date", cx);
         div()
             .h(px(28.))
-            .flex()
+            .row()
             .items_center()
             .justify_between()
             .gap_3()
@@ -1400,7 +1401,7 @@ impl MeetingInfo {
             .when_some(location, |view, location| {
                 view.child(
                     div()
-                        .flex()
+                        .row()
                         .items_center()
                         .gap_2()
                         .text_sm()
@@ -1414,13 +1415,13 @@ impl MeetingInfo {
                 let domain = link_domain(&link).unwrap_or_else(|| "Meeting link".into());
                 view.child(
                     div()
-                        .flex()
+                        .row()
                         .items_center()
                         .justify_between()
                         .gap_2()
                         .child(
                             div()
-                                .flex()
+                                .row()
                                 .min_w_0()
                                 .items_center()
                                 .gap_2()
@@ -1513,7 +1514,7 @@ impl MeetingInfo {
             .w_full()
             .min_h(px(32.))
             .px_3()
-            .flex()
+            .row()
             .items_center()
             .gap_2()
             .bg(colors.secondary)
@@ -1655,7 +1656,7 @@ impl MeetingInfo {
                         div()
                             .absolute()
                             .inset_0()
-                            .flex()
+                            .row()
                             .items_center()
                             .justify_center()
                             .when(revealed, |view| view.opacity(0.))
@@ -1666,7 +1667,7 @@ impl MeetingInfo {
                         div()
                             .absolute()
                             .inset_0()
-                            .flex()
+                            .row()
                             .items_center()
                             .justify_center()
                             .when(!revealed, |view| view.opacity(0.))
@@ -1676,7 +1677,7 @@ impl MeetingInfo {
                     .into_any_element()
             }
             None => div()
-                .flex()
+                .row()
                 .items_center()
                 .justify_center()
                 .child(avatar)
@@ -1686,14 +1687,14 @@ impl MeetingInfo {
             .group(group)
             .relative()
             .h(px(PERSON_ROW_HEIGHT))
-            .pl(px(PERSON_SLOT + 8.))
-            .flex()
+            .ps(px(PERSON_SLOT + 8.))
+            .row()
             .items_center()
             .child(name)
             .child(
                 div()
                     .absolute()
-                    .left_0()
+                    .start(px(0.))
                     .top(px((PERSON_ROW_HEIGHT - PERSON_SLOT) / 2.))
                     .size(px(PERSON_SLOT))
                     .child(slot),
@@ -1793,7 +1794,7 @@ impl MeetingInfo {
                                             .id(("pending-participant", pending.key))
                                             .a11y_text(format!("Adding {}", pending.name))
                                             .h(px(PERSON_ROW_HEIGHT))
-                                            .flex()
+                                            .row()
                                             .items_center()
                                             .gap_2()
                                             .opacity(0.6)
@@ -1803,7 +1804,7 @@ impl MeetingInfo {
                                             .child(
                                                 div()
                                                     .size(px(PERSON_SLOT))
-                                                    .flex()
+                                                    .row()
                                                     .flex_shrink_0()
                                                     .items_center()
                                                     .justify_center()
@@ -1827,7 +1828,7 @@ impl MeetingInfo {
                                 div()
                                     .id("participants-input")
                                     .min_h(px(PERSON_ROW_HEIGHT))
-                                    .flex()
+                                    .row()
                                     .items_center()
                                     .gap_2()
                                     .cursor_text()
@@ -1838,7 +1839,7 @@ impl MeetingInfo {
                                     .child(
                                         div()
                                             .size(px(PERSON_SLOT))
-                                            .flex()
+                                            .row()
                                             .flex_shrink_0()
                                             .items_center()
                                             .justify_center()
@@ -1860,9 +1861,10 @@ impl MeetingInfo {
                     )
                     .when(self.dropdown && typed && !options.is_empty(), |view| {
                         view.child(
-                            div().absolute().top_full().left_0().child(
+                            div().absolute().top_full().start(px(0.)).child(
                                 gpui::deferred(
                                     gpui::anchored()
+                                        .anchor(top_leading())
                                         .snap_to_window()
                                         .child(self.dropdown_view(&options, selected, colors, cx)),
                                 )
@@ -1890,6 +1892,7 @@ impl MeetingInfo {
             .a11y_language(contacts_label.locale)
             .mt_1()
             .w(px(CONTENT_WIDTH))
+            .text_leading()
             .occlude()
             .rounded(radius::LG)
             .overflow_hidden()
@@ -1948,13 +1951,13 @@ impl MeetingInfo {
                             }))
                             .child(
                                 div()
-                                    .flex()
+                                    .row()
                                     .w_full()
                                     .items_center()
                                     .justify_between()
                                     .child(if option.id.is_empty() {
                                         div()
-                                            .flex()
+                                            .row()
                                             .child(add_prefix)
                                             .child(
                                                 div()
@@ -1964,7 +1967,7 @@ impl MeetingInfo {
                                             .child(add_suffix)
                                     } else {
                                         div()
-                                            .flex()
+                                            .row()
                                             .items_center()
                                             .gap_2()
                                             .child(
@@ -2022,6 +2025,7 @@ impl Render for MeetingInfo {
             .capture_key_down(cx.listener(Self::tab_key))
             .max_h(window.viewport_size().height * 0.8)
             .overflow_y_scroll()
+            .text_leading()
             .text_color(colors.popover_foreground)
             .child(
                 div()
@@ -2069,7 +2073,7 @@ fn round_button(id: &'static str, path: &'static str, colors: Theme) -> gpui::St
         .group(id)
         .size(px(28.))
         .rounded(radius::FULL)
-        .flex()
+        .row()
         .flex_shrink_0()
         .items_center()
         .justify_center()
@@ -2113,6 +2117,7 @@ fn description(text: &str, colors: Theme) -> impl IntoElement {
     let ranges: Vec<_> = links.iter().map(|(range, _)| range.clone()).collect();
     let urls: Vec<String> = links.into_iter().map(|(_, url)| url).collect();
     div()
+        .text_left()
         .text_sm()
         .line_height(px(20.))
         .text_color(colors.muted_foreground)

@@ -1,6 +1,7 @@
 use gpui::{AnyElement, Context, KeyDownEvent, SharedString, Task, Window, div, prelude::*, px};
 
 use super::{MenuAction, MenuItem, NoteView, Theme, icon};
+use crate::ui::direction::Directional;
 use crate::{
     application::toasts,
     i18n,
@@ -304,7 +305,7 @@ impl NoteView {
                 .id("note-home")
                 .debug_selector(|| "note-home".into())
                 .a11y_button(label.clone())
-                .flex()
+                .row()
                 .items_center()
                 .gap_1()
                 .cursor_pointer()
@@ -404,6 +405,7 @@ impl NoteView {
                     .gap_2()
                     .child(
                         list::dialog_button("dialog-cancel", i18n::t("Cancel", cx), false, colors)
+                            .grid_cell(0, 2)
                             .on_click(cx.listener(|this, _, _, cx| this.close_home_confirm(cx))),
                     )
                     .child(
@@ -413,6 +415,7 @@ impl NoteView {
                             false,
                             colors,
                         )
+                        .grid_cell(1, 2)
                         .on_click(cx.listener(|this, _, _, cx| this.move_home(Home::Device, cx))),
                     ),
             );

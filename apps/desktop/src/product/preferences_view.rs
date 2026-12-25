@@ -17,6 +17,7 @@ use gpui::{
 };
 use serde_json::Value;
 
+use crate::ui::direction::Directional;
 use crate::ui::{
     input::{InputEvent, TextInput},
     theme::{Theme, theme},
@@ -1288,7 +1289,7 @@ impl PreferencesView {
                             .h(px(36.))
                             .px_2()
                             .mb_1()
-                            .flex()
+                            .row()
                             .items_center()
                             .gap_2()
                             .border_b_1()

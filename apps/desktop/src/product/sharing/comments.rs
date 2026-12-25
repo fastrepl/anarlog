@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use super::{SharingCloud, popover::icon};
 use crate::ui::components::{Button, ButtonVariant};
+use crate::ui::direction::{Directional, top_trailing};
 use crate::{
     editor::{
         EditorPane,
@@ -950,10 +951,10 @@ impl Render for CommentsPopover {
 }
 
 pub fn anchor_comments(popover: Entity<CommentsPopover>) -> impl IntoElement {
-    div().absolute().top_full().right_0().child(
+    div().absolute().top_full().end(px(0.)).child(
         deferred(
             anchored()
-                .anchor(gpui::Anchor::TopRight)
+                .anchor(top_trailing())
                 .snap_to_window_with_margin(px(8.))
                 .child(div().pt(px(8.)).child(popover)),
         )
