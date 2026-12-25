@@ -31,7 +31,7 @@ use crate::{
         playback::{Command, State},
         speaker::{self, SelfIdentity},
         store::TranscriptStore,
-        upload::{Job, Phase, RETRY_DESCRIPTION, RETRY_TITLE, Uploads},
+        upload::{Job, Phase, RETRY_DESCRIPTION, RETRY_TITLE, Uploads, retry_toast_id},
         widgets::{dancing_sticks, spinner},
     },
     product::account,
@@ -3551,6 +3551,11 @@ impl TranscriptView {
             Some(("meeting/RefreshIcon.svg", 16.)),
             true,
         )
+        .debug_selector(|| "transcript-retry".into())
+        .relative()
+        .child(crate::application::toasts::stands_in_for(retry_toast_id(
+            &self.session,
+        )))
         .on_click(cx.listener(|this, _, _, cx| {
             let (runtime, session) = (this.runtime.clone(), this.session.clone());
             this.uploads

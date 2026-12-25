@@ -1677,7 +1677,10 @@ impl Uploads {
                 return;
             }
             let uploads = this.clone();
-            let _ = this.update(cx, |_, cx| {
+            let _ = this.update(cx, |this, cx| {
+                if this.retrying(&session) {
+                    return;
+                }
                 let title = crate::i18n::t_resolved(RETRY_TITLE, cx);
                 let id = retry_toast_id(&session);
                 toasts::show(
@@ -1702,6 +1705,7 @@ impl Uploads {
             return;
         }
         cx.notify();
+        toasts::dismiss(&retry_toast_id(&session), cx);
         crate::application::lock::stop_recovery(&session, cx);
         let released = resend::release(runtime, &session);
         let runtime = runtime.clone();
@@ -1715,10 +1719,7 @@ impl Uploads {
                     this.retried(&session, cx);
                 }
                 match released {
-                    Ok(Some(resend::Retry::SavedAudio)) => {
-                        toasts::dismiss(&retry_toast_id(&session), cx);
-                        this.restart(&runtime, session, cx);
-                    }
+                    Ok(Some(resend::Retry::SavedAudio)) => this.restart(&runtime, session, cx),
                     Ok(Some(resend::Retry::Capture)) => {
                         let title = crate::i18n::t_resolved("Transcribing…", cx);
                         toasts::show(
@@ -1729,7 +1730,7 @@ impl Uploads {
                         );
                         crate::application::lock::resume_deferred_recovery(session, cx);
                     }
-                    Ok(None) => toasts::dismiss(&retry_toast_id(&session), cx),
+                    Ok(None) => {}
                     Err(error) => {
                         let (text, locale) = crate::i18n::service_error(&error, cx);
                         toasts::localized_error((text, locale), cx);

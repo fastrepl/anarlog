@@ -1,6 +1,6 @@
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
@@ -297,6 +297,7 @@ pub struct Toasts {
     items: Vec<Item>,
     hovered: bool,
     hidden: bool,
+    covered: HashSet<SharedString>,
     ticker: Option<Task<()>>,
 }
 
@@ -313,6 +314,32 @@ impl Global for WindowStacks {}
 struct KeptClear(RefCell<HashMap<WindowId, Vec<Bounds<Pixels>>>>);
 
 impl Global for KeptClear {}
+
+#[derive(Default)]
+struct Covered(RefCell<HashMap<WindowId, HashSet<SharedString>>>);
+
+impl Global for Covered {}
+
+pub fn stands_in_for(id: impl Into<SharedString>) -> impl IntoElement {
+    let id = id.into();
+    canvas(
+        move |bounds, window, cx| {
+            if bounds.intersect(&window.content_mask().bounds) == bounds
+                && let Some(covered) = cx.try_global::<Covered>()
+            {
+                covered
+                    .0
+                    .borrow_mut()
+                    .entry(window.window_handle().window_id())
+                    .or_default()
+                    .insert(id);
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+}
 
 pub fn keep_clear() -> impl IntoElement {
     canvas(
@@ -342,10 +369,12 @@ pub fn install(cx: &mut App) -> Entity<Toasts> {
 
 pub fn stack(cx: &mut App) -> Entity<Toasts> {
     cx.default_global::<KeptClear>();
+    cx.default_global::<Covered>();
     cx.new(|_| Toasts {
         items: Vec::new(),
         hovered: false,
         hidden: false,
+        covered: HashSet::new(),
         ticker: None,
     })
 }
@@ -503,14 +532,14 @@ impl Toasts {
         let front = self
             .items
             .iter()
-            .rfind(|item| item.leaving.is_none())
+            .rfind(|item| self.on_screen(item))
             .map(|item| item.toast.id.clone());
         self.items.retain(|item| {
             !item.automatic() || (!self.hidden && Some(&item.toast.id) == front.as_ref())
         });
         let held = self.hovered || self.hidden;
         let live = (0..self.items.len())
-            .filter(|&index| self.items[index].leaving.is_none())
+            .filter(|&index| self.on_screen(&self.items[index]))
             .collect::<Vec<_>>();
         let shown = &live[live.len().saturating_sub(VISIBLE)..];
         let front = shown.last().copied();
@@ -529,6 +558,18 @@ impl Toasts {
                 _ => {}
             }
         }
+    }
+
+    fn on_screen(&self, item: &Item) -> bool {
+        item.leaving.is_none() && !self.covered.contains(&item.toast.id)
+    }
+
+    fn cover(&mut self, covered: HashSet<SharedString>, now: Instant) {
+        self.covered = covered;
+        if !self.items.iter().any(|item| self.on_screen(item)) {
+            self.hovered = false;
+        }
+        self.run_timers(now);
     }
 
     fn hover(&mut self, hovered: bool, now: Instant) {
@@ -559,11 +600,9 @@ impl Toasts {
     }
 
     fn dismiss(&mut self, id: &str, now: Instant) -> bool {
-        if let Some(index) = self
-            .items
-            .iter()
-            .position(|item| item.toast.id == id && item.automatic())
-        {
+        if let Some(index) = self.items.iter().position(|item| {
+            item.toast.id == id && (item.automatic() || self.covered.contains(&item.toast.id))
+        }) {
             self.items.remove(index);
             if self.items.is_empty() {
                 self.hovered = false;
@@ -636,8 +675,10 @@ impl Toasts {
                 timed_out.extend(item.toast.on_timeout.clone());
             }
         }
-        self.items
-            .retain(|item| item.leaving.is_none_or(|left| now < left + EXIT));
+        self.items.retain(|item| {
+            item.leaving
+                .is_none_or(|left| now < left + EXIT && !self.covered.contains(&item.toast.id))
+        });
         if self.items.is_empty() {
             self.hovered = false;
         }
@@ -1433,7 +1474,7 @@ impl Render for Toasts {
             window.request_animation_frame();
         }
         let live = (0..self.items.len())
-            .filter(|&index| self.items[index].leaving.is_none())
+            .filter(|&index| self.on_screen(&self.items[index]))
             .collect::<Vec<_>>();
         let visible = &live[live.len().saturating_sub(VISIBLE)..];
         let first = visible.first().copied().unwrap_or(0);
@@ -1500,14 +1541,31 @@ impl Render for Toasts {
                 )
                 .into_any_element()
         });
+        let toasts = cx.entity();
         canvas(
             move |bounds, window, cx| {
+                let window_id = window.window_handle().window_id();
                 let kept = cx
                     .global::<KeptClear>()
                     .0
                     .borrow_mut()
-                    .remove(&window.window_handle().window_id())
+                    .remove(&window_id)
                     .unwrap_or_default();
+                let covered = cx
+                    .global::<Covered>()
+                    .0
+                    .borrow_mut()
+                    .remove(&window_id)
+                    .unwrap_or_default();
+                if toasts.read(cx).covered != covered {
+                    cx.defer(move |cx| {
+                        toasts.update(cx, |toasts, cx| {
+                            toasts.cover(covered, Instant::now());
+                            toasts.watch(cx);
+                            cx.notify();
+                        })
+                    });
+                }
                 stack.map(|mut stack| {
                     let corner = bounds.bottom_right() - point(EDGE, bottom_gap(bounds, kept));
                     let size = stack.layout_as_root(gpui::AvailableSpace::min_size(), window, cx);
@@ -1560,6 +1618,7 @@ mod tests {
             items: Vec::new(),
             hovered: false,
             hidden: false,
+            covered: HashSet::new(),
             ticker: None,
         }
     }

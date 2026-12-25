@@ -9232,8 +9232,32 @@ mod tests {
                 assert_eq!(rows(held, vec![json!(note)]).len(), 1);
                 assert_eq!(provider.requests.load(Ordering::SeqCst), 1);
                 assert_eq!(transcribed.load(Ordering::SeqCst), 0);
+                let shown = |selector: &'static str, cx: &mut gpui::TestAppContext| {
+                    let mut visual = gpui::VisualTestContext::from_window(fixture.main_window, cx);
+                    visual.update(|window, cx| window.draw(cx).clear(cx));
+                    visual.debug_bounds(selector)
+                };
+                let view = workspace.read_with(&visual, |workspace, _| workspace.note().clone());
+                wait_until(&mut visual, |cx| {
+                    view.read_with(cx, |view, _| view.session_id() == Some(&note))
+                        && shown("toast-dismiss", cx).is_some()
+                });
+                view.update(&mut visual, |view, cx| view.select_transcript_tab(cx));
+                wait_until(&mut visual, |cx| {
+                    shown("transcript-retry", cx).is_some() && shown("toast-dismiss", cx).is_none()
+                });
+                view.update(&mut visual, |view, cx| view.select_memos_tab(cx));
+                wait_until(&mut visual, |cx| {
+                    shown("transcript-retry", cx).is_none() && shown("toast-dismiss", cx).is_some()
+                });
+                view.update(&mut visual, |view, cx| view.select_transcript_tab(cx));
+                wait_until(&mut visual, |cx| shown("transcript-retry", cx).is_some());
+                let inline = shown("transcript-retry", &mut visual).unwrap().center();
                 provider.answer.store(true, Ordering::SeqCst);
                 assert!(press(retry.clone(), &mut visual));
+                for _ in 0..2 {
+                    visual.simulate_click(inline, gpui::Modifiers::default());
+                }
             }
             wait_until(&mut visual, |_| transcribed.load(Ordering::SeqCst) == 1);
             assert_eq!(provider.requests.load(Ordering::SeqCst), 2);
