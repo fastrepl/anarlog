@@ -86,5 +86,6 @@ pub enum WorkspaceEvent {
         document: DocumentSnapshot,
     },
     Meeting(MeetingIntent),
+    MeetingCompleted(SessionId),
     Product(ProductRoute),
 }

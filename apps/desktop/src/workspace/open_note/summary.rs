@@ -28,6 +28,7 @@ use crate::{
     ui::{
         input::{InputEvent, TextInput},
         theme::{Theme, inset, radius},
+        wrapped_text::wrapped_text,
     },
     workspace::{
         resource_list::Glyph,
@@ -1997,9 +1998,6 @@ impl NoteView {
                 "summary-status",
             ))
             .when_some(detail, |frame, detail| {
-                let rtl = detail
-                    .chars()
-                    .any(|character| matches!(character, '\u{590}'..='\u{8ff}'));
                 frame.child(
                     div()
                         .flex()
@@ -2021,8 +2019,7 @@ impl NoteView {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .when(rtl, |line| line.whitespace_nowrap())
-                                .child(detail.to_owned()),
+                                .child(wrapped_text(detail.to_owned())),
                         ),
                 )
             });

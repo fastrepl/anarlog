@@ -1,6 +1,7 @@
 use gpui::{Context, MouseButton, Pixels, Render, SharedString, Window, div, prelude::*, px};
 
 use super::{
+    library::LibraryView,
     navigation::Route,
     page_width::SidebarSlide,
     shell::{
@@ -144,24 +145,27 @@ impl WorkspaceView {
                     )),
             );
         }
-        column.child(
-            div()
-                .w_full()
-                .max_w(px(HOME_COLUMN_WIDTH))
-                .h_full()
-                .flex()
-                .flex_col()
-                .px_2()
-                .pb(px(crate::chat::home_inset(&self.chat, window, cx)))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .w_full()
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .child(self.library.clone()),
-                ),
-        )
+        column
+            .relative()
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(HOME_COLUMN_WIDTH))
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .px_2()
+                    .pb(px(crate::chat::home_inset(&self.chat, window, cx)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .child(self.library.clone()),
+                    ),
+            )
+            .child(LibraryView::marquee_layer(self.library.clone(), cx))
     }
 
     fn home_title_inset(beside: f32, chat_width: f32, window: &Window, cx: &gpui::App) -> Pixels {
@@ -427,7 +431,7 @@ impl Render for WorkspaceView {
             .update(cx, |note, cx| note.dock(note_dock, window, cx));
         let (dock_button, live_transcript) = if on_note {
             note_dock
-        } else if !self.recording.is_empty() {
+        } else if self.recording.iter().any(|id| !self.undo_offered(id)) {
             (None, None)
         } else {
             let label = crate::i18n::t_resolved("Record", cx);
