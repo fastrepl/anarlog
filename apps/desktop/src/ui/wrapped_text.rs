@@ -1,3 +1,5 @@
+use std::{cell::RefCell, rc::Rc};
+
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId,
     InspectorElementId, IntoElement, LayoutId, Pixels, ShapedLine, SharedString, Style, TextStyle,
@@ -69,8 +71,8 @@ struct RtlText {
 }
 
 impl Element for RtlText {
-    type RequestLayoutState = ();
-    type PrepaintState = Vec<ShapedLine>;
+    type RequestLayoutState = Rc<RefCell<Vec<ShapedLine>>>;
+    type PrepaintState = ();
 
     fn id(&self) -> Option<ElementId> {
         None
@@ -86,8 +88,10 @@ impl Element for RtlText {
         _: Option<&InspectorElementId>,
         window: &mut Window,
         _: &mut App,
-    ) -> (LayoutId, ()) {
+    ) -> (LayoutId, Self::RequestLayoutState) {
         let text = self.text.clone();
+        let shaped = Self::RequestLayoutState::default();
+        let measured = shaped.clone();
         let style = window.text_style();
         let line_height = window.line_height();
         let layout =
@@ -98,26 +102,22 @@ impl Element for RtlText {
                 });
                 let rows = rows(&text, width, &style, window);
                 let widest = rows.iter().map(|row| row.width()).fold(px(0.), Pixels::max);
-                size(widest.ceil(), line_height * rows.len() as f32)
+                let size = size(widest.ceil(), line_height * rows.len() as f32);
+                measured.replace(rows);
+                size
             });
-        (layout, ())
+        (layout, shaped)
     }
 
     fn prepaint(
         &mut self,
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
+        _: Bounds<Pixels>,
+        _: &mut Self::RequestLayoutState,
+        _: &mut Window,
         _: &mut App,
-    ) -> Vec<ShapedLine> {
-        rows(
-            &self.text,
-            Some(bounds.size.width.ceil()),
-            &window.text_style(),
-            window,
-        )
+    ) {
     }
 
     fn paint(
@@ -125,14 +125,14 @@ impl Element for RtlText {
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
+        shaped: &mut Self::RequestLayoutState,
         _: &mut (),
-        rows: &mut Vec<ShapedLine>,
         window: &mut Window,
         cx: &mut App,
     ) {
         let align = window.text_style().text_align;
         let line_height = window.line_height();
-        for (index, row) in rows.iter().enumerate() {
+        for (index, row) in shaped.borrow().iter().enumerate() {
             let origin = point(bounds.left(), bounds.top() + line_height * index as f32);
             crate::log_err!(row.paint(
                 origin,
