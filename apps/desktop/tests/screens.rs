@@ -1174,7 +1174,18 @@ fn ai_features(
         runtime,
         "UPDATE app_settings SET value_json = 'true' WHERE id = 'auto_pre_meeting_brief'",
     );
-    settle(cx);
+    assert!(
+        (0..30).any(|_| {
+            settle(cx);
+            cx.update(|cx| {
+                desktop_gpui::workspace::automation_runner::PreparingBrief::contains(
+                    "evt-ai-followup",
+                    cx,
+                )
+            })
+        }),
+        "the brief was never requested"
+    );
     capture(cx, window, out, "ai-brief-streaming");
     BRIEF_GATE.send_replace(true);
     settle(cx);

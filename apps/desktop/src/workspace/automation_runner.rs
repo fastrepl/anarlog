@@ -1381,15 +1381,7 @@ impl OpenedMeetings {
         };
     }
 
-    pub fn edited(event_id: &str, cx: &gpui::App) -> bool {
-        cx.try_global::<Self>().is_some_and(|opened| {
-            opened.0.values().any(
-                |meeting| matches!(meeting, OpenedMeeting::Edited(id) if id.as_ref() == event_id),
-            )
-        })
-    }
-
-    pub fn awaiting_brief(cx: &gpui::App) -> HashSet<Arc<str>> {
+    pub fn edited(cx: &gpui::App) -> HashSet<Arc<str>> {
         let Some(opened) = cx.try_global::<Self>() else {
             return HashSet::new();
         };
@@ -1397,7 +1389,22 @@ impl OpenedMeetings {
             .0
             .values()
             .filter_map(|meeting| match meeting {
-                OpenedMeeting::AwaitingBrief(id) if !Self::edited(id, cx) => Some(id.clone()),
+                OpenedMeeting::Edited(id) => Some(id.clone()),
+                OpenedMeeting::AwaitingBrief(_) => None,
+            })
+            .collect()
+    }
+
+    pub fn awaiting_brief(cx: &gpui::App) -> HashSet<Arc<str>> {
+        let Some(opened) = cx.try_global::<Self>() else {
+            return HashSet::new();
+        };
+        let edited = Self::edited(cx);
+        opened
+            .0
+            .values()
+            .filter_map(|meeting| match meeting {
+                OpenedMeeting::AwaitingBrief(id) if !edited.contains(id) => Some(id.clone()),
                 _ => None,
             })
             .collect()

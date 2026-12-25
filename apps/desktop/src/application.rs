@@ -4228,6 +4228,16 @@ mod attachment_pause_tests {
         wait("typing to stop the second brief", cx, &|cx| {
             !preparing("second")(cx)
         });
+        let ten_days = 10 * 24 * 60;
+        assert_eq!(
+            cx.read(|cx| {
+                app_entity
+                    .read(cx)
+                    .briefs_due_for_test(Duration::from_secs(3600), ten_days)
+            }),
+            ["third".into()],
+            "an edited meeting is not prepared again later"
+        );
         answer(1);
         let flush = cx.update(|cx| second.update(cx, |editor, _| editor.flush()));
         cx.run_until_parked();

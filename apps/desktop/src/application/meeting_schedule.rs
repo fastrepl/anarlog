@@ -738,13 +738,29 @@ impl ApplicationView {
     }
 
     fn opened_meetings_changed(&mut self, cx: &mut Context<Self>) {
-        if let Some(event_id) = automation_runner::PreparingBrief::running(cx)
-            && automation_runner::OpenedMeetings::edited(event_id, cx)
-            && let Some(cancel) = &self.schedule.brief_cancel
-        {
-            cancel.cancel();
+        for event_id in automation_runner::OpenedMeetings::edited(cx) {
+            self.schedule.brief_scheduler.mark_outcome(
+                &event_id,
+                BriefAttemptOutcome::Skipped,
+                now_ms(),
+            );
+            if automation_runner::PreparingBrief::running(cx) == Some(&event_id)
+                && let Some(cancel) = &self.schedule.brief_cancel
+            {
+                cancel.cancel();
+            }
         }
         self.brief_tick(cx);
+    }
+
+    #[cfg(test)]
+    pub(super) fn briefs_due_for_test(&self, after: Duration, lead_minutes: u32) -> Vec<Arc<str>> {
+        self.schedule
+            .brief_scheduler
+            .select_due(now_ms() + after.as_millis() as i64, lead_minutes)
+            .into_iter()
+            .map(|meeting| meeting.id)
+            .collect()
     }
 
     fn queue_opened_briefs(&mut self, cx: &mut Context<Self>) {
