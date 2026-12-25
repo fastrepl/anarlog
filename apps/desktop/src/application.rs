@@ -4220,8 +4220,23 @@ mod attachment_pause_tests {
         );
         assert_eq!(sent(), 1);
 
+        let set_third = |meeting, cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| {
+                crate::workspace::automation_runner::OpenedMeetings::set(
+                    app_entity.entity_id(),
+                    meeting,
+                    cx,
+                )
+            })
+        };
+        set_third(
+            Some(crate::workspace::automation_runner::OpenedMeeting::AwaitingBrief("third".into())),
+            cx,
+        );
         answer(0);
         wait("the second brief to be requested", cx, &|_| sent() == 2);
+        cx.read(|cx| assert!(preparing("third")(cx)));
+        set_third(None, cx);
         cx.update(|cx| {
             second.update(cx, |editor, cx| editor.apply_template(&["My agenda"], cx));
         });

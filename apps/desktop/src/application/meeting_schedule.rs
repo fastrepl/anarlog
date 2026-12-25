@@ -840,6 +840,7 @@ impl ApplicationView {
                 let start_ms = meeting.start_ms();
                 let event_id = meeting.id.clone();
                 automation_runner::PreparingBrief::set(Some(event_id.clone()), cx);
+                self.queue_opened_briefs(cx);
                 self.schedule.brief_task = Some(cx.spawn(async move |this, cx| {
                     let result = async {
                         automation_runner::run_pre_meeting_briefs_for_event(
