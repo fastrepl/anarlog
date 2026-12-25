@@ -12,7 +12,7 @@ use anlg_http::ANARLOG_USER_AGENT;
 use axum::body::Body;
 use axum::extract::ws::{WebSocket, WebSocketUpgrade};
 use axum::http::{HeaderMap, HeaderValue, Response};
-use owhisper_client::Auth;
+use owhisper_client::{Auth, Provider};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 pub use builder::ClientRequestBuilder;
@@ -56,6 +56,19 @@ fn append_anarlog_user_agent(headers: &mut HeaderMap) {
         "user-agent",
         HeaderValue::from_bytes(&value).expect("appended User-Agent value is valid"),
     );
+}
+
+fn client_credential_filter(provider: Provider) -> Option<FirstMessageTransformer> {
+    (provider == Provider::Soniox)
+        .then(|| std::sync::Arc::new(strip_api_key) as FirstMessageTransformer)
+}
+
+fn strip_api_key(message: String) -> String {
+    let Ok(serde_json::Value::Object(mut fields)) = serde_json::from_str(&message) else {
+        return message;
+    };
+    fields.remove("api_key");
+    serde_json::Value::Object(fields).to_string()
 }
 
 #[derive(Clone, Copy)]
@@ -242,13 +255,7 @@ impl StreamingProxyPlan {
                 if let Some((name, value)) = provider.build_auth_header(api_key) {
                     self.headers.insert(name.to_string(), value.to_string());
                 }
-            }
-            Auth::FirstMessage { .. } => {
-                let auth = provider.auth();
-                let api_key = api_key.to_string();
-                self.transform_first_message = Some(std::sync::Arc::new(move |msg| {
-                    auth.transform_first_message(msg, &api_key)
-                }));
+                self.transform_first_message = client_credential_filter(provider);
             }
             Auth::SessionInit { .. } => {}
         }
