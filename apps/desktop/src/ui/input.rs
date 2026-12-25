@@ -266,8 +266,9 @@ impl LineXLookup {
 pub(crate) fn editable_visual_rows(layout: &WrappedLineLayout, len: usize) -> Vec<VisualRow> {
     let mut rows = wrapped_visual_rows(layout);
     rows.retain(|row| row.row_ix == 0 || row.bytes.start < len);
-    if let Some(last) = rows.last_mut() {
-        last.bytes.end = last.bytes.end.min(len);
+    if let Some(last) = rows.last_mut().filter(|row| row.bytes.end > len) {
+        last.bytes.end = len;
+        last.end_x = layout.unwrapped_layout.x_for_index(len);
     }
     rows
 }
@@ -2766,6 +2767,9 @@ mod tests {
         input.update(cx, |input, _| {
             assert_eq!(input.buffer.cursor, 11);
             assert_eq!(input.vertical_target(false), None);
+            let (range, _, line) = &input.rows[0];
+            let last = editable_visual_rows(line, range.len()).pop().unwrap();
+            assert_eq!(last.end_x, line.unwrapped_layout.x_for_index(range.len()));
         });
         for keys in ["down", "end", "up", "secondary-a", "right"] {
             cx.simulate_keystrokes(keys);
