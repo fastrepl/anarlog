@@ -40,7 +40,7 @@ use gpui::{
 use crate::{
     contracts::{LaneContext, ProductEvent, ProductRoute},
     ui::{
-        components::{Button, ButtonVariant},
+        components::{BUTTON_HEIGHT, Button, ButtonVariant},
         input::{InputEvent, TextInput},
         theme::{Theme, radius, system_font, theme},
     },
@@ -1137,10 +1137,10 @@ impl ProductPane {
                 div()
                     .ml_auto()
                     .h(px(48.))
-                    .pt(inset)
+                    .pt((inset - px(2.)).max(px(0.)))
                     .pl_3()
                     .pr_5()
-                    .child(action)
+                    .child(div().h(BUTTON_HEIGHT).flex().items_center().child(action))
             }));
         div()
             .flex_shrink_0()

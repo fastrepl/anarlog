@@ -59,6 +59,46 @@ fn note_editor_and_title_expose_their_text_and_caret() {
 }
 
 #[test]
+fn a_recording_without_a_transcript_wraps_and_reads_out_why() {
+    use desktop_gpui::meeting::{
+        config::Setup,
+        live::{CaptureMode, LiveMeeting, LiveState, SessionMode},
+    };
+    let _capture = futures::executor::block_on(CAPTURE_TEST_LOCK.lock());
+    let app = Harness::start();
+    let session = SessionId("s-sync".into());
+    app.open(Route::Session(session.clone()));
+    let mut live = LiveMeeting::new(session, SessionMode::Active);
+    live.capture = CaptureMode::SetupRequired(Setup::Provider);
+    for mode in [SessionMode::Active, SessionMode::Finalizing] {
+        live.mode = mode;
+        app.app.update(|cx| {
+            LiveState::global(cx)
+                .unwrap()
+                .update(cx, |state, cx| state.set(Some(live.clone()), cx))
+        });
+        app.settle();
+    }
+    for locale in ["en", "ar"] {
+        let (label, why) = app.app.update(|cx| {
+            desktop_gpui::i18n::set_locale(locale, cx);
+            (
+                desktop_gpui::i18n::t("Recording without a transcript", cx),
+                Setup::Provider.saved_audio_message(cx),
+            )
+        });
+        let height = |width| {
+            resize(&app, width, 606.);
+            let tree = app.tree();
+            let status = tree.find(Role::Status, label);
+            assert_eq!(status.raw().description(), Some(why.as_str()));
+            status.raw().bounds().unwrap().height()
+        };
+        assert!(height(420.) > height(910.), "{locale}");
+    }
+}
+
+#[test]
 fn the_sidebar_toggle_stays_put_as_the_sidebar_opens_and_closes() {
     let app = Harness::start();
     let bounds = |name| {

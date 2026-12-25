@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 
 use super::{NoteEvent, NoteView, icon, is_dark};
 use crate::ui::a11y::Accessible;
+use crate::ui::components::{Button, ButtonVariant};
 use crate::{
     chat::{note_width, state::distance_to_now},
     contracts::LaneContext,
@@ -1317,39 +1318,16 @@ fn button(
     outline: bool,
     disabled: bool,
     colors: Theme,
-) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .h(px(28.))
-        .px_3()
-        .rounded(radius::FULL)
-        .flex()
-        .flex_shrink_0()
-        .items_center()
-        .justify_center()
-        .text_xs()
-        .line_height(px(16.))
-        .font_weight(MEDIUM)
-        .text_color(colors.foreground)
-        .when(outline, |button| {
-            button
-                .border_1()
-                .border_color(colors.input)
-                .bg(colors.background)
-                .shadow_xs()
-        })
-        .when_else(
-            disabled,
-            |button| button.opacity(0.5).cursor_not_allowed(),
-            |button| {
-                button
-                    .cursor_pointer()
-                    .hover(|style| style.bg(colors.accent).text_color(colors.accent_foreground))
-            },
-        )
-        .a11y_button(label)
+) -> Button {
+    let variant = if outline {
+        ButtonVariant::Outline
+    } else {
+        ButtonVariant::Ghost
+    };
+    Button::new(id, variant, &colors)
+        .label(label)
         .a11y_disabled(disabled)
-        .child(label)
+        .disabled(disabled)
 }
 
 fn conflict(row: &Value) -> Option<Conflict> {

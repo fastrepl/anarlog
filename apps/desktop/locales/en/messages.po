@@ -188,6 +188,10 @@ msgstr "Share this folder"
 msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
 msgstr "Sign in with a plan you already pay for. Calls count against that plan's limits."
 
+#: src/meeting/upload.rs
+msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
+msgstr "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
+
 #: src/product/pages.rs
 msgid "Stretch note content across the window instead of matching the Ask anything bar."
 msgstr "Stretch note content across the window instead of matching the Ask anything bar."
@@ -199,6 +203,10 @@ msgstr "Subscription"
 #: src/product/providers.rs
 msgid "Subscriptions"
 msgstr "Subscriptions"
+
+#: src/meeting/upload.rs
+msgid "Transcription stopped"
+msgstr "Transcription stopped"
 
 #. placeholder {0}: group.sessionIds.length
 #: src/sidebar/toast/undo-delete-toast.tsx

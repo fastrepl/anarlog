@@ -208,7 +208,9 @@ impl LiveState {
                 self.segments.clear();
                 false
             }
-            CaptureEvent::Ended { .. } => false,
+            CaptureEvent::Ended { .. }
+            | CaptureEvent::Abandoned { .. }
+            | CaptureEvent::Recovered(_) => false,
         }
     }
 
@@ -351,13 +353,10 @@ impl LiveState {
             .unwrap_or_default()
     }
 
-    pub fn is_recording(cx: &App) -> bool {
-        Self::global(cx).is_some_and(|state| {
-            state
-                .read(cx)
-                .current()
-                .is_some_and(|live| live.mode == SessionMode::Active)
-        })
+    pub fn recording(cx: &App) -> Option<SessionId> {
+        let state = Self::global(cx)?;
+        let live = state.read(cx).current()?;
+        (live.mode == SessionMode::Active).then(|| live.session.clone())
     }
 
     pub(super) fn session_mode(&self, session: &SessionId) -> SessionMode {

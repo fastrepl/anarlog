@@ -15,6 +15,7 @@ use super::{
 };
 use crate::application::toasts;
 use crate::ui::a11y::Accessible;
+use crate::ui::components::{BUTTON_HEIGHT, Button, ButtonVariant};
 use crate::ui::theme::{Theme, radius};
 
 const UNCONFIGURED: &str =
@@ -168,7 +169,12 @@ fn pill(
                 .line_height(px(15.))
         })
         .when(!chip, |view| {
-            view.px_3().py(px(6.)).text_xs().line_height(px(16.))
+            view.h(BUTTON_HEIGHT)
+                .px_3()
+                .flex()
+                .items_center()
+                .text_xs()
+                .line_height(px(16.))
         })
         .font_weight(crate::ui::theme::MEDIUM)
         .cursor_pointer()
@@ -213,31 +219,11 @@ fn small_outline(
     icon: Option<&'static str>,
     label: crate::i18n::LocalizedText,
     colors: &Theme,
-) -> Stateful<Div> {
-    let hover = colors.accent;
-    div()
-        .id(id)
-        .a11y_button(label.text)
+) -> Button {
+    Button::new(id, ButtonVariant::Outline, colors)
+        .when_some(icon, |button, icon| button.icon(icon, 14.))
+        .label(label.text)
         .a11y_language(label.locale)
-        .h(px(28.))
-        .px_3()
-        .flex()
-        .flex_shrink_0()
-        .items_center()
-        .gap_2()
-        .rounded(radius::FULL)
-        .border_1()
-        .border_color(colors.input)
-        .bg(colors.background)
-        .shadow_xs()
-        .text_xs()
-        .font_weight(crate::ui::theme::MEDIUM)
-        .cursor_pointer()
-        .hover(move |style| style.bg(hover))
-        .when_some(icon, |view, icon| {
-            view.child(controls::icon(icon, 14., colors.foreground))
-        })
-        .child(label.text)
 }
 
 fn container(
@@ -1203,7 +1189,7 @@ impl ProductPane {
         let action: AnyElement = match tier {
             None => div()
                 .w(px(96.))
-                .h(px(28.))
+                .h(BUTTON_HEIGHT)
                 .rounded(radius::FULL)
                 .bg(colors.muted)
                 .into_any_element(),
@@ -2179,26 +2165,10 @@ impl ProductPane {
                             .child(crate::i18n::t("Your referrals", cx)),
                     )
                     .child(
-                        div()
-                            .id("refresh-referrals")
-                            .a11y_button(refresh.text)
+                        Button::new("refresh-referrals", ButtonVariant::Ghost, colors)
+                            .icon("product/RefreshIcon.svg", 16.)
+                            .label(refresh.text)
                             .a11y_language(refresh.locale)
-                            .h(px(28.))
-                            .px_3()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .rounded(radius::FULL)
-                            .text_xs()
-                            .font_weight(crate::ui::theme::MEDIUM)
-                            .cursor_pointer()
-                            .hover(|style| style.bg(colors.accent))
-                            .child(controls::icon(
-                                "product/RefreshIcon.svg",
-                                16.,
-                                colors.foreground,
-                            ))
-                            .child(refresh.text)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some((user, _)) = this.referrals.take() {
                                     this.load_referrals(user, cx);
