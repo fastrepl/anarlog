@@ -801,6 +801,7 @@ impl ApplicationView {
             NativeEvent::About => self.show_about(cx),
             NativeEvent::Quit => self.quit_now(window, cx),
             NativeEvent::Action(action) => self.lifecycle_action(action, window, cx),
+            NativeEvent::ToggleRecording => self.toggle_recording(window, cx),
             NativeEvent::DeepLink { raw, .. } => {
                 let link = desktop_runtime::deeplink::DeepLink::parse(&raw);
                 if let Ok(desktop_runtime::deeplink::DeepLink::Integration(callback)) = &link
@@ -4881,6 +4882,86 @@ mod attachment_pause_tests {
         assert!(!restarted(&mut visual), "Later cancels the countdown");
         assert!(visual.read(|cx| !is_showing(ready, cx)));
         block_on(app.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn the_recording_shortcut_stops_what_records_while_start_recording_only_adds_a_note(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::{
+            native_events::NativeEvent, platform::tray::TrayAction, test_support::wait_until,
+        };
+
+        let _capture_lock =
+            futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        let app = start_pause_test_app(cx);
+        let (release, gate) = oneshot::channel();
+        let capture = install_capture(&app, Some(gate), cx);
+        let window = cx.read(|cx| app.app_entity.read(cx).window);
+        let send = |event: NativeEvent, cx: &mut gpui::TestAppContext| {
+            cx.update_window(window, |_, window, cx| {
+                app.app_entity
+                    .update(cx, |app, cx| app.native_event(event, window, cx))
+            })
+            .unwrap();
+        };
+        let reach = |phases: &[Phase], cx: &mut gpui::TestAppContext| {
+            wait_until(cx.executor(), "the capture phase", || {
+                cx.update(|cx| app.app_entity.update(cx, |app, cx| app.native_tick(cx)));
+                phases.contains(&capture.take_update(u64::MAX).phase)
+            });
+        };
+        let notes = || {
+            futures::executor::block_on(
+                app.runtime
+                    .submit(|services| async move {
+                        sqlx::query_scalar::<_, i64>(
+                            "SELECT COUNT(*) FROM sessions WHERE deleted_at IS NULL",
+                        )
+                        .fetch_one(services.db.pool())
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+        let before = notes();
+        let stopped = [Phase::Idle, Phase::Failed];
+
+        send(NativeEvent::ToggleRecording, cx);
+        reach(&[Phase::Loading], cx);
+        send(NativeEvent::ToggleRecording, cx);
+        release.send(()).unwrap();
+        reach(&stopped, cx);
+        assert!(capture.active_capture().is_none());
+        assert_eq!(notes(), before + 1);
+
+        send(NativeEvent::ToggleRecording, cx);
+        reach(&[Phase::Listening], cx);
+        assert_eq!(notes(), before + 2);
+        let recording = capture.take_update(u64::MAX).session;
+
+        send(NativeEvent::Action(TrayAction::StartMeeting), cx);
+        wait_until(cx.executor(), "a plain note", || notes() == before + 3);
+        cx.run_until_parked();
+        assert_eq!(settled(&capture), (Phase::Listening, recording.clone()));
+        assert_ne!(
+            cx.read(|cx| app
+                .app_entity
+                .read(cx)
+                .workspace()
+                .read(cx)
+                .visible_session(cx)),
+            recording
+        );
+
+        send(NativeEvent::ToggleRecording, cx);
+        reach(&stopped, cx);
+        assert!(capture.active_capture().is_none());
+        assert_eq!(notes(), before + 3);
+        futures::executor::block_on(app.runtime.shutdown()).unwrap();
     }
 
     #[gpui::test]
