@@ -1656,7 +1656,7 @@ impl WorkspaceView {
         answer
     }
 
-    pub(super) fn is_creating(&self) -> bool {
+    pub(crate) fn is_creating(&self) -> bool {
         self.creating || self.starting.is_some() || self.pending_create.is_some()
     }
 
