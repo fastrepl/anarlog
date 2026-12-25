@@ -339,6 +339,27 @@ test("note search matches visible ProseMirror content and skips metadata", async
           type: "mention-@",
           attrs: { label: "Juniper", id: "hidden-id-person" },
         },
+        { type: "text", text: "지난주 회의록" },
+        {
+          type: "appLink",
+          attrs: {
+            provider: "github",
+            kind: "issue",
+            url: "https://github.com/acme/frontend/issues/42",
+            owner: "acme",
+            repo: "frontend",
+            number: 42,
+          },
+        },
+        {
+          type: "appLink",
+          attrs: {
+            provider: "notion",
+            kind: "page",
+            url: "https://www.notion.so/acme/roadmap",
+            resourceTitle: "분기 로드맵",
+          },
+        },
       ],
     }),
     JSON.stringify({
@@ -353,9 +374,16 @@ test("note search matches visible ProseMirror content and skips metadata", async
     results.map((row) => row.title),
     ["stuff to fix"],
   );
-  assert.deepEqual(useSessionSearch("content", null).results, []);
-  assert.deepEqual(useSessionSearch("hidden-id", null).results, []);
-  for (const term of ["Juniper", "agenda.pdf"]) {
+  for (const term of ["content", "hidden-id", "provider"]) {
+    assert.deepEqual(useSessionSearch(term, null).results, []);
+  }
+  for (const term of [
+    "Juniper",
+    "agenda.pdf",
+    "acme/frontend",
+    "분기 로드맵",
+    "회의록",
+  ]) {
     assert.deepEqual(
       useSessionSearch(term, null).results.map((row) => row.title),
       ["quick chat with Mike"],
