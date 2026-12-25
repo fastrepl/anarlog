@@ -5199,7 +5199,10 @@ mod attachment_pause_tests {
         let reach = |phases: &[Phase], cx: &mut gpui::TestAppContext| {
             wait_until(cx.executor(), "the capture phase", || {
                 cx.update(|cx| app.app_entity.update(cx, |app, cx| app.native_tick(cx)));
-                phases.contains(&capture.take_update(u64::MAX).phase)
+                let phase = capture.take_update(u64::MAX).phase;
+                let starting =
+                    cx.read(|cx| app.app_entity.read(cx).workspace().read(cx).is_creating());
+                phases.contains(&phase) && starting == (phase == Phase::Loading)
             });
         };
         let notes = || {
