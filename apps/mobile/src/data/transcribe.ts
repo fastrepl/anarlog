@@ -904,7 +904,9 @@ async function runTranscription(
     }
     const maxSeconds = maxRecordingSeconds(provider.provider, model);
     if (maxSeconds !== null) {
-      const seconds = await audioDurationSeconds(uploadFile);
+      const seconds = await audioDurationSeconds(uploadFile).catch((error) => {
+        throw withTranscriptionStage(error, "load_audio");
+      });
       if (seconds === null || seconds > maxSeconds)
         throw transcriptionFailure(
           "This recording is too long for the selected model",
