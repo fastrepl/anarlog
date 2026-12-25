@@ -263,6 +263,15 @@ impl LineXLookup {
     }
 }
 
+pub(crate) fn editable_visual_rows(layout: &WrappedLineLayout, len: usize) -> Vec<VisualRow> {
+    let mut rows = wrapped_visual_rows(layout);
+    rows.retain(|row| row.row_ix == 0 || row.bytes.start < len);
+    if let Some(last) = rows.last_mut() {
+        last.bytes.end = last.bytes.end.min(len);
+    }
+    rows
+}
+
 pub(crate) fn visual_row_for_index(rows: &[VisualRow], local_byte: usize, wrap_end: bool) -> usize {
     if rows.is_empty() {
         return 0;
@@ -1816,7 +1825,7 @@ impl TextInput {
             .cursor
             .saturating_sub(range.start)
             .min(line.len());
-        let vrows = wrapped_visual_rows(line);
+        let vrows = editable_visual_rows(line, range.len());
         let row_ix = visual_row_for_index(&vrows, local, self.wrap_end);
         let vrow = &vrows[row_ix];
         if end {
@@ -1838,8 +1847,8 @@ impl TextInput {
             return None;
         }
         let mut flat: Vec<(usize, usize, VisualRow)> = Vec::new();
-        for (source_ix, (_, _, line)) in self.rows.iter().enumerate() {
-            let vrows = wrapped_visual_rows(line);
+        for (source_ix, (range, _, line)) in self.rows.iter().enumerate() {
+            let vrows = editable_visual_rows(line, range.len());
             let count = vrows.len();
             for vrow in vrows {
                 flat.push((source_ix, count, vrow));
@@ -1856,7 +1865,7 @@ impl TextInput {
             .cursor
             .saturating_sub(cur_range.start)
             .min(cur_line.len());
-        let cur_vrows = wrapped_visual_rows(cur_line);
+        let cur_vrows = editable_visual_rows(cur_line, cur_range.len());
         let cur_vrow_ix = visual_row_for_index(&cur_vrows, local, self.wrap_end);
         let cur_flat_ix = flat
             .iter()
@@ -2749,11 +2758,15 @@ mod tests {
         let end = input.update_in(cx, |input, window, cx| {
             input.focus.focus(window, cx);
             assert!(input.dated_text().ends_with("28,\u{a0}2026"));
+            assert!(wrapped_visual_rows(&input.rows[0].2).len() > 1);
             let bounds = input.viewport_bounds.unwrap();
             point(bounds.right() - px(2.), bounds.bottom() - px(2.))
         });
         cx.simulate_click(end, gpui::Modifiers::none());
-        assert_eq!(input.read_with(cx, |input, _| input.buffer.cursor), 11);
+        input.update(cx, |input, _| {
+            assert_eq!(input.buffer.cursor, 11);
+            assert_eq!(input.vertical_target(false), None);
+        });
         for keys in ["down", "end", "up", "secondary-a", "right"] {
             cx.simulate_keystrokes(keys);
             cx.refresh().unwrap();

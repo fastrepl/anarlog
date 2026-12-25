@@ -4,7 +4,7 @@ use std::{
     sync::Arc,
 };
 
-use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, TimeZone, Timelike, Utc};
+use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Timelike, Utc};
 use chrono_tz::Tz;
 use desktop_runtime::{CancellationToken, Result, RuntimeHandle, SessionId};
 use gpui::{
@@ -360,12 +360,27 @@ fn day_label(day: NaiveDate) -> String {
     day.format("%b %-d, %Y").to_string()
 }
 
+#[derive(Clone, Copy)]
+enum AllDay {
+    On(NaiveDate),
+    From(DateTime<Utc>),
+}
+
+impl AllDay {
+    fn parse(start: &str) -> Option<Self> {
+        match parse_time(start) {
+            Some(at) if at.time() != NaiveTime::MIN => Some(Self::From(at)),
+            _ => start.get(..10)?.parse().ok().map(Self::On),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Metadata {
     pub event: Option<SharedString>,
     pub people: Vec<(Arc<str>, Arc<str>)>,
     start: Option<DateTime<Utc>>,
-    all_day: Option<NaiveDate>,
+    all_day: Option<AllDay>,
     series_titles: Vec<String>,
 }
 
@@ -400,10 +415,8 @@ impl Metadata {
         .then(|| {
             row["calendar_start"]
                 .as_str()
-                .or_else(|| details["started_at"].as_str())?
-                .get(..10)?
-                .parse()
-                .ok()
+                .or_else(|| details["started_at"].as_str())
+                .and_then(AllDay::parse)
         })
         .flatten();
         let series_titles = if series_id(row, &details).is_empty() {
@@ -429,8 +442,11 @@ impl Metadata {
     }
 
     fn day(&self, clock: Clock) -> Option<NaiveDate> {
-        self.all_day
-            .or_else(|| self.start.map(|start| clock.day(start)))
+        match self.all_day {
+            Some(AllDay::On(day)) => Some(day),
+            Some(AllDay::From(start)) => Some(clock.day(start)),
+            None => self.start.map(|start| clock.day(start)),
+        }
     }
 
     pub fn title_date(&self, title: &str, clock: Clock) -> Option<TitleDate> {
@@ -2488,6 +2504,12 @@ mod tests {
                 .relative
                 .as_ref(),
             "in 4 days"
+        );
+        let mut from_apple = row("2026-12-27T15:00:00+00:00", "series");
+        from_apple["calendar_all_day"] = json!(1);
+        assert_eq!(
+            dated(&from_apple, "Design sync 2", seoul).as_deref(),
+            Some(" — Dec 28, 2026")
         );
     }
 

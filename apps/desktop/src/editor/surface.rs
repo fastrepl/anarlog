@@ -16,9 +16,9 @@ use super::{
 use crate::ui::{
     a11y::Accessible,
     input::{
-        glyph_index_in_wrapped_line, hit_test_visual_row, hit_test_wrapped_line,
-        position_in_wrapped_line, range_rects_in_wrapped_line, visual_row_for_index, visual_row_x,
-        wrapped_visual_rows,
+        editable_visual_rows, glyph_index_in_wrapped_line, hit_test_visual_row,
+        hit_test_wrapped_line, position_in_wrapped_line, range_rects_in_wrapped_line,
+        visual_row_for_index, visual_row_x, wrapped_visual_rows,
     },
     theme::{radius, text_selection, theme},
 };
@@ -593,7 +593,7 @@ impl VisibleLayout {
         let mut flat = Vec::new();
         let mut line_start_byte = 0usize;
         for (line_idx, line) in lines.iter().enumerate() {
-            let vrows = wrapped_visual_rows(line);
+            let vrows = editable_visual_rows(line, self.row.text.len() - line_start_byte);
             let count = vrows.len();
             for vrow in vrows {
                 flat.push((line_idx, line_start_byte, count, vrow));
@@ -612,7 +612,8 @@ impl VisibleLayout {
             }
             scan = end + 1;
         }
-        let cur_vrows = wrapped_visual_rows(&lines[cur_line_idx]);
+        let cur_vrows =
+            editable_visual_rows(&lines[cur_line_idx], self.row.text.len() - cur_line_start);
         let cur_local = byte
             .saturating_sub(cur_line_start)
             .min(lines[cur_line_idx].len());
@@ -651,7 +652,7 @@ impl VisibleLayout {
             let line_end = scan + line.len();
             if byte <= line_end || idx + 1 == lines.len() {
                 let local = byte.saturating_sub(scan).min(line.len());
-                let vrows = wrapped_visual_rows(line);
+                let vrows = editable_visual_rows(line, self.row.text.len() - scan);
                 let row_ix = visual_row_for_index(&vrows, local, wrap_end);
                 let vrow = &vrows[row_ix];
                 let (target_local, next_wrap_end) = if end {

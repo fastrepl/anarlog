@@ -4441,11 +4441,6 @@ impl Render for NoteView {
             title.set_editor_keys(plain);
             title.set_title_date(title_date.clone());
         });
-        for summary in self.summary_editors.values() {
-            summary.editor.update(cx, |editor, cx| {
-                editor.set_title_date(title_date.clone(), cx)
-            });
-        }
         let body = match &current {
             NoteTab::Summary(id) if ready => {
                 self.summary_view(&id.clone(), window, cx)
@@ -4474,6 +4469,11 @@ impl Render for NoteView {
                     .into_any_element()
             }),
         };
+        for summary in self.summary_editors.values() {
+            summary.editor.update(cx, |editor, cx| {
+                editor.set_title_date(title_date.clone(), cx)
+            });
+        }
         let body = match (body, &self.current) {
             (Some(content), Some(session)) if current != NoteTab::Transcript => Some(
                 upload::audio_drop_target(
