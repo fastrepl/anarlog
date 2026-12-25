@@ -1782,8 +1782,8 @@ mod tests {
         let (_directory, runtime) = start_runtime(cx);
         let mut platform = automation::tests::Recorder::default();
         platform.installed = vec![
-            MicApp::new("synthetic.opal", "Opal Music"),
             MicApp::new("synthetic.pine", "Pine Browser"),
+            MicApp::new("synthetic.opal", "Opal Music"),
         ];
         cx.update(|cx| cx.set_global(automation::Installed(Arc::new(platform))));
         let (view, cx) =
