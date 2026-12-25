@@ -156,15 +156,20 @@ pub(super) fn icon_size(tab: &NoteTab) -> f32 {
 pub(super) fn label_width(label: &str, window: &Window) -> Pixels {
     let mut style = window.text_style();
     style.font_weight = MEDIUM;
-    let run = style.to_run(label.len());
-    window
-        .text_system()
-        .shape_line(
-            label.replace(['\n', '\r'], " ").into(),
-            rems(0.75).to_pixels(window.rem_size()),
-            &[run],
-            None,
-        )
-        .width()
-        .ceil()
+    let size = rems(0.75).to_pixels(window.rem_size());
+    label
+        .lines()
+        .map(|line| {
+            window
+                .text_system()
+                .shape_line(
+                    line.to_owned().into(),
+                    size,
+                    &[style.to_run(line.len())],
+                    None,
+                )
+                .width()
+                .ceil()
+        })
+        .fold(px(0.), Pixels::max)
 }
