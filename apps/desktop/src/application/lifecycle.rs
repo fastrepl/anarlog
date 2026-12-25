@@ -9232,6 +9232,19 @@ mod tests {
                 assert_eq!(rows(held, vec![json!(note)]).len(), 1);
                 assert_eq!(provider.requests.load(Ordering::SeqCst), 1);
                 assert_eq!(transcribed.load(Ordering::SeqCst), 0);
+                visual.update(|_, cx| {
+                    crate::application::toasts::dismiss(&retry, cx);
+                    uploads.update(cx, |uploads, cx| {
+                        uploads.offer_retry(&fixture.runtime, note.clone(), cx);
+                        uploads.abandon(std::slice::from_ref(&note), cx);
+                    });
+                });
+                assert_eq!(rows(held, vec![json!(note)]).len(), 1);
+                visual.run_until_parked();
+                assert!(!visual.read(|cx| crate::application::toasts::is_showing(&retry, cx)));
+                uploads.update(&mut visual, |uploads, cx| {
+                    uploads.offer_retry(&fixture.runtime, note.clone(), cx)
+                });
                 let shown = |selector: &'static str, cx: &mut gpui::TestAppContext| {
                     let mut visual = gpui::VisualTestContext::from_window(fixture.main_window, cx);
                     visual.update(|window, cx| window.draw(cx).clear(cx));

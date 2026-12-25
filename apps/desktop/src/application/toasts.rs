@@ -566,10 +566,18 @@ impl Toasts {
 
     fn cover(&mut self, covered: HashSet<SharedString>, now: Instant) {
         self.covered = covered;
-        if !self.items.iter().any(|item| self.on_screen(item)) {
+        self.release_hover();
+        self.run_timers(now);
+    }
+
+    fn release_hover(&mut self) {
+        if !self
+            .items
+            .iter()
+            .any(|item| item.leaving.is_some() || self.on_screen(item))
+        {
             self.hovered = false;
         }
-        self.run_timers(now);
     }
 
     fn hover(&mut self, hovered: bool, now: Instant) {
@@ -604,9 +612,8 @@ impl Toasts {
             item.toast.id == id && (item.automatic() || self.covered.contains(&item.toast.id))
         }) {
             self.items.remove(index);
-            if self.items.is_empty() {
-                self.hovered = false;
-            }
+            self.release_hover();
+            self.run_timers(now);
             return true;
         }
         match self
@@ -679,8 +686,11 @@ impl Toasts {
             item.leaving
                 .is_none_or(|left| now < left + EXIT && !self.covered.contains(&item.toast.id))
         });
-        if self.items.is_empty() {
-            self.hovered = false;
+        if self.hovered {
+            self.release_hover();
+            if !self.hovered {
+                self.run_timers(now);
+            }
         }
         timed_out
     }
@@ -1457,7 +1467,10 @@ fn toast_shadow(window: &Window) -> Vec<BoxShadow> {
 impl Render for Toasts {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = Instant::now();
-        if let Some(item) = self.items.last_mut()
+        if let Some(item) = self
+            .items
+            .iter_mut()
+            .rfind(|item| !self.covered.contains(&item.toast.id))
             && item.automatic()
             && item.leaving.is_none()
             && item.counting.is_none()
@@ -1466,11 +1479,9 @@ impl Render for Toasts {
             self.watch(cx);
         }
         let colors = theme(window);
-        if self
-            .items
-            .iter()
-            .any(|item| item.deadline.is_some() || item.counting.is_some())
-        {
+        if self.items.iter().any(|item| {
+            self.on_screen(item) && (item.deadline.is_some() || item.counting.is_some())
+        }) {
             window.request_animation_frame();
         }
         let live = (0..self.items.len())
@@ -1735,6 +1746,25 @@ mod tests {
         toasts.insert(Toast::success("Copied").id("copied"), at(64));
         toasts.expire(at(67));
         assert!(showing(&toasts).is_empty());
+    }
+
+    #[gpui::test]
+    fn closing_the_last_toast_on_screen_restarts_the_timers_beside_a_covered_one(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let start = cx.executor().now();
+        let at = |seconds: u64| start + Duration::from_secs(seconds);
+        let mut toasts = store();
+        toasts.insert(Toast::warning("Transcription stopped").id("retry"), start);
+        toasts.insert(Toast::info("Saved").id("saved"), start);
+        toasts.cover(HashSet::from(["retry".into()]), start);
+        toasts.hover(true, at(1));
+        assert!(toasts.dismiss("saved", at(1)));
+        toasts.expire(at(2));
+        toasts.insert(Toast::info("Copied").id("copied"), at(2));
+        toasts.expire(at(7));
+        assert!(!toasts.showing("copied"));
+        assert!(!toasts.showing("retry"));
     }
 
     #[gpui::test]

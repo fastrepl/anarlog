@@ -1321,6 +1321,7 @@ pub struct Uploads {
     abandoned: HashMap<SessionId, Abandoned>,
     lookups: HashMap<SessionId, gpui::Task<()>>,
     retrying: HashSet<SessionId>,
+    offers: HashMap<SessionId, gpui::Task<()>>,
     next_run: u64,
 }
 
@@ -1390,6 +1391,7 @@ impl Uploads {
 
     fn transcribed(&mut self, session: SessionId, if_empty: bool, cx: &mut Context<Self>) {
         self.summaries.insert(session.clone(), if_empty);
+        self.offers.remove(&session);
         toasts::dismiss(&retry_toast_id(&session), cx);
         cx.emit(UploadEvent::Transcribed(session));
     }
@@ -1402,6 +1404,7 @@ impl Uploads {
     pub fn abandon(&mut self, sessions: &[SessionId], cx: &mut Context<Self>) {
         for session in sessions {
             self.retrying.remove(session);
+            self.offers.remove(session);
             let lookup = self.lookups.remove(session);
             let work = match self.slots.get(session) {
                 Some(Slot::Running(run)) => Some(Interrupted::Running(run.id)),
@@ -1671,16 +1674,16 @@ impl Uploads {
         session: SessionId,
         cx: &mut Context<Self>,
     ) {
-        let runtime = runtime.clone();
-        cx.spawn(async move |this, cx| {
+        if self.retrying(&session) {
+            return;
+        }
+        let (runtime, id) = (runtime.clone(), session.clone());
+        let offer = cx.spawn(async move |this, cx| {
             if crate::log_err!(resend::waiting(&runtime, &session).await) != Some(true) {
                 return;
             }
             let uploads = this.clone();
-            let _ = this.update(cx, |this, cx| {
-                if this.retrying(&session) {
-                    return;
-                }
+            let _ = this.update(cx, |_, cx| {
                 let title = crate::i18n::t_resolved(RETRY_TITLE, cx);
                 let id = retry_toast_id(&session);
                 toasts::show(
@@ -1696,8 +1699,8 @@ impl Uploads {
                     cx,
                 );
             });
-        })
-        .detach();
+        });
+        self.offers.insert(id, offer);
     }
 
     pub fn retry(&mut self, runtime: &RuntimeHandle, session: SessionId, cx: &mut Context<Self>) {
@@ -1705,6 +1708,7 @@ impl Uploads {
             return;
         }
         cx.notify();
+        self.offers.remove(&session);
         toasts::dismiss(&retry_toast_id(&session), cx);
         crate::application::lock::stop_recovery(&session, cx);
         let released = resend::release(runtime, &session);
