@@ -160,7 +160,7 @@ pub(super) fn label_width(label: &str, window: &Window) -> Pixels {
     window
         .text_system()
         .shape_line(
-            label.to_owned().into(),
+            label.replace(['\n', '\r'], " ").into(),
             rems(0.75).to_pixels(window.rem_size()),
             &[run],
             None,
