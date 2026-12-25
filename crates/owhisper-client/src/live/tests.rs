@@ -444,6 +444,34 @@ async fn build_single_normalizes_languages_before_initial_message() {
 }
 
 #[tokio::test]
+async fn soniox_sends_the_key_with_the_connection_and_not_in_the_start_message() {
+    for (api_base, host) in [
+        ("https://api.soniox.com", "stt-rt.soniox.com"),
+        ("https://api.eu.soniox.com", "stt-rt.eu.soniox.com"),
+        ("https://api.anarlog.so/stt", "api.anarlog.so"),
+    ] {
+        let client = ListenClient::builder()
+            .adapter::<SonioxAdapter>()
+            .api_base(api_base)
+            .api_key("test-key")
+            .build_dual()
+            .await
+            .unwrap();
+
+        for request in [Some(client.request), client.mic_request] {
+            let request = request.unwrap().into_client_request().unwrap();
+            assert_eq!(request.uri().host(), Some(host));
+            assert_eq!(request.headers()["authorization"], "Bearer test-key");
+        }
+        let Some(Message::Text(start)) = client.initial_message else {
+            panic!("expected a start message");
+        };
+        assert!(!start.contains("api_key"), "{api_base}");
+        assert!(!start.contains("test-key"), "{api_base}");
+    }
+}
+
+#[tokio::test]
 #[ignore]
 async fn test_proxy_deepgram_single() {
     let client = ListenClient::builder()

@@ -1773,6 +1773,54 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
+    #[cfg(not(target_os = "windows"))]
+    #[gpui::test]
+    fn an_app_to_ignore_can_be_picked_at_the_bottom_of_the_window(cx: &mut TestAppContext) {
+        use crate::meeting::automation::{self, MeetingAutomation, apps::MicApp};
+
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (_directory, runtime) = start_runtime(cx);
+        let mut platform = automation::tests::Recorder::default();
+        platform.installed = vec![
+            MicApp::new("synthetic.pine", "Pine Browser"),
+            MicApp::new("synthetic.opal", "Opal Music"),
+        ];
+        cx.update(|cx| cx.set_global(automation::Installed(Arc::new(platform))));
+        let (view, cx) =
+            cx.add_window_view(|_, cx| PreferencesView::new(runtime.clone(), None, cx));
+        let _automation = cx.update(|window, cx| {
+            cx.new(|cx| MeetingAutomation::new(runtime.clone(), None, window, cx))
+        });
+        settle(cx, |cx| view.read_with(cx, |view, _| view.loaded()));
+        let window = gpui::size(px(923.), px(604.));
+        cx.simulate_resize(window);
+        view.update(cx, |view, cx| {
+            view.select("meetings", cx);
+            view.open_advanced("meetings", cx);
+            view.menu = Some("excluded-apps");
+        });
+        settle(cx, |cx| !cx.update(automation::installed_apps).is_empty());
+        cx.simulate_input("pine");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let menu = cx.debug_bounds("excluded-apps-menu").unwrap();
+        assert!(
+            menu.top() >= px(0.) && menu.bottom() <= window.height,
+            "{menu:?} is outside the {window:?} window"
+        );
+        cx.simulate_click(
+            gpui::point(menu.center().x, menu.bottom() - px(20.)),
+            gpui::Modifiers::default(),
+        );
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.text("ignored_platforms"), r#"["synthetic.pine"]"#);
+            assert_eq!(view.menu, None);
+        });
+
+        drop(view);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
     #[gpui::test]
     fn typed_language_sits_on_the_chips_line_not_below_it(cx: &mut TestAppContext) {
         use gpui::EntityInputHandler;
