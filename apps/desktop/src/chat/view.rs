@@ -497,7 +497,10 @@ pub fn overlay(
                 if with_field {
                     button.rounded_l(radius::FULL)
                 } else {
-                    button.max_w_full().rounded(radius::FULL)
+                    button
+                        .max_w_full()
+                        .rounded(radius::FULL)
+                        .child(crate::application::toasts::keep_clear())
                 }
             });
             let slides = with_field && matches!(route, Route::Session(_));
@@ -524,13 +527,15 @@ pub fn overlay(
                     .flex_col()
                     .justify_end()
                     .items_center()
-                    .child(
-                        cta_column()
-                            .absolute()
-                            .bottom_0()
-                            .h(px(FLOATING_BOTTOM + FIELD_HEIGHT) + lift)
-                            .child(crate::application::toasts::keep_clear()),
-                    )
+                    .when(with_field, |dock| {
+                        dock.child(
+                            cta_column()
+                                .absolute()
+                                .bottom_0()
+                                .h(px(FLOATING_BOTTOM + FIELD_HEIGHT) + lift)
+                                .child(crate::application::toasts::keep_clear()),
+                        )
+                    })
                     .child(
                         cta_column()
                             .relative()
@@ -2001,6 +2006,11 @@ impl ChatView {
             composer.padding_right = padding;
             composer.paragraph_gap = if right { 4. } else { 0. };
         });
+        let used_at = if voice {
+            Some(cx.background_executor().now())
+        } else {
+            self.composer.read(cx).used_at()
+        };
         let (field, _) = raised_field(is_dark(window));
         let surface = if right {
             field
@@ -2065,7 +2075,7 @@ impl ChatView {
                 let padding = px(PANEL_INSET - 1.);
                 view.px(padding).pb(padding)
             })
-            .child(crate::application::toasts::keep_clear())
+            .child(crate::application::toasts::keep_clear_in_use(used_at))
             .children(indicator)
             .child(surface)
     }

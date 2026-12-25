@@ -1939,8 +1939,8 @@ fn a_click_on_a_stacked_toast_does_not_open_the_note_beneath() {
 }
 
 #[test]
-fn a_persistent_notice_covers_neither_the_dock_nor_the_chat_composer() {
-    use desktop_gpui::{application::toasts, chat::state::ChatEvent};
+fn a_persistent_notice_does_not_cover_the_dock() {
+    use desktop_gpui::application::toasts;
 
     let app = Harness::start();
     app.until("the startup notice", |tree| {
@@ -1959,9 +1959,6 @@ fn a_persistent_notice_covers_neither_the_dock_nor_the_chat_composer() {
     for width in [500., 910.] {
         resize(&app, width, 606.);
         above(Role::Button, "Ask anything");
-        app.chat(|chat, window, cx| chat.event(ChatEvent::Open, window, cx));
-        above(Role::MultilineTextInput, "Chat draft");
-        app.chat(|chat, window, cx| chat.event(ChatEvent::Close, window, cx));
     }
     resize(&app, 1600., 900.);
     let notice = bounds(Role::Status, "Saved to Clients");
@@ -1970,6 +1967,90 @@ fn a_persistent_notice_covers_neither_the_dock_nor_the_chat_composer() {
         900. - 16.,
         "it rests in the corner beside the dock"
     );
+}
+
+#[test]
+fn a_persistent_notice_leaves_the_corner_only_while_the_chat_composer_is_in_use() {
+    use desktop_gpui::{application::toasts, chat::state::ChatEvent};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    let app = Harness::start();
+    let discarded = Arc::new(AtomicUsize::new(0));
+    app.app.update(|cx| {
+        let discarded = discarded.clone();
+        let notice = toasts::Toast::warning("The recording could not be recovered")
+            .description("Anarlog will try again the next time it opens.")
+            .sticky()
+            .dismissible(false)
+            .action("Discard", move |_, _| {
+                discarded.fetch_add(1, Ordering::SeqCst);
+            });
+        toasts::show(notice, cx)
+    });
+    app.settle();
+    let bounds = |role, name| app.tree().find(role, name).raw().bounds().unwrap();
+    let notice = || bounds(Role::Status, "The recording could not be recovered");
+    let rests = || notice().y1 == f64::from(window_size(&app).1) - 16.;
+    let clear = || notice().y1 <= bounds(Role::MultilineTextInput, "Chat draft").y0;
+    let wait = || {
+        app.platform
+            .dispatcher
+            .advance_clock(std::time::Duration::from_secs(5));
+        app.settle();
+    };
+    let away = gpui::point(gpui::px(8.), gpui::px(8.));
+
+    for (width, mode) in [
+        (500., ChatEvent::Open),
+        (910., ChatEvent::Open),
+        (910., ChatEvent::OpenRightPanel),
+    ] {
+        resize(&app, width, 606.);
+        app.hover(away);
+        app.chat(|chat, window, cx| {
+            chat.new_chat(cx);
+            chat.event(mode, window, cx)
+        });
+        assert!(rests(), "{mode:?} at {width}");
+
+        app.keys(&["x"]);
+        assert!(clear(), "typing: {mode:?} at {width}");
+        wait();
+        assert!(rests(), "after typing: {mode:?} at {width}");
+
+        let draft = bounds(Role::MultilineTextInput, "Chat draft");
+        let uncovered = if draft.x0 < notice().x0 {
+            gpui::point(gpui::px(draft.x0 as f32 + 4.), center(draft).y)
+        } else {
+            gpui::point(center(draft).x, gpui::px(notice().y0 as f32 - 20.))
+        };
+        app.hover(uncovered);
+        app.hover(center(bounds(Role::Button, "Send message")));
+        wait();
+        assert!(clear(), "pointing: {mode:?} at {width}");
+
+        let above = center(notice());
+        app.hover(above);
+        wait();
+        assert_eq!(center(notice()), above, "it stays under the pointer");
+        app.click(center(bounds(Role::Button, "Send message")));
+        assert_eq!(discarded.load(Ordering::SeqCst), 0);
+        assert_ne!(
+            app.tree()
+                .find(Role::MultilineTextInput, "Chat draft")
+                .value(),
+            Some("x")
+        );
+        app.hover(away);
+        wait();
+        assert!(rests(), "after sending: {mode:?} at {width}");
+        app.chat(|chat, window, cx| chat.event(ChatEvent::Close, window, cx));
+    }
+    app.press(app.tree().find(Role::Button, "Discard").id);
+    assert_eq!(discarded.load(Ordering::SeqCst), 1);
 }
 
 #[cfg(target_os = "macos")]

@@ -77,6 +77,7 @@ pub struct Composer {
     search: CancellationToken,
     dragging: bool,
     draft: u64,
+    used_at: Option<std::time::Instant>,
     thumbnails: std::collections::HashMap<String, Arc<gpui::Image>>,
     pub padding_right: f32,
     pub paragraph_gap: f32,
@@ -136,6 +137,7 @@ impl Composer {
             search: CancellationToken::new(),
             dragging: false,
             draft: 0,
+            used_at: None,
             thumbnails: Default::default(),
             padding_right: 0.,
             paragraph_gap: 0.,
@@ -157,8 +159,13 @@ impl Composer {
         self.refresh(cx);
     }
 
+    pub fn used_at(&self) -> Option<std::time::Instant> {
+        self.used_at
+    }
+
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.set_doc(&empty_doc(), true, cx);
+        self.used_at = None;
     }
 
     pub fn text(&self) -> String {
@@ -250,6 +257,7 @@ impl Composer {
         self.rows = project(&self.model);
         self.sync_thumbnails();
         self.reveal = true;
+        self.used_at = Some(cx.background_executor().now());
         if let Some(caret) = &self.caret {
             Caret::reset_entity(caret, cx);
         }
