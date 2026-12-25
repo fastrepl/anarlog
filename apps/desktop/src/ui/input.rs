@@ -672,7 +672,7 @@ impl TextInput {
         } else if self.multiline
             && let Some((range, _, line)) = self.rows.last()
         {
-            let rows = wrapped_visual_rows(line);
+            let rows = editable_visual_rows(line, range.len());
             let (index, _) =
                 hit_test_visual_row(line, &rows[rows.len() - 1], rows.len(), pixel_width);
             (range.start + index).min(self.buffer.text.len())
@@ -2745,6 +2745,14 @@ mod tests {
 
     #[gpui::test]
     fn a_dated_title_keeps_the_caret_and_edits_in_the_typed_text(cx: &mut gpui::TestAppContext) {
+        let last_row_start = |input: &TextInput| {
+            let (range, _, line) = &input.rows[0];
+            editable_visual_rows(line, range.len())
+                .last()
+                .unwrap()
+                .bytes
+                .start
+        };
         let (input, cx) = cx.add_window_view(|_, cx| {
             let mut field = TextInput::new("", cx).multiline();
             field.set_text("Design sync".into(), cx);
@@ -2764,8 +2772,11 @@ mod tests {
             point(bounds.right() - px(2.), bounds.bottom() - px(2.))
         });
         cx.simulate_click(end, gpui::Modifiers::none());
-        input.update(cx, |input, _| {
+        input.update_in(cx, |input, window, cx| {
             assert_eq!(input.buffer.cursor, 11);
+            input.focus_at_pixel_width(px(0.), window, cx);
+            assert_eq!(input.buffer.cursor, last_row_start(input));
+            input.buffer.move_to(11, false);
             assert_eq!(input.vertical_target(false), None);
             let (range, _, line) = &input.rows[0];
             let last = editable_visual_rows(line, range.len()).pop().unwrap();

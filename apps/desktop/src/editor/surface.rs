@@ -467,7 +467,11 @@ impl VisibleLayout {
             let line_bottom = line_top + line_h;
             let is_last = idx + 1 == lines.len();
             if point.y < line_bottom || is_last {
-                let local = gpui::point(point.x - bounds.left(), point.y - line_top);
+                let rows = editable_visual_rows(line, self.row.text.len() - line_start_byte).len();
+                let local = gpui::point(
+                    point.x - bounds.left(),
+                    (point.y - line_top).min(line_height * (rows as f32 - 0.5)),
+                );
                 let (local_byte, wrap_end) = hit_test_wrapped_line(line, local, line_height);
                 return (
                     (line_start_byte + local_byte).min(self.row.text.len()),
