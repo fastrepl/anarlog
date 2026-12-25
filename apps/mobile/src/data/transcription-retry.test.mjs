@@ -345,6 +345,45 @@ test("retrying a too-long recording by hand lets the new model's result decide a
   assert.equal(fixture.pending, false);
 });
 
+test("a note deleted while its recording's length is being read is never uploaded", async (t) => {
+  const previous = fixture.provider;
+  t.after(() => {
+    fixture.provider = previous;
+    Object.defineProperty(fixture, "audioSeconds", {
+      value: 0,
+      writable: true,
+    });
+    fixture.files.clear();
+    fixture.uploaded = [];
+  });
+  fixture.sessionId = "gemini-deleted-during-check";
+  fixture.pending = true;
+  fixture.provider = {
+    provider: "google_generative_ai",
+    model: "gemini-transcribe-1",
+    apiKey: "synthetic-key",
+  };
+  fixture.files.set(
+    `/synthetic/sessions/${fixture.sessionId}/audio.wav`,
+    new Uint8Array(1024),
+  );
+  Object.defineProperty(fixture, "audioSeconds", {
+    configurable: true,
+    enumerable: true,
+    get() {
+      fixture.pending = false;
+      return 600;
+    },
+  });
+  const requests = fixture.requests;
+  const failures = fixture.failures.length;
+
+  await transcribeSession(fixture.sessionId);
+  await retryPendingTranscriptions();
+  assert.equal(fixture.requests, requests);
+  assert.equal(fixture.failures.length, failures);
+});
+
 test("Scaleway transcripts keep estimated timings distinct from provider words", async (t) => {
   const previous = fixture.provider;
   t.after(() => {

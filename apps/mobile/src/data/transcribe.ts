@@ -907,6 +907,11 @@ async function runTranscription(
       const seconds = await audioDurationSeconds(uploadFile).catch((error) => {
         throw withTranscriptionStage(error, "load_audio");
       });
+      const pending = await execute(PENDING_AUDIO_SQL, [
+        sessionId,
+        replaceAll ? 1 : 0,
+      ]);
+      if (pending.length === 0) return false;
       if (seconds === null || seconds > maxSeconds)
         throw transcriptionFailure(
           "This recording is too long for the selected model",
