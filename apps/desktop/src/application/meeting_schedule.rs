@@ -16,7 +16,7 @@ use futures::{
     FutureExt, StreamExt,
     future::{Either, select},
 };
-use gpui::{Context, Task};
+use gpui::{Context, Subscription, Task};
 use serde_json::{Value, json};
 
 use super::ApplicationView;
@@ -145,6 +145,7 @@ pub(super) struct MeetingSchedule {
     brief_run_access: Option<automation_runner::BriefAccess>,
     brief_schedule: Option<automation_runner::BriefAutomationSchedule>,
     brief_running: bool,
+    opened_meetings: Option<Subscription>,
 }
 
 fn add<'a>(list: &mut Vec<String>, ids: impl IntoIterator<Item = &'a String>) {
@@ -332,6 +333,11 @@ impl ApplicationView {
             return;
         }
         self.schedule.started = true;
+        self.schedule.opened_meetings = Some(
+            cx.observe_global::<automation_runner::OpenedMeetings>(|this, cx| {
+                this.opened_meetings_changed(cx)
+            }),
+        );
         self.start_meeting_integrations(cx);
         self.schedule.tasks.push(spawn_schedule_watch(
             &self.runtime,
@@ -731,17 +737,52 @@ impl ApplicationView {
         .detach();
     }
 
+    fn opened_meetings_changed(&mut self, cx: &mut Context<Self>) {
+        if let Some(event_id) = automation_runner::PreparingBrief::running(cx)
+            && automation_runner::OpenedMeetings::edited(event_id, cx)
+            && let Some(cancel) = &self.schedule.brief_cancel
+        {
+            cancel.cancel();
+        }
+        self.brief_tick(cx);
+    }
+
+    fn queue_opened_briefs(&mut self, cx: &mut Context<Self>) {
+        let Some(running) = automation_runner::PreparingBrief::running(cx).cloned() else {
+            return;
+        };
+        let queued = self
+            .schedule
+            .brief_scheduler
+            .select_due(now_ms(), automation_runner::AUTO_BRIEF_LEAD_MINUTES)
+            .into_iter()
+            .map(|meeting| meeting.id)
+            .filter(|id| *id != running && self.schedule.brief_scheduler.opened(id));
+        let preparing: Vec<_> = std::iter::once(running.clone()).chain(queued).collect();
+        automation_runner::PreparingBrief::set(preparing, cx);
+    }
+
     fn brief_tick(&mut self, cx: &mut Context<Self>) {
-        if self.schedule.brief_running || self.writers_paused || self.closing {
+        if self.writers_paused || self.closing {
+            return;
+        }
+        let access = self
+            .schedule
+            .brief_access(crate::product::account::is_pro(cx));
+        let opened = if access.auto {
+            automation_runner::OpenedMeetings::awaiting_brief(cx)
+        } else {
+            Default::default()
+        };
+        self.schedule.brief_scheduler.set_opened(opened);
+        if self.schedule.brief_running {
+            self.queue_opened_briefs(cx);
             return;
         }
         let Some(schedule) = self.schedule.brief_schedule.as_ref() else {
             self.schedule.brief_timer = None;
             return;
         };
-        let access = self
-            .schedule
-            .brief_access(crate::product::account::is_pro(cx));
         let automations = schedule.max_lead_minutes.filter(|_| access.automations);
         let auto = access
             .auto
@@ -775,7 +816,11 @@ impl ApplicationView {
                 self.schedule.brief_run_access = Some(access);
                 let runtime = self.runtime.clone();
                 let viewer = self.viewer();
-                let minutes_until_start = meeting.minutes_until_start(now).unwrap_or(0);
+                let minutes_until_start = if self.schedule.brief_scheduler.opened(&meeting.id) {
+                    0
+                } else {
+                    meeting.minutes_until_start(now).unwrap_or(0)
+                };
                 let start_ms = meeting.start_ms();
                 let event_id = meeting.id.clone();
                 automation_runner::PreparingBrief::set(Some(event_id.clone()), cx);

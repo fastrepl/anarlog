@@ -4027,6 +4027,274 @@ mod attachment_pause_tests {
     }
 
     #[gpui::test]
+    fn opening_an_upcoming_meeting_writes_its_brief_once_and_never_over_typing(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::Mutex;
+
+        use futures::{StreamExt, channel::mpsc::UnboundedSender};
+
+        use crate::{
+            meeting::{
+                ai::{AiServices, ProviderAdapter, ProviderEvent, Request},
+                ai_view::AiViewServices,
+            },
+            test_support::wait_until,
+        };
+
+        type Calls = Arc<Mutex<Vec<UnboundedSender<desktop_runtime::Result<ProviderEvent>>>>>;
+        struct HeldProvider(Calls);
+        impl ProviderAdapter for HeldProvider {
+            fn stream(
+                &self,
+                _: Request,
+            ) -> futures::future::BoxFuture<
+                'static,
+                desktop_runtime::Result<
+                    futures::stream::BoxStream<'static, desktop_runtime::Result<ProviderEvent>>,
+                >,
+            > {
+                let (send, reply) = futures::channel::mpsc::unbounded();
+                self.0.lock().unwrap().push(send);
+                Box::pin(async move { Ok(reply.boxed()) })
+            }
+        }
+
+        let PauseTestApp {
+            _profile,
+            runtime,
+            app_entity,
+            ..
+        } = start_pause_test_app(cx);
+        let calls = Calls::default();
+        cx.update(|cx| {
+            let existing = cx.global::<AiViewServices>().clone();
+            let calls = calls.clone();
+            let ai = AiServices::new(
+                runtime.clone(),
+                Arc::new(move |_| {
+                    let provider: Arc<dyn ProviderAdapter> = Arc::new(HeldProvider(calls.clone()));
+                    Box::pin(async move { Ok(provider) })
+                }),
+                existing.ai.execute.clone(),
+                Arc::new(|_| false),
+            )
+            .unwrap();
+            cx.set_global(AiViewServices {
+                ai: Arc::new(ai),
+                context: existing.context,
+                approvals: existing.approvals,
+            });
+        });
+
+        let people = r#"[{"name":"Alex Rivera","email":"alex@example.com"}]"#;
+        futures::executor::block_on(
+            runtime
+                .submit(move |services| async move {
+                    sqlx::query(
+                        "INSERT OR REPLACE INTO app_settings (id, value_json) VALUES
+                           ('current_llm_provider', '\"ollama\"'), ('current_llm_model', '\"llama3\"'),
+                           ('auto_pre_meeting_brief', 'false')",
+                    )
+                    .execute(services.db.pool())
+                    .await
+                    .unwrap();
+                    sqlx::query(
+                        "INSERT INTO sessions (id, title, series_id, event_json, created_at) VALUES
+                           ('past', 'Design sync', 'weekly',
+                            json_object('recurrence_series_id', 'weekly', 'started_at', '2026-01-05T10:00:00Z'),
+                            '2026-01-05T10:00:00Z')",
+                    )
+                    .execute(services.db.pool())
+                    .await
+                    .unwrap();
+                    sqlx::query(
+                        "INSERT INTO session_documents (id, session_id, kind, body_format, body)
+                         VALUES ('past-summary', 'past', 'summary', 'markdown', 'Alex owns the icon audit')",
+                    )
+                    .execute(services.db.pool())
+                    .await
+                    .unwrap();
+                    for (index, id) in ["first", "second", "third"].into_iter().enumerate() {
+                        let start = chrono::Utc::now() + chrono::Duration::days(3 + index as i64);
+                        sqlx::query(
+                            "INSERT INTO events (id, title, started_at, ended_at, participants_json,
+                               recurrence_series_id) VALUES (?, 'Design sync', ?, ?, ?, 'weekly')",
+                        )
+                        .bind(id)
+                        .bind(start.to_rfc3339())
+                        .bind((start + chrono::Duration::hours(1)).to_rfc3339())
+                        .bind(people)
+                        .execute(services.db.pool())
+                        .await
+                        .unwrap();
+                        sqlx::query(
+                            "INSERT INTO sessions (id, title, event_id, series_id, event_json)
+                             VALUES (?1, 'Design sync', ?1, 'weekly',
+                               json_object('recurrence_series_id', 'weekly', 'started_at', ?2))",
+                        )
+                        .bind(id)
+                        .bind(start.to_rfc3339())
+                        .execute(services.db.pool())
+                        .await
+                        .unwrap();
+                    }
+                    Ok(())
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+
+        let executor = cx.executor();
+        let wait =
+            |what: &str, cx: &mut gpui::TestAppContext, done: &dyn Fn(&gpui::App) -> bool| {
+                wait_until(executor.clone(), what, || {
+                    executor.advance_clock(Duration::from_millis(50));
+                    cx.read(done)
+                })
+            };
+        let open = |id: &str, cx: &mut gpui::TestAppContext| {
+            let id = SessionId(id.into());
+            cx.update(|cx| {
+                app_entity.update(cx, |app, cx| {
+                    app.workspace
+                        .update(cx, |workspace, cx| workspace.open_session(id.clone(), cx))
+                })
+            });
+            let shown = |cx: &gpui::App| {
+                app_entity
+                    .read(cx)
+                    .editor
+                    .clone()
+                    .filter(|editor| editor.read(cx).init.session_id == id)
+                    .filter(|editor| editor.read(cx).document_body().is_some())
+            };
+            wait("the note to open", cx, &|cx| shown(cx).is_some());
+            cx.read(shown).unwrap()
+        };
+        let sent = || calls.lock().unwrap().len();
+        let answer = |index: usize| {
+            let _ = calls.lock().unwrap()[index].unbounded_send(Ok(ProviderEvent::Text(
+                r#"{"opener":"Confirm the icon audit","bullets":["Alex owns it","Colors are open","Agree on a date"]}"#.into(),
+            )));
+            calls.lock().unwrap()[index].close_channel();
+        };
+        let preparing = |id: &'static str| {
+            move |cx: &gpui::App| {
+                crate::workspace::automation_runner::PreparingBrief::contains(id, cx)
+            }
+        };
+
+        let first = open("first", cx);
+        let note = cx.read(|cx| app_entity.read(cx).workspace.read(cx).note().clone());
+        wait("the manual brief button", cx, &|cx| {
+            note.read(cx).brief_available_for_test(cx)
+                && crate::workspace::automation_runner::OpenedMeetings::awaiting_brief(cx)
+                    .contains("first")
+        });
+        assert_eq!(sent(), 0);
+        futures::executor::block_on(
+            runtime
+                .submit(|services| async move {
+                    sqlx::query(
+                        "UPDATE app_settings SET value_json = 'true' WHERE id = 'auto_pre_meeting_brief'",
+                    )
+                    .execute(services.db.pool())
+                    .await
+                    .unwrap();
+                    Ok(())
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        wait("the first brief to be requested", cx, &|_| sent() == 1);
+        cx.read(|cx| assert!(preparing("first")(cx)));
+
+        let second = open("second", cx);
+        wait(
+            "the second brief to wait its turn",
+            cx,
+            &preparing("second"),
+        );
+        assert_eq!(sent(), 1);
+
+        answer(0);
+        wait("the second brief to be requested", cx, &|_| sent() == 2);
+        cx.update(|cx| {
+            second.update(cx, |editor, cx| editor.apply_template(&["My agenda"], cx));
+        });
+        wait("typing to stop the second brief", cx, &|cx| {
+            !preparing("second")(cx)
+        });
+        answer(1);
+        let flush = cx.update(|cx| second.update(cx, |editor, _| editor.flush()));
+        cx.run_until_parked();
+        futures::executor::block_on(flush).unwrap().unwrap();
+        cx.read(|cx| {
+            let second = second.read(cx);
+            assert!(!second.save_conflict());
+            let body = second.document_body().unwrap();
+            assert!(body.contains("My agenda") && !body.contains("icon audit"));
+        });
+        drop((first, second));
+
+        let first = open("first", cx);
+        wait("the first brief in the note", cx, &|cx| {
+            first
+                .read(cx)
+                .document_body()
+                .unwrap()
+                .contains("icon audit")
+        });
+        futures::executor::block_on(
+            runtime
+                .submit(|services| async move {
+                    sqlx::query(
+                        "UPDATE session_documents SET body = '{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\"}]}',
+                           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now','+1 second')
+                         WHERE session_id = 'first' AND kind = 'note'",
+                    )
+                    .execute(services.db.pool())
+                    .await
+                    .unwrap();
+                    Ok(())
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        cx.update(|cx| {
+            app_entity.update(cx, |app, cx| {
+                app.refresh_brief_after_account_or_client(true, cx)
+            })
+        });
+        let third = open("third", cx);
+        wait("the third brief to be requested", cx, &|_| sent() == 3);
+        answer(2);
+        wait("the third brief in the note", cx, &|cx| {
+            third
+                .read(cx)
+                .document_body()
+                .unwrap()
+                .contains("icon audit")
+        });
+        let first = open("first", cx);
+        wait("the emptied note to be left alone", cx, &|cx| {
+            first.read(cx).is_pristine() && !preparing("first")(cx)
+        });
+        for _ in 0..20 {
+            executor.advance_clock(Duration::from_secs(5));
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(sent(), 3);
+
+        let _ = futures::executor::block_on(runtime.shutdown());
+    }
+
+    #[gpui::test]
     fn pause_writers_cancels_and_gates_chat_writes_with_queued_summary(
         cx: &mut gpui::TestAppContext,
     ) {

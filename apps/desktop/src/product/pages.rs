@@ -1688,7 +1688,7 @@ impl PreferencesView {
                 "auto_pre_meeting_brief",
                 i18n::t_resolved("Prepare a brief before meetings", cx),
                 Some(i18n::t(
-                    "An hour before a meeting, writes a short brief from related earlier notes, such as past meetings with the same people or the same recurring series. Your AI model receives the meeting's details and those notes.",
+                    "When you open an upcoming meeting, or an hour before it starts, writes a short brief from related earlier notes, such as past meetings with the same people or the same recurring series. Your AI model receives the meeting's details and those notes.",
                     cx,
                 )),
                 true,
