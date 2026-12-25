@@ -4277,6 +4277,10 @@ msgstr "Record scheduled meetings automatically"
 msgid "Recording"
 msgstr "Recording"
 
+#: src/workspace/shell.rs
+msgid "Recording didn't start because you left before the new note was ready."
+msgstr "Recording didn't start because you left before the new note was ready."
+
 #: src/session/components/note-input/transcript/actions.ts
 #: src/session/components/outer-header/overflow/index.tsx
 msgid "Recording not found. It may have been deleted."
