@@ -20,6 +20,8 @@ const fixture = (globalThis.transcriptionRetryFixture = {
   captureStartedAt: 1730000000000,
   resolutions: 0,
   requests: 0,
+  audioSeconds: 0,
+  playersOpened: 0,
   transactions: [],
   failures: [],
   summaries: [],
@@ -40,6 +42,16 @@ const mocks = {
       removeItem: async (key) => { f.storage.delete(key); },
     };`,
   "./summarize": `export function generateSummaryAfterTranscription(sessionId) { globalThis.transcriptionRetryFixture.summaries.push(sessionId); }`,
+  "expo-audio": `export function createAudioPlayer() {
+    const f = globalThis.transcriptionRetryFixture;
+    f.playersOpened++;
+    return {
+      isLoaded: true,
+      duration: f.audioSeconds,
+      addListener: () => ({ remove() {} }),
+      remove() { f.playersOpened--; },
+    };
+  }`,
   "expo-file-system": `export const Paths = {document: '/synthetic'}; export const FileMode = {ReadOnly: 'r', ReadWrite: 'rw'};
     export class File {
       constructor(...parts) {
@@ -210,6 +222,7 @@ await grantAiDataSharingConsent([
   "stt:dashscope",
   "stt:openai",
   "stt:deepgram",
+  "stt:google_generative_ai",
 ]);
 
 test("live-only recordings stop automatic retries but can be recovered manually with another provider", async () => {
@@ -239,6 +252,55 @@ test("live-only recordings stop automatic retries but can be recovered manually 
     .find(({ sql }) => sql.includes("INSERT INTO transcripts"));
   assert.equal(persistedTranscript.params[4], fixture.captureStartedAt);
   assert.ok(fixture.summaries.includes(fixture.sessionId));
+});
+
+test("a recording past Gemini Transcribe 1's speaker label limit is kept untranscribed instead of saving a truncated transcript", async (t) => {
+  t.after(() => {
+    fixture.files.clear();
+    fixture.uploaded = [];
+  });
+  const attempt = async (model, seconds, header = new Uint8Array(1024)) => {
+    fixture.sessionId = `gemini-${model}-${seconds}`;
+    fixture.pending = true;
+    fixture.audioSeconds = seconds;
+    fixture.provider = {
+      provider: "google_generative_ai",
+      model,
+      apiKey: "synthetic-key",
+    };
+    fixture.files.clear();
+    fixture.files.set(
+      `/synthetic/sessions/${fixture.sessionId}/audio.wav`,
+      header,
+    );
+    const requests = fixture.requests;
+    await transcribeSession(fixture.sessionId);
+    assert.equal(fixture.playersOpened, 0);
+    return fixture.requests - requests;
+  };
+
+  for (const model of ["gemini-transcribe-1", "gemini-transcribe-live-1"]) {
+    assert.equal(await attempt(model, 900), 1);
+    for (const seconds of [901, 0]) {
+      const failures = fixture.failures.length;
+      assert.equal(await attempt(model, seconds), 0);
+      assert.equal(fixture.pending, true);
+      assert.equal(
+        getTranscriptionSetupFailure(fixture.sessionId),
+        "recording_too_long_for_model",
+      );
+      assert.equal(fixture.failures.length, failures);
+      const resolutions = fixture.resolutions;
+      await retryPendingTranscriptions();
+      assert.equal(fixture.resolutions, resolutions);
+    }
+  }
+  assert.equal(await attempt("gemini-3.5-transcribe-live", 1_740), 1);
+
+  const { wavHeader } = await import("../audio/pcm-wav.ts");
+  const recorded = new Uint8Array(44 + 3_200);
+  recorded.set(wavHeader(3_200, 16_000, 1));
+  assert.equal(await attempt("gemini-transcribe-1", 0, recorded), 1);
 });
 
 test("Scaleway transcripts keep estimated timings distinct from provider words", async (t) => {

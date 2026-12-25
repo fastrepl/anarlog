@@ -5,6 +5,7 @@ import { AppState, Platform } from "react-native";
 
 import type { TransactionStatement } from "@anlg/db-runtime";
 
+import { audioDurationSeconds } from "@/audio/audio-duration";
 import { retainSessionAudioReader } from "@/audio/audio-file-readers";
 import { isMobileSessionCaptureActive } from "@/audio/capture-lifecycle";
 import { recoverableWav, WAV_HEADER_BYTES, wavHeader } from "@/audio/pcm-wav";
@@ -38,7 +39,10 @@ import {
   ON_DEVICE_TRANSCRIPTION_PROVIDER,
   type ProviderConfig,
 } from "@/settings/providers-model";
-import { batchTranscriptionModel } from "@/settings/transcription-mode";
+import {
+  batchTranscriptionModel,
+  maxRecordingSeconds,
+} from "@/settings/transcription-mode";
 
 import {
   clearTranscriptionContinuationStatement,
@@ -72,6 +76,7 @@ const SETUP_FAILURES = [
   "on_device_unavailable",
   "on_device_language_unsupported",
   "on_device_assets_missing",
+  "recording_too_long_for_model",
 ] as const;
 
 export type TranscriptionSetupFailure = (typeof SETUP_FAILURES)[number];
@@ -82,6 +87,7 @@ const PERMANENT_FAILURES = [
   "stt_response_too_large",
   "stt_live_only",
   "on_device_unavailable",
+  "recording_too_long_for_model",
 ];
 
 type TranscriptionJob = {
@@ -890,6 +896,16 @@ async function runTranscription(
       if (recipient && consentRevoked()) {
         throw new AiConsentRequiredError(recipient);
       }
+    }
+    const maxSeconds = maxRecordingSeconds(provider.provider, model);
+    if (maxSeconds !== null) {
+      const seconds = await audioDurationSeconds(uploadFile);
+      if (seconds === null || seconds > maxSeconds)
+        throw transcriptionFailure(
+          "This recording is too long for the selected model",
+          "load_audio",
+          { code: "recording_too_long_for_model" },
+        );
     }
     if (!recipient) {
       const language = preferences.ai_language;
