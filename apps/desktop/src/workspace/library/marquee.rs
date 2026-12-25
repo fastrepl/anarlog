@@ -291,19 +291,25 @@ impl LibraryView {
                             Pixels::MAX
                         },
                     };
-                    hits.extend(
-                        upcoming
-                            .rows
-                            .iter()
-                            .filter(|(_, row)| {
-                                overlaps(&across, row.left()..row.right())
-                                    && overlaps(
-                                        &down,
-                                        row.top() - upcoming.top..row.bottom() - upcoming.top,
-                                    )
-                            })
-                            .map(|(id, _)| id.clone()),
-                    );
+                    for &item in self
+                        .timeline
+                        .upcoming
+                        .iter()
+                        .flatten()
+                        .flat_map(|day| &day.items)
+                    {
+                        if let Source::Session(index) = self.timeline.items[item].source
+                            && let id = &self.page.items[index].id
+                            && let Some((_, bounds)) = upcoming.rows.iter().find(|row| &row.0 == id)
+                            && overlaps(&across, bounds.left()..bounds.right())
+                            && overlaps(
+                                &down,
+                                bounds.top() - upcoming.top..bounds.bottom() - upcoming.top,
+                            )
+                        {
+                            hits.push(id.clone());
+                        }
+                    }
                 }
                 Row::Section { .. } | Row::Heading { .. } => {}
             }
@@ -391,9 +397,6 @@ mod tests {
     ) -> (Home, &mut VisualTestContext) {
         let directory = tempfile::tempdir().unwrap();
         let (runtime, workspace, _, cx) = shortcut_workspace(cx, directory.path());
-        settle(cx, |cx| {
-            workspace.read_with(cx, |workspace, _| workspace.page.is_some())
-        });
         cx.simulate_resize(size(px(width), px(760.)));
         let library = workspace.read_with(cx, |workspace, _| workspace.library.clone());
         let events = Rc::new(RefCell::new(Vec::new()));
@@ -458,6 +461,13 @@ mod tests {
 
     fn drag(at: Point<Pixels>, cx: &mut VisualTestContext) {
         cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
+    }
+
+    fn redraw(cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx)
+        });
     }
 
     fn release(at: Point<Pixels>, cx: &mut VisualTestContext) {
@@ -602,24 +612,23 @@ mod tests {
         assert!(wheeled.len() > 15, "{}", wheeled.len());
 
         drag(point(first.center().x, px(759.)), cx);
-        for _ in 0..200 {
+        let reached = (0..200).any(|_| {
             cx.executor().advance_clock(Duration::from_millis(50));
-            cx.update(|window, cx| {
-                window.refresh();
-                window.draw(cx).clear(cx)
-            });
-        }
-        assert_eq!(home.selected(cx).len(), 59, "autoscroll reaches the end");
+            redraw(cx);
+            home.selected(cx).len() == 59
+        });
+        assert!(reached, "autoscroll reaches the end");
 
         let mut notes = past(60);
-        notes.insert(0, note("newest", Utc::now() - chrono::Duration::days(399)));
+        let mut moved = notes.remove(5);
+        moved.created_at = (Utc::now() - chrono::Duration::days(399))
+            .to_rfc3339()
+            .into();
+        notes.insert(0, moved);
         home.show(notes, cx);
-        cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx)
-        });
+        redraw(cx);
         let selected = home.selected(cx);
-        assert_eq!((selected[0].as_str(), selected.len()), ("note-1", 59));
+        assert_eq!((selected[0].as_str(), selected.len()), ("note-1", 58));
         home.close();
     }
 
@@ -641,6 +650,45 @@ mod tests {
         );
         drag(point(last.center().x, px(60.)), cx);
         assert_eq!(home.selected(cx), ["prep", "note-0", "note-1"]);
+        home.close();
+    }
+
+    #[gpui::test]
+    fn a_note_that_leaves_the_upcoming_card_mid_drag_leaves_the_box(cx: &mut gpui::TestAppContext) {
+        let now = Utc::now();
+        let at = |hours| -> Arc<str> { (now + chrono::Duration::hours(hours)).to_rfc3339().into() };
+        let mut prep = note("prep", now - chrono::Duration::days(3));
+        (prep.event_start, prep.event_end) = (at(1), at(2));
+        let (home, cx) = open(cx, vec![prep.clone()], 980.);
+        let connect = home
+            .runtime
+            .submit(|services| async move {
+                services
+                    .executor
+                    .execute(
+                        "INSERT INTO calendars (id, name, enabled) VALUES ('work', 'Work', 1)"
+                            .into(),
+                        Vec::new(),
+                    )
+                    .await
+                    .map_err(|error| {
+                        desktop_runtime::ServiceError::Failed(error.to_string().into())
+                    })
+            })
+            .unwrap();
+        futures::executor::block_on(connect.receive()).unwrap();
+        settle(cx, |cx| {
+            home.library
+                .read_with(cx, |library, _| library.events.connected)
+        });
+        press(point(px(60.), px(55.)), Modifiers::none(), cx);
+        drag(point(px(490.), px(70.)), cx);
+        assert_eq!(home.selected(cx), ["prep"]);
+
+        (prep.event_start, prep.event_end) = (at(-2), at(-1));
+        home.show(vec![prep], cx);
+        redraw(cx);
+        assert!(home.selected(cx).is_empty());
         home.close();
     }
 }

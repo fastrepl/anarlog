@@ -371,7 +371,13 @@ impl LibraryView {
             }
         };
         if let Some(marquee) = &mut self.marquee {
-            marquee.origin = moved(marquee.origin);
+            let at = marquee.origin;
+            let same = old.get(at.item_ix).and_then(|row| {
+                keys.iter().position(|key| {
+                    key == row || matches!((key, row), (RowKey::Upcoming(_), RowKey::Upcoming(_)))
+                })
+            });
+            marquee.origin = same.map_or_else(|| moved(at), |item_ix| ListOffset { item_ix, ..at });
         }
         if self.timeline.rows.is_empty() || inserted > BULK_ROWS {
             self.scroll

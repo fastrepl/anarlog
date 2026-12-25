@@ -2126,7 +2126,9 @@ pub(super) mod tests {
             .detach()
         });
         settle(cx, |cx| {
-            workspace.read_with(cx, |workspace, _| workspace.ready)
+            workspace.read_with(cx, |workspace, _| {
+                workspace.ready && workspace.page.is_some()
+            })
         });
         workspace.update_in(cx, |workspace, window, cx| {
             workspace.focus.focus(window, cx)
