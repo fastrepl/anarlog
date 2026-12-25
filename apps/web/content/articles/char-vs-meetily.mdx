@@ -16,10 +16,10 @@ This page is written by Fastrepl, the team that ships Anarlog. Treat it as a ven
 
 | | **Anarlog** | **Meetily** |
 | --- | --- | --- |
-| **Platforms** | macOS (Apple Silicon ships built-in on-device STT). Windows beta. Linux beta. No bundled on-device STT on Linux. | Windows x64 installer with Vulkan Whisper (AVX2 CPU). macOS Apple Silicon `.dmg` with Metal/CoreML. Linux x86_64 `.deb` / AppImage with OpenBLAS CPU. CUDA and Linux GPU need a source build. |
+| **Platforms** | macOS. Live on-device STT (Soniqo, Apple Speech) on Apple Silicon. Windows and Linux installers are beta. Built-in Whisper can batch-transcribe on Apple Silicon, Windows, and Linux (x86-64 with AVX2). | Windows x64 installer with Vulkan Whisper (AVX2 CPU). macOS Apple Silicon `.dmg` with Metal/CoreML. Linux x86_64 `.deb` / AppImage with OpenBLAS CPU. CUDA and Linux GPU need a source build. |
 | **Architecture** | Native Rust desktop on GPUI. Latest stable `desktop_v2.0.21` (December 23, 2026). | Single self-contained Tauri app. Latest `v0.5.1` (December 17, 2026). |
 | **Storage** | Canonical sessions, notes, transcripts, and metadata in local SQLite (`app.db`). Audio and attachments as separate files. Markdown is an export, not the store of record. | Local audio and transcript storage on the device. |
-| **STT / LLM / BYOK** | 100% local-only via Ollama or LM Studio, or full BYOK split for STT and LLM (including EU-hosted / zero-data-retention APIs with no per-seat markup). Apple Silicon has built-in on-device STT. | Local Whisper and Parakeet STT. Summaries via Ollama, Claude, Groq, OpenRouter, OpenAI, or a custom OpenAI-compatible endpoint. |
+| **STT / LLM / BYOK** | Live Soniqo or Apple Speech on Apple Silicon. Built-in Whisper in batches on Apple Silicon, Windows, and Linux. Also 100% local-only via Ollama or LM Studio, or a BYOK split for STT and LLM (including EU-hosted / zero-data-retention APIs with no per-seat markup). | Local Whisper and Parakeet STT. Summaries via Ollama, Claude, Groq, OpenRouter, OpenAI, or a custom OpenAI-compatible endpoint. |
 | **Privacy / EU sovereignty** | Default record lives on the laptop. Fastrepl's optional hosted cloud is US-hosted; there is no certified EU cloud SKU. EU paths that Fastrepl actually ships: local-only, EU BYOK, or customer-hosted capture. No SOC 2, ISO 27001, or HIPAA claim. | Markets GDPR as built-in. Community path keeps capture and STT on the machine. Enterprise plans market self-hosted team deployment. Sending a summary to a US API is still a transfer. |
 | **Workflow / calendar / MCP** | Active notepad, live transcript, Google / Apple / Outlook calendar, chat across meetings, custom templates, local API, CLI, MCP, webhooks. | Bot-free local capture and local STT. README currently lists Calendar Integration and Chat with Meetings as "(Coming Soon)". |
 | **Pricing** | Free $0. Pro $14/person/month or $140/person/year. Enterprise is a custom founder-led rollout. | Community Edition $0 (MIT). Pro $10/user/month billed annually ($120/license/year, 14-day trial). |
@@ -34,7 +34,7 @@ If the search that brought you here was "meetily", the useful split is not "whic
 
 Start with the file of record, not the landing-page adjective "local."
 
-Anarlog keeps the working copy of sessions, notes, transcripts, and metadata in the SQLite file `app.db` on the machine. Recordings and attachments sit beside that database as ordinary files. You can export Markdown when you want a portable copy. Do not describe Markdown as the canonical store. That ownership model is the point of a [security review for AI notetakers](/blog/ai-notetaker-security-review/): IT can point at a path on disk, set retention, and leave without scraping a vendor workspace.
+Anarlog keeps the working copy of sessions, notes, transcripts, and metadata in the SQLite file `app.db` on the machine. Recordings and attachments sit beside that database as ordinary files. You can export Markdown when you want a portable copy; that file is a copy, not the database Anarlog reads as the working record. That ownership model is the point of a [security review for AI notetakers](/blog/ai-notetaker-security-review/): IT can point at a path on disk, set retention, and leave without scraping a vendor workspace.
 
 Meetily also stores audio and transcripts locally. That is a real alternative to Otter-style hosted archives. The fork in the road is what you turn on after capture. A local Whisper or Parakeet pass can keep speech on the laptop. A Claude, Groq, OpenRouter, or OpenAI summary sends transcript text to that provider. Ollama keeps the summary on the box you already run. The same split exists in Anarlog: local-only through Ollama or LM Studio, or BYOK for STT and LLM as two independent choices.
 
@@ -48,9 +48,9 @@ A US CLOUD Act analysis is about who controls a copy, not which flag is painted 
 
 Honest compliance posture, because questionnaires get this wrong:
 
-- Anarlog does not currently hold SOC 2, ISO 27001, or HIPAA attestations. Do not add those badges.
-- Self-hosted end-to-end sync and auth is forthcoming. It is not a shipped SKU. Do not describe Docker sync or Bedrock EU as available.
-- Live integration APIs are Slack, Notion, and Linear. Do not list Google Drive export.
+- Anarlog does not currently hold SOC 2, ISO 27001, or HIPAA attestations.
+- Self-hosted end-to-end sync and auth is forthcoming, not a shipped SKU. Docker sync and Bedrock EU are not available.
+- Live integration APIs are Slack, Notion, and Linear. Google Drive export is not a live path.
 - Enterprise governance that does ship: domain SSO and SCIM, `managed_settings.json` / MDM locks, plus sharing, retention, and consent policy controls.
 
 Meetily's Enterprise story is self-hosted team deployment. That can be the right IT shape if you want one recorder fleet you operate. Anarlog's IT shape is an endpoint database plus fail-closed policy files beside `app.db`. Pick the control plane you can actually staff.
@@ -67,11 +67,11 @@ Meetily's public README (checked December 25, 2026) ships:
 - macOS Apple Silicon `.dmg` with Metal/CoreML.
 - Linux x86_64 `.deb` / AppImage with OpenBLAS on CPU. GPU on Linux is a source build.
 
-That packaging is why Windows and Linux engineers keep landing on Meetily. You get Whisper and Parakeet without first standing up a separate STT server. Anarlog's built-in on-device STT is an Apple Silicon path. Windows is beta. Linux is beta. Do not claim built-in on-device STT on Linux for Anarlog.
+That packaging is why Windows and Linux engineers keep landing on Meetily. You get Whisper and Parakeet without first standing up a separate STT server. Anarlog's live on-device speech (Soniqo, Apple Speech) is an Apple Silicon path. Windows and Linux remain beta. Those clients can still run built-in Whisper after the recording, in batches, on x86-64 CPUs with AVX2 (plus FMA, F16C, and BMI2). That is not Meetily's live Whisper/Parakeet installer loop.
 
 The hardware story is not frictionless. [Meetily issue #456](https://github.com/Zackriya-Solutions/meetily/issues/456) is the public thread for "local Whisper is not using my GPU." A Community user on Windows 11 with an RTX 3060 reported Whisper Small taking 35 seconds to process 4 seconds of audio while the GPU sat idle. Maintainers pointed at Vulkan for broader compatibility; CUDA remained a source-build path, and one commenter described patching `whisper-rs-sys` by hand to get a Blackwell card working. If your evaluation is "download, transcribe, done on NVIDIA," read that issue on the OS you will actually run. Vulkan in the Windows installer is a real Meetily advantage. CUDA-from-source is still work.
 
-Anarlog's bet on Apple Silicon is the opposite packaging: speech that ships with the Mac, plus Ollama or LM Studio for the summary, plus BYOK if you would rather pay a provider than manage a GPU. On a Linux fleet that must stay fully local, plan a speech server you run yourself, or evaluate Meetily's OpenBLAS AppImage and, if you need GPU, its source build.
+Anarlog's bet on Apple Silicon is the opposite packaging: live speech that ships with the Mac, plus Ollama or LM Studio for the summary, plus BYOK if you would rather pay a provider than manage a GPU. On a Linux fleet that must stay fully local, Anarlog can batch Whisper on a supported CPU, or you can point Transcription at a speech server you run. Meetily's OpenBLAS AppImage is the other packaged option; GPU on Linux is a source build.
 
 ## Why do people argue about speaker labels sitting behind Meetily Pro?
 
@@ -105,7 +105,7 @@ They ask about friction, not about license text.
 
 On Hacker News, [wkirby (August 2026)](https://news.ycombinator.com/item?id=49243813) described trying Meetily and similar local tools after refusing to put client meetings in a cloud notetaker. Their failure mode was not "the app joined as a bot." It was local diarization and speaker identification: when speakers are wrong, the summary cannot be saved downstream. That comment sits under a thread about cloud meeting archives left open. It is the privacy-versus-quality trade in one post: people want the file on the laptop, and they still need speakers to be right.
 
-An earlier Hyprnote launch thread captured the setup complaint. [b0dhimind (July 2025)](https://news.ycombinator.com/item?id=44726392) wrote that Meetily was nice but setup felt convoluted, with backend and frontend installed separately. Meetily has since shipped the single Tauri app described above. Quote that comment as history, not as the 2026 installer. The useful residue is that "local-first" still has a setup cost: models, GPU backends, and which edition you actually downloaded.
+An earlier Hyprnote launch thread captured the setup complaint. [b0dhimind (July 2025)](https://news.ycombinator.com/item?id=44726392) wrote that Meetily was nice but setup felt convoluted, with backend and frontend installed separately. Meetily has since shipped the single Tauri app described above. Treat the 2025 setup complaint as history, not as the current installer. The useful residue is that "local-first" still has a setup cost: models, GPU backends, and which edition you actually downloaded.
 
 The GitHub issues above are the same questions with serial numbers:
 
