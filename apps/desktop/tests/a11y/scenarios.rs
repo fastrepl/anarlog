@@ -2020,6 +2020,13 @@ fn a_persistent_notice_leaves_the_corner_only_while_the_chat_composer_is_in_use(
         assert!(clear(), "typing: {mode:?} at {width}");
         wait();
         assert!(rests(), "after typing: {mode:?} at {width}");
+        app.chat(|chat, _, cx| {
+            chat.composer().update(cx, |composer, cx| {
+                let draft = composer.doc();
+                composer.set_doc(&draft, false, cx)
+            })
+        });
+        assert!(rests(), "restored draft: {mode:?} at {width}");
 
         let draft = bounds(Role::MultilineTextInput, "Chat draft");
         let uncovered = if draft.x0 < notice().x0 {

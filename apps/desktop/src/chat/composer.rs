@@ -156,16 +156,21 @@ impl Composer {
         self.draft += 1;
         self.model = model(doc);
         self.model.move_document_boundary(!at_start, false);
+        let used_at = self.used_at;
         self.refresh(cx);
+        self.used_at = used_at;
     }
 
     pub fn used_at(&self) -> Option<std::time::Instant> {
         self.used_at
     }
 
+    pub fn mark_used(&mut self, cx: &App) {
+        self.used_at = Some(cx.background_executor().now());
+    }
+
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.set_doc(&empty_doc(), true, cx);
-        self.used_at = None;
     }
 
     pub fn text(&self) -> String {
@@ -257,7 +262,7 @@ impl Composer {
         self.rows = project(&self.model);
         self.sync_thumbnails();
         self.reveal = true;
-        self.used_at = Some(cx.background_executor().now());
+        self.mark_used(cx);
         if let Some(caret) = &self.caret {
             Caret::reset_entity(caret, cx);
         }

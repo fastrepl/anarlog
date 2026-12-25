@@ -1052,6 +1052,10 @@ impl ChatView {
 
     fn voice_event(&mut self, event: voice::VoiceEvent, cx: &mut Context<Self>) {
         use voice::{VoiceEvent::*, VoicePhase::*};
+        if !matches!(self.voice, Idle) {
+            self.composer
+                .update(cx, |composer, cx| composer.mark_used(cx));
+        }
         self.voice = match (std::mem::take(&mut self.voice), event) {
             (Idle, Start) => {
                 let recording = crate::meeting::live::LiveState::global(cx)
