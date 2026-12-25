@@ -1255,12 +1255,12 @@ fn toasts(
 ) {
     use desktop_gpui::application::toasts::{self, Toast};
     past_notes(cx, window);
-    right_click(cx, window, 335., 207.);
+    right_click(cx, window, 335., 146.);
     type_text(cx, window, &["down", "down", "enter"]);
     capture(cx, window, out, "toast-undo");
-    pointer(cx, window, 734., 560.);
+    pointer(cx, window, 734., 510.);
     capture(cx, window, out, "toast-undo-hover");
-    click(cx, window, 858., 561.);
+    click(cx, window, 858., 511.);
     capture(cx, window, out, "toast-undo-restored");
     past_notes(cx, window);
     modified_click(cx, window, 335., 152.);
@@ -1278,7 +1278,7 @@ fn toasts(
     });
     pointer(cx, window, 600., 30.);
     capture(cx, window, out, "toast-stack");
-    pointer(cx, window, 734., 560.);
+    pointer(cx, window, 734., 510.);
     capture(cx, window, out, "toast-stack-hover");
     cx.update(|cx| {
         toasts::dismiss("copied", cx);
@@ -3281,9 +3281,9 @@ fn updates(
     });
     pointer(cx, window, 600., 30.);
     capture(cx, window, out, "update-ready-toast");
-    click(cx, window, 612., 560.);
+    click(cx, window, 628., 502.);
     capture(cx, window, out, "update-restarting");
-    click(cx, window, 612., 560.);
+    click(cx, window, 628., 502.);
     pointer(cx, window, 600., 30.);
     capture(cx, window, out, "update-restart-cancelled");
     open(cx, window, Route::Settings("app".into()));

@@ -769,6 +769,8 @@ impl ChatView {
                 let (decline, apply) = (id.clone(), id.clone());
                 card.child(
                     div()
+                        .relative()
+                        .child(crate::application::toasts::keep_clear())
                         .flex()
                         .justify_end()
                         .gap_2()
