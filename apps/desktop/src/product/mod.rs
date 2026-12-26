@@ -1282,7 +1282,7 @@ impl ProductPane {
         })
     }
 
-    fn page(&mut self, colors: &Theme, cx: &mut Context<Self>) -> Div {
+    fn page(&mut self, colors: &Theme, window: &Window, cx: &mut Context<Self>) -> Div {
         let preferences = self.service.is_none()
             && matches!(
                 self.active.id,
@@ -1307,7 +1307,7 @@ impl ProductPane {
         if matches!(
             surface,
             None | Some(Surface::Teams | Surface::CloudSync | Surface::Developers)
-        ) && let Some(page) = self.account_page(colors, cx)
+        ) && let Some(page) = self.account_page(colors, window, cx)
         {
             return page;
         }
@@ -1487,7 +1487,7 @@ impl Render for ProductPane {
         let surface = if dark { colors.accent } else { colors.card };
         let sidebar = self.sidebar(&colors, surface, window, cx);
         let header = self.header(&colors, window, cx);
-        let page = self.page(&colors, cx);
+        let page = self.page(&colors, window, cx);
         let dialog = self.sign_out_dialog(&colors, cx);
         let add_model = self.add_model_dialog(&colors, window, cx);
         div()
@@ -2112,6 +2112,43 @@ mod tests {
                 .is_none()
         });
         assert_eq!(home(false), "me");
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn narrow_settings_keep_sign_in_the_name_and_plan_prices_in_view(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        cx.update(|cx| cx.set_global(crate::i18n::LocaleState::new("en")));
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let pane_runtime = runtime.clone();
+        let (pane, cx) = cx.add_window_view(|window, cx| {
+            ProductPane::new(
+                LaneContext {
+                    runtime: pane_runtime,
+                },
+                ProductRoute::Settings,
+                window,
+                cx,
+            )
+        });
+        cx.simulate_resize(gpui::size(px(500.), px(900.)));
+        let mut show = |page: &str, selector: &'static str| {
+            pane.update(cx, |pane, cx| pane.select_page(navigation::page(page), cx));
+            crate::test_support::wait_until(cx.executor(), selector, || {
+                cx.debug_bounds(selector).is_some()
+            });
+            cx.debug_bounds(selector).unwrap()
+        };
+        let edge = px(480.);
+        assert!(show("sync", "sync-sign-in").right() <= edge);
+        assert!(show("profile", "profile-name").size.width >= px(128.));
+        assert!(show("plan", "plan-period-Pro").right() <= edge);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
