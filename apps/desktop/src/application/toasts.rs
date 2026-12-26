@@ -801,6 +801,16 @@ pub(crate) fn is_showing(id: &str, cx: &App) -> bool {
 }
 
 #[cfg(test)]
+pub(crate) fn message(id: &str, cx: &App) -> Option<String> {
+    let store = cx.try_global::<ToastStore>()?.0.read(cx);
+    let item = store
+        .items
+        .iter()
+        .find(|item| item.toast.id.as_ref() == id && item.leaving.is_none())?;
+    Some(item.toast.message.to_string())
+}
+
+#[cfg(test)]
 pub(crate) fn trigger_action(id: &str, window: &mut Window, cx: &mut App) -> bool {
     let Some(store) = cx.try_global::<ToastStore>().map(|store| store.0.clone()) else {
         return false;

@@ -5645,6 +5645,7 @@ mod attachment_pause_tests {
         #[derive(Clone, Copy, Debug, PartialEq)]
         enum Lock {
             SavingTitle,
+            TitleNotSaved,
             StoringNote,
             Deleted,
             Loading,
@@ -5658,6 +5659,7 @@ mod attachment_pause_tests {
             futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
         for at in [
             Lock::SavingTitle,
+            Lock::TitleNotSaved,
             Lock::StoringNote,
             Lock::Deleted,
             Lock::Loading,
@@ -5707,7 +5709,28 @@ mod attachment_pause_tests {
             };
 
             set_locked(false, cx);
-            if at == Lock::SavingTitle {
+            let run_sql = |sql: &'static str| {
+                futures::executor::block_on(
+                    app.runtime
+                        .submit(move |services| async move {
+                            sqlx::query(sql)
+                                .execute(services.db.pool())
+                                .await
+                                .map(|_| ())
+                                .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                        })
+                        .unwrap()
+                        .receive(),
+                )
+                .unwrap()
+            };
+            if at == Lock::TitleNotSaved {
+                run_sql(
+                    "CREATE TRIGGER refuse_rename BEFORE UPDATE OF title ON sessions
+                     BEGIN SELECT RAISE(ABORT, 'disk is full'); END",
+                );
+            }
+            if matches!(at, Lock::SavingTitle | Lock::TitleNotSaved) {
                 cx.update(|cx| {
                     app.app_entity.update(cx, |view, cx| {
                         view.leave_product(Route::Session(app.session_id.clone()), cx)
@@ -5743,7 +5766,10 @@ mod attachment_pause_tests {
                     })
                 });
             }
-            if matches!(at, Lock::SavingTitle | Lock::StoringNote | Lock::Deleted) {
+            if matches!(
+                at,
+                Lock::SavingTitle | Lock::TitleNotSaved | Lock::StoringNote | Lock::Deleted
+            ) {
                 set_locked(true, cx);
                 set_locked(false, cx);
                 set_locked(true, cx);
@@ -5786,8 +5812,8 @@ mod attachment_pause_tests {
             reach(ends, cx);
             assert_eq!(capture.active_capture().is_some(), records, "{at:?}");
             assert_eq!(
-                cx.read(|cx| toasts::is_showing(RECORDING_MISSED, cx)),
-                !records && at != Lock::Deleted,
+                cx.read(|cx| toasts::message(RECORDING_MISSED, cx)),
+                (!records && at != Lock::Deleted).then(|| LOCKED_BEFORE_RECORDING.to_string()),
                 "{at:?}"
             );
             if !records && at != Lock::Deleted {
@@ -5797,7 +5823,10 @@ mod attachment_pause_tests {
                 let kept = cx
                     .read(|cx| workspace.read(cx).visible_session(cx))
                     .unwrap();
-                assert_ne!(kept, app.session_id, "{at:?}");
+                assert_eq!(kept == app.session_id, at == Lock::TitleNotSaved, "{at:?}");
+                if at == Lock::TitleNotSaved {
+                    run_sql("DROP TRIGGER refuse_rename");
+                }
                 let leftovers = futures::executor::block_on(
                     app.runtime
                         .submit(|services| async move {
@@ -5836,15 +5865,12 @@ mod attachment_pause_tests {
                         .receive(),
                 )
                 .unwrap();
-                let typed = at == Lock::StoringNote;
-                assert_eq!(
-                    title,
-                    if typed {
-                        "Typed early"
-                    } else {
-                        "Untitled note"
-                    }
-                );
+                let expected = match at {
+                    Lock::StoringNote => "Typed early",
+                    Lock::TitleNotSaved => "Last meeting",
+                    _ => "Untitled note",
+                };
+                assert_eq!(title, expected, "{at:?}");
             }
             futures::executor::block_on(capture.stop().unwrap())
                 .unwrap()
