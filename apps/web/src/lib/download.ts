@@ -165,3 +165,37 @@ export function getOrderedDownloadSections(
     ...sections.filter((section) => !preferred.includes(section)),
   ];
 }
+
+export function getPrimaryDownload(
+  platform: DownloadPlatform,
+  iphoneAvailable: boolean,
+) {
+  if (platform === "ios" && iphoneAvailable) {
+    return {
+      platform,
+      name: iphoneDownload.label,
+      label: iphoneDownload.primaryLabel,
+      url: iphoneDownload.url,
+      trackAsDesktopDownload: false,
+    };
+  }
+  if (platform === "ios" || platform === "android") {
+    return {
+      platform,
+      name: "All downloads",
+      label: "View all downloads",
+      url: "/download/",
+      trackAsDesktopDownload: false,
+    };
+  }
+
+  const section = getOrderedDownloadSections(platform)[0];
+  const download = section.downloads[0];
+  return {
+    platform: section.platform,
+    name: download.name,
+    label: `Download for ${section.platform === "macos" ? download.name : section.name}`,
+    url: download.url,
+    trackAsDesktopDownload: true,
+  };
+}
