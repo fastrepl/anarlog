@@ -4278,8 +4278,8 @@ msgid "Recording"
 msgstr "Recording"
 
 #: src/workspace/shell.rs
-msgid "Recording didn't start because you left before the new note was ready."
-msgstr "Recording didn't start because you left before the new note was ready."
+msgid "Recording didn't start. The new note wasn't ready yet."
+msgstr "Recording didn't start. The new note wasn't ready yet."
 
 #: src/session/components/note-input/transcript/actions.ts
 #: src/session/components/outer-header/overflow/index.tsx

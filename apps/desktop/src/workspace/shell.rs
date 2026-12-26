@@ -49,8 +49,7 @@ pub enum WorkspaceAction {
 
 pub(crate) const KEY_CONTEXT: &str = "Workspace";
 const STORE_RETRY: std::time::Duration = std::time::Duration::from_secs(2);
-const RECORDING_MISSED: &str =
-    "Recording didn't start because you left before the new note was ready.";
+const RECORDING_MISSED: &str = "Recording didn't start. The new note wasn't ready yet.";
 
 pub(crate) fn shortcut_hint(action: &dyn gpui::Action, window: &Window) -> Option<String> {
     let mut context = gpui::KeyContext::default();
@@ -2664,13 +2663,15 @@ pub(super) mod tests {
         for (leave, says) in [
             ("home", true),
             ("while the last title saves", true),
+            ("while the last title fails to save", true),
             ("delete", false),
         ] {
             let directory = tempfile::tempdir().unwrap();
             let (runtime, workspace, _, cx) = shortcut_workspace(cx, directory.path());
             cx.update(|_, cx| toasts::install(cx));
             let (started, _started) = recordings_started(&workspace, cx);
-            let queued = leave == "while the last title saves";
+            let refused = leave == "while the last title fails to save";
+            let queued = refused || leave == "while the last title saves";
             if queued {
                 workspace.update(cx, |workspace, cx| {
                     workspace.create_note(false, None, "".into(), cx)
@@ -2683,6 +2684,13 @@ pub(super) mod tests {
                         note.edit_title_draft("Last meeting".into(), cx)
                     })
                 });
+                if refused {
+                    run_sql(
+                        &runtime,
+                        "CREATE TRIGGER refuse_rename BEFORE UPDATE OF title ON sessions
+                         BEGIN SELECT RAISE(ABORT, 'disk is full'); END",
+                    );
+                }
             }
             let release = hold(&runtime);
             workspace.update(cx, |workspace, cx| {
@@ -2708,10 +2716,18 @@ pub(super) mod tests {
             });
             assert_eq!(*started.borrow(), [], "{leave}");
             assert_eq!(
+                workspace.read_with(cx, |w, _| w.current_route()) == Route::Home,
+                !refused,
+                "{leave}"
+            );
+            assert_eq!(
                 cx.update(|_, cx| toasts::is_showing(RECORDING_MISSED, cx)),
                 says,
                 "{leave}"
             );
+            if refused {
+                run_sql(&runtime, "DROP TRIGGER refuse_rename");
+            }
             workspace.update(cx, |workspace, cx| workspace.new_recording(cx));
             settle(cx, |_| !started.borrow().is_empty());
             assert!(
