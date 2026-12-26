@@ -32,6 +32,7 @@ impl ApplicationView {
                     );
                 }
             }
+            Request::StartMissedByLock => self.start_missed_by_lock(cx),
             Request::NewMeeting(triggers) if !self.writers_paused && !self.closing => {
                 if self.product.is_some() {
                     self.leave_product(Route::Home, cx);

@@ -40,6 +40,7 @@ pub struct AppLock {
     locked_notes: Option<HashSet<SessionId>>,
     hidden: bool,
     library_failed: bool,
+    times_gated: usize,
 }
 
 impl Global for AppLock {}
@@ -81,6 +82,11 @@ enum Event {
 impl AppLock {
     fn should_lock(&self) -> bool {
         (self.turn_on.is_some() || self.enabled == Some(true)) && self.available
+    }
+
+    fn gated(&self) -> bool {
+        (self.enabled.is_none() && !self.library_failed)
+            || (self.should_lock() && self.gate != Gate::Unlocked)
     }
 
     fn on(&mut self, event: Event) -> bool {
@@ -302,7 +308,9 @@ fn follow(
 
 fn update<R>(cx: &mut App, f: impl FnOnce(&mut AppLock) -> R) -> R {
     let lock = cx.default_global::<AppLock>();
+    let was_gated = lock.gated();
     let result = f(lock);
+    lock.times_gated += usize::from(!was_gated && lock.gated());
     let due = lock.gate == Gate::Due && lock.should_lock() && lock.prompt.is_none() && !lock.hidden;
     cx.refresh_windows();
     if due {
@@ -694,7 +702,11 @@ pub fn main_shown(cx: &mut App) {
 }
 
 pub fn is_gated(cx: &App) -> bool {
-    read(cx, |lock| lock.enabled.is_none() && !lock.library_failed) || app_locked(cx)
+    read(cx, AppLock::gated)
+}
+
+pub fn times_gated(cx: &App) -> usize {
+    read(cx, |lock| lock.times_gated)
 }
 
 pub fn enforced(cx: &App) -> bool {
