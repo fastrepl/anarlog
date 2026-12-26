@@ -54,11 +54,9 @@ pub(super) fn on_device(provider: &BatchProvider) -> bool {
 }
 
 pub(crate) fn sent(session: &SessionId, audio: &str) -> bool {
-    unstored_audio()
-        .entry(session.0.to_string())
-        .or_default()
-        .audio
-        .insert(audio.to_owned())
+    let mut sessions = unstored_audio();
+    let unstored = sessions.entry(session.0.to_string()).or_default();
+    unstored.audio.insert(audio.to_owned()) && !unstored.retrying.contains(audio)
 }
 
 pub(crate) fn unstored(session: &SessionId, audio: &str) -> bool {
@@ -372,6 +370,22 @@ mod tests {
         hold(&runtime, &session);
         settle(&runtime, &session, SAVED_AUDIO);
         assert!(!waiting(&runtime, &session).await.unwrap());
+
+        sent(&session, &live("third"));
+        hold(&runtime, &session);
+        release(&runtime, &session)
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert!(!waiting(&runtime, &session).await.unwrap());
+        assert!(
+            !sent(&session, &live("third")),
+            "a canceled Retry must not settle audio that was sent before it"
+        );
+        retry_interrupted(&session);
+        hold(&runtime, &session);
+        assert!(waiting(&runtime, &session).await.unwrap());
         runtime.shutdown().await.unwrap();
     }
 }
