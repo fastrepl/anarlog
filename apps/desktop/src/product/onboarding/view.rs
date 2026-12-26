@@ -259,7 +259,7 @@ impl OnboardingView {
             .steps
             .iter()
             .position(|candidate| *candidate == step)
-            .unwrap_or(0);
+            .map_or(0, |index| index + 1);
         let scroll = self.scroll.clone();
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SCROLL_DELAY).await;
