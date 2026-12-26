@@ -4136,7 +4136,7 @@ msgstr "Datenschutz"
 
 #: src/product/pages.rs
 msgid "Privacy and data"
-msgstr "Datenschutz und Daten"
+msgstr "Datenschutz & Daten"
 
 #: src/settings/ai/stt/select.tsx
 msgid "Pro"
@@ -4283,7 +4283,7 @@ msgstr "Aufnahme nicht gefunden. Möglicherweise wurde sie gelöscht."
 
 #: src/product/pages.rs
 msgid "Recording reminders"
-msgstr "Aufnahmeerinnerungen"
+msgstr "Aufnahme-Erinnerungen"
 
 #: src/product/pages.rs
 msgid "Recording shortcut"
@@ -9743,7 +9743,7 @@ msgstr "Leere Auswahl"
 
 #: src/dictation/mod.rs
 msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
-msgstr "Aktivieren Sie die Mikrofonberechtigung unter Einstellungen > Datenschutz und Daten > Systemberechtigungen, bevor Sie diktieren."
+msgstr "Aktivieren Sie die Mikrofonberechtigung unter Einstellungen > Datenschutz & Daten > Systemberechtigungen, bevor Sie diktieren."
 
 #: src/editor/document.rs
 msgid "Expected a nonempty ProseMirror document; original retained"
