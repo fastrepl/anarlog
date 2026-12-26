@@ -1997,6 +1997,9 @@ fn toasts_rest_near_the_bottom_edge_without_getting_in_the_way_of_chat() {
             field.value().unwrap().to_owned(),
         )
     };
+    let start_of = |field: &gpui::accesskit::Rect| {
+        gpui::point(px(field.x0 as f32 + 40.), px(field.y0 as f32 + 10.))
+    };
 
     for width in [500., 1280.] {
         app.open(Route::Session(SessionId("s-critique".into())));
@@ -2012,7 +2015,7 @@ fn toasts_rest_near_the_bottom_edge_without_getting_in_the_way_of_chat() {
                 app.keys(&["x"]);
                 app.settle();
                 let (field, _) = draft();
-                let start = gpui::point(px(field.x0 as f32 + 40.), px(field.y0 as f32 + 10.));
+                let start = start_of(&field);
                 let middle = gpui::point(center(field).x, start.y);
                 let control = center(bounds(Role::Button, control));
                 for aimed in [start, middle] {
@@ -2058,9 +2061,35 @@ fn toasts_rest_near_the_bottom_edge_without_getting_in_the_way_of_chat() {
         app.chat(|chat, window, cx| chat.event(ChatEvent::Close, window, cx));
         app.settle();
         assert_eq!(ran.swap(0, Ordering::SeqCst), 0, "{width}");
-        app.hover(center(bounds(Role::Status, NOTICE)));
-        app.click(center(bounds(Role::Button, "Discard")));
+        let discard = center(bounds(Role::Button, "Discard"));
+        app.hover(discard);
+        app.click(discard);
         assert_eq!(ran.swap(0, Ordering::SeqCst), 1, "{width}");
+
+        let ask = bounds(Role::Button, "Ask anything");
+        let end = gpui::point(px(ask.x1 as f32 - 40.), center(ask).y);
+        app.hover(end);
+        show();
+        app.app.update(|cx| cx.refresh_windows());
+        app.click(end);
+        assert_eq!(draft().1, "", "{width}: the press reaches Ask anything");
+        assert_eq!(ran.load(Ordering::SeqCst), 0, "{width}");
+        app.settle();
+        let undo = center(bounds(Role::Button, "Undo"));
+        hide("Undo");
+        app.settle();
+        app.hover(start_of(&draft().0));
+        show();
+        for _ in 0..2 {
+            app.tree().find(Role::Button, "Undo");
+        }
+        app.platform
+            .dispatcher
+            .advance_clock(Duration::from_millis(300));
+        app.click(undo);
+        assert_eq!(ran.swap(0, Ordering::SeqCst), 1, "{width}: a quick Undo");
+        hide("Discard");
+        app.chat(|chat, window, cx| chat.event(ChatEvent::Close, window, cx));
     }
 }
 

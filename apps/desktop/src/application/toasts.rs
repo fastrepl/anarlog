@@ -8,11 +8,11 @@ use std::{
 
 use gpui::{
     Animation, AnimationExt, AnyElement, AnyWindowHandle, App, AppContext, Background, Bounds,
-    BoxShadow, Context, DispatchPhase, ElementId, Entity, FontWeight, Global, HoverListenerMode,
-    Hsla, InteractiveElement, IntoElement, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels,
-    Point, Render, SharedString, Size, StatefulInteractiveElement, Styled, Task, TextRun,
-    WeakEntity, Window, WindowId, canvas, div, ease_out_quint, linear_color_stop, linear_gradient,
-    point, prelude::FluentBuilder, px, relative, rgb, size, svg,
+    BoxShadow, Context, DispatchPhase, ElementId, Entity, FontWeight, Global, HitboxBehavior,
+    HoverListenerMode, Hsla, InteractiveElement, IntoElement, MouseDownEvent, MouseMoveEvent,
+    ParentElement, Pixels, Point, Render, SharedString, Size, StatefulInteractiveElement, Styled,
+    Task, TextRun, WeakEntity, Window, WindowId, canvas, div, ease_out_quint, linear_color_stop,
+    linear_gradient, point, prelude::FluentBuilder, px, relative, rgb, size, svg,
 };
 
 use crate::ui::a11y::Accessible;
@@ -43,6 +43,7 @@ const DOT: Pixels = px(2.);
 const PILL_HEIGHT: Pixels = px(50.);
 const TALL: Pixels = px(180.);
 const FIELD_START: Pixels = px(64.);
+const REACTION: Duration = Duration::from_millis(250);
 const SETTLE: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -308,6 +309,8 @@ pub struct Toasts {
     moved: Cell<Option<Instant>>,
     early: Cell<bool>,
     pointer: Cell<Option<Point<Pixels>>>,
+    rested: Cell<Option<Point<Pixels>>>,
+    settling: Option<Task<()>>,
 }
 
 struct ToastStore(Entity<Toasts>);
@@ -414,6 +417,8 @@ pub fn stack(cx: &mut App) -> Entity<Toasts> {
         moved: Cell::new(None),
         early: Cell::new(false),
         pointer: Cell::new(None),
+        rested: Cell::new(None),
+        settling: None,
     })
 }
 
@@ -449,7 +454,7 @@ pub fn show(toast: Toast, cx: &mut App) {
 pub fn show_in(stack: &Entity<Toasts>, toast: Toast, cx: &mut App) {
     stack.update(cx, |toasts, cx| {
         if !toasts.showing(&toast.id) {
-            toasts.moved.set(Some(cx.background_executor().now()));
+            toasts.moved.set(None);
         }
         toasts.insert(toast, Instant::now());
         toasts.watch(cx);
@@ -616,6 +621,7 @@ impl Toasts {
 
     fn cover(&mut self, covered: HashSet<SharedString>, now: Instant) {
         self.covered = covered;
+        self.moved.set(None);
         self.release_hover();
         self.run_timers(now);
     }
@@ -628,6 +634,29 @@ impl Toasts {
         {
             self.hovered = false;
         }
+    }
+
+    fn still_at(
+        &self,
+        spot: &Cell<Option<Point<Pixels>>>,
+        pointer: Point<Pixels>,
+        within: Duration,
+        now: Instant,
+    ) -> bool {
+        self.moved.get().is_some_and(|moved| now < moved + within)
+            && spot
+                .get()
+                .is_some_and(|spot| (spot - pointer).magnitude() < f64::from(GAP))
+    }
+
+    fn strays(&self, click: &gpui::ClickEvent) -> bool {
+        self.early.get() && !click.is_keyboard()
+    }
+
+    fn landed_under(&self, area: Bounds<Pixels>, now: Instant) -> bool {
+        self.pointer.get().is_some_and(|pointer| {
+            area.contains(&pointer) && self.still_at(&self.rested, pointer, SETTLE, now)
+        })
     }
 
     fn hover(&mut self, hovered: bool, now: Instant) {
@@ -1083,11 +1112,12 @@ impl Toasts {
         let corner_dismiss = toast.dismissible && !dismiss_button;
         let toggle = {
             let id = id.clone();
-            cx.listener(move |this: &mut Self, _, _, cx| {
-                if let Some(item) = this
-                    .items
-                    .iter_mut()
-                    .find(|item| item.toast.id == id && item.has_details())
+            cx.listener(move |this: &mut Self, click: &gpui::ClickEvent, _, cx| {
+                if !this.strays(click)
+                    && let Some(item) = this
+                        .items
+                        .iter_mut()
+                        .find(|item| item.toast.id == id && item.has_details())
                 {
                     item.expanded = !item.expanded;
                     cx.notify();
@@ -1097,14 +1127,14 @@ impl Toasts {
         let store = cx.entity().downgrade();
         let run = move |id: SharedString, handler: Option<Handler>, close: bool| {
             let store = store.clone();
-            move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
-                cx.stop_propagation();
+            move |event: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
                 if store
-                    .read_with(cx, |this, _| this.early.take())
+                    .read_with(cx, |this, _| this.strays(event))
                     .unwrap_or(false)
                 {
                     return;
                 }
+                cx.stop_propagation();
                 if let Some(handler) = &handler {
                     handler(window, cx);
                 }
@@ -1197,9 +1227,9 @@ impl Toasts {
                     let id = id.clone();
                     button
                         .when(!ghost, |button| {
-                            button.on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                if !this.early.take() {
+                            button.on_click(cx.listener(move |this, event, _, cx| {
+                                if !this.strays(event) {
+                                    cx.stop_propagation();
                                     this.press_countdown(&id, cx);
                                 }
                             }))
@@ -1608,16 +1638,18 @@ impl Render for Toasts {
                         .items_end()
                         .when(!stacked, |stack| stack.gap(GAP))
                         .when(stacked, |stack| stack.pt(px(peek)))
-                        .occlude()
                         .capture_any_mouse_down(cx.listener(
                             |this, press: &MouseDownEvent, _, cx| {
                                 let now = cx.background_executor().now();
-                                let pointed = this.pointer.get().is_some_and(|pointer| {
-                                    (pointer - press.position).magnitude() < f64::from(GAP)
-                                });
-                                let settling =
-                                    this.moved.get().is_some_and(|moved| now < moved + SETTLE);
-                                this.early.set(pointed && settling);
+                                this.early.set(
+                                    this.still_at(&this.rested, press.position, SETTLE, now)
+                                        || this.still_at(
+                                            &this.pointer,
+                                            press.position,
+                                            REACTION,
+                                            now,
+                                        ),
+                                );
                             },
                         ))
                         .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
@@ -1637,6 +1669,8 @@ impl Render for Toasts {
         canvas(
             move |bounds, window, cx| {
                 let window_id = window.window_handle().window_id();
+                let pointer = &toasts.read(cx).pointer;
+                pointer.set(pointer.get().or(Some(window.mouse_position())));
                 let kept = cx
                     .global::<KeptClear>()
                     .0
@@ -1668,8 +1702,19 @@ impl Render for Toasts {
                     .or(past_controls)
                     .filter(|room| *room < bounds.size.width - EDGE * 2.);
                 if toasts.read(cx).room.replace(room) != room && stack.is_some() {
+                    toasts.read(cx).moved.set(None);
                     let toasts = toasts.clone();
                     cx.defer(move |cx| toasts.update(cx, |_, cx| cx.notify()));
+                }
+                if stack.is_none() && toasts.read(cx).hovered {
+                    let toasts = toasts.clone();
+                    cx.defer(move |cx| {
+                        toasts.update(cx, |toasts, cx| {
+                            toasts.hover(false, Instant::now());
+                            toasts.watch(cx);
+                            cx.notify();
+                        })
+                    });
                 }
                 stack.map(|mut stack| {
                     let size = stack.layout_as_root(gpui::AvailableSpace::min_size(), window, cx);
@@ -1677,16 +1722,38 @@ impl Render for Toasts {
                     let right = state
                         .right
                         .get()
-                        .filter(|_| state.hovered)
+                        .filter(|_| state.hovered && state.pointer.get() != state.rested.get())
                         .unwrap_or_else(|| kept.resting_right(bounds, size))
                         .max(bounds.left() + EDGE + size.width)
                         .min(bounds.right() - EDGE);
                     let last = state.right.replace(Some(right));
-                    if last.is_none_or(|last| (last - right).abs() > px(1.)) {
+                    if state.moved.get().is_none()
+                        || last.is_none_or(|last| (last - right).abs() > px(1.))
+                    {
                         state.moved.set(Some(cx.background_executor().now()));
+                        state.rested.set(state.pointer.get());
+                        let toasts = toasts.clone();
+                        cx.defer(move |cx| {
+                            toasts.update(cx, |toasts, cx| {
+                                toasts.settling = Some(cx.spawn(async move |this, cx| {
+                                    cx.background_executor().timer(SETTLE).await;
+                                    let _ = this.update(cx, |this, cx| {
+                                        this.settling = None;
+                                        cx.notify();
+                                    });
+                                }));
+                            })
+                        });
                     }
                     let origin =
                         point(right, bounds.bottom() - EDGE) - point(size.width, size.height);
+                    let area = Bounds::new(origin, size);
+                    if !toasts
+                        .read(cx)
+                        .landed_under(area, cx.background_executor().now())
+                    {
+                        window.insert_hitbox(area, HitboxBehavior::BlockMouse);
+                    }
                     stack.prepaint_at(origin, window, cx);
                     stack
                 })
@@ -1695,6 +1762,9 @@ impl Render for Toasts {
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
                     if phase == DispatchPhase::Capture {
                         watched.read(cx).pointer.set(Some(event.position));
+                        if watched.read(cx).settling.is_some() {
+                            watched.update(cx, |_, cx| cx.notify());
+                        }
                     }
                 });
                 if let Some(mut stack) = stack {
@@ -1817,6 +1887,8 @@ mod tests {
             moved: Cell::new(None),
             early: Cell::new(false),
             pointer: Cell::new(None),
+            rested: Cell::new(None),
+            settling: None,
         }
     }
 
