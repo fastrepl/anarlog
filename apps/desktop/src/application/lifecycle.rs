@@ -9506,6 +9506,262 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_note_that_locks_keeps_retry_until_it_is_pressed_again(cx: &mut gpui::TestAppContext) {
+        use crate::{
+            application::lock,
+            meeting::{resend, upload::Uploads},
+        };
+
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        enum Locks {
+            BeforeRetry,
+            DuringRetry,
+            StillLoading,
+            BehindAnotherRecovery,
+            AfterSending,
+        }
+
+        let _capture_lock =
+            futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        for (saved, locks) in [
+            (false, Locks::BeforeRetry),
+            (false, Locks::DuringRetry),
+            (true, Locks::DuringRetry),
+            (false, Locks::StillLoading),
+            (false, Locks::BehindAnotherRecovery),
+            (false, Locks::AfterSending),
+        ] {
+            let fixture = open_app_with_detached_note(cx);
+            let (note, runtime) = (fixture.session_id.clone(), fixture.runtime.clone());
+            let provider = held_transcriber();
+            let rows = |sql: &'static str, params: Vec<Value>| {
+                futures::executor::block_on(
+                    runtime
+                        .submit(move |services| async move {
+                            services
+                                .executor
+                                .execute(sql.into(), params)
+                                .await
+                                .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                        })
+                        .unwrap()
+                        .receive(),
+                )
+                .unwrap()
+            };
+            for (key, value) in [
+                ("current_stt_provider", json!("deepgram")),
+                ("current_stt_model", json!("nova-3")),
+                (
+                    "ai_provider:stt:deepgram",
+                    json!({ "base_url": provider.url }),
+                ),
+            ] {
+                rows(
+                    "INSERT OR REPLACE INTO app_settings (id, value_json) VALUES (?, ?)",
+                    vec![json!(key), json!(value.to_string())],
+                );
+            }
+            install_capture(
+                &fixture,
+                Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
+                cx,
+            );
+            let uploads = cx.update(|cx| {
+                cx.set_global(crate::meeting::config::ProviderServices {
+                    runtime: runtime.clone(),
+                    api_url: provider.url.clone(),
+                    cloud: Arc::new(|| Box::pin(async { Err(ServiceError::Closed) })),
+                    local: Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
+                    on_device: Arc::new(|| Box::pin(async { Default::default() })),
+                    secret: Arc::new(|_, _| Box::pin(async { Ok(Some("fixture-key".into())) })),
+                    secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
+                    subscription_coordinator: Default::default(),
+                    antigravity: None,
+                });
+                Uploads::global(cx)
+            });
+            wait_until(cx, |cx| cx.read(lock::note_lock_known));
+            let vault = cx.read(|cx| cx.global::<crate::meeting::MeetingServices>().vault.clone());
+            let record = |session: &SessionId, name: &str| {
+                let audio = crate::meeting::retention::session_directory(&vault, session)
+                    .unwrap()
+                    .join(name);
+                std::fs::create_dir_all(audio.parent().unwrap()).unwrap();
+                let mut wav = hound::WavWriter::create(
+                    audio,
+                    hound::WavSpec {
+                        channels: 2,
+                        sample_rate: 16_000,
+                        bits_per_sample: 16,
+                        sample_format: hound::SampleFormat::Int,
+                    },
+                )
+                .unwrap();
+                for sample in 0..32_000 {
+                    wav.write_sample((sample % 64 - 32) as i16 * 256).unwrap();
+                }
+                wav.finalize().unwrap();
+            };
+            let interrupt = |session: &SessionId| {
+                let transcript = uuid::Uuid::new_v4().to_string();
+                rows(
+                    "INSERT INTO app_settings (id, value_json) VALUES ('capture_lifecycle_pending:' || ?, ?)",
+                    vec![
+                        json!(session),
+                        json!(
+                            json!({
+                                "version": 1,
+                                "sessionId": session,
+                                "transcriptId": transcript,
+                                "retainAudio": true,
+                                "startedAt": 1000,
+                            })
+                            .to_string()
+                        ),
+                    ],
+                );
+                rows(
+                    "INSERT INTO transcripts (id, session_id, started_at_ms) VALUES (?, ?, 1000)",
+                    vec![json!(transcript), json!(session)],
+                );
+                record(session, "audio-recovery/1000-0-1000-0.mp3");
+            };
+            if saved {
+                record(&note, "audio.wav");
+                resend::sent(&note, resend::SAVED_AUDIO);
+            } else {
+                interrupt(&note);
+                resend::sent(&note, "1000-0-1000-0.mp3");
+            }
+            resend::hold(&runtime, &note);
+            uploads.update(cx, |uploads, cx| {
+                uploads.offer_retry(&runtime, note.clone(), cx)
+            });
+            let retry = format!("transcription-retry-{}", note.0);
+            let offered = |cx: &mut gpui::TestAppContext| {
+                cx.read(|cx| crate::application::toasts::is_showing(&retry, cx))
+            };
+            wait_until(cx, offered);
+            let press = |cx: &mut gpui::TestAppContext| {
+                cx.update(|cx| {
+                    cx.update_window(fixture.main_window, |_, window, cx| {
+                        crate::application::toasts::trigger_action(&retry, window, cx)
+                    })
+                    .unwrap()
+                })
+            };
+            let set_locked = |locked: bool, cx: &mut gpui::TestAppContext| {
+                rows(
+                    "UPDATE sessions SET locked = ? WHERE id = ?",
+                    vec![json!(i64::from(locked)), json!(note)],
+                );
+                cx.update(|cx| lock::note_lock_changed(note.clone(), locked, cx));
+            };
+            let requests = || provider.requests.load(Ordering::SeqCst);
+            match locks {
+                Locks::BeforeRetry => {
+                    set_locked(true, cx);
+                    assert!(press(cx));
+                }
+                Locks::DuringRetry | Locks::StillLoading => {
+                    let (release, held) = tokio::sync::oneshot::channel::<()>();
+                    let _ = runtime
+                        .submit(move |_| async move {
+                            let _ = held.await;
+                            Ok(())
+                        })
+                        .unwrap();
+                    if locks == Locks::StillLoading {
+                        cx.update(|cx| cx.set_global(lock::AppLock::default()));
+                    }
+                    assert!(press(cx));
+                    if locks == Locks::DuringRetry {
+                        cx.update(|cx| lock::note_lock_changed(note.clone(), true, cx));
+                    }
+                    drop(release);
+                }
+                Locks::BehindAnotherRecovery => {
+                    let other = futures::executor::block_on(
+                        runtime.create_note("Earlier".into()).unwrap().receive(),
+                    )
+                    .unwrap()
+                    .summary
+                    .id;
+                    interrupt(&other);
+                    cx.update(|cx| lock::resume_deferred_recovery(other, cx));
+                    wait_until(cx, |_| requests() == 1);
+                    assert!(press(cx));
+                    wait_until(cx, |cx| cx.read(|cx| lock::recovering(&note, cx)));
+                    set_locked(true, cx);
+                    provider.answer.store(true, Ordering::SeqCst);
+                }
+                Locks::AfterSending => {
+                    assert!(press(cx));
+                    wait_until(cx, |_| requests() == 1);
+                    set_locked(true, cx);
+                    provider.answer.store(true, Ordering::SeqCst);
+                }
+            }
+            let waits_for_retry = |cx: &mut gpui::TestAppContext| {
+                wait_until(cx, |cx| {
+                    !cx.read(|cx| lock::recovering(&note, cx))
+                        && !uploads.read_with(cx, |uploads, _| uploads.retrying(&note))
+                });
+                assert_eq!(
+                    rows(
+                        "SELECT id FROM app_settings WHERE id = 'capture_retry:' || ?",
+                        vec![json!(note)]
+                    )
+                    .len(),
+                    1,
+                    "saved {saved}, {locks:?}"
+                );
+            };
+            waits_for_retry(cx);
+            wait_until(cx, offered);
+            let sent = requests();
+            assert_eq!(
+                sent,
+                usize::from(matches!(
+                    locks,
+                    Locks::BehindAnotherRecovery | Locks::AfterSending
+                ))
+            );
+            if locks == Locks::StillLoading {
+                cx.update(|cx| lock::install_for_test(runtime.clone(), Default::default(), cx));
+            }
+            set_locked(false, cx);
+            waits_for_retry(cx);
+            assert_eq!(requests(), sent, "saved {saved}, {locks:?}");
+            provider.answer.store(true, Ordering::SeqCst);
+            assert!(press(cx), "saved {saved}, {locks:?}");
+            wait_until(cx, |_| {
+                rows(
+                    "SELECT id FROM transcripts WHERE session_id = ? AND deleted_at IS NULL AND words_json LIKE '%transcribed%'",
+                    vec![json!(note)],
+                )
+                .len()
+                    == 1
+            });
+            wait_until(cx, |cx| {
+                !cx.read(|cx| lock::recovering(&note, cx))
+                    && !uploads.read_with(cx, |uploads, _| {
+                        uploads.retrying(&note) || uploads.running(&note)
+                    })
+            });
+            assert_eq!(requests(), sent + 1, "saved {saved}, {locks:?}");
+            assert!(!futures::executor::block_on(resend::waiting(&runtime, &note)).unwrap());
+
+            for window in [fixture.main_window, fixture.detached_window] {
+                let _ =
+                    cx.update(|cx| cx.update_window(window, |_, window, _| window.remove_window()));
+            }
+            let _ = futures::executor::block_on(fixture.runtime.shutdown());
+        }
+    }
+
+    #[gpui::test]
     fn retry_stays_available_when_the_recording_service_has_stopped(cx: &mut gpui::TestAppContext) {
         use crate::meeting::{capture::CaptureService, resend, upload::Uploads};
 
