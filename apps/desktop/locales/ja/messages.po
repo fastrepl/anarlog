@@ -25,6 +25,34 @@ msgstr "（デフォルト）"
 msgid "(Unavailable — using current default)"
 msgstr "（利用不可 — 現在のデフォルトを使用中）"
 
+#: src/workspace/calendar_sidebar.rs
+msgid "Add label"
+msgstr "ラベルを追加"
+
+#: src/workspace/calendar_sidebar.rs
+msgid "Could not save the label."
+msgstr "ラベルを保存できませんでした。"
+
+#: src/workspace/calendar_sidebar.rs
+msgid "Edit label"
+msgstr "ラベルを編集"
+
+#: src/product/pages.rs
+msgid "Full width"
+msgstr "全幅表示"
+
+#: src/workspace/calendar_sidebar.rs
+msgid "Label"
+msgstr "ラベル"
+
+#: src/workspace/calendar_sidebar.rs
+msgid "Leave blank to show the original name."
+msgstr "空欄の場合は元の名前を表示します。"
+
+#: src/workspace/calendar_sidebar.rs
+msgid "e.g. Work or Personal"
+msgstr "例：仕事、プライベート"
+
 #: src/product/providers.rs
 msgid "API key"
 msgstr "APIキー"
@@ -100,6 +128,10 @@ msgstr "このフォルダを共有"
 #: src/product/providers.rs
 msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
 msgstr "すでに契約しているプランでサインインします。利用分はそのプランの上限にカウントされます。"
+
+#: src/product/pages.rs
+msgid "Stretch note content across the window instead of matching the Ask anything bar."
+msgstr "ノートの内容を「何でも聞いてください」バーの幅に合わせず、ウインドウの幅いっぱいに表示します。"
 
 #: src/product/providers.rs
 msgid "Subscription"
@@ -191,6 +223,10 @@ msgstr "{entryCount}件を選択中"
 msgid "{months} months ago"
 msgstr "{months}か月前"
 
+#: src/workspace/open_note/meeting_info.rs
+msgid "{day}, {time}"
+msgstr "{day} {time}"
+
 #: src/meeting/speaker.rs
 msgid "{name} (you)"
 msgstr "{name}（あなた）"
@@ -202,6 +238,14 @@ msgstr "選択した期間の{total}件の会話のうち、{peakCount}件（{sh
 #: src/settings/general/billing.tsx
 msgid "{remaining} days left"
 msgstr "残り{remaining}日"
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "{time} AM"
+msgstr ""
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "{time} PM"
+msgstr ""
 
 #: src/sidebar/toast/undo-delete-toast.tsx
 msgid "{title} deleted"
@@ -594,7 +638,7 @@ msgstr "全期間"
 
 #: src/product/pages.rs
 msgid "Allow Accessibility access so dictation can type into other apps."
-msgstr "音声入力で他のアプリに文字を入力するには、アクセシビリティへのアクセスを許可してください。"
+msgstr "音声入力で他のアプリに文字を入力するには、「アクセシビリティ」へのアクセスを許可してください。"
 
 #: src/settings/team/index.tsx
 msgid "Allow anyone-with-the-link sharing"
@@ -1237,7 +1281,7 @@ msgstr "Google ドライブのフォルダを選択"
 
 #: src/templates/auto-form.tsx
 msgid "Choose how Auto structures and styles your summaries."
-msgstr "Autoが作成する要約の構成とスタイルを選択します。"
+msgstr "「自動」テンプレートで作成する要約の構成とスタイルを選択します。"
 
 #: src/sidebar/settings-nav-groups.ts
 msgid "Choose how long recordings stay on this device."
@@ -1380,6 +1424,10 @@ msgstr "コメント"
 
 #: src/session-sharing/comments.tsx
 msgid "Comment"
+msgstr "コメント"
+
+#: src/product/cloud/panels.rs
+msgid "Comment entry"
 msgstr "コメント"
 
 #: src/session-sharing/comments.tsx
@@ -2139,7 +2187,7 @@ msgstr "無料期間を獲得"
 #: src/settings/dictionary/index.tsx
 #: src/sidebar/automations.tsx
 msgid "Edit"
-msgstr ""
+msgstr "編集"
 
 #: src/application/chrome.rs
 #: src/native_events.rs
@@ -2148,7 +2196,7 @@ msgstr "編集"
 
 #: src/workspace/navigation.rs
 msgid "Edit page title"
-msgstr "編集"
+msgstr "編集案"
 
 #: src/session/components/outer-header/metadata/date.tsx
 msgid "Edit date"
@@ -3603,6 +3651,10 @@ msgstr "文字起こしがありません"
 msgid "None"
 msgstr ""
 
+#: src/workspace/open_note/summary.rs
+msgid "Not enough words recorded ({words}/{minimum} minimum)"
+msgstr ""
+
 #: src/settings/stats/insights.tsx
 msgid "Not available"
 msgstr "データなし"
@@ -4409,6 +4461,10 @@ msgstr ""
 msgid "Restore"
 msgstr "復元"
 
+#: src/application/chrome.rs
+msgid "Restore window"
+msgstr "元のサイズに戻す"
+
 #: src/settings/general/billing.tsx
 msgid "Resume"
 msgstr "再開"
@@ -4687,7 +4743,7 @@ msgstr "メッセージを送信"
 
 #: src/sidebar/settings-nav-groups.ts
 msgid "Send sanitized crash and error reports to help improve Anarlog."
-msgstr "Anarlogの改善のため、機密情報を除去したクラッシュレポートとエラーレポートを送信します。"
+msgstr "Anarlogの改善のため、機密性の高い項目をフィルタリングしたクラッシュレポートとエラーレポートを送信します。"
 
 #: src/automations/starters.tsx
 msgid "Send the recap to the selected Slack channel."
@@ -5299,6 +5355,10 @@ msgstr "要約を生成できませんでした"
 msgid "Summary ready"
 msgstr "要約の準備完了"
 
+#: src/workspace/open_note/summary.rs
+msgid "Summary wasn't generated"
+msgstr ""
+
 #: src/settings/general/week-start.tsx
 msgid "Sunday"
 msgstr "日曜日"
@@ -5558,6 +5618,10 @@ msgstr "文字起こし中…"
 msgid "Transcript"
 msgstr "文字起こし"
 
+#: src/workspace/open_note/summary.rs
+msgid "Transcript too short to summarize ({characters}/{minimum} characters minimum)"
+msgstr ""
+
 #: src/settings/ai/stt/index.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Transcription"
@@ -5618,7 +5682,7 @@ msgstr "担当者が割り当てられたフォローアップを、Linearのイ
 
 #: src/settings/general/camera-watermark.tsx
 msgid "Turn on Anarlog Camera in System Settings under Privacy & Security, Camera."
-msgstr "「システム設定」の「プライバシーとセキュリティ」＞「カメラ」でAnarlog Cameraをオンにしてください。"
+msgstr "「システム設定」>「プライバシーとセキュリティ」>「カメラ」でAnarlog Cameraをオンにしてください。"
 
 #: src/calendar/components/apple/permission.tsx
 msgid "Turn on Anarlog in System Settings → Privacy & Security → Calendars, then return here."
@@ -5896,7 +5960,7 @@ msgstr "バージョン履歴"
 #: src/main/windows-title-bar.tsx
 #: src/settings/team/invitation-toast.tsx
 msgid "View"
-msgstr ""
+msgstr "表示"
 
 #: src/application/chrome.rs
 #: src/native_events.rs
@@ -5905,7 +5969,7 @@ msgstr "表示"
 
 #: src/editor/app_link.rs
 msgid "Saved view"
-msgstr "表示"
+msgstr "ビュー"
 
 #: src/lock/gate.tsx
 msgid "View Anarlog"
@@ -6236,6 +6300,10 @@ msgstr "拡大"
 msgid "Zoom out"
 msgstr "縮小"
 
+#: src/application.rs
+msgid "A chat reply, attachment import or update save did not stop in time; retry quitting."
+msgstr "チャットの返信、添付ファイルのインポート、またはアップデートの保存が時間内に停止しませんでした。もう一度終了をお試しください。"
+
 #: src/workspace/automations/mod.rs
 msgid "A concise pre-meeting brief saved in the upcoming meeting's empty note."
 msgstr "今後の会議の空のノートに保存される、簡潔な会議前ブリーフィング。"
@@ -6243,6 +6311,34 @@ msgstr "今後の会議の空のノートに保存される、簡潔な会議前
 #: src/workspace/automations/mod.rs
 msgid "A CRM note with the meeting summary and action items on matched contacts."
 msgstr "一致する連絡先に追加される、会議の要約とアクションアイテムを含むCRMメモ。"
+
+#: src/product/cloud/sync.rs
+msgid "A different recovery key already exists. It was not replaced"
+msgstr "別の復旧キーがすでに存在します。既存のキーは置き換えられていません"
+
+#: src/editor/document.rs
+msgid "A local attachment has no catalogued attachmentId. Draft retained; catalog the attachment before saving."
+msgstr "ローカルの添付ファイルに、カタログに登録されたattachmentIdがありません。下書きは保持されています。保存する前に添付ファイルをカタログに登録してください。"
+
+#: src/workspace/chat_folders.rs
+msgid "A named folder is required"
+msgstr "フォルダ名を指定してください"
+
+#: src/editor/pane/conflict.rs
+msgid "A newer remote revision arrived; choose again."
+msgstr "リモートに新しいリビジョンが届きました。もう一度選択してください。"
+
+#: src/product/cloud/resources.rs
+msgid "A note in this folder cannot be shared"
+msgstr "このフォルダ内に共有できないノートがあります"
+
+#: src/workspace/folders.rs
+msgid "A note in this folder has a path that can't be shared"
+msgstr "このフォルダ内に、共有できないパスのノートがあります"
+
+#: src/product/sharing/shared_library.rs
+msgid "A note in this shared folder is nested too deeply to import"
+msgstr "この共有フォルダ内に、階層が深すぎてインポートできないノートがあります"
 
 #: src/application.rs
 #: src/application/lifecycle.rs
@@ -6256,6 +6352,26 @@ msgstr "参加者が録音を拒否したため、Anarlogは聞き取りを停�
 #: src/application/lifecycle.rs
 msgid "A recording is in progress"
 msgstr "録音中です"
+
+#: src/product/cloud/auth.rs
+msgid "A registered account is required"
+msgstr "登録済みのアカウントが必要です"
+
+#: src/editor/pane.rs
+msgid "A remote revision is available. Your draft and composition are retained; resolve before saving."
+msgstr "リモートのリビジョンがあります。下書きと変換中の入力は保持されています。保存する前に競合を解決してください。"
+
+#: src/workspace/templates.rs
+msgid "A stored section has an invalid description; stored data is preserved."
+msgstr "保存されたセクションの説明が無効です。保存されたデータは保持されています。"
+
+#: src/workspace/templates.rs
+msgid "A stored section has an invalid title; stored data is preserved."
+msgstr "保存されたセクションのタイトルが無効です。保存されたデータは保持されています。"
+
+#: src
+msgid "Access denied. Your API key may not have permission for this operation."
+msgstr "アクセスが拒否されました。このAPIキーには、この操作の権限がない可能性があります。"
 
 #: src/application/account_refresh.rs
 msgid "Account refresh: {error}"
@@ -6277,6 +6393,10 @@ msgstr "チームで使用している各メールドメインを追加し、DNS
 msgid "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
 msgstr "チームで使用している各メールドメインを追加し、DNSのTXTレコードで認証してください。Enterpriseでは、認証済みドメインで新規登録したユーザーもこのチームに参加し、「SSOを必須にする」が適用されます。"
 
+#: src
+msgid "Add this language in System Settings > General > Language & Region to transcribe it with Apple Speech."
+msgstr "Apple Speechでこの言語を文字起こしするには、「システム設定」>「一般」>「言語と地域」でこの言語を追加してください。"
+
 #: src/product/cloud/teams_view.rs
 msgid "Add this TXT record to the DNS for {0}, then select Check again. DNS changes can take a few minutes to show up."
 msgstr "{0}のDNSにこのTXTレコードを追加してから、「再確認」を選択してください。DNSの変更が反映されるまで数分かかることがあります。"
@@ -6286,16 +6406,89 @@ msgid "Add this TXT record to the DNS for {0}, then select Verify domain again. 
 msgstr "{0}のDNSにこのTXTレコードを追加してから、もう一度「ドメインを認証」を選択してください。認証されると、{0}で新規登録したユーザーがこのチームに参加し、「SSOを必須にする」をオンにできるようになります。"
 
 #: src/product/account_view.rs
+msgid "Advanced AI context and web research"
+msgstr "高度なAIコンテキストとウェブリサーチ"
+
+#: src/platform/permissions.rs
+msgid "Allow calendar access in System Settings"
+msgstr "「システム設定」でカレンダーへのアクセスを許可してください"
+
+#: src/product/account_view.rs
 msgid "Also remove this device's recovery key. You'll need it, or another signed-in device, to sync again."
 msgstr "このデバイスの復旧キーも削除します。再び同期するには、復旧キーか、サインイン済みの別のデバイスが必要です。"
+
+#: src/meeting/capture.rs
+msgid "An earlier recording's recovery marker is unreadable; recover or discard it before recording again."
+msgstr "以前の録音の復旧用マーカーを読み取れません。もう一度録音する前に、その録音を復旧または破棄してください。"
+
+#: src/product/local/developers.rs
+msgid "An existing file at {path} is not managed by this Anarlog build (for example, an older CLI install). Replace it to upgrade while keeping the existing file as a backup."
+msgstr "{path}にある既存のファイルは、このAnarlogビルドで管理されていません（古いCLIのインストールなど）。置き換えてアップグレードすると、既存のファイルはバックアップとして保持されます。"
+
+#: src/meeting/config.rs
+msgid "Anarlog AI requires an active paid plan or trial."
+msgstr "Anarlog AIを利用するには、有効な有料プランまたはトライアルが必要です。"
+
+#: src
+msgid "Anarlog Camera isn't available in this build"
+msgstr "このビルドではAnarlog Cameraを利用できません"
+
+#: src/application/startup.rs
+#: src/main.rs
+msgid "Anarlog can't open your notes yet"
+msgstr "Anarlogはまだノートを開けません"
+
+#: src/product/providers/antigravity.rs
+msgid "Anarlog couldn't check Google Antigravity. Try again."
+msgstr "AnarlogでGoogle Antigravityを確認できませんでした。もう一度お試しください。"
+
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "Anarlog couldn't check your current ChatGPT connection, so it didn't sign out of that sign-in."
+msgstr "AnarlogはChatGPTとの現在の接続を確認できなかったため、そのサインインからはサインアウトしませんでした。"
+
+#: src
+msgid "Anarlog couldn't compress this recording for transcription."
+msgstr "Anarlogは、この録音を文字起こし用に圧縮できませんでした。"
+
+#: src
+msgid "Anarlog couldn't prepare this large recording for transcription."
+msgstr "Anarlogは、この大きな録音を文字起こし用に準備できませんでした。"
+
+#: src
+msgid "Anarlog couldn't prepare this recording for transcription."
+msgstr "Anarlogは、この録音を文字起こし用に準備できませんでした。"
+
+#: src
+msgid "Anarlog couldn't split this recording for transcription."
+msgstr "Anarlogは、この録音を文字起こし用に分割できませんでした。"
+
+#: src/platform/macos_instance.rs
+msgid "Anarlog did not release the library before relaunch"
+msgstr "再起動前にAnarlogがライブラリを解放しませんでした"
 
 #: src/product/sharing/popover.rs
 msgid "Anarlog footer"
 msgstr "Anarlogフッター"
 
+#: src/platform/shortcuts.rs
+msgid "Anarlog global shortcut"
+msgstr "Anarlogのグローバルショートカット"
+
+#: src/application/startup.rs
+msgid "Anarlog needs an update"
+msgstr "Anarlogのアップデートが必要です"
+
 #: src/product/onboarding/view/sections.rs
 msgid "Anarlog needs microphone and system audio to transcribe your meetings, plus {pane} to read meeting controls and visible chat."
 msgstr "Anarlogで会議を文字起こしするには、マイクとシステムオーディオが必要です。また、会議のコントロールや表示中のチャットを読み取るために「{pane}」も必要です。"
+
+#: src/workspace/automation_runner.rs
+msgid "Anarlog quit before this step"
+msgstr "このステップの前にAnarlogが終了しました"
+
+#: src/workspace/automation_runner.rs
+msgid "Anarlog quit before this step finished"
+msgstr "このステップが完了する前にAnarlogが終了しました"
 
 #: src/application.rs
 msgid "Anarlog retries after an update, or you can discard its unrecovered audio."
@@ -6305,6 +6498,10 @@ msgstr "Anarlogはアップデート後に再試行します。復旧できな�
 msgid "Anarlog retries at the next launch, or you can discard its unrecovered audio."
 msgstr "Anarlogは次回の起動時に再試行します。復旧できなかった音声を破棄することもできます。"
 
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "Anarlog signed out of that ChatGPT sign-in."
+msgstr "AnarlogはそのChatGPTのサインインからサインアウトしました。"
+
 #: src/meeting/schedule/auto_stop.rs
 msgid "Anarlog will stop listening in {seconds} seconds."
 msgstr "{seconds}秒後にAnarlogは聞き取りを停止します。"
@@ -6313,13 +6510,105 @@ msgstr "{seconds}秒後にAnarlogは聞き取りを停止します。"
 msgid "and {count} more"
 msgstr "ほか{count}人"
 
+#: src/application/startup.rs
+msgid "Another Anarlog process is preparing your data, possibly finishing an update. The app will open automatically when it is ready."
+msgstr "別のAnarlogプロセスがデータを準備しています。アップデートの完了処理中の可能性があります。準備ができるとアプリが自動的に開きます。"
+
+#: src/platform/updater.rs
+msgid "Another Anarlog update is holding the executable lock"
+msgstr "別のAnarlogのアップデートが実行ファイルをロックしています"
+
+#: src/product/cloud/sync.rs
+msgid "Another device denied this request"
+msgstr "別のデバイスでこのリクエストが拒否されました"
+
+#: src/product/cloud/calls.rs
+msgid "Another device is already reviewing this request."
+msgstr "別のデバイスがすでにこのリクエストを確認しています。"
+
+#: src/product/local/developers.rs
+msgid "Another file already exists at {path}."
+msgstr "{path}には別のファイルがすでに存在します。"
+
+#: src/product/local/developers.rs
+msgid "Another file already exists at {path}. Move it before installing the Anarlog CLI."
+msgstr "{path}に別のファイルがすでに存在します。Anarlog CLIをインストールする前に、そのファイルを移動してください。"
+
+#: src/product/local/developers.rs
+msgid "Another file replaced {path} during installation. Move it before installing the Anarlog CLI."
+msgstr "インストール中に{path}が別のファイルに置き換えられました。Anarlog CLIをインストールする前に、そのファイルを移動してください。"
+
+#: src/product/local/developers.rs
+msgid "Another file replaced {path} during installation; it was preserved at {backup}."
+msgstr "インストール中に{path}が別のファイルに置き換えられました。そのファイルは{backup}に保持されています。"
+
+#: src/application/startup.rs
+#: src/platform/updater.rs
+#: src/product/cloud/calls.rs
+msgid "Another {exe_name} at {shadow} appears earlier on PATH than {path}. Remove or reorder it, or run {path} directly."
+msgstr "PATH上で、{shadow}にある別の{exe_name}が{path}より先に見つかります。それを削除するか順序を変更するか、{path}を直接実行してください。"
+
+#: src/product/providers.rs
+msgid "API key removed."
+msgstr "APIキーを削除しました。"
+
+#: src/application/lifecycle.rs
+msgid "App Name: {name}"
+msgstr "アプリ名：{name}"
+
+#: src/application/lifecycle.rs
+msgid "App Version: {version}"
+msgstr "アプリのバージョン：{version}"
+
 #: src/product/onboarding/view/sections.rs
 msgid "Apple Calendar connected"
 msgstr "Appleカレンダー接続済み"
 
+#: src/meeting/foundation.rs
+msgid "Apple Foundation Models requires macOS and Apple Intelligence."
+msgstr "Apple Foundation Modelsには、macOSとApple Intelligenceが必要です。"
+
+#: src/meeting/foundation.rs
+msgid "Apple Intelligence is currently unavailable."
+msgstr "Apple Intelligenceは現在利用できません。"
+
+#: src/meeting/foundation.rs
+msgid "Apple Intelligence model is still downloading."
+msgstr "Apple Intelligenceのモデルはまだダウンロード中です。"
+
+#: src
+msgid "Apple Speech asset install timed out."
+msgstr "Apple Speechのアセットのインストールがタイムアウトしました。"
+
+#: src
+msgid "Apple Speech can only install languages added in System Settings."
+msgstr "Apple Speechでは、「システム設定」で追加した言語のみインストールできます。"
+
+#: src
+msgid "Apple Speech can only transcribe languages added in System Settings; none of yours are supported."
+msgstr "Apple Speechで文字起こしできるのは「システム設定」で追加した言語のみですが、選択している言語はいずれも対応していません。"
+
+#: src
+msgid "Apple Speech does not support this language."
+msgstr "Apple Speechはこの言語に対応していません。"
+
 #: src/workspace/edit_review.rs
 msgid "Apply changes"
 msgstr "変更を適用"
+
+#: src/product/cloud/sync.rs
+msgid "Approval requested. Approve this device on an enrolled device, then retry"
+msgstr "承認をリクエストしました。登録済みのデバイスでこのデバイスを承認してから、再試行してください"
+
+#: src/product/cloud/sync.rs
+msgid "Approval was interrupted. Try again to get a new code"
+msgstr "承認が中断されました。新しいコードを取得するには、もう一度お試しください"
+
+#: src/product/locale.rs
+#: src/product/model-catalog.gen.json
+#: src/product/provider_catalog.rs
+msgid "Arabic"
+msgstr "アラビア語"
 
 #: src/meeting/automation/apps.rs
 msgid "Are you in a meeting?"
@@ -6337,6 +6626,12 @@ msgstr "現在{name}さん、{other}さんと話していますか？"
 msgid "Are you talking to {name} right now?"
 msgstr "現在{name}さんと話していますか？"
 
+#: src/meeting/ai/condense.rs
+#: src/meeting/config.rs
+#: src/product/local/webhooks.rs
+msgid "at most {max} webhook endpoints can be configured"
+msgstr "設定できるWebhookエンドポイントは最大{max}個です"
+
 #: src/workspace/open_note/header.rs
 msgid "at {time}"
 msgstr "日時：{time}"
@@ -6345,9 +6640,121 @@ msgstr "日時：{time}"
 msgid "Attach a dated note to matching contacts and linked deals in your CRM."
 msgstr "CRM内の一致する連絡先と関連する商談に、日付付きのメモを追加します。"
 
+#: src/editor/attachments.rs
+msgid "Attachment has no valid local reference"
+msgstr "添付ファイルに有効なローカル参照がありません"
+
+#: src/product/sharing/shared_note.rs
+msgid "Attachment is downloading again."
+msgstr "添付ファイルを再ダウンロードしています。"
+
+#: src/editor/attachments.rs
+#: src/product/sharing/shared_note.rs
+msgid "Attachment is not available locally"
+msgstr "添付ファイルはローカルで利用できません"
+
+#: src/product/sharing/shared_note.rs
+msgid "Attachment is not available locally."
+msgstr "添付ファイルはローカルで利用できません。"
+
+#: src/editor/attachments.rs
+msgid "Attachment is not catalogued in this session"
+msgstr "添付ファイルがこのノートのカタログに登録されていません"
+
+#: src/editor/attachments.rs
+msgid "Attachment is stored in the cloud and queued for download"
+msgstr "添付ファイルはクラウドに保存されており、ダウンロード待ちです"
+
+#: src/editor/pane.rs
+msgid "Attachment is unavailable"
+msgstr "添付ファイルを利用できません"
+
+#: src/editor/model.rs
+msgid "Attachment moved; retry removal"
+msgstr "添付ファイルが移動しました。もう一度削除してください"
+
+#: src/editor/model.rs
+msgid "Attachment must have a catalogued attachment ID"
+msgstr "添付ファイルには、カタログに登録された添付ファイルIDが必要です"
+
+#: src/editor/model.rs
+msgid "Attachment no longer exists"
+msgstr "添付ファイルはもう存在しません"
+
+#: src/editor/attachments.rs
+msgid "Attachment size overflow"
+msgstr "添付ファイルのサイズがオーバーフローしました"
+
+#: src/editor/attachments.rs
+msgid "Attachment source must be a regular file"
+msgstr "添付元は通常のファイルである必要があります"
+
+#: src/editor/attachments.rs
+msgid "Attachments must be smaller than 512 MB"
+msgstr "添付ファイルは512 MB未満にしてください"
+
+#: src
+msgid "Audio file not found. The recording may have been moved or deleted."
+msgstr "音声ファイルが見つかりません。録音が移動または削除された可能性があります。"
+
+#: src/platform/permissions.rs
+msgid "Audio media type unavailable"
+msgstr "オーディオのメディアタイプを利用できません"
+
+#: src/dictation/transcribe.rs
+#: src/meeting/config.rs
+#: src/meeting/upload.rs
+msgid "Audio path is not valid UTF-8."
+msgstr "音声ファイルのパスが有効なUTF-8ではありません。"
+
+#: src
+msgid "Authentication failed. Please check your API key in settings."
+msgstr "認証に失敗しました。設定でAPIキーを確認してください。"
+
+#: src/platform/updater/deb.rs
+msgid "Authentication Required"
+msgstr "認証が必要です"
+
+#: src/meeting/subscription.rs
+msgid "Authorization was declined. Try connecting again."
+msgstr "承認が拒否されました。もう一度接続をお試しください。"
+
+#: src/editor/pane.rs
+msgid "Automatic merge is limited to 2000 blocks. Draft and remote revision retained."
+msgstr "自動統合は2000ブロックまでです。下書きとリモートのリビジョンは保持されています。"
+
 #: src/product/navigation.rs
 msgid "Automatic summary"
 msgstr "自動要約"
+
+#: src/workspace/automation_runner.rs
+msgid "Automation API could not be reached"
+msgstr "自動化APIに接続できませんでした"
+
+#: src/workspace/automation_runner.rs
+msgid "Automation response exceeds 1 MiB"
+msgstr "自動化の応答が1 MiBを超えています"
+
+#: src/workspace/automation_runner.rs
+msgid "Automation response was interrupted"
+msgstr "自動化の応答が中断されました"
+
+#: src/workspace/automations/mod.rs
+msgid "Automations are limited to 100 workflows"
+msgstr "自動化のワークフローは100個までです"
+
+#: src/application.rs
+msgid "Background writes did not finish in time; try again once the transfer completes."
+msgstr "バックグラウンドでの書き込みが時間内に完了しませんでした。転送が完了してから、もう一度お試しください。"
+
+#: src/product/locale.rs
+#: src/workspace/icons/catalog/emoji.tsv
+msgid "Bangla"
+msgstr "ベンガル語"
+
+#: src
+msgid "Batch transcription with on-device speaker labels for 25 European languages."
+msgstr "25のヨーロッパ言語に対応した、オンデバイスの話者ラベル付き一括文字起こし。"
 
 #: src/workspace/automations/mod.rs
 msgid "Before a meeting starts"
@@ -6357,25 +6764,254 @@ msgstr "会議の開始前"
 msgid "Before meeting starts"
 msgstr "会議の開始前"
 
+#: src
+msgid "Begins in {time}"
+msgstr "{time}後に開始"
+
+#: src/product/locale.rs
+msgid "Belarusian"
+msgstr "ベラルーシ語"
+
+#: src/product/account_view.rs
+msgid "Better Speaker Identification"
+msgstr "より高精度な話者識別"
+
+#: src/editor/model.rs
+msgid "Block no longer exists"
+msgstr "ブロックはもう存在しません"
+
+#: src/product/locale.rs
+msgid "Bosnian"
+msgstr "ボスニア語"
+
+#: src/workspace/contacts/ops.rs
+msgid "Both contacts must exist before they can be merged"
+msgstr "統合するには、両方の連絡先が存在している必要があります"
+
+#: src/workspace/automation_runner.rs
+msgid "Both the old and the new export filename exist; remove one"
+msgstr "旧エクスポートファイル名と新エクスポートファイル名の両方が存在します。どちらかを削除してください"
+
+#: src/product/account_view.rs
+msgid "Bring your own keys for STT and AI"
+msgstr "STTとAIで自分のキーを使用"
+
+#: src
+msgid "Broad coverage of languages."
+msgstr "幅広い言語に対応。"
+
+#: src/product/locale.rs
+msgid "Bulgarian"
+msgstr "ブルガリア語"
+
+#: src/editor/menu.rs
+msgid "Bullet List"
+msgstr "箇条書きリスト"
+
+#: src/product/local/developers.rs
+msgid "Bundled CLI installation is not yet available on this platform."
+msgstr "このプラットフォームでは、同梱CLIのインストールはまだ利用できません。"
+
+#: src/product/local/calendar.rs
+msgid "Calendar connection discovery failed"
+msgstr "カレンダーの接続情報を取得できませんでした"
+
+#: src/product/local/calendar.rs
+msgid "Calendar connection was not completed"
+msgstr "カレンダーの接続が完了しませんでした"
+
+#: src/product/cloud/integration.rs
+msgid "Calendar disconnect was not confirmed"
+msgstr "カレンダーの接続解除が確認されませんでした"
+
 #: src/workspace/shell.rs
 msgid "Calendar events failed: {error}"
 msgstr "カレンダーの予定を読み込めませんでした：{error}"
+
+#: src/platform/shortcuts.rs
+msgid "Cancel Anarlog dictation"
+msgstr "Anarlogの音声入力をキャンセル"
+
+#: src/editor/model.rs
+msgid "Cannot insert divider here"
+msgstr "ここには区切り線を挿入できません"
+
+#: src/editor/pane.rs
+msgid "Cannot merge this document shape"
+msgstr "このドキュメント構造は統合できません"
+
+#: src/editor/model.rs
+msgid "Cannot outdent across this container"
+msgstr "このコンテナを越えてインデントを解除することはできません"
+
+#: src/editor/transform.rs
+msgid "Cannot partially copy an opaque node"
+msgstr "不透明なノードは部分的にコピーできません"
+
+#: src/product/cloud/resources.rs
+msgid "Cannot read this folder"
+msgstr "このフォルダを読み取れません"
+
+#: src/product/cloud/resources.rs
+msgid "Cannot read this template"
+msgstr "このテンプレートを読み取れません"
+
+#: src/editor/document.rs
+msgid "Cannot split an embedded node"
+msgstr "埋め込みノードは分割できません"
+
+#: src/application/lifecycle.rs
+#: src/meeting/capture.rs
+msgid "Capture ended before starting."
+msgstr "録音が開始前に終了しました。"
+
+#: src/meeting/capture.rs
+msgid "Capture start timed out; its recovery marker is retained."
+msgstr "録音の開始がタイムアウトしました。復旧用のマーカーは保持されています。"
+
+#: src/meeting/capture.rs
+msgid "Capture stop timed out; finalization is still pending."
+msgstr "録音の停止がタイムアウトしました。最終処理はまだ保留中です。"
+
+#: src/product/locale.rs
+msgid "Catalan"
+msgstr "カタルーニャ語"
+
+#: src/product/account_view.rs
+msgid "Centralized per-seat billing"
+msgstr "シート単位の一元請求"
+
+#: src/platform/device_auth.rs
+msgid "change lock settings"
+msgstr "ロック設定を変更"
 
 #: src/workspace/edit_review.rs
 msgid "Changes from chat"
 msgstr "チャットからの変更"
 
+#: src/product/account_view.rs
+msgid "Chat and exports"
+msgstr "チャットとエクスポート"
+
+#: src/meeting/ai.rs
+msgid "Chat history exceeds the bounded request context."
+msgstr "チャット履歴がリクエストのコンテキスト上限を超えています。"
+
+#: src/meeting/ai.rs
+msgid "Chat message exceeds storage limit."
+msgstr "チャットメッセージが保存容量の上限を超えています。"
+
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "ChatGPT couldn't check your plan right now. Try again in a few minutes."
+msgstr "現在、ChatGPTでプランを確認できません。数分後にもう一度お試しください。"
+
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "ChatGPT didn't allow this request for your plan or region."
+msgstr "お使いのプランまたは地域では、ChatGPTでこのリクエストが許可されませんでした。"
+
+#: src/meeting/subscription.rs
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "ChatGPT didn't confirm Anarlog was signed out of that sign-in. You can remove Anarlog in that account's ChatGPT Settings."
+msgstr "そのサインインからAnarlogがサインアウトされたことを、ChatGPT側で確認できませんでした。そのアカウントのChatGPTの設定からAnarlogを削除できます。"
+
+#: src/meeting/subscription.rs
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "ChatGPT didn't confirm Anarlog was signed out of that sign-in. Your current ChatGPT connection is unchanged."
+msgstr "そのサインインからAnarlogがサインアウトされたことを、ChatGPT側で確認できませんでした。現在のChatGPTとの接続は変更されていません。"
+
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "ChatGPT didn't confirm your account. Try connecting again."
+msgstr "ChatGPT側でアカウントを確認できませんでした。もう一度接続をお試しください。"
+
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "ChatGPT didn't finish registering Anarlog. Try connecting again."
+msgstr "ChatGPT側でAnarlogの登録が完了しませんでした。もう一度接続をお試しください。"
+
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "ChatGPT didn't grant ongoing access. Try connecting again."
+msgstr "ChatGPTから継続的なアクセスが許可されませんでした。もう一度接続をお試しください。"
+
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "ChatGPT plan usage doesn't support this request (unsupported input)."
+msgstr "ChatGPTのプランでは、このリクエストはサポートされていません（サポートされていない入力）。"
+
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "ChatGPT plan usage is unavailable right now. Try again in a few minutes."
+msgstr "現在、ChatGPTのプランを利用できません。数分後にもう一度お試しください。"
+
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "ChatGPT plan use wasn't allowed for Anarlog, so nothing was connected. Connect again and allow Anarlog to use your ChatGPT plan, or add an API key instead. {message}"
+msgstr "ChatGPTのプランをAnarlogで使用することが許可されなかったため、何も接続されていません。もう一度接続してAnarlogによるChatGPTプランの使用を許可するか、代わりにAPIキーを追加してください。{message}"
+
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "ChatGPT returned a different app registration. Try connecting again."
+msgstr "ChatGPTから別のアプリ登録情報が返されました。もう一度接続をお試しください。"
+
+#: src/product/providers.rs
+msgid "ChatGPT sign-in cancelled. {outcome}"
+msgstr "ChatGPTのサインインをキャンセルしました。{outcome}"
+
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "ChatGPT's account confirmation didn't verify. Try connecting again."
+msgstr "ChatGPTのアカウント確認を検証できませんでした。もう一度接続をお試しください。"
+
 #: src/product/cloud/teams_view.rs
 msgid "Check again"
 msgstr "再確認"
+
+#: src/product/cloud/sync.rs
+msgid "Check this device's code before approving it"
+msgstr "承認する前に、このデバイスのコードを確認してください"
 
 #: src/product/cloud/teams_view.rs
 msgid "Check {domain} again"
 msgstr "{domain}を再確認"
 
+#: src/product/providers.rs
+msgid "Checking Apple Intelligence availability…"
+msgstr "Apple Intelligenceが利用可能か確認中…"
+
+#: src/product/providers.rs
+msgid "Checking on-device availability…"
+msgstr "オンデバイスで利用可能か確認中…"
+
+#: src/application/startup.rs
+msgid "Checking your local database. This is taking longer than expected."
+msgstr "ローカルデータベースを確認しています。想定より時間がかかっています。"
+
+#: src/product/locale.rs
+#: src/product/provider_catalog.rs
+msgid "Chinese"
+msgstr "中国語"
+
 #: src/workspace/automations/view.rs
 msgid "Choose a CRM"
 msgstr "CRMを選択"
+
+#: src/product/cloud/host.rs
+msgid "Choose a new recovery-key file; existing files are never overwritten"
+msgstr "新しい復旧キーファイルを選択してください。既存のファイルが上書きされることはありません"
+
+#: src/meeting/config.rs
+msgid "Choose a provider and model in settings."
+msgstr "「設定」でプロバイダーとモデルを選択してください。"
+
+#: src/dictation/shortcut.rs
+#: src/recording_shortcut.rs
+msgid "Choose a shortcut with Control, Alt, Shift, or Command."
+msgstr "Control、Alt、Shift、またはCommandを含むショートカットを選択してください。"
+
+#: src/workspace/automation_runner.rs
+msgid "Choose an automation target"
+msgstr "自動化の対象を選択してください"
+
+#: src/workspace/folders.rs
+msgid "Choose an existing folder"
+msgstr "既存のフォルダを選択してください"
+
+#: src/product/local/data.rs
+msgid "Choose CSV, Markdown, text, SRT, VTT or meeting JSON"
+msgstr "CSV、Markdown、テキスト、SRT、VTT、または会議のJSONを選択してください"
 
 #: src/workspace/folders_view.rs
 msgid "Choose Folder settings from a folder's menu to edit it."
@@ -6385,25 +7021,144 @@ msgstr "フォルダを編集するには、フォルダのメニューから「
 msgid "Choosing a Google Drive folder is not available in this app yet"
 msgstr "このアプリではまだGoogle ドライブのフォルダを選択できません"
 
+#: src/product/providers.rs
+msgid "Cleanup required"
+msgstr "クリーンアップが必要"
+
 #: src/editor/transcript.rs
 msgid "Clear transcript"
 msgstr "文字起こしを消去"
+
+#: src/dictation/insertion.rs
+#: src/dictation/mod.rs
+msgid "Click into a text field, then start dictation again."
+msgstr "テキストフィールドをクリックしてから、もう一度音声入力を開始してください。"
+
+#: src/editor/clipboard.rs
+msgid "Clipboard slice exceeds 16 MiB"
+msgstr "クリップボードのスライスが16 MiBを超えています"
 
 #: src/application.rs
 msgid "Close a note window or finish pending work before opening another."
 msgstr "別のノートウインドウを開く前に、ノートウインドウを閉じるか、処理中の作業を完了してください。"
 
+#: src/platform/updater.rs
+msgid "Close other Anarlog profiles before installing this update."
+msgstr "このアップデートをインストールする前に、Anarlogの他のプロファイルを閉じてください。"
+
+#: src/note_window.rs
+msgid "Close paused; draft retained: {error}"
+msgstr "閉じる操作を中断しました。下書きは保持されています：{error}"
+
+#: src/note_window.rs
+msgid "Close paused; finish resolving or restoring this note first."
+msgstr "閉じる操作を中断しました。先にこのノートの競合の解決または復元を完了してください。"
+
+#: src/note_window.rs
+msgid "Close paused; review transcript draft: {error}"
+msgstr "閉じる操作を中断しました。文字起こしの下書きを確認してください：{error}"
+
+#: src/note_window.rs
+msgid "Close paused; the title was not saved."
+msgstr "閉じる操作を中断しました。タイトルが保存されていません。"
+
+#: src/note_window.rs
+msgid "Close paused; writers are paused with an unsaved title."
+msgstr "閉じる操作を中断しました。書き込みが一時停止中で、タイトルが保存されていません。"
+
+#: src/product/cloud/cloud_api.rs
+msgid "Cloud API request failed ({status})."
+msgstr "クラウドAPIのリクエストに失敗しました（{status}）。"
+
+#: src/product/cloud/transport.rs
+msgid "Cloud endpoints require HTTPS (or loopback fixtures)"
+msgstr "クラウドエンドポイントにはHTTPS（またはループバックのフィクスチャ）が必要です"
+
+#: src/product/account_view.rs
+msgid "Cloud LLM"
+msgstr "クラウドLLM"
+
+#: src/application/account_refresh.rs
+#: src/product/cloud/transport.rs
+#: src/product/integrations.rs
+msgid "Cloud request failed; retry when online"
+msgstr "クラウドへのリクエストに失敗しました。オンラインになったら再試行してください"
+
+#: src/product/cloud/transport.rs
+#: src/product/integrations.rs
+msgid "Cloud response exceeds size limit"
+msgstr "クラウドの応答がサイズの上限を超えています"
+
+#: src/product/cloud/transport.rs
+#: src/product/integrations.rs
+msgid "Cloud response interrupted"
+msgstr "クラウドからの応答が中断されました"
+
 #: src/product/account_view.rs
 msgid "Cloud sign-in needs VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY at build or run time."
 msgstr "クラウドへのサインインには、ビルド時または実行時にVITE_SUPABASE_URLとVITE_SUPABASE_ANON_KEYが必要です。"
+
+#: src/product/account_view.rs
+msgid "Cloud sync (unlimited devices)"
+msgstr "クラウド同期（デバイス数無制限）"
+
+#: src/product/account_view.rs
+msgid "Cloud Transcription"
+msgstr "クラウド文字起こし"
+
+#: src/chat/markdown.rs
+#: src/dictation/shortcut.rs
+#: src/editor/app_link.rs
+msgid "Code"
+msgstr "コード"
+
+#: src/editor/menu.rs
+msgid "Code Block"
+msgstr "コードブロック"
+
+#: src/editor/model.rs
+msgid "Code blocks do not accept formatting marks"
+msgstr "コードブロックには書式のマークを適用できません"
+
+#: src/editor/model.rs
+msgid "Code conversion would remove embedded content or future marks; original retained"
+msgstr "コードに変換すると埋め込みコンテンツや新しいバージョンのマークが削除されるため、元の内容を保持しました"
+
+#: src/editor/model.rs
+msgid "Code formatting would discard an unknown mark; original retained"
+msgstr "コードの書式を適用すると不明なマークが破棄されるため、元の内容を保持しました"
 
 #: src/workspace/automations/mod.rs
 msgid "Combine past notes & CRM"
 msgstr "過去のノートとCRMを統合"
 
+#: src/product/cloud/sharing.rs
+msgid "Comment cannot be empty"
+msgstr "コメントを入力してください"
+
+#: src/product/cloud/sharing.rs
+msgid "Comment exceeds 16 KB limit"
+msgstr "コメントが16 KBの上限を超えています"
+
+#: src/dictation/insertion/linux.rs
+msgid "Communicating with the focused field timed out."
+msgstr "フォーカスされているフィールドとの通信がタイムアウトしました。"
+
+#: src/editor/model.rs
+msgid "Composition selection is outside its text"
+msgstr "変換中の選択範囲がテキストの外にあります"
+
 #: src/application.rs
 msgid "Configure cloud sign-in before opening this link."
 msgstr "このリンクを開く前に、クラウドへのサインインを設定してください。"
+
+#: src/editor/pane.rs
+msgid "Configure the active vault before importing attachments."
+msgstr "添付ファイルをインポートする前に、ノートの保存場所を設定してください。"
+
+#: src/meeting/config.rs
+msgid "Configure this provider's base URL."
+msgstr "このプロバイダーのベースURLを設定してください。"
 
 #: src/product/onboarding/view/sections.rs
 msgid "Connect a meeting app"
@@ -6413,29 +7168,145 @@ msgstr "会議アプリを接続"
 msgid "Connect Apple Calendar"
 msgstr "Appleカレンダーを接続"
 
+#: src/meeting/subscription.rs
+msgid "Connected ChatGPT, but Anarlog couldn't check its previous ChatGPT connection, so it may still be signed in there."
+msgstr "ChatGPTに接続しましたが、Anarlogは以前のChatGPTとの接続を確認できなかったため、そちらではまだサインインしたままになっている可能性があります。"
+
+#: src/meeting/subscription.rs
+msgid "Connected ChatGPT, but Anarlog couldn't confirm it signed out of the previous ChatGPT account. You can remove Anarlog in that account's ChatGPT Settings."
+msgstr "ChatGPTに接続しましたが、Anarlogが以前のChatGPTアカウントからサインアウトしたことを確認できませんでした。そのアカウントのChatGPTの設定からAnarlogを削除できます。"
+
+#: src/meeting/subscription.rs
+msgid "Connected ChatGPT, but ChatGPT didn't confirm Anarlog was signed out of the previous connection."
+msgstr "ChatGPTに接続しましたが、以前の接続からAnarlogがサインアウトされたことをChatGPT側で確認できませんでした。"
+
 #: src/workspace/automations/view.rs
 msgid "Connected CRMs (auto)"
 msgstr "接続済みのCRM（自動）"
+
+#: src/meeting/capture.rs
+#: src/meeting/subscription.rs
+#: src/meeting/subscription/loopback.rs
+msgid "Connected {name} subscription."
+msgstr "{name}のサブスクリプションを接続しました。"
+
+#: src/workspace/automation_runner.rs
+msgid "Connection response has no ID"
+msgstr "接続の応答にIDがありません"
+
+#: src
+msgid "Connection timed out. Please check your internet connection and try again."
+msgstr "接続がタイムアウトしました。インターネット接続を確認して、もう一度お試しください。"
+
+#: src/application/startup.rs
+msgid "Copied details"
+msgstr "詳細をコピーしました"
+
+#: src/application/startup.rs
+msgid "Copy details"
+msgstr "詳細をコピー"
 
 #: src/workspace/open_note/meeting_info.rs
 msgid "Could not add participant: {error}"
 msgstr "参加者を追加できませんでした：{error}"
 
+#: src/product/local/developers.rs
+msgid "Could not allocate a unique backup path next to {path}."
+msgstr "{path}と同じ場所に、重複しないバックアップパスを割り当てられませんでした。"
+
 #: src/product/sharing/popover.rs
 msgid "Could not check who will get access to this note."
 msgstr "このノートにアクセスできるようになるユーザーを確認できませんでした。"
+
+#: src/product/cloud/sync.rs
+msgid "Could not configure encrypted sync"
+msgstr "暗号化同期を設定できませんでした"
+
+#: src
+msgid "Could not connect to the transcription service. Please check your internet connection."
+msgstr "文字起こしサービスに接続できませんでした。インターネット接続を確認してください。"
+
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "Could not connect your ChatGPT plan."
+msgstr "ChatGPTのプランに接続できませんでした。"
+
+#: src/meeting/subscription.rs
+#: src/meeting/subscription/chatgpt_plan.rs
+#: src/product/cloud/sync.rs
+msgid "Could not connect {provider} subscription."
+msgstr "{provider}のサブスクリプションに接続できませんでした。"
+
+#: src/product/cloud/auth.rs
+msgid "Could not continue sign in"
+msgstr "サインインを続行できませんでした"
+
+#: src/product/local/developers.rs
+msgid "Could not copy the bundled CLI to {path}: {error}"
+msgstr "同梱のCLIを{path}にコピーできませんでした：{error}"
+
+#: src/platform/shortcuts.rs
+msgid "Could not create desktop shortcut session: {error}"
+msgstr "デスクトップのショートカットセッションを作成できませんでした：{error}"
+
+#: src/platform/shortcuts.rs
+#: src/product/local/developers.rs
+#: src/product/sharing/popover.rs
+msgid "Could not create {path}: {error}"
+msgstr "{path}を作成できませんでした：{error}"
 
 #: src/workspace/shell.rs
 msgid "Could not delete event: {error}"
 msgstr "予定を削除できませんでした：{error}"
 
+#: src/workspace/open_note/brief.rs
+msgid "Could not format the pre-meeting brief"
+msgstr "会議前ブリーフィングを整形できませんでした"
+
+#: src/workspace/open_note/brief.rs
+msgid "Could not generate a usable pre-meeting brief"
+msgstr "使用できる会議前ブリーフィングを生成できませんでした"
+
+#: src/product/cloud/transport.rs
+#: src/product/integrations.rs
+msgid "Could not initialize cloud transport"
+msgstr "クラウドトランスポートを初期化できませんでした"
+
+#: src/product/local/developers.rs
+msgid "Could not install the CLI at {path}: {error}"
+msgstr "{path}にCLIをインストールできませんでした：{error}"
+
+#: src/product/local/developers.rs
+msgid "Could not install the command at {path}: {error}"
+msgstr "{path}にコマンドをインストールできませんでした：{error}"
+
+#: src/product/local/developers.rs
+msgid "Could not install the managed CLI at {path}: {error}"
+msgstr "{path}に管理対象のCLIをインストールできませんでした：{error}"
+
 #: src/product/cloud/sharing.rs
 msgid "Could not invite everyone, so the meeting notes were not sent."
 msgstr "全員を招待できなかったため、会議ノートは送信されませんでした。"
 
+#: src/platform/shortcuts.rs
+msgid "Could not listen for global shortcuts: {error}"
+msgstr "グローバルショートカットの入力を受け取れませんでした：{error}"
+
 #: src/product/cloud/teams_view.rs
 msgid "Could not load domains."
 msgstr "ドメインを読み込めませんでした。"
+
+#: src/product/local/whisper.rs
+#: src/product/providers.rs
+msgid "Could not load the whisper.cpp model: {error}"
+msgstr "whisper.cppモデルを読み込めませんでした：{error}"
+
+#: src/product/local/developers.rs
+msgid "Could not make the CLI executable at {path}: {error}"
+msgstr "{path}のCLIを実行可能にできませんでした：{error}"
+
+#: src/product/local/developers.rs
+msgid "Could not move the existing CLI aside to {path}: {error}"
+msgstr "既存のCLIを{path}に退避できませんでした：{error}"
 
 #: src/workspace/shell.rs
 msgid "Could not move the note: {error}"
@@ -6454,13 +7325,76 @@ msgstr "移動先を開けませんでした。現在のタブは変更されて
 msgid "Could not open the isolated library: {error}"
 msgstr "分離されたライブラリを開けませんでした：{error}"
 
+#: src/product/local/developers.rs
+msgid "Could not open the user environment: {error}"
+msgstr "ユーザー環境を開けませんでした：{error}"
+
+#: src/product/cloud/host.rs
+msgid "Could not persist recovery-key file"
+msgstr "復旧キーファイルを保存できませんでした"
+
+#: src/product/cloud/sync.rs
+msgid "Could not persist workspace membership"
+msgstr "ワークスペースのメンバー情報を保存できませんでした"
+
+#: src/product/local/developers.rs
+msgid "Could not prepare the CLI update at {path}: {error}"
+msgstr "{path}でCLIのアップデートを準備できませんでした：{error}"
+
+#: src/product/local/developers.rs
+msgid "Could not prepare the command at {path}: {error}"
+msgstr "{path}でコマンドを準備できませんでした：{error}"
+
+#: src/product/cloud/sync.rs
+msgid "Could not protect this account. Try again."
+msgstr "このアカウントを保護できませんでした。もう一度お試しください。"
+
+#: src/workspace/open_note/brief.rs
+msgid "Could not reach CRM for pre-meeting brief"
+msgstr "会議前ブリーフィング用にCRMに接続できませんでした"
+
+#: src/product/local/developers.rs
+msgid "Could not read PATH: {error}"
+msgstr "PATHを読み取れませんでした：{error}"
+
+#: src/product/cloud/sync.rs
+msgid "Could not read the sync preference"
+msgstr "同期の設定を読み込めませんでした"
+
+#: src/product/local/developers.rs
+msgid "Could not record CLI ownership at {path}: {error}"
+msgstr "{path}にCLIの所有権情報を記録できませんでした：{error}"
+
+#: src/dictation/shortcut.rs
+#: src/recording_shortcut.rs
+msgid "Could not register dictation shortcut. It may be used by another app: {error}"
+msgstr "音声入力ショートカットを登録できませんでした。別のアプリで使用されている可能性があります：{error}"
+
+#: src/recording_shortcut.rs
+msgid "Could not register recording shortcut. It may be used by another app: {error}"
+msgstr "録音ショートカットを登録できませんでした。別のアプリで使用されている可能性があります：{error}"
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Could not remove participant: {error}"
 msgstr "参加者を削除できませんでした：{error}"
 
+#: src/meeting/subscription.rs
+#: src/product/local/developers.rs
+#: src/workspace/open_note.rs
+msgid "Could not remove {provider} credentials from the keyring ({keyring_error}), and could not restore settings ({restore_error})."
+msgstr "キーリングから{provider}の認証情報を削除できず（{keyring_error}）、設定も復元できませんでした（{restore_error}）。"
+
+#: src/meeting/subscription.rs
+msgid "Could not restore previous {provider} settings ({error})."
+msgstr "{provider}の以前の設定を復元できませんでした（{error}）。"
+
 #: src/workspace/contacts/mod.rs
 msgid "Could not save the contact: {error}"
 msgstr "連絡先を保存できませんでした：{error}"
+
+#: src/product/cloud/sync.rs
+msgid "Could not save the sync preference"
+msgstr "同期の設定を保存できませんでした"
 
 #: src/workspace/templates_view.rs
 msgid "Could not save the template: {error}"
@@ -6471,9 +7405,35 @@ msgstr "テンプレートを保存できませんでした：{error}"
 msgid "Could not save this note's latest edits, so it was not deleted."
 msgstr "このノートの最新の編集内容を保存できなかったため、ノートは削除されていません。"
 
+#: src/application/lifecycle.rs
+#: src/meeting/subscription.rs
+#: src/product/cloud/sync.rs
+msgid "Could not save {provider} credentials to secure storage ({keyring_error}), and could not restore previous settings ({rollback_error})."
+msgstr "{provider}の認証情報をセキュアストレージに保存できず（{keyring_error}）、以前の設定も復元できませんでした（{rollback_error}）。"
+
 #: src/workspace/shell.rs
 msgid "Could not show note folder: {error}"
 msgstr "ノートのフォルダを表示できませんでした：{error}"
+
+#: src
+msgid "Could not split the recording into channels."
+msgstr "録音をチャンネルごとに分割できませんでした。"
+
+#: src/product/cloud/sync.rs
+msgid "Could not stage workspace changes; local data was retained"
+msgstr "ワークスペースの変更を準備できませんでした。ローカルのデータは保持されています"
+
+#: src/meeting/subscription.rs
+msgid "Could not start GitHub Copilot login."
+msgstr "GitHub Copilotのログインを開始できませんでした。"
+
+#: src/meeting/subscription.rs
+msgid "Could not start Grok login."
+msgstr "Grokのログインを開始できませんでした。"
+
+#: src/product/cloud/auth.rs
+msgid "Could not start sign in"
+msgstr "サインインを開始できませんでした"
 
 #: src/workspace/calendar.rs
 #: src/workspace/open_note/meeting_info.rs
@@ -6488,10 +7448,47 @@ msgstr "音声の共有設定を更新できませんでした。"
 msgid "Could not update templates: {error}"
 msgstr "テンプレートを更新できませんでした：{error}"
 
+#: src/product/local/developers.rs
+msgid "Could not update the user PATH: {error}"
+msgstr "ユーザーのPATHを更新できませんでした：{error}"
+
 #: src/application/toasts.rs
 #: src/product/sharing/popover.rs
 msgid "Could not update this setting."
 msgstr "この設定を更新できませんでした。"
+
+#: src/dictation/insertion/linux.rs
+msgid "Could not verify the inserted dictation. Review the field or copy the transcript from Settings > Dictation."
+msgstr "挿入した音声入力を確認できませんでした。フィールドを確認するか、「設定」>「音声入力」から文字起こしをコピーしてください。"
+
+#: src/platform/shortcuts.rs
+msgid "Could not watch desktop shortcut session: {error}"
+msgstr "デスクトップのショートカットセッションを監視できませんでした：{error}"
+
+#: src/product/cloud/host.rs
+msgid "Could not write recovery-key file"
+msgstr "復旧キーファイルを書き込めませんでした"
+
+#: src/product/local/developers.rs
+msgid "Could not write the CLI manifest at {path}: {error}"
+msgstr "{path}にCLIのマニフェストを書き込めませんでした：{error}"
+
+#: src/product/cloud/host.rs
+#: src/product/local/developers.rs
+msgid "Could not write {path}: {error}"
+msgstr "{path}に書き込めませんでした：{error}"
+
+#: src
+msgid "Couldn't download Google Antigravity: {error}"
+msgstr "Google Antigravityをダウンロードできませんでした：{error}"
+
+#: src
+msgid "Couldn't download this on-device model. Check your internet connection and try again."
+msgstr "このオンデバイスモデルをダウンロードできませんでした。インターネット接続を確認して、もう一度お試しください。"
+
+#: src/product/providers.rs
+msgid "Couldn't download {label}: {error}"
+msgstr "{label}をダウンロードできませんでした：{error}"
 
 #: src/product/cloud/note_homes_view.rs
 msgid "Couldn't load where notes are kept."
@@ -6505,6 +7502,34 @@ msgstr "このノートを移動できませんでした。"
 msgid "Couldn't open Anarlog. Please try again."
 msgstr "Anarlogを開けませんでした。もう一度お試しください。"
 
+#: src/meeting/litellm.rs
+msgid "Couldn't reach the LiteLLM gateway. Check that it's running and that its URL in Settings → Intelligence is right."
+msgstr "LiteLLMゲートウェイに接続できませんでした。ゲートウェイが実行中であること、および「設定」→「AI」のURLが正しいことを確認してください。"
+
+#: src/product/providers.rs
+msgid "Couldn't read the system keyring. Nothing was changed."
+msgstr "システムのキーリングを読み取れませんでした。何も変更されていません。"
+
+#: src
+msgid "Couldn't remove Google Antigravity: {error}"
+msgstr "Google Antigravityを削除できませんでした：{error}"
+
+#: src/product/providers.rs
+msgid "Couldn't remove the API key from the system keyring, so Anarlog can still use it. Press Remove key to try again."
+msgstr "システムのキーリングからAPIキーを削除できなかったため、Anarlogは引き続きこのキーを使用できます。もう一度試すには「キーを削除」を押してください。"
+
+#: src
+msgid "Couldn't remove the Google sign-in: {error}"
+msgstr "Googleのサインイン情報を削除できませんでした：{error}"
+
+#: src/product/providers.rs
+msgid "Couldn't save the API key to the system keyring. Nothing was changed."
+msgstr "システムのキーリングにAPIキーを保存できませんでした。何も変更されていません。"
+
+#: src
+msgid "Couldn't save the model list: {error}"
+msgstr "モデル一覧を保存できませんでした：{error}"
+
 #: src/product/cloud/note_homes_view.rs
 msgid "Couldn't save this setting."
 msgstr "この設定を保存できませんでした。"
@@ -6513,19 +7538,78 @@ msgstr "この設定を保存できませんでした。"
 msgid "Couldn't set up on-device AI. Please try again."
 msgstr "オンデバイスAIを設定できませんでした。もう一度お試しください。"
 
+#: src/product/providers.rs
+msgid "Couldn't start ChatGPT sign-in on this computer: {error}"
+msgstr "このコンピュータでChatGPTのサインインを開始できませんでした：{error}"
+
+#: src/workspace/proposals.rs
+msgid "Couldn't undo this change. The summary has newer edits; its version history keeps earlier versions."
+msgstr "この変更を元に戻せませんでした。要約に新しい編集があります。以前のバージョンは要約のバージョン履歴に残っています。"
+
+#: src/product/cloud/calls.rs
+msgid "Couldn't verify this device"
+msgstr "このデバイスを検証できませんでした"
+
+#: src/product/account_view.rs
+msgid "Create and edit custom templates"
+msgstr "カスタムテンプレートの作成と編集"
+
+#: src
+msgid "Create New Note..."
+msgstr "新規ノートを作成..."
+
 #: src/workspace/automations/view.rs
 msgid "CRM context"
 msgstr "CRMの情報"
+
+#: src/product/locale.rs
+msgid "Croatian"
+msgstr "クロアチア語"
+
+#: src/application/startup.rs
+msgid "Current folder"
+msgstr "現在のフォルダ"
+
+#: src/application/lifecycle.rs
+#: src/platform/tray/schedule.rs
+#: src/product/account_view.rs
+msgid "Custom"
+msgstr "要相談"
+
+#: src/product/account_view.rs
+msgid "Custom dictionaries and summary formats"
+msgstr "カスタム辞書と要約形式"
+
+#: src/product/account_view.rs
+msgid "Custom workspace subdomain"
+msgstr "ワークスペースのカスタムサブドメイン"
+
+#: src/product/account_view.rs
+msgid "Customer-hosted capture and data plane"
+msgstr "お客様ホスト型のキャプチャとデータプレーン"
+
+#: src/product/locale.rs
+#: src/workspace/icons/catalog/emoji.tsv
+msgid "Czech"
+msgstr "チェコ語"
 
 #: src/workspace/navigation.rs
 msgid "Daily summary"
 msgstr "日次要約"
 
+#: src/product/locale.rs
+msgid "Danish"
+msgstr "デンマーク語"
+
+#: src/product/provider_catalog.rs
+msgid "Deepgram-compatible"
+msgstr "Deepgram互換"
+
 #: src/workspace/calendar.rs
 #: src/workspace/open_note/meeting_info.rs
 #: src/workspace/series_template_picker.rs
 msgid "Default (Auto)"
-msgstr "デフォルト（Auto）"
+msgstr "デフォルト（自動）"
 
 #: src/workspace/calendar.rs
 #: src/workspace/open_note/meeting_info.rs
@@ -6546,6 +7630,51 @@ msgstr "録音を削除"
 msgid "Deleting its files from cloud backup. The note moves once that's done."
 msgstr "クラウドバックアップからファイルを削除しています。完了するとノートが移動します。"
 
+#: src/recording_shortcut.rs
+msgid "Desktop closed the global shortcut session."
+msgstr "デスクトップ環境がグローバルショートカットのセッションを終了しました。"
+
+#: src/application/startup.rs
+msgid "Details copied to clipboard"
+msgstr "詳細をクリップボードにコピーしました"
+
+#: src/dictation/insertion.rs
+#: src/platform/permissions.rs
+msgid "Device Control and Data Access"
+msgstr "デバイスの制御とデータへのアクセス"
+
+#: src/platform/shortcuts.rs
+msgid "Dictate with Anarlog"
+msgstr "Anarlogで音声入力"
+
+#: src/dictation/insertion.rs
+msgid "Dictation doesn't type into password fields."
+msgstr "パスワードフィールドには音声入力できません。"
+
+#: src/dictation/insertion/linux.rs
+msgid "Dictation insertion is unavailable in Qt text fields."
+msgstr "Qtのテキストフィールドでは、音声入力によるテキストの挿入を利用できません。"
+
+#: src/dictation/insertion/windows.rs
+msgid "Dictation is unavailable in password fields."
+msgstr "パスワードフィールドでは音声入力を利用できません。"
+
+#: src/dictation/mod.rs
+msgid "Dictation is unavailable while Anarlog is recording a meeting."
+msgstr "Anarlogで会議を録音している間は、音声入力を使用できません。"
+
+#: src/dictation/insertion.rs
+msgid "Dictation text contains an unsupported NUL character"
+msgstr "音声入力のテキストに、サポートされていないNUL文字が含まれています"
+
+#: src/dictation/insertion.rs
+msgid "Dictation text insertion is not available on this platform yet."
+msgstr "このプラットフォームでは、音声入力によるテキストの挿入にまだ対応していません。"
+
+#: src/dictation/insertion.rs
+msgid "Dictation text is empty or too long"
+msgstr "音声入力のテキストが空か、長すぎます"
+
 #: src/meeting/schedule/auto_stop.rs
 msgid "Did your meeting end?"
 msgstr "会議は終了しましたか？"
@@ -6554,51 +7683,267 @@ msgstr "会議は終了しましたか？"
 msgid "Disabled or removed calendar"
 msgstr "無効または削除されたカレンダー"
 
+#: src/product/providers.rs
+msgid "Disconnected {name} in Anarlog, but {name} didn't confirm the sign-out. You can remove Anarlog in {name} Settings."
+msgstr "Anarlogで{name}の接続を解除しましたが、{name}側でサインアウトを確認できませんでした。{name}の設定からAnarlogを削除できます。"
+
+#: src/product/providers.rs
+msgid "Disconnected {name} subscription."
+msgstr "{name}のサブスクリプションの接続を解除しました。"
+
+#: src/editor/menu.rs
+#: src/editor/pane.rs
+#: src/workspace/icons/catalog/emoji.tsv
+msgid "Divider"
+msgstr "区切り線"
+
+#: src/editor/pane.rs
+msgid "Document changed while importing attachments; insert them at the cursor instead."
+msgstr "添付ファイルのインポート中にドキュメントが変更されました。代わりにカーソル位置に挿入してください。"
+
+#: src/editor/document.rs
+msgid "Document exceeds safe nesting or node limits; original retained"
+msgstr "ドキュメントが安全なネストまたはノード数の上限を超えています。元の内容は保持されています"
+
+#: src/editor/document.rs
+msgid "Document exceeds the 16 MiB limit; original retained"
+msgstr "ドキュメントが16 MiBの上限を超えています。元の内容は保持されています"
+
+#: src/workspace/proposals.rs
+msgid "Document exceeds the 16 MiB save limit; original preserved."
+msgstr "ドキュメントが保存の上限（16 MiB）を超えています。元の内容は保持されています。"
+
+#: src/meeting/context.rs
+msgid "Document format cannot be used as AI context."
+msgstr "このドキュメント形式はAIのコンテキストとして使用できません。"
+
+#: src
+msgid "Document format is read-only."
+msgstr "このドキュメント形式は読み取り専用です。"
+
+#: src/product/account_view.rs
+msgid "Domain SSO and SCIM"
+msgstr "ドメインSSOとSCIM"
+
 #: src/product/cloud/teams_view.rs
 msgid "Domains"
 msgstr "ドメイン"
+
+#: src/meeting/capture.rs
+msgid "Don’t save audio is still waiting for transcription; it is kept for recovery."
+msgstr "「保存しない」設定の音声がまだ文字起こしを待っています。復旧用に保持されています。"
+
+#: src/product/local/models.rs
+msgid "Download the model with Add model before starting it"
+msgstr "起動する前に、「モデルを追加」でモデルをダウンロードしてください"
+
+#: src/product/providers.rs
+msgid "Download this model before selecting it."
+msgstr "このモデルを選択する前にダウンロードしてください。"
 
 #: src/product/onboarding/view/sections.rs
 msgid "Downloading Apple Speech {percent}%"
 msgstr "Apple Speechをダウンロード中（{percent}%）"
 
+#: src/editor/attachments.rs
+msgid "Downloading attachment from cloud…"
+msgstr "クラウドから添付ファイルをダウンロード中…"
+
+#: src/editor/pane.rs
+msgid "Draft changed during merge. Retry merge when typing has stopped."
+msgstr "統合中に下書きが変更されました。入力が止まってから統合を再試行してください。"
+
 #: src/editor/transcript.rs
 msgid "Draft copied to clipboard"
 msgstr "下書きをクリップボードにコピーしました"
+
+#: src/editor/model.rs
+msgid "Drop target is no longer a valid block boundary"
+msgstr "ドロップ先が有効なブロック境界ではなくなりました"
+
+#: src/editor/pane.rs
+msgid "Drop target is no longer valid"
+msgstr "ドロップ先が無効になりました"
+
+#: src/product/locale.rs
+msgid "Dutch"
+msgstr "オランダ語"
 
 #: src/chat/tools_view.rs
 #: src/chat/view.rs
 msgid "Edit summary"
 msgstr "要約を編集"
 
+#: src/editor/document.rs
+msgid "Edited document exceeds the 16 MiB save limit"
+msgstr "編集したドキュメントが保存の上限（16 MiB）を超えています"
+
 #: src/product/cloud/teams_view.rs
 msgid "Email domain"
 msgstr "メールドメイン"
+
+#: src/product/cloud/sharing.rs
+#: src/product/cloud/teams.rs
+msgid "Email unavailable. Invitation link copied instead"
+msgstr "メールを送信できないため、代わりに招待リンクをコピーしました"
+
+#: src/editor/model.rs
+msgid "Empty clipboard slice"
+msgstr "クリップボードのスライスが空です"
+
+#: src/editor/transform.rs
+msgid "Empty selection"
+msgstr "選択範囲が空です"
+
+#: src/meeting/foundation.rs
+msgid "Enable Apple Intelligence and download its model before generating."
+msgstr "生成する前に、Apple Intelligenceを有効にしてモデルをダウンロードしてください。"
+
+#: src/meeting/foundation.rs
+#: src/product/providers.rs
+msgid "Enable Apple Intelligence in System Settings."
+msgstr "「システム設定」でApple Intelligenceを有効にしてください。"
+
+#: src/dictation/mod.rs
+msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
+msgstr "音声入力の前に、「設定」>「プライバシーとデータ」>「システムのアクセス許可」でマイクへのアクセスを許可してください。"
+
+#: src/platform/permissions.rs
+#: src/product/local/view.rs
+msgid "Enable Screen Recording for Anarlog in System Settings"
+msgstr "「システム設定」でAnarlogの「画面収録」を有効にしてください"
 
 #: src/product/local/developers_view.rs
 msgid "Enabling it uploads a separate server-readable copy of your meeting titles, notes, summaries, participants, action items, and transcripts. Notes kept only on this device aren't uploaded or updated; a copy uploaded before a note moved there can stay until you delete the note or turn this off. Your normal cloud sync stays end-to-end encrypted. Turning it off deletes the server-readable copies."
 msgstr "有効にすると、会議のタイトル、ノート、要約、参加者、アクションアイテム、文字起こしについて、サーバーが読み取れる別のコピーがアップロードされます。このデバイスにのみ保存されているノートは、アップロードも更新もされません。ただし、ノートをこのデバイスに移す前にアップロードされたコピーは、そのノートを削除するかこの機能をオフにするまで残ることがあります。通常のクラウド同期は引き続きエンドツーエンドで暗号化されます。オフにすると、サーバーが読み取れるコピーは削除されます。"
 
+#: src/product/account_view.rs
+msgid "End-to-end encryption (E2EE)"
+msgstr "エンドツーエンド暗号化（E2EE）"
+
 #: src/product/sharing/popover.rs
 msgid "Ends the email with \"Made with Anarlog\" and a download link."
 msgstr "メールの末尾に「Made with Anarlog」とダウンロードリンクを追加します。"
 
+#: src/product/locale.rs
+#: src/product/model-catalog.gen.json
+#: src/product/provider_catalog.rs
+msgid "English"
+msgstr "英語"
+
+#: src
+msgid "English and European languages."
+msgstr "英語とヨーロッパの言語に対応。"
+
+#: src
+msgid "English only. Works best for English."
+msgstr "英語専用。英語に最適です。"
+
+#: src/product/providers.rs
+msgid "Enter a base URL."
+msgstr "ベースURLを入力してください。"
+
+#: src/product/providers.rs
+msgid "Enter a model and press Return to use this provider."
+msgstr "このプロバイダーを使用するには、モデルを入力してReturnキーを押してください。"
+
+#: src/meeting/store.rs
+msgid "Enter a name up to 512 bytes."
+msgstr "名前は512バイト以内で入力してください。"
+
+#: src/product/providers.rs
+msgid "Enter a provider ID and model name."
+msgstr "プロバイダーIDとモデル名を入力してください。"
+
+#: src/product/providers.rs
+msgid "Enter an API key."
+msgstr "APIキーを入力してください。"
+
+#: src/product/providers.rs
+msgid "Enter an ASCII API key."
+msgstr "ASCII文字のAPIキーを入力してください。"
+
+#: src/product/providers.rs
+msgid "Enter the LiteLLM gateway URL before its key."
+msgstr "キーより先に、LiteLLMゲートウェイのURLを入力してください。"
+
+#: src/platform/updater/deb.rs
+msgid "Enter your password to install the update:"
+msgstr "アップデートをインストールするには、パスワードを入力してください："
+
 #: src/product/account_view.rs
 msgid "Enterprise"
 msgstr "Enterprise"
+
+#: src/recording_shortcut.rs
+msgid "Escape cannot be used as a recording shortcut. Choose another key."
+msgstr "Escapeキーは録音ショートカットに使用できません。別のキーを選択してください。"
+
+#: src/product/locale.rs
+msgid "Estonian"
+msgstr "エストニア語"
+
+#: src/product/account_view.rs
+msgid "Everything in Free"
+msgstr "Freeのすべての機能"
+
+#: src/product/account_view.rs
+msgid "Everything in Pro"
+msgstr "Proのすべての機能"
+
+#: src/product/cloud/sync.rs
+msgid "Existing recovery key is damaged; export a backup before replacing"
+msgstr "既存の復旧キーが破損しています。置き換える前にバックアップをエクスポートしてください"
+
+#: src/editor/document.rs
+msgid "Expected a nonempty ProseMirror document; original retained"
+msgstr "空でないProseMirrorドキュメントが必要です。元の内容は保持されています"
+
+#: src
+msgid "Expected a ProseMirror doc root."
+msgstr "ProseMirrorのdocルートが必要です。"
+
+#: src/product/local/data.rs
+msgid "Export contains unknown database columns; update the app before importing"
+msgstr "エクスポートに不明なデータベース列が含まれています。インポートする前にアプリをアップデートしてください"
+
+#: src/workspace/automation_runner.rs
+msgid "Export filename belongs to another file"
+msgstr "エクスポートファイル名が別のファイルで使用されています"
 
 #: src/product/local/mod.rs
 #: src/product/services.rs
 msgid "Export meeting"
 msgstr "会議をエクスポート"
 
+#: src
+msgid "Failed to apply the memo edit."
+msgstr "メモの編集を適用できませんでした。"
+
+#: src
+msgid "Failed to apply the summary edit."
+msgstr "要約の編集を適用できませんでした。"
+
 #: src/application/lifecycle.rs
 msgid "Failed to check for updates: {error}"
 msgstr "アップデートを確認できませんでした：{error}"
 
 #: src/application/lifecycle.rs
+#: src/platform/tray.rs
+msgid "Failed to download update."
+msgstr "アップデートをダウンロードできませんでした。"
+
+#: src/application/lifecycle.rs
 msgid "Failed to download update: {error}"
 msgstr "アップデートをダウンロードできませんでした：{error}"
+
+#: src/product/local/developers.rs
+msgid "Failed to inspect the installed command at {path}: {error}"
+msgstr "{path}にインストールされているコマンドを確認できませんでした：{error}"
+
+#: src/product/local/developers.rs
+msgid "Failed to inspect {path}: {error}"
+msgstr "{path}を確認できませんでした：{error}"
 
 #: src/application.rs
 #: src/application/lifecycle.rs
@@ -6609,6 +7954,63 @@ msgstr "アップデートをインストールできませんでした：{error
 #: src/workspace/automation_runner.rs
 msgid "Failed to load integrations"
 msgstr "連携を読み込めませんでした"
+
+#: src/product/crm.rs
+msgid "Failed to look up contacts in {provider}"
+msgstr "{provider}で連絡先を検索できませんでした"
+
+#: src/product/local/developers.rs
+msgid "Failed to read {path}: {error}"
+msgstr "{path}を読み込めませんでした：{error}"
+
+#: src/product/local/developers.rs
+msgid "Failed to resolve the managed CLI at {path}: {error}"
+msgstr "{path}にある管理対象のCLIを解決できませんでした：{error}"
+
+#: src
+msgid "Failed to save the proposed memo edit."
+msgstr "提案されたメモの編集を保存できませんでした。"
+
+#: src
+msgid "Failed to save the proposed summary edit."
+msgstr "提案された要約の編集を保存できませんでした。"
+
+#: src
+msgid "Failed to start transcription (internal task error)."
+msgstr "文字起こしを開始できませんでした（内部タスクエラー）。"
+
+#: src/product/locale.rs
+msgid "Filipino"
+msgstr "フィリピノ語"
+
+#: src/editor/pane.rs
+msgid "Finish composition and enable editing before merging"
+msgstr "統合する前に、変換を確定して編集を有効にしてください"
+
+#: src/editor/pane/conflict.rs
+msgid "Finish composition and enable editing first"
+msgstr "先に変換を確定して、編集を有効にしてください"
+
+#: src/application/lifecycle.rs
+#: src/editor/pane.rs
+msgid "Finish composition and loading before flushing the editor"
+msgstr "エディタをフラッシュする前に、変換を確定し、読み込みが完了するまでお待ちください"
+
+#: src/editor/model.rs
+msgid "Finish composition before pasting rich content"
+msgstr "リッチコンテンツを貼り付ける前に、変換を確定してください"
+
+#: src/editor/model.rs
+msgid "Finish composition before redo"
+msgstr "やり直す前に、変換を確定してください"
+
+#: src/product/cloud/view.rs
+msgid "Finish or cancel the current change before switching workspaces"
+msgstr "ワークスペースを切り替える前に、現在の変更を完了するかキャンセルしてください"
+
+#: src/meeting/store.rs
+msgid "Finish or discard the pending recording before clearing its transcript."
+msgstr "文字起こしを消去する前に、保留中の録音を完了するか破棄してください。"
 
 #: src/application.rs
 #: src/application/automation.rs
@@ -6626,9 +8028,34 @@ msgstr "タブを切り替える前に、このノートの競合の解決また
 msgid "Finish resolving or restoring this note before deleting it."
 msgstr "このノートを削除する前に、競合の解決または復元を完了してください。"
 
+#: src/product/local/mod.rs
+#: src/product/local/models.rs
+msgid "Finish the active recording before changing or resetting this model"
+msgstr "このモデルを変更またはリセットする前に、進行中の録音を終了してください"
+
+#: src/product/local/models.rs
+msgid "Finish the active recording before deleting this model"
+msgstr "このモデルを削除する前に、進行中の録音を終了してください"
+
+#: src/application_services.rs
+msgid "Finish the recording before changing models"
+msgstr "モデルを変更する前に、録音を終了してください"
+
 #: src/dictation/overlay.rs
 msgid "Finishing…"
 msgstr "処理中…"
+
+#: src/product/locale.rs
+msgid "Finnish"
+msgstr "フィンランド語"
+
+#: src/dictation/insertion/windows.rs
+msgid "Focus an editable text field before dictating."
+msgstr "音声入力の前に、編集可能なテキストフィールドにフォーカスしてください。"
+
+#: src/dictation/insertion/linux.rs
+msgid "Focus an editable text field in an application with accessibility enabled."
+msgstr "アクセシビリティが有効なアプリケーションで、編集可能なテキストフィールドにフォーカスしてください。"
 
 #: src/workspace/folders_view.rs
 msgid "Folder actions"
@@ -6638,29 +8065,249 @@ msgstr "フォルダの操作"
 msgid "Folder settings"
 msgstr "フォルダ設定"
 
+#: src/product/account_view.rs
+msgid "Folder sharing with access controls"
+msgstr "アクセス制御付きのフォルダ共有"
+
 #: src/workspace/automations/mod.rs
 msgid "Format CRM update"
 msgstr "CRM更新を整形"
+
+#: src/meeting/foundation.rs
+msgid "Foundation Model generation failed."
+msgstr "Foundation Modelでの生成に失敗しました。"
+
+#: src/meeting/foundation.rs
+msgid "Foundation Model generation timed out."
+msgstr "Foundation Modelでの生成がタイムアウトしました。"
+
+#: src/meeting/foundation.rs
+msgid "Foundation Model input exceeds context limit."
+msgstr "Foundation Modelの入力がコンテキストの上限を超えています。"
+
+#: src/product/account_view.rs
+msgid "Founder-led rollout"
+msgstr "創業者主導の導入"
+
+#: src/product/account_view.rs
+msgid "Founder-led security review and rollout"
+msgstr "創業者主導のセキュリティレビューと導入"
+
+#: src/product/locale.rs
+#: src/product/provider_catalog.rs
+#: src/workspace/icons/catalog/emoji.tsv
+msgid "French"
+msgstr "フランス語"
 
 #: src/product/insights.rs
 msgid "Friday"
 msgstr "金曜日"
 
+#: src/editor/model.rs
+msgid "Future attachment container retained unchanged"
+msgstr "新しいバージョンの添付ファイルコンテナは変更せずに保持されています"
+
+#: src/editor/model.rs
+msgid "Future container cannot accept block attachments; original retained"
+msgstr "新しいバージョンのコンテナにはブロックの添付ファイルを追加できません。元の内容は保持されています"
+
+#: src/application/account_refresh.rs
+#: src/product/cloud/attachments.rs
+#: src/product/cloud/shared_attachments.rs
+msgid "Gateway"
+msgstr "ゲートウェイ"
+
+#: src/product/providers.rs
+msgid "Gateway saved. Enter its virtual key if it needs one; a key saved for another gateway is never sent here."
+msgstr "ゲートウェイを保存しました。必要な場合は仮想キーを入力してください。別のゲートウェイ用に保存したキーがここに送信されることはありません。"
+
 #: src/workspace/automations/mod.rs
 msgid "Gather the summary, open action items, and attendee emails or names."
 msgstr "要約、未完了のアクションアイテム、参加者のメールアドレスまたは名前を収集します。"
+
+#: src
+msgid "Gemini did not complete this transcription. Please retry the recording."
+msgstr "Geminiはこの文字起こしを完了しませんでした。この録音の文字起こしをもう一度お試しください。"
 
 #: src/workspace/automations/mod.rs
 msgid "Generate a brief from past notes and CRM context before calendar meetings start."
 msgstr "カレンダーの会議が始まる前に、過去のノートとCRMの情報からブリーフィングを生成します。"
 
+#: src/product/locale.rs
+#: src/product/provider_catalog.rs
+#: src/workspace/icons/catalog/emoji.tsv
+msgid "German"
+msgstr "ドイツ語"
+
+#: src/meeting/subscription.rs
+msgid "GitHub Copilot authorization failed."
+msgstr "GitHub Copilotの承認に失敗しました。"
+
+#: src/meeting/subscription.rs
+msgid "GitHub did not grant Copilot access. Check your subscription and sign in again."
+msgstr "GitHubからCopilotへのアクセスが許可されませんでした。サブスクリプションを確認して、もう一度サインインしてください。"
+
+#: src/dictation/shortcut.rs
+#: src/recording_shortcut.rs
+#: src/shortcut_failures.rs
+msgid "Global shortcuts are unavailable in this desktop session."
+msgstr "このデスクトップセッションではグローバルショートカットを利用できません。"
+
+#: src
+msgid "Google Antigravity declined to answer this request."
+msgstr "Google Antigravityがこのリクエストへの回答を拒否しました。"
+
+#: src
+msgid "Google Antigravity didn't answer in time."
+msgstr "Google Antigravityが時間内に回答しませんでした。"
+
+#: src
+msgid "Google Antigravity didn't respond in time."
+msgstr "Google Antigravityが時間内に応答しませんでした。"
+
+#: src
+msgid "Google Antigravity didn't start a session."
+msgstr "Google Antigravityがセッションを開始しませんでした。"
+
+#: src
+msgid "Google Antigravity didn't start in time."
+msgstr "Google Antigravityが時間内に起動しませんでした。"
+
+#: src
+msgid "Google Antigravity ended the reply without finishing it (no reason given)."
+msgstr "Google Antigravityが返答を完了せずに終了しました（理由は示されていません）。"
+
+#: src/meeting/antigravity.rs
+msgid "Google Antigravity isn't available in this window."
+msgstr "このウインドウではGoogle Antigravityを利用できません。"
+
+#: src
+msgid "Google Antigravity reported a version Anarlog doesn't recognize: \"{version}\". Version 1.5.1 or later is needed."
+msgstr "Google Antigravityから、Anarlogが認識できないバージョン「{version}」が報告されました。バージョン1.5.1以降が必要です。"
+
+#: src
+msgid "Google Antigravity returned an invalid Google sign-in link."
+msgstr "Google Antigravityから無効なGoogleサインインリンクが返されました。"
+
+#: src
+msgid "Google Antigravity sent a message that is too large."
+msgstr "Google Antigravityから送信されたメッセージが大きすぎます。"
+
+#: src/meeting/antigravity.rs
+msgid "Google Antigravity stopped unexpectedly."
+msgstr "Google Antigravityが予期せず停止しました。"
+
+#: src
+msgid "Google Antigravity tried to use a tool, which Anarlog doesn't allow, so the reply was stopped."
+msgstr "Google Antigravityがツールを使用しようとしましたが、Anarlogではツールの使用を許可していないため、返答を停止しました。"
+
+#: src
+msgid "Google Antigravity wasn't installed."
+msgstr "Google Antigravityはインストールされませんでした。"
+
+#: src/application_services.rs
+#: src/meeting/antigravity.rs
+#: src/product/providers/antigravity.rs
+msgid "Google Antigravity {version} is too old. Version 1.5.1 or later is needed."
+msgstr "Google Antigravity {version}は古すぎます。バージョン1.5.1以降が必要です。"
+
+#: src
+msgid "Google Antigravity's reply was cut off before it finished."
+msgstr "Google Antigravityの返答は、完了する前に途中で切れました。"
+
+#: src
+msgid "Google Antigravity's reply was too long."
+msgstr "Google Antigravityの返答が長すぎました。"
+
+#: src
+msgid "Google doesn't publish Google Antigravity for this computer."
+msgstr "Googleはこのコンピュータ向けのGoogle Antigravityを提供していません。"
+
+#: src/workspace/automation_runner.rs
+msgid "Google Drive export is not available in this app yet"
+msgstr "Google ドライブへのエクスポートは、このアプリではまだ利用できません"
+
+#: src
+msgid "Google sign-in didn't finish: {detail}"
+msgstr "Googleのサインインが完了しませんでした：{detail}"
+
+#: src
+msgid "Google sign-in timed out. Try again."
+msgstr "Googleサインインがタイムアウトしました。もう一度お試しください。"
+
+#: src
+msgid "Google's archive is missing {name}. Try again later."
+msgstr "Googleのアーカイブに{name}が含まれていません。しばらくしてからもう一度お試しください。"
+
 #: src/product/local/view.rs
 msgid "Granted"
 msgstr "許可済み"
 
+#: src/editor/model.rs
+msgid "Grapheme exceeds the native navigation window; selection retained"
+msgstr "書記素がネイティブのナビゲーションウインドウを超えています。選択範囲は保持されています"
+
+#: src/product/locale.rs
+msgid "Greek"
+msgstr "ギリシャ語"
+
+#: src/meeting/subscription.rs
+msgid "Grok authorization failed."
+msgstr "Grokの承認に失敗しました。"
+
+#: src/editor/menu.rs
+#: src/product/navigation.rs
+#: src/product/pages.rs
+msgid "Heading 1"
+msgstr "見出し1"
+
+#: src/editor/menu.rs
+msgid "Heading 2"
+msgstr "見出し2"
+
+#: src/editor/menu.rs
+msgid "Heading 3"
+msgstr "見出し3"
+
+#: src/product/locale.rs
+msgid "Hebrew"
+msgstr "ヘブライ語"
+
 #: src/chat/tools_view.rs
 msgid "Hide changes"
 msgstr "変更を非表示"
+
+#: src/product/locale.rs
+msgid "Hindi"
+msgstr "ヒンディー語"
+
+#: src/product/account_view.rs
+msgid "Hosted transcription, AI, dictation, sync, and collaboration for individuals and teams."
+msgstr "個人とチーム向けの、ホスト型の文字起こし、AI、音声入力、同期、コラボレーション。"
+
+#: src/editor/html.rs
+msgid "HTML clipboard exceeds 1 MiB"
+msgstr "クリップボードのHTMLが1 MiBを超えています"
+
+#: src/editor/html.rs
+msgid "HTML clipboard exceeds structural limits"
+msgstr "クリップボードのHTMLが構造上の上限を超えています"
+
+#: src/editor/html.rs
+msgid "HTML image requires an HTTP(S) source or attachment import"
+msgstr "HTMLの画像には、HTTP(S)のソースか添付ファイルとしてのインポートが必要です"
+
+#: src/editor/html.rs
+msgid "HTML link uses an unsupported scheme"
+msgstr "HTMLリンクにサポートされていないスキームが使われています"
+
+#: src/product/locale.rs
+msgid "Hungarian"
+msgstr "ハンガリー語"
+
+#: src/editor/model.rs
+msgid "Identity and attachment paths cannot be changed through metadata commands"
+msgstr "IDと添付ファイルのパスは、メタデータコマンドでは変更できません"
 
 #: src/workspace/open_note/home.rs
 msgid "If Cloud API is on, a copy it already made can stay on Anarlog's server until you delete the note or turn off Cloud API."
@@ -6706,26 +8353,214 @@ msgstr "{app}と{other}を無視しますか？"
 msgid "Ignore {app}?"
 msgstr "{app}を無視しますか？"
 
+#: src/editor/pane.rs
+msgid "Image moved; resize again"
+msgstr "画像が移動しました。もう一度サイズを変更してください"
+
+#: src/editor/model.rs
+msgid "Image width must be numeric"
+msgstr "画像の幅は数値で指定してください"
+
 #: src/chat/composer.rs
 msgid "Images must be 8 MB or smaller."
 msgstr "画像は8MB以下にしてください。"
 
+#: src/product/local/data.rs
+#: src/product/local/imports.rs
+msgid "Import exceeds 20 MB per file or 100 MB total"
+msgstr "インポートが1ファイルあたり20MBまたは合計100MBの上限を超えています"
+
+#: src/product/local/data.rs
+msgid "Import exceeds transaction limit"
+msgstr "インポートがトランザクションの上限を超えています"
+
+#: src/product/local/data.rs
+msgid "Import needs between 1 and 20,000 meetings"
+msgstr "インポートできる会議は1〜20,000件です"
+
+#: src/meeting/provider.rs
+msgid "Incomplete provider tool call."
+msgstr "プロバイダーのツール呼び出しが不完全です。"
+
+#: src/product/locale.rs
+msgid "Indonesian"
+msgstr "インドネシア語"
+
+#: src/editor/model.rs
+msgid "Inline mentions cannot be inserted in code"
+msgstr "コード内にはインラインのメンションを挿入できません"
+
+#: src/editor/document.rs
+msgid "Inline offset is out of range"
+msgstr "インラインのオフセットが範囲外です"
+
+#: src/product/local/developers.rs
+msgid "Install the command at {path} and add it to your user PATH."
+msgstr "{path}にコマンドをインストールし、ユーザーのPATHに追加します。"
+
+#: src/product/local/developers.rs
+msgid "Install the command at {path}."
+msgstr "{path}にコマンドをインストールします。"
+
+#: src/product/local/developers.rs
+msgid "Installed at {path} and available in new terminals."
+msgstr "{path}にインストールされ、新しいターミナルで使用できます。"
+
+#: src/product/local/developers.rs
+msgid "Installed at {path} and managed by Anarlog."
+msgstr "{path}にインストールされ、Anarlogで管理されています。"
+
 #: src/application.rs
 msgid "Integration refreshed."
 msgstr "連携を更新しました。"
+
+#: src/product/account_view.rs
+msgid "Integrations and personal automations"
+msgstr "連携機能と個人用の自動化"
+
+#: src/chat/mod.rs
+msgid "Intelligence is still starting. Try again shortly."
+msgstr "AIを起動中です。しばらくしてからもう一度お試しください。"
+
+#: src/product/providers.rs
+msgid "Intelligence saved an OpenRouter key meanwhile, so nothing was changed. Press Save again to keep a separate key for Voice."
+msgstr "その間に「AI」でOpenRouterキーが保存されたため、何も変更されていません。「音声」用に別のキーを保持するには、もう一度「保存」を押してください。"
 
 #: src/application.rs
 #: src/application/lock.rs
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "中断された録音を復旧できませんでした：{error}"
 
+#: src/product/cloud/auth.rs
+msgid "Invalid account claims"
+msgstr "アカウントのクレームが無効です"
+
+#: src/product/cloud/auth.rs
+#: src/product/integrations.rs
+msgid "Invalid auth route"
+msgstr "無効な認証ルートです"
+
+#: src/product/cloud/enterprise_capture.rs
+#: src/product/cloud/transport.rs
+#: src/product/integrations.rs
+msgid "Invalid authorization credential"
+msgstr "認可用の認証情報が無効です"
+
+#: src/product/cloud/transport.rs
+msgid "Invalid cloud configuration"
+msgstr "クラウドの設定が無効です"
+
+#: src/application.rs
+msgid "Invalid deep link"
+msgstr "無効なディープリンクです"
+
+#: src/dictation/shortcut.rs
+msgid "Invalid dictation shortcut: {error}"
+msgstr "音声入力ショートカットが無効です：{error}"
+
+#: src/workspace/calendar.rs
+msgid "Invalid event participants"
+msgstr "予定の参加者が無効です"
+
+#: src/editor/attachments.rs
+msgid "Invalid filename"
+msgstr "無効なファイル名です"
+
+#: src/meeting/foundation.rs
+msgid "Invalid Foundation Model output."
+msgstr "Foundation Modelの出力が無効です。"
+
+#: src/product/cloud/transport.rs
+#: src/product/integrations.rs
+msgid "Invalid identifier"
+msgstr "無効な識別子です"
+
+#: src/meeting/model.rs
+msgid "Invalid live transcript word."
+msgstr "リアルタイム文字起こしの単語が無効です。"
+
+#: src
+msgid "Invalid local transcription model: Model file is unavailable: {error}"
+msgstr "ローカル文字起こしモデルが無効です：モデルファイルを利用できません：{error}"
+
+#: src
+msgid "Invalid or unsupported deep link"
+msgstr "無効またはサポートされていないディープリンクです"
+
+#: src/meeting/config.rs
+#: src/product/providers.rs
+msgid "Invalid provider URL"
+msgstr "プロバイダーURLが無効です"
+
+#: src/meeting/config.rs
+msgid "Invalid provider URL."
+msgstr "プロバイダーのURLが無効です。"
+
+#: src/recording_shortcut.rs
+msgid "Invalid recording shortcut: {error}"
+msgstr "録音ショートカットが無効です：{error}"
+
+#: src/product/cloud/host.rs
+#: src/product/cloud/sync.rs
+msgid "Invalid recovery key"
+msgstr "復旧キーが無効です"
+
+#: src/product/cloud/auth.rs
+#: src/product/integrations.rs
+msgid "Invalid refreshed session"
+msgstr "更新されたセッションが無効です"
+
+#: src/editor/model.rs
+msgid "Invalid replacement range"
+msgstr "置換範囲が無効です"
+
+#: src/meeting/subscription/loopback.rs
+#: src/product/cloud/auth.rs
+msgid "Invalid sign-in callback"
+msgstr "無効なサインインのコールバックです"
+
+#: src/meeting/subscription.rs
+msgid "Invalid subscription response."
+msgstr "サブスクリプションの応答が無効です。"
+
+#: src/meeting/provider.rs
+msgid "Invalid tool arguments."
+msgstr "ツールの引数が無効です。"
+
+#: src/meeting/model.rs
+msgid "Invalid transcript word; original data preserved."
+msgstr "文字起こしの単語が無効です。元のデータは保持されています。"
+
+#: src/meeting/provider.rs
+msgid "Invalid UTF-8 provider event."
+msgstr "プロバイダーのイベントが無効なUTF-8です。"
+
+#: src
+msgid "Invitee Time Zone:"
+msgstr "参加者のタイムゾーン："
+
 #: src/workspace/open_note/home.rs
 msgid "It stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."
 msgstr "同期が停止され、他のデバイスから削除されます。以前の暗号化されたコピーは、しばらく同期履歴に残る場合があります。オンにしているAI、文字起こし、連携機能では、引き続きこのノートが使用されます。"
 
+#: src/product/locale.rs
+#: src/product/provider_catalog.rs
+msgid "Italian"
+msgstr "イタリア語"
+
 #: src/workspace/open_note/home.rs
 msgid "Its recordings and files are deleted from cloud backup first, which can't be undone. The copies on this device stay, and the note moves once that's done. It then stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."
 msgstr "まず、このノートの録音とファイルがクラウドバックアップから削除されます。この操作は元に戻せません。このデバイス上のコピーは残り、削除が完了するとノートが移動します。その後、同期が停止され、他のデバイスから削除されます。以前の暗号化されたコピーは、しばらく同期履歴に残る場合があります。オンにしているAI、文字起こし、連携機能では、引き続きこのノートが使用されます。"
+
+#: src/product/locale.rs
+#: src/product/provider_catalog.rs
+#: src/workspace/icons/catalog/emoji.tsv
+msgid "Japanese"
+msgstr "日本語"
+
+#: src/product/locale.rs
+msgid "Kannada"
+msgstr "カンナダ語"
 
 #: src/workspace/open_note/home.rs
 msgid "Keep in Personal"
@@ -6759,18 +8594,88 @@ msgstr "このノートをこのMacにのみ保存しますか？"
 msgid "Keep this note only on this PC?"
 msgstr "このノートをこのPCにのみ保存しますか？"
 
+#: src/i18n.rs
+#: src/product/locale.rs
+msgid "Korean"
+msgstr "韓国語"
+
+#: src/product/locale.rs
+msgid "Latvian"
+msgstr "ラトビア語"
+
+#: src/product/cloud/sync.rs
+msgid "Library belongs to another account. Connect this local library explicitly"
+msgstr "このライブラリは別のアカウントに属しています。このローカルライブラリを明示的に接続してください"
+
 #: src/workspace/shell.rs
 msgid "Library refresh failed: {error}. Previous notes retained."
-msgstr "ライブラリを更新できませんでした：{error}。以前のノートはそのまま保持されています。"
+msgstr "ライブラリを更新できませんでした（{error}）。以前のノートはそのまま保持されています。"
 
 #: src/workspace/shell.rs
 msgid "Library watch failed: {error}"
 msgstr "ライブラリの変更監視に失敗しました：{error}"
 
+#: src/editor/model.rs
+msgid "Links must use HTTP or HTTPS"
+msgstr "リンクにはHTTPまたはHTTPSを使用してください"
+
+#: src/editor/model.rs
+msgid "Lists require a paragraph"
+msgstr "リストには段落が必要です"
+
+#: src
+msgid "LiteLLM answered with a redirect. Enter the gateway's final URL."
+msgstr "LiteLLMからリダイレクトが返されました。ゲートウェイの最終的なURLを入力してください。"
+
+#: src/meeting/litellm.rs
+msgid "LiteLLM couldn't find this route or model. Check the gateway URL, including any path prefix, and the model name."
+msgstr "LiteLLMでこのルートまたはモデルが見つかりませんでした。ゲートウェイのURL（パスのプレフィックスを含む）とモデル名を確認してください。"
+
+#: src
+msgid "LiteLLM couldn't find this route or transcription model."
+msgstr "LiteLLMでこのルートまたは文字起こしモデルが見つかりませんでした。"
+
+#: src/meeting/litellm.rs
+msgid "LiteLLM didn't accept the virtual key. Check it in Settings → Intelligence."
+msgstr "LiteLLMが仮想キーを受け付けませんでした。「設定」→「AI」でキーを確認してください。"
+
+#: src/meeting/litellm.rs
+msgid "LiteLLM is rate limiting this key. Try again in a moment."
+msgstr "LiteLLMがこのキーにレート制限をかけています。しばらくしてからもう一度お試しください。"
+
+#: src/meeting/litellm.rs
+msgid "LiteLLM rejected the request for this model (HTTP 400). Ask your gateway admin to check the model's setup, including its mode if it only supports the Responses API."
+msgstr "LiteLLMがこのモデルへのリクエストを拒否しました（HTTP 400）。モデルの設定（Responses APIのみに対応している場合はそのモードを含む）を確認するよう、ゲートウェイの管理者に依頼してください。"
+
+#: src
+msgid "LiteLLM rejected the transcription request."
+msgstr "LiteLLMが文字起こしリクエストを拒否しました。"
+
+#: src/product/locale.rs
+msgid "Lithuanian"
+msgstr "リトアニア語"
+
+#: src/product/account_view.rs
+msgid "Local API, CLI, MCP, and webhooks"
+msgstr "ローカルAPI、CLI、MCP、Webhook"
+
 #: src/product/navigation.rs
 #: src/product/services.rs
 msgid "Local models"
 msgstr "ローカルモデル"
+
+#: src/product/account_view.rs
+msgid "Local recordings and audio player"
+msgstr "ローカル録音とオーディオプレーヤー"
+
+#: src
+msgid "Local transcription supports at most {max} audio channels; the recording declares {count}."
+msgstr "ローカルの文字起こしは最大{max}チャンネルのオーディオに対応していますが、この録音には{count}チャンネルが指定されています。"
+
+#: src/application/lock.rs
+#: src/meeting/store.rs
+msgid "lock this note"
+msgstr "このノートをロック"
 
 #: src/workspace/automations/mod.rs
 msgid "Log meeting summaries and action items as notes on matched CRM contacts and deals."
@@ -6784,17 +8689,88 @@ msgstr "会議の更新をCRMに記録"
 msgid "Log note in CRM"
 msgstr "CRMにメモを記録"
 
+#: src/product/locale.rs
+msgid "Macedonian"
+msgstr "マケドニア語"
+
+#: src/product/cloud/sync.rs
+#: src/product/cloud/sync_view.rs
+msgid "macOS could not access your recovery key"
+msgstr "macOSが復旧キーにアクセスできませんでした"
+
+#: src/platform/system_settings.rs
+msgid "macOS did not change the Dock visibility."
+msgstr "macOSでDockの表示が変更されませんでした。"
+
+#: src/product/locale.rs
+#: src/workspace/icons/catalog/emoji.tsv
+msgid "Malay"
+msgstr "マレー語"
+
+#: src/application/account_refresh.rs
+#: src/product/cloud/cloud_api.rs
+#: src/product/cloud/transport.rs
+msgid "Malformed cloud response"
+msgstr "クラウドからの応答の形式が正しくありません"
+
+#: src/meeting/provider.rs
+#: src/telemetry/reason.rs
+msgid "Malformed provider event."
+msgstr "プロバイダーのイベントの形式が正しくありません。"
+
+#: src/meeting/model.rs
+msgid "Malformed segment speaker assignment."
+msgstr "セグメントの話者の割り当ての形式が正しくありません。"
+
+#: src/meeting/model.rs
+#: src/meeting/store.rs
+msgid "Malformed speaker assignment; original data preserved."
+msgstr "話者の割り当ての形式が正しくありません。元のデータは保持されています。"
+
+#: src/meeting/model.rs
+msgid "Malformed speaker hint; original data preserved."
+msgstr "話者のヒントの形式が正しくありません。元のデータは保持されています。"
+
+#: src/meeting/ai.rs
+msgid "Malformed tool input."
+msgstr "ツールの入力の形式が正しくありません。"
+
 #: src/product/navigation.rs
 msgid "Manage local models"
 msgstr "ローカルモデルを管理"
 
+#: src/product/account_view.rs
+msgid "Manual Speaker Labeling"
+msgstr "手動の話者ラベル付け"
+
+#: src/product/locale.rs
+msgid "Marathi"
+msgstr "マラーティー語"
+
+#: src/editor/document.rs
+msgid "Mark type is missing; original retained"
+msgstr "マークの種類がありません。元の内容は保持されています"
+
 #: src/meeting/schedule/capture.rs
 msgid "Meeting chat capture needs Accessibility permission in Settings"
-msgstr "会議チャットの取得には、「設定」でアクセシビリティのアクセス許可が必要です"
+msgstr "会議チャットの取得には、「設定」で「アクセシビリティ」のアクセス許可が必要です"
 
 #: src/meeting/schedule/capture.rs
 msgid "Meeting chat capture needs the desktop accessibility bus"
 msgstr "会議チャットの取得には、デスクトップのアクセシビリティバスが必要です"
+
+#: src/meeting/context.rs
+msgid "Meeting contains too many documents for AI context."
+msgstr "会議に含まれるドキュメントが多すぎるため、AIのコンテキストとして使用できません。"
+
+#: src/chat/mod.rs
+#: src/meeting/context.rs
+msgid "Meeting context exceeds the provider input limit."
+msgstr "会議のコンテキストがプロバイダーの入力上限を超えています。"
+
+#: src/meeting/context.rs
+msgid "Meeting document exceeds context limit."
+msgstr "会議のドキュメントがコンテキストの上限を超えています。"
 
 #: src/application.rs
 msgid "Meeting services are still starting. Try again shortly."
@@ -6806,7 +8782,11 @@ msgstr "会議サービスを起動できませんでした：{error}"
 
 #: src/application.rs
 msgid "Meeting startup failed: {error}"
-msgstr "会議を開始できませんでした：{error}"
+msgstr "会議機能を起動できませんでした：{error}"
+
+#: src/meeting/upload.rs
+msgid "Meetings are still starting. Try again in a moment."
+msgstr "会議機能を起動中です。しばらくしてからもう一度お試しください。"
 
 #: src/product/cloud/note_homes_view.rs
 msgid "Meetings from Apple Calendar"
@@ -6824,13 +8804,71 @@ msgstr "Outlookの会議"
 msgid "Meetings from this calendar"
 msgstr "このカレンダーの会議"
 
+#: src/product/onboarding/view.rs
+msgid "Meetings imported"
+msgstr "会議をインポート済み"
+
 #: src/product/cloud/teams_view.rs
 msgid "Members on a claimed email domain must sign in with SSO instead of Google, GitHub, or email."
 msgstr "登録済みのメールドメインのメンバーは、Google、GitHub、メールではなくSSOでサインインする必要があります。"
 
+#: src/product/account_view.rs
+msgid "Members, roles, and invitations"
+msgstr "メンバー、ロール、招待"
+
 #: src/workspace/open_note.rs
 msgid "Memo copied to clipboard"
 msgstr "メモをクリップボードにコピーしました"
+
+#: src/chat/mod.rs
+#: src/meeting/ai_view.rs
+msgid "Message exceeds the size limit."
+msgstr "メッセージがサイズの上限を超えています。"
+
+#: src/platform/permissions.rs
+#: src/product/local/view.rs
+msgid "Microphone access denied in System Settings"
+msgstr "「システム設定」でマイクへのアクセスが拒否されています"
+
+#: src/dictation/recorder.rs
+msgid "microphone capture failed: {error}"
+msgstr "マイクの録音に失敗しました：{error}"
+
+#: src/application/startup.rs
+msgid "Migrating your local database ({current} of {total}). This may take a few minutes."
+msgstr "ローカルデータベースを移行しています（{current}/{total}）。数分かかる場合があります。"
+
+#: src/editor/model.rs
+msgid "Missing attachment parent"
+msgstr "添付ファイルの親要素がありません"
+
+#: src/editor/model.rs
+msgid "Missing table row"
+msgstr "表の行がありません"
+
+#: src/meeting/provider.rs
+msgid "Missing tool call index."
+msgstr "ツール呼び出しのインデックスがありません。"
+
+#: src/product/providers.rs
+msgid "Model file saved. Meetings are transcribed on this device after recording."
+msgstr "モデルファイルを保存しました。会議は録音後にこのデバイス上で文字起こしされます。"
+
+#: src/product/local/whisper.rs
+msgid "Model filename is not valid UTF-8"
+msgstr "モデルのファイル名が有効なUTF-8ではありません"
+
+#: src/product/local/whisper.rs
+msgid "Model path is not valid UTF-8"
+msgstr "モデルのパスが有効なUTF-8ではありません"
+
+#: src/product/local/whisper.rs
+msgid "Model path must be absolute"
+msgstr "モデルのパスは絶対パスで指定してください"
+
+#: src/product/local/whisper.rs
+msgid "Model path must point to a file"
+msgstr "モデルのパスにはファイルを指定してください"
 
 #: src/product/onboarding/view/sections.rs
 msgid "More import options"
@@ -6856,14 +8894,40 @@ msgstr "このMacに移動中"
 msgid "Moving to this PC"
 msgstr "このPCに移動中"
 
+#: src
+msgid "Multilingual batch transcription."
+msgstr "多言語の一括文字起こし。"
+
 #: src/product/onboarding/view/sections.rs
 msgid "Mute"
 msgstr "ミュート"
+
+#: src
+msgid "Native Bedrock endpoints require AWS bidirectional streaming. Enter an OpenAI-compatible transcription gateway URL."
+msgstr "ネイティブのBedrockエンドポイントには、AWSの双方向ストリーミングが必要です。OpenAI互換の文字起こしゲートウェイのURLを入力してください。"
+
+#: src/editor/clipboard.rs
+msgid "Native range is outside document"
+msgstr "ネイティブの範囲がドキュメントの外にあります"
+
+#: src/application.rs
+msgid "native services did not start within {seconds} seconds"
+msgstr "ネイティブサービスが{seconds}秒以内に起動しませんでした"
 
 #: src/application.rs
 #: src/workspace/layout.rs
 msgid "Native services failed to start: {error}"
 msgstr "ネイティブサービスを起動できませんでした：{error}"
+
+#: src/editor/clipboard.rs
+msgid "Native text request exceeds the 64K window"
+msgstr "ネイティブのテキスト要求が64Kのウインドウを超えています"
+
+#: src/application.rs
+#: src/application/automation.rs
+#: src/application/chrome.rs
+msgid "New"
+msgstr "新規"
 
 #: src/product/onboarding/view/sections.rs
 msgid "New accounts start with a free Pro trial for transcripts and summaries."
@@ -6878,21 +8942,98 @@ msgstr "新しいデバイスを承認しました"
 msgid "New notes"
 msgstr "新しいノート"
 
+#: src/workspace/automation_runner.rs
+msgid "no action items found for this meeting"
+msgstr "この会議のアクションアイテムは見つかりませんでした"
+
 #: src/workspace/automations/view.rs
 msgid "No CRM selected yet."
 msgstr "CRMがまだ選択されていません。"
+
+#: src/editor/model.rs
+msgid "No editable block remains"
+msgstr "編集可能なブロックが残っていません"
+
+#: src/editor/document.rs
+msgid "No editable text at this position"
+msgstr "この位置に編集可能なテキストがありません"
+
+#: src/workspace/automation_runner.rs
+msgid "No meeting summary is available yet"
+msgstr "会議の要約はまだありません"
 
 #: src/workspace/folders_view.rs
 msgid "No notes"
 msgstr "ノートはありません"
 
+#: src/workspace/automation_runner.rs
+msgid "No selected content to export"
+msgstr "エクスポートする選択済みのコンテンツがありません"
+
 #: src/product/pages.rs
 msgid "No shortcuts match your search."
 msgstr "検索に一致するショートカットはありません。"
 
+#: src/product/cloud/auth.rs
+msgid "No sign-in request is pending"
+msgstr "保留中のサインインリクエストはありません"
+
+#: src/dictation/mod.rs
+#: src/dictation/overlay.rs
+msgid "No speech detected. Please try again."
+msgstr "音声が検出されませんでした。もう一度お試しください。"
+
 #: src/workspace/series_template_picker.rs
 msgid "No templates found."
 msgstr "テンプレートが見つかりません。"
+
+#: src/workspace/open_note/summary.rs
+msgid "No transcript recorded"
+msgstr "記録された文字起こしがありません"
+
+#: src/product/local/data.rs
+msgid "No valid caption segments found"
+msgstr "有効な字幕セグメントが見つかりませんでした"
+
+#: src/editor/document.rs
+msgid "Node attributes must be an object; original retained"
+msgstr "ノードの属性はオブジェクトである必要があります。元の内容は保持されています"
+
+#: src/editor/document.rs
+msgid "Node content must be an array"
+msgstr "ノードの内容は配列である必要があります"
+
+#: src/editor/document.rs
+msgid "Node marks must be an array; original retained"
+msgstr "ノードのマークは配列である必要があります。元の内容は保持されています"
+
+#: src/editor/document.rs
+msgid "Node must be a JSON object"
+msgstr "ノードはJSONオブジェクトである必要があります"
+
+#: src/editor/model.rs
+msgid "Node no longer exists"
+msgstr "ノードはもう存在しません"
+
+#: src/editor/document.rs
+msgid "Node type is missing"
+msgstr "ノードの種類がありません"
+
+#: src/editor/pane.rs
+msgid "Nonoverlapping changes merged; saving. Undo history reset after merge."
+msgstr "重複しない変更を統合し、保存しています。統合後は取り消し履歴がリセットされます。"
+
+#: src/product/locale.rs
+msgid "Norwegian"
+msgstr "ノルウェー語"
+
+#: src/product/local/models.rs
+msgid "Not available in this build"
+msgstr "このビルドでは利用できません"
+
+#: src/workspace/open_note/summary.rs
+msgid "Not enough transcript recorded to summarize."
+msgstr "要約するのに十分な文字起こしが記録されていません。"
 
 #: src/product/local/view.rs
 msgid "Not granted"
@@ -6932,6 +9073,10 @@ msgstr "ノート"
 msgid "Note deleted, but its shared link could not be removed."
 msgstr "ノートは削除されましたが、共有リンクを削除できませんでした。"
 
+#: src/workspace/notes.rs
+msgid "Note folder is unavailable: {error}"
+msgstr "ノートフォルダを利用できません：{error}"
+
 #: src/application/lifecycle.rs
 #: src/workspace/shell.rs
 msgid "Note not created: {error}"
@@ -6949,22 +9094,123 @@ msgstr "このデバイスにのみ保存されたノートは共有できませ
 msgid "Notes you create inside a folder or its subfolders."
 msgstr "フォルダまたはそのサブフォルダ内で作成したノート。"
 
+#: src/product/account_view.rs
+msgid "Notes, folders, and community templates"
+msgstr "ノート、フォルダ、コミュニティテンプレート"
+
+#: src/editor/menu.rs
+msgid "Numbered List"
+msgstr "番号付きリスト"
+
+#: src/meeting/config.rs
+msgid "NVIDIA Speech NIM live transcription supports at most one spoken language."
+msgstr "NVIDIA Speech NIMのリアルタイム文字起こしで使用できる音声言語は1つまでです。"
+
 #: src/product/onboarding/view/sections.rs
 msgid "On-device AI uses Apple Speech and Apple Intelligence on this Mac, with no account."
 msgstr "オンデバイスAIは、このMac上のApple SpeechとApple Intelligenceを使用します。アカウントは不要です。"
+
+#: src/product/local/models.rs
+#: src/product/local/whisper.rs
+msgid "On-device Whisper can't run on this computer: {message}"
+msgstr "このコンピュータではオンデバイスのWhisperを実行できません：{message}"
+
+#: src/product/local/models.rs
+#: src/product/local/whisper.rs
+msgid "On-device Whisper can't run on this computer: {message} Choose a cloud transcription provider instead"
+msgstr "このコンピュータではオンデバイスのWhisperを実行できません：{message}代わりにクラウドの文字起こしプロバイダーを選択してください"
+
+#: src/editor/model.rs
+msgid "Only attachment or divider nodes can be removed here"
+msgstr "ここで削除できるのは、添付ファイルと区切り線のノードのみです"
+
+#: src/editor/model.rs
+msgid "Only image, attachment, or divider blocks can be reordered"
+msgstr "並べ替えられるのは、画像、添付ファイル、区切り線のブロックのみです"
 
 #: src/chat/mod.rs
 #: src/chat/tools_view.rs
 msgid "Open this summary to see its changes."
 msgstr "変更内容を確認するには、この要約を開いてください。"
 
+#: src/chat/tools_view.rs
+msgid "Open this summary to undo this change."
+msgstr "この変更を元に戻すには、この要約を開いてください。"
+
+#: src/platform/permissions.rs
+msgid "Open your desktop's Sound settings and allow the microphone and PipeWire portal capture for Anarlog."
+msgstr "デスクトップの「サウンド」設定を開き、Anarlogにマイクの使用とPipeWireポータルでのキャプチャを許可してください。"
+
 #: src/product/onboarding/view/sections.rs
 msgid "Open {pane} in System Settings"
-msgstr "システム設定で「{pane}」を開く"
+msgstr "「システム設定」で「{pane}」を開く"
+
+#: src
+msgid "OpenRouter blocked this request. Your key's guardrails may not allow this model, provider or region, or a content filter flagged it. Pick a model listed for your key, or ask your OpenRouter admin."
+msgstr "OpenRouterがこのリクエストをブロックしました。キーのガードレールでこのモデル、プロバイダー、リージョンが許可されていないか、コンテンツフィルターで検出された可能性があります。キーで利用可能として表示されているモデルを選ぶか、OpenRouterの管理者にお問い合わせください。"
+
+#: src
+msgid "OpenRouter couldn't complete the request. Try again."
+msgstr "OpenRouterでリクエストを完了できませんでした。もう一度お試しください。"
+
+#: src
+msgid "OpenRouter didn't accept the API key. Check the OpenRouter key in Settings."
+msgstr "OpenRouterがAPIキーを受け付けませんでした。「設定」でOpenRouterのキーを確認してください。"
+
+#: src
+msgid "OpenRouter has no provider for this model that fits your privacy, provider and region settings. Pick a model listed for your key, or review your OpenRouter privacy settings."
+msgstr "OpenRouterには、プライバシー、プロバイダー、リージョンの設定に合うこのモデルのプロバイダーがありません。キーで利用可能として表示されているモデルを選ぶか、OpenRouterのプライバシー設定を確認してください。"
+
+#: src
+msgid "OpenRouter is rate limiting this key or model. Try again in a moment."
+msgstr "OpenRouterがこのキーまたはモデルにレート制限をかけています。しばらくしてからもう一度お試しください。"
+
+#: src
+msgid "OpenRouter rejected the request for this model. Pick another model, or check that it supports this kind of request."
+msgstr "OpenRouterがこのモデルへのリクエストを拒否しました。別のモデルを選ぶか、このモデルがこの種類のリクエストに対応しているか確認してください。"
+
+#: src
+msgid "OpenRouter timed out waiting for the model. Try again."
+msgstr "OpenRouterでモデルの応答待ちがタイムアウトしました。もう一度お試しください。"
+
+#: src/chat/search.rs
+#: src/dictation/mod.rs
+#: src/dictation/shortcut.rs
+msgid "Options"
+msgstr "オプション"
+
+#: src/product/account_view.rs
+msgid "Organization-wide security, policy, and deployment controls with a founder-led rollout."
+msgstr "組織全体のセキュリティ、ポリシー、デプロイの管理機能と、創業者主導の導入支援。"
+
+#: src/meeting/store.rs
+msgid "Oversized live journal entry."
+msgstr "リアルタイムのジャーナルエントリが大きすぎます。"
+
+#: src/meeting/subscription.rs
+msgid "Oversized subscription response."
+msgstr "サブスクリプションの応答が大きすぎます。"
 
 #: src/workspace/automations/view.rs
 msgid "Past notes only"
 msgstr "過去のノートのみ"
+
+#: src/meeting/subscription.rs
+msgid "Paste a valid authorization code to continue."
+msgstr "続行するには、有効な認可コードを貼り付けてください。"
+
+#: src/product/providers.rs
+msgid "Paste a valid Kimi Code API key."
+msgstr "有効なKimi CodeのAPIキーを貼り付けてください。"
+
+#: src/editor/model.rs
+#: src/editor/pane.rs
+msgid "Paste exceeds the 1 MiB transaction limit"
+msgstr "貼り付ける内容がトランザクションの上限（1 MiB）を超えています"
+
+#: src/meeting/subscription.rs
+msgid "Paste the authorization code to continue."
+msgstr "続行するには、認可コードを貼り付けてください。"
 
 #: src/product/cloud/teams_view.rs
 msgid "Paused: no one joins automatically until you verify a domain."
@@ -6977,6 +9223,10 @@ msgstr "認証済みドメインで確認済みのメールアドレスを持つ
 #: src/product/cloud/teams_view.rs
 msgid "People with a confirmed email on your company's domains join this team when they sign in."
 msgstr "会社のドメインで確認済みのメールアドレスを持つユーザーは、サインイン時にこのチームに参加します。"
+
+#: src/product/locale.rs
+msgid "Persian"
+msgstr "ペルシア語"
 
 #: src/product/cloud/note_homes_view.rs
 #: src/product/mod.rs
@@ -6992,13 +9242,39 @@ msgstr "同期がオンの間、個人のノートはエンドツーエンド暗
 msgid "Pinned tabs are still saving; retry quit after the save completes."
 msgstr "ピン留めしたタブを保存中です。保存が完了してから、もう一度終了してください。"
 
+#: src/workspace/pins.rs
+msgid "Pinned tabs exceed the 64 KiB limit."
+msgstr "ピン留めしたタブが64 KiBの上限を超えています。"
+
+#: src/workspace/pins.rs
+msgid "Pinned tabs exceed the read limit; stored data retained."
+msgstr "ピン留めしたタブが読み込みの上限を超えています。保存されたデータはそのまま保持されています。"
+
 #: src/application.rs
 msgid "Pins not saved: {error}"
 msgstr "ピン留めを保存できませんでした：{error}"
 
 #: src/application.rs
 msgid "Pins not saved; in-memory tabs retained: {error}"
-msgstr "ピン留めを保存できませんでした：{error}。開いているタブはそのまま保持されています。"
+msgstr "ピン留めを保存できませんでした。開いているタブはそのまま保持されています：{error}"
+
+#: src/product/locale.rs
+#: src/workspace/icons/catalog/emoji.tsv
+msgid "Polish"
+msgstr "ポーランド語"
+
+#: src/product/locale.rs
+#: src/product/provider_catalog.rs
+msgid "Portuguese"
+msgstr "ポルトガル語"
+
+#: src/editor/document.rs
+msgid "Position is on a structural boundary"
+msgstr "位置が構造上の境界にあります"
+
+#: src/editor/document.rs
+msgid "Position splits a UTF-16 surrogate pair"
+msgstr "位置がUTF-16のサロゲートペアを分割しています"
 
 #: src/product/sharing/comments.rs
 msgid "Posting…"
@@ -7008,6 +9284,14 @@ msgstr "投稿中…"
 msgid "Pre-meeting brief"
 msgstr "会議前ブリーフィング"
 
+#: src/workspace/open_note/brief.rs
+msgid "Pre-meeting brief timed out."
+msgstr "会議前ブリーフィングがタイムアウトしました。"
+
+#: src/product/settings.rs
+msgid "Preference exceeds 512 KiB"
+msgstr "設定値が512 KiBを超えています"
+
 #: src/workspace/automations/mod.rs
 msgid "Prepare a pre-meeting brief"
 msgstr "会議前ブリーフィングを準備"
@@ -7016,11 +9300,128 @@ msgstr "会議前ブリーフィングを準備"
 msgid "Prepare pre-meeting briefs"
 msgstr "会議前ブリーフィングを準備"
 
+#: src/workspace/automation_runner.rs
+msgid "Prepared pre-meeting brief"
+msgstr "会議前ブリーフィングを準備しました"
+
+#: src/product/providers.rs
+msgid "Press Return to save the provider, or clear the API key field."
+msgstr "Returnキーを押してプロバイダーを保存するか、APIキーの欄を空にしてください。"
+
 #: src/application/toasts.rs
 #: src/dictation/overlay.rs
 #: src/meeting/floating.rs
 msgid "Press {key} to finish"
 msgstr "{key}を押して完了"
+
+#: src/application/startup.rs
+msgid "Previous folder"
+msgstr "以前のフォルダ"
+
+#: src/product/account_view.rs
+msgid "Private, local meeting notes with on-device models or your own API keys."
+msgstr "オンデバイスモデルまたは自分のAPIキーで使える、プライベートなローカル会議ノート。"
+
+#: src
+msgid "Profile is already open in another process: {path}"
+msgstr "プロファイルはすでに別のプロセスで開かれています：{path}"
+
+#: src/meeting/ai.rs
+msgid "Prompt exceeds the bounded provider input."
+msgstr "プロンプトが、プロバイダーへの入力の上限を超えています。"
+
+#: src/chat/mod.rs
+#: src/workspace/proposals.rs
+msgid "Proposal not found"
+msgstr "提案が見つかりません"
+
+#: src/meeting/tools.rs
+msgid "Proposed edit exceeds review limit."
+msgstr "提案された編集が、確認できるサイズの上限を超えています。"
+
+#: src/workspace/chat_folders.rs
+msgid "Provide between 1 and 200 meeting ids"
+msgstr "会議IDを1〜200件指定してください"
+
+#: src/product/providers.rs
+msgid "Provider choice saved. Credentials are checked when the provider is used."
+msgstr "プロバイダーの選択を保存しました。認証情報はプロバイダーの使用時に確認されます。"
+
+#: src/meeting/provider.rs
+#: src/telemetry/reason.rs
+msgid "Provider connection failed."
+msgstr "プロバイダーへの接続に失敗しました。"
+
+#: src/meeting/provider.rs
+#: src/telemetry/reason.rs
+msgid "Provider connection timed out."
+msgstr "プロバイダーへの接続がタイムアウトしました。"
+
+#: src/meeting/provider.rs
+msgid "Provider did not complete its response."
+msgstr "プロバイダーが応答を完了しませんでした。"
+
+#: src/meeting/provider.rs
+msgid "Provider event exceeds stream limit."
+msgstr "プロバイダーのイベントがストリームの上限を超えています。"
+
+#: src/meeting/ai.rs
+msgid "Provider exceeded the five-step tool limit."
+msgstr "プロバイダーが5ステップのツール実行上限を超えました。"
+
+#: src/meeting/provider.rs
+msgid "Provider input exceeds context limit."
+msgstr "プロバイダーへの入力がコンテキストの上限を超えています。"
+
+#: src/meeting/ai.rs
+msgid "Provider output exceeds safe stream bounds."
+msgstr "プロバイダーの出力がストリームの安全な上限を超えています。"
+
+#: src/meeting/provider.rs
+msgid "Provider reported a stream error."
+msgstr "プロバイダーがストリームエラーを報告しました。"
+
+#: src/meeting/provider.rs
+msgid "Provider request can't be repeated."
+msgstr "プロバイダーへのリクエストを再送信できません。"
+
+#: src/meeting/provider.rs
+msgid "Provider response was blocked or truncated."
+msgstr "プロバイダーの応答がブロックされたか、途中で切り捨てられました。"
+
+#: src/meeting/ai.rs
+msgid "Provider returned an unexpected tool call."
+msgstr "プロバイダーから予期しないツール呼び出しが返されました。"
+
+#: src/product/providers.rs
+msgid "Provider saved. API keys are stored in the system keyring."
+msgstr "プロバイダーを保存しました。APIキーはシステムのキーリングに保存されます。"
+
+#: src/meeting/provider.rs
+msgid "Provider stopped before completing its response."
+msgstr "プロバイダーが応答を完了する前に停止しました。"
+
+#: src/meeting/provider.rs
+#: src/telemetry/reason.rs
+msgid "Provider stream ended before completion."
+msgstr "プロバイダーのストリームが完了前に終了しました。"
+
+#: src/meeting/provider.rs
+msgid "Provider stream interrupted."
+msgstr "プロバイダーのストリームが中断されました。"
+
+#: src/meeting/provider.rs
+#: src/telemetry/reason.rs
+msgid "Provider stream stalled."
+msgstr "プロバイダーのストリームが途中で止まりました。"
+
+#: src/meeting/provider.rs
+msgid "Provider tool calls exceed stream limits."
+msgstr "プロバイダーのツール呼び出しがストリームの上限を超えています。"
+
+#: src/meeting/config.rs
+msgid "Provider URL must use HTTPS, or HTTP on a local network, without embedded credentials."
+msgstr "プロバイダーのURLにはHTTPS（ローカルネットワークの場合はHTTP）を使用し、認証情報を含めないでください。"
 
 #: src/workspace/automations/mod.rs
 msgid "Pull related past notes and connected CRM deals, notes, and contact info."
@@ -7040,9 +9441,35 @@ msgstr "このまま終了"
 msgid "Quit paused: {error}"
 msgstr "終了を中断しました：{error}"
 
+#: src
+msgid "Rate limit exceeded. Wait a few minutes or check your provider plan's quota, then try again."
+msgstr "レート制限を超えました。数分待つか、プロバイダーのプランの使用量上限を確認してから、もう一度お試しください。"
+
+#: src
+msgid "Realtime transcription built into macOS 26."
+msgstr "macOS 26に組み込まれたリアルタイム文字起こし。"
+
+#: src
+msgid "Realtime transcription for 25 European languages."
+msgstr "25のヨーロッパ言語に対応したリアルタイム文字起こし。"
+
+#: src/product/providers.rs
+msgid "Reasoning effort saved."
+msgstr "推論の強度を保存しました。"
+
+#: src/product/provider_catalog.rs
+msgid "Recommended"
+msgstr "おすすめ"
+
 #: src/workspace/automations/view.rs
 msgid "Reconnect {0}"
 msgstr "{0}を再接続"
+
+#: src/meeting/provider.rs
+#: src/meeting/subscription.rs
+#: src/product/crm.rs
+msgid "Reconnect {provider} to keep importing"
+msgstr "インポートを続けるには、{provider}を再接続してください"
 
 #: src/application/recording_reminder.rs
 msgid "Recording check timed out. Click Record to start manually."
@@ -7051,6 +9478,14 @@ msgstr "録音の確認がタイムアウトしました。手動で開始する
 #: src/meeting/schedule/capture.rs
 msgid "Recording started, but Anarlog could not post the meeting chat disclosure."
 msgstr "録音を開始しましたが、Anarlogは会議チャットに録音の告知を投稿できませんでした。"
+
+#: src/meeting/capture.rs
+msgid "Recording stopped before its audio was saved; it is kept for recovery."
+msgstr "音声が保存される前に録音が停止しました。復旧用に保持されています。"
+
+#: src/meeting/capture.rs
+msgid "Recording stopped with an incomplete transcript; its audio is kept for recovery."
+msgstr "文字起こしが不完全なまま録音が停止しました。音声は復旧用に保持されています。"
 
 #: src/product/cloud/view.rs
 #: src/product/service_view.rs
@@ -7062,10 +9497,18 @@ msgid "Release notes"
 msgstr "リリースノート"
 
 #: src/dictation/insertion/windows.rs
+msgid "Release the shortcut keys before inserting text. Copy your last dictation from Settings > Dictation."
+msgstr "テキストを挿入する前に、ショートカットキーを離してください。「設定」>「音声入力」から前回の音声入力をコピーしてください。"
+
+#: src/dictation/insertion/windows.rs
 #: src/dictation/overlay.rs
 #: src/editor/app_link.rs
 msgid "Release {key} to finish"
 msgstr "{key}を離して完了"
+
+#: src/product/cloud/view.rs
+msgid "Remove selected member"
+msgstr "選択したメンバーを削除"
 
 #: src/workspace/open_note/home.rs
 msgid "Remove this note's attachments from cloud backup first."
@@ -7075,9 +9518,17 @@ msgstr "先にこのノートの添付ファイルをクラウドバックアッ
 msgid "Remove {domain}"
 msgstr "{domain}を削除"
 
+#: src/product/cloud/view.rs
+msgid "Rename workspace"
+msgstr "ワークスペース名を変更"
+
 #: src/product/local/developers_view.rs
 msgid "Replace (keep backup)"
 msgstr "置き換え（バックアップを保持）"
+
+#: src/editor/transform.rs
+msgid "Replacement would remove the document root"
+msgstr "置換するとドキュメントのルートが削除されます"
 
 #: src/product/local/view.rs
 msgid "Request access"
@@ -7086,6 +9537,32 @@ msgstr "アクセスを要求"
 #: src
 msgid "Request cancelled."
 msgstr "リクエストをキャンセルしました。"
+
+#: src/product/local/whisper.rs
+msgid "Requires a processor with AVX2."
+msgstr "AVX2対応のプロセッサが必要です。"
+
+#: src/product/local/whisper.rs
+#: src/product/providers.rs
+msgid "Requires Apple Silicon."
+msgstr "Appleシリコンが必要です。"
+
+#: src/meeting/foundation.rs
+#: src/product/providers.rs
+msgid "Requires macOS 26 or later."
+msgstr "macOS 26以降が必要です。"
+
+#: src/meeting/foundation.rs
+msgid "Requires macOS 26 with Apple Intelligence."
+msgstr "Apple Intelligenceが利用できるmacOS 26が必要です。"
+
+#: src/product/providers.rs
+msgid "Restored previous {name} settings."
+msgstr "{name}の以前の設定を復元しました。"
+
+#: src
+msgid "Result exceeds 16 MiB"
+msgstr "結果が16 MiBを超えています"
 
 #: src/editor/transcript.rs
 #: src/workspace/open_note.rs
@@ -7096,13 +9573,29 @@ msgstr "聞き取りを再開"
 msgid "Reverted"
 msgstr "取り消し済み"
 
+#: src/product/cloud/view.rs
+msgid "Revoke selected access"
+msgstr "選択したアクセス権を取り消す"
+
 #: src/product/cloud/teams_view.rs
 msgid "Role"
 msgstr "ロール"
 
+#: src/product/locale.rs
+msgid "Romanian"
+msgstr "ルーマニア語"
+
 #: src/workspace/automations/mod.rs
 msgid "Runs automatically ahead of upcoming calendar meetings with attendees."
 msgstr "参加者がいるカレンダー上の今後の会議の前に、自動で実行されます。"
+
+#: src
+msgid "Runtime operation panicked"
+msgstr "ランタイム操作でパニックが発生しました"
+
+#: src/product/locale.rs
+msgid "Russian"
+msgstr "ロシア語"
 
 #: src/product/cloud/note_homes_view.rs
 msgid "Same as account"
@@ -7120,14 +9613,26 @@ msgstr "親フォルダと同じ"
 msgid "Saturday"
 msgstr "土曜日"
 
+#: src/product/cloud/view.rs
+msgid "Save or cancel the current form before changing selection"
+msgstr "選択を変更する前に、現在のフォームを保存するかキャンセルしてください"
+
 #: src/application.rs
 msgid "Save or restore product edits before quitting."
-msgstr "終了する前に、編集内容を保存または復元してください。"
+msgstr "終了する前に、編集内容を保存するか元に戻してください。"
+
+#: src/application.rs
+msgid "Save or restore the title and finish pending work before quitting."
+msgstr "終了する前に、タイトルを保存するか元に戻し、保留中の作業を完了してください。"
 
 #: src/application/lifecycle.rs
 #: src/workspace/shell.rs
 msgid "Save or restore unsaved edits before closing or changing tabs."
-msgstr "閉じる前またはタブを切り替える前に、未保存の編集内容を保存または復元してください。"
+msgstr "閉じる前またはタブを切り替える前に、未保存の編集内容を保存するか元に戻してください。"
+
+#: src/product/providers.rs
+msgid "Save or undo the gateway changes before removing the key."
+msgstr "キーを削除する前に、ゲートウェイの変更を保存するか元に戻してください。"
 
 #: src/workspace/automations/mod.rs
 msgid "Save the brief into the upcoming meeting's empty note before you join."
@@ -7141,6 +9646,18 @@ msgstr "共有ノートを開く前に、ノートを保存してください。
 msgid "Save the note before opening this service."
 msgstr "このサービスを開く前に、ノートを保存してください。"
 
+#: src/meeting/config.rs
+msgid "Save this provider's API key in secure settings."
+msgstr "設定でこのプロバイダーのAPIキーを安全に保存してください。"
+
+#: src/meeting/context.rs
+msgid "Saved chat message exceeds context limit."
+msgstr "保存されたチャットメッセージがコンテキストの上限を超えています。"
+
+#: src/product/account_view.rs
+msgid "Scheduled auto-recording and joining"
+msgstr "予定に合わせた自動録音と自動参加"
+
 #: src/product/local/mod.rs
 #: src/product/local/view.rs
 #: src/product/navigation.rs
@@ -7151,9 +9668,125 @@ msgstr "画面収録（任意）"
 msgid "Search shortcuts"
 msgstr "ショートカットを検索"
 
+#: src/workspace/templates.rs
+msgid "Sections must be an array; stored data is preserved."
+msgstr "セクションは配列である必要があります。保存されたデータは保持されています。"
+
+#: src/product/cloud/auth.rs
+#: src/telemetry/reason.rs
+msgid "Secure credential storage is locked or unavailable. Unlock it and retry"
+msgstr "認証情報のセキュアストレージがロックされているか、利用できません。ロックを解除して再試行してください"
+
+#: src/product/cloud/secrets.rs
+msgid "Secure credential storage is unavailable"
+msgstr "認証情報のセキュアストレージを利用できません"
+
+#: src/product/local/whisper.rs
+msgid "Select a whisper.cpp .bin or transcribe.cpp .gguf model"
+msgstr "whisper.cppの.binモデルまたはtranscribe.cppの.ggufモデルを選択してください"
+
+#: src/product/local/data.rs
+#: src/product/local/imports.rs
+#: src/product/local/imports_view.rs
+msgid "Select between 1 and 1,000 files"
+msgstr "1〜1,000個のファイルを選択してください"
+
+#: src/workspace/notes.rs
+msgid "Select between 1 and 100 notes"
+msgstr "1〜100件のノートを選択してください"
+
+#: src/editor/model.rs
+msgid "Select link text inside one non-code block"
+msgstr "コード以外の1つのブロック内でリンクにするテキストを選択してください"
+
+#: src/editor/pane.rs
+msgid "Selection changed while copying; content was not cut."
+msgstr "コピー中に選択範囲が変更されたため、内容はカットされませんでした。"
+
+#: src/editor/pane.rs
+msgid "Selection changed while preparing paste. Paste again at the desired position."
+msgstr "貼り付けの準備中に選択範囲が変更されました。目的の位置でもう一度貼り付けてください。"
+
+#: src/editor/model.rs
+msgid "Selection is not in a blockquote"
+msgstr "選択範囲が引用ブロック内にありません"
+
+#: src/editor/model.rs
+msgid "Selection is not in a list"
+msgstr "選択範囲がリスト内にありません"
+
+#: src/editor/model.rs
+msgid "Selection is not in a list item"
+msgstr "選択範囲がリスト項目内にありません"
+
+#: src/editor/model.rs
+msgid "Selection is not in a table"
+msgstr "選択範囲が表内にありません"
+
+#: src/editor/model.rs
+msgid "Selection is not in a task"
+msgstr "選択範囲がタスク内にありません"
+
+#: src/product/provider_catalog.rs
+msgid "Self-hosted"
+msgstr "セルフホスト"
+
+#: src/product/locale.rs
+msgid "Serbian"
+msgstr "セルビア語"
+
+#: src/product/cloud/auth.rs
+#: src/product/providers.rs
+msgid "Session expired"
+msgstr "セッションの有効期限が切れました"
+
+#: src/product/cloud/auth.rs
+msgid "Session has no user"
+msgstr "セッションにユーザーが含まれていません"
+
+#: src/product/cloud/sync.rs
+msgid "Set up encryption, import your recovery key, or approve this device"
+msgstr "暗号化を設定するか、復旧キーをインポートするか、このデバイスを承認してください"
+
+#: src
+msgid "Set up Google Antigravity in Settings → Intelligence."
+msgstr "「設定」→「AI」でGoogle Antigravityを設定してください。"
+
+#: src/application_services.rs
+msgid "Set VITE_SUPABASE_ANON_KEY for native cloud sign-in, then restart"
+msgstr "ネイティブのクラウドサインインを使用するには、VITE_SUPABASE_ANON_KEYを設定してから再起動してください"
+
+#: src/application_services.rs
+msgid "Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY for native cloud sign-in, then restart"
+msgstr "ネイティブのクラウドサインインを使用するには、VITE_SUPABASE_URLとVITE_SUPABASE_ANON_KEYを設定してから再起動してください"
+
 #: src/product/onboarding/view/sections.rs
 msgid "Setting up on-device AI…"
 msgstr "オンデバイスAIを設定中…"
+
+#: src/product/providers.rs
+msgid "Settings couldn't be updated, and another API key was saved meanwhile. That key was kept; press Save to replace it."
+msgstr "設定を更新できず、その間に別のAPIキーが保存されました。そのキーは保持されています。置き換えるには「保存」を押してください。"
+
+#: src/product/providers.rs
+msgid "Settings couldn't be updated, and the API key is no longer in the system keyring. Press Save to try again."
+msgstr "設定を更新できませんでした。また、APIキーはシステムのキーリングにもう存在しません。もう一度試すには「保存」を押してください。"
+
+#: src/product/providers.rs
+msgid "Settings couldn't be updated, and the system keyring couldn't be checked, so it may still hold the new API key. Press Save to try again."
+msgstr "設定を更新できず、システムのキーリングも確認できなかったため、新しいAPIキーがキーリングに残っている可能性があります。もう一度試すには「保存」を押してください。"
+
+#: src/product/providers.rs
+msgid "Settings couldn't be updated, so the API key was not removed. Press Remove key to try again."
+msgstr "設定を更新できなかったため、APIキーは削除されていません。もう一度試すには「キーを削除」を押してください。"
+
+#: src/product/providers.rs
+msgid "Settings couldn't be updated, so the API key was not saved and the previous key was kept. Press Save to try again."
+msgstr "設定を更新できなかったため、APIキーは保存されず、以前のキーが保持されています。もう一度試すには「保存」を押してください。"
+
+#: src/product/account_view.rs
+msgid "Share individual notes"
+msgstr "個別のノートを共有"
 
 #: src/product/cloud/panels.rs
 #: src/product/services.rs
@@ -7167,15 +9800,59 @@ msgstr "共有プレビュー"
 
 #: src/meeting/schedule/capture.rs
 msgid "Shared screen capture needs Screen Recording permission in Settings"
-msgstr "共有画面のキャプチャには、「設定」で画面収録のアクセス許可が必要です"
+msgstr "共有画面のキャプチャには、「設定」で「画面収録」のアクセス許可が必要です"
+
+#: src/product/account_view.rs
+msgid "Shared team automations"
+msgstr "チームの共有自動化"
+
+#: src/product/account_view.rs
+msgid "Shared team folders"
+msgstr "チームの共有フォルダ"
+
+#: src/product/account_view.rs
+msgid "Shared team templates"
+msgstr "チームの共有テンプレート"
+
+#: src/product/account_view.rs
+msgid "Shared workspaces and notes"
+msgstr "共有ワークスペースと共有ノート"
+
+#: src/product/account_view.rs
+msgid "Sharing, retention, and consent policies"
+msgstr "共有、保持期間、同意に関するポリシー"
+
+#: src/platform/shortcuts.rs
+msgid "Shortcut approval was declined. Retry setup and approve your desktop's shortcut prompt."
+msgstr "ショートカットの承認が拒否されました。セットアップを再試行し、デスクトップ環境のショートカットの確認画面で承認してください。"
+
+#: src/platform/shortcuts.rs
+msgid "Shortcut setup timed out. Retry setup and approve your desktop's shortcut prompt."
+msgstr "ショートカットのセットアップがタイムアウトしました。セットアップを再試行し、デスクトップ環境のショートカットの確認画面で承認してください。"
 
 #: src/chat/tools_view.rs
 msgid "Show changes"
 msgstr "変更を表示"
 
+#: src
+msgid "Show less"
+msgstr "表示を減らす"
+
 #: src/workspace/folders_view.rs
 msgid "Show more"
 msgstr "さらに表示"
+
+#: src/runtime_bridge.rs
+msgid "Shutdown is still draining after 12 seconds; Anarlog quits once accepted writes finish."
+msgstr "12秒経過しても終了処理が完了していません。受け付けた書き込みが完了するとAnarlogは終了します。"
+
+#: src/product/cloud/auth.rs
+msgid "Sign in again to renew this session"
+msgstr "このセッションを更新するには、もう一度サインインしてください"
+
+#: src/product/cloud/integration.rs
+msgid "Sign in to connect a calendar"
+msgstr "カレンダーを接続するには、サインインしてください"
 
 #: src/product/cloud/auth.rs
 #: src/product/cloud/calls.rs
@@ -7184,6 +9861,68 @@ msgstr "さらに表示"
 msgid "Sign in to continue"
 msgstr "続けるにはサインインしてください"
 
+#: src
+msgid "Sign in to Google Antigravity again in Settings → Intelligence."
+msgstr "「設定」→「AI」でGoogle Antigravityにもう一度サインインしてください。"
+
+#: src/product/cloud/cloud_api.rs
+msgid "Sign in to manage Cloud API & Connectors."
+msgstr "クラウドAPIとコネクタを管理するには、サインインしてください。"
+
+#: src/workspace/automation_runner.rs
+msgid "Sign in to run this automation"
+msgstr "この自動化を実行するにはサインインしてください"
+
+#: src/meeting/config.rs
+#: src/telemetry/reason.rs
+msgid "Sign in to use Anarlog AI"
+msgstr "Anarlog AIを使用するにはサインインしてください"
+
+#: src/meeting/config.rs
+msgid "Sign in to use Anarlog AI."
+msgstr "Anarlog AIを使用するにはサインインしてください。"
+
+#: src/meeting/subscription/loopback.rs
+msgid "Sign-in callback listener failed: {error}"
+msgstr "サインインのコールバックリスナーが失敗しました：{error}"
+
+#: src/product/cloud/auth.rs
+msgid "Sign-in code expired or was already used. Start sign-in again"
+msgstr "サインインコードの有効期限が切れているか、すでに使用されています。もう一度サインインを開始してください"
+
+#: src/product/cloud/auth.rs
+msgid "Sign-in request expired or belongs to another device"
+msgstr "サインインリクエストの有効期限が切れているか、別のデバイスのものです"
+
+#: src/product/cloud/auth.rs
+msgid "Sign-in request is no longer valid. Start sign-in again"
+msgstr "サインインリクエストが無効になりました。もう一度サインインを開始してください"
+
+#: src/meeting/subscription/loopback.rs
+msgid "Sign-in timed out. Try connecting again."
+msgstr "サインインがタイムアウトしました。もう一度接続をお試しください。"
+
+#: src/meeting/subscription/loopback.rs
+msgid "Sign-in was declined or failed."
+msgstr "サインインが拒否されたか、失敗しました。"
+
+#: src/workspace/automation_runner.rs
+msgid "Skipped: note already has content"
+msgstr "スキップ：ノートにはすでに内容があります"
+
+#: src/product/locale.rs
+#: src/workspace/icons/catalog/emoji.tsv
+msgid "Slovak"
+msgstr "スロバキア語"
+
+#: src/product/locale.rs
+msgid "Slovenian"
+msgstr "スロベニア語"
+
+#: src/application/startup.rs
+msgid "Some notes and recordings are still in {from}, a storage folder from an earlier version of Anarlog, and haven't finished moving into {to}. This version doesn't move files, so both folders were left unchanged. Contact support for help finishing the move."
+msgstr "一部のノートと録音が、以前のバージョンのAnarlogで使われていた保存フォルダ（{from}）に残っており、{to}への移動が完了していません。このバージョンではファイルを移動しないため、どちらのフォルダも変更していません。移動を完了するには、サポートにお問い合わせください。"
+
 #: src/workspace/open_note/home.rs
 msgid "Some of this note's recordings or files aren't on this device, so it stays in Personal."
 msgstr "このノートの録音やファイルの一部がこのデバイスにないため、「個人」に残ります。"
@@ -7191,6 +9930,33 @@ msgstr "このノートの録音やファイルの一部がこのデバイスに
 #: src/product/cloud/sharing.rs
 msgid "Some recipients don't have access to this note yet. Invite them, then email the notes."
 msgstr "一部の受信者はまだこのノートにアクセスできません。招待してから、ノートをメールで送信してください。"
+
+#: src/product/locale.rs
+#: src/product/provider_catalog.rs
+msgid "Spanish"
+msgstr "スペイン語"
+
+#: src/dictation/mod.rs
+msgid "Speech-to-text is still starting."
+msgstr "音声認識を起動中です。"
+
+#: src/dictation/mod.rs
+msgid "Speech-to-text is still starting. Try again."
+msgstr "音声認識を起動中です。もう一度お試しください。"
+
+#: src/platform/shortcuts.rs
+msgid "Start or stop Anarlog recording"
+msgstr "Anarlogの録音を開始または停止"
+
+#: src/application.rs
+#: src/application/lifecycle.rs
+#: src/application/meeting_schedule.rs
+msgid "Started"
+msgstr "開始済み"
+
+#: src
+msgid "Starting soon"
+msgstr "まもなく開始"
 
 #: src/application/lifecycle.rs
 msgid "Stop and Quit"
@@ -7212,9 +9978,55 @@ msgstr "先にこのノートの共有を停止してください。"
 msgid "Stop the recording before moving this note."
 msgstr "このノートを移動する前に、録音を停止してください。"
 
+#: src/product/cloud/sync.rs
+msgid "Stored recovery key is invalid"
+msgstr "保存されている復旧キーが無効です"
+
+#: src/product/cloud/auth.rs
+msgid "Stored session is invalid. Sign out to clear it"
+msgstr "保存されているセッションが無効です。消去するには、サインアウトしてください"
+
+#: src/meeting/upload.rs
+msgid "STT connection is not available. Please configure your speech-to-text provider."
+msgstr "STT接続を利用できません。音声認識プロバイダーを設定してください。"
+
+#: src/meeting/subscription.rs
+msgid "Subscription refresh did not return access."
+msgstr "サブスクリプションの更新で、アクセス権が返されませんでした。"
+
 #: src/product/navigation.rs
 msgid "Summaries and chat"
 msgstr "要約とチャット"
+
+#: src/meeting/ai.rs
+#: src/telemetry/reason.rs
+msgid "Summary context exceeds the bounded provider input."
+msgstr "要約のコンテキストが、プロバイダーへの入力の上限を超えています。"
+
+#: src/workspace/open_note/summary.rs
+msgid "Summary generation is not ready yet."
+msgstr "要約を生成する準備がまだできていません。"
+
+#: src/workspace/proposals.rs
+msgid "Summary not found"
+msgstr "要約が見つかりません"
+
+#: src/meeting/ai.rs
+msgid "Summary provider returned an unexpected tool call."
+msgstr "要約プロバイダーから予期しないツール呼び出しが返されました。"
+
+#: src/meeting/ai.rs
+#: src/telemetry/reason.rs
+msgid "Summary provider returned no content; existing summary preserved."
+msgstr "要約のプロバイダーから内容が返されませんでした。既存の要約は保持されています。"
+
+#: src/application/startup.rs
+msgid "Support:"
+msgstr "サポート："
+
+#: src/product/locale.rs
+msgid "Swedish"
+msgstr "スウェーデン語"
 
 #: src/workspace/open_note/home.rs
 msgid "Synced to your devices, end-to-end encrypted."
@@ -7224,11 +10036,109 @@ msgstr "エンドツーエンドで暗号化され、お使いのデバイスに
 msgid "Syncs to your devices when Cloud Sync is on."
 msgstr "クラウド同期がオンのとき、お使いのデバイスに同期されます。"
 
+#: src/dictation/insertion.rs
+#: src/platform/permissions.rs
+msgid "System & App Protection Override"
+msgstr "システムとアプリの保護の上書き"
+
+#: src/product/onboarding/view/sections.rs
+msgid "System Audio"
+msgstr "システムオーディオ"
+
+#: src/platform/permissions.rs
+msgid "System audio recording denied in System Settings"
+msgstr "「システム設定」でシステムオーディオの録音が拒否されています"
+
+#: src/product/account_view.rs
+msgid "System-wide dictation"
+msgstr "システム全体での音声入力"
+
+#: src/editor/model.rs
+msgid "Table cell has no paragraph"
+msgstr "表のセルに段落がありません"
+
+#: src/product/locale.rs
+msgid "Tamil"
+msgstr "タミル語"
+
 #: src/application.rs
 #: src/application/lifecycle.rs
 #: src/application/lock.rs
 msgid "Task"
 msgstr "タスク"
+
+#: src/editor/menu.rs
+msgid "Task List"
+msgstr "タスクリスト"
+
+#: src/product/locale.rs
+msgid "Telugu"
+msgstr "テルグ語"
+
+#: src/application.rs
+#: src/application/instruction.rs
+#: src/application/lifecycle.rs
+msgid "Text"
+msgstr "テキスト"
+
+#: src/editor/document.rs
+msgid "Text is missing"
+msgstr "テキストがありません"
+
+#: src/editor/document.rs
+msgid "Text must be a string"
+msgstr "テキストは文字列である必要があります"
+
+#: src/editor/document.rs
+msgid "Text offset is outside the document"
+msgstr "テキストのオフセットがドキュメントの外にあります"
+
+#: src/editor/document.rs
+msgid "Text position is out of range"
+msgstr "テキストの位置が範囲外です"
+
+#: src/product/locale.rs
+#: src/workspace/icons/catalog/emoji.tsv
+msgid "Thai"
+msgstr "タイ語"
+
+#: src/dictation/insertion/linux.rs
+msgid "The app did not insert the full dictation. Review the field or copy the transcript from Settings > Dictation."
+msgstr "アプリに音声入力の全文が挿入されませんでした。フィールドを確認するか、「設定」>「音声入力」から文字起こしをコピーしてください。"
+
+#: src/application_services.rs
+#: src/main.rs
+msgid "The application data directory is unavailable"
+msgstr "アプリケーションのデータディレクトリを利用できません"
+
+#: src
+msgid "The audio file format is not supported. Please try a different file."
+msgstr "この音声ファイル形式には対応していません。別のファイルをお試しください。"
+
+#: src/product/local/developers.rs
+msgid "The CLI is not included in this build of Anarlog."
+msgstr "このAnarlogビルドにはCLIが含まれていません。"
+
+#: src
+msgid "The download doesn't match the size and checksum Google published, so it wasn't used."
+msgstr "ダウンロードしたファイルがGoogleの公開しているサイズとチェックサムに一致しないため、使用されませんでした。"
+
+#: src/editor/pane/conflict.rs
+msgid "The draft changed meanwhile; choose again."
+msgstr "その間に下書きが変更されました。もう一度選択してください。"
+
+#: src/editor/model.rs
+msgid "The first list item has no preceding item to nest under"
+msgstr "最初のリスト項目には、入れ子にできる前の項目がありません"
+
+#: src/dictation/insertion/linux.rs
+#: src/dictation/mod.rs
+msgid "The focused field changed. Copy your last dictation from Settings > Dictation."
+msgstr "フォーカスされているフィールドが変わりました。「設定」>「音声入力」から前回の音声入力をコピーしてください。"
+
+#: src/dictation/insertion/windows.rs
+msgid "The focused text field changed. Copy your last dictation from Settings > Dictation."
+msgstr "フォーカスされているテキストフィールドが変わりました。「設定」>「音声入力」から前回の音声入力をコピーしてください。"
 
 #: src/application.rs
 msgid "The interrupted recording could not be discarded: {error}"
@@ -7238,13 +10148,41 @@ msgstr "中断された録音を破棄できませんでした：{error}"
 msgid "The interrupted recording in “{title}” could not be recovered"
 msgstr "「{title}」の中断された録音を復旧できませんでした"
 
+#: src/meeting/litellm.rs
+msgid "The LiteLLM gateway or its upstream provider failed."
+msgstr "LiteLLMゲートウェイまたはそのアップストリームのプロバイダーでエラーが発生しました。"
+
+#: src/meeting/config.rs
+msgid "The local model did not return a ready endpoint."
+msgstr "ローカルモデルから準備完了のエンドポイントが返されませんでした。"
+
+#: src
+msgid "The model's providers on OpenRouter are unavailable right now. Try again, or pick another model."
+msgstr "OpenRouter上のこのモデルのプロバイダーは現在利用できません。もう一度試すか、別のモデルを選んでください。"
+
+#: src/product/providers.rs
+msgid "The new API key is in the system keyring, but settings did not update. Press Save to finish."
+msgstr "新しいAPIキーはシステムのキーリングに保存されていますが、設定は更新されませんでした。完了するには「保存」を押してください。"
+
+#: src/platform/updater.rs
+msgid "The new app was not moved into place"
+msgstr "新しいアプリが所定の場所に移動されませんでした"
+
 #: src/workspace/shell.rs
 msgid "The new note was created and is available in the library. Save current edits before opening it."
 msgstr "新しいノートを作成しました。ライブラリから開けます。開く前に、現在の編集内容を保存してください。"
 
+#: src/meeting/subscription.rs
+msgid "The provider returned an invalid sign-in URL."
+msgstr "プロバイダーから無効なサインインURLが返されました。"
+
 #: src
 msgid "The record changed or was removed. Reload before saving."
 msgstr "レコードが変更されたか、削除されました。保存する前に再読み込みしてください。"
+
+#: src/platform/updater.rs
+msgid "The running app has no code signature to match"
+msgstr "実行中のアプリに照合するコード署名がありません"
 
 #: src
 msgid "The runtime is closed."
@@ -7254,10 +10192,68 @@ msgstr "ランタイムは終了しています。"
 msgid "The runtime is starting or its work queue is full. Wait for readiness or pending work."
 msgstr "ランタイムの起動中か、作業キューがいっぱいです。準備が整うか、保留中の作業が終わるまでお待ちください。"
 
+#: src/editor/pane.rs
+msgid "The saved base changed during merge. Both drafts retained; retry merge."
+msgstr "統合中に保存済みのベースが変更されました。両方の下書きは保持されています。統合を再試行してください。"
+
+#: src/meeting/litellm.rs
+msgid "The saved LiteLLM key belongs to a different gateway. Enter this gateway's virtual key in Settings → Intelligence."
+msgstr "保存されているLiteLLMキーは別のゲートウェイのものです。「設定」→「AI」で、このゲートウェイの仮想キーを入力してください。"
+
+#: src/product/local/whisper.rs
+msgid "The selected file is not a valid GGUF model"
+msgstr "選択したファイルは有効なGGUFモデルではありません"
+
+#: src/meeting/ai/condense.rs
+msgid "The selected model returned no notes for part of this meeting."
+msgstr "選択したモデルから、この会議の一部についてメモが返されませんでした。"
+
+#: src/product/cloud/cloud_api.rs
+msgid "The signed-in account changed during the request."
+msgstr "リクエスト中に、サインインしているアカウントが変更されました。"
+
 #: src/chat/mod.rs
 #: src/chat/tools_view.rs
 msgid "The summary changed after this edit, so its changes can't be shown. Its version history keeps earlier versions."
 msgstr "この編集の後に要約が変更されたため、変更内容を表示できません。以前のバージョンは要約のバージョン履歴に残っています。"
+
+#: src
+msgid "The update failed to install: authentication was cancelled"
+msgstr "アップデートをインストールできませんでした：認証がキャンセルされました"
+
+#: src
+msgid "The update failed to install: no graphical authentication agent (polkit, zenity, or kdialog) or passwordless sudo is available; install a graphical authentication agent or update Anarlog using `apt`"
+msgstr "アップデートをインストールできませんでした：グラフィカルな認証エージェント（polkit、zenity、kdialog）もパスワードなしのsudoも利用できません。グラフィカルな認証エージェントをインストールするか、`apt`を使ってAnarlogをアップデートしてください"
+
+#: src
+msgid "The update failed to install: sudo policy does not permit running apt noninteractively; update Anarlog using `apt`"
+msgstr "アップデートをインストールできませんでした：sudoのポリシーでaptを非対話的に実行することが許可されていません。`apt`を使ってAnarlogをアップデートしてください"
+
+#: src/platform/updater/deb.rs
+msgid "The update failed to install: {reason}"
+msgstr "アップデートをインストールできませんでした：{reason}"
+
+#: src/platform/updater/deb.rs
+msgid "The update failed to install: {reason} Run `sudo apt update`, then try the update again."
+msgstr "アップデートをインストールできませんでした：{reason} `sudo apt update`を実行してから、もう一度アップデートをお試しください。"
+
+#: src/application/lifecycle.rs
+msgid "The update feed didn't answer in time."
+msgstr "アップデートフィードが時間内に応答しませんでした。"
+
+#: src/platform/updater.rs
+msgid "The update isn't signed as this app; it was not installed"
+msgstr "このアップデートはこのアプリとして署名されていないため、インストールされませんでした"
+
+#: src/platform/updater/deb.rs
+msgid "The update needs system packages apt can't install, so Anarlog stays on its current version ({reason}). Run `sudo apt update`, then try the update again."
+msgstr "このアップデートにはaptでインストールできないシステムパッケージが必要なため、Anarlogは現在のバージョンのままです（{reason}）。`sudo apt update`を実行してから、もう一度アップデートをお試しください。"
+
+#: src/application.rs
+#: src/application/instruction.rs
+#: src/application/lifecycle.rs
+msgid "The {code} key is not supported for Wayland global shortcuts. Choose another key."
+msgstr "{code}キーはWaylandのグローバルショートカットでは使用できません。別のキーを選択してください。"
 
 #: src/application/lifecycle.rs
 msgid "There are currently no updates available."
@@ -7271,6 +10267,47 @@ msgstr "これらの変更は利用できなくなりました。"
 msgid "These people will get access to this note: {names}"
 msgstr "次のユーザーがこのノートにアクセスできるようになります：{names}"
 
+#: src/product/cloud/sync.rs
+msgid "This account already uses another recovery key. Use the key from your first device."
+msgstr "このアカウントはすでに別の復旧キーを使用しています。最初のデバイスのキーを使用してください。"
+
+#: src/application/account_refresh.rs
+#: src/product/cloud/transport.rs
+msgid "This account does not have permission"
+msgstr "このアカウントには権限がありません"
+
+#: src/dictation/insertion/linux.rs
+msgid "This app could not insert text. Copy your last dictation from Settings > Dictation."
+msgstr "このアプリにテキストを挿入できませんでした。「設定」>「音声入力」から前回の音声入力をコピーしてください。"
+
+#: src/dictation/insertion/linux.rs
+msgid "This app could not replace the selected text. Copy your last dictation from Settings > Dictation."
+msgstr "このアプリでは選択したテキストを置き換えられませんでした。「設定」>「音声入力」から前回の音声入力をコピーしてください。"
+
+#: src/platform/updater.rs
+msgid "This app isn't running from its app bundle"
+msgstr "このアプリはアプリバンドルから実行されていません"
+
+#: src/platform/updater.rs
+msgid "This app isn't running from its AppImage"
+msgstr "このアプリはAppImageから実行されていません"
+
+#: src/workspace/automation_runner.rs
+msgid "This automation already ran for the note"
+msgstr "この自動化はこのノートですでに実行されています"
+
+#: src/product/cloud/resources.rs
+msgid "This automation no longer exists"
+msgstr "この自動化はもう存在しません"
+
+#: src/platform/updater.rs
+msgid "This build can't update itself. Install the new version instead."
+msgstr "このビルドは自動でアップデートできません。代わりに新しいバージョンをインストールしてください。"
+
+#: src/platform/updater.rs
+msgid "This build doesn't update itself."
+msgstr "このビルドは自動でアップデートされません。"
+
 #: src/product/cloud/note_homes_view.rs
 #: src/workspace/open_note/home.rs
 msgid "This computer"
@@ -7282,9 +10319,30 @@ msgstr "このコンピュータ"
 msgid "this computer"
 msgstr "このコンピュータ"
 
+#: src/product/settings.rs
+msgid "This device preference also has a synced row. Resolve its ownership before saving."
+msgstr "このデバイスの設定には同期された行もあります。保存する前に、どちらに属するかを解決してください。"
+
+#: src/editor/pane.rs
+#: src/editor/pane/conflict.rs
+msgid "This document was removed remotely; local content retained."
+msgstr "このドキュメントはリモートで削除されました。ローカルの内容は保持されています。"
+
 #: src/chat/tools_view.rs
 msgid "This edit has no visible changes to show."
 msgstr "この編集には表示できる変更がありません。"
+
+#: src/workspace/edit_review.rs
+msgid "This edit is already being applied."
+msgstr "この編集はすでに適用中です。"
+
+#: src/dictation/mod.rs
+msgid "This field can't take dictation right now. Copy your last dictation from Settings > Dictation."
+msgstr "このフィールドには現在音声入力できません。「設定」>「音声入力」から前回の音声入力をコピーしてください。"
+
+#: src/dictation/insertion/windows.rs
+msgid "This field does not expose whether it is editable. Copy your last dictation from Settings > Dictation."
+msgstr "このフィールドは、編集可能かどうかを公開していません。「設定」>「音声入力」から前回の音声入力をコピーしてください。"
 
 #: src/workspace/contacts/list.rs
 #: src/workspace/contacts/mod.rs
@@ -7292,10 +10350,26 @@ msgstr "この編集には表示できる変更がありません。"
 msgid "This is me"
 msgstr "自分として設定"
 
+#: src/product/cloud/resources.rs
+msgid "This item is too large to share"
+msgstr "この項目は大きすぎるため共有できません"
+
 #: src/application.rs
 #: src/workspace/shell.rs
 msgid "This link scheme is not supported by the native preview."
 msgstr "このリンク形式はネイティブプレビューではサポートされていません。"
+
+#: src/meeting/litellm.rs
+msgid "This LiteLLM key can't use the selected model. Pick a model listed for the key, or ask your gateway admin for access."
+msgstr "このLiteLLMキーでは、選択したモデルを使用できません。キーで利用可能として表示されているモデルを選ぶか、ゲートウェイの管理者にアクセス権を依頼してください。"
+
+#: src/meeting/litellm.rs
+msgid "This LiteLLM key has used its budget."
+msgstr "このLiteLLMキーは予算を使い切りました。"
+
+#: src/meeting/litellm.rs
+msgid "This LiteLLM key has used its budget. Ask your gateway admin to raise it."
+msgstr "このLiteLLMキーは予算を使い切りました。ゲートウェイの管理者に予算の引き上げを依頼してください。"
 
 #: src/meeting/foundation.rs
 #: src/product/cloud/note_homes_view.rs
@@ -7308,6 +10382,42 @@ msgstr "このMac"
 #: src/product/onboarding/view/sections.rs
 msgid "this Mac"
 msgstr "このMac"
+
+#: src/meeting/foundation.rs
+msgid "This Mac does not support Apple Intelligence."
+msgstr "このMacはApple Intelligenceに対応していません。"
+
+#: src/meeting/ai/condense.rs
+#: src/meeting/subscription.rs
+msgid "This meeting is too long for the selected model to summarize. Choose a model with a larger context in Settings → Intelligence."
+msgstr "この会議は長すぎるため、選択したモデルでは要約できません。「設定」→「AI」で、より大きなコンテキストに対応したモデルを選択してください。"
+
+#: src/product/local/models.rs
+msgid "This model requires Apple Silicon; choose a cloud transcription provider on this platform"
+msgstr "このモデルにはAppleシリコンが必要です。このプラットフォームではクラウドの文字起こしプロバイダーを選択してください"
+
+#: src/editor/document.rs
+msgid "This node is preserved but cannot be edited"
+msgstr "このノードは保持されていますが、編集できません"
+
+#: src/meeting/recovery.rs
+msgid "This note is recording; stop it before discarding the interrupted audio."
+msgstr "このノートは録音中です。中断された音声を破棄する前に、録音を停止してください。"
+
+#: src/chat/tools_view.rs
+msgid "This note is shared, so this change can't be undone from chat. Its version history keeps earlier versions."
+msgstr "このノートは共有されているため、チャットからこの変更を元に戻すことはできません。以前のバージョンはノートのバージョン履歴に残っています。"
+
+#: src/meeting/store.rs
+#: src/workspace/notes.rs
+#: src/workspace/open_note/meeting_info.rs
+msgid "This note is unavailable"
+msgstr "このノートは利用できません"
+
+#: src/meeting/store.rs
+#: src/workspace/notes.rs
+msgid "This note is unavailable."
+msgstr "このノートは利用できません。"
 
 #: src/workspace/open_note/home.rs
 msgid "This note stays in Personal."
@@ -7327,9 +10437,73 @@ msgstr "このPC"
 msgid "this PC"
 msgstr "このPC"
 
+#: src
+msgid "This program isn't Google's antigravity-acp agent."
+msgstr "このプログラムはGoogleのantigravity-acpエージェントではありません。"
+
+#: src/workspace/proposals.rs
+msgid "This proposal is stale. The meeting changed after it was created."
+msgstr "この提案は古くなっています。提案の作成後に会議が変更されました。"
+
+#: src/meeting/config.rs
+msgid "This provider needs saved audio for batch transcription. Choose a live provider for Don’t save."
+msgstr "このプロバイダーで一括文字起こしを行うには、保存された音声が必要です。「保存しない」を使用する場合は、リアルタイム文字起こしのプロバイダーを選択してください。"
+
+#: src
+msgid "This recording has no audio to transcribe."
+msgstr "この録音には文字起こしできる音声がありません。"
+
+#: src
+msgid "This recording is too large for cloud transcription. Convert it to MP3 and try again."
+msgstr "この録音はクラウド文字起こしには大きすぎます。MP3に変換してから、もう一度お試しください。"
+
+#: src
+msgid "This recording is too large for cloud transcription. Split it into smaller files and try again."
+msgstr "この録音はクラウド文字起こしには大きすぎます。小さなファイルに分割してから、もう一度お試しください。"
+
+#: src
+msgid "This recording is too large for the selected transcription provider. Try another provider or split the recording."
+msgstr "この録音は、選択した文字起こしプロバイダーで処理するには大きすぎます。別のプロバイダーを試すか、録音を分割してください。"
+
+#: src/meeting/recovery.rs
+msgid "This recording's recovery state changed; its audio was left untouched."
+msgstr "この録音の復旧状態が変更されました。音声には変更を加えていません。"
+
 #: src/product/cloud/calls.rs
 msgid "This request changed. Start again on the new device."
 msgstr "このリクエストは変更されました。新しいデバイスでもう一度やり直してください。"
+
+#: src
+msgid "This request is too large for the selected OpenRouter model."
+msgstr "このリクエストは、選択したOpenRouterのモデルには大きすぎます。"
+
+#: src/meeting/context.rs
+msgid "This saved chat contains a part the native assistant cannot read; the original is preserved."
+msgstr "この保存されたチャットには、ネイティブアシスタントが読み取れない部分が含まれています。元の内容は保持されています。"
+
+#: src/editor/transcript.rs
+msgid "This segment changed elsewhere. Reconcile or discard your draft before saving."
+msgstr "このセグメントは別の場所で変更されました。保存する前に、下書きを調整するか破棄してください。"
+
+#: src/editor/transcript.rs
+msgid "This segment changed elsewhere. Reconcile or reload your draft before splitting."
+msgstr "このセグメントは別の場所で変更されました。分割する前に、下書きを調整するか再読み込みしてください。"
+
+#: src/editor/transform.rs
+msgid "This selection contains a future node; original content retained"
+msgstr "この選択範囲には新しいバージョンのノードが含まれています。元の内容は保持されています"
+
+#: src/product/sharing/shared_library.rs
+msgid "This shared folder has a path that can't be imported"
+msgstr "この共有フォルダには、インポートできないパスが含まれています"
+
+#: src/product/cloud/resources.rs
+msgid "This shared folder is invalid"
+msgstr "この共有フォルダは無効です"
+
+#: src/product/sharing/shared_library.rs
+msgid "This shared template is invalid"
+msgstr "この共有テンプレートは無効です"
 
 #: src/product/pages.rs
 #: src/recording_shortcut.rs
@@ -7342,13 +10516,79 @@ msgstr "このショートカットはすでに音声入力に使用されてい
 msgid "This shortcut is already used for meeting recording. Choose another shortcut."
 msgstr "このショートカットはすでに会議の録音に使用されています。別のショートカットを選択してください。"
 
+#: src/meeting/subscription.rs
+msgid "This sign-in code expired. Start connecting again."
+msgstr "このサインインコードは有効期限が切れました。もう一度接続を開始してください。"
+
+#: src/meeting/subscription.rs
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "This sign-in expired. Try connecting again."
+msgstr "このサインインは有効期限が切れました。もう一度接続をお試しください。"
+
+#: src/product/cloud/resources.rs
+msgid "This template no longer exists"
+msgstr "このテンプレートはもう存在しません"
+
+#: src/dictation/insertion/windows.rs
+msgid "This text field does not expose an accessibility identity."
+msgstr "このテキストフィールドは、アクセシビリティ用の識別情報を公開していません。"
+
+#: src/application/lifecycle.rs
+msgid "This update is no longer available."
+msgstr "このアップデートは利用できなくなりました。"
+
+#: src/product/cloud/sync.rs
+#: src/product/cloud/sync_view.rs
+msgid "This version can no longer sync"
+msgstr "このバージョンでは同期できなくなりました"
+
+#: src
+msgid "This version of Google Antigravity doesn't offer Google sign-in."
+msgstr "このバージョンのGoogle Antigravityは、Googleサインインに対応していません。"
+
 #: src/product/insights.rs
 msgid "Thursday"
 msgstr "木曜日"
 
+#: src/platform/shortcuts.rs
+msgid "Timed out creating a desktop global shortcut session."
+msgstr "デスクトップのグローバルショートカットセッションの作成がタイムアウトしました。"
+
+#: src/platform/shortcuts.rs
+msgid "Timed out subscribing to desktop global shortcut events."
+msgstr "デスクトップのグローバルショートカットイベントの購読がタイムアウトしました。"
+
+#: src/platform/shortcuts.rs
+msgid "Timed out subscribing to desktop shortcut session closure."
+msgstr "デスクトップのショートカットセッション終了の購読がタイムアウトしました。"
+
+#: src/application.rs
+msgid "Title save failed."
+msgstr "タイトルを保存できませんでした。"
+
 #: src/product/navigation.rs
 msgid "Todo"
 msgstr "ToDo"
+
+#: src/product/cloud/transport.rs
+msgid "Too many requests. Please try again later"
+msgstr "リクエストが多すぎます。しばらくしてからもう一度お試しください"
+
+#: src/meeting/ai.rs
+msgid "Tool history exceeds the bounded provider input."
+msgstr "ツールの履歴がプロバイダーの入力上限を超えています。"
+
+#: src/meeting/ai.rs
+msgid "Tool output exceeds context limit."
+msgstr "ツールの出力がコンテキストの上限を超えています。"
+
+#: src/product/local/whisper.rs
+msgid "transcribe.cpp GGUF models are not supported yet. Select a whisper.cpp .bin model instead"
+msgstr "transcribe.cppのGGUFモデルにはまだ対応していません。代わりにwhisper.cppの.binモデルを選択してください"
+
+#: src/meeting/model.rs
+msgid "Transcript backlog exceeded its safe memory bounds."
+msgstr "文字起こしの未処理データが安全なメモリ上限を超えました。"
 
 #: src/editor/transcript.rs
 msgid "Transcript cleared"
@@ -7358,13 +10598,105 @@ msgstr "文字起こしを消去しました"
 msgid "Transcript copied to clipboard"
 msgstr "文字起こしをクリップボードにコピーしました"
 
+#: src/meeting/store.rs
+msgid "Transcript exceeds the bounded snapshot limit; original preserved."
+msgstr "文字起こしがスナップショットの上限を超えています。元の内容は保持されています。"
+
+#: src/meeting/capture.rs
+msgid "Transcript is incomplete and this provider has no batch recovery adapter."
+msgstr "文字起こしが不完全で、このプロバイダーには一括処理で復旧するためのアダプターがありません。"
+
+#: src/product/local/data.rs
+msgid "Transcript must be text or segments; original file is unchanged"
+msgstr "文字起こしはテキストまたはセグメントである必要があります。元のファイルは変更されていません"
+
+#: src/product/local/data.rs
+msgid "Transcript segment lacks text"
+msgstr "文字起こしのセグメントにテキストがありません"
+
+#: src
+msgid "Transcription failed (internal task error)."
+msgstr "文字起こしに失敗しました（内部タスクエラー）。"
+
 #: src/product/insights.rs
 msgid "Tuesday"
 msgstr "火曜日"
 
+#: src/product/locale.rs
+msgid "Turkish"
+msgstr "トルコ語"
+
+#: src/product/locale.rs
+msgid "Ukrainian"
+msgstr "ウクライナ語"
+
+#: src/product/local/models.rs
+msgid "Unavailable on this platform"
+msgstr "このプラットフォームでは利用できません"
+
+#: src/product/cloud/auth.rs
+msgid "Unexpected sign-in callback"
+msgstr "予期しないサインインのコールバックです"
+
+#: src/product/local/data.rs
+msgid "Unknown canonical export version"
+msgstr "標準形式のエクスポートのバージョンが不明です"
+
+#: src/product/local/models.rs
+msgid "Unknown or unsupported model"
+msgstr "不明またはサポートされていないモデルです"
+
+#: src/meeting/subscription.rs
+msgid "Unknown subscription provider."
+msgstr "不明なサブスクリプションプロバイダーです。"
+
+#: src/product/account_view.rs
+msgid "Unlimited on-device transcription"
+msgstr "無制限のオンデバイス文字起こし"
+
+#: src/application/lock.rs
+msgid "unlock this note"
+msgstr "このノートのロックを解除"
+
+#: src/meeting/store.rs
+msgid "Unlock this note before clearing its transcript."
+msgstr "文字起こしを消去する前に、このノートのロックを解除してください。"
+
 #: src/product/onboarding/view/sections.rs
 msgid "Unmute"
 msgstr "ミュート解除"
+
+#: src/editor/pane.rs
+msgid "Unsaved changes: Competing note was removed. Draft retained; retry save to create this note."
+msgstr "未保存の変更：競合していたノートが削除されました。下書きは保持されています。このノートを作成するには、保存を再試行してください。"
+
+#: src/editor/pane.rs
+msgid "Unsaved changes: Draft retained; retry or resolve the external revision."
+msgstr "未保存の変更：下書きは保持されています。再試行するか、外部のリビジョンとの競合を解決してください。"
+
+#: src/editor/model.rs
+msgid "Unsupported block atom"
+msgstr "サポートされていないブロックアトムです"
+
+#: src/editor/model.rs
+msgid "Unsupported inline atom"
+msgstr "サポートされていないインラインアトムです"
+
+#: src/editor/model.rs
+msgid "Unsupported metadata command"
+msgstr "サポートされていないメタデータコマンドです"
+
+#: src/editor/pane.rs
+msgid "Unsupported remote format retained; local document unchanged"
+msgstr "サポートされていないリモートの形式を保持しました。ローカルのドキュメントは変更されていません"
+
+#: src/editor/clipboard.rs
+msgid "Unsupported rich clipboard format. Use explicit plain-text paste."
+msgstr "サポートされていないリッチクリップボード形式です。プレーンテキストとして明示的に貼り付けてください。"
+
+#: src/editor/model.rs
+msgid "Unsupported wrapping command"
+msgstr "サポートされていない囲みコマンドです"
 
 #: src
 msgid "Unsupported: {reason}"
@@ -7386,6 +10718,10 @@ msgstr "CRMを更新"
 msgid "Update CRM after meetings"
 msgstr "会議後にCRMを更新"
 
+#: src
+msgid "Update deferred until the meeting ends"
+msgstr "会議が終了するまでアップデートを延期しました"
+
 #: src/application/lifecycle.rs
 msgid "Update Failed"
 msgstr "アップデートに失敗しました"
@@ -7399,6 +10735,26 @@ msgstr "v{version}のアップデートがあります！"
 msgid "Updated"
 msgstr "更新済み"
 
+#: src/product/locale.rs
+msgid "Urdu"
+msgstr "ウルドゥー語"
+
+#: src/product/account_view.rs
+msgid "Usage and audit visibility"
+msgstr "使用状況と監査の可視化"
+
+#: src/editor/model.rs
+msgid "Use a catalogued attachment ID; local paths must not enter stored documents"
+msgstr "カタログに登録された添付ファイルIDを使用してください。保存するドキュメントにローカルパスを含めることはできません"
+
+#: src/workspace/chat_folders.rs
+msgid "Use a relative folder path without empty, . or .. segments"
+msgstr "空の要素や「.」「..」を含まない相対フォルダパスを使用してください"
+
+#: src/product/providers.rs
+msgid "Use HTTPS, or HTTP on a local network, without embedded credentials."
+msgstr "認証情報を埋め込まずに、HTTPS、またはローカルネットワーク上のHTTPを使用してください。"
+
 #: src/product/providers.rs
 msgid "Use Intelligence key"
 msgstr "「AI」のキーを使用"
@@ -7406,6 +10762,11 @@ msgstr "「AI」のキーを使用"
 #: src/product/onboarding/view/sections.rs
 msgid "Use on-device AI"
 msgstr "オンデバイスAIを使用"
+
+#: src/meeting/config.rs
+#: src/product/providers.rs
+msgid "Use the HTTPS endpoint at api.scaleway.ai."
+msgstr "api.scaleway.aiのHTTPSエンドポイントを使用してください。"
 
 #: src/meeting/upload.rs
 msgid "Using a batch transcription provider"
@@ -7431,6 +10792,38 @@ msgstr "認証"
 msgid "Verify {domain}"
 msgstr "{domain}を認証"
 
+#: src/product/locale.rs
+msgid "Vietnamese"
+msgstr "ベトナム語"
+
+#: src/product/providers.rs
+msgid "Virtual key removed. Summaries, chat and Voice now call this gateway without a key."
+msgstr "仮想キーを削除しました。今後、要約、チャット、「音声」はキーなしでこのゲートウェイを呼び出します。"
+
+#: src/product/providers.rs
+msgid "Voice no longer uses the OpenRouter key from Intelligence."
+msgstr "「音声」では「AI」のOpenRouterキーを使用しなくなりました。"
+
+#: src/product/providers.rs
+msgid "Voice now uses the OpenRouter key and region from Intelligence."
+msgstr "「音声」で「AI」のOpenRouterキーとリージョンを使用するようになりました。"
+
+#: src/dictation/recorder.rs
+msgid "voice recording failed: {error}"
+msgstr "音声の録音に失敗しました：{error}"
+
+#: src/editor/pane.rs
+msgid "Wait for the current attachment import before adding another file."
+msgstr "別のファイルを追加する前に、現在の添付ファイルのインポートが完了するまでお待ちください。"
+
+#: src/editor/pane.rs
+msgid "Wait for the current attachment import before pasting another image."
+msgstr "別の画像を貼り付ける前に、現在の添付ファイルのインポートが完了するまでお待ちください。"
+
+#: src/product/providers.rs
+msgid "Wait for the current change to finish, then choose the model again."
+msgstr "現在の変更が完了するのを待ってから、もう一度モデルを選択してください。"
+
 #: src/workspace/shell.rs
 msgid "Wait for the recording to finish saving before moving this note."
 msgstr "このノートを移動する前に、録音の保存が完了するまでお待ちください。"
@@ -7443,6 +10836,30 @@ msgstr "DNSの反映待ち"
 msgid "Waiting for its files to leave cloud backup."
 msgstr "ファイルがクラウドバックアップから削除されるのを待っています。"
 
+#: src/product/cloud/sync.rs
+msgid "Waiting for workspace encryption approval"
+msgstr "ワークスペースの暗号化の承認を待っています"
+
+#: src
+msgid "Watch exceeds 1000 rows or 16 MiB; paginate the query"
+msgstr "項目が1000件を超えているか、データが16 MiBを超えているため、表示できません"
+
+#: src/platform/shortcuts.rs
+msgid "Wayland global shortcut setup failed: {error}"
+msgstr "Waylandのグローバルショートカットを設定できませんでした：{error}"
+
+#: src/meeting/tool_search.rs
+msgid "Web search could not be reached."
+msgstr "ウェブ検索に接続できませんでした。"
+
+#: src/meeting/tool_search.rs
+msgid "Web search returned an invalid response."
+msgstr "ウェブ検索から無効な応答が返されました。"
+
+#: src/product/local/webhooks.rs
+msgid "webhook '{id}' not found"
+msgstr "Webhook「{id}」が見つかりません"
+
 #: src/product/insights.rs
 msgid "Wednesday"
 msgstr "水曜日"
@@ -7452,6 +10869,10 @@ msgstr "水曜日"
 #: src/product/local/mod.rs
 msgid "Welcome"
 msgstr "ようこそ"
+
+#: src
+msgid "What:"
+msgstr "予定："
 
 #: src/workspace/automations/view.rs
 msgid "When to generate"
@@ -7463,6 +10884,22 @@ msgstr "生成タイミング"
 msgid "Where notes are kept"
 msgstr "ノートの保存先"
 
+#: src
+msgid "Where:"
+msgstr "場所："
+
+#: src
+msgid "Who:"
+msgstr "参加者："
+
+#: src/dictation/insertion/windows.rs
+msgid "Windows blocked the dictation. Elevated apps may block text insertion. Copy your last dictation from Settings > Dictation."
+msgstr "Windowsが音声入力をブロックしました。管理者権限で実行されているアプリでは、テキストの挿入がブロックされることがあります。「設定」>「音声入力」から前回の音声入力をコピーしてください。"
+
+#: src/dictation/insertion/windows.rs
+msgid "Windows could not insert the entire dictation. Check the field before copying your last dictation. Elevated apps may block text insertion."
+msgstr "Windowsが音声入力の全文を挿入できませんでした。前回の音声入力をコピーする前に、フィールドを確認してください。管理者権限で実行されているアプリでは、テキストの挿入がブロックされることがあります。"
+
 #: src/workspace/open_note/header.rs
 msgid "with"
 msgstr "参加者："
@@ -7471,6 +10908,11 @@ msgstr "参加者："
 #: src/product/local/view.rs
 msgid "Working…"
 msgstr "処理中…"
+
+#: src/product/cloud/teams.rs
+#: src/product/cloud/teams_view.rs
+msgid "Workspace request failed"
+msgstr "ワークスペースのリクエストに失敗しました"
 
 #: src/workspace/automations/mod.rs
 msgid "Write to empty note"
@@ -7482,6 +10924,10 @@ msgstr "空のノートに書き込む"
 msgid "Yes"
 msgstr "はい"
 
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "You signed in with a different ChatGPT account than the one you picked, so nothing changed. Choose Use another account to add it. {message}"
+msgstr "選択したものとは別のChatGPTアカウントでサインインしたため、何も変更されていません。そのアカウントを追加するには「別のアカウントを使用」を選択してください。{message}"
+
 #: src/product/cloud/sharing.rs
 msgid "You've reached today's email limit. Try again tomorrow."
 msgstr "本日のメール送信上限に達しました。明日もう一度お試しください。"
@@ -7490,9 +10936,57 @@ msgstr "本日のメール送信上限に達しました。明日もう一度お
 msgid "Your Anarlog data is ready on this device."
 msgstr "このデバイスでAnarlogのデータを利用する準備ができました。"
 
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "Your ChatGPT plan can't be used in Anarlog for this account or workspace."
+msgstr "このアカウントまたはワークスペースでは、お使いのChatGPTプランをAnarlogで使用できません。"
+
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "Your current ChatGPT connection is unchanged."
+msgstr "現在のChatGPTとの接続は変更されていません。"
+
+#: src/application/startup.rs
+msgid "Your data was updated by a newer version of Anarlog, such as Anarlog Nightly, and this version cannot open it yet. Your existing data was left unchanged. Install the latest version of Anarlog, or keep using the newer app until this version catches up."
+msgstr "データがAnarlog Nightlyなどの新しいバージョンのAnarlogで更新されたため、このバージョンではまだ開けません。このバージョンでは既存のデータを変更していません。最新バージョンのAnarlogをインストールするか、このバージョンが対応するまで新しいバージョンのアプリを引き続きご利用ください。"
+
+#: src/dictation/mod.rs
+#: src/recording_shortcut.rs
+msgid "Your desktop closed the global shortcut session. Retry setup to reconnect."
+msgstr "デスクトップ環境がグローバルショートカットのセッションを終了しました。再接続するには、セットアップを再試行してください。"
+
+#: src/dictation/mod.rs
+#: src/recording_shortcut.rs
+msgid "Your desktop did not assign a key for the recording shortcut. Retry setup and approve it in the system prompt."
+msgstr "デスクトップ環境が録音ショートカットにキーを割り当てませんでした。セットアップを再試行し、システムの確認画面で承認してください。"
+
+#: src/platform/shortcuts.rs
+msgid "Your desktop did not keep the dictation shortcut active. Retry setup and approve all shortcuts in the system prompt."
+msgstr "デスクトップ環境で音声入力ショートカットが有効なまま維持されませんでした。セットアップを再試行し、システムの確認画面ですべてのショートカットを承認してください。"
+
+#: src/platform/shortcuts.rs
+msgid "Your desktop did not keep the meeting recording shortcut active. Retry setup and approve all shortcuts in the system prompt."
+msgstr "デスクトップ環境で会議録音ショートカットが有効なまま維持されませんでした。セットアップを再試行し、システムの確認画面ですべてのショートカットを承認してください。"
+
+#: src/platform/shortcuts.rs
+msgid "Your desktop did not keep your active global shortcuts bound. Retry setup and approve all shortcuts in the system prompt."
+msgstr "デスクトップ環境で、有効なグローバルショートカットの割り当てが維持されませんでした。セットアップを再試行し、システムの確認画面ですべてのショートカットを承認してください。"
+
+#: src
+msgid "Your OpenRouter credits or this key's spending limit ran out. Add credits or raise the key's limit on openrouter.ai."
+msgstr "OpenRouterのクレジットを使い切ったか、このキーの利用上限に達しました。openrouter.aiでクレジットを追加するか、キーの上限を引き上げてください。"
+
 #: src/product/cloud/note_homes_view.rs
 msgid "Your plan doesn't include sync. Notes kept only on {device} aren't synced or backed up. You can set new notes back to Personal; this doesn't turn on sync or move existing notes."
 msgstr "ご利用のプランには同期が含まれていません。{device}にのみ保存されたノートは同期もバックアップもされません。新しいノートの保存先を「個人」に戻すことはできますが、それによって同期がオンになったり、既存のノートが移動したりすることはありません。"
+
+#: src/product/cloud/sync.rs
+msgid "Your plan's sync device limit is reached. Replace or remove another device to sync here."
+msgstr "プランで同期できるデバイス数の上限に達しました。このデバイスで同期するには、別のデバイスを置き換えるか削除してください。"
+
+#: src/application/account_refresh.rs
+#: src/product/cloud/transport.rs
+#: src/product/crm.rs
+msgid "Your session has expired. Sign in again"
+msgstr "セッションの有効期限が切れました。もう一度サインインしてください"
 
 #: src/product/cloud/teams_view.rs
 msgid "{0} is verified."
@@ -7503,16 +10997,44 @@ msgid "{0} minutes before start"
 msgstr "開始の{0}分前"
 
 #: src
+msgid "{agent} was not found on this machine."
+msgstr "このマシンで{agent}が見つかりませんでした。"
+
+#: src
 msgid "{command} replaced; previous file kept at {path}"
 msgstr "{command}を置き換えました。以前のファイルは{path}に保持されています"
 
+#: src/product/providers.rs
+msgid "{error}. Draft retained; reload to resolve a concurrent change."
+msgstr "{error} — 下書きは保持されています。同時に行われた変更を解決するには、再読み込みしてください。"
+
+#: src/product/providers.rs
+msgid "{label} didn't start downloading. Try again."
+msgstr "{label}のダウンロードが開始されませんでした。もう一度お試しください。"
+
 #: src
-msgid "{day}, {time}"
-msgstr "{day} {time}"
+msgid "{message} Anarlog couldn't check your current ChatGPT connection, so it didn't sign out of that sign-in."
+msgstr "{message}Anarlogは現在のChatGPTとの接続を確認できなかったため、そのサインインからサインアウトしませんでした。"
+
+#: src
+msgid "{message} Anarlog signed out of that ChatGPT sign-in."
+msgstr "{message}AnarlogはそのChatGPTのサインインからサインアウトしました。"
+
+#: src
+msgid "{message} ChatGPT didn't confirm Anarlog was signed out of that sign-in. You can remove Anarlog in that account's ChatGPT Settings."
+msgstr "{message}そのサインインからAnarlogがサインアウトされたことをChatGPT側で確認できませんでした。そのアカウントのChatGPTの設定からAnarlogを削除できます。"
+
+#: src
+msgid "{message} ChatGPT didn't confirm Anarlog was signed out of that sign-in. Your current ChatGPT connection is unchanged."
+msgstr "{message}そのサインインからAnarlogがサインアウトされたことをChatGPT側で確認できませんでした。現在のChatGPTとの接続は変更されていません。"
 
 #: src
 msgid "{message} Previous file kept at {path}."
 msgstr "{message}以前のファイルは{path}に保持されています。"
+
+#: src
+msgid "{message} Your current ChatGPT connection is unchanged."
+msgstr "{message}現在のChatGPTとの接続は変更されていません。"
 
 #: src
 msgid "{model} is not available for batch transcription. Using on-device transcription instead."
@@ -7525,6 +11047,18 @@ msgstr "{model}は一括文字起こしに使用できないため、代わり�
 #: src
 msgid "{model} is not available for batch transcription. Using Soniqo batch transcription instead."
 msgstr "{model}は一括文字起こしに使用できないため、代わりにSoniqoの一括文字起こしを使用します。"
+
+#: src/product/integrations.rs
+msgid "{name} sign-in timed out. Try again."
+msgstr "{name}のサインインがタイムアウトしました。もう一度お試しください。"
+
+#: src
+msgid "{provider} sign-in was cancelled, but previous settings could not be restored ({error})."
+msgstr "{provider}のサインインはキャンセルされましたが、以前の設定を復元できませんでした（{error}）。"
+
+#: src
+msgid "{provider} transcription timed out after {seconds} seconds."
+msgstr "{provider}での文字起こしが{seconds}秒後にタイムアウトしました。"
 
 #: src/workspace/open_note.rs
 msgid "{title} copied to clipboard"

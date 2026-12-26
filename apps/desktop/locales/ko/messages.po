@@ -25,6 +25,34 @@ msgstr "(기본값)"
 msgid "(Unavailable — using current default)"
 msgstr "(사용할 수 없음 — 현재 기본값 사용 중)"
 
+#: src/workspace/calendar_sidebar.rs
+msgid "Add label"
+msgstr "라벨 추가"
+
+#: src/workspace/calendar_sidebar.rs
+msgid "Could not save the label."
+msgstr "라벨을 저장하지 못했어요."
+
+#: src/workspace/calendar_sidebar.rs
+msgid "Edit label"
+msgstr "라벨 편집"
+
+#: src/product/pages.rs
+msgid "Full width"
+msgstr "전체 너비"
+
+#: src/workspace/calendar_sidebar.rs
+msgid "Label"
+msgstr "라벨"
+
+#: src/workspace/calendar_sidebar.rs
+msgid "Leave blank to show the original name."
+msgstr "비워 두면 원래 이름이 표시돼요."
+
+#: src/workspace/calendar_sidebar.rs
+msgid "e.g. Work or Personal"
+msgstr "예: 업무 또는 개인"
+
 #: src/product/providers.rs
 msgid "API key"
 msgstr "API 키"
@@ -100,6 +128,10 @@ msgstr "이 폴더 공유"
 #: src/product/providers.rs
 msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
 msgstr "이미 결제 중인 플랜으로 로그인하세요. 요청은 해당 플랜의 사용 한도에 포함돼요."
+
+#: src/product/pages.rs
+msgid "Stretch note content across the window instead of matching the Ask anything bar."
+msgstr "노트 내용을 \"무엇이든 물어보세요\" 바의 너비에 맞추지 않고 창 전체 너비로 표시해요."
 
 #: src/product/providers.rs
 msgid "Subscription"
@@ -191,6 +223,10 @@ msgstr "{entryCount}개 선택됨"
 msgid "{months} months ago"
 msgstr "{months}개월 전"
 
+#: src/workspace/open_note/meeting_info.rs
+msgid "{day}, {time}"
+msgstr ""
+
 #: src/meeting/speaker.rs
 msgid "{name} (you)"
 msgstr "{name}(나)"
@@ -202,6 +238,14 @@ msgstr "선택한 기간의 대화 {total}개 중 {peakCount}개({share})가 이
 #: src/settings/general/billing.tsx
 msgid "{remaining} days left"
 msgstr "{remaining}일 남음"
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "{time} AM"
+msgstr ""
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "{time} PM"
+msgstr ""
 
 #: src/sidebar/toast/undo-delete-toast.tsx
 msgid "{title} deleted"
@@ -965,7 +1009,7 @@ msgstr "청사진"
 
 #: src/settings/general/camera-watermark.tsx
 msgid "Blur"
-msgstr ""
+msgstr "흐림 효과"
 
 #: src/product/pages.rs
 msgid "Body text"
@@ -1237,7 +1281,7 @@ msgstr "Google Drive 폴더 선택"
 
 #: src/templates/auto-form.tsx
 msgid "Choose how Auto structures and styles your summaries."
-msgstr "Auto 템플릿이 요약을 구성하는 방식과 스타일을 선택하세요."
+msgstr "자동 템플릿이 요약을 구성하는 방식과 스타일을 선택하세요."
 
 #: src/sidebar/settings-nav-groups.ts
 msgid "Choose how long recordings stay on this device."
@@ -1380,6 +1424,10 @@ msgstr "댓글"
 
 #: src/session-sharing/comments.tsx
 msgid "Comment"
+msgstr "댓글"
+
+#: src/product/cloud/panels.rs
+msgid "Comment entry"
 msgstr "댓글"
 
 #: src/session-sharing/comments.tsx
@@ -2139,7 +2187,7 @@ msgstr "무료 이용 기간 받기"
 #: src/settings/dictionary/index.tsx
 #: src/sidebar/automations.tsx
 msgid "Edit"
-msgstr ""
+msgstr "편집"
 
 #: src/application/chrome.rs
 #: src/native_events.rs
@@ -2148,7 +2196,7 @@ msgstr "편집"
 
 #: src/workspace/navigation.rs
 msgid "Edit page title"
-msgstr "편집"
+msgstr "수정안"
 
 #: src/session/components/outer-header/metadata/date.tsx
 msgid "Edit date"
@@ -3603,6 +3651,10 @@ msgstr "전사본이 없어요"
 msgid "None"
 msgstr ""
 
+#: src/workspace/open_note/summary.rs
+msgid "Not enough words recorded ({words}/{minimum} minimum)"
+msgstr ""
+
 #: src/settings/stats/insights.tsx
 msgid "Not available"
 msgstr "정보 없음"
@@ -4409,6 +4461,10 @@ msgstr ""
 msgid "Restore"
 msgstr "복원"
 
+#: src/application/chrome.rs
+msgid "Restore window"
+msgstr "이전 크기로 복원"
+
 #: src/settings/general/billing.tsx
 msgid "Resume"
 msgstr "재개"
@@ -4687,7 +4743,7 @@ msgstr "메시지 보내기"
 
 #: src/sidebar/settings-nav-groups.ts
 msgid "Send sanitized crash and error reports to help improve Anarlog."
-msgstr "Anarlog 개선을 위해 민감한 정보를 제거한 충돌 및 오류 보고서를 보내요."
+msgstr "Anarlog 개선을 위해 민감한 항목을 걸러낸 충돌 및 오류 보고서를 보내요."
 
 #: src/automations/starters.tsx
 msgid "Send the recap to the selected Slack channel."
@@ -5299,6 +5355,10 @@ msgstr "요약 생성 실패"
 msgid "Summary ready"
 msgstr "요약 준비 완료"
 
+#: src/workspace/open_note/summary.rs
+msgid "Summary wasn't generated"
+msgstr ""
+
 #: src/settings/general/week-start.tsx
 msgid "Sunday"
 msgstr "일요일"
@@ -5557,6 +5617,10 @@ msgstr "전사하는 중…"
 #: src/settings/automations/markdown-export-options.tsx
 msgid "Transcript"
 msgstr "전사본"
+
+#: src/workspace/open_note/summary.rs
+msgid "Transcript too short to summarize ({characters}/{minimum} characters minimum)"
+msgstr ""
 
 #: src/settings/ai/stt/index.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -5896,7 +5960,7 @@ msgstr "버전 기록"
 #: src/main/windows-title-bar.tsx
 #: src/settings/team/invitation-toast.tsx
 msgid "View"
-msgstr ""
+msgstr "보기"
 
 #: src/application/chrome.rs
 #: src/native_events.rs
@@ -5905,7 +5969,7 @@ msgstr "보기"
 
 #: src/editor/app_link.rs
 msgid "Saved view"
-msgstr "보기"
+msgstr "뷰"
 
 #: src/lock/gate.tsx
 msgid "View Anarlog"
@@ -6236,6 +6300,10 @@ msgstr "확대"
 msgid "Zoom out"
 msgstr "축소"
 
+#: src/application.rs
+msgid "A chat reply, attachment import or update save did not stop in time; retry quitting."
+msgstr "채팅 응답, 첨부 파일 가져오기 또는 업데이트 저장이 제때 중지되지 않았어요. 다시 종료해 보세요."
+
 #: src/workspace/automations/mod.rs
 msgid "A concise pre-meeting brief saved in the upcoming meeting's empty note."
 msgstr "예정된 회의의 빈 노트에 저장되는 간결한 회의 전 브리핑"
@@ -6243,6 +6311,34 @@ msgstr "예정된 회의의 빈 노트에 저장되는 간결한 회의 전 브�
 #: src/workspace/automations/mod.rs
 msgid "A CRM note with the meeting summary and action items on matched contacts."
 msgstr "일치하는 연락처에 회의 요약과 할 일이 담긴 CRM 메모"
+
+#: src/product/cloud/sync.rs
+msgid "A different recovery key already exists. It was not replaced"
+msgstr "다른 복구 키가 이미 있어요. 기존 키는 교체되지 않았어요"
+
+#: src/editor/document.rs
+msgid "A local attachment has no catalogued attachmentId. Draft retained; catalog the attachment before saving."
+msgstr "로컬 첨부 파일에 등록된 attachmentId가 없어요. 초안은 유지돼요. 저장하기 전에 첨부 파일을 등록하세요."
+
+#: src/workspace/chat_folders.rs
+msgid "A named folder is required"
+msgstr "이름이 있는 폴더가 필요해요"
+
+#: src/editor/pane/conflict.rs
+msgid "A newer remote revision arrived; choose again."
+msgstr "더 새로운 원격 버전이 도착했어요. 다시 선택하세요."
+
+#: src/product/cloud/resources.rs
+msgid "A note in this folder cannot be shared"
+msgstr "이 폴더에 공유할 수 없는 노트가 있어요"
+
+#: src/workspace/folders.rs
+msgid "A note in this folder has a path that can't be shared"
+msgstr "이 폴더에 경로 때문에 공유할 수 없는 노트가 있어요"
+
+#: src/product/sharing/shared_library.rs
+msgid "A note in this shared folder is nested too deeply to import"
+msgstr "이 공유 폴더에 너무 깊이 중첩되어 가져올 수 없는 노트가 있어요"
 
 #: src/application.rs
 #: src/application/lifecycle.rs
@@ -6256,6 +6352,26 @@ msgstr "참석자가 녹음을 거부해서 Anarlog가 듣기를 중지했어요
 #: src/application/lifecycle.rs
 msgid "A recording is in progress"
 msgstr "녹음이 진행 중이에요"
+
+#: src/product/cloud/auth.rs
+msgid "A registered account is required"
+msgstr "등록된 계정이 필요해요"
+
+#: src/editor/pane.rs
+msgid "A remote revision is available. Your draft and composition are retained; resolve before saving."
+msgstr "원격 버전이 있어요. 초안과 입력 조합 중인 내용은 유지돼요. 저장하기 전에 충돌을 해결하세요."
+
+#: src/workspace/templates.rs
+msgid "A stored section has an invalid description; stored data is preserved."
+msgstr "저장된 섹션의 설명이 잘못됐어요. 저장된 데이터는 보존돼요."
+
+#: src/workspace/templates.rs
+msgid "A stored section has an invalid title; stored data is preserved."
+msgstr "저장된 섹션의 제목이 잘못됐어요. 저장된 데이터는 보존돼요."
+
+#: src
+msgid "Access denied. Your API key may not have permission for this operation."
+msgstr "접근이 거부되었어요. API 키에 이 작업을 수행할 권한이 없을 수 있어요."
 
 #: src/application/account_refresh.rs
 msgid "Account refresh: {error}"
@@ -6277,6 +6393,10 @@ msgstr "팀에서 사용하는 이메일 도메인을 각각 추가한 다음 DN
 msgid "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
 msgstr "팀에서 사용하는 이메일 도메인을 각각 추가한 다음 DNS TXT 레코드로 인증하세요. Enterprise에서는 인증된 도메인으로 새로 가입한 사용자도 이 팀에 참여하며, SSO 필수가 적용돼요."
 
+#: src
+msgid "Add this language in System Settings > General > Language & Region to transcribe it with Apple Speech."
+msgstr "Apple Speech로 이 언어를 전사하려면 시스템 설정 > 일반 > 언어 및 지역에서 이 언어를 추가하세요."
+
 #: src/product/cloud/teams_view.rs
 msgid "Add this TXT record to the DNS for {0}, then select Check again. DNS changes can take a few minutes to show up."
 msgstr "{0}의 DNS에 이 TXT 레코드를 추가한 다음 '다시 확인'을 선택하세요. DNS 변경 사항이 반영되기까지 몇 분 정도 걸릴 수 있어요."
@@ -6286,24 +6406,109 @@ msgid "Add this TXT record to the DNS for {0}, then select Verify domain again. 
 msgstr "{0}의 DNS에 이 TXT 레코드를 추가한 다음 '도메인 인증'을 다시 선택하세요. 인증되면 {0} 도메인으로 새로 가입하는 사용자가 이 팀에 참여하며, SSO 필수를 켤 수 있어요."
 
 #: src/product/account_view.rs
+msgid "Advanced AI context and web research"
+msgstr "고급 AI 컨텍스트 및 웹 리서치"
+
+#: src/platform/permissions.rs
+msgid "Allow calendar access in System Settings"
+msgstr "시스템 설정에서 캘린더 접근을 허용하세요"
+
+#: src/product/account_view.rs
 msgid "Also remove this device's recovery key. You'll need it, or another signed-in device, to sync again."
 msgstr "이 기기의 복구 키도 제거해요. 다시 동기화하려면 이 키나 로그인된 다른 기기가 필요해요."
+
+#: src/meeting/capture.rs
+msgid "An earlier recording's recovery marker is unreadable; recover or discard it before recording again."
+msgstr "이전 녹음의 복구 마커를 읽을 수 없어요. 다시 녹음하기 전에 복구하거나 폐기하세요."
+
+#: src/product/local/developers.rs
+msgid "An existing file at {path} is not managed by this Anarlog build (for example, an older CLI install). Replace it to upgrade while keeping the existing file as a backup."
+msgstr "{path}에 있는 기존 파일은 이 Anarlog 빌드에서 관리하지 않아요(예: 이전에 설치한 CLI). 교체하면 기존 파일을 백업으로 보관하면서 업그레이드해요."
+
+#: src/meeting/config.rs
+msgid "Anarlog AI requires an active paid plan or trial."
+msgstr "Anarlog AI를 사용하려면 활성 상태의 유료 플랜이나 체험이 필요해요."
+
+#: src
+msgid "Anarlog Camera isn't available in this build"
+msgstr "이 빌드에서는 Anarlog Camera를 사용할 수 없어요"
+
+#: src/application/startup.rs
+#: src/main.rs
+msgid "Anarlog can't open your notes yet"
+msgstr "Anarlog에서 아직 노트를 열 수 없어요"
+
+#: src/product/providers/antigravity.rs
+msgid "Anarlog couldn't check Google Antigravity. Try again."
+msgstr "Anarlog가 Google Antigravity를 확인하지 못했어요. 다시 시도해 주세요."
+
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "Anarlog couldn't check your current ChatGPT connection, so it didn't sign out of that sign-in."
+msgstr "Anarlog가 현재 ChatGPT 연결을 확인하지 못해 해당 로그인에서 로그아웃하지 않았어요."
+
+#: src
+msgid "Anarlog couldn't compress this recording for transcription."
+msgstr "Anarlog가 전사를 위해 이 녹음을 압축하지 못했어요."
+
+#: src
+msgid "Anarlog couldn't prepare this large recording for transcription."
+msgstr "Anarlog가 이 대용량 녹음을 전사용으로 준비하지 못했어요."
+
+#: src
+msgid "Anarlog couldn't prepare this recording for transcription."
+msgstr "Anarlog가 이 녹음을 전사용으로 준비하지 못했어요."
+
+#: src
+msgid "Anarlog couldn't split this recording for transcription."
+msgstr "Anarlog가 전사를 위해 이 녹음을 분할하지 못했어요."
+
+#: src/platform/macos_instance.rs
+msgid "Anarlog did not release the library before relaunch"
+msgstr "다시 실행하기 전에 Anarlog가 라이브러리 사용을 해제하지 않았어요"
 
 #: src/product/sharing/popover.rs
 msgid "Anarlog footer"
 msgstr "Anarlog 바닥글"
 
+#: src/platform/shortcuts.rs
+msgid "Anarlog global shortcut"
+msgstr "Anarlog 전역 단축키"
+
+#: src/application/startup.rs
+msgid "Anarlog needs an update"
+msgstr "Anarlog 업데이트가 필요해요"
+
 #: src/product/onboarding/view/sections.rs
 msgid "Anarlog needs microphone and system audio to transcribe your meetings, plus {pane} to read meeting controls and visible chat."
 msgstr "Anarlog가 회의를 전사하려면 마이크와 시스템 오디오 권한이 필요하고, 회의 컨트롤과 화면에 보이는 채팅을 읽으려면 {pane} 권한도 필요해요."
 
+#: src/workspace/automation_runner.rs
+msgid "Anarlog quit before this step"
+msgstr "이 단계 전에 Anarlog가 종료됐어요"
+
+#: src/workspace/automation_runner.rs
+msgid "Anarlog quit before this step finished"
+msgstr "이 단계가 끝나기 전에 Anarlog가 종료됐어요"
+
 #: src/application.rs
 msgid "Anarlog retries after an update, or you can discard its unrecovered audio."
-msgstr "Anarlog가 업데이트 후 다시 시도해요. 복구하지 못한 오디오를 버릴 수도 있어요."
+msgstr "Anarlog가 업데이트 후 다시 시도해요. 복구하지 못한 오디오를 폐기할 수도 있어요."
 
 #: src/application.rs
 msgid "Anarlog retries at the next launch, or you can discard its unrecovered audio."
-msgstr "Anarlog가 다음 실행 때 다시 시도해요. 복구하지 못한 오디오를 버릴 수도 있어요."
+msgstr "Anarlog가 다음 실행 때 다시 시도해요. 복구하지 못한 오디오를 폐기할 수도 있어요."
+
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "Anarlog signed out of that ChatGPT sign-in."
+msgstr "Anarlog가 해당 ChatGPT 로그인에서 로그아웃했어요."
+
+#: src/meeting/config.rs
+msgid "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings."
+msgstr "Anarlog 전사를 사용하려면 활성 플랜이나 체험이 필요해요. 설정에서 온디바이스 전사나 본인의 API 키를 선택하세요."
+
+#: src/meeting/config.rs
+msgid "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings."
+msgstr "Anarlog 전사를 사용하려면 로그인해야 해요. 로그인하거나 설정에서 다른 제공업체를 선택하세요."
 
 #: src/meeting/schedule/auto_stop.rs
 msgid "Anarlog will stop listening in {seconds} seconds."
@@ -6313,13 +6518,105 @@ msgstr "{seconds}초 후 Anarlog가 듣기를 중지해요."
 msgid "and {count} more"
 msgstr "외 {count}명"
 
+#: src/application/startup.rs
+msgid "Another Anarlog process is preparing your data, possibly finishing an update. The app will open automatically when it is ready."
+msgstr "다른 Anarlog 프로세스가 데이터를 준비하고 있어요. 업데이트를 마무리하는 중일 수 있어요. 준비가 끝나면 앱이 자동으로 열려요."
+
+#: src/platform/updater.rs
+msgid "Another Anarlog update is holding the executable lock"
+msgstr "다른 Anarlog 업데이트가 실행 파일 잠금을 사용 중이에요"
+
+#: src/product/cloud/sync.rs
+msgid "Another device denied this request"
+msgstr "다른 기기에서 이 요청을 거부했어요"
+
+#: src/product/cloud/calls.rs
+msgid "Another device is already reviewing this request."
+msgstr "다른 기기에서 이미 이 요청을 검토하고 있어요."
+
+#: src/product/local/developers.rs
+msgid "Another file already exists at {path}."
+msgstr "{path}에 다른 파일이 이미 있어요."
+
+#: src/product/local/developers.rs
+msgid "Another file already exists at {path}. Move it before installing the Anarlog CLI."
+msgstr "{path}에 다른 파일이 이미 있어요. Anarlog CLI를 설치하기 전에 이 파일을 옮기세요."
+
+#: src/product/local/developers.rs
+msgid "Another file replaced {path} during installation. Move it before installing the Anarlog CLI."
+msgstr "설치 중에 {path} 위치의 파일이 다른 파일로 바뀌었어요. Anarlog CLI를 설치하기 전에 이 파일을 옮기세요."
+
+#: src/product/local/developers.rs
+msgid "Another file replaced {path} during installation; it was preserved at {backup}."
+msgstr "설치 중에 {path} 위치의 파일이 다른 파일로 바뀌었어요. 해당 파일은 {backup}에 보존되어 있어요."
+
+#: src/application/startup.rs
+#: src/platform/updater.rs
+#: src/product/cloud/calls.rs
+msgid "Another {exe_name} at {shadow} appears earlier on PATH than {path}. Remove or reorder it, or run {path} directly."
+msgstr "PATH에서 {shadow}에 있는 다른 {exe_name} 파일이 {path}보다 앞에 있어요. 해당 파일을 제거하거나 순서를 바꾸거나, {path} 경로를 직접 실행하세요."
+
+#: src/product/providers.rs
+msgid "API key removed."
+msgstr "API 키를 제거했어요."
+
+#: src/application/lifecycle.rs
+msgid "App Name: {name}"
+msgstr "앱 이름: {name}"
+
+#: src/application/lifecycle.rs
+msgid "App Version: {version}"
+msgstr "앱 버전: {version}"
+
 #: src/product/onboarding/view/sections.rs
 msgid "Apple Calendar connected"
 msgstr "Apple 캘린더 연결됨"
 
+#: src/meeting/foundation.rs
+msgid "Apple Foundation Models requires macOS and Apple Intelligence."
+msgstr "Apple Foundation Models를 사용하려면 macOS와 Apple Intelligence가 필요해요."
+
+#: src/meeting/foundation.rs
+msgid "Apple Intelligence is currently unavailable."
+msgstr "현재 Apple Intelligence를 사용할 수 없어요."
+
+#: src/meeting/foundation.rs
+msgid "Apple Intelligence model is still downloading."
+msgstr "Apple Intelligence 모델을 아직 다운로드하는 중이에요."
+
+#: src
+msgid "Apple Speech asset install timed out."
+msgstr "Apple Speech 에셋 설치 시간이 초과되었어요."
+
+#: src
+msgid "Apple Speech can only install languages added in System Settings."
+msgstr "Apple Speech는 시스템 설정에 추가된 언어만 설치할 수 있어요."
+
+#: src
+msgid "Apple Speech can only transcribe languages added in System Settings; none of yours are supported."
+msgstr "Apple Speech는 시스템 설정에 추가된 언어만 전사할 수 있는데, 선택한 언어 중 지원되는 언어가 없어요."
+
+#: src
+msgid "Apple Speech does not support this language."
+msgstr "Apple Speech는 이 언어를 지원하지 않아요."
+
 #: src/workspace/edit_review.rs
 msgid "Apply changes"
 msgstr "변경 사항 적용"
+
+#: src/product/cloud/sync.rs
+msgid "Approval requested. Approve this device on an enrolled device, then retry"
+msgstr "승인을 요청했어요. 이미 등록된 기기에서 이 기기를 승인한 다음 다시 시도하세요"
+
+#: src/product/cloud/sync.rs
+msgid "Approval was interrupted. Try again to get a new code"
+msgstr "승인이 중단되었어요. 새 코드를 받으려면 다시 시도하세요"
+
+#: src/product/locale.rs
+#: src/product/model-catalog.gen.json
+#: src/product/provider_catalog.rs
+msgid "Arabic"
+msgstr "아랍어"
 
 #: src/meeting/automation/apps.rs
 msgid "Are you in a meeting?"
@@ -6337,6 +6634,12 @@ msgstr "지금 {name} 님, {other} 님과 대화 중이신가요?"
 msgid "Are you talking to {name} right now?"
 msgstr "지금 {name} 님과 대화 중이신가요?"
 
+#: src/meeting/ai/condense.rs
+#: src/meeting/config.rs
+#: src/product/local/webhooks.rs
+msgid "at most {max} webhook endpoints can be configured"
+msgstr "웹훅 엔드포인트는 최대 {max}개까지 구성할 수 있어요"
+
 #: src/workspace/open_note/header.rs
 msgid "at {time}"
 msgstr "{time} 시작"
@@ -6345,9 +6648,129 @@ msgstr "{time} 시작"
 msgid "Attach a dated note to matching contacts and linked deals in your CRM."
 msgstr "CRM에서 일치하는 연락처와 연결된 거래에 날짜가 표시된 메모를 첨부해요."
 
+#: src/editor/attachments.rs
+msgid "Attachment has no valid local reference"
+msgstr "첨부 파일에 유효한 로컬 참조가 없어요"
+
+#: src/product/sharing/shared_note.rs
+msgid "Attachment is downloading again."
+msgstr "첨부 파일을 다시 다운로드하는 중이에요."
+
+#: src/editor/attachments.rs
+#: src/product/sharing/shared_note.rs
+msgid "Attachment is not available locally"
+msgstr "첨부 파일을 로컬에서 사용할 수 없어요"
+
+#: src/product/sharing/shared_note.rs
+msgid "Attachment is not available locally."
+msgstr "첨부 파일을 로컬에서 사용할 수 없어요."
+
+#: src/editor/attachments.rs
+msgid "Attachment is not catalogued in this session"
+msgstr "이 노트에 등록되지 않은 첨부 파일이에요"
+
+#: src/editor/attachments.rs
+msgid "Attachment is stored in the cloud and queued for download"
+msgstr "첨부 파일이 클라우드에 저장되어 있으며 다운로드 대기 중이에요"
+
+#: src/editor/pane.rs
+msgid "Attachment is unavailable"
+msgstr "첨부 파일을 사용할 수 없어요"
+
+#: src/editor/model.rs
+msgid "Attachment moved; retry removal"
+msgstr "첨부 파일이 이동됐어요. 다시 제거해 보세요"
+
+#: src/editor/model.rs
+msgid "Attachment must have a catalogued attachment ID"
+msgstr "첨부 파일에는 등록된 첨부 파일 ID가 있어야 해요"
+
+#: src/editor/model.rs
+msgid "Attachment no longer exists"
+msgstr "첨부 파일이 더 이상 존재하지 않아요"
+
+#: src/editor/attachments.rs
+msgid "Attachment size overflow"
+msgstr "첨부 파일 크기 오버플로"
+
+#: src/editor/attachments.rs
+msgid "Attachment source must be a regular file"
+msgstr "첨부 파일 원본은 일반 파일이어야 해요"
+
+#: src/editor/attachments.rs
+msgid "Attachments must be smaller than 512 MB"
+msgstr "첨부 파일은 512 MB보다 작아야 해요"
+
+#: src/product/trial.rs
+msgid "Audio and transcripts are processed on Anarlog's servers in the US and by its AI providers."
+msgstr "오디오와 전사본은 미국에 있는 Anarlog 서버와 Anarlog의 AI 제공업체에서 처리돼요."
+
+#: src
+msgid "Audio file not found. The recording may have been moved or deleted."
+msgstr "오디오 파일을 찾을 수 없어요. 녹음이 이동되었거나 삭제되었을 수 있어요."
+
+#: src/platform/permissions.rs
+msgid "Audio media type unavailable"
+msgstr "오디오 미디어 유형을 사용할 수 없어요"
+
+#: src/dictation/transcribe.rs
+#: src/meeting/config.rs
+#: src/meeting/upload.rs
+msgid "Audio path is not valid UTF-8."
+msgstr "오디오 경로가 올바른 UTF-8이 아니에요."
+
+#: src/application/notifications.rs
+msgid "Audio stopped {0} into the recording"
+msgstr "녹음 {0} 지점에서 오디오가 멈췄어요"
+
+#: src
+msgid "Authentication failed. Please check your API key in settings."
+msgstr "인증에 실패했어요. 설정에서 API 키를 확인해 주세요."
+
+#: src/platform/updater/deb.rs
+msgid "Authentication Required"
+msgstr "인증 필요"
+
+#: src/meeting/subscription.rs
+msgid "Authorization was declined. Try connecting again."
+msgstr "인증이 거부되었어요. 다시 연결해 주세요."
+
+#: src/editor/pane.rs
+msgid "Automatic merge is limited to 2000 blocks. Draft and remote revision retained."
+msgstr "자동 병합은 최대 2000개 블록까지 가능해요. 초안과 원격 버전은 유지돼요."
+
 #: src/product/navigation.rs
 msgid "Automatic summary"
 msgstr "자동 요약"
+
+#: src/workspace/automation_runner.rs
+msgid "Automation API could not be reached"
+msgstr "자동화 API에 연결하지 못했어요"
+
+#: src/workspace/automation_runner.rs
+msgid "Automation response exceeds 1 MiB"
+msgstr "자동화 응답이 1 MiB를 초과해요"
+
+#: src/workspace/automation_runner.rs
+msgid "Automation response was interrupted"
+msgstr "자동화 응답이 중단됐어요"
+
+#: src/workspace/automations/mod.rs
+msgid "Automations are limited to 100 workflows"
+msgstr "자동화는 최대 100개 워크플로까지 만들 수 있어요"
+
+#: src/application.rs
+msgid "Background writes did not finish in time; try again once the transfer completes."
+msgstr "백그라운드 쓰기가 제시간에 완료되지 않았어요. 전송이 끝나면 다시 시도하세요."
+
+#: src/product/locale.rs
+#: src/workspace/icons/catalog/emoji.tsv
+msgid "Bangla"
+msgstr "벵골어"
+
+#: src
+msgid "Batch transcription with on-device speaker labels for 25 European languages."
+msgstr "유럽 언어 25개를 일괄 전사하고 기기에서 화자를 구분해요."
 
 #: src/workspace/automations/mod.rs
 msgid "Before a meeting starts"
@@ -6357,25 +6780,254 @@ msgstr "회의 시작 전"
 msgid "Before meeting starts"
 msgstr "회의 시작 전"
 
+#: src
+msgid "Begins in {time}"
+msgstr "{time} 후 시작"
+
+#: src/product/locale.rs
+msgid "Belarusian"
+msgstr "벨라루스어"
+
+#: src/product/account_view.rs
+msgid "Better Speaker Identification"
+msgstr "향상된 화자 식별"
+
+#: src/editor/model.rs
+msgid "Block no longer exists"
+msgstr "블록이 더 이상 존재하지 않아요"
+
+#: src/product/locale.rs
+msgid "Bosnian"
+msgstr "보스니아어"
+
+#: src/workspace/contacts/ops.rs
+msgid "Both contacts must exist before they can be merged"
+msgstr "병합하려면 두 연락처가 모두 있어야 해요"
+
+#: src/workspace/automation_runner.rs
+msgid "Both the old and the new export filename exist; remove one"
+msgstr "이전 내보내기 파일 이름과 새 파일 이름이 모두 있어요. 하나를 제거하세요"
+
+#: src/product/account_view.rs
+msgid "Bring your own keys for STT and AI"
+msgstr "STT와 AI에 내 키 사용"
+
+#: src
+msgid "Broad coverage of languages."
+msgstr "폭넓은 언어를 지원해요."
+
+#: src/product/locale.rs
+msgid "Bulgarian"
+msgstr "불가리아어"
+
+#: src/editor/menu.rs
+msgid "Bullet List"
+msgstr "글머리 기호 목록"
+
+#: src/product/local/developers.rs
+msgid "Bundled CLI installation is not yet available on this platform."
+msgstr "이 플랫폼에서는 아직 번들 CLI를 설치할 수 없어요."
+
+#: src/product/local/calendar.rs
+msgid "Calendar connection discovery failed"
+msgstr "캘린더 연결을 찾지 못했어요"
+
+#: src/product/local/calendar.rs
+msgid "Calendar connection was not completed"
+msgstr "캘린더 연결이 완료되지 않았어요"
+
+#: src/product/cloud/integration.rs
+msgid "Calendar disconnect was not confirmed"
+msgstr "캘린더 연결 해제가 확인되지 않았어요"
+
 #: src/workspace/shell.rs
 msgid "Calendar events failed: {error}"
 msgstr "캘린더 일정을 불러오지 못했어요: {error}"
+
+#: src/platform/shortcuts.rs
+msgid "Cancel Anarlog dictation"
+msgstr "Anarlog 받아쓰기 취소"
+
+#: src/editor/model.rs
+msgid "Cannot insert divider here"
+msgstr "여기에는 구분선을 삽입할 수 없어요"
+
+#: src/editor/pane.rs
+msgid "Cannot merge this document shape"
+msgstr "이 문서 구조는 병합할 수 없어요"
+
+#: src/editor/model.rs
+msgid "Cannot outdent across this container"
+msgstr "이 컨테이너 밖으로 내어쓰기할 수 없어요"
+
+#: src/editor/transform.rs
+msgid "Cannot partially copy an opaque node"
+msgstr "불투명 노드는 일부만 복사할 수 없어요"
+
+#: src/product/cloud/resources.rs
+msgid "Cannot read this folder"
+msgstr "이 폴더를 읽을 수 없어요"
+
+#: src/product/cloud/resources.rs
+msgid "Cannot read this template"
+msgstr "이 템플릿을 읽을 수 없어요"
+
+#: src/editor/document.rs
+msgid "Cannot split an embedded node"
+msgstr "포함된 노드는 분할할 수 없어요"
+
+#: src/application/lifecycle.rs
+#: src/meeting/capture.rs
+msgid "Capture ended before starting."
+msgstr "녹음이 시작되기 전에 종료됐어요."
+
+#: src/meeting/capture.rs
+msgid "Capture start timed out; its recovery marker is retained."
+msgstr "녹음 시작 시간이 초과됐어요. 복구 마커는 유지돼요."
+
+#: src/meeting/capture.rs
+msgid "Capture stop timed out; finalization is still pending."
+msgstr "녹음 중지 시간이 초과됐어요. 마무리 처리가 아직 대기 중이에요."
+
+#: src/product/locale.rs
+msgid "Catalan"
+msgstr "카탈루냐어"
+
+#: src/product/account_view.rs
+msgid "Centralized per-seat billing"
+msgstr "시트 단위 통합 결제"
+
+#: src/platform/device_auth.rs
+msgid "change lock settings"
+msgstr "잠금 설정을 변경"
 
 #: src/workspace/edit_review.rs
 msgid "Changes from chat"
 msgstr "채팅에서 제안한 변경 사항"
 
+#: src/product/account_view.rs
+msgid "Chat and exports"
+msgstr "채팅 및 내보내기"
+
+#: src/meeting/ai.rs
+msgid "Chat history exceeds the bounded request context."
+msgstr "채팅 기록이 요청 컨텍스트 한도를 초과했어요."
+
+#: src/meeting/ai.rs
+msgid "Chat message exceeds storage limit."
+msgstr "채팅 메시지가 저장 한도를 초과했어요."
+
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "ChatGPT couldn't check your plan right now. Try again in a few minutes."
+msgstr "지금은 ChatGPT에서 플랜을 확인할 수 없어요. 몇 분 후 다시 시도해 주세요."
+
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "ChatGPT didn't allow this request for your plan or region."
+msgstr "ChatGPT에서 내 플랜이나 지역에 대해 이 요청을 허용하지 않았어요."
+
+#: src/meeting/subscription.rs
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "ChatGPT didn't confirm Anarlog was signed out of that sign-in. You can remove Anarlog in that account's ChatGPT Settings."
+msgstr "Anarlog가 해당 로그인에서 로그아웃되었는지 ChatGPT에서 확인해 주지 않았어요. 해당 계정의 ChatGPT 설정에서 Anarlog를 제거할 수 있어요."
+
+#: src/meeting/subscription.rs
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "ChatGPT didn't confirm Anarlog was signed out of that sign-in. Your current ChatGPT connection is unchanged."
+msgstr "Anarlog가 해당 로그인에서 로그아웃되었는지 ChatGPT에서 확인해 주지 않았어요. 현재 ChatGPT 연결은 변경되지 않았어요."
+
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "ChatGPT didn't confirm your account. Try connecting again."
+msgstr "ChatGPT에서 계정을 확인해 주지 않았어요. 다시 연결해 보세요."
+
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "ChatGPT didn't finish registering Anarlog. Try connecting again."
+msgstr "ChatGPT에서 Anarlog 등록을 완료하지 않았어요. 다시 연결해 보세요."
+
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "ChatGPT didn't grant ongoing access. Try connecting again."
+msgstr "ChatGPT에서 지속적인 접근 권한을 부여하지 않았어요. 다시 연결해 보세요."
+
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "ChatGPT plan usage doesn't support this request (unsupported input)."
+msgstr "ChatGPT 플랜 사용량으로는 이 요청을 처리할 수 없어요(지원되지 않는 입력)."
+
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "ChatGPT plan usage is unavailable right now. Try again in a few minutes."
+msgstr "지금은 ChatGPT 플랜 사용량을 이용할 수 없어요. 몇 분 후 다시 시도해 주세요."
+
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "ChatGPT plan use wasn't allowed for Anarlog, so nothing was connected. Connect again and allow Anarlog to use your ChatGPT plan, or add an API key instead. {message}"
+msgstr "ChatGPT 플랜 사용이 Anarlog에 허용되지 않아 아무것도 연결되지 않았어요. 다시 연결하고 Anarlog가 ChatGPT 플랜을 사용하도록 허용하거나, 대신 API 키를 추가하세요. {message}"
+
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "ChatGPT returned a different app registration. Try connecting again."
+msgstr "ChatGPT에서 다른 앱 등록 정보를 반환했어요. 다시 연결해 주세요."
+
+#: src/product/providers.rs
+msgid "ChatGPT sign-in cancelled. {outcome}"
+msgstr "ChatGPT 로그인이 취소되었어요. {outcome}"
+
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "ChatGPT's account confirmation didn't verify. Try connecting again."
+msgstr "ChatGPT 계정 확인 정보를 검증하지 못했어요. 다시 연결해 주세요."
+
 #: src/product/cloud/teams_view.rs
 msgid "Check again"
 msgstr "다시 확인"
+
+#: src/product/cloud/sync.rs
+msgid "Check this device's code before approving it"
+msgstr "승인하기 전에 이 기기의 코드를 확인하세요"
 
 #: src/product/cloud/teams_view.rs
 msgid "Check {domain} again"
 msgstr "{domain} 다시 확인"
 
+#: src/product/providers.rs
+msgid "Checking Apple Intelligence availability…"
+msgstr "Apple Intelligence 사용 가능 여부 확인 중…"
+
+#: src/product/providers.rs
+msgid "Checking on-device availability…"
+msgstr "온디바이스 사용 가능 여부 확인 중…"
+
+#: src/application/startup.rs
+msgid "Checking your local database. This is taking longer than expected."
+msgstr "로컬 데이터베이스를 확인하고 있어요. 예상보다 시간이 오래 걸리고 있어요."
+
+#: src/product/locale.rs
+#: src/product/provider_catalog.rs
+msgid "Chinese"
+msgstr "중국어"
+
 #: src/workspace/automations/view.rs
 msgid "Choose a CRM"
 msgstr "CRM 선택"
+
+#: src/product/cloud/host.rs
+msgid "Choose a new recovery-key file; existing files are never overwritten"
+msgstr "새 복구 키 파일을 선택하세요. 기존 파일은 덮어쓰지 않아요"
+
+#: src/meeting/config.rs
+msgid "Choose a provider and model in settings."
+msgstr "설정에서 제공업체와 모델을 선택하세요."
+
+#: src/dictation/shortcut.rs
+#: src/recording_shortcut.rs
+msgid "Choose a shortcut with Control, Alt, Shift, or Command."
+msgstr "Control, Alt, Shift 또는 Command가 포함된 단축키를 선택하세요."
+
+#: src/workspace/automation_runner.rs
+msgid "Choose an automation target"
+msgstr "자동화 대상을 선택하세요"
+
+#: src/workspace/folders.rs
+msgid "Choose an existing folder"
+msgstr "기존 폴더를 선택하세요"
+
+#: src/product/local/data.rs
+msgid "Choose CSV, Markdown, text, SRT, VTT or meeting JSON"
+msgstr "CSV, Markdown, 텍스트, SRT, VTT 또는 회의 JSON을 선택하세요"
 
 #: src/workspace/folders_view.rs
 msgid "Choose Folder settings from a folder's menu to edit it."
@@ -6385,25 +7037,144 @@ msgstr "폴더를 편집하려면 폴더 메뉴에서 폴더 설정을 선택하
 msgid "Choosing a Google Drive folder is not available in this app yet"
 msgstr "이 앱에서는 아직 Google Drive 폴더를 선택할 수 없어요"
 
+#: src/product/providers.rs
+msgid "Cleanup required"
+msgstr "정리 필요"
+
 #: src/editor/transcript.rs
 msgid "Clear transcript"
 msgstr "전사본 지우기"
+
+#: src/dictation/insertion.rs
+#: src/dictation/mod.rs
+msgid "Click into a text field, then start dictation again."
+msgstr "텍스트 입력란을 클릭한 다음 받아쓰기를 다시 시작하세요."
+
+#: src/editor/clipboard.rs
+msgid "Clipboard slice exceeds 16 MiB"
+msgstr "클립보드 조각이 16 MiB를 초과해요"
 
 #: src/application.rs
 msgid "Close a note window or finish pending work before opening another."
 msgstr "다른 노트 창을 열기 전에 노트 창을 닫거나 진행 중인 작업을 마치세요."
 
+#: src/platform/updater.rs
+msgid "Close other Anarlog profiles before installing this update."
+msgstr "이 업데이트를 설치하기 전에 다른 Anarlog 프로필을 닫으세요."
+
+#: src/note_window.rs
+msgid "Close paused; draft retained: {error}"
+msgstr "닫기를 보류했어요. 작성 중인 내용은 유지돼요: {error}"
+
+#: src/note_window.rs
+msgid "Close paused; finish resolving or restoring this note first."
+msgstr "닫기를 보류했어요. 먼저 이 노트의 충돌 해결이나 복원을 마치세요."
+
+#: src/note_window.rs
+msgid "Close paused; review transcript draft: {error}"
+msgstr "닫기를 보류했어요. 전사본 초안을 검토하세요: {error}"
+
+#: src/note_window.rs
+msgid "Close paused; the title was not saved."
+msgstr "닫기를 보류했어요. 제목이 저장되지 않았어요."
+
+#: src/note_window.rs
+msgid "Close paused; writers are paused with an unsaved title."
+msgstr "닫기를 보류했어요. 저장하지 않은 제목이 있는 상태에서 쓰기가 일시 중지되었어요."
+
+#: src/product/cloud/cloud_api.rs
+msgid "Cloud API request failed ({status})."
+msgstr "클라우드 API 요청에 실패했어요({status})."
+
+#: src/product/cloud/transport.rs
+msgid "Cloud endpoints require HTTPS (or loopback fixtures)"
+msgstr "클라우드 엔드포인트는 HTTPS(또는 루프백 테스트 픽스처)를 사용해야 해요"
+
+#: src/product/account_view.rs
+msgid "Cloud LLM"
+msgstr "클라우드 LLM"
+
+#: src/application/account_refresh.rs
+#: src/product/cloud/transport.rs
+#: src/product/integrations.rs
+msgid "Cloud request failed; retry when online"
+msgstr "클라우드 요청에 실패했어요. 온라인 상태일 때 다시 시도하세요"
+
+#: src/product/cloud/transport.rs
+#: src/product/integrations.rs
+msgid "Cloud response exceeds size limit"
+msgstr "클라우드 응답이 크기 한도를 초과했어요"
+
+#: src/product/cloud/transport.rs
+#: src/product/integrations.rs
+msgid "Cloud response interrupted"
+msgstr "클라우드 응답이 중단되었어요"
+
 #: src/product/account_view.rs
 msgid "Cloud sign-in needs VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY at build or run time."
 msgstr "클라우드 로그인을 사용하려면 빌드 또는 실행 시 VITE_SUPABASE_URL과 VITE_SUPABASE_ANON_KEY가 필요해요."
+
+#: src/product/account_view.rs
+msgid "Cloud sync (unlimited devices)"
+msgstr "클라우드 동기화 (기기 무제한)"
+
+#: src/product/account_view.rs
+msgid "Cloud Transcription"
+msgstr "클라우드 전사"
+
+#: src/chat/markdown.rs
+#: src/dictation/shortcut.rs
+#: src/editor/app_link.rs
+msgid "Code"
+msgstr "코드"
+
+#: src/editor/menu.rs
+msgid "Code Block"
+msgstr "코드 블록"
+
+#: src/editor/model.rs
+msgid "Code blocks do not accept formatting marks"
+msgstr "코드 블록에는 서식 마크를 적용할 수 없어요"
+
+#: src/editor/model.rs
+msgid "Code conversion would remove embedded content or future marks; original retained"
+msgstr "코드로 변환하면 포함된 콘텐츠나 이후 버전의 마크가 제거돼요. 원본은 유지돼요"
+
+#: src/editor/model.rs
+msgid "Code formatting would discard an unknown mark; original retained"
+msgstr "코드 서식을 적용하면 알 수 없는 마크가 삭제돼요. 원본은 유지돼요"
 
 #: src/workspace/automations/mod.rs
 msgid "Combine past notes & CRM"
 msgstr "이전 노트와 CRM 정보 결합"
 
+#: src/product/cloud/sharing.rs
+msgid "Comment cannot be empty"
+msgstr "댓글은 비워 둘 수 없어요"
+
+#: src/product/cloud/sharing.rs
+msgid "Comment exceeds 16 KB limit"
+msgstr "댓글이 16 KB 한도를 초과해요"
+
+#: src/dictation/insertion/linux.rs
+msgid "Communicating with the focused field timed out."
+msgstr "포커스된 입력란과 통신하는 중에 시간이 초과되었어요."
+
+#: src/editor/model.rs
+msgid "Composition selection is outside its text"
+msgstr "입력 조합 선택 영역이 해당 텍스트 밖에 있어요"
+
 #: src/application.rs
 msgid "Configure cloud sign-in before opening this link."
 msgstr "이 링크를 열기 전에 클라우드 로그인을 설정하세요."
+
+#: src/editor/pane.rs
+msgid "Configure the active vault before importing attachments."
+msgstr "첨부 파일을 가져오기 전에 활성 보관소를 구성하세요."
+
+#: src/meeting/config.rs
+msgid "Configure this provider's base URL."
+msgstr "이 제공업체의 기본 URL을 설정하세요."
 
 #: src/product/onboarding/view/sections.rs
 msgid "Connect a meeting app"
@@ -6413,29 +7184,145 @@ msgstr "회의 앱 연결"
 msgid "Connect Apple Calendar"
 msgstr "Apple 캘린더 연결"
 
+#: src/meeting/subscription.rs
+msgid "Connected ChatGPT, but Anarlog couldn't check its previous ChatGPT connection, so it may still be signed in there."
+msgstr "ChatGPT를 연결했지만, Anarlog가 이전 ChatGPT 연결을 확인하지 못해서 이전 연결에 아직 로그인되어 있을 수 있어요."
+
+#: src/meeting/subscription.rs
+msgid "Connected ChatGPT, but Anarlog couldn't confirm it signed out of the previous ChatGPT account. You can remove Anarlog in that account's ChatGPT Settings."
+msgstr "ChatGPT를 연결했지만, Anarlog가 이전 ChatGPT 계정에서 로그아웃되었는지 확인하지 못했어요. 해당 계정의 ChatGPT 설정에서 Anarlog를 제거할 수 있어요."
+
+#: src/meeting/subscription.rs
+msgid "Connected ChatGPT, but ChatGPT didn't confirm Anarlog was signed out of the previous connection."
+msgstr "ChatGPT를 연결했지만, Anarlog가 이전 연결에서 로그아웃되었다는 확인을 ChatGPT에서 받지 못했어요."
+
 #: src/workspace/automations/view.rs
 msgid "Connected CRMs (auto)"
 msgstr "연결된 CRM(자동)"
+
+#: src/meeting/capture.rs
+#: src/meeting/subscription.rs
+#: src/meeting/subscription/loopback.rs
+msgid "Connected {name} subscription."
+msgstr "{name} 구독을 연결했어요."
+
+#: src/workspace/automation_runner.rs
+msgid "Connection response has no ID"
+msgstr "연결 응답에 ID가 없어요"
+
+#: src
+msgid "Connection timed out. Please check your internet connection and try again."
+msgstr "연결 시간이 초과됐어요. 인터넷 연결을 확인하고 다시 시도해 주세요."
+
+#: src/application/startup.rs
+msgid "Copied details"
+msgstr "세부 정보 복사됨"
+
+#: src/application/startup.rs
+msgid "Copy details"
+msgstr "세부 정보 복사"
 
 #: src/workspace/open_note/meeting_info.rs
 msgid "Could not add participant: {error}"
 msgstr "참석자를 추가하지 못했어요: {error}"
 
+#: src/product/local/developers.rs
+msgid "Could not allocate a unique backup path next to {path}."
+msgstr "{path} 옆에 고유한 백업 경로를 만들지 못했어요."
+
 #: src/product/sharing/popover.rs
 msgid "Could not check who will get access to this note."
 msgstr "이 노트에 액세스할 수 있게 될 사용자를 확인하지 못했어요."
+
+#: src/product/cloud/sync.rs
+msgid "Could not configure encrypted sync"
+msgstr "암호화 동기화를 구성하지 못했어요"
+
+#: src
+msgid "Could not connect to the transcription service. Please check your internet connection."
+msgstr "전사 서비스에 연결하지 못했어요. 인터넷 연결을 확인해 주세요."
+
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "Could not connect your ChatGPT plan."
+msgstr "ChatGPT 플랜을 연결하지 못했어요."
+
+#: src/meeting/subscription.rs
+#: src/meeting/subscription/chatgpt_plan.rs
+#: src/product/cloud/sync.rs
+msgid "Could not connect {provider} subscription."
+msgstr "{provider} 구독을 연결하지 못했어요."
+
+#: src/product/cloud/auth.rs
+msgid "Could not continue sign in"
+msgstr "로그인을 계속하지 못했어요"
+
+#: src/product/local/developers.rs
+msgid "Could not copy the bundled CLI to {path}: {error}"
+msgstr "번들 CLI를 {path}에 복사하지 못했어요: {error}"
+
+#: src/platform/shortcuts.rs
+msgid "Could not create desktop shortcut session: {error}"
+msgstr "데스크톱 단축키 세션을 만들지 못했어요: {error}"
+
+#: src/platform/shortcuts.rs
+#: src/product/local/developers.rs
+#: src/product/sharing/popover.rs
+msgid "Could not create {path}: {error}"
+msgstr "{path} 경로를 만들지 못했어요: {error}"
 
 #: src/workspace/shell.rs
 msgid "Could not delete event: {error}"
 msgstr "일정을 삭제하지 못했어요: {error}"
 
+#: src/workspace/open_note/brief.rs
+msgid "Could not format the pre-meeting brief"
+msgstr "회의 전 브리핑의 서식을 지정하지 못했어요"
+
+#: src/workspace/open_note/brief.rs
+msgid "Could not generate a usable pre-meeting brief"
+msgstr "사용할 수 있는 회의 전 브리핑을 생성하지 못했어요"
+
+#: src/product/cloud/transport.rs
+#: src/product/integrations.rs
+msgid "Could not initialize cloud transport"
+msgstr "클라우드 전송 계층을 초기화하지 못했어요"
+
+#: src/product/local/developers.rs
+msgid "Could not install the CLI at {path}: {error}"
+msgstr "{path}에 CLI를 설치하지 못했어요: {error}"
+
+#: src/product/local/developers.rs
+msgid "Could not install the command at {path}: {error}"
+msgstr "{path}에 명령어를 설치하지 못했어요: {error}"
+
+#: src/product/local/developers.rs
+msgid "Could not install the managed CLI at {path}: {error}"
+msgstr "{path}에 관리형 CLI를 설치하지 못했어요: {error}"
+
 #: src/product/cloud/sharing.rs
 msgid "Could not invite everyone, so the meeting notes were not sent."
 msgstr "모든 사람을 초대하지 못해서 회의 노트를 보내지 않았어요."
 
+#: src/platform/shortcuts.rs
+msgid "Could not listen for global shortcuts: {error}"
+msgstr "전역 단축키 입력을 수신하지 못했어요: {error}"
+
 #: src/product/cloud/teams_view.rs
 msgid "Could not load domains."
 msgstr "도메인을 불러오지 못했어요."
+
+#: src/product/local/whisper.rs
+#: src/product/providers.rs
+msgid "Could not load the whisper.cpp model: {error}"
+msgstr "whisper.cpp 모델을 불러오지 못했어요: {error}"
+
+#: src/product/local/developers.rs
+msgid "Could not make the CLI executable at {path}: {error}"
+msgstr "{path}의 CLI를 실행 가능하게 만들지 못했어요: {error}"
+
+#: src/product/local/developers.rs
+msgid "Could not move the existing CLI aside to {path}: {error}"
+msgstr "기존 CLI를 {path} 위치로 옮겨 두지 못했어요: {error}"
 
 #: src/workspace/shell.rs
 msgid "Could not move the note: {error}"
@@ -6454,13 +7341,76 @@ msgstr "이동할 위치를 열지 못했어요. 현재 탭은 그대로예요."
 msgid "Could not open the isolated library: {error}"
 msgstr "격리된 라이브러리를 열지 못했어요: {error}"
 
+#: src/product/local/developers.rs
+msgid "Could not open the user environment: {error}"
+msgstr "사용자 환경을 열지 못했어요: {error}"
+
+#: src/product/cloud/host.rs
+msgid "Could not persist recovery-key file"
+msgstr "복구 키 파일을 저장하지 못했어요"
+
+#: src/product/cloud/sync.rs
+msgid "Could not persist workspace membership"
+msgstr "워크스페이스 멤버십을 저장하지 못했어요"
+
+#: src/product/local/developers.rs
+msgid "Could not prepare the CLI update at {path}: {error}"
+msgstr "{path}에서 CLI 업데이트를 준비하지 못했어요: {error}"
+
+#: src/product/local/developers.rs
+msgid "Could not prepare the command at {path}: {error}"
+msgstr "{path}에서 명령어를 준비하지 못했어요: {error}"
+
+#: src/product/cloud/sync.rs
+msgid "Could not protect this account. Try again."
+msgstr "이 계정의 암호화 보호를 설정하지 못했어요. 다시 시도해 주세요."
+
+#: src/workspace/open_note/brief.rs
+msgid "Could not reach CRM for pre-meeting brief"
+msgstr "회의 전 브리핑을 위해 CRM에 연결하지 못했어요"
+
+#: src/product/local/developers.rs
+msgid "Could not read PATH: {error}"
+msgstr "PATH를 읽지 못했어요: {error}"
+
+#: src/product/cloud/sync.rs
+msgid "Could not read the sync preference"
+msgstr "동기화 설정을 읽지 못했어요"
+
+#: src/product/local/developers.rs
+msgid "Could not record CLI ownership at {path}: {error}"
+msgstr "{path}에 CLI 소유권 정보를 기록하지 못했어요: {error}"
+
+#: src/dictation/shortcut.rs
+#: src/recording_shortcut.rs
+msgid "Could not register dictation shortcut. It may be used by another app: {error}"
+msgstr "받아쓰기 단축키를 등록하지 못했어요. 다른 앱에서 사용 중일 수 있어요: {error}"
+
+#: src/recording_shortcut.rs
+msgid "Could not register recording shortcut. It may be used by another app: {error}"
+msgstr "녹음 단축키를 등록하지 못했어요. 다른 앱에서 사용 중일 수 있어요: {error}"
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Could not remove participant: {error}"
 msgstr "참석자를 제거하지 못했어요: {error}"
 
+#: src/meeting/subscription.rs
+#: src/product/local/developers.rs
+#: src/workspace/open_note.rs
+msgid "Could not remove {provider} credentials from the keyring ({keyring_error}), and could not restore settings ({restore_error})."
+msgstr "키링에서 {provider} 자격 증명을 제거하지 못했고({keyring_error}), 설정도 복원하지 못했어요({restore_error})."
+
+#: src/meeting/subscription.rs
+msgid "Could not restore previous {provider} settings ({error})."
+msgstr "이전 {provider} 설정을 복원하지 못했어요({error})."
+
 #: src/workspace/contacts/mod.rs
 msgid "Could not save the contact: {error}"
 msgstr "연락처를 저장하지 못했어요: {error}"
+
+#: src/product/cloud/sync.rs
+msgid "Could not save the sync preference"
+msgstr "동기화 설정을 저장하지 못했어요"
 
 #: src/workspace/templates_view.rs
 msgid "Could not save the template: {error}"
@@ -6471,9 +7421,35 @@ msgstr "템플릿을 저장하지 못했어요: {error}"
 msgid "Could not save this note's latest edits, so it was not deleted."
 msgstr "이 노트의 최근 편집 내용을 저장하지 못해서 노트를 삭제하지 않았어요."
 
+#: src/application/lifecycle.rs
+#: src/meeting/subscription.rs
+#: src/product/cloud/sync.rs
+msgid "Could not save {provider} credentials to secure storage ({keyring_error}), and could not restore previous settings ({rollback_error})."
+msgstr "{provider} 자격 증명을 보안 저장소에 저장하지 못했고({keyring_error}), 이전 설정도 복원하지 못했어요({rollback_error})."
+
 #: src/workspace/shell.rs
 msgid "Could not show note folder: {error}"
 msgstr "노트 폴더를 표시하지 못했어요: {error}"
+
+#: src
+msgid "Could not split the recording into channels."
+msgstr "녹음을 채널별로 분리하지 못했어요."
+
+#: src/product/cloud/sync.rs
+msgid "Could not stage workspace changes; local data was retained"
+msgstr "워크스페이스 변경 사항을 준비하지 못했어요. 로컬 데이터는 유지되었어요"
+
+#: src/meeting/subscription.rs
+msgid "Could not start GitHub Copilot login."
+msgstr "GitHub Copilot 로그인을 시작하지 못했어요."
+
+#: src/meeting/subscription.rs
+msgid "Could not start Grok login."
+msgstr "Grok 로그인을 시작하지 못했어요."
+
+#: src/product/cloud/auth.rs
+msgid "Could not start sign in"
+msgstr "로그인을 시작하지 못했어요"
 
 #: src/workspace/calendar.rs
 #: src/workspace/open_note/meeting_info.rs
@@ -6488,10 +7464,47 @@ msgstr "오디오 공유 설정을 업데이트하지 못했어요."
 msgid "Could not update templates: {error}"
 msgstr "템플릿을 업데이트하지 못했어요: {error}"
 
+#: src/product/local/developers.rs
+msgid "Could not update the user PATH: {error}"
+msgstr "사용자 PATH를 업데이트하지 못했어요: {error}"
+
 #: src/application/toasts.rs
 #: src/product/sharing/popover.rs
 msgid "Could not update this setting."
 msgstr "이 설정을 변경하지 못했어요."
+
+#: src/dictation/insertion/linux.rs
+msgid "Could not verify the inserted dictation. Review the field or copy the transcript from Settings > Dictation."
+msgstr "입력된 받아쓰기를 확인하지 못했어요. 입력란을 확인하거나 설정 > 받아쓰기에서 전사본을 복사하세요."
+
+#: src/platform/shortcuts.rs
+msgid "Could not watch desktop shortcut session: {error}"
+msgstr "데스크톱 단축키 세션을 모니터링하지 못했어요: {error}"
+
+#: src/product/cloud/host.rs
+msgid "Could not write recovery-key file"
+msgstr "복구 키 파일을 쓰지 못했어요"
+
+#: src/product/local/developers.rs
+msgid "Could not write the CLI manifest at {path}: {error}"
+msgstr "{path}에 CLI 매니페스트를 쓰지 못했어요: {error}"
+
+#: src/product/cloud/host.rs
+#: src/product/local/developers.rs
+msgid "Could not write {path}: {error}"
+msgstr "{path}에 쓰지 못했어요: {error}"
+
+#: src
+msgid "Couldn't download Google Antigravity: {error}"
+msgstr "Google Antigravity를 다운로드하지 못했어요: {error}"
+
+#: src
+msgid "Couldn't download this on-device model. Check your internet connection and try again."
+msgstr "이 온디바이스 모델을 다운로드하지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요."
+
+#: src/product/providers.rs
+msgid "Couldn't download {label}: {error}"
+msgstr "{label} 다운로드에 실패했어요: {error}"
 
 #: src/product/cloud/note_homes_view.rs
 msgid "Couldn't load where notes are kept."
@@ -6505,6 +7518,34 @@ msgstr "이 노트를 이동하지 못했어요."
 msgid "Couldn't open Anarlog. Please try again."
 msgstr "Anarlog를 열지 못했어요. 다시 시도해 주세요."
 
+#: src/meeting/litellm.rs
+msgid "Couldn't reach the LiteLLM gateway. Check that it's running and that its URL in Settings → Intelligence is right."
+msgstr "LiteLLM 게이트웨이에 연결하지 못했어요. 게이트웨이가 실행 중인지, 설정 → AI의 URL이 올바른지 확인하세요."
+
+#: src/product/providers.rs
+msgid "Couldn't read the system keyring. Nothing was changed."
+msgstr "시스템 키링을 읽지 못했어요. 아무것도 변경되지 않았어요."
+
+#: src
+msgid "Couldn't remove Google Antigravity: {error}"
+msgstr "Google Antigravity를 제거하지 못했어요: {error}"
+
+#: src/product/providers.rs
+msgid "Couldn't remove the API key from the system keyring, so Anarlog can still use it. Press Remove key to try again."
+msgstr "시스템 키링에서 API 키를 제거하지 못해서 Anarlog가 아직 이 키를 사용할 수 있어요. 다시 시도하려면 '키 제거'를 누르세요."
+
+#: src
+msgid "Couldn't remove the Google sign-in: {error}"
+msgstr "Google 로그인 정보를 제거하지 못했어요: {error}"
+
+#: src/product/providers.rs
+msgid "Couldn't save the API key to the system keyring. Nothing was changed."
+msgstr "API 키를 시스템 키링에 저장하지 못했어요. 아무것도 변경되지 않았어요."
+
+#: src
+msgid "Couldn't save the model list: {error}"
+msgstr "모델 목록을 저장하지 못했어요: {error}"
+
 #: src/product/cloud/note_homes_view.rs
 msgid "Couldn't save this setting."
 msgstr "이 설정을 저장하지 못했어요."
@@ -6513,13 +7554,72 @@ msgstr "이 설정을 저장하지 못했어요."
 msgid "Couldn't set up on-device AI. Please try again."
 msgstr "온디바이스 AI를 설정하지 못했어요. 다시 시도해 주세요."
 
+#: src/product/providers.rs
+msgid "Couldn't start ChatGPT sign-in on this computer: {error}"
+msgstr "이 컴퓨터에서 ChatGPT 로그인을 시작하지 못했어요: {error}"
+
+#: src/workspace/proposals.rs
+msgid "Couldn't undo this change. The summary has newer edits; its version history keeps earlier versions."
+msgstr "이 변경을 실행 취소하지 못했어요. 요약에 더 최근 편집 내용이 있어요. 이전 버전은 요약의 버전 기록에 남아 있어요."
+
+#: src/product/cloud/calls.rs
+msgid "Couldn't verify this device"
+msgstr "이 기기를 확인하지 못했어요"
+
+#: src/product/account_view.rs
+msgid "Create and edit custom templates"
+msgstr "사용자 지정 템플릿 만들기 및 편집"
+
+#: src
+msgid "Create New Note..."
+msgstr "새 노트 만들기..."
+
 #: src/workspace/automations/view.rs
 msgid "CRM context"
 msgstr "CRM 정보"
 
+#: src/product/locale.rs
+msgid "Croatian"
+msgstr "크로아티아어"
+
+#: src/application/startup.rs
+msgid "Current folder"
+msgstr "현재 폴더"
+
+#: src/application/lifecycle.rs
+#: src/platform/tray/schedule.rs
+#: src/product/account_view.rs
+msgid "Custom"
+msgstr "맞춤 견적"
+
+#: src/product/account_view.rs
+msgid "Custom dictionaries and summary formats"
+msgstr "사용자 지정 사전 및 요약 형식"
+
+#: src/product/account_view.rs
+msgid "Custom workspace subdomain"
+msgstr "워크스페이스 맞춤 하위 도메인"
+
+#: src/product/account_view.rs
+msgid "Customer-hosted capture and data plane"
+msgstr "고객 호스팅 캡처 및 데이터 플레인"
+
+#: src/product/locale.rs
+#: src/workspace/icons/catalog/emoji.tsv
+msgid "Czech"
+msgstr "체코어"
+
 #: src/workspace/navigation.rs
 msgid "Daily summary"
 msgstr "일일 요약"
+
+#: src/product/locale.rs
+msgid "Danish"
+msgstr "덴마크어"
+
+#: src/product/provider_catalog.rs
+msgid "Deepgram-compatible"
+msgstr "Deepgram 호환"
 
 #: src/workspace/calendar.rs
 #: src/workspace/open_note/meeting_info.rs
@@ -6546,6 +7646,51 @@ msgstr "녹음 삭제"
 msgid "Deleting its files from cloud backup. The note moves once that's done."
 msgstr "클라우드 백업에서 파일을 삭제하는 중이에요. 삭제가 끝나면 노트가 이동해요."
 
+#: src/recording_shortcut.rs
+msgid "Desktop closed the global shortcut session."
+msgstr "데스크톱에서 전역 단축키 세션을 닫았어요."
+
+#: src/application/startup.rs
+msgid "Details copied to clipboard"
+msgstr "세부 정보를 클립보드에 복사했어요"
+
+#: src/dictation/insertion.rs
+#: src/platform/permissions.rs
+msgid "Device Control and Data Access"
+msgstr "기기 제어 및 데이터 접근"
+
+#: src/platform/shortcuts.rs
+msgid "Dictate with Anarlog"
+msgstr "Anarlog로 받아쓰기"
+
+#: src/dictation/insertion.rs
+msgid "Dictation doesn't type into password fields."
+msgstr "받아쓰기는 암호 입력란에 입력하지 않아요."
+
+#: src/dictation/insertion/linux.rs
+msgid "Dictation insertion is unavailable in Qt text fields."
+msgstr "Qt 텍스트 입력란에서는 받아쓰기 입력을 사용할 수 없어요."
+
+#: src/dictation/insertion/windows.rs
+msgid "Dictation is unavailable in password fields."
+msgstr "암호 입력란에서는 받아쓰기를 사용할 수 없어요."
+
+#: src/dictation/mod.rs
+msgid "Dictation is unavailable while Anarlog is recording a meeting."
+msgstr "Anarlog가 회의를 녹음하는 동안에는 받아쓰기를 사용할 수 없어요."
+
+#: src/dictation/insertion.rs
+msgid "Dictation text contains an unsupported NUL character"
+msgstr "받아쓰기 텍스트에 지원되지 않는 NUL 문자가 있어요"
+
+#: src/dictation/insertion.rs
+msgid "Dictation text insertion is not available on this platform yet."
+msgstr "이 플랫폼에서는 아직 받아쓰기 텍스트 입력을 지원하지 않아요."
+
+#: src/dictation/insertion.rs
+msgid "Dictation text is empty or too long"
+msgstr "받아쓰기 텍스트가 비어 있거나 너무 길어요"
+
 #: src/meeting/schedule/auto_stop.rs
 msgid "Did your meeting end?"
 msgstr "회의가 끝났나요?"
@@ -6554,51 +7699,271 @@ msgstr "회의가 끝났나요?"
 msgid "Disabled or removed calendar"
 msgstr "비활성화되었거나 제거된 캘린더"
 
+#: src/product/providers.rs
+msgid "Disconnected {name} in Anarlog, but {name} didn't confirm the sign-out. You can remove Anarlog in {name} Settings."
+msgstr "Anarlog에서 {name} 연결을 해제했지만 {name}에서 로그아웃이 확인되지 않았어요. {name} 설정에서 Anarlog를 제거할 수 있어요."
+
+#: src/product/providers.rs
+msgid "Disconnected {name} subscription."
+msgstr "{name} 구독 연결을 해제했어요."
+
+#: src/editor/menu.rs
+#: src/editor/pane.rs
+#: src/workspace/icons/catalog/emoji.tsv
+msgid "Divider"
+msgstr "구분선"
+
+#: src/editor/pane.rs
+msgid "Document changed while importing attachments; insert them at the cursor instead."
+msgstr "첨부 파일을 가져오는 동안 문서가 변경됐어요. 대신 커서 위치에 삽입하세요."
+
+#: src/editor/document.rs
+msgid "Document exceeds safe nesting or node limits; original retained"
+msgstr "문서가 안전한 중첩 또는 노드 한도를 초과해요. 원본은 유지돼요"
+
+#: src/editor/document.rs
+msgid "Document exceeds the 16 MiB limit; original retained"
+msgstr "문서가 16 MiB 한도를 초과해요. 원본은 유지돼요"
+
+#: src/workspace/proposals.rs
+msgid "Document exceeds the 16 MiB save limit; original preserved."
+msgstr "문서가 16 MiB 저장 한도를 초과해요. 원본은 보존돼요."
+
+#: src/meeting/context.rs
+msgid "Document format cannot be used as AI context."
+msgstr "이 문서 형식은 AI 컨텍스트로 사용할 수 없어요."
+
+#: src
+msgid "Document format is read-only."
+msgstr "문서 형식이 읽기 전용이에요."
+
+#: src/product/account_view.rs
+msgid "Domain SSO and SCIM"
+msgstr "도메인 SSO 및 SCIM"
+
 #: src/product/cloud/teams_view.rs
 msgid "Domains"
 msgstr "도메인"
+
+#: src/meeting/capture.rs
+msgid "Don’t save audio is still waiting for transcription; it is kept for recovery."
+msgstr "'저장 안 함'으로 설정된 오디오가 아직 전사를 기다리고 있어요. 복구를 위해 보관돼요."
+
+#: src/product/local/models.rs
+msgid "Download the model with Add model before starting it"
+msgstr "모델을 시작하기 전에 '모델 추가'로 모델을 다운로드하세요"
+
+#: src/product/providers.rs
+msgid "Download this model before selecting it."
+msgstr "이 모델을 선택하기 전에 먼저 다운로드하세요."
+
+#: src/product/pages.rs
+msgid "Downloaded updates install the next time you open Anarlog."
+msgstr "다운로드한 업데이트는 다음에 Anarlog를 열 때 설치돼요."
 
 #: src/product/onboarding/view/sections.rs
 msgid "Downloading Apple Speech {percent}%"
 msgstr "Apple Speech 다운로드 중 {percent}%"
 
+#: src/editor/attachments.rs
+msgid "Downloading attachment from cloud…"
+msgstr "클라우드에서 첨부 파일 다운로드 중…"
+
+#: src/editor/pane.rs
+msgid "Draft changed during merge. Retry merge when typing has stopped."
+msgstr "병합하는 동안 초안이 변경됐어요. 입력을 멈춘 후 병합을 다시 시도하세요."
+
 #: src/editor/transcript.rs
 msgid "Draft copied to clipboard"
 msgstr "초안을 클립보드에 복사했어요"
+
+#: src/editor/model.rs
+msgid "Drop target is no longer a valid block boundary"
+msgstr "놓을 위치가 더 이상 유효한 블록 경계가 아니에요"
+
+#: src/editor/pane.rs
+msgid "Drop target is no longer valid"
+msgstr "놓을 위치가 더 이상 유효하지 않아요"
+
+#: src/product/locale.rs
+msgid "Dutch"
+msgstr "네덜란드어"
 
 #: src/chat/tools_view.rs
 #: src/chat/view.rs
 msgid "Edit summary"
 msgstr "요약 편집"
 
+#: src/editor/document.rs
+msgid "Edited document exceeds the 16 MiB save limit"
+msgstr "편집한 문서가 16 MiB 저장 한도를 초과해요"
+
 #: src/product/cloud/teams_view.rs
 msgid "Email domain"
 msgstr "이메일 도메인"
 
+#: src/product/cloud/sharing.rs
+#: src/product/cloud/teams.rs
+msgid "Email unavailable. Invitation link copied instead"
+msgstr "이메일을 보낼 수 없어 초대 링크를 대신 복사했어요"
+
+#: src/editor/model.rs
+msgid "Empty clipboard slice"
+msgstr "빈 클립보드 조각"
+
+#: src/editor/transform.rs
+msgid "Empty selection"
+msgstr "선택 영역 없음"
+
+#: src/meeting/foundation.rs
+msgid "Enable Apple Intelligence and download its model before generating."
+msgstr "생성하기 전에 Apple Intelligence를 켜고 모델을 다운로드하세요."
+
+#: src/meeting/foundation.rs
+#: src/product/providers.rs
+msgid "Enable Apple Intelligence in System Settings."
+msgstr "시스템 설정에서 Apple Intelligence를 켜 주세요."
+
+#: src/dictation/mod.rs
+msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
+msgstr "받아쓰기 전에 설정 > 개인정보 보호 및 데이터 > 시스템 권한에서 마이크 권한을 허용하세요."
+
+#: src/platform/permissions.rs
+#: src/product/local/view.rs
+msgid "Enable Screen Recording for Anarlog in System Settings"
+msgstr "시스템 설정에서 Anarlog의 화면 녹화를 허용하세요"
+
 #: src/product/local/developers_view.rs
 msgid "Enabling it uploads a separate server-readable copy of your meeting titles, notes, summaries, participants, action items, and transcripts. Notes kept only on this device aren't uploaded or updated; a copy uploaded before a note moved there can stay until you delete the note or turn this off. Your normal cloud sync stays end-to-end encrypted. Turning it off deletes the server-readable copies."
-msgstr "활성화하면 회의 제목, 노트, 요약, 참석자, 액션 아이템, 전사본의 별도 사본이 서버에서 읽을 수 있는 형태로 업로드돼요. 이 기기에만 보관된 노트는 업로드되거나 업데이트되지 않아요. 단, 노트를 이 기기에만 보관하도록 옮기기 전에 업로드된 사본은 노트를 삭제하거나 이 기능을 끌 때까지 남아 있을 수 있어요. 일반 클라우드 동기화는 계속 종단 간 암호화돼요. 이 기능을 끄면 서버에서 읽을 수 있는 사본이 삭제돼요."
+msgstr "활성화하면 회의 제목, 노트, 요약, 참석자, 할 일, 전사본의 별도 사본이 서버에서 읽을 수 있는 형태로 업로드돼요. 이 기기에만 보관된 노트는 업로드되거나 업데이트되지 않아요. 단, 노트를 이 기기에만 보관하도록 옮기기 전에 업로드된 사본은 노트를 삭제하거나 이 기능을 끌 때까지 남아 있을 수 있어요. 일반 클라우드 동기화는 계속 종단 간 암호화돼요. 이 기능을 끄면 서버에서 읽을 수 있는 사본이 삭제돼요."
+
+#: src/product/account_view.rs
+msgid "End-to-end encryption (E2EE)"
+msgstr "종단 간 암호화 (E2EE)"
 
 #: src/product/sharing/popover.rs
 msgid "Ends the email with \"Made with Anarlog\" and a download link."
 msgstr "이메일 끝에 \"Made with Anarlog\" 문구와 다운로드 링크를 넣어요."
 
+#: src/product/locale.rs
+#: src/product/model-catalog.gen.json
+#: src/product/provider_catalog.rs
+msgid "English"
+msgstr "영어"
+
+#: src
+msgid "English and European languages."
+msgstr "영어와 유럽 언어를 지원해요."
+
+#: src
+msgid "English only. Works best for English."
+msgstr "영어 전용이에요. 영어에서 가장 좋은 결과를 내요."
+
+#: src/product/providers.rs
+msgid "Enter a base URL."
+msgstr "기본 URL을 입력하세요."
+
+#: src/product/providers.rs
+msgid "Enter a model and press Return to use this provider."
+msgstr "이 제공업체를 사용하려면 모델을 입력하고 Return 키를 누르세요."
+
+#: src/meeting/store.rs
+msgid "Enter a name up to 512 bytes."
+msgstr "이름은 512바이트 이하로 입력하세요."
+
+#: src/product/providers.rs
+msgid "Enter a provider ID and model name."
+msgstr "제공업체 ID와 모델 이름을 입력하세요."
+
+#: src/product/providers.rs
+msgid "Enter an API key."
+msgstr "API 키를 입력하세요."
+
+#: src/product/providers.rs
+msgid "Enter an ASCII API key."
+msgstr "ASCII 문자로 된 API 키를 입력하세요."
+
+#: src/product/providers.rs
+msgid "Enter the LiteLLM gateway URL before its key."
+msgstr "키를 입력하기 전에 LiteLLM 게이트웨이 URL을 입력하세요."
+
+#: src/platform/updater/deb.rs
+msgid "Enter your password to install the update:"
+msgstr "업데이트를 설치하려면 암호를 입력하세요:"
+
 #: src/product/account_view.rs
 msgid "Enterprise"
 msgstr "Enterprise"
+
+#: src/recording_shortcut.rs
+msgid "Escape cannot be used as a recording shortcut. Choose another key."
+msgstr "Escape 키는 녹음 단축키로 사용할 수 없어요. 다른 키를 선택하세요."
+
+#: src/product/locale.rs
+msgid "Estonian"
+msgstr "에스토니아어"
+
+#: src/product/account_view.rs
+msgid "Everything in Free"
+msgstr "Free의 모든 기능"
+
+#: src/product/account_view.rs
+msgid "Everything in Pro"
+msgstr "Pro의 모든 기능"
+
+#: src/product/cloud/sync.rs
+msgid "Existing recovery key is damaged; export a backup before replacing"
+msgstr "기존 복구 키가 손상되었어요. 교체하기 전에 백업을 내보내세요"
+
+#: src/editor/document.rs
+msgid "Expected a nonempty ProseMirror document; original retained"
+msgstr "비어 있지 않은 ProseMirror 문서가 필요해요. 원본은 유지돼요"
+
+#: src
+msgid "Expected a ProseMirror doc root."
+msgstr "ProseMirror 문서 루트가 필요해요."
+
+#: src/product/local/data.rs
+msgid "Export contains unknown database columns; update the app before importing"
+msgstr "내보낸 파일에 알 수 없는 데이터베이스 열이 있어요. 가져오기 전에 앱을 업데이트하세요"
+
+#: src/workspace/automation_runner.rs
+msgid "Export filename belongs to another file"
+msgstr "내보내기 파일 이름을 다른 파일이 사용하고 있어요"
 
 #: src/product/local/mod.rs
 #: src/product/services.rs
 msgid "Export meeting"
 msgstr "회의 내보내기"
 
+#: src
+msgid "Failed to apply the memo edit."
+msgstr "메모 편집을 적용하지 못했어요."
+
+#: src
+msgid "Failed to apply the summary edit."
+msgstr "요약 편집을 적용하지 못했어요."
+
 #: src/application/lifecycle.rs
 msgid "Failed to check for updates: {error}"
 msgstr "업데이트를 확인하지 못했어요: {error}"
 
 #: src/application/lifecycle.rs
+#: src/platform/tray.rs
+msgid "Failed to download update."
+msgstr "업데이트를 다운로드하지 못했어요."
+
+#: src/application/lifecycle.rs
 msgid "Failed to download update: {error}"
 msgstr "업데이트를 다운로드하지 못했어요: {error}"
+
+#: src/product/local/developers.rs
+msgid "Failed to inspect the installed command at {path}: {error}"
+msgstr "{path}에 설치된 명령을 검사하지 못했어요: {error}"
+
+#: src/product/local/developers.rs
+msgid "Failed to inspect {path}: {error}"
+msgstr "{path} 검사에 실패했어요: {error}"
 
 #: src/application.rs
 #: src/application/lifecycle.rs
@@ -6609,6 +7974,63 @@ msgstr "업데이트를 설치하지 못했어요: {error}"
 #: src/workspace/automation_runner.rs
 msgid "Failed to load integrations"
 msgstr "연동 정보를 불러오지 못했어요"
+
+#: src/product/crm.rs
+msgid "Failed to look up contacts in {provider}"
+msgstr "{provider}에서 연락처를 조회하지 못했어요"
+
+#: src/product/local/developers.rs
+msgid "Failed to read {path}: {error}"
+msgstr "{path} 읽기에 실패했어요: {error}"
+
+#: src/product/local/developers.rs
+msgid "Failed to resolve the managed CLI at {path}: {error}"
+msgstr "{path}의 관리형 CLI를 확인하지 못했어요: {error}"
+
+#: src
+msgid "Failed to save the proposed memo edit."
+msgstr "제안된 메모 편집을 저장하지 못했어요."
+
+#: src
+msgid "Failed to save the proposed summary edit."
+msgstr "제안된 요약 편집을 저장하지 못했어요."
+
+#: src
+msgid "Failed to start transcription (internal task error)."
+msgstr "전사를 시작하지 못했어요(내부 작업 오류)."
+
+#: src/product/locale.rs
+msgid "Filipino"
+msgstr "필리핀어"
+
+#: src/editor/pane.rs
+msgid "Finish composition and enable editing before merging"
+msgstr "병합하기 전에 입력 조합을 완료하고 편집을 활성화하세요"
+
+#: src/editor/pane/conflict.rs
+msgid "Finish composition and enable editing first"
+msgstr "먼저 입력 조합을 완료하고 편집을 활성화하세요"
+
+#: src/application/lifecycle.rs
+#: src/editor/pane.rs
+msgid "Finish composition and loading before flushing the editor"
+msgstr "편집기를 플러시하기 전에 입력 조합을 완료하고 불러오기가 끝날 때까지 기다리세요"
+
+#: src/editor/model.rs
+msgid "Finish composition before pasting rich content"
+msgstr "서식 있는 콘텐츠를 붙여넣기 전에 입력 조합을 완료하세요"
+
+#: src/editor/model.rs
+msgid "Finish composition before redo"
+msgstr "다시 실행하기 전에 입력 조합을 완료하세요"
+
+#: src/product/cloud/view.rs
+msgid "Finish or cancel the current change before switching workspaces"
+msgstr "워크스페이스를 전환하기 전에 현재 변경을 완료하거나 취소하세요"
+
+#: src/meeting/store.rs
+msgid "Finish or discard the pending recording before clearing its transcript."
+msgstr "전사본을 지우기 전에 대기 중인 녹음을 완료하거나 폐기하세요."
 
 #: src/application.rs
 #: src/application/automation.rs
@@ -6626,9 +8048,34 @@ msgstr "탭을 바꾸기 전에 이 노트의 충돌 해결이나 복원을 마�
 msgid "Finish resolving or restoring this note before deleting it."
 msgstr "이 노트를 삭제하기 전에 충돌 해결이나 복원을 마치세요."
 
+#: src/product/local/mod.rs
+#: src/product/local/models.rs
+msgid "Finish the active recording before changing or resetting this model"
+msgstr "이 모델을 변경하거나 초기화하기 전에 진행 중인 녹음을 마치세요"
+
+#: src/product/local/models.rs
+msgid "Finish the active recording before deleting this model"
+msgstr "이 모델을 삭제하기 전에 진행 중인 녹음을 마치세요"
+
+#: src/application_services.rs
+msgid "Finish the recording before changing models"
+msgstr "모델을 변경하기 전에 녹음을 마치세요"
+
 #: src/dictation/overlay.rs
 msgid "Finishing…"
 msgstr "마무리하는 중…"
+
+#: src/product/locale.rs
+msgid "Finnish"
+msgstr "핀란드어"
+
+#: src/dictation/insertion/windows.rs
+msgid "Focus an editable text field before dictating."
+msgstr "받아쓰기 전에 편집 가능한 텍스트 입력란에 포커스를 두세요."
+
+#: src/dictation/insertion/linux.rs
+msgid "Focus an editable text field in an application with accessibility enabled."
+msgstr "접근성이 켜진 앱에서 편집 가능한 텍스트 입력란에 포커스를 두세요."
 
 #: src/workspace/folders_view.rs
 msgid "Folder actions"
@@ -6638,29 +8085,253 @@ msgstr "폴더 작업"
 msgid "Folder settings"
 msgstr "폴더 설정"
 
+#: src/product/account_view.rs
+msgid "Folder sharing with access controls"
+msgstr "접근 권한 관리가 포함된 폴더 공유"
+
 #: src/workspace/automations/mod.rs
 msgid "Format CRM update"
 msgstr "CRM 업데이트 작성"
+
+#: src/meeting/foundation.rs
+msgid "Foundation Model generation failed."
+msgstr "Foundation Model 생성에 실패했어요."
+
+#: src/meeting/foundation.rs
+msgid "Foundation Model generation timed out."
+msgstr "Foundation Model 생성 시간이 초과됐어요."
+
+#: src/meeting/foundation.rs
+msgid "Foundation Model input exceeds context limit."
+msgstr "Foundation Model 입력이 컨텍스트 한도를 초과해요."
+
+#: src/product/account_view.rs
+msgid "Founder-led rollout"
+msgstr "창업자가 직접 지원하는 도입"
+
+#: src/product/account_view.rs
+msgid "Founder-led security review and rollout"
+msgstr "창업자가 직접 진행하는 보안 검토 및 도입"
+
+#: src/product/locale.rs
+#: src/product/provider_catalog.rs
+#: src/workspace/icons/catalog/emoji.tsv
+msgid "French"
+msgstr "프랑스어"
 
 #: src/product/insights.rs
 msgid "Friday"
 msgstr "금요일"
 
+#: src/editor/model.rs
+msgid "Future attachment container retained unchanged"
+msgstr "이후 버전의 첨부 파일 컨테이너는 변경 없이 유지돼요"
+
+#: src/editor/model.rs
+msgid "Future container cannot accept block attachments; original retained"
+msgstr "이후 버전의 컨테이너에는 블록 첨부 파일을 넣을 수 없어요. 원본은 유지돼요"
+
+#: src/application/account_refresh.rs
+#: src/product/cloud/attachments.rs
+#: src/product/cloud/shared_attachments.rs
+msgid "Gateway"
+msgstr "게이트웨이"
+
+#: src/product/providers.rs
+msgid "Gateway saved. Enter its virtual key if it needs one; a key saved for another gateway is never sent here."
+msgstr "게이트웨이를 저장했어요. 가상 키가 필요하면 입력하세요. 다른 게이트웨이용으로 저장한 키는 이 게이트웨이로 절대 전송되지 않아요."
+
 #: src/workspace/automations/mod.rs
 msgid "Gather the summary, open action items, and attendee emails or names."
 msgstr "요약, 완료되지 않은 할 일, 참석자 이메일 또는 이름을 모아요."
+
+#: src
+msgid "Gemini did not complete this transcription. Please retry the recording."
+msgstr "Gemini가 이 전사를 완료하지 않았어요. 이 녹음의 전사를 다시 시도해 주세요."
 
 #: src/workspace/automations/mod.rs
 msgid "Generate a brief from past notes and CRM context before calendar meetings start."
 msgstr "캘린더 회의가 시작되기 전에 이전 노트와 CRM 정보를 바탕으로 브리핑을 생성해요."
 
+#: src/product/locale.rs
+#: src/product/provider_catalog.rs
+#: src/workspace/icons/catalog/emoji.tsv
+msgid "German"
+msgstr "독일어"
+
+#: src/meeting/subscription.rs
+msgid "GitHub Copilot authorization failed."
+msgstr "GitHub Copilot 인증에 실패했어요."
+
+#: src/meeting/subscription.rs
+msgid "GitHub did not grant Copilot access. Check your subscription and sign in again."
+msgstr "GitHub에서 Copilot 접근 권한을 부여하지 않았어요. 구독을 확인하고 다시 로그인하세요."
+
+#: src/dictation/shortcut.rs
+#: src/recording_shortcut.rs
+#: src/shortcut_failures.rs
+msgid "Global shortcuts are unavailable in this desktop session."
+msgstr "이 데스크톱 세션에서는 전역 단축키를 사용할 수 없어요."
+
+#: src
+msgid "Google Antigravity declined to answer this request."
+msgstr "Google Antigravity가 이 요청에 대한 답변을 거부했어요."
+
+#: src
+msgid "Google Antigravity didn't answer in time."
+msgstr "Google Antigravity가 제시간에 답변하지 않았어요."
+
+#: src
+msgid "Google Antigravity didn't respond in time."
+msgstr "Google Antigravity가 제시간에 응답하지 않았어요."
+
+#: src
+msgid "Google Antigravity didn't start a session."
+msgstr "Google Antigravity가 세션을 시작하지 않았어요."
+
+#: src
+msgid "Google Antigravity didn't start in time."
+msgstr "Google Antigravity가 제시간에 시작되지 않았어요."
+
+#: src
+msgid "Google Antigravity ended the reply without finishing it (no reason given)."
+msgstr "Google Antigravity가 답변을 끝내지 않고 종료했어요(이유가 제공되지 않음)."
+
+#: src/meeting/antigravity.rs
+msgid "Google Antigravity isn't available in this window."
+msgstr "이 창에서는 Google Antigravity를 사용할 수 없어요."
+
+#: src
+msgid "Google Antigravity reported a version Anarlog doesn't recognize: \"{version}\". Version 1.5.1 or later is needed."
+msgstr "Google Antigravity에서 Anarlog가 인식할 수 없는 버전을 보고했어요: \"{version}\". 1.5.1 이상 버전이 필요해요."
+
+#: src
+msgid "Google Antigravity returned an invalid Google sign-in link."
+msgstr "Google Antigravity가 잘못된 Google 로그인 링크를 반환했어요."
+
+#: src
+msgid "Google Antigravity sent a message that is too large."
+msgstr "Google Antigravity가 너무 큰 메시지를 보냈어요."
+
+#: src/meeting/antigravity.rs
+msgid "Google Antigravity stopped unexpectedly."
+msgstr "Google Antigravity가 예기치 않게 중지됐어요."
+
+#: src
+msgid "Google Antigravity tried to use a tool, which Anarlog doesn't allow, so the reply was stopped."
+msgstr "Google Antigravity가 Anarlog에서 허용하지 않는 도구를 사용하려고 해서 답변을 중지했어요."
+
+#: src
+msgid "Google Antigravity wasn't installed."
+msgstr "Google Antigravity가 설치되지 않았어요."
+
+#: src/application_services.rs
+#: src/meeting/antigravity.rs
+#: src/product/providers/antigravity.rs
+msgid "Google Antigravity {version} is too old. Version 1.5.1 or later is needed."
+msgstr "Google Antigravity {version} 버전은 너무 오래되었어요. 1.5.1 이상 버전이 필요해요."
+
+#: src
+msgid "Google Antigravity's reply was cut off before it finished."
+msgstr "Google Antigravity의 답변이 끝나기 전에 잘렸어요."
+
+#: src
+msgid "Google Antigravity's reply was too long."
+msgstr "Google Antigravity의 답변이 너무 길어요."
+
+#: src
+msgid "Google doesn't publish Google Antigravity for this computer."
+msgstr "Google에서 이 컴퓨터용 Google Antigravity를 제공하지 않아요."
+
+#: src/workspace/automation_runner.rs
+msgid "Google Drive export is not available in this app yet"
+msgstr "Google Drive 내보내기는 아직 이 앱에서 사용할 수 없어요"
+
+#: src
+msgid "Google sign-in didn't finish: {detail}"
+msgstr "Google 로그인을 완료하지 못했어요: {detail}"
+
+#: src
+msgid "Google sign-in timed out. Try again."
+msgstr "Google 로그인 시간이 초과됐어요. 다시 시도해 주세요."
+
+#: src
+msgid "Google's archive is missing {name}. Try again later."
+msgstr "Google 아카이브에 {name} 항목이 없어요. 나중에 다시 시도해 주세요."
+
 #: src/product/local/view.rs
 msgid "Granted"
 msgstr "허용됨"
 
+#: src/editor/model.rs
+msgid "Grapheme exceeds the native navigation window; selection retained"
+msgstr "문자소가 네이티브 탐색 범위를 초과해요. 선택 영역은 유지돼요"
+
+#: src/product/locale.rs
+msgid "Greek"
+msgstr "그리스어"
+
+#: src/meeting/subscription.rs
+msgid "Grok authorization failed."
+msgstr "Grok 인증에 실패했어요."
+
+#: src/editor/menu.rs
+#: src/product/navigation.rs
+#: src/product/pages.rs
+msgid "Heading 1"
+msgstr "제목 1"
+
+#: src/editor/menu.rs
+msgid "Heading 2"
+msgstr "제목 2"
+
+#: src/editor/menu.rs
+msgid "Heading 3"
+msgstr "제목 3"
+
+#: src/product/locale.rs
+msgid "Hebrew"
+msgstr "히브리어"
+
 #: src/chat/tools_view.rs
 msgid "Hide changes"
 msgstr "변경 사항 숨기기"
+
+#: src/product/pages.rs
+msgid "Hides events without other attendees or a meeting link. Calendar still shows every event."
+msgstr "다른 참석자나 회의 링크가 없는 일정은 숨겨요. 캘린더에는 모든 일정이 계속 표시돼요."
+
+#: src/product/locale.rs
+msgid "Hindi"
+msgstr "힌디어"
+
+#: src/product/account_view.rs
+msgid "Hosted transcription, AI, dictation, sync, and collaboration for individuals and teams."
+msgstr "개인과 팀을 위한 호스팅 전사, AI, 받아쓰기, 동기화, 협업."
+
+#: src/editor/html.rs
+msgid "HTML clipboard exceeds 1 MiB"
+msgstr "HTML 클립보드가 1 MiB를 초과해요"
+
+#: src/editor/html.rs
+msgid "HTML clipboard exceeds structural limits"
+msgstr "HTML 클립보드가 구조 한도를 초과해요"
+
+#: src/editor/html.rs
+msgid "HTML image requires an HTTP(S) source or attachment import"
+msgstr "HTML 이미지에는 HTTP(S) 소스나 첨부 파일 가져오기가 필요해요"
+
+#: src/editor/html.rs
+msgid "HTML link uses an unsupported scheme"
+msgstr "HTML 링크가 지원되지 않는 스킴을 사용해요"
+
+#: src/product/locale.rs
+msgid "Hungarian"
+msgstr "헝가리어"
+
+#: src/editor/model.rs
+msgid "Identity and attachment paths cannot be changed through metadata commands"
+msgstr "식별자와 첨부 파일 경로는 메타데이터 명령으로 변경할 수 없어요"
 
 #: src/workspace/open_note/home.rs
 msgid "If Cloud API is on, a copy it already made can stay on Anarlog's server until you delete the note or turn off Cloud API."
@@ -6706,30 +8377,230 @@ msgstr "{app}, {other} 앱을 무시할까요?"
 msgid "Ignore {app}?"
 msgstr "{app} 앱을 무시할까요?"
 
+#: src/editor/pane.rs
+msgid "Image moved; resize again"
+msgstr "이미지가 이동됐어요. 크기를 다시 조절하세요"
+
+#: src/editor/model.rs
+msgid "Image width must be numeric"
+msgstr "이미지 너비는 숫자여야 해요"
+
 #: src/chat/composer.rs
 msgid "Images must be 8 MB or smaller."
 msgstr "이미지는 8MB 이하여야 해요."
 
+#: src/product/local/data.rs
+#: src/product/local/imports.rs
+msgid "Import exceeds 20 MB per file or 100 MB total"
+msgstr "가져오기가 파일당 20 MB 또는 총 100 MB 한도를 초과했어요"
+
+#: src/product/local/data.rs
+msgid "Import exceeds transaction limit"
+msgstr "가져오기가 트랜잭션 한도를 초과했어요"
+
+#: src/product/local/data.rs
+msgid "Import needs between 1 and 20,000 meetings"
+msgstr "가져오려면 회의가 1~20,000개 있어야 해요"
+
+#: src/product/pages.rs
+msgid "Inactive because automatic recording is disabled."
+msgstr "자동 녹음이 꺼져 있어 작동하지 않아요."
+
+#: src/product/pages.rs
+msgid "Inactive because call detection or recording notifications are off."
+msgstr "통화 감지 또는 녹음 알림이 꺼져 있어 작동하지 않아요."
+
+#: src/meeting/provider.rs
+msgid "Incomplete provider tool call."
+msgstr "제공업체 도구 호출이 완전하지 않아요."
+
+#: src/product/locale.rs
+msgid "Indonesian"
+msgstr "인도네시아어"
+
+#: src/editor/model.rs
+msgid "Inline mentions cannot be inserted in code"
+msgstr "코드에는 인라인 멘션을 삽입할 수 없어요"
+
+#: src/editor/document.rs
+msgid "Inline offset is out of range"
+msgstr "인라인 오프셋이 범위를 벗어났어요"
+
+#: src/product/local/developers.rs
+msgid "Install the command at {path} and add it to your user PATH."
+msgstr "{path}에 명령어를 설치하고 사용자 PATH에 추가하세요."
+
+#: src/product/local/developers.rs
+msgid "Install the command at {path}."
+msgstr "{path}에 명령어를 설치하세요."
+
+#: src/product/local/developers.rs
+msgid "Installed at {path} and available in new terminals."
+msgstr "{path}에 설치되어 새 터미널에서 사용할 수 있어요."
+
+#: src/product/local/developers.rs
+msgid "Installed at {path} and managed by Anarlog."
+msgstr "{path}에 설치되어 Anarlog에서 관리해요."
+
 #: src/application.rs
 msgid "Integration refreshed."
 msgstr "연동 정보를 새로고침했어요."
+
+#: src/product/account_view.rs
+msgid "Integrations and personal automations"
+msgstr "연동 및 개인 자동화"
+
+#: src/chat/mod.rs
+msgid "Intelligence is still starting. Try again shortly."
+msgstr "AI가 아직 시작 중이에요. 잠시 후 다시 시도해 주세요."
+
+#: src/product/providers.rs
+msgid "Intelligence saved an OpenRouter key meanwhile, so nothing was changed. Press Save again to keep a separate key for Voice."
+msgstr "그사이 AI 설정에서 OpenRouter 키를 저장해서 아무것도 변경되지 않았어요. 음성용 키를 따로 유지하려면 '저장'을 다시 누르세요."
 
 #: src/application.rs
 #: src/application/lock.rs
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "중단된 녹음을 복구하지 못했어요: {error}"
 
+#: src/product/cloud/auth.rs
+msgid "Invalid account claims"
+msgstr "잘못된 계정 클레임"
+
+#: src/product/cloud/auth.rs
+#: src/product/integrations.rs
+msgid "Invalid auth route"
+msgstr "잘못된 인증 경로"
+
+#: src/product/cloud/enterprise_capture.rs
+#: src/product/cloud/transport.rs
+#: src/product/integrations.rs
+msgid "Invalid authorization credential"
+msgstr "잘못된 인증 자격 증명"
+
+#: src/product/cloud/transport.rs
+msgid "Invalid cloud configuration"
+msgstr "클라우드 구성이 잘못됐어요"
+
+#: src/application.rs
+msgid "Invalid deep link"
+msgstr "잘못된 딥 링크"
+
+#: src/dictation/shortcut.rs
+msgid "Invalid dictation shortcut: {error}"
+msgstr "잘못된 받아쓰기 단축키: {error}"
+
+#: src/workspace/calendar.rs
+msgid "Invalid event participants"
+msgstr "일정 참석자 정보가 잘못됐어요"
+
+#: src/editor/attachments.rs
+msgid "Invalid filename"
+msgstr "잘못된 파일 이름"
+
+#: src/meeting/foundation.rs
+msgid "Invalid Foundation Model output."
+msgstr "Foundation Model 출력이 잘못됐어요."
+
+#: src/product/cloud/transport.rs
+#: src/product/integrations.rs
+msgid "Invalid identifier"
+msgstr "잘못된 식별자"
+
+#: src/meeting/model.rs
+msgid "Invalid live transcript word."
+msgstr "실시간 전사 단어가 잘못됐어요."
+
+#: src
+msgid "Invalid local transcription model: Model file is unavailable: {error}"
+msgstr "잘못된 로컬 전사 모델: 모델 파일을 사용할 수 없어요: {error}"
+
+#: src
+msgid "Invalid or unsupported deep link"
+msgstr "잘못되었거나 지원되지 않는 딥 링크"
+
+#: src/meeting/config.rs
+#: src/product/providers.rs
+msgid "Invalid provider URL"
+msgstr "잘못된 제공업체 URL"
+
+#: src/meeting/config.rs
+msgid "Invalid provider URL."
+msgstr "제공업체 URL이 잘못됐어요."
+
+#: src/recording_shortcut.rs
+msgid "Invalid recording shortcut: {error}"
+msgstr "녹음 단축키가 올바르지 않아요: {error}"
+
+#: src/product/cloud/host.rs
+#: src/product/cloud/sync.rs
+msgid "Invalid recovery key"
+msgstr "복구 키가 올바르지 않아요"
+
+#: src/product/cloud/auth.rs
+#: src/product/integrations.rs
+msgid "Invalid refreshed session"
+msgstr "잘못된 갱신 세션"
+
+#: src/editor/model.rs
+msgid "Invalid replacement range"
+msgstr "잘못된 교체 범위"
+
+#: src/meeting/subscription/loopback.rs
+#: src/product/cloud/auth.rs
+msgid "Invalid sign-in callback"
+msgstr "잘못된 로그인 콜백"
+
+#: src/meeting/subscription.rs
+msgid "Invalid subscription response."
+msgstr "구독 응답이 올바르지 않아요."
+
+#: src/meeting/provider.rs
+msgid "Invalid tool arguments."
+msgstr "도구 인수가 잘못됐어요."
+
+#: src/meeting/model.rs
+msgid "Invalid transcript word; original data preserved."
+msgstr "전사본 단어가 잘못됐어요. 원본 데이터는 보존돼요."
+
+#: src/meeting/provider.rs
+msgid "Invalid UTF-8 provider event."
+msgstr "제공업체 이벤트가 올바른 UTF-8이 아니에요."
+
+#: src
+msgid "Invitee Time Zone:"
+msgstr "참석자 시간대:"
+
+#: src/product/pages.rs
+msgid "It installs the next time you open Anarlog."
+msgstr "다음에 Anarlog를 열 때 설치돼요."
+
 #: src/workspace/open_note/home.rs
 msgid "It stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."
 msgstr "동기화가 중지되고 다른 기기에서 삭제돼요. 암호화된 이전 사본은 한동안 동기화 기록에 남아 있을 수 있어요. 켜 둔 AI, 전사, 연동 기능은 계속 이 노트를 사용해요."
+
+#: src/product/locale.rs
+#: src/product/provider_catalog.rs
+msgid "Italian"
+msgstr "이탈리아어"
 
 #: src/workspace/open_note/home.rs
 msgid "Its recordings and files are deleted from cloud backup first, which can't be undone. The copies on this device stay, and the note moves once that's done. It then stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."
 msgstr "먼저 이 노트의 녹음과 파일이 클라우드 백업에서 삭제되며, 이 작업은 되돌릴 수 없어요. 이 기기에 있는 사본은 그대로 남고, 삭제가 끝나면 노트가 이동해요. 그다음 동기화가 중지되고 다른 기기에서 삭제돼요. 암호화된 이전 사본은 한동안 동기화 기록에 남아 있을 수 있어요. 켜 둔 AI, 전사, 연동 기능은 계속 이 노트를 사용해요."
 
+#: src/product/locale.rs
+#: src/product/provider_catalog.rs
+#: src/workspace/icons/catalog/emoji.tsv
+msgid "Japanese"
+msgstr "일본어"
+
+#: src/product/locale.rs
+msgid "Kannada"
+msgstr "칸나다어"
+
 #: src/workspace/open_note/home.rs
 msgid "Keep in Personal"
-msgstr "개인에 유지"
+msgstr "'개인'에 유지"
 
 #: src/workspace/open_note/home.rs
 msgid "Keep on this computer"
@@ -6759,18 +8630,93 @@ msgstr "이 노트를 이 Mac에만 보관할까요?"
 msgid "Keep this note only on this PC?"
 msgstr "이 노트를 이 PC에만 보관할까요?"
 
+#: src/i18n.rs
+#: src/product/pages.rs
+msgid "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation."
+msgstr "데스크톱에서 키보드 취소 단축키를 지정하지 않았어요. 받아쓰기를 취소하려면 취소 버튼을 사용하세요."
+
+#: src/i18n.rs
+#: src/product/locale.rs
+msgid "Korean"
+msgstr "한국어"
+
+#: src/product/locale.rs
+msgid "Latvian"
+msgstr "라트비아어"
+
+#: src/product/cloud/sync.rs
+msgid "Library belongs to another account. Connect this local library explicitly"
+msgstr "라이브러리가 다른 계정에 속해 있어요. 이 로컬 라이브러리를 직접 연결하세요"
+
 #: src/workspace/shell.rs
 msgid "Library refresh failed: {error}. Previous notes retained."
-msgstr "라이브러리를 새로고침하지 못했어요: {error}. 이전 노트 목록은 그대로 유지돼요."
+msgstr "라이브러리를 새로고침하지 못했어요({error}). 이전 노트 목록은 그대로 유지돼요."
 
 #: src/workspace/shell.rs
 msgid "Library watch failed: {error}"
 msgstr "라이브러리 변경 사항을 감지하지 못했어요: {error}"
 
+#: src/editor/model.rs
+msgid "Links must use HTTP or HTTPS"
+msgstr "링크는 HTTP 또는 HTTPS를 사용해야 해요"
+
+#: src/editor/model.rs
+msgid "Lists require a paragraph"
+msgstr "목록에는 단락이 필요해요"
+
+#: src
+msgid "LiteLLM answered with a redirect. Enter the gateway's final URL."
+msgstr "LiteLLM이 리디렉션으로 응답했어요. 게이트웨이의 최종 URL을 입력하세요."
+
+#: src/meeting/litellm.rs
+msgid "LiteLLM couldn't find this route or model. Check the gateway URL, including any path prefix, and the model name."
+msgstr "LiteLLM에서 이 경로나 모델을 찾지 못했어요. 경로 접두사를 포함한 게이트웨이 URL과 모델 이름을 확인하세요."
+
+#: src
+msgid "LiteLLM couldn't find this route or transcription model."
+msgstr "LiteLLM에서 이 경로나 전사 모델을 찾지 못했어요."
+
+#: src/meeting/litellm.rs
+msgid "LiteLLM didn't accept the virtual key. Check it in Settings → Intelligence."
+msgstr "LiteLLM이 가상 키를 허용하지 않았어요. 설정 → AI에서 키를 확인하세요."
+
+#: src/meeting/litellm.rs
+msgid "LiteLLM is rate limiting this key. Try again in a moment."
+msgstr "LiteLLM에서 이 키의 요청 속도를 제한하고 있어요. 잠시 후 다시 시도해 주세요."
+
+#: src/meeting/litellm.rs
+msgid "LiteLLM rejected the request for this model (HTTP 400). Ask your gateway admin to check the model's setup, including its mode if it only supports the Responses API."
+msgstr "LiteLLM이 이 모델에 대한 요청을 거부했어요(HTTP 400). 게이트웨이 관리자에게 모델 설정을 확인해 달라고 요청하세요. 모델이 Responses API만 지원한다면 모드 설정도 확인해야 해요."
+
+#: src
+msgid "LiteLLM rejected the transcription request."
+msgstr "LiteLLM이 전사 요청을 거부했어요."
+
+#: src/product/locale.rs
+msgid "Lithuanian"
+msgstr "리투아니아어"
+
+#: src/product/account_view.rs
+msgid "Local API, CLI, MCP, and webhooks"
+msgstr "로컬 API, CLI, MCP, 웹훅"
+
 #: src/product/navigation.rs
 #: src/product/services.rs
 msgid "Local models"
 msgstr "로컬 모델"
+
+#: src/product/account_view.rs
+msgid "Local recordings and audio player"
+msgstr "로컬 녹음 및 오디오 플레이어"
+
+#: src
+msgid "Local transcription supports at most {max} audio channels; the recording declares {count}."
+msgstr "로컬 전사는 오디오 채널을 최대 {max}개까지 지원하지만, 이 녹음에는 {count}개가 지정되어 있어요."
+
+#: src/application/lock.rs
+#: src/meeting/store.rs
+msgid "lock this note"
+msgstr "이 노트를 잠금 설정"
 
 #: src/workspace/automations/mod.rs
 msgid "Log meeting summaries and action items as notes on matched CRM contacts and deals."
@@ -6784,9 +8730,67 @@ msgstr "CRM에 회의 업데이트 기록"
 msgid "Log note in CRM"
 msgstr "CRM에 메모 기록"
 
+#: src/product/locale.rs
+msgid "Macedonian"
+msgstr "마케도니아어"
+
+#: src/product/cloud/sync.rs
+#: src/product/cloud/sync_view.rs
+msgid "macOS could not access your recovery key"
+msgstr "macOS가 복구 키에 접근하지 못했어요"
+
+#: src/platform/system_settings.rs
+msgid "macOS did not change the Dock visibility."
+msgstr "macOS가 Dock 표시 여부를 변경하지 않았어요."
+
+#: src/product/locale.rs
+#: src/workspace/icons/catalog/emoji.tsv
+msgid "Malay"
+msgstr "말레이어"
+
+#: src/application/account_refresh.rs
+#: src/product/cloud/cloud_api.rs
+#: src/product/cloud/transport.rs
+msgid "Malformed cloud response"
+msgstr "클라우드 응답 형식이 잘못됐어요"
+
+#: src/meeting/provider.rs
+#: src/telemetry/reason.rs
+msgid "Malformed provider event."
+msgstr "제공업체 이벤트 형식이 잘못됐어요."
+
+#: src/meeting/model.rs
+msgid "Malformed segment speaker assignment."
+msgstr "세그먼트의 화자 지정 형식이 잘못됐어요."
+
+#: src/meeting/model.rs
+#: src/meeting/store.rs
+msgid "Malformed speaker assignment; original data preserved."
+msgstr "화자 지정 형식이 잘못됐어요. 원본 데이터는 보존돼요."
+
+#: src/meeting/model.rs
+msgid "Malformed speaker hint; original data preserved."
+msgstr "화자 힌트 형식이 잘못됐어요. 원본 데이터는 보존돼요."
+
+#: src/meeting/ai.rs
+msgid "Malformed tool input."
+msgstr "도구 입력 형식이 잘못됐어요."
+
 #: src/product/navigation.rs
 msgid "Manage local models"
 msgstr "로컬 모델 관리"
+
+#: src/product/account_view.rs
+msgid "Manual Speaker Labeling"
+msgstr "수동 화자 지정"
+
+#: src/product/locale.rs
+msgid "Marathi"
+msgstr "마라티어"
+
+#: src/editor/document.rs
+msgid "Mark type is missing; original retained"
+msgstr "마크 유형이 없어요. 원본은 유지돼요"
 
 #: src/meeting/schedule/capture.rs
 msgid "Meeting chat capture needs Accessibility permission in Settings"
@@ -6795,6 +8799,19 @@ msgstr "회의 채팅을 캡처하려면 설정에서 손쉬운 사용 권한이
 #: src/meeting/schedule/capture.rs
 msgid "Meeting chat capture needs the desktop accessibility bus"
 msgstr "회의 채팅을 캡처하려면 데스크톱 접근성 버스가 필요해요"
+
+#: src/meeting/context.rs
+msgid "Meeting contains too many documents for AI context."
+msgstr "회의에 AI 컨텍스트로 사용하기에는 문서가 너무 많아요."
+
+#: src/chat/mod.rs
+#: src/meeting/context.rs
+msgid "Meeting context exceeds the provider input limit."
+msgstr "회의 컨텍스트가 제공업체 입력 한도를 초과해요."
+
+#: src/meeting/context.rs
+msgid "Meeting document exceeds context limit."
+msgstr "회의 문서가 컨텍스트 한도를 초과해요."
 
 #: src/application.rs
 msgid "Meeting services are still starting. Try again shortly."
@@ -6807,6 +8824,10 @@ msgstr "회의 서비스를 시작하지 못했어요: {error}"
 #: src/application.rs
 msgid "Meeting startup failed: {error}"
 msgstr "회의 기능을 시작하지 못했어요: {error}"
+
+#: src/meeting/upload.rs
+msgid "Meetings are still starting. Try again in a moment."
+msgstr "회의 기능이 아직 시작 중이에요. 잠시 후 다시 시도해 주세요."
 
 #: src/product/cloud/note_homes_view.rs
 msgid "Meetings from Apple Calendar"
@@ -6824,13 +8845,71 @@ msgstr "Outlook의 회의"
 msgid "Meetings from this calendar"
 msgstr "이 캘린더의 회의"
 
+#: src/product/onboarding/view.rs
+msgid "Meetings imported"
+msgstr "회의 가져오기 완료"
+
 #: src/product/cloud/teams_view.rs
 msgid "Members on a claimed email domain must sign in with SSO instead of Google, GitHub, or email."
 msgstr "등록된 이메일 도메인의 멤버는 Google, GitHub, 이메일 대신 SSO로 로그인해야 해요."
 
+#: src/product/account_view.rs
+msgid "Members, roles, and invitations"
+msgstr "멤버, 역할, 초대"
+
 #: src/workspace/open_note.rs
 msgid "Memo copied to clipboard"
 msgstr "메모를 클립보드에 복사했어요"
+
+#: src/chat/mod.rs
+#: src/meeting/ai_view.rs
+msgid "Message exceeds the size limit."
+msgstr "메시지가 크기 제한을 초과했어요."
+
+#: src/platform/permissions.rs
+#: src/product/local/view.rs
+msgid "Microphone access denied in System Settings"
+msgstr "시스템 설정에서 마이크 접근이 거부되었어요"
+
+#: src/dictation/recorder.rs
+msgid "microphone capture failed: {error}"
+msgstr "마이크 녹음에 실패했어요: {error}"
+
+#: src/application/startup.rs
+msgid "Migrating your local database ({current} of {total}). This may take a few minutes."
+msgstr "로컬 데이터베이스를 마이그레이션하고 있어요({current}/{total}). 몇 분 정도 걸릴 수 있어요."
+
+#: src/editor/model.rs
+msgid "Missing attachment parent"
+msgstr "첨부 파일의 상위 항목이 없어요"
+
+#: src/editor/model.rs
+msgid "Missing table row"
+msgstr "표 행이 없어요"
+
+#: src/meeting/provider.rs
+msgid "Missing tool call index."
+msgstr "도구 호출 인덱스가 없어요."
+
+#: src/product/providers.rs
+msgid "Model file saved. Meetings are transcribed on this device after recording."
+msgstr "모델 파일을 저장했어요. 회의는 녹음이 끝난 뒤 이 기기에서 전사돼요."
+
+#: src/product/local/whisper.rs
+msgid "Model filename is not valid UTF-8"
+msgstr "모델 파일 이름이 올바른 UTF-8이 아니에요"
+
+#: src/product/local/whisper.rs
+msgid "Model path is not valid UTF-8"
+msgstr "모델 경로가 올바른 UTF-8이 아니에요"
+
+#: src/product/local/whisper.rs
+msgid "Model path must be absolute"
+msgstr "모델 경로는 절대 경로여야 해요"
+
+#: src/product/local/whisper.rs
+msgid "Model path must point to a file"
+msgstr "모델 경로는 파일을 가리켜야 해요"
 
 #: src/product/onboarding/view/sections.rs
 msgid "More import options"
@@ -6838,11 +8917,11 @@ msgstr "가져오기 옵션 더 보기"
 
 #: src/workspace/open_note/home.rs
 msgid "Move to Personal"
-msgstr "개인으로 이동"
+msgstr "'개인'으로 이동"
 
 #: src/workspace/open_note/home.rs
 msgid "Moved to Personal."
-msgstr "개인으로 이동했어요."
+msgstr "'개인'으로 이동했어요."
 
 #: src/workspace/open_note/home.rs
 msgid "Moving to this computer"
@@ -6856,14 +8935,40 @@ msgstr "이 Mac으로 이동 중"
 msgid "Moving to this PC"
 msgstr "이 PC로 이동 중"
 
+#: src
+msgid "Multilingual batch transcription."
+msgstr "여러 언어를 일괄 전사해요."
+
 #: src/product/onboarding/view/sections.rs
 msgid "Mute"
 msgstr "음소거"
+
+#: src
+msgid "Native Bedrock endpoints require AWS bidirectional streaming. Enter an OpenAI-compatible transcription gateway URL."
+msgstr "Bedrock 네이티브 엔드포인트에는 AWS 양방향 스트리밍이 필요해요. OpenAI 호환 전사 게이트웨이 URL을 입력하세요."
+
+#: src/editor/clipboard.rs
+msgid "Native range is outside document"
+msgstr "네이티브 범위가 문서 밖에 있어요"
+
+#: src/application.rs
+msgid "native services did not start within {seconds} seconds"
+msgstr "앱 서비스가 {seconds}초 안에 시작되지 않았어요"
 
 #: src/application.rs
 #: src/workspace/layout.rs
 msgid "Native services failed to start: {error}"
 msgstr "앱 서비스를 시작하지 못했어요: {error}"
+
+#: src/editor/clipboard.rs
+msgid "Native text request exceeds the 64K window"
+msgstr "네이티브 텍스트 요청이 64K 범위를 초과해요"
+
+#: src/application.rs
+#: src/application/automation.rs
+#: src/application/chrome.rs
+msgid "New"
+msgstr "새로 만들기"
 
 #: src/product/onboarding/view/sections.rs
 msgid "New accounts start with a free Pro trial for transcripts and summaries."
@@ -6878,21 +8983,98 @@ msgstr "새 기기를 승인했어요"
 msgid "New notes"
 msgstr "새 노트"
 
+#: src/workspace/automation_runner.rs
+msgid "no action items found for this meeting"
+msgstr "이 회의에서 할 일을 찾지 못했어요"
+
 #: src/workspace/automations/view.rs
 msgid "No CRM selected yet."
 msgstr "아직 선택한 CRM이 없어요."
+
+#: src/editor/model.rs
+msgid "No editable block remains"
+msgstr "편집할 수 있는 블록이 남아 있지 않아요"
+
+#: src/editor/document.rs
+msgid "No editable text at this position"
+msgstr "이 위치에는 편집할 수 있는 텍스트가 없어요"
+
+#: src/workspace/automation_runner.rs
+msgid "No meeting summary is available yet"
+msgstr "아직 회의 요약이 없어요"
 
 #: src/workspace/folders_view.rs
 msgid "No notes"
 msgstr "노트 없음"
 
+#: src/workspace/automation_runner.rs
+msgid "No selected content to export"
+msgstr "내보낼 선택된 콘텐츠가 없어요"
+
 #: src/product/pages.rs
 msgid "No shortcuts match your search."
 msgstr "검색과 일치하는 단축키가 없어요."
 
+#: src/product/cloud/auth.rs
+msgid "No sign-in request is pending"
+msgstr "대기 중인 로그인 요청이 없어요"
+
+#: src/dictation/mod.rs
+#: src/dictation/overlay.rs
+msgid "No speech detected. Please try again."
+msgstr "음성이 감지되지 않았어요. 다시 시도해 주세요."
+
 #: src/workspace/series_template_picker.rs
 msgid "No templates found."
 msgstr "템플릿을 찾을 수 없어요."
+
+#: src/workspace/open_note/summary.rs
+msgid "No transcript recorded"
+msgstr "기록된 전사본이 없어요"
+
+#: src/product/local/data.rs
+msgid "No valid caption segments found"
+msgstr "유효한 자막 세그먼트를 찾지 못했어요"
+
+#: src/editor/document.rs
+msgid "Node attributes must be an object; original retained"
+msgstr "노드 속성은 객체여야 해요. 원본은 유지돼요"
+
+#: src/editor/document.rs
+msgid "Node content must be an array"
+msgstr "노드 콘텐츠는 배열이어야 해요"
+
+#: src/editor/document.rs
+msgid "Node marks must be an array; original retained"
+msgstr "노드 마크는 배열이어야 해요. 원본은 유지돼요"
+
+#: src/editor/document.rs
+msgid "Node must be a JSON object"
+msgstr "노드는 JSON 객체여야 해요"
+
+#: src/editor/model.rs
+msgid "Node no longer exists"
+msgstr "노드가 더 이상 존재하지 않아요"
+
+#: src/editor/document.rs
+msgid "Node type is missing"
+msgstr "노드 유형이 없어요"
+
+#: src/editor/pane.rs
+msgid "Nonoverlapping changes merged; saving. Undo history reset after merge."
+msgstr "겹치지 않는 변경 사항을 병합하고 저장하는 중이에요. 병합 후 실행 취소 기록이 초기화됐어요."
+
+#: src/product/locale.rs
+msgid "Norwegian"
+msgstr "노르웨이어"
+
+#: src/product/local/models.rs
+msgid "Not available in this build"
+msgstr "이 빌드에서는 사용할 수 없음"
+
+#: src/workspace/open_note/summary.rs
+msgid "Not enough transcript recorded to summarize."
+msgstr "요약하기에 기록된 전사본이 충분하지 않아요."
 
 #: src/product/local/view.rs
 msgid "Not granted"
@@ -6932,6 +9114,10 @@ msgstr "노트"
 msgid "Note deleted, but its shared link could not be removed."
 msgstr "노트를 삭제했지만 공유 링크는 제거하지 못했어요."
 
+#: src/workspace/notes.rs
+msgid "Note folder is unavailable: {error}"
+msgstr "노트 폴더를 사용할 수 없어요: {error}"
+
 #: src/application/lifecycle.rs
 #: src/workspace/shell.rs
 msgid "Note not created: {error}"
@@ -6943,28 +9129,129 @@ msgstr "직접 시작한 노트와 녹음."
 
 #: src/product/cloud/sharing.rs
 msgid "Notes kept on this device can't be shared. Move it to Personal first."
-msgstr "이 기기에만 보관된 노트는 공유할 수 없어요. 먼저 개인으로 옮기세요."
+msgstr "이 기기에만 보관된 노트는 공유할 수 없어요. 먼저 '개인'으로 옮기세요."
 
 #: src/product/cloud/note_homes_view.rs
 msgid "Notes you create inside a folder or its subfolders."
 msgstr "폴더나 하위 폴더 안에서 만든 노트."
 
+#: src/product/account_view.rs
+msgid "Notes, folders, and community templates"
+msgstr "노트, 폴더, 커뮤니티 템플릿"
+
+#: src/editor/menu.rs
+msgid "Numbered List"
+msgstr "번호 매기기 목록"
+
+#: src/meeting/config.rs
+msgid "NVIDIA Speech NIM live transcription supports at most one spoken language."
+msgstr "NVIDIA Speech NIM 실시간 전사는 음성 언어를 하나만 지원해요."
+
 #: src/product/onboarding/view/sections.rs
 msgid "On-device AI uses Apple Speech and Apple Intelligence on this Mac, with no account."
 msgstr "온디바이스 AI는 계정 없이 이 Mac의 Apple Speech와 Apple Intelligence를 사용해요."
+
+#: src/product/local/models.rs
+#: src/product/local/whisper.rs
+msgid "On-device Whisper can't run on this computer: {message}"
+msgstr "이 컴퓨터에서는 온디바이스 Whisper를 실행할 수 없어요: {message}"
+
+#: src/product/local/models.rs
+#: src/product/local/whisper.rs
+msgid "On-device Whisper can't run on this computer: {message} Choose a cloud transcription provider instead"
+msgstr "이 컴퓨터에서는 온디바이스 Whisper를 실행할 수 없어요: {message} 대신 클라우드 전사 제공업체를 선택하세요"
+
+#: src/editor/model.rs
+msgid "Only attachment or divider nodes can be removed here"
+msgstr "여기서는 첨부 파일 또는 구분선 노드만 제거할 수 있어요"
+
+#: src/editor/model.rs
+msgid "Only image, attachment, or divider blocks can be reordered"
+msgstr "이미지, 첨부 파일, 구분선 블록만 순서를 바꿀 수 있어요"
 
 #: src/chat/mod.rs
 #: src/chat/tools_view.rs
 msgid "Open this summary to see its changes."
 msgstr "변경 사항을 보려면 이 요약을 여세요."
 
+#: src/chat/tools_view.rs
+msgid "Open this summary to undo this change."
+msgstr "이 변경을 실행 취소하려면 이 요약을 여세요."
+
+#: src/platform/permissions.rs
+msgid "Open your desktop's Sound settings and allow the microphone and PipeWire portal capture for Anarlog."
+msgstr "데스크톱의 사운드 설정을 열고 Anarlog의 마이크 및 PipeWire 포털 캡처를 허용하세요."
+
 #: src/product/onboarding/view/sections.rs
 msgid "Open {pane} in System Settings"
 msgstr "시스템 설정에서 {pane} 열기"
 
+#: src
+msgid "OpenRouter blocked this request. Your key's guardrails may not allow this model, provider or region, or a content filter flagged it. Pick a model listed for your key, or ask your OpenRouter admin."
+msgstr "OpenRouter가 이 요청을 차단했어요. 키의 가드레일이 이 모델, 제공업체 또는 지역을 허용하지 않거나 콘텐츠 필터가 요청을 플래그 처리했을 수 있어요. 키의 모델 목록에 있는 모델을 선택하거나 OpenRouter 관리자에게 문의하세요."
+
+#: src
+msgid "OpenRouter couldn't complete the request. Try again."
+msgstr "OpenRouter에서 요청을 완료하지 못했어요. 다시 시도해 주세요."
+
+#: src
+msgid "OpenRouter didn't accept the API key. Check the OpenRouter key in Settings."
+msgstr "OpenRouter가 API 키를 허용하지 않았어요. 설정에서 OpenRouter 키를 확인하세요."
+
+#: src
+msgid "OpenRouter has no provider for this model that fits your privacy, provider and region settings. Pick a model listed for your key, or review your OpenRouter privacy settings."
+msgstr "OpenRouter에 개인정보 보호, 제공업체, 지역 설정에 맞는 이 모델의 제공업체가 없어요. 키의 모델 목록에 있는 모델을 선택하거나 OpenRouter 개인정보 보호 설정을 검토하세요."
+
+#: src
+msgid "OpenRouter is rate limiting this key or model. Try again in a moment."
+msgstr "OpenRouter에서 이 키나 모델의 요청 속도를 제한하고 있어요. 잠시 후 다시 시도해 주세요."
+
+#: src
+msgid "OpenRouter rejected the request for this model. Pick another model, or check that it supports this kind of request."
+msgstr "OpenRouter가 이 모델에 대한 요청을 거부했어요. 다른 모델을 선택하거나 이 모델이 이런 종류의 요청을 지원하는지 확인하세요."
+
+#: src
+msgid "OpenRouter timed out waiting for the model. Try again."
+msgstr "OpenRouter에서 모델 응답을 기다리다가 시간이 초과됐어요. 다시 시도해 주세요."
+
+#: src/chat/search.rs
+#: src/dictation/mod.rs
+#: src/dictation/shortcut.rs
+msgid "Options"
+msgstr "옵션"
+
+#: src/product/account_view.rs
+msgid "Organization-wide security, policy, and deployment controls with a founder-led rollout."
+msgstr "창업자가 직접 도입을 지원하는 조직 전체 보안, 정책, 배포 관리."
+
+#: src/meeting/store.rs
+msgid "Oversized live journal entry."
+msgstr "실시간 저널 항목이 너무 커요."
+
+#: src/meeting/subscription.rs
+msgid "Oversized subscription response."
+msgstr "구독 응답이 너무 커요."
+
 #: src/workspace/automations/view.rs
 msgid "Past notes only"
 msgstr "지난 노트만"
+
+#: src/meeting/subscription.rs
+msgid "Paste a valid authorization code to continue."
+msgstr "계속하려면 올바른 인증 코드를 붙여넣으세요."
+
+#: src/product/providers.rs
+msgid "Paste a valid Kimi Code API key."
+msgstr "올바른 Kimi Code API 키를 붙여넣으세요."
+
+#: src/editor/model.rs
+#: src/editor/pane.rs
+msgid "Paste exceeds the 1 MiB transaction limit"
+msgstr "붙여넣을 내용이 1 MiB 트랜잭션 한도를 초과해요"
+
+#: src/meeting/subscription.rs
+msgid "Paste the authorization code to continue."
+msgstr "계속하려면 인증 코드를 붙여넣으세요."
 
 #: src/product/cloud/teams_view.rs
 msgid "Paused: no one joins automatically until you verify a domain."
@@ -6978,6 +9265,10 @@ msgstr "인증된 도메인에서 이메일 인증을 마친 사람은 로그인
 msgid "People with a confirmed email on your company's domains join this team when they sign in."
 msgstr "회사 도메인에서 이메일 인증을 마친 사람은 로그인할 때 이 팀에 참여해요."
 
+#: src/product/locale.rs
+msgid "Persian"
+msgstr "페르시아어"
+
 #: src/product/cloud/note_homes_view.rs
 #: src/product/mod.rs
 #: src/workspace/open_note/home.rs
@@ -6988,9 +9279,21 @@ msgstr "개인"
 msgid "Personal notes sync to your devices, end-to-end encrypted, while sync is on. Notes kept only on {device} aren't synced or backed up, though AI, transcription and integrations you've turned on still use them. Changing these doesn't move existing notes."
 msgstr "동기화가 켜져 있으면 개인 노트는 종단 간 암호화되어 내 기기 간에 동기화돼요. {device}에만 보관된 노트는 동기화되거나 백업되지 않지만, 켜 둔 AI, 전사, 연동 기능에서는 계속 사용돼요. 이 설정을 바꿔도 기존 노트는 이동하지 않아요."
 
+#: src/product/trial.rs
+msgid "Pick a transcription and AI provider in Settings, including ones that process data in the EU."
+msgstr "설정에서 전사 및 AI 제공업체를 선택할 수 있어요. EU에서 데이터를 처리하는 제공업체도 있어요."
+
 #: src/application.rs
 msgid "Pinned tabs are still saving; retry quit after the save completes."
 msgstr "고정된 탭을 아직 저장하는 중이에요. 저장이 끝나면 다시 종료하세요."
+
+#: src/workspace/pins.rs
+msgid "Pinned tabs exceed the 64 KiB limit."
+msgstr "고정된 탭이 64 KiB 한도를 초과해요."
+
+#: src/workspace/pins.rs
+msgid "Pinned tabs exceed the read limit; stored data retained."
+msgstr "고정된 탭이 읽기 한도를 초과해요. 저장된 데이터는 유지돼요."
 
 #: src/application.rs
 msgid "Pins not saved: {error}"
@@ -6998,7 +9301,25 @@ msgstr "고정 항목을 저장하지 못했어요: {error}"
 
 #: src/application.rs
 msgid "Pins not saved; in-memory tabs retained: {error}"
-msgstr "고정 항목을 저장하지 못했어요: {error}. 현재 열린 탭은 유지돼요."
+msgstr "고정 항목을 저장하지 못했어요. 현재 열린 탭은 유지돼요: {error}"
+
+#: src/product/locale.rs
+#: src/workspace/icons/catalog/emoji.tsv
+msgid "Polish"
+msgstr "폴란드어"
+
+#: src/product/locale.rs
+#: src/product/provider_catalog.rs
+msgid "Portuguese"
+msgstr "포르투갈어"
+
+#: src/editor/document.rs
+msgid "Position is on a structural boundary"
+msgstr "위치가 구조 경계에 있어요"
+
+#: src/editor/document.rs
+msgid "Position splits a UTF-16 surrogate pair"
+msgstr "위치가 UTF-16 서로게이트 쌍을 나눠요"
 
 #: src/product/sharing/comments.rs
 msgid "Posting…"
@@ -7008,6 +9329,14 @@ msgstr "등록 중…"
 msgid "Pre-meeting brief"
 msgstr "회의 전 브리핑"
 
+#: src/workspace/open_note/brief.rs
+msgid "Pre-meeting brief timed out."
+msgstr "회의 전 브리핑 시간이 초과됐어요."
+
+#: src/product/settings.rs
+msgid "Preference exceeds 512 KiB"
+msgstr "설정이 512 KiB를 초과해요"
+
 #: src/workspace/automations/mod.rs
 msgid "Prepare a pre-meeting brief"
 msgstr "회의 전 브리핑 준비"
@@ -7016,11 +9345,132 @@ msgstr "회의 전 브리핑 준비"
 msgid "Prepare pre-meeting briefs"
 msgstr "회의 전 브리핑 준비"
 
+#: src/workspace/automation_runner.rs
+msgid "Prepared pre-meeting brief"
+msgstr "회의 전 브리핑을 준비했어요"
+
+#: src/product/providers.rs
+msgid "Press Return to save the provider, or clear the API key field."
+msgstr "Return 키를 눌러 제공업체를 저장하거나 API 키 입력란을 비우세요."
+
 #: src/application/toasts.rs
 #: src/dictation/overlay.rs
 #: src/meeting/floating.rs
 msgid "Press {key} to finish"
 msgstr "{key} 눌러 완료"
+
+#: src/application/startup.rs
+msgid "Previous folder"
+msgstr "기존 폴더"
+
+#: src/product/account_view.rs
+msgid "Private, local meeting notes with on-device models or your own API keys."
+msgstr "온디바이스 모델이나 내 API 키로 사용하는 비공개 로컬 회의 노트."
+
+#: src/product/trial.rs
+msgid "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it."
+msgstr "Pro에는 미국에서 운영되는 Anarlog Cloud의 전사와 요약이 포함돼요. 직접 선택하지 않으면 아무것도 전송되지 않아요."
+
+#: src
+msgid "Profile is already open in another process: {path}"
+msgstr "프로필이 이미 다른 프로세스에서 열려 있어요: {path}"
+
+#: src/meeting/ai.rs
+msgid "Prompt exceeds the bounded provider input."
+msgstr "프롬프트가 제공업체 입력 한도를 초과해요."
+
+#: src/chat/mod.rs
+#: src/workspace/proposals.rs
+msgid "Proposal not found"
+msgstr "제안을 찾을 수 없어요"
+
+#: src/meeting/tools.rs
+msgid "Proposed edit exceeds review limit."
+msgstr "제안된 편집이 검토 한도를 초과해요."
+
+#: src/workspace/chat_folders.rs
+msgid "Provide between 1 and 200 meeting ids"
+msgstr "회의 ID를 1개에서 200개 사이로 지정하세요"
+
+#: src/product/providers.rs
+msgid "Provider choice saved. Credentials are checked when the provider is used."
+msgstr "제공업체 선택을 저장했어요. 자격 증명은 제공업체를 사용할 때 확인돼요."
+
+#: src/meeting/provider.rs
+#: src/telemetry/reason.rs
+msgid "Provider connection failed."
+msgstr "제공업체에 연결하지 못했어요."
+
+#: src/meeting/provider.rs
+#: src/telemetry/reason.rs
+msgid "Provider connection timed out."
+msgstr "제공업체 연결 시간이 초과됐어요."
+
+#: src/meeting/provider.rs
+msgid "Provider did not complete its response."
+msgstr "제공업체가 응답을 완료하지 않았어요."
+
+#: src/meeting/provider.rs
+msgid "Provider event exceeds stream limit."
+msgstr "제공업체 이벤트가 스트림 한도를 초과했어요."
+
+#: src/meeting/ai.rs
+msgid "Provider exceeded the five-step tool limit."
+msgstr "제공업체가 5단계 도구 호출 한도를 초과했어요."
+
+#: src/meeting/provider.rs
+msgid "Provider input exceeds context limit."
+msgstr "제공업체 입력이 컨텍스트 한도를 초과해요."
+
+#: src/meeting/ai.rs
+msgid "Provider output exceeds safe stream bounds."
+msgstr "제공업체 출력이 안전한 스트림 한도를 초과해요."
+
+#: src/meeting/provider.rs
+msgid "Provider reported a stream error."
+msgstr "제공업체에서 스트림 오류를 보고했어요."
+
+#: src/meeting/provider.rs
+msgid "Provider request can't be repeated."
+msgstr "제공업체 요청을 반복할 수 없어요."
+
+#: src/meeting/provider.rs
+msgid "Provider response was blocked or truncated."
+msgstr "제공업체 응답이 차단되었거나 잘렸어요."
+
+#: src/meeting/ai.rs
+msgid "Provider returned an unexpected tool call."
+msgstr "제공업체가 예기치 않은 도구 호출을 반환했어요."
+
+#: src/product/providers.rs
+msgid "Provider saved. API keys are stored in the system keyring."
+msgstr "제공업체를 저장했어요. API 키는 시스템 키링에 보관돼요."
+
+#: src/meeting/provider.rs
+msgid "Provider stopped before completing its response."
+msgstr "제공업체가 응답을 완료하기 전에 중지했어요."
+
+#: src/meeting/provider.rs
+#: src/telemetry/reason.rs
+msgid "Provider stream ended before completion."
+msgstr "제공업체 스트림이 완료되기 전에 끝났어요."
+
+#: src/meeting/provider.rs
+msgid "Provider stream interrupted."
+msgstr "제공업체 스트림이 중단됐어요."
+
+#: src/meeting/provider.rs
+#: src/telemetry/reason.rs
+msgid "Provider stream stalled."
+msgstr "제공업체 스트림이 멈췄어요."
+
+#: src/meeting/provider.rs
+msgid "Provider tool calls exceed stream limits."
+msgstr "제공업체 도구 호출이 스트림 한도를 초과했어요."
+
+#: src/meeting/config.rs
+msgid "Provider URL must use HTTPS, or HTTP on a local network, without embedded credentials."
+msgstr "제공업체 URL은 HTTPS(로컬 네트워크에서는 HTTP)를 사용해야 하며, 자격 증명을 포함하면 안 돼요."
 
 #: src/workspace/automations/mod.rs
 msgid "Pull related past notes and connected CRM deals, notes, and contact info."
@@ -7040,9 +9490,35 @@ msgstr "그래도 종료"
 msgid "Quit paused: {error}"
 msgstr "종료를 중단했어요: {error}"
 
+#: src
+msgid "Rate limit exceeded. Wait a few minutes or check your provider plan's quota, then try again."
+msgstr "요청 한도를 초과했어요. 몇 분 기다리거나 제공업체 플랜의 할당량을 확인한 후 다시 시도해 주세요."
+
+#: src
+msgid "Realtime transcription built into macOS 26."
+msgstr "macOS 26에 내장된 실시간 전사예요."
+
+#: src
+msgid "Realtime transcription for 25 European languages."
+msgstr "유럽 언어 25개를 실시간으로 전사해요."
+
+#: src/product/providers.rs
+msgid "Reasoning effort saved."
+msgstr "추론 강도를 저장했어요."
+
+#: src/product/provider_catalog.rs
+msgid "Recommended"
+msgstr "추천"
+
 #: src/workspace/automations/view.rs
 msgid "Reconnect {0}"
 msgstr "{0} 다시 연결"
+
+#: src/meeting/provider.rs
+#: src/meeting/subscription.rs
+#: src/product/crm.rs
+msgid "Reconnect {provider} to keep importing"
+msgstr "계속 가져오려면 {provider}에 다시 연결하세요"
 
 #: src/application/recording_reminder.rs
 msgid "Recording check timed out. Click Record to start manually."
@@ -7051,6 +9527,14 @@ msgstr "녹음 확인 시간이 초과됐어요. 직접 시작하려면 녹음 �
 #: src/meeting/schedule/capture.rs
 msgid "Recording started, but Anarlog could not post the meeting chat disclosure."
 msgstr "녹음이 시작됐지만 Anarlog가 회의 채팅에 녹음 고지를 게시하지 못했어요."
+
+#: src/meeting/capture.rs
+msgid "Recording stopped before its audio was saved; it is kept for recovery."
+msgstr "오디오가 저장되기 전에 녹음이 중지됐어요. 녹음은 복구를 위해 보관돼요."
+
+#: src/meeting/capture.rs
+msgid "Recording stopped with an incomplete transcript; its audio is kept for recovery."
+msgstr "전사본이 완전하지 않은 상태로 녹음이 중지됐어요. 오디오는 복구를 위해 보관돼요."
 
 #: src/product/cloud/view.rs
 #: src/product/service_view.rs
@@ -7062,10 +9546,18 @@ msgid "Release notes"
 msgstr "릴리스 노트"
 
 #: src/dictation/insertion/windows.rs
+msgid "Release the shortcut keys before inserting text. Copy your last dictation from Settings > Dictation."
+msgstr "텍스트를 입력하기 전에 단축키에서 손을 떼세요. 설정 > 받아쓰기에서 마지막 받아쓰기를 복사하세요."
+
+#: src/dictation/insertion/windows.rs
 #: src/dictation/overlay.rs
 #: src/editor/app_link.rs
 msgid "Release {key} to finish"
 msgstr "{key} 떼면 완료"
+
+#: src/product/cloud/view.rs
+msgid "Remove selected member"
+msgstr "선택한 멤버 제거"
 
 #: src/workspace/open_note/home.rs
 msgid "Remove this note's attachments from cloud backup first."
@@ -7075,17 +9567,55 @@ msgstr "먼저 이 노트의 첨부 파일을 클라우드 백업에서 제거�
 msgid "Remove {domain}"
 msgstr "{domain} 제거"
 
+#: src/product/cloud/view.rs
+msgid "Rename workspace"
+msgstr "워크스페이스 이름 변경"
+
 #: src/product/local/developers_view.rs
 msgid "Replace (keep backup)"
 msgstr "교체(백업 유지)"
+
+#: src/editor/transform.rs
+msgid "Replacement would remove the document root"
+msgstr "교체하면 문서 루트가 제거돼요"
 
 #: src/product/local/view.rs
 msgid "Request access"
 msgstr "접근 권한 요청"
 
+#: src/product/pages.rs
+msgid "Restart automatically to install updates"
+msgstr "업데이트 설치를 위해 자동으로 재시작"
+
 #: src
 msgid "Request cancelled."
 msgstr "요청을 취소했어요."
+
+#: src/product/local/whisper.rs
+msgid "Requires a processor with AVX2."
+msgstr "AVX2를 지원하는 프로세서가 필요해요."
+
+#: src/product/local/whisper.rs
+#: src/product/providers.rs
+msgid "Requires Apple Silicon."
+msgstr "Apple Silicon이 필요해요."
+
+#: src/meeting/foundation.rs
+#: src/product/providers.rs
+msgid "Requires macOS 26 or later."
+msgstr "macOS 26 이상이 필요해요."
+
+#: src/meeting/foundation.rs
+msgid "Requires macOS 26 with Apple Intelligence."
+msgstr "macOS 26과 Apple Intelligence가 필요해요."
+
+#: src/product/providers.rs
+msgid "Restored previous {name} settings."
+msgstr "이전 {name} 설정을 복원했어요."
+
+#: src
+msgid "Result exceeds 16 MiB"
+msgstr "결과가 16 MiB를 초과해요"
 
 #: src/editor/transcript.rs
 #: src/workspace/open_note.rs
@@ -7096,13 +9626,29 @@ msgstr "듣기 재개"
 msgid "Reverted"
 msgstr "되돌림"
 
+#: src/product/cloud/view.rs
+msgid "Revoke selected access"
+msgstr "선택한 접근 권한 철회"
+
 #: src/product/cloud/teams_view.rs
 msgid "Role"
 msgstr "역할"
 
+#: src/product/locale.rs
+msgid "Romanian"
+msgstr "루마니아어"
+
 #: src/workspace/automations/mod.rs
 msgid "Runs automatically ahead of upcoming calendar meetings with attendees."
 msgstr "참석자가 있는 예정된 캘린더 회의 전에 자동으로 실행돼요."
+
+#: src
+msgid "Runtime operation panicked"
+msgstr "런타임 작업 중 패닉이 발생했어요"
+
+#: src/product/locale.rs
+msgid "Russian"
+msgstr "러시아어"
 
 #: src/product/cloud/note_homes_view.rs
 msgid "Same as account"
@@ -7120,14 +9666,26 @@ msgstr "상위 폴더와 동일"
 msgid "Saturday"
 msgstr "토요일"
 
+#: src/product/cloud/view.rs
+msgid "Save or cancel the current form before changing selection"
+msgstr "선택을 바꾸기 전에 현재 양식을 저장하거나 취소하세요"
+
 #: src/application.rs
 msgid "Save or restore product edits before quitting."
-msgstr "종료하기 전에 편집 내용을 저장하거나 복원하세요."
+msgstr "종료하기 전에 편집 내용을 저장하거나 되돌리세요."
+
+#: src/application.rs
+msgid "Save or restore the title and finish pending work before quitting."
+msgstr "종료하기 전에 제목을 저장하거나 되돌리고, 진행 중인 작업을 마치세요."
 
 #: src/application/lifecycle.rs
 #: src/workspace/shell.rs
 msgid "Save or restore unsaved edits before closing or changing tabs."
-msgstr "닫거나 탭을 바꾸기 전에 저장하지 않은 편집 내용을 저장하거나 복원하세요."
+msgstr "닫거나 탭을 바꾸기 전에 저장하지 않은 편집 내용을 저장하거나 되돌리세요."
+
+#: src/product/providers.rs
+msgid "Save or undo the gateway changes before removing the key."
+msgstr "키를 제거하기 전에 게이트웨이 변경 사항을 저장하거나 되돌리세요."
 
 #: src/workspace/automations/mod.rs
 msgid "Save the brief into the upcoming meeting's empty note before you join."
@@ -7141,6 +9699,18 @@ msgstr "공유 노트를 열기 전에 노트를 저장하세요."
 msgid "Save the note before opening this service."
 msgstr "이 서비스를 열기 전에 노트를 저장하세요."
 
+#: src/meeting/config.rs
+msgid "Save this provider's API key in secure settings."
+msgstr "보안 설정에 이 제공업체의 API 키를 저장하세요."
+
+#: src/meeting/context.rs
+msgid "Saved chat message exceeds context limit."
+msgstr "저장된 채팅 메시지가 컨텍스트 한도를 초과해요."
+
+#: src/product/account_view.rs
+msgid "Scheduled auto-recording and joining"
+msgstr "예약된 회의 자동 녹음 및 참가"
+
 #: src/product/local/mod.rs
 #: src/product/local/view.rs
 #: src/product/navigation.rs
@@ -7151,9 +9721,125 @@ msgstr "화면 녹화(선택 사항)"
 msgid "Search shortcuts"
 msgstr "단축키 검색"
 
+#: src/workspace/templates.rs
+msgid "Sections must be an array; stored data is preserved."
+msgstr "섹션은 배열이어야 해요. 저장된 데이터는 보존돼요."
+
+#: src/product/cloud/auth.rs
+#: src/telemetry/reason.rs
+msgid "Secure credential storage is locked or unavailable. Unlock it and retry"
+msgstr "보안 자격 증명 저장소가 잠겨 있거나 사용할 수 없어요. 잠금을 해제한 후 다시 시도하세요"
+
+#: src/product/cloud/secrets.rs
+msgid "Secure credential storage is unavailable"
+msgstr "보안 자격 증명 저장소를 사용할 수 없어요"
+
+#: src/product/local/whisper.rs
+msgid "Select a whisper.cpp .bin or transcribe.cpp .gguf model"
+msgstr "whisper.cpp .bin 또는 transcribe.cpp .gguf 모델을 선택하세요"
+
+#: src/product/local/data.rs
+#: src/product/local/imports.rs
+#: src/product/local/imports_view.rs
+msgid "Select between 1 and 1,000 files"
+msgstr "파일을 1~1,000개 선택하세요"
+
+#: src/workspace/notes.rs
+msgid "Select between 1 and 100 notes"
+msgstr "노트를 1~100개 선택하세요"
+
+#: src/editor/model.rs
+msgid "Select link text inside one non-code block"
+msgstr "코드가 아닌 하나의 블록 안에서 링크 텍스트를 선택하세요"
+
+#: src/editor/pane.rs
+msgid "Selection changed while copying; content was not cut."
+msgstr "복사하는 동안 선택 영역이 변경되어 내용을 잘라내지 않았어요."
+
+#: src/editor/pane.rs
+msgid "Selection changed while preparing paste. Paste again at the desired position."
+msgstr "붙여넣기를 준비하는 동안 선택 영역이 변경됐어요. 원하는 위치에 다시 붙여넣으세요."
+
+#: src/editor/model.rs
+msgid "Selection is not in a blockquote"
+msgstr "선택 영역이 인용 블록 안에 있지 않아요"
+
+#: src/editor/model.rs
+msgid "Selection is not in a list"
+msgstr "선택 영역이 목록 안에 있지 않아요"
+
+#: src/editor/model.rs
+msgid "Selection is not in a list item"
+msgstr "선택 영역이 목록 항목 안에 있지 않아요"
+
+#: src/editor/model.rs
+msgid "Selection is not in a table"
+msgstr "선택 영역이 표 안에 있지 않아요"
+
+#: src/editor/model.rs
+msgid "Selection is not in a task"
+msgstr "선택 영역이 체크리스트 항목 안에 있지 않아요"
+
+#: src/product/provider_catalog.rs
+msgid "Self-hosted"
+msgstr "셀프 호스팅"
+
+#: src/product/locale.rs
+msgid "Serbian"
+msgstr "세르비아어"
+
+#: src/product/cloud/auth.rs
+#: src/product/providers.rs
+msgid "Session expired"
+msgstr "세션이 만료되었어요"
+
+#: src/product/cloud/auth.rs
+msgid "Session has no user"
+msgstr "세션에 사용자가 없어요"
+
+#: src/product/cloud/sync.rs
+msgid "Set up encryption, import your recovery key, or approve this device"
+msgstr "암호화를 설정하거나, 복구 키를 가져오거나, 이 기기를 승인하세요"
+
+#: src
+msgid "Set up Google Antigravity in Settings → Intelligence."
+msgstr "설정 → AI에서 Google Antigravity를 설정하세요."
+
+#: src/application_services.rs
+msgid "Set VITE_SUPABASE_ANON_KEY for native cloud sign-in, then restart"
+msgstr "네이티브 클라우드 로그인을 사용하려면 VITE_SUPABASE_ANON_KEY를 설정한 뒤 다시 시작하세요"
+
+#: src/application_services.rs
+msgid "Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY for native cloud sign-in, then restart"
+msgstr "네이티브 클라우드 로그인을 사용하려면 VITE_SUPABASE_URL과 VITE_SUPABASE_ANON_KEY를 설정한 뒤 다시 시작하세요"
+
 #: src/product/onboarding/view/sections.rs
 msgid "Setting up on-device AI…"
 msgstr "온디바이스 AI 설정 중…"
+
+#: src/product/providers.rs
+msgid "Settings couldn't be updated, and another API key was saved meanwhile. That key was kept; press Save to replace it."
+msgstr "설정을 업데이트하지 못했고, 그사이 다른 API 키가 저장되었어요. 그 키는 유지되었어요. 교체하려면 '저장'을 누르세요."
+
+#: src/product/providers.rs
+msgid "Settings couldn't be updated, and the API key is no longer in the system keyring. Press Save to try again."
+msgstr "설정을 업데이트하지 못했고, API 키도 더 이상 시스템 키링에 없어요. 다시 시도하려면 '저장'을 누르세요."
+
+#: src/product/providers.rs
+msgid "Settings couldn't be updated, and the system keyring couldn't be checked, so it may still hold the new API key. Press Save to try again."
+msgstr "설정을 업데이트하지 못했고 시스템 키링도 확인하지 못해서, 키링에 새 API 키가 아직 남아 있을 수 있어요. 다시 시도하려면 '저장'을 누르세요."
+
+#: src/product/providers.rs
+msgid "Settings couldn't be updated, so the API key was not removed. Press Remove key to try again."
+msgstr "설정을 업데이트하지 못해서 API 키가 제거되지 않았어요. 다시 시도하려면 '키 제거'를 누르세요."
+
+#: src/product/providers.rs
+msgid "Settings couldn't be updated, so the API key was not saved and the previous key was kept. Press Save to try again."
+msgstr "설정을 업데이트하지 못해서 API 키가 저장되지 않았고 이전 키가 유지되었어요. 다시 시도하려면 '저장'을 누르세요."
+
+#: src/product/account_view.rs
+msgid "Share individual notes"
+msgstr "개별 노트 공유"
 
 #: src/product/cloud/panels.rs
 #: src/product/services.rs
@@ -7169,13 +9855,57 @@ msgstr "공유 미리보기"
 msgid "Shared screen capture needs Screen Recording permission in Settings"
 msgstr "공유 화면을 캡처하려면 설정에서 화면 녹화 권한을 허용해야 해요"
 
+#: src/product/account_view.rs
+msgid "Shared team automations"
+msgstr "팀 공유 자동화"
+
+#: src/product/account_view.rs
+msgid "Shared team folders"
+msgstr "팀 공유 폴더"
+
+#: src/product/account_view.rs
+msgid "Shared team templates"
+msgstr "팀 공유 템플릿"
+
+#: src/product/account_view.rs
+msgid "Shared workspaces and notes"
+msgstr "공유 워크스페이스 및 노트"
+
+#: src/product/account_view.rs
+msgid "Sharing, retention, and consent policies"
+msgstr "공유, 보관, 동의 정책"
+
+#: src/platform/shortcuts.rs
+msgid "Shortcut approval was declined. Retry setup and approve your desktop's shortcut prompt."
+msgstr "단축키 승인이 거부되었어요. 설정을 다시 시도하고 데스크톱의 단축키 요청을 승인하세요."
+
+#: src/platform/shortcuts.rs
+msgid "Shortcut setup timed out. Retry setup and approve your desktop's shortcut prompt."
+msgstr "단축키 설정 시간이 초과되었어요. 설정을 다시 시도하고 데스크톱의 단축키 요청을 승인하세요."
+
 #: src/chat/tools_view.rs
 msgid "Show changes"
 msgstr "변경 사항 보기"
 
+#: src
+msgid "Show less"
+msgstr "간단히 보기"
+
 #: src/workspace/folders_view.rs
 msgid "Show more"
 msgstr "더 보기"
+
+#: src/runtime_bridge.rs
+msgid "Shutdown is still draining after 12 seconds; Anarlog quits once accepted writes finish."
+msgstr "12초가 지났지만 아직 종료 준비 중이에요. 진행 중인 저장 작업이 끝나면 Anarlog가 종료돼요."
+
+#: src/product/cloud/auth.rs
+msgid "Sign in again to renew this session"
+msgstr "이 세션을 갱신하려면 다시 로그인하세요"
+
+#: src/product/cloud/integration.rs
+msgid "Sign in to connect a calendar"
+msgstr "캘린더를 연결하려면 로그인하세요"
 
 #: src/product/cloud/auth.rs
 #: src/product/cloud/calls.rs
@@ -7184,13 +9914,102 @@ msgstr "더 보기"
 msgid "Sign in to continue"
 msgstr "계속하려면 로그인하세요"
 
+#: src
+msgid "Sign in to Google Antigravity again in Settings → Intelligence."
+msgstr "설정 → AI에서 Google Antigravity에 다시 로그인하세요."
+
+#: src/product/cloud/cloud_api.rs
+msgid "Sign in to manage Cloud API & Connectors."
+msgstr "클라우드 API 및 커넥터를 관리하려면 로그인하세요."
+
+#: src/workspace/automation_runner.rs
+msgid "Sign in to run this automation"
+msgstr "이 자동화를 실행하려면 로그인하세요"
+
+#: src/meeting/config.rs
+#: src/telemetry/reason.rs
+msgid "Sign in to use Anarlog AI"
+msgstr "Anarlog AI를 사용하려면 로그인하세요"
+
+#: src/meeting/config.rs
+msgid "Sign in to use Anarlog AI."
+msgstr "Anarlog AI를 사용하려면 로그인하세요."
+
+#: src/meeting/subscription/loopback.rs
+msgid "Sign-in callback listener failed: {error}"
+msgstr "로그인 콜백 리스너가 실패했어요: {error}"
+
+#: src/product/cloud/auth.rs
+msgid "Sign-in code expired or was already used. Start sign-in again"
+msgstr "로그인 코드가 만료되었거나 이미 사용되었어요. 로그인을 다시 시작하세요"
+
+#: src/product/cloud/auth.rs
+msgid "Sign-in request expired or belongs to another device"
+msgstr "로그인 요청이 만료되었거나 다른 기기의 요청이에요"
+
+#: src/product/cloud/auth.rs
+msgid "Sign-in request is no longer valid. Start sign-in again"
+msgstr "로그인 요청이 더 이상 유효하지 않아요. 로그인을 다시 시작하세요"
+
+#: src/meeting/subscription/loopback.rs
+msgid "Sign-in timed out. Try connecting again."
+msgstr "로그인 시간이 초과되었어요. 다시 연결해 주세요."
+
+#: src/meeting/subscription/loopback.rs
+msgid "Sign-in was declined or failed."
+msgstr "로그인이 거부되었거나 실패했어요."
+
+#: src/workspace/automation_runner.rs
+msgid "Skipped: note already has content"
+msgstr "건너뜀: 노트에 이미 내용이 있어요"
+
+#: src/product/locale.rs
+#: src/workspace/icons/catalog/emoji.tsv
+msgid "Slovak"
+msgstr "슬로바키아어"
+
+#: src/product/locale.rs
+msgid "Slovenian"
+msgstr "슬로베니아어"
+
+#: src/application/startup.rs
+msgid "Some notes and recordings are still in {from}, a storage folder from an earlier version of Anarlog, and haven't finished moving into {to}. This version doesn't move files, so both folders were left unchanged. Contact support for help finishing the move."
+msgstr "일부 노트와 녹음이 아직 이전 버전의 Anarlog 저장 폴더인 {from}에 있고, {to}(으)로 이동이 끝나지 않았어요. 이 버전은 파일을 이동하지 않으므로 두 폴더 모두 그대로 두었어요. 이동을 마치려면 지원팀에 문의하세요."
+
 #: src/workspace/open_note/home.rs
 msgid "Some of this note's recordings or files aren't on this device, so it stays in Personal."
-msgstr "이 노트의 녹음이나 파일 중 일부가 이 기기에 없어서 개인에 그대로 있어요."
+msgstr "이 노트의 녹음이나 파일 중 일부가 이 기기에 없어서 '개인'에 그대로 있어요."
 
 #: src/product/cloud/sharing.rs
 msgid "Some recipients don't have access to this note yet. Invite them, then email the notes."
 msgstr "일부 받는 사람은 아직 이 노트에 액세스할 수 없어요. 먼저 초대한 다음 노트를 이메일로 보내세요."
+
+#: src/product/locale.rs
+#: src/product/provider_catalog.rs
+msgid "Spanish"
+msgstr "스페인어"
+
+#: src/dictation/mod.rs
+msgid "Speech-to-text is still starting."
+msgstr "음성 텍스트 변환이 아직 시작 중이에요."
+
+#: src/dictation/mod.rs
+msgid "Speech-to-text is still starting. Try again."
+msgstr "음성 텍스트 변환이 아직 시작 중이에요. 다시 시도해 주세요."
+
+#: src/platform/shortcuts.rs
+msgid "Start or stop Anarlog recording"
+msgstr "Anarlog 녹음 시작 또는 중지"
+
+#: src/application.rs
+#: src/application/lifecycle.rs
+#: src/application/meeting_schedule.rs
+msgid "Started"
+msgstr "시작됨"
+
+#: src
+msgid "Starting soon"
+msgstr "곧 시작"
 
 #: src/application/lifecycle.rs
 msgid "Stop and Quit"
@@ -7212,9 +10031,55 @@ msgstr "먼저 이 노트의 공유를 중지하세요."
 msgid "Stop the recording before moving this note."
 msgstr "이 노트를 이동하기 전에 녹음을 중지하세요."
 
+#: src/product/cloud/sync.rs
+msgid "Stored recovery key is invalid"
+msgstr "저장된 복구 키가 올바르지 않아요"
+
+#: src/product/cloud/auth.rs
+msgid "Stored session is invalid. Sign out to clear it"
+msgstr "저장된 세션이 올바르지 않아요. 로그아웃해서 세션을 지우세요"
+
+#: src/meeting/upload.rs
+msgid "STT connection is not available. Please configure your speech-to-text provider."
+msgstr "STT 연결을 사용할 수 없어요. 음성 텍스트 변환 제공업체를 설정해 주세요."
+
+#: src/meeting/subscription.rs
+msgid "Subscription refresh did not return access."
+msgstr "구독을 새로고침했지만 접근 권한을 받지 못했어요."
+
 #: src/product/navigation.rs
 msgid "Summaries and chat"
 msgstr "요약 및 채팅"
+
+#: src/meeting/ai.rs
+#: src/telemetry/reason.rs
+msgid "Summary context exceeds the bounded provider input."
+msgstr "요약 컨텍스트가 제공업체 입력 한도를 초과해요."
+
+#: src/workspace/open_note/summary.rs
+msgid "Summary generation is not ready yet."
+msgstr "요약 생성이 아직 준비되지 않았어요."
+
+#: src/workspace/proposals.rs
+msgid "Summary not found"
+msgstr "요약을 찾을 수 없어요"
+
+#: src/meeting/ai.rs
+msgid "Summary provider returned an unexpected tool call."
+msgstr "요약 제공업체가 예기치 않은 도구 호출을 반환했어요."
+
+#: src/meeting/ai.rs
+#: src/telemetry/reason.rs
+msgid "Summary provider returned no content; existing summary preserved."
+msgstr "요약 제공업체가 내용을 반환하지 않았어요. 기존 요약은 보존돼요."
+
+#: src/application/startup.rs
+msgid "Support:"
+msgstr "문의:"
+
+#: src/product/locale.rs
+msgid "Swedish"
+msgstr "스웨덴어"
 
 #: src/workspace/open_note/home.rs
 msgid "Synced to your devices, end-to-end encrypted."
@@ -7224,27 +10089,157 @@ msgstr "종단 간 암호화되어 내 기기에 동기화돼요."
 msgid "Syncs to your devices when Cloud Sync is on."
 msgstr "클라우드 동기화가 켜져 있으면 내 기기에 동기화돼요."
 
+#: src/dictation/insertion.rs
+#: src/platform/permissions.rs
+msgid "System & App Protection Override"
+msgstr "시스템 및 앱 보호 기능 오버라이드"
+
+#: src/product/onboarding/view/sections.rs
+msgid "System Audio"
+msgstr "시스템 오디오"
+
+#: src/platform/permissions.rs
+msgid "System audio recording denied in System Settings"
+msgstr "시스템 설정에서 시스템 오디오 녹음이 거부되었어요"
+
+#: src/product/account_view.rs
+msgid "System-wide dictation"
+msgstr "시스템 전체 받아쓰기"
+
+#: src/editor/model.rs
+msgid "Table cell has no paragraph"
+msgstr "표 셀에 단락이 없어요"
+
+#: src/product/locale.rs
+msgid "Tamil"
+msgstr "타밀어"
+
 #: src/application.rs
 #: src/application/lifecycle.rs
 #: src/application/lock.rs
 msgid "Task"
 msgstr "작업"
 
+#: src/editor/menu.rs
+msgid "Task List"
+msgstr "체크리스트"
+
+#: src/product/locale.rs
+msgid "Telugu"
+msgstr "텔루구어"
+
+#: src/application.rs
+#: src/application/instruction.rs
+#: src/application/lifecycle.rs
+msgid "Text"
+msgstr "텍스트"
+
+#: src/editor/document.rs
+msgid "Text is missing"
+msgstr "텍스트가 없어요"
+
+#: src/editor/document.rs
+msgid "Text must be a string"
+msgstr "텍스트는 문자열이어야 해요"
+
+#: src/editor/document.rs
+msgid "Text offset is outside the document"
+msgstr "텍스트 오프셋이 문서 밖에 있어요"
+
+#: src/editor/document.rs
+msgid "Text position is out of range"
+msgstr "텍스트 위치가 범위를 벗어났어요"
+
+#: src/product/locale.rs
+#: src/workspace/icons/catalog/emoji.tsv
+msgid "Thai"
+msgstr "태국어"
+
+#: src/dictation/insertion/linux.rs
+msgid "The app did not insert the full dictation. Review the field or copy the transcript from Settings > Dictation."
+msgstr "앱에 받아쓰기가 모두 입력되지 않았어요. 입력란을 확인하거나 설정 > 받아쓰기에서 전사본을 복사하세요."
+
+#: src/application_services.rs
+#: src/main.rs
+msgid "The application data directory is unavailable"
+msgstr "애플리케이션 데이터 디렉터리를 사용할 수 없어요"
+
+#: src
+msgid "The audio file format is not supported. Please try a different file."
+msgstr "지원되지 않는 오디오 파일 형식이에요. 다른 파일을 사용해 주세요."
+
+#: src/product/local/developers.rs
+msgid "The CLI is not included in this build of Anarlog."
+msgstr "이 Anarlog 빌드에는 CLI가 포함되어 있지 않아요."
+
+#: src
+msgid "The download doesn't match the size and checksum Google published, so it wasn't used."
+msgstr "다운로드한 파일이 Google이 공개한 크기 및 체크섬과 일치하지 않아 사용하지 않았어요."
+
+#: src/editor/pane/conflict.rs
+msgid "The draft changed meanwhile; choose again."
+msgstr "그사이 초안이 변경됐어요. 다시 선택하세요."
+
+#: src/editor/model.rs
+msgid "The first list item has no preceding item to nest under"
+msgstr "첫 번째 목록 항목에는 하위로 넣을 앞 항목이 없어요"
+
+#: src/dictation/insertion/linux.rs
+#: src/dictation/mod.rs
+msgid "The focused field changed. Copy your last dictation from Settings > Dictation."
+msgstr "포커스된 입력란이 바뀌었어요. 설정 > 받아쓰기에서 마지막 받아쓰기를 복사하세요."
+
+#: src/dictation/insertion/windows.rs
+msgid "The focused text field changed. Copy your last dictation from Settings > Dictation."
+msgstr "포커스된 텍스트 입력란이 바뀌었어요. 설정 > 받아쓰기에서 마지막 받아쓰기를 복사하세요."
+
 #: src/application.rs
 msgid "The interrupted recording could not be discarded: {error}"
-msgstr "중단된 녹음을 버리지 못했어요: {error}"
+msgstr "중단된 녹음을 폐기하지 못했어요: {error}"
 
 #: src/application.rs
 msgid "The interrupted recording in “{title}” could not be recovered"
 msgstr "“{title}”의 중단된 녹음을 복구하지 못했어요"
 
+#: src/meeting/litellm.rs
+msgid "The LiteLLM gateway or its upstream provider failed."
+msgstr "LiteLLM 게이트웨이 또는 업스트림 제공업체에서 오류가 발생했어요."
+
+#: src/meeting/config.rs
+msgid "The local model did not return a ready endpoint."
+msgstr "로컬 모델이 준비된 엔드포인트를 반환하지 않았어요."
+
+#: src
+msgid "The model's providers on OpenRouter are unavailable right now. Try again, or pick another model."
+msgstr "지금은 OpenRouter에서 이 모델의 제공업체를 사용할 수 없어요. 다시 시도하거나 다른 모델을 선택하세요."
+
+#: src/product/providers.rs
+msgid "The new API key is in the system keyring, but settings did not update. Press Save to finish."
+msgstr "새 API 키는 시스템 키링에 있지만 설정이 업데이트되지 않았어요. 마무리하려면 '저장'을 누르세요."
+
+#: src/platform/updater.rs
+msgid "The new app was not moved into place"
+msgstr "새 앱을 제자리로 옮기지 못했어요"
+
 #: src/workspace/shell.rs
 msgid "The new note was created and is available in the library. Save current edits before opening it."
 msgstr "새 노트를 만들었고 라이브러리에서 볼 수 있어요. 열기 전에 현재 편집 내용을 저장하세요."
 
+#: src/meeting/subscription.rs
+msgid "The provider returned an invalid sign-in URL."
+msgstr "제공업체가 잘못된 로그인 URL을 반환했어요."
+
 #: src
 msgid "The record changed or was removed. Reload before saving."
 msgstr "항목이 변경되었거나 삭제되었어요. 저장하기 전에 다시 불러오세요."
+
+#: src/application/notifications.rs
+msgid "The rest of the meeting wasn't recorded. The note keeps what was captured."
+msgstr "회의의 나머지 부분은 녹음되지 않았어요. 노트에는 녹음된 내용이 남아 있어요."
+
+#: src/platform/updater.rs
+msgid "The running app has no code signature to match"
+msgstr "실행 중인 앱에 대조할 코드 서명이 없어요"
 
 #: src
 msgid "The runtime is closed."
@@ -7254,10 +10249,68 @@ msgstr "런타임이 종료되었어요."
 msgid "The runtime is starting or its work queue is full. Wait for readiness or pending work."
 msgstr "런타임이 시작 중이거나 작업 대기열이 가득 찼어요. 준비되거나 대기 중인 작업이 끝날 때까지 기다려 주세요."
 
+#: src/editor/pane.rs
+msgid "The saved base changed during merge. Both drafts retained; retry merge."
+msgstr "병합하는 동안 저장된 기준 버전이 변경됐어요. 두 초안 모두 유지돼요. 병합을 다시 시도하세요."
+
+#: src/meeting/litellm.rs
+msgid "The saved LiteLLM key belongs to a different gateway. Enter this gateway's virtual key in Settings → Intelligence."
+msgstr "저장된 LiteLLM 키는 다른 게이트웨이용이에요. 설정 → AI에서 이 게이트웨이의 가상 키를 입력하세요."
+
+#: src/product/local/whisper.rs
+msgid "The selected file is not a valid GGUF model"
+msgstr "선택한 파일이 올바른 GGUF 모델이 아니에요"
+
+#: src/meeting/ai/condense.rs
+msgid "The selected model returned no notes for part of this meeting."
+msgstr "선택한 모델이 이 회의의 일부에 대한 노트를 반환하지 않았어요."
+
+#: src/product/cloud/cloud_api.rs
+msgid "The signed-in account changed during the request."
+msgstr "요청 중에 로그인된 계정이 변경되었어요."
+
 #: src/chat/mod.rs
 #: src/chat/tools_view.rs
 msgid "The summary changed after this edit, so its changes can't be shown. Its version history keeps earlier versions."
 msgstr "이 편집 이후 요약이 변경되어 변경 사항을 표시할 수 없어요. 이전 버전은 요약의 버전 기록에 남아 있어요."
+
+#: src
+msgid "The update failed to install: authentication was cancelled"
+msgstr "업데이트를 설치하지 못했어요: 인증이 취소되었어요"
+
+#: src
+msgid "The update failed to install: no graphical authentication agent (polkit, zenity, or kdialog) or passwordless sudo is available; install a graphical authentication agent or update Anarlog using `apt`"
+msgstr "업데이트를 설치하지 못했어요: 그래픽 인증 에이전트(polkit, zenity 또는 kdialog)나 비밀번호 없는 sudo를 사용할 수 없어요. 그래픽 인증 에이전트를 설치하거나 `apt`로 Anarlog를 업데이트하세요"
+
+#: src
+msgid "The update failed to install: sudo policy does not permit running apt noninteractively; update Anarlog using `apt`"
+msgstr "업데이트를 설치하지 못했어요: sudo 정책상 apt를 비대화형으로 실행할 수 없어요. `apt`로 Anarlog를 업데이트하세요"
+
+#: src/platform/updater/deb.rs
+msgid "The update failed to install: {reason}"
+msgstr "업데이트를 설치하지 못했어요: {reason}"
+
+#: src/platform/updater/deb.rs
+msgid "The update failed to install: {reason} Run `sudo apt update`, then try the update again."
+msgstr "업데이트를 설치하지 못했어요: {reason} `sudo apt update`를 실행한 다음 업데이트를 다시 시도하세요."
+
+#: src/application/lifecycle.rs
+msgid "The update feed didn't answer in time."
+msgstr "업데이트 피드가 제시간에 응답하지 않았어요."
+
+#: src/platform/updater.rs
+msgid "The update isn't signed as this app; it was not installed"
+msgstr "업데이트가 이 앱과 같은 서명이 아니어서 설치하지 않았어요"
+
+#: src/platform/updater/deb.rs
+msgid "The update needs system packages apt can't install, so Anarlog stays on its current version ({reason}). Run `sudo apt update`, then try the update again."
+msgstr "업데이트에 apt로 설치할 수 없는 시스템 패키지가 필요해서 Anarlog는 현재 버전을 유지해요({reason}). `sudo apt update`를 실행한 다음 업데이트를 다시 시도하세요."
+
+#: src/application.rs
+#: src/application/instruction.rs
+#: src/application/lifecycle.rs
+msgid "The {code} key is not supported for Wayland global shortcuts. Choose another key."
+msgstr "{code} 키는 Wayland 전역 단축키에 지원되지 않아요. 다른 키를 선택하세요."
 
 #: src/application/lifecycle.rs
 msgid "There are currently no updates available."
@@ -7271,6 +10324,47 @@ msgstr "이 변경 사항은 더 이상 볼 수 없어요."
 msgid "These people will get access to this note: {names}"
 msgstr "다음 사용자가 이 노트에 액세스할 수 있게 돼요: {names}"
 
+#: src/product/cloud/sync.rs
+msgid "This account already uses another recovery key. Use the key from your first device."
+msgstr "이 계정은 이미 다른 복구 키를 사용하고 있어요. 첫 번째 기기의 키를 사용하세요."
+
+#: src/application/account_refresh.rs
+#: src/product/cloud/transport.rs
+msgid "This account does not have permission"
+msgstr "이 계정에는 권한이 없어요"
+
+#: src/dictation/insertion/linux.rs
+msgid "This app could not insert text. Copy your last dictation from Settings > Dictation."
+msgstr "이 앱에 텍스트를 입력하지 못했어요. 설정 > 받아쓰기에서 마지막 받아쓰기를 복사하세요."
+
+#: src/dictation/insertion/linux.rs
+msgid "This app could not replace the selected text. Copy your last dictation from Settings > Dictation."
+msgstr "이 앱에서 선택한 텍스트를 바꾸지 못했어요. 설정 > 받아쓰기에서 마지막 받아쓰기를 복사하세요."
+
+#: src/platform/updater.rs
+msgid "This app isn't running from its app bundle"
+msgstr "이 앱은 앱 번들에서 실행되고 있지 않아요"
+
+#: src/platform/updater.rs
+msgid "This app isn't running from its AppImage"
+msgstr "이 앱은 AppImage에서 실행되고 있지 않아요"
+
+#: src/workspace/automation_runner.rs
+msgid "This automation already ran for the note"
+msgstr "이 노트에 대해 이 자동화가 이미 실행됐어요"
+
+#: src/product/cloud/resources.rs
+msgid "This automation no longer exists"
+msgstr "이 자동화는 더 이상 존재하지 않아요"
+
+#: src/platform/updater.rs
+msgid "This build can't update itself. Install the new version instead."
+msgstr "이 빌드는 자동으로 업데이트할 수 없어요. 대신 새 버전을 설치하세요."
+
+#: src/platform/updater.rs
+msgid "This build doesn't update itself."
+msgstr "이 빌드는 자동으로 업데이트되지 않아요."
+
 #: src/product/cloud/note_homes_view.rs
 #: src/workspace/open_note/home.rs
 msgid "This computer"
@@ -7282,9 +10376,30 @@ msgstr "이 컴퓨터"
 msgid "this computer"
 msgstr "이 컴퓨터"
 
+#: src/product/settings.rs
+msgid "This device preference also has a synced row. Resolve its ownership before saving."
+msgstr "이 기기 전용 설정에 동기화된 항목도 있어요. 저장하기 전에 소유권을 정리하세요."
+
+#: src/editor/pane.rs
+#: src/editor/pane/conflict.rs
+msgid "This document was removed remotely; local content retained."
+msgstr "이 문서는 원격에서 제거됐어요. 로컬 내용은 유지돼요."
+
 #: src/chat/tools_view.rs
 msgid "This edit has no visible changes to show."
 msgstr "이 편집에는 표시할 변경 사항이 없어요."
+
+#: src/workspace/edit_review.rs
+msgid "This edit is already being applied."
+msgstr "이 수정 사항은 이미 적용 중이에요."
+
+#: src/dictation/mod.rs
+msgid "This field can't take dictation right now. Copy your last dictation from Settings > Dictation."
+msgstr "지금은 이 입력란에 받아쓰기를 입력할 수 없어요. 설정 > 받아쓰기에서 마지막 받아쓰기를 복사하세요."
+
+#: src/dictation/insertion/windows.rs
+msgid "This field does not expose whether it is editable. Copy your last dictation from Settings > Dictation."
+msgstr "이 입력란은 편집 가능 여부를 알려 주지 않아요. 설정 > 받아쓰기에서 마지막 받아쓰기를 복사하세요."
 
 #: src/workspace/contacts/list.rs
 #: src/workspace/contacts/mod.rs
@@ -7292,10 +10407,26 @@ msgstr "이 편집에는 표시할 변경 사항이 없어요."
 msgid "This is me"
 msgstr "본인으로 지정"
 
+#: src/product/cloud/resources.rs
+msgid "This item is too large to share"
+msgstr "이 항목은 너무 커서 공유할 수 없어요"
+
 #: src/application.rs
 #: src/workspace/shell.rs
 msgid "This link scheme is not supported by the native preview."
 msgstr "네이티브 미리보기에서는 이 링크 형식을 지원하지 않아요."
+
+#: src/meeting/litellm.rs
+msgid "This LiteLLM key can't use the selected model. Pick a model listed for the key, or ask your gateway admin for access."
+msgstr "이 LiteLLM 키로는 선택한 모델을 사용할 수 없어요. 키의 모델 목록에 있는 모델을 선택하거나 게이트웨이 관리자에게 접근 권한을 요청하세요."
+
+#: src/meeting/litellm.rs
+msgid "This LiteLLM key has used its budget."
+msgstr "이 LiteLLM 키는 예산을 모두 사용했어요."
+
+#: src/meeting/litellm.rs
+msgid "This LiteLLM key has used its budget. Ask your gateway admin to raise it."
+msgstr "이 LiteLLM 키의 예산이 모두 소진됐어요. 게이트웨이 관리자에게 예산을 늘려 달라고 요청하세요."
 
 #: src/meeting/foundation.rs
 #: src/product/cloud/note_homes_view.rs
@@ -7309,13 +10440,49 @@ msgstr "이 Mac"
 msgid "this Mac"
 msgstr "이 Mac"
 
+#: src/meeting/foundation.rs
+msgid "This Mac does not support Apple Intelligence."
+msgstr "이 Mac은 Apple Intelligence를 지원하지 않아요."
+
+#: src/meeting/ai/condense.rs
+#: src/meeting/subscription.rs
+msgid "This meeting is too long for the selected model to summarize. Choose a model with a larger context in Settings → Intelligence."
+msgstr "이 회의는 선택한 모델로 요약하기에 너무 길어요. 설정 → AI에서 컨텍스트가 더 큰 모델을 선택하세요."
+
+#: src/product/local/models.rs
+msgid "This model requires Apple Silicon; choose a cloud transcription provider on this platform"
+msgstr "이 모델은 Apple Silicon이 필요해요. 이 플랫폼에서는 클라우드 전사 제공업체를 선택하세요"
+
+#: src/editor/document.rs
+msgid "This node is preserved but cannot be edited"
+msgstr "이 노드는 보존되지만 편집할 수 없어요"
+
+#: src/meeting/recovery.rs
+msgid "This note is recording; stop it before discarding the interrupted audio."
+msgstr "이 노트는 녹음 중이에요. 중단된 오디오를 폐기하기 전에 녹음을 중지하세요."
+
+#: src/chat/tools_view.rs
+msgid "This note is shared, so this change can't be undone from chat. Its version history keeps earlier versions."
+msgstr "이 노트는 공유된 노트라서 채팅에서 이 변경을 실행 취소할 수 없어요. 이전 버전은 노트의 버전 기록에 남아 있어요."
+
+#: src/meeting/store.rs
+#: src/workspace/notes.rs
+#: src/workspace/open_note/meeting_info.rs
+msgid "This note is unavailable"
+msgstr "이 노트를 사용할 수 없어요"
+
+#: src/meeting/store.rs
+#: src/workspace/notes.rs
+msgid "This note is unavailable."
+msgstr "이 노트를 사용할 수 없어요."
+
 #: src/workspace/open_note/home.rs
 msgid "This note stays in Personal."
-msgstr "이 노트는 개인에 그대로 있어요."
+msgstr "이 노트는 '개인'에 그대로 있어요."
 
 #: src/workspace/open_note/home.rs
 msgid "This note stays in Personal. Backup is back on for its files, and any already deleted upload again."
-msgstr "이 노트는 개인에 그대로 있어요. 노트 파일의 백업이 다시 켜지고, 이미 삭제된 파일은 다시 업로드돼요."
+msgstr "이 노트는 '개인'에 그대로 있어요. 노트 파일의 백업이 다시 켜지고, 이미 삭제된 파일은 다시 업로드돼요."
 
 #: src/product/cloud/note_homes_view.rs
 #: src/workspace/open_note/home.rs
@@ -7327,9 +10494,73 @@ msgstr "이 PC"
 msgid "this PC"
 msgstr "이 PC"
 
+#: src
+msgid "This program isn't Google's antigravity-acp agent."
+msgstr "이 프로그램은 Google의 antigravity-acp 에이전트가 아니에요."
+
+#: src/workspace/proposals.rs
+msgid "This proposal is stale. The meeting changed after it was created."
+msgstr "이 제안은 오래되었어요. 제안이 만들어진 후 회의가 변경되었어요."
+
+#: src/meeting/config.rs
+msgid "This provider needs saved audio for batch transcription. Choose a live provider for Don’t save."
+msgstr "이 제공업체는 일괄 전사에 저장된 오디오가 필요해요. '저장 안 함'을 사용하려면 실시간 제공업체를 선택하세요."
+
+#: src
+msgid "This recording has no audio to transcribe."
+msgstr "이 녹음에는 전사할 오디오가 없어요."
+
+#: src
+msgid "This recording is too large for cloud transcription. Convert it to MP3 and try again."
+msgstr "이 녹음은 클라우드 전사에 사용하기에 너무 커요. MP3로 변환한 후 다시 시도해 주세요."
+
+#: src
+msgid "This recording is too large for cloud transcription. Split it into smaller files and try again."
+msgstr "이 녹음은 클라우드 전사에 사용하기에 너무 커요. 더 작은 파일로 분할한 후 다시 시도해 주세요."
+
+#: src
+msgid "This recording is too large for the selected transcription provider. Try another provider or split the recording."
+msgstr "이 녹음은 선택한 전사 제공업체에서 처리하기에 너무 커요. 다른 제공업체를 사용하거나 녹음을 분할하세요."
+
+#: src/meeting/recovery.rs
+msgid "This recording's recovery state changed; its audio was left untouched."
+msgstr "이 녹음의 복구 상태가 변경되어 오디오는 그대로 두었어요."
+
 #: src/product/cloud/calls.rs
 msgid "This request changed. Start again on the new device."
 msgstr "요청이 변경되었어요. 새 기기에서 다시 시작하세요."
+
+#: src
+msgid "This request is too large for the selected OpenRouter model."
+msgstr "이 요청은 선택한 OpenRouter 모델에서 처리하기에 너무 커요."
+
+#: src/meeting/context.rs
+msgid "This saved chat contains a part the native assistant cannot read; the original is preserved."
+msgstr "이 저장된 채팅에 네이티브 어시스턴트가 읽을 수 없는 부분이 있어요. 원본은 보존돼요."
+
+#: src/editor/transcript.rs
+msgid "This segment changed elsewhere. Reconcile or discard your draft before saving."
+msgstr "이 세그먼트가 다른 곳에서 변경됐어요. 저장하기 전에 초안을 조정하거나 폐기하세요."
+
+#: src/editor/transcript.rs
+msgid "This segment changed elsewhere. Reconcile or reload your draft before splitting."
+msgstr "이 세그먼트가 다른 곳에서 변경됐어요. 분할하기 전에 초안을 조정하거나 다시 불러오세요."
+
+#: src/editor/transform.rs
+msgid "This selection contains a future node; original content retained"
+msgstr "이 선택 영역에 이후 버전의 노드가 있어요. 원본 내용은 유지돼요"
+
+#: src/product/sharing/shared_library.rs
+msgid "This shared folder has a path that can't be imported"
+msgstr "이 공유 폴더에 가져올 수 없는 경로가 있어요"
+
+#: src/product/cloud/resources.rs
+msgid "This shared folder is invalid"
+msgstr "이 공유 폴더가 올바르지 않아요"
+
+#: src/product/sharing/shared_library.rs
+msgid "This shared template is invalid"
+msgstr "이 공유 템플릿이 올바르지 않아요"
 
 #: src/product/pages.rs
 #: src/recording_shortcut.rs
@@ -7342,13 +10573,79 @@ msgstr "이 단축키는 이미 받아쓰기에 사용 중이에요. 다른 단�
 msgid "This shortcut is already used for meeting recording. Choose another shortcut."
 msgstr "이 단축키는 이미 회의 녹음에 사용 중이에요. 다른 단축키를 선택하세요."
 
+#: src/meeting/subscription.rs
+msgid "This sign-in code expired. Start connecting again."
+msgstr "이 로그인 코드가 만료되었어요. 연결을 다시 시작하세요."
+
+#: src/meeting/subscription.rs
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "This sign-in expired. Try connecting again."
+msgstr "이 로그인이 만료되었어요. 다시 연결해 주세요."
+
+#: src/product/cloud/resources.rs
+msgid "This template no longer exists"
+msgstr "이 템플릿은 더 이상 존재하지 않아요"
+
+#: src/dictation/insertion/windows.rs
+msgid "This text field does not expose an accessibility identity."
+msgstr "이 텍스트 입력란은 접근성 식별 정보를 제공하지 않아요."
+
+#: src/application/lifecycle.rs
+msgid "This update is no longer available."
+msgstr "이 업데이트는 더 이상 사용할 수 없어요."
+
+#: src/product/cloud/sync.rs
+#: src/product/cloud/sync_view.rs
+msgid "This version can no longer sync"
+msgstr "이 버전에서는 더 이상 동기화할 수 없어요"
+
+#: src
+msgid "This version of Google Antigravity doesn't offer Google sign-in."
+msgstr "이 버전의 Google Antigravity는 Google 로그인을 지원하지 않아요."
+
 #: src/product/insights.rs
 msgid "Thursday"
 msgstr "목요일"
 
+#: src/platform/shortcuts.rs
+msgid "Timed out creating a desktop global shortcut session."
+msgstr "데스크톱 전역 단축키 세션을 만드는 중에 시간이 초과되었어요."
+
+#: src/platform/shortcuts.rs
+msgid "Timed out subscribing to desktop global shortcut events."
+msgstr "데스크톱 전역 단축키 이벤트를 구독하는 중에 시간이 초과되었어요."
+
+#: src/platform/shortcuts.rs
+msgid "Timed out subscribing to desktop shortcut session closure."
+msgstr "데스크톱 단축키 세션 종료 알림을 구독하는 중에 시간이 초과되었어요."
+
+#: src/application.rs
+msgid "Title save failed."
+msgstr "제목을 저장하지 못했어요."
+
 #: src/product/navigation.rs
 msgid "Todo"
 msgstr "할 일"
+
+#: src/product/cloud/transport.rs
+msgid "Too many requests. Please try again later"
+msgstr "요청이 너무 많아요. 나중에 다시 시도해 주세요"
+
+#: src/meeting/ai.rs
+msgid "Tool history exceeds the bounded provider input."
+msgstr "도구 기록이 제공업체 입력 한도를 초과했어요."
+
+#: src/meeting/ai.rs
+msgid "Tool output exceeds context limit."
+msgstr "도구 출력이 컨텍스트 한도를 초과했어요."
+
+#: src/product/local/whisper.rs
+msgid "transcribe.cpp GGUF models are not supported yet. Select a whisper.cpp .bin model instead"
+msgstr "transcribe.cpp GGUF 모델은 아직 지원되지 않아요. 대신 whisper.cpp .bin 모델을 선택하세요"
+
+#: src/meeting/model.rs
+msgid "Transcript backlog exceeded its safe memory bounds."
+msgstr "전사본 백로그가 안전한 메모리 한도를 초과했어요."
 
 #: src/editor/transcript.rs
 msgid "Transcript cleared"
@@ -7358,13 +10655,113 @@ msgstr "전사본을 지웠어요"
 msgid "Transcript copied to clipboard"
 msgstr "전사본을 클립보드에 복사했어요"
 
+#: src/meeting/store.rs
+msgid "Transcript exceeds the bounded snapshot limit; original preserved."
+msgstr "전사본이 스냅샷 크기 한도를 초과해요. 원본은 보존돼요."
+
+#: src/meeting/capture.rs
+msgid "Transcript is incomplete and this provider has no batch recovery adapter."
+msgstr "전사본이 완전하지 않으며 이 제공업체에는 일괄 복구 어댑터가 없어요."
+
+#: src/product/local/data.rs
+msgid "Transcript must be text or segments; original file is unchanged"
+msgstr "전사본은 텍스트 또는 세그먼트여야 해요. 원본 파일은 변경되지 않았어요"
+
+#: src/product/local/data.rs
+msgid "Transcript segment lacks text"
+msgstr "전사본 세그먼트에 텍스트가 없어요"
+
+#: src/product/trial.rs
+msgid "Transcription and summaries run on this Mac, so nothing is sent out for processing. You pick and download the on-device models next."
+msgstr "전사와 요약이 이 Mac에서 실행되므로 처리를 위해 외부로 전송되는 데이터가 없어요. 다음 단계에서 온디바이스 모델을 선택하고 다운로드해요."
+
+#: src
+msgid "Transcription failed (internal task error)."
+msgstr "전사에 실패했어요(내부 작업 오류)."
+
+#: src/meeting/config.rs
+msgid "Transcription isn't set up. Choose a provider in Settings."
+msgstr "전사가 설정되지 않았어요. 설정에서 제공업체를 선택하세요."
+
 #: src/product/insights.rs
 msgid "Tuesday"
 msgstr "화요일"
 
+#: src/product/locale.rs
+msgid "Turkish"
+msgstr "튀르키예어"
+
+#: src/product/locale.rs
+msgid "Ukrainian"
+msgstr "우크라이나어"
+
+#: src/product/local/models.rs
+msgid "Unavailable on this platform"
+msgstr "이 플랫폼에서는 사용할 수 없음"
+
+#: src/product/cloud/auth.rs
+msgid "Unexpected sign-in callback"
+msgstr "예기치 않은 로그인 콜백"
+
+#: src/product/local/data.rs
+msgid "Unknown canonical export version"
+msgstr "알 수 없는 표준 내보내기 버전"
+
+#: src/product/local/models.rs
+msgid "Unknown or unsupported model"
+msgstr "알 수 없거나 지원되지 않는 모델"
+
+#: src/meeting/subscription.rs
+msgid "Unknown subscription provider."
+msgstr "알 수 없는 구독 제공업체예요."
+
+#: src/product/account_view.rs
+msgid "Unlimited on-device transcription"
+msgstr "무제한 온디바이스 전사"
+
+#: src/application/lock.rs
+msgid "unlock this note"
+msgstr "이 노트를 잠금 해제"
+
+#: src/meeting/store.rs
+msgid "Unlock this note before clearing its transcript."
+msgstr "전사본을 지우기 전에 이 노트의 잠금을 해제하세요."
+
 #: src/product/onboarding/view/sections.rs
 msgid "Unmute"
 msgstr "음소거 해제"
+
+#: src/editor/pane.rs
+msgid "Unsaved changes: Competing note was removed. Draft retained; retry save to create this note."
+msgstr "저장되지 않은 변경 사항: 충돌하던 노트가 제거됐어요. 초안은 유지돼요. 이 노트를 만들려면 저장을 다시 시도하세요."
+
+#: src/editor/pane.rs
+msgid "Unsaved changes: Draft retained; retry or resolve the external revision."
+msgstr "저장되지 않은 변경 사항: 초안은 유지돼요. 다시 시도하거나 외부 버전과의 충돌을 해결하세요."
+
+#: src/editor/model.rs
+msgid "Unsupported block atom"
+msgstr "지원되지 않는 블록 아톰"
+
+#: src/editor/model.rs
+msgid "Unsupported inline atom"
+msgstr "지원되지 않는 인라인 아톰"
+
+#: src/editor/model.rs
+msgid "Unsupported metadata command"
+msgstr "지원되지 않는 메타데이터 명령"
+
+#: src/editor/pane.rs
+msgid "Unsupported remote format retained; local document unchanged"
+msgstr "지원되지 않는 원격 형식은 그대로 유지되며, 로컬 문서는 변경되지 않았어요"
+
+#: src/editor/clipboard.rs
+msgid "Unsupported rich clipboard format. Use explicit plain-text paste."
+msgstr "지원되지 않는 서식 있는 클립보드 형식이에요. 일반 텍스트로 붙여넣기를 사용하세요."
+
+#: src/editor/model.rs
+msgid "Unsupported wrapping command"
+msgstr "지원되지 않는 감싸기 명령"
 
 #: src
 msgid "Unsupported: {reason}"
@@ -7386,6 +10783,10 @@ msgstr "CRM 업데이트"
 msgid "Update CRM after meetings"
 msgstr "회의 후 CRM 업데이트"
 
+#: src
+msgid "Update deferred until the meeting ends"
+msgstr "회의가 끝날 때까지 업데이트가 연기됐어요"
+
 #: src/application/lifecycle.rs
 msgid "Update Failed"
 msgstr "업데이트 실패"
@@ -7399,6 +10800,26 @@ msgstr "v{version} 업데이트를 사용할 수 있어요!"
 msgid "Updated"
 msgstr "업데이트됨"
 
+#: src/product/locale.rs
+msgid "Urdu"
+msgstr "우르두어"
+
+#: src/product/account_view.rs
+msgid "Usage and audit visibility"
+msgstr "사용량 및 감사 기록 확인"
+
+#: src/editor/model.rs
+msgid "Use a catalogued attachment ID; local paths must not enter stored documents"
+msgstr "등록된 첨부 파일 ID를 사용하세요. 저장된 문서에 로컬 경로가 들어가면 안 돼요"
+
+#: src/workspace/chat_folders.rs
+msgid "Use a relative folder path without empty, . or .. segments"
+msgstr "비어 있거나 . 또는 ..인 구간이 없는 상대 폴더 경로를 사용하세요"
+
+#: src/product/providers.rs
+msgid "Use HTTPS, or HTTP on a local network, without embedded credentials."
+msgstr "자격 증명이 포함되지 않은 HTTPS 주소 또는 로컬 네트워크의 HTTP 주소를 사용하세요."
+
 #: src/product/providers.rs
 msgid "Use Intelligence key"
 msgstr "AI 설정의 키 사용"
@@ -7406,6 +10827,11 @@ msgstr "AI 설정의 키 사용"
 #: src/product/onboarding/view/sections.rs
 msgid "Use on-device AI"
 msgstr "온디바이스 AI 사용"
+
+#: src/meeting/config.rs
+#: src/product/providers.rs
+msgid "Use the HTTPS endpoint at api.scaleway.ai."
+msgstr "api.scaleway.ai의 HTTPS 엔드포인트를 사용하세요."
 
 #: src/meeting/upload.rs
 msgid "Using a batch transcription provider"
@@ -7431,6 +10857,38 @@ msgstr "인증"
 msgid "Verify {domain}"
 msgstr "{domain} 인증"
 
+#: src/product/locale.rs
+msgid "Vietnamese"
+msgstr "베트남어"
+
+#: src/product/providers.rs
+msgid "Virtual key removed. Summaries, chat and Voice now call this gateway without a key."
+msgstr "가상 키를 제거했어요. 이제 요약, 채팅, 음성에서 키 없이 이 게이트웨이를 호출해요."
+
+#: src/product/providers.rs
+msgid "Voice no longer uses the OpenRouter key from Intelligence."
+msgstr "이제 음성에서 AI 설정의 OpenRouter 키를 사용하지 않아요."
+
+#: src/product/providers.rs
+msgid "Voice now uses the OpenRouter key and region from Intelligence."
+msgstr "이제 음성에서 AI 설정의 OpenRouter 키와 지역을 사용해요."
+
+#: src/dictation/recorder.rs
+msgid "voice recording failed: {error}"
+msgstr "음성 녹음에 실패했어요: {error}"
+
+#: src/editor/pane.rs
+msgid "Wait for the current attachment import before adding another file."
+msgstr "다른 파일을 추가하기 전에 현재 첨부 파일 가져오기가 끝날 때까지 기다리세요."
+
+#: src/editor/pane.rs
+msgid "Wait for the current attachment import before pasting another image."
+msgstr "다른 이미지를 붙여넣기 전에 현재 첨부 파일 가져오기가 끝날 때까지 기다리세요."
+
+#: src/product/providers.rs
+msgid "Wait for the current change to finish, then choose the model again."
+msgstr "현재 변경이 끝날 때까지 기다린 뒤 모델을 다시 선택하세요."
+
 #: src/workspace/shell.rs
 msgid "Wait for the recording to finish saving before moving this note."
 msgstr "이 노트를 이동하기 전에 녹음 저장이 끝날 때까지 기다려 주세요."
@@ -7443,6 +10901,30 @@ msgstr "DNS 확인 대기 중"
 msgid "Waiting for its files to leave cloud backup."
 msgstr "클라우드 백업에서 파일이 삭제되기를 기다리는 중이에요."
 
+#: src/product/cloud/sync.rs
+msgid "Waiting for workspace encryption approval"
+msgstr "워크스페이스 암호화 승인을 기다리는 중"
+
+#: src
+msgid "Watch exceeds 1000 rows or 16 MiB; paginate the query"
+msgstr "항목이 1000개를 넘거나 데이터가 16 MiB를 넘어서 표시할 수 없어요"
+
+#: src/platform/shortcuts.rs
+msgid "Wayland global shortcut setup failed: {error}"
+msgstr "Wayland 전역 단축키를 설정하지 못했어요: {error}"
+
+#: src/meeting/tool_search.rs
+msgid "Web search could not be reached."
+msgstr "웹 검색에 연결하지 못했어요."
+
+#: src/meeting/tool_search.rs
+msgid "Web search returned an invalid response."
+msgstr "웹 검색에서 잘못된 응답을 반환했어요."
+
+#: src/product/local/webhooks.rs
+msgid "webhook '{id}' not found"
+msgstr "'{id}' 웹훅을 찾을 수 없어요"
+
 #: src/product/insights.rs
 msgid "Wednesday"
 msgstr "수요일"
@@ -7452,6 +10934,18 @@ msgstr "수요일"
 #: src/product/local/mod.rs
 msgid "Welcome"
 msgstr "환영합니다"
+
+#: src
+msgid "What:"
+msgstr "일정:"
+
+#: src/product/pages.rs
+msgid "When an update is ready, Anarlog restarts after a 30-second countdown you can cancel. It waits for meetings to end."
+msgstr "업데이트가 준비되면 취소할 수 있는 30초 카운트다운 후 Anarlog가 재시작돼요. 회의 중이면 회의가 끝날 때까지 기다려요."
+
+#: src/product/pages.rs
+msgid "When another app uses the microphone, you have 5 seconds to cancel before recording starts."
+msgstr "다른 앱에서 마이크를 사용하면 5초 후 녹음이 시작돼요. 그 전에 취소할 수 있어요."
 
 #: src/workspace/automations/view.rs
 msgid "When to generate"
@@ -7463,6 +10957,22 @@ msgstr "생성 시점"
 msgid "Where notes are kept"
 msgstr "노트 보관 위치"
 
+#: src
+msgid "Where:"
+msgstr "장소:"
+
+#: src
+msgid "Who:"
+msgstr "참석자:"
+
+#: src/dictation/insertion/windows.rs
+msgid "Windows blocked the dictation. Elevated apps may block text insertion. Copy your last dictation from Settings > Dictation."
+msgstr "Windows에서 받아쓰기를 차단했어요. 관리자 권한으로 실행된 앱은 텍스트 입력을 차단할 수 있어요. 설정 > 받아쓰기에서 마지막 받아쓰기를 복사하세요."
+
+#: src/dictation/insertion/windows.rs
+msgid "Windows could not insert the entire dictation. Check the field before copying your last dictation. Elevated apps may block text insertion."
+msgstr "Windows에서 받아쓰기를 모두 입력하지 못했어요. 마지막 받아쓰기를 복사하기 전에 입력란을 확인하세요. 관리자 권한으로 실행된 앱은 텍스트 입력을 차단할 수 있어요."
+
 #: src/workspace/open_note/header.rs
 msgid "with"
 msgstr "참석자"
@@ -7471,6 +10981,11 @@ msgstr "참석자"
 #: src/product/local/view.rs
 msgid "Working…"
 msgstr "작업 중…"
+
+#: src/product/cloud/teams.rs
+#: src/product/cloud/teams_view.rs
+msgid "Workspace request failed"
+msgstr "워크스페이스 요청에 실패했어요"
 
 #: src/workspace/automations/mod.rs
 msgid "Write to empty note"
@@ -7482,6 +10997,14 @@ msgstr "빈 노트에 작성"
 msgid "Yes"
 msgstr "네"
 
+#: src/product/trial.rs
+msgid "You can change this later in Settings."
+msgstr "나중에 설정에서 변경할 수 있어요."
+
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "You signed in with a different ChatGPT account than the one you picked, so nothing changed. Choose Use another account to add it. {message}"
+msgstr "선택한 계정과 다른 ChatGPT 계정으로 로그인해서 아무것도 변경되지 않았어요. 이 계정을 추가하려면 '다른 계정 사용'을 선택하세요. {message}"
+
 #: src/product/cloud/sharing.rs
 msgid "You've reached today's email limit. Try again tomorrow."
 msgstr "오늘 보낼 수 있는 이메일 한도에 도달했어요. 내일 다시 시도해 주세요."
@@ -7490,9 +11013,65 @@ msgstr "오늘 보낼 수 있는 이메일 한도에 도달했어요. 내일 다
 msgid "Your Anarlog data is ready on this device."
 msgstr "이 기기에서 Anarlog 데이터를 사용할 준비가 됐어요."
 
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "Your ChatGPT plan can't be used in Anarlog for this account or workspace."
+msgstr "이 계정이나 워크스페이스에서는 Anarlog에서 ChatGPT 플랜을 사용할 수 없어요."
+
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "Your current ChatGPT connection is unchanged."
+msgstr "현재 ChatGPT 연결은 변경되지 않았어요."
+
+#: src/application/startup.rs
+msgid "Your data was updated by a newer version of Anarlog, such as Anarlog Nightly, and this version cannot open it yet. Your existing data was left unchanged. Install the latest version of Anarlog, or keep using the newer app until this version catches up."
+msgstr "Anarlog Nightly 같은 더 새로운 버전의 Anarlog에서 데이터를 업데이트해서 이 버전에서는 아직 열 수 없어요. 이 버전은 기존 데이터를 변경하지 않았어요. 최신 버전의 Anarlog를 설치하거나, 이 버전이 업데이트될 때까지 더 새로운 앱을 계속 사용하세요."
+
+#: src/dictation/mod.rs
+#: src/recording_shortcut.rs
+msgid "Your desktop closed the global shortcut session. Retry setup to reconnect."
+msgstr "데스크톱에서 전역 단축키 세션을 닫았어요. 다시 연결하려면 설정을 다시 시도하세요."
+
+#: src/dictation/mod.rs
+#: src/recording_shortcut.rs
+msgid "Your desktop did not assign a key for the recording shortcut. Retry setup and approve it in the system prompt."
+msgstr "데스크톱에서 녹음 단축키에 키를 할당하지 않았어요. 설정을 다시 시도하고 시스템 요청에서 승인하세요."
+
+#: src/platform/shortcuts.rs
+msgid "Your desktop did not keep the dictation shortcut active. Retry setup and approve all shortcuts in the system prompt."
+msgstr "데스크톱에서 받아쓰기 단축키가 활성 상태로 유지되지 않았어요. 설정을 다시 시도하고 시스템 요청에서 모든 단축키를 승인하세요."
+
+#: src/platform/shortcuts.rs
+msgid "Your desktop did not keep the meeting recording shortcut active. Retry setup and approve all shortcuts in the system prompt."
+msgstr "데스크톱에서 회의 녹음 단축키가 활성 상태로 유지되지 않았어요. 설정을 다시 시도하고 시스템 요청에서 모든 단축키를 승인하세요."
+
+#: src/platform/shortcuts.rs
+msgid "Your desktop did not keep your active global shortcuts bound. Retry setup and approve all shortcuts in the system prompt."
+msgstr "데스크톱에서 사용 중인 전역 단축키의 키 할당이 유지되지 않았어요. 설정을 다시 시도하고 시스템 요청에서 모든 단축키를 승인하세요."
+
+#: src/meeting/config.rs
+msgid "Your on-device transcription model isn't downloaded yet. Download it in Settings."
+msgstr "온디바이스 전사 모델을 아직 다운로드하지 않았어요. 설정에서 다운로드하세요."
+
+#: src
+msgid "Your OpenRouter credits or this key's spending limit ran out. Add credits or raise the key's limit on openrouter.ai."
+msgstr "OpenRouter 크레딧이나 이 키의 지출 한도가 소진됐어요. openrouter.ai에서 크레딧을 추가하거나 키 한도를 늘리세요."
+
 #: src/product/cloud/note_homes_view.rs
 msgid "Your plan doesn't include sync. Notes kept only on {device} aren't synced or backed up. You can set new notes back to Personal; this doesn't turn on sync or move existing notes."
 msgstr "내 플랜에는 동기화가 포함되어 있지 않아요. {device}에만 보관된 노트는 동기화되거나 백업되지 않아요. 새 노트를 다시 '개인'으로 설정할 수 있지만, 그렇게 해도 동기화가 켜지거나 기존 노트가 이동하지는 않아요."
+
+#: src/product/cloud/sync.rs
+msgid "Your plan's sync device limit is reached. Replace or remove another device to sync here."
+msgstr "플랜의 동기화 기기 한도에 도달했어요. 이 기기에서 동기화하려면 다른 기기를 교체하거나 제거하세요."
+
+#: src/application/account_refresh.rs
+#: src/product/cloud/transport.rs
+#: src/product/crm.rs
+msgid "Your session has expired. Sign in again"
+msgstr "세션이 만료되었어요. 다시 로그인하세요"
+
+#: src/meeting/config.rs
+msgid "Your transcription provider needs an API key. Add it in Settings."
+msgstr "전사 제공업체에 API 키가 필요해요. 설정에서 추가하세요."
 
 #: src/product/cloud/teams_view.rs
 msgid "{0} is verified."
@@ -7502,13 +11081,49 @@ msgstr "{0} 도메인이 인증됐어요."
 msgid "{0} minutes before start"
 msgstr "시작 {0}분 전"
 
+#: src/meeting/config.rs
+msgid "{0} The audio is saved, so you can transcribe it after the meeting."
+msgstr "{0} 오디오는 저장되어 있으니 회의가 끝난 후 전사할 수 있어요."
+
+#: src
+msgid "{agent} was not found on this machine."
+msgstr "이 컴퓨터에서 {agent}을(를) 찾을 수 없어요."
+
 #: src
 msgid "{command} replaced; previous file kept at {path}"
 msgstr "{command} 명령어를 교체했어요. 이전 파일은 {path}에 보관돼요"
 
+#: src/product/providers.rs
+msgid "{error}. Draft retained; reload to resolve a concurrent change."
+msgstr "{error} — 작성 중인 내용은 유지돼요. 동시에 발생한 변경을 해결하려면 다시 불러오세요."
+
+#: src/product/providers.rs
+msgid "{label} didn't start downloading. Try again."
+msgstr "{label} 다운로드가 시작되지 않았어요. 다시 시도해 주세요."
+
+#: src
+msgid "{message} Anarlog couldn't check your current ChatGPT connection, so it didn't sign out of that sign-in."
+msgstr "{message} Anarlog가 현재 ChatGPT 연결을 확인하지 못해서 해당 로그인에서 로그아웃하지 않았어요."
+
+#: src
+msgid "{message} Anarlog signed out of that ChatGPT sign-in."
+msgstr "{message} Anarlog가 해당 ChatGPT 로그인에서 로그아웃했어요."
+
+#: src
+msgid "{message} ChatGPT didn't confirm Anarlog was signed out of that sign-in. You can remove Anarlog in that account's ChatGPT Settings."
+msgstr "{message} Anarlog가 해당 로그인에서 로그아웃되었다는 확인을 ChatGPT에서 받지 못했어요. 해당 계정의 ChatGPT 설정에서 Anarlog를 제거할 수 있어요."
+
+#: src
+msgid "{message} ChatGPT didn't confirm Anarlog was signed out of that sign-in. Your current ChatGPT connection is unchanged."
+msgstr "{message} Anarlog가 해당 로그인에서 로그아웃되었다는 확인을 ChatGPT에서 받지 못했어요. 현재 ChatGPT 연결은 변경되지 않았어요."
+
 #: src
 msgid "{message} Previous file kept at {path}."
 msgstr "{message} 이전 파일은 {path}에 보관돼요."
+
+#: src
+msgid "{message} Your current ChatGPT connection is unchanged."
+msgstr "{message} 현재 ChatGPT 연결은 변경되지 않았어요."
 
 #: src
 msgid "{model} is not available for batch transcription. Using on-device transcription instead."
@@ -7521,6 +11136,18 @@ msgstr "{model} 모델은 일괄 전사에 사용할 수 없어서 대신 Pro �
 #: src
 msgid "{model} is not available for batch transcription. Using Soniqo batch transcription instead."
 msgstr "{model} 모델은 일괄 전사에 사용할 수 없어서 대신 Soniqo 일괄 전사를 사용해요."
+
+#: src/product/integrations.rs
+msgid "{name} sign-in timed out. Try again."
+msgstr "{name} 로그인 시간이 초과되었어요. 다시 시도해 주세요."
+
+#: src
+msgid "{provider} sign-in was cancelled, but previous settings could not be restored ({error})."
+msgstr "{provider} 로그인이 취소되었지만 이전 설정을 복원하지 못했어요({error})."
+
+#: src
+msgid "{provider} transcription timed out after {seconds} seconds."
+msgstr "{provider} 전사 시간이 {seconds}초를 초과했어요."
 
 #: src/workspace/open_note.rs
 msgid "{title} copied to clipboard"
