@@ -3815,6 +3815,60 @@ fn transcript_segments_read_as_speaker_and_text() {
 }
 
 #[test]
+fn retry_in_transcript_reads_out_why_the_audio_was_not_sent_again() {
+    use desktop_gpui::meeting::upload::RETRY_DESCRIPTION;
+
+    let app = Harness::start();
+    let reply = app
+        .runtime
+        .submit(|services| async move {
+            sqlx::raw_sql(
+                r#"INSERT INTO sessions (id, title) VALUES ('retry-empty', 'Empty'), ('retry-words', 'Words'), ('no-retry', 'Done');
+                INSERT INTO app_settings (id, value_json) VALUES ('capture_retry:retry-empty', '["saved"]'), ('capture_retry:retry-words', '["saved"]');
+                INSERT INTO transcripts (id, session_id, words_json) VALUES
+                  ('t-retry', 'retry-words', '[{"id":"w1","text":"checklist","start_ms":0,"end_ms":400,"channel":0}]'),
+                  ('t-done', 'no-retry', '[{"id":"w1","text":"checklist","start_ms":0,"end_ms":400,"channel":0}]');"#,
+            )
+            .execute(services.db.pool())
+            .await
+            .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))?;
+            Ok(())
+        })
+        .unwrap();
+    futures::executor::block_on(reply.receive()).unwrap();
+
+    for (session, words, offered) in [
+        ("retry-empty", false, true),
+        ("retry-words", true, true),
+        ("no-retry", true, false),
+    ] {
+        app.open(Route::Session(SessionId(session.into())));
+        let tab = app
+            .tree()
+            .find(Role::TabList, "Session note views")
+            .find(Role::Tab, "Transcript")
+            .id;
+        app.press(tab);
+        app.until(session, |tree| {
+            let transcript = tree.try_find(Role::List, "Transcript")?;
+            (transcript.items(Role::ListItem).is_empty() != words
+                && transcript.try_find(Role::Button, "Retry").is_some() == offered)
+                .then_some(())
+        });
+        let tree = app.tree();
+        let transcript = tree.find(Role::List, "Transcript");
+        let reasons: Vec<_> = transcript
+            .descendants()
+            .into_iter()
+            .filter(|node| node.raw().description() == Some(RETRY_DESCRIPTION))
+            .map(|node| node.label())
+            .collect();
+        let expected: &[&str] = if offered { &["Retry"] } else { &[] };
+        assert_eq!(reasons, expected, "{session}\n{}", transcript.outline());
+    }
+}
+
+#[test]
 fn a_standalone_note_window_locks_with_the_app() {
     use desktop_gpui::{application::lock, platform::device_auth, product::settings};
 
