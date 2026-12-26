@@ -7402,7 +7402,11 @@ impl Render for EditorPane {
                                 .and_then(|head| {
                                     this.layouts
                                         .values()
-                                        .find_map(|layout| layout.bounds_for(head..head))
+                                        .find_map(|layout| layout.caret_bounds(head, this.wrap_end))
+                                })
+                                .filter(|caret| {
+                                    this.viewport
+                                        .is_some_and(|viewport| viewport.intersects(caret))
                                 })
                                 .map(|bounds| (bounds, scale));
                             if this.ime_caret != caret {

@@ -4993,3 +4993,79 @@ fn moving_the_caret_repositions_the_input_method_once(cx: &mut TestAppContext) {
         assert_eq!(reports(cx), 0, "{key}");
     }
 }
+
+#[gpui::test]
+fn the_input_method_follows_the_caret_to_the_end_of_a_wrapped_row(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler;
+
+    let (fixture, cx) = fixture(cx, vec![paragraph(&"synthetic words ".repeat(20))]);
+    let editor = fixture.editor.clone();
+    cx.simulate_resize(gpui::size(gpui::px(320.), gpui::px(600.)));
+    editor.update_in(cx, |editor, window, cx| {
+        editor.focus.clone().focus(window, cx);
+        editor
+            .model
+            .as_mut()
+            .unwrap()
+            .move_document_boundary(false, false);
+        cx.notify();
+    });
+    frame(cx);
+    frame(cx);
+    let popup = |cx: &mut VisualTestContext| {
+        editor.update_in(cx, |editor, window, cx| {
+            let head = editor.model.as_ref().unwrap().selection.head;
+            editor
+                .bounds_for_range(head..head, Default::default(), window, cx)
+                .unwrap()
+        })
+    };
+    let start = popup(cx);
+    cx.simulate_keystrokes("end");
+    frame(cx);
+    let end = popup(cx);
+    assert_eq!(end.top(), start.top());
+    assert!(end.left() > start.left());
+}
+
+#[gpui::test]
+fn scrolling_the_caret_out_of_view_leaves_the_input_method_in_place(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![paragraph(&"synthetic words ".repeat(200))]);
+    let editor = fixture.editor.clone();
+    cx.simulate_resize(gpui::size(gpui::px(320.), gpui::px(400.)));
+    let reports = |cx: &mut VisualTestContext| {
+        frame(cx);
+        cx.update(|window, cx| window.simulate_next_frame(cx))
+    };
+    let scroll = |cx: &mut VisualTestContext, distance: f32| {
+        editor.update(cx, |editor, cx| {
+            editor.list.scroll_by(gpui::px(distance));
+            cx.notify();
+        });
+    };
+    editor.update_in(cx, |editor, window, cx| {
+        editor.focus.clone().focus(window, cx);
+        editor
+            .model
+            .as_mut()
+            .unwrap()
+            .move_document_boundary(false, false);
+        cx.notify();
+    });
+    frame(cx);
+    reports(cx);
+    assert_eq!(reports(cx), 0);
+    scroll(cx, 300.);
+    assert_eq!(reports(cx), 0);
+    editor.read_with(cx, |editor, _| {
+        let head = editor.model.as_ref().unwrap().selection.head;
+        let caret = editor
+            .layouts
+            .values()
+            .find_map(|layout| layout.caret_bounds(head, false))
+            .unwrap();
+        assert!(!editor.viewport.unwrap().intersects(&caret));
+    });
+    scroll(cx, -300.);
+    assert_eq!(reports(cx), 1);
+}

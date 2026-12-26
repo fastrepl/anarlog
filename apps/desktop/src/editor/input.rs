@@ -828,9 +828,19 @@ impl EntityInputHandler for EditorPane {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        self.layouts
-            .values()
-            .find_map(|layout| layout.bounds_for(range.clone()))
+        let wrap_end = self.wrap_end
+            && range.is_empty()
+            && self
+                .model
+                .as_ref()
+                .is_some_and(|model| model.selection.head == range.start);
+        self.layouts.values().find_map(|layout| {
+            if wrap_end {
+                layout.caret_bounds(range.start, true)
+            } else {
+                layout.bounds_for(range.clone())
+            }
+        })
     }
     fn character_index_for_point(
         &mut self,
