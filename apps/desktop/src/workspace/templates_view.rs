@@ -211,9 +211,21 @@ impl TemplatesView {
 
     pub fn suspend(&mut self, cx: &mut Context<Self>) {
         self.cancel.cancel();
-        self.menu = None;
-        self.context = None;
+        self.close_menu();
         self.flush(cx).detach();
+    }
+
+    pub(super) fn dismiss_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if let Some((dialog, _)) = &self.sharing {
+            dialog.update(cx, |dialog, cx| dialog.close(cx));
+        } else if self.menu.is_some() || self.picker.is_some() || self.context.is_some() {
+            self.close_menu();
+            self.focus.focus(window, cx);
+        } else {
+            return false;
+        }
+        cx.notify();
+        true
     }
 
     fn apply(&mut self, library: Library, cx: &mut Context<Self>) {
@@ -222,7 +234,7 @@ impl TemplatesView {
         self.sync_form(cx);
     }
 
-    fn share(&mut self, cx: &mut Context<Self>) {
+    fn share(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (source, title): (Arc<str>, Arc<str>) = match self.current() {
             Selection::Mine(id) => {
                 let title = self
@@ -237,8 +249,11 @@ impl TemplatesView {
         let runtime = self.runtime.clone();
         let dialog = cx
             .new(|cx| ResourceShareDialog::new(runtime, ResourceKind::Template, source, title, cx));
-        let subscription = cx.subscribe(&dialog, |this, _, event, cx| {
+        let subscription = cx.subscribe_in(&dialog, window, |this, _, event, window, cx| {
             this.sharing = None;
+            if this.focus.is_rendered(window) {
+                this.focus.focus(window, cx);
+            }
             if let ResourceDialogEvent::Navigate(route) = event {
                 cx.emit(TemplatesEvent::Navigate(route.clone()));
             }
@@ -1233,8 +1248,8 @@ impl TemplatesView {
                             .items_center()
                             .justify_end()
                             .child(list::share_button("template-share", colors, cx).on_click(
-                                cx.listener(|this, _, _, cx| {
-                                    this.share(cx);
+                                cx.listener(|this, _, window, cx| {
+                                    this.share(window, cx);
                                 }),
                             ))
                             .child(
@@ -2028,6 +2043,7 @@ impl MenuOwner for TemplatesView {
     fn close_menu(&mut self) {
         self.menu = None;
         self.picker = None;
+        self.context = None;
     }
 }
 
@@ -2534,6 +2550,65 @@ mod tests {
             .bounds()
             .unwrap();
         assert!(title.width() >= 80.);
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn escape_closes_an_open_menu_before_leaving_templates(cx: &mut gpui::TestAppContext) {
+        use super::super::{navigation::Route, shell::tests::shortcut_workspace};
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, _, cx) = shortcut_workspace(cx, directory.path());
+        let id = block_on(templates::create(&runtime).unwrap().receive()).unwrap();
+        let view = workspace.update(cx, |workspace, cx| {
+            workspace.open_route(Route::Templates, false, cx);
+            workspace.templates.clone()
+        });
+        crate::test_support::wait_until(cx.executor(), "the template library", || {
+            view.read_with(cx, |view, _| view.template(&id).is_some())
+        });
+        let route =
+            |cx: &mut gpui::VisualTestContext| workspace.read_with(cx, |w, _| w.current_route());
+        let open: [fn(&mut TemplatesView, &mut Window, &mut Context<TemplatesView>); 5] = [
+            |view, _, _| view.menu = Some(Menu::Sort),
+            |view, _, _| view.menu = Some(Menu::Actions),
+            |view, _, _| view.context = Some((Point::default(), "template".into())),
+            |view, _, cx| view.open_picker(cx),
+            |view, window, cx| view.share(window, cx),
+        ];
+        view.update(cx, |view, cx| view.select(Selection::Mine(id), cx));
+        for open in open {
+            view.update_in(cx, |view, window, cx| {
+                open(view, window, cx);
+                cx.notify();
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.simulate_keystrokes("escape");
+            assert_eq!(route(cx), Route::Templates);
+            assert!(view.read_with(cx, |view, _| {
+                view.menu.is_none()
+                    && view.context.is_none()
+                    && view.picker.is_none()
+                    && view.sharing.is_none()
+            }));
+        }
+        cx.simulate_keystrokes("escape");
+        assert_eq!(route(cx), Route::Home);
+        workspace.update(cx, |w, cx| w.open_route(Route::Templates, false, cx));
+        view.update_in(cx, |view, window, cx| view.share(window, cx));
+        workspace.update_in(cx, |w, window, cx| {
+            w.open_route(Route::Calendar, false, cx);
+            w.focus.focus(window, cx);
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        view.update(cx, |view, cx| {
+            let (dialog, _) = view.sharing.as_ref().unwrap();
+            dialog.update(cx, |dialog, cx| dialog.close(cx));
+        });
+        assert!(workspace.update_in(cx, |w, window, _| w.focus.is_focused(window)));
+        view.update_in(cx, |view, window, cx| view.share(window, cx));
+        cx.simulate_keystrokes("escape");
+        assert_ne!(route(cx), Route::Calendar);
         block_on(runtime.shutdown()).unwrap();
     }
 
