@@ -4,7 +4,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use desktop_runtime::ServiceError;
+use desktop_runtime::{ServiceError, SessionId};
 use gpui::{Context, SharedString, Window};
 use serde_json::{Value, json};
 
@@ -882,6 +882,9 @@ impl ApplicationView {
         let Some(setup) = Setup::of(error) else {
             return self.status_error(error, cx);
         };
+        if let Some((_, showing)) = &mut self.capture_notice {
+            *showing = false;
+        }
         let message = crate::i18n::t_resolved(setup.message(), cx);
         let toast = toasts::Toast::error(message.text).locale(message.locale);
         self.setup_toast(toast, setup, cx);
@@ -899,8 +902,13 @@ impl ApplicationView {
         }
     }
 
-    pub(super) fn recording_without_transcript_failed(&mut self, cx: &mut Context<Self>) {
-        toasts::dismiss(CAPTURE_SETUP_TOAST, cx);
+    pub(super) fn drop_capture_notice(&mut self, sessions: &[SessionId], cx: &mut Context<Self>) {
+        let notice = self
+            .capture_notice
+            .take_if(|(session, _)| sessions.contains(session));
+        if matches!(notice, Some((_, true))) {
+            toasts::dismiss(CAPTURE_SETUP_TOAST, cx);
+        }
     }
 
     pub(super) fn recorded_without_transcript(&mut self, setup: Setup, cx: &mut Context<Self>) {

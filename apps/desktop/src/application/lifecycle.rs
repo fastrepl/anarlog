@@ -8703,6 +8703,145 @@ mod tests {
     }
 
     #[gpui::test]
+    fn deleting_a_recording_note_closes_only_its_own_no_transcript_notice(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::application::toasts;
+        use crate::meeting::config::Setup;
+
+        const NOTICE: &str = "capture-setup";
+
+        let _capture_lock =
+            futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        for refused_before_deletion in [false, true] {
+            let fixture = open_app_with_detached_note(cx);
+            let recorded = fixture.session_id.clone();
+            let [other, refused, next] = ["Other", "Refused", "Next"].map(|title| {
+                futures::executor::block_on(
+                    fixture.runtime.create_note(title.into()).unwrap().receive(),
+                )
+                .unwrap()
+                .summary
+                .id
+            });
+            let capture = install_capture(
+                &fixture,
+                {
+                    let refused = refused.clone();
+                    Arc::new(move |session: SessionId| {
+                        let refuse = session == refused;
+                        Box::pin(async move {
+                            if refuse {
+                                return Err(Setup::Provider.into());
+                            }
+                            Ok(crate::meeting::capture::CaptureConfig {
+                                params: anlg_listener_core::actors::SessionParams {
+                                    session_id: session.0.to_string(),
+                                    retain_audio: Some(true),
+                                    languages: Vec::new(),
+                                    onboarding: false,
+                                    transcription_mode:
+                                        anlg_listener_core::TranscriptionMode::Batch,
+                                    model: String::new(),
+                                    base_url: String::new(),
+                                    api_key: String::new(),
+                                    keywords: Vec::new(),
+                                    mic_device: None,
+                                    participant_human_ids: Vec::new(),
+                                    self_human_id: None,
+                                    speaker_assignments: Vec::new(),
+                                    capture_started_at_ms: None,
+                                    preserve_existing_archive: false,
+                                },
+                                provider: String::new(),
+                                retention: crate::meeting::model::Retention::Forever,
+                                memo: String::new(),
+                                recovery: None,
+                                setup: Some(Setup::Provider),
+                                substituted: None,
+                            })
+                        })
+                    })
+                },
+                cx,
+            );
+            let workspace = cx.read(|cx| fixture.app_entity.read(cx).workspace.clone());
+            let start = |session: &SessionId, cx: &mut gpui::TestAppContext| {
+                let session_id = session.clone();
+                workspace.update(cx, |_, cx| {
+                    cx.emit(crate::contracts::WorkspaceEvent::Meeting(
+                        MeetingIntent::Start { session_id },
+                    ))
+                });
+            };
+            let delete = |session: &SessionId, cx: &mut gpui::TestAppContext| {
+                let undo = format!("undo-delete:{}", session.0);
+                workspace.update(cx, |workspace, cx| {
+                    workspace.handle_note(
+                        &crate::workspace::OpenNote::Delete(Arc::from([session.clone()])),
+                        cx,
+                    )
+                });
+                wait_until(cx, |cx| cx.read(|cx| toasts::is_showing(&undo, cx)));
+            };
+            let refuse = |cx: &mut gpui::TestAppContext| {
+                start(&refused, cx);
+                wait_until(cx, |cx| {
+                    cx.read(|cx| toasts::message(NOTICE, cx)).as_deref()
+                        == Some(Setup::Provider.message())
+                });
+            };
+
+            start(&recorded, cx);
+            wait_until(cx, |cx| {
+                listening(&capture).as_ref() == Some(&recorded)
+                    && capture.take_update(u64::MAX).amplitude != (0, 0)
+                    && cx.read(|cx| toasts::is_showing(NOTICE, cx))
+            });
+            delete(&other, cx);
+            assert!(cx.read(|cx| toasts::is_showing(NOTICE, cx)));
+
+            let saved = capture.hold_finish();
+            if refused_before_deletion {
+                drop(capture.stop().unwrap());
+                wait_until(cx, |_| {
+                    capture.take_update(u64::MAX).phase == Phase::Finalizing
+                });
+                refuse(cx);
+                delete(&recorded, cx);
+            } else {
+                delete(&recorded, cx);
+                assert!(!cx.read(|cx| toasts::is_showing(NOTICE, cx)));
+                assert!(capture.is_active(&recorded));
+                refuse(cx);
+            }
+            assert!(capture.is_active(&recorded));
+            saved.send(()).unwrap();
+            wait_until(cx, |_| !(capture.active_probe())());
+            assert_eq!(
+                cx.read(|cx| toasts::message(NOTICE, cx)).as_deref(),
+                Some(Setup::Provider.message()),
+                "refused before the deletion: {refused_before_deletion}"
+            );
+
+            start(&next, cx);
+            wait_until(cx, |cx| {
+                listening(&capture).as_ref() == Some(&next)
+                    && cx.read(|cx| toasts::message(NOTICE, cx)).as_deref()
+                        != Some(Setup::Provider.message())
+            });
+            drop(capture.stop().unwrap());
+            wait_until(cx, |_| !(capture.active_probe())());
+
+            let _ = cx.update(|cx| {
+                let _ = cx.update_window(fixture.detached_window, |_, win, _| win.remove_window());
+                cx.update_window(fixture.main_window, |_, win, _| win.remove_window())
+            });
+            let _ = futures::executor::block_on(fixture.runtime.shutdown());
+        }
+    }
+
+    #[gpui::test]
     fn deleting_a_note_being_transcribed_stops_it_and_lets_home_record_the_next_meeting(
         cx: &mut gpui::TestAppContext,
     ) {
