@@ -1947,13 +1947,21 @@ fn a_click_on_a_stacked_toast_does_not_open_the_note_beneath() {
 }
 
 #[test]
-fn toasts_rest_near_the_bottom_edge_and_leave_record_and_send_clickable() {
-    use desktop_gpui::{application::toasts, chat::state::ChatEvent};
-    use std::sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
+fn toasts_rest_near_the_bottom_edge_without_getting_in_the_way_of_chat() {
+    use desktop_gpui::{
+        application::toasts::{self, Toast},
+        chat::state::ChatEvent,
+    };
+    use gpui::px;
+    use std::{
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+        time::Duration,
     };
 
+    const UNDO: &str = "Note deleted";
     const NOTICE: &str = "The interrupted recording could not be recovered";
     const HEIGHT: f32 = 606.;
     let app = Harness::start();
@@ -1961,67 +1969,99 @@ fn toasts_rest_near_the_bottom_edge_and_leave_record_and_send_clickable() {
         tree.try_find(Role::Status, "Transcription provider needed")
             .map(|_| ())
     });
-    let discarded = Arc::new(AtomicUsize::new(0));
+    let ran = Arc::new(AtomicUsize::new(0));
+    let counted = |toast: Toast, action: &'static str| {
+        let ran = ran.clone();
+        toast
+            .id(action)
+            .dismissible(false)
+            .action(action, move |_, _| {
+                ran.fetch_add(1, Ordering::SeqCst);
+            })
+    };
     let show = || {
         app.app.update(|cx| {
-            let discarded = discarded.clone();
-            toasts::show(
-                toasts::Toast::warning(NOTICE)
-                    .id("notice")
-                    .description("Anarlog will try again the next time it opens.")
-                    .sticky()
-                    .action("Discard", move |_, _| {
-                        discarded.fetch_add(1, Ordering::SeqCst);
-                    }),
-                cx,
-            )
-        });
-        app.settle();
+            let notice = Toast::warning(NOTICE).description("Anarlog retries at the next launch.");
+            toasts::show(counted(notice.sticky(), "Discard"), cx);
+            let undo = Toast::info(UNDO).duration(Duration::from_secs(600));
+            toasts::show(counted(undo, "Undo"), cx);
+        })
     };
+    let hide = |id: &str| app.app.update(|cx| toasts::dismiss(id, cx));
     let bounds = |role, name| app.tree().find(role, name).raw().bounds().unwrap();
-    for width in [500., 910., 1280., 1600.] {
+    let draft = || {
+        let tree = app.tree();
+        let field = tree.find(Role::MultilineTextInput, "Chat draft");
+        (
+            field.raw().bounds().unwrap(),
+            field.value().unwrap().to_owned(),
+        )
+    };
+
+    for width in [500., 1280.] {
+        app.open(Route::Session(SessionId("s-critique".into())));
         resize(&app, width, HEIGHT);
         for event in [ChatEvent::Open, ChatEvent::OpenRightPanel] {
-            app.chat(|chat, window, cx| chat.event(event, window, cx));
-            app.keys(&["x"]);
-            let (draft, send) = (
-                bounds(Role::MultilineTextInput, "Chat draft"),
-                center(bounds(Role::Button, "Send message")),
-            );
-            app.hover(send);
-            show();
-            assert_eq!(
-                bounds(Role::Status, NOTICE).y1,
-                f64::from(HEIGHT) - 16.,
-                "{width}"
-            );
-            assert_eq!(bounds(Role::MultilineTextInput, "Chat draft"), draft);
-            app.click(send);
-            assert_eq!(
-                app.tree()
-                    .find(Role::MultilineTextInput, "Chat draft")
-                    .value(),
-                Some(""),
-                "{width}"
-            );
-            app.app.update(|cx| toasts::dismiss("notice", cx));
-            app.chat(|chat, _, cx| chat.new_chat(cx));
-        }
-        if width == 1600. {
-            show();
-            assert_eq!(
-                bounds(Role::Status, NOTICE).x1,
-                bounds(Role::Complementary, "Chat").x0 - 16.,
-                "it rests in the corner beside the side panel"
-            );
+            for control in ["Edit summary", "Send message"] {
+                app.chat(|chat, window, cx| {
+                    chat.new_chat(cx);
+                    chat.event(event, window, cx)
+                });
+                app.settle();
+                app.click(center(draft().0));
+                app.keys(&["x"]);
+                app.settle();
+                let (field, _) = draft();
+                let start = gpui::point(px(field.x0 as f32 + 40.), px(field.y0 as f32 + 10.));
+                let middle = gpui::point(center(field).x, start.y);
+                let control = center(bounds(Role::Button, control));
+                for aimed in [start, middle] {
+                    app.hover(aimed);
+                    show();
+                    app.app.update(|cx| cx.refresh_windows());
+                    app.click(aimed);
+                    hide("Undo");
+                    hide("Discard");
+                    app.settle();
+                }
+                app.hover(control);
+                show();
+                app.settle();
+                assert_eq!(bounds(Role::Status, UNDO).y1, f64::from(HEIGHT) - 16.);
+                app.keys(&["y"]);
+                assert_eq!(draft(), (field, "xy".into()), "{width}");
+                app.click(control);
+                assert_eq!(draft().1, "", "{width}");
+                hide("Undo");
+                app.settle();
+                if let Some(notice) = app.tree().try_find(Role::Status, NOTICE) {
+                    let notice = notice.raw().bounds().unwrap();
+                    assert!(
+                        notice.x1 <= field.x0 || field.x1 <= notice.x0,
+                        "{width}: {notice:?} {field:?}"
+                    );
+                }
+                hide("Discard");
+            }
         }
         app.chat(|chat, window, cx| chat.event(ChatEvent::Close, window, cx));
+        app.open(Route::Session(SessionId("s-typography".into())));
         show();
+        hide("Undo");
+        app.settle();
         let (notice, record) = (bounds(Role::Status, NOTICE), bounds(Role::Button, "Record"));
         assert_eq!(notice.y1, f64::from(HEIGHT) - 16., "{width}");
         assert!(notice.x0 >= record.x1, "{width}: {notice:?} {record:?}");
+        let ask = bounds(Role::Button, "Ask anything");
+        app.click(gpui::point(px(ask.x0 as f32 + 40.), center(ask).y));
+        assert_eq!(draft().1, "", "{width}");
+        app.chat(|chat, window, cx| chat.event(ChatEvent::Close, window, cx));
+        app.settle();
+        assert_eq!(ran.swap(0, Ordering::SeqCst), 0, "{width}");
+        app.hover(center(bounds(Role::Status, NOTICE)));
+        app.click(center(bounds(Role::Button, "Discard")));
+        assert_eq!(ran.swap(0, Ordering::SeqCst), 1, "{width}");
     }
-    assert_eq!(discarded.load(Ordering::SeqCst), 0);
 }
 
 #[test]

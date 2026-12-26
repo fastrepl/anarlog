@@ -30,7 +30,7 @@ const VISIBLE: usize = 4;
 const STACK_OFFSET: f32 = 10.;
 const STACK_SCALE_STEP: f32 = 0.035;
 const WIDTH: Pixels = px(320.);
-const MIN_WIDTH: Pixels = px(240.);
+const MIN_WIDTH: Pixels = px(200.);
 const COLLAPSIBLE_WIDTH: Pixels = px(384.);
 const EDGE: Pixels = px(16.);
 const GAP: Pixels = px(8.);
@@ -41,6 +41,9 @@ const TINT: f32 = 0.08;
 const TINT_HEIGHT: Pixels = px(48.);
 const DOT: Pixels = px(2.);
 const PILL_HEIGHT: Pixels = px(50.);
+const TALL: Pixels = px(180.);
+const FIELD_START: Pixels = px(64.);
+const SETTLE: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
@@ -302,6 +305,8 @@ pub struct Toasts {
     ticker: Option<Task<()>>,
     room: Cell<Option<Pixels>>,
     right: Cell<Option<Pixels>>,
+    moved: Cell<Option<Instant>>,
+    early: Cell<bool>,
 }
 
 struct ToastStore(Entity<Toasts>);
@@ -319,6 +324,8 @@ struct KeptClear(RefCell<HashMap<WindowId, Kept>>);
 #[derive(Default)]
 struct Kept {
     controls: Vec<Bounds<Pixels>>,
+    fields: Vec<Bounds<Pixels>>,
+    draft: Option<Bounds<Pixels>>,
     side_panel: Option<Bounds<Pixels>>,
 }
 
@@ -352,6 +359,14 @@ pub fn stands_in_for(id: impl Into<SharedString>) -> impl IntoElement {
 
 pub fn keep_clear() -> impl IntoElement {
     keep(|kept, bounds| kept.controls.push(bounds))
+}
+
+pub fn keep_field_clear() -> impl IntoElement {
+    keep(|kept, bounds| kept.fields.push(bounds))
+}
+
+pub fn keep_draft_clear() -> impl IntoElement {
+    keep(|kept, bounds| kept.draft = Some(bounds))
 }
 
 pub fn keep_beside() -> impl IntoElement {
@@ -395,6 +410,8 @@ pub fn stack(cx: &mut App) -> Entity<Toasts> {
         ticker: None,
         room: Cell::new(None),
         right: Cell::new(None),
+        moved: Cell::new(None),
+        early: Cell::new(false),
     })
 }
 
@@ -429,6 +446,9 @@ pub fn show(toast: Toast, cx: &mut App) {
 
 pub fn show_in(stack: &Entity<Toasts>, toast: Toast, cx: &mut App) {
     stack.update(cx, |toasts, cx| {
+        if !toasts.showing(&toast.id) {
+            toasts.moved.set(Some(cx.background_executor().now()));
+        }
         toasts.insert(toast, Instant::now());
         toasts.watch(cx);
         cx.notify();
@@ -581,6 +601,15 @@ impl Toasts {
 
     fn on_screen(&self, item: &Item) -> bool {
         item.leaving.is_none() && !self.covered.contains(&item.toast.id)
+    }
+
+    fn waiting(&self) -> impl Iterator<Item = SharedString> {
+        self.items
+            .iter()
+            .filter(|item| {
+                item.toast.duration.is_none() && !item.toast.dismissible && !item.automatic()
+            })
+            .map(|item| item.toast.id.clone())
     }
 
     fn cover(&mut self, covered: HashSet<SharedString>, now: Instant) {
@@ -937,7 +966,7 @@ fn dots(filled: f32, phase: f32, color: Hsla) -> impl IntoElement {
     .inset_0()
 }
 
-fn text_width(
+pub(crate) fn text_width(
     text: &SharedString,
     font_size: Pixels,
     weight: FontWeight,
@@ -1068,6 +1097,12 @@ impl Toasts {
             let store = store.clone();
             move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
                 cx.stop_propagation();
+                if store
+                    .read_with(cx, |this, _| this.early.take())
+                    .unwrap_or(false)
+                {
+                    return;
+                }
                 if let Some(handler) = &handler {
                     handler(window, cx);
                 }
@@ -1162,7 +1197,9 @@ impl Toasts {
                         .when(!ghost, |button| {
                             button.on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
-                                this.press_countdown(&id, cx);
+                                if !this.early.take() {
+                                    this.press_countdown(&id, cx);
+                                }
                             }))
                         })
                         .into_any_element()
@@ -1570,6 +1607,11 @@ impl Render for Toasts {
                         .when(!stacked, |stack| stack.gap(GAP))
                         .when(stacked, |stack| stack.pt(px(peek)))
                         .occlude()
+                        .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+                            let now = cx.background_executor().now();
+                            this.early
+                                .set(this.moved.get().is_some_and(|moved| now < moved + SETTLE));
+                        }))
                         .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
                         .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                             if this.hovered != *hovered {
@@ -1592,12 +1634,16 @@ impl Render for Toasts {
                     .borrow_mut()
                     .remove(&window_id)
                     .unwrap_or_default();
-                let covered = cx
+                let [beside, past_field_start, past_controls] = kept.room(bounds);
+                let mut covered = cx
                     .global::<Covered>()
                     .0
                     .borrow_mut()
                     .remove(&window_id)
                     .unwrap_or_default();
+                if kept.draft.is_some() && beside.is_none() {
+                    covered.extend(toasts.read(cx).waiting());
+                }
                 if toasts.read(cx).covered != covered {
                     let toasts = toasts.clone();
                     cx.defer(move |cx| {
@@ -1608,11 +1654,9 @@ impl Render for Toasts {
                         })
                     });
                 }
-                let room = clear_spans(bounds, PILL_HEIGHT, &kept.controls)
-                    .into_iter()
-                    .map(|(left, right)| right - left)
-                    .filter(|room| *room >= MIN_WIDTH)
-                    .reduce(Pixels::max)
+                let room = beside
+                    .or(past_field_start)
+                    .or(past_controls)
                     .filter(|room| *room < bounds.size.width - EDGE * 2.);
                 if toasts.read(cx).room.replace(room) != room && stack.is_some() {
                     let toasts = toasts.clone();
@@ -1625,10 +1669,13 @@ impl Render for Toasts {
                         .right
                         .get()
                         .filter(|_| state.hovered)
-                        .unwrap_or_else(|| resting_right(bounds, size, &kept))
+                        .unwrap_or_else(|| kept.resting_right(bounds, size))
                         .max(bounds.left() + EDGE + size.width)
                         .min(bounds.right() - EDGE);
-                    state.right.set(Some(right));
+                    let last = state.right.replace(Some(right));
+                    if last.is_none_or(|last| (last - right).abs() > px(1.)) {
+                        state.moved.set(Some(cx.background_executor().now()));
+                    }
                     let origin =
                         point(right, bounds.bottom() - EDGE) - point(size.width, size.height);
                     stack.prepaint_at(origin, window, cx);
@@ -1672,17 +1719,47 @@ fn clear_spans(
         )
 }
 
-fn resting_right(area: Bounds<Pixels>, size: Size<Pixels>, kept: &Kept) -> Pixels {
-    let corner = kept
-        .side_panel
-        .map(|panel| panel.left())
-        .filter(|left| *left >= area.left() + EDGE * 2. + size.width)
-        .unwrap_or(area.right())
-        - EDGE;
-    [size.height, PILL_HEIGHT]
+impl Kept {
+    fn obstacles(&self) -> [Vec<Bounds<Pixels>>; 3] {
+        let everything = self.controls.iter().chain(&self.fields).chain(&self.draft);
+        let field_starts = self.fields.iter().map(|field| {
+            let width = field.size.width.min(FIELD_START);
+            Bounds::new(field.origin, gpui::size(width, field.size.height))
+        });
+        [
+            everything.copied().collect(),
+            self.controls.iter().copied().chain(field_starts).collect(),
+            self.controls.clone(),
+        ]
+    }
+
+    fn room(&self, area: Bounds<Pixels>) -> [Option<Pixels>; 3] {
+        self.obstacles().map(|obstacles| {
+            clear_spans(area, TALL, &obstacles)
+                .into_iter()
+                .map(|(left, right)| right - left)
+                .reduce(Pixels::max)
+                .filter(|room| *room >= MIN_WIDTH)
+        })
+    }
+
+    fn resting_right(&self, area: Bounds<Pixels>, size: Size<Pixels>) -> Pixels {
+        let corner = self
+            .side_panel
+            .map(|panel| panel.left())
+            .filter(|left| *left >= area.left() + EDGE * 2. + size.width)
+            .unwrap_or(area.right())
+            - EDGE;
+        let [everything, field_starts, controls] = self.obstacles();
+        [
+            (size.height, everything),
+            (size.height, field_starts),
+            (size.height, controls.clone()),
+            (PILL_HEIGHT, controls),
+        ]
         .into_iter()
-        .find_map(|height| {
-            clear_spans(area, height, &kept.controls)
+        .find_map(|(height, obstacles)| {
+            clear_spans(area, height, &obstacles)
                 .into_iter()
                 .filter(|(left, right)| *right - *left >= size.width)
                 .map(|(left, right)| corner.max(left + size.width).min(right))
@@ -1691,6 +1768,7 @@ fn resting_right(area: Bounds<Pixels>, size: Size<Pixels>, kept: &Kept) -> Pixel
                 })
         })
         .unwrap_or(area.right() - EDGE)
+    }
 }
 
 #[cfg(test)]
@@ -1716,6 +1794,8 @@ mod tests {
             ticker: None,
             room: Cell::new(None),
             right: Cell::new(None),
+            moved: Cell::new(None),
+            early: Cell::new(false),
         }
     }
 

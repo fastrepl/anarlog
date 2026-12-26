@@ -3358,9 +3358,9 @@ fn updates(
     });
     pointer(cx, window, 600., 30.);
     capture(cx, window, out, "update-ready-toast");
-    click(cx, window, 628., 502.);
+    click(cx, window, 628., 552.);
     capture(cx, window, out, "update-restarting");
-    click(cx, window, 628., 502.);
+    click(cx, window, 628., 552.);
     pointer(cx, window, 600., 30.);
     capture(cx, window, out, "update-restart-cancelled");
     open(cx, window, Route::Settings("app".into()));
