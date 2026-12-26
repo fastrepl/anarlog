@@ -423,7 +423,6 @@ impl OnboardingView {
                     text(14., 20.)
                         .flex_1()
                         .min_w_0()
-                        .truncate()
                         .font_weight(crate::ui::theme::MEDIUM)
                         .text_color(if authorized {
                             colors.foreground
