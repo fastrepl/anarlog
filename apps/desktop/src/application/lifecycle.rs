@@ -9105,7 +9105,13 @@ mod tests {
                     let sent = provider.requests.load(Ordering::SeqCst);
                     assert!(press(&retry, &mut visual));
                     if released {
-                        wait_until(&mut visual, |_| rows(held).is_empty());
+                        wait_until(&mut visual, |_| {
+                            !futures::executor::block_on(crate::meeting::resend::waiting(
+                                &fixture.runtime,
+                                &note,
+                            ))
+                            .unwrap()
+                        });
                     }
                     delete(&mut visual);
                     assert!(press(&undo, &mut visual));
@@ -9118,7 +9124,7 @@ mod tests {
                 wait_until(&mut visual, |_| {
                     provider.requests.load(Ordering::SeqCst) == sent + 1
                 });
-                assert!(rows(held).is_empty());
+                assert_eq!(rows(held).len(), 1);
                 assert!(retrying(&mut visual));
                 delete(&mut visual);
                 assert!(!retrying(&mut visual));
