@@ -9539,9 +9539,10 @@ mod tests {
         resend::hold(&runtime, &note);
         uploads.update(cx, |uploads, cx| uploads.retry(&runtime, note.clone(), cx));
         assert!(uploads.read_with(cx, |uploads, _| uploads.retrying(&note)));
+        let offered = format!("transcription-retry-{}", note.0);
         wait_until(cx, |cx| {
             !uploads.read_with(cx, |uploads, _| uploads.retrying(&note))
-                && futures::executor::block_on(resend::waiting(&runtime, &note)).unwrap()
+                && cx.read(|cx| crate::application::toasts::is_showing(&offered, cx))
         });
         assert!(uploads.read_with(cx, |uploads, _| uploads.job(&note).is_none()));
         resend::forget(&note);

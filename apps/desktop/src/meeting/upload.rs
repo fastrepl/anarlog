@@ -1827,7 +1827,8 @@ impl Uploads {
                 let _ = this.update(cx, |this, cx| {
                     resend::retry_interrupted(&id);
                     resend::hold(&runtime, &id);
-                    this.retried(&id, cx)
+                    this.retried(&id, cx);
+                    this.offer_retry(&runtime, id, cx)
                 });
                 return;
             };
