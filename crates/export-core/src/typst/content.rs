@@ -2,6 +2,7 @@ use crate::ExportInput;
 
 use super::markdown::markdown_to_typst;
 use super::utils::{escape_typst_literal, escape_typst_string};
+use super::world::CHINESE_FONTS;
 
 fn build_preamble() -> String {
     r##"
@@ -12,6 +13,7 @@ fn build_preamble() -> String {
 #let surface = rgb("#f2f0ed")
 #let brand-yellow = rgb("#ffedbb")
 #let bright = rgb("#8a7d69")
+#let chinese = (CHINESE_FONTS)
 
 #set page(
   paper: "a4",
@@ -33,7 +35,7 @@ fn build_preamble() -> String {
 )
 
 #set text(
-  font: "Pretendard",
+  font: ("Pretendard", ..chinese),
   size: 10.5pt,
   fill: ink,
   lang: "en",
@@ -65,7 +67,7 @@ fn build_preamble() -> String {
   stroke: (bottom: 0.5pt + hairline),
   inset: (bottom: 8pt),
 )[
-  #text(font: "Libertinus Serif", size: 20pt, weight: "bold", fill: ink, it.body)
+  #text(font: ("Libertinus Serif", "Pretendard", ..chinese), size: 20pt, weight: "bold", fill: ink, it.body)
 ]
 
 #show heading.where(level: 2): it => block(
@@ -111,7 +113,7 @@ fn build_preamble() -> String {
   radius: 3pt,
   inset: (x: 4pt),
   outset: (y: 2.5pt),
-  text(font: "DejaVu Sans Mono", size: 8.5pt, fill: ink, it),
+  text(font: ("DejaVu Sans Mono", "Pretendard", ..chinese), size: 8.5pt, fill: ink, it),
 )
 
 #show raw.where(block: true): it => block(
@@ -119,11 +121,11 @@ fn build_preamble() -> String {
   fill: surface,
   radius: 6pt,
   inset: (x: 12pt, y: 10pt),
-  text(font: "DejaVu Sans Mono", size: 8.5pt, fill: ink, it),
+  text(font: ("DejaVu Sans Mono", "Pretendard", ..chinese), size: 8.5pt, fill: ink, it),
 )
 
 "##
-    .to_string()
+    .replace("CHINESE_FONTS", &format!("{CHINESE_FONTS:?}").replace(['[', ']'], ""))
 }
 
 fn cover_meta_label(value: &str) -> String {
@@ -155,7 +157,7 @@ fn build_cover_page(
 
     let escaped_title = escape_typst_string(title);
     cover.push_str(&format!(
-        "    #text(font: \"Libertinus Serif\", size: 33pt, weight: \"bold\", fill: ink)[{}]\n",
+        "    #text(font: (\"Libertinus Serif\", \"Pretendard\", ..chinese), size: 33pt, weight: \"bold\", fill: ink)[{}]\n",
         escaped_title
     ));
     cover.push_str("    #v(8mm)\n");

@@ -4091,12 +4091,14 @@ name = "export-core"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "fontdb",
  "pulldown-cmark",
  "serde",
  "thiserror 2.0.18",
  "typst",
  "typst-assets",
  "typst-pdf",
+ "unicode-script",
 ]
 
 [[package]]

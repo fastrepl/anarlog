@@ -88,3 +88,17 @@ fn renders_full_document() {
     let bytes = std::fs::read(&path).unwrap();
     assert!(bytes.starts_with(b"%PDF"));
 }
+
+#[test]
+fn reports_only_chinese_characters_that_no_font_can_draw() {
+    let path = std::env::temp_dir().join("export-core-missing-han-test.pdf");
+    for (text, missing) in [
+        ("Hello, world", false),
+        ("회의 🚀 สวัสดี", false),
+        ("Name: \u{31350}", true),
+    ] {
+        let mut input = fixture();
+        input.enhanced_md = text.to_string();
+        assert_eq!(export_pdf(&path, input).unwrap(), missing, "{text}");
+    }
+}

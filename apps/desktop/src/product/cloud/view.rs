@@ -265,7 +265,9 @@ impl CloudView {
                         match outcome {
                             Outcome::IdentityChanged(scope) => this.change_scope(scope, cx),
                             Outcome::OpenSession(id) => cx.emit(ProductEvent::OpenSession(id)),
-                            Outcome::Refresh => this.reload(cx),
+                            Outcome::Refresh | Outcome::ExportedWithMissingCharacters => {
+                                this.reload(cx)
+                            }
                         }
                     }
                     Err(error) => this.status = error.to_string(),

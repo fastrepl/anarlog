@@ -315,6 +315,7 @@ pub struct Mutation {
 #[derive(Clone, Debug)]
 pub enum Outcome {
     Refresh,
+    ExportedWithMissingCharacters,
     OpenSession(SessionId),
     IdentityChanged(Scope),
 }
