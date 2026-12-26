@@ -102,6 +102,10 @@ pub(crate) fn consent_test_guard() -> std::sync::MutexGuard<'static, ()> {
 }
 
 pub fn telemetry_enabled() -> bool {
+    #[cfg(test)]
+    if let Some(enabled) = THREAD_TELEMETRY.with(std::cell::Cell::get) {
+        return enabled;
+    }
     TELEMETRY_ENABLED.load(Ordering::SeqCst)
 }
 
@@ -136,7 +140,16 @@ pub fn load_startup_consent(database: &Path) -> (bool, bool) {
     };
 
     let mut rows = if database.is_file() {
-        let Some(rows) = read_database_consent_rows(database) else {
+        let Some(rows) = read_stored_settings(
+            database,
+            &[
+                "telemetry_consent",
+                "crash_reporting_consent",
+                "legacy_settings_document",
+                "legacy_main_values_document",
+            ],
+            Duration::from_secs(5),
+        ) else {
             return (false, false);
         };
         rows
@@ -199,7 +212,11 @@ fn consent_rows_valid(rows: &[Value]) -> bool {
     true
 }
 
-fn read_database_consent_rows(database: &Path) -> Option<Vec<Value>> {
+pub(crate) fn read_stored_settings(
+    database: &Path,
+    ids: &[&str],
+    lock_wait: Duration,
+) -> Option<Vec<Value>> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -207,40 +224,48 @@ fn read_database_consent_rows(database: &Path) -> Option<Vec<Value>> {
     runtime.block_on(async move {
         let options = sqlx::sqlite::SqliteConnectOptions::new()
             .filename(database)
-            .read_only(true);
+            .read_only(true)
+            .busy_timeout(lock_wait);
         let pool = sqlx::sqlite::SqlitePoolOptions::new()
             .max_connections(1)
             .connect_with(options)
             .await
             .ok()?;
-        let table_exists: Option<i64> = sqlx::query_scalar(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'app_settings'",
-        )
-        .fetch_optional(&pool)
-        .await
-        .ok()?;
-        if table_exists.is_none() {
-            return Some(Vec::new());
-        }
-        let rows: Vec<(String, String)> = sqlx::query_as(
-            "SELECT id, value_json FROM app_settings WHERE id IN ('telemetry_consent', 'crash_reporting_consent', 'legacy_settings_document', 'legacy_main_values_document')",
-        )
-        .fetch_all(&pool)
-        .await
-        .ok()?;
-        Some(
-            rows.into_iter()
-                .map(|(id, value_json)| {
-                    json!({
-                        "id": id,
-                        "value_json": value_json,
-                        "oversized": 0,
-                        "source_rank": 0,
-                    })
-                })
-                .collect(),
-        )
+        let rows = stored_settings_rows(&pool, ids).await;
+        pool.close().await;
+        rows
     })
+}
+
+async fn stored_settings_rows(pool: &sqlx::SqlitePool, ids: &[&str]) -> Option<Vec<Value>> {
+    let table_exists: Option<i64> = sqlx::query_scalar(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'app_settings'",
+    )
+    .fetch_optional(pool)
+    .await
+    .ok()?;
+    if table_exists.is_none() {
+        return Some(Vec::new());
+    }
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT id, value_json FROM app_settings WHERE id IN (SELECT value FROM json_each(?))",
+    )
+    .bind(json!(ids).to_string())
+    .fetch_all(pool)
+    .await
+    .ok()?;
+    Some(
+        rows.into_iter()
+            .map(|(id, value_json)| {
+                json!({
+                    "id": id,
+                    "value_json": value_json,
+                    "oversized": 0,
+                    "source_rank": 0,
+                })
+            })
+            .collect(),
+    )
 }
 
 pub fn init_sentry(channel: Option<Channel>) -> Option<::sentry::ClientInitGuard> {
@@ -324,7 +349,28 @@ pub fn capture_operational_error_with_status_and_code(
 }
 
 pub fn track(event: impl Into<String>, props: &[(&str, Value)]) {
+    let event = event.into();
+    #[cfg(test)]
+    if telemetry_enabled() {
+        TRACKED.with(|tracked| tracked.borrow_mut().push(event.clone()));
+    }
     analytics::track(event, props);
+}
+
+#[cfg(test)]
+thread_local! {
+    static THREAD_TELEMETRY: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    static TRACKED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+pub(crate) fn set_thread_telemetry(enabled: bool) {
+    THREAD_TELEMETRY.with(|telemetry| telemetry.set(Some(enabled)));
+}
+
+#[cfg(test)]
+pub(crate) fn take_tracked() -> Vec<String> {
+    TRACKED.with(|tracked| std::mem::take(&mut *tracked.borrow_mut()))
 }
 
 pub fn set_properties(set: Map<String, Value>, set_once: Map<String, Value>) {

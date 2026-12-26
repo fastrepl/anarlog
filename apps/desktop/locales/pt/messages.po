@@ -2163,6 +2163,15 @@ msgstr "Ganhe meses grátis"
 msgid "Edit"
 msgstr "Editar"
 
+#: src/application/chrome.rs
+#: src/native_events.rs
+msgid "Edit menu"
+msgstr "Editar"
+
+#: src/workspace/navigation.rs
+msgid "Edit page title"
+msgstr "Editar"
+
 #: src/session/components/outer-header/metadata/date.tsx
 msgid "Edit date"
 msgstr "Editar data"
@@ -5907,6 +5916,15 @@ msgstr "Histórico de versões"
 msgid "View"
 msgstr "Visualizar"
 
+#: src/application/chrome.rs
+#: src/native_events.rs
+msgid "View menu"
+msgstr "Visualizar"
+
+#: src/editor/app_link.rs
+msgid "Saved view"
+msgstr "Visualizar"
+
 #: src/lock/gate.tsx
 msgid "View Anarlog"
 msgstr "Ver o Anarlog"
@@ -7502,16 +7520,6 @@ msgstr "Atualização da conta: {error}"
 #: src/application/lifecycle.rs
 msgid "Finish pending work before starting capture."
 msgstr "Conclua o trabalho pendente antes de iniciar a captura."
-
-#: src/application/chrome.rs
-#: src/native_events.rs
-msgid "Edit menu"
-msgstr "Editar"
-
-#: src/application/chrome.rs
-#: src/native_events.rs
-msgid "View menu"
-msgstr "Visualizar"
 
 #: src/application/lifecycle.rs
 msgid "App Name: {name}"

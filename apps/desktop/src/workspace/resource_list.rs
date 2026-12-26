@@ -14,9 +14,9 @@ use serde_json::Value;
 use super::catalog_icons::{self, TEMPLATE_ICONS};
 use crate::ui::a11y::Accessible;
 use crate::ui::{
-    components::floating,
+    components::{BUTTON_HEIGHT, Button, ButtonVariant, floating},
     input::TextInput,
-    theme::{Theme, is_dark, radius},
+    theme::{Theme, inset, is_dark, radius},
 };
 
 pub fn watch<T: 'static>(
@@ -27,6 +27,16 @@ pub fn watch<T: 'static>(
     apply: impl Fn(&mut T, Result<Vec<Value>, String>, &mut Context<T>) + 'static,
 ) {
     spawn_watch(runtime.watch_query(sql.into(), vec![]), cancel, cx, apply);
+}
+
+pub fn follow<T: 'static>(
+    runtime: &RuntimeHandle,
+    sql: &'static str,
+    cancel: CancellationToken,
+    cx: &mut Context<T>,
+    apply: impl Fn(&mut T, Result<Vec<Value>, String>, &mut Context<T>) + 'static,
+) {
+    spawn_watch(runtime.follow_query(sql.into(), vec![]), cancel, cx, apply);
 }
 
 pub fn watch_changes<T: 'static>(
@@ -494,6 +504,7 @@ pub fn drawn_context_menu(
     on_select: impl Fn(&usize, &mut Window, &mut gpui::App) + 'static,
     on_dismiss: impl Fn(&(), &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
+    const ROW_HEIGHT: gpui::Pixels = px(30.);
     let on_select = std::rc::Rc::new(on_select);
     let dark = colors.background.l < 0.5;
     let red: Hsla = rgb(if dark { 0xf87171 } else { 0xdc2626 }).into();
@@ -504,8 +515,8 @@ pub fn drawn_context_menu(
                 .id(id)
                 .role(gpui::Role::Menu)
                 .w(px(224.))
-                .p_1()
-                .rounded(radius::LG)
+                .p(inset::MENU)
+                .rounded(ROW_HEIGHT / 2. + inset::MENU + floating::BORDER)
                 .bg(colors.card)
                 .border_1()
                 .border_color(colors.border)
@@ -524,7 +535,7 @@ pub fn drawn_context_menu(
                                 .id(index)
                                 .a11y_menu_item(item.label.clone())
                                 .a11y_disabled(item.disabled)
-                                .h(px(30.))
+                                .h(ROW_HEIGHT)
                                 .px_3()
                                 .rounded(radius::FULL)
                                 .flex()
@@ -668,38 +679,16 @@ pub fn dialog_button(
     label: &'static str,
     destructive: bool,
     colors: Theme,
-) -> Stateful<gpui::Div> {
-    let button = div()
-        .id(id)
-        .h(px(32.))
-        .px_4()
-        .rounded(radius::FULL)
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_xs()
-        .line_height(px(16.))
-        .font_weight(crate::ui::theme::MEDIUM)
-        .cursor_pointer()
-        .shadow_sm()
+) -> Button {
+    let variant = match (id, destructive) {
+        ("dialog-cancel", _) => ButtonVariant::Outline,
+        (_, true) => ButtonVariant::Destructive,
+        _ => ButtonVariant::Primary,
+    };
+    Button::new(id, variant, &colors)
+        .debug_selector(|| id.into())
         .a11y_button(label)
-        .child(label);
-    match (id, destructive) {
-        ("dialog-cancel", _) => button
-            .border_1()
-            .border_color(colors.border.opacity(0.7))
-            .bg(colors.background.opacity(0.5))
-            .text_color(colors.foreground)
-            .hover(|style| style.bg(colors.background.opacity(0.8))),
-        (_, true) => button
-            .bg(colors.destructive)
-            .text_color(colors.destructive_foreground)
-            .hover(|style| style.bg(colors.destructive.opacity(0.9))),
-        _ => button
-            .bg(colors.primary)
-            .text_color(colors.primary_foreground)
-            .hover(|style| style.bg(colors.primary.opacity(0.9))),
-    }
+        .child(div().debug_selector(|| format!("{id}-label")).child(label))
 }
 
 pub fn share_button(id: &'static str, colors: Theme, cx: &gpui::App) -> Stateful<gpui::Div> {
@@ -709,7 +698,7 @@ pub fn share_button(id: &'static str, colors: Theme, cx: &gpui::App) -> Stateful
         .a11y_button(share.text)
         .a11y_language(share.locale)
         .group(id)
-        .h(px(28.))
+        .h(BUTTON_HEIGHT)
         .px_3()
         .rounded(radius::FULL)
         .flex_shrink_0()

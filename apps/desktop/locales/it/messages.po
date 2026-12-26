@@ -2163,6 +2163,15 @@ msgstr "Ottieni mesi gratis"
 msgid "Edit"
 msgstr "Modifica"
 
+#: src/application/chrome.rs
+#: src/native_events.rs
+msgid "Edit menu"
+msgstr "Modifica"
+
+#: src/workspace/navigation.rs
+msgid "Edit page title"
+msgstr "Modifica"
+
 #: src/session/components/outer-header/metadata/date.tsx
 msgid "Edit date"
 msgstr "Modifica data"
@@ -5907,6 +5916,15 @@ msgstr "Cronologia versioni"
 msgid "View"
 msgstr "Visualizza"
 
+#: src/application/chrome.rs
+#: src/native_events.rs
+msgid "View menu"
+msgstr "Vista"
+
+#: src/editor/app_link.rs
+msgid "Saved view"
+msgstr "Vista"
+
 #: src/lock/gate.tsx
 msgid "View Anarlog"
 msgstr "Visualizza Anarlog"
@@ -7502,16 +7520,6 @@ msgstr "Aggiornamento dell'account: {error}"
 #: src/application/lifecycle.rs
 msgid "Finish pending work before starting capture."
 msgstr "Completa le operazioni in sospeso prima di avviare l'acquisizione."
-
-#: src/application/chrome.rs
-#: src/native_events.rs
-msgid "Edit menu"
-msgstr "Modifica"
-
-#: src/application/chrome.rs
-#: src/native_events.rs
-msgid "View menu"
-msgstr "Vista"
 
 #: src/application/lifecycle.rs
 msgid "App Name: {name}"

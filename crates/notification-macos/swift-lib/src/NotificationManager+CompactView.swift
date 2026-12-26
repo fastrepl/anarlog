@@ -4,20 +4,22 @@ extension NotificationManager {
   private func compactPrimaryButton(notification: NotificationInstance) -> NSView {
     if notification.payload.hasOptions {
       let optionsButton = OptionsButton()
-      optionsButton.title = "Options"
+      optionsButton.title = notification.payload.labels.options
       optionsButton.options = notification.payload.options ?? []
       optionsButton.notification = notification
       return optionsButton
     }
 
     let actionButton = CompactActionButton()
-    let actionLabel = notification.payload.actionLabel ?? "Open Anarlog"
+    let actionLabel = notification.payload.actionLabel ?? notification.payload.labels.openAnarlog
     if notification.payload.isDestructiveAction {
       actionButton.configureDestructiveAction(label: actionLabel)
       actionButton.showsProgress = notification.payload.showsStopCountdown
       if notification.payload.showsStopCountdown {
         actionButton.configureDestructiveCountdownStyle()
       }
+    } else if notification.payload.isCallToAction {
+      actionButton.configureCallToAction(label: actionLabel)
     } else {
       actionButton.title = actionLabel
     }
@@ -38,6 +40,7 @@ extension NotificationManager {
     menuButton.title = ""
     menuButton.menuLabel = actionMenu.label
     menuButton.notification = notification
+    menuButton.onMenuClosed = { [weak actionButton] in actionButton?.syncCallToActionHover() }
     menuButton.imagePosition = .imageOnly
     menuButton.imageScaling = .scaleProportionallyDown
     if #available(macOS 11.0, *) {
@@ -52,14 +55,19 @@ extension NotificationManager {
       normal: NSColor.clear.cgColor,
       pressed: NSColor.black.withAlphaComponent(0.08).cgColor
     )
-    menuButton.contentTintColor = actionButton.contentTintColor
     menuButton.layer?.borderWidth = 0
     menuButton.layer?.shadowOpacity = 0
 
     let divider = NSView()
     divider.translatesAutoresizingMaskIntoConstraints = false
     divider.wantsLayer = true
-    divider.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.12).cgColor
+    if notification.payload.isCallToAction {
+      menuButton.contentTintColor = Colors.callToActionText.withAlphaComponent(0.72)
+      divider.layer?.backgroundColor = Colors.callToActionDivider
+    } else {
+      menuButton.contentTintColor = actionButton.contentTintColor
+      divider.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.12).cgColor
+    }
 
     surface.addSubview(actionButton)
     surface.addSubview(menuButton)
@@ -128,9 +136,9 @@ extension NotificationManager {
 
     let compactMessage: String
     if notification.meetingStartTime != nil {
-      compactMessage = "Starting soon"
+      compactMessage = notification.payload.labels.startingSoon
     } else if notification.payload.showsStopCountdown {
-      compactMessage = notification.stopCountdownText(notification.payload.timeoutSeconds)
+      compactMessage = notification.payload.stopCountdownText(notification.payload.timeoutSeconds)
     } else {
       compactMessage = notification.payload.message
     }

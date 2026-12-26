@@ -36,7 +36,10 @@ requests before stopping webhooks and awaiting claimed seat work.
 Billing secrets include DATABASE_URL and STRIPE_WEBHOOK_SECRET from
 `/anarlog/stripe-sync`; LOOPS_API_KEY comes from the API view LOOPS_KEY.
 Optional SLACK_ALERT_ANARLOG_WEBHOOK_URL and SLACK_ALERT_CHAR_WEBHOOK_URL from the
-same path announce new Stripe customers in each product's channel. Deploys only
+same path post billing lifecycle alerts in each product's channel. Billing claims
+each alert in `private.slack_alert_deliveries`, so apply that migration before
+deploying billing. Core receives only SLACK_ALERT_ANARLOG_WEBHOOK_URL, for
+account-deletion alerts. Deploys only
 import secrets and never unset them, so stop an alert by revoking its webhook in
 the Fastrepl Alerts Slack app or with `flyctl secrets unset`.
 Core retains the existing subscription configuration for account deletion and SCIM.

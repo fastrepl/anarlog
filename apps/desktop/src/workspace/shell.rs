@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, HashSet},
     sync::Arc,
 };
 
@@ -30,6 +30,7 @@ use super::{
     templates_view::{TemplatesEvent, TemplatesView},
 };
 use crate::{
+    application::toasts,
     chat::{ChatView, state::ChatEvent},
     contracts::{EditorEvent, LaneContext, MeetingIntent, ProductRoute, WorkspaceEvent},
     editor::menu::EditorRequest,
@@ -47,18 +48,20 @@ pub enum WorkspaceAction {
 }
 
 pub(crate) const KEY_CONTEXT: &str = "Workspace";
+const STORE_RETRY: std::time::Duration = std::time::Duration::from_secs(2);
+const RECORDING_MISSED: &str = "Recording didn't start. The new note wasn't ready yet.";
+
+pub(crate) fn shortcut_hint(action: &dyn gpui::Action, window: &Window) -> Option<String> {
+    let mut context = gpui::KeyContext::default();
+    context.add(KEY_CONTEXT);
+    window
+        .highest_precedence_binding_for_action_in_context(action, context)
+        .and_then(|binding| crate::product::binding_label(&binding))
+}
 
 gpui::actions!(
     workspace,
-    [
-        /// Makes a note and starts listening in it.
-        StartMeeting,
-        OpenPicker,
-        ToggleChat,
-        ToggleSidebar,
-        GoBack,
-        GoForward,
-    ]
+    [OpenPicker, ToggleChat, ToggleSidebar, GoBack, GoForward,]
 );
 
 #[derive(Clone)]
@@ -101,7 +104,9 @@ pub struct WorkspaceView {
     pub(super) chat: Entity<ChatView>,
     pub(super) automations: Entity<AutomationsView>,
     pub(super) navigation: Navigation,
-    pub(super) drawer: super::sidebar::Drawer,
+    pub(super) home_sidebar: bool,
+    pub(super) page_sidebar: bool,
+    pub(super) page_width: super::page_width::PageWidth,
     pub(super) query: LibraryQuery,
     pub(super) page: Option<Arc<LibraryPage>>,
     generation: Generation,
@@ -110,30 +115,28 @@ pub struct WorkspaceView {
     events_cancel: CancellationToken,
     events_loaded: Option<std::time::Instant>,
     events_watch: Option<(CancellationToken, chrono::NaiveDate)>,
-    creating: bool,
+    creating: Option<SessionId>,
     ready: bool,
     pub(super) picker_open: bool,
     pub(super) sidebar_folders: super::sidebar::SidebarFolders,
     pub(super) new_folder_focus: FocusHandle,
-    pub(super) drawer_focus: FocusHandle,
-    pub(super) drawer_press_inside: bool,
+    pub(super) sidebar_focus: FocusHandle,
     pub(super) return_focus: Option<FocusHandle>,
     pub(super) pending: Option<Navigate>,
-    pending_create: Option<(bool, Option<oneshot::Sender<SessionId>>, Arc<str>)>,
-    dock_create: Option<Task<()>>,
-    pub(super) titles: HashMap<SessionId, Arc<str>>,
-    pub(super) title_order: VecDeque<SessionId>,
+    pub(super) pending_create: Option<(bool, Option<oneshot::Sender<SessionId>>, Arc<str>)>,
     pub(super) dirty: HashSet<SessionId>,
     pub(crate) saving: HashMap<SessionId, (Entity<crate::editor::EditorPane>, Vec<Subscription>)>,
     pub(super) recording: HashSet<SessionId>,
     viewer: Option<Arc<str>>,
-    auto_start: Option<SessionId>,
+    starting: Option<SessionId>,
+    reload_waiting: bool,
     pub(super) route_content: Option<(Route, AnyView)>,
     pub(super) title_bar: Option<AnyView>,
     pub(super) native_startup: Option<Result<(), SharedString>>,
     pub(crate) startup_retry: FocusHandle,
     pub(super) pin_persistence: bool,
     pub(super) deletions: Vec<super::undo_delete::Pending>,
+    pub(super) abandoned: HashMap<SessionId, super::undo_delete::Abandoned>,
     pub(super) confirm_delete: Option<Arc<[SessionId]>>,
     automation_client: Option<super::automation_runner::AutomationClient>,
     pub(super) edit_review: Option<Entity<super::edit_review::EditReview>>,
@@ -226,6 +229,11 @@ impl WorkspaceView {
         });
     }
 
+    pub fn set_note_full_width(&mut self, full_width: bool, cx: &mut Context<Self>) {
+        self.note
+            .update(cx, |note, cx| note.set_full_width(full_width, cx));
+    }
+
     pub fn set_floating_bar_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
         self.note
             .update(cx, |note, cx| note.set_floating_bar_enabled(enabled, cx));
@@ -311,7 +319,7 @@ impl WorkspaceView {
             .await;
             let _ = this.update(cx, |this, cx| match result {
                 Ok(message) if !message.is_empty() => crate::application::toasts::info(message, cx),
-                Err(error) => this.set_status(error.to_string(), cx),
+                Err(error) => this.set_status(crate::i18n::service_error(&error, cx), cx),
                 _ => {}
             });
         })
@@ -430,7 +438,10 @@ impl WorkspaceView {
                 cx.open_url(url)
             }
             EditorEvent::OpenLink(_) => this.set_status(
-                "This link scheme is not supported by the native preview.".into(),
+                crate::i18n::t_resolved(
+                    "This link scheme is not supported by the native preview.",
+                    cx,
+                ),
                 cx,
             ),
             EditorEvent::MentionHuman(id) => this.open_route(Route::Human(id.0.clone()), false, cx),
@@ -452,24 +463,16 @@ impl WorkspaceView {
             );
         let note_subscription = cx.subscribe(&note, |this, _, event: &NoteEvent, cx| match event {
             NoteEvent::Opened(session) => {
-                this.cache_title(session.summary.id.clone(), session.summary.title.clone());
-                this.reload(cx);
                 if let Some(intent) = this.pending.take() {
                     this.apply_navigation(intent, cx);
                 }
+                this.reload(cx);
                 this.picker.update(cx, |picker, cx| {
                     picker.remember(session.summary.id.clone(), cx)
                 });
-                if this.auto_start.as_ref() == Some(&session.summary.id) {
-                    this.auto_start = None;
-                    cx.emit(WorkspaceEvent::Meeting(MeetingIntent::Start {
-                        session_id: session.summary.id.clone(),
-                    }));
-                }
                 cx.notify();
             }
-            NoteEvent::TitleUpdated(session) => {
-                this.cache_title(session.summary.id.clone(), session.summary.title.clone());
+            NoteEvent::TitleUpdated(_) => {
                 this.reload(cx);
                 if let Some(intent) = this.pending.take() {
                     this.navigate(intent, cx);
@@ -487,7 +490,10 @@ impl WorkspaceView {
             NoteEvent::Failed => {
                 this.pending = None;
                 this.set_status(
-                    "Could not open the destination. The current tab is unchanged.".into(),
+                    crate::i18n::t_resolved(
+                        "Could not open the destination. The current tab is unchanged.",
+                        cx,
+                    ),
                     cx,
                 );
             }
@@ -543,6 +549,11 @@ impl WorkspaceView {
                     .take()
                     .and_then(|mut list| list.2.try_recv().ok().flatten());
                 let page = Arc::new(page);
+                if let Some(timeline) = &timeline {
+                    note.update(cx, |note, cx| {
+                        note.set_full_width(timeline.note_full_width, cx)
+                    });
+                }
                 library.update(cx, |library, cx| {
                     if let Some(timeline) = timeline {
                         library.set_clock(timeline.use_24_hour_time, timeline.timezone, cx);
@@ -579,7 +590,14 @@ impl WorkspaceView {
                 }
                 Err(error) => {
                     crate::application::lock::library_failed(cx);
-                    this.set_status(format!("Could not open the isolated library: {error}"), cx)
+                    this.set_status(
+                        crate::i18n::tf_resolved(
+                            "Could not open the isolated library: {error}",
+                            &[("error", &crate::i18n::service_error(&error, cx).0)],
+                            cx,
+                        ),
+                        cx,
+                    )
                 }
             });
         })
@@ -601,7 +619,9 @@ impl WorkspaceView {
             chat,
             automations,
             navigation,
-            drawer: Default::default(),
+            home_sidebar: false,
+            page_sidebar: false,
+            page_width: Default::default(),
             query: startup_query(),
             page: first_page,
             generation: Generation::default(),
@@ -610,30 +630,28 @@ impl WorkspaceView {
             events_cancel: CancellationToken::new(),
             events_loaded: None,
             events_watch: None,
-            creating: false,
+            creating: None,
             ready: false,
             picker_open: false,
             sidebar_folders: Default::default(),
             new_folder_focus: cx.focus_handle().tab_stop(true),
-            drawer_focus: cx.focus_handle(),
-            drawer_press_inside: false,
+            sidebar_focus: cx.focus_handle(),
             return_focus: None,
             pending: None,
             pending_create: None,
-            dock_create: None,
-            titles: HashMap::new(),
-            title_order: VecDeque::new(),
             dirty: HashSet::new(),
             saving: HashMap::new(),
             recording: HashSet::new(),
             viewer: None,
-            auto_start: None,
+            starting: None,
+            reload_waiting: false,
             route_content: None,
             title_bar,
             native_startup: None,
             startup_retry: cx.focus_handle().tab_stop(true),
             pin_persistence: false,
             deletions: Vec::new(),
+            abandoned: HashMap::new(),
             confirm_delete: None,
             edit_review: None,
             star_prompt: super::star_prompt::StarPrompt::new(cx),
@@ -653,12 +671,17 @@ impl WorkspaceView {
                 templates_subscription,
                 automations_subscription,
                 folders_subscription,
+                cx.observe_window_bounds(window, Self::window_bounds_changed),
             ],
         }
     }
 
-    pub fn set_status(&mut self, message: String, cx: &mut Context<Self>) {
-        crate::application::toasts::error(message, cx);
+    pub fn set_status(
+        &mut self,
+        message: impl Into<crate::application::toasts::Localized>,
+        cx: &mut Context<Self>,
+    ) {
+        crate::application::toasts::localized_error(message, cx);
     }
 
     pub(crate) fn handle_note(&mut self, event: &OpenNote, cx: &mut Context<Self>) {
@@ -702,9 +725,14 @@ impl WorkspaceView {
                             .update(cx, |library, cx| library.set_opening(None, cx));
                         match result {
                             Ok(id) => this.open_session(id, cx),
-                            Err(error) => {
-                                this.set_status(format!("Could not open event: {error}"), cx)
-                            }
+                            Err(error) => this.set_status(
+                                crate::i18n::tf_resolved(
+                                    "Could not open event: {error}",
+                                    &[("error", &crate::i18n::service_error(&error, cx).0)],
+                                    cx,
+                                ),
+                                cx,
+                            ),
                         }
                     });
                 })
@@ -720,7 +748,14 @@ impl WorkspaceView {
                 cx.spawn(async move |this, cx| {
                     if let Err(error) = async { reply?.receive().await }.await {
                         let _ = this.update(cx, |this, cx| {
-                            this.set_status(format!("Could not delete event: {error}"), cx);
+                            this.set_status(
+                                crate::i18n::tf_resolved(
+                                    "Could not delete event: {error}",
+                                    &[("error", &crate::i18n::service_error(&error, cx).0)],
+                                    cx,
+                                ),
+                                cx,
+                            );
                         });
                     }
                 })
@@ -735,7 +770,14 @@ impl WorkspaceView {
                 cx.spawn(async move |this, cx| {
                     if let Err(error) = job.await {
                         let _ = this.update(cx, |this, cx| {
-                            this.set_status(format!("Could not show note folder: {error}"), cx);
+                            this.set_status(
+                                crate::i18n::tf_resolved(
+                                    "Could not show note folder: {error}",
+                                    &[("error", &crate::i18n::service_error(&error, cx).0)],
+                                    cx,
+                                ),
+                                cx,
+                            );
                         });
                     }
                 })
@@ -744,7 +786,10 @@ impl WorkspaceView {
             OpenNote::Delete(ids) => {
                 if self.any_session_versions_busy(ids, cx) {
                     self.set_status(
-                        "Finish resolving or restoring this note before deleting it.".into(),
+                        crate::i18n::t_resolved(
+                            "Finish resolving or restoring this note before deleting it.",
+                            cx,
+                        ),
                         cx,
                     );
                     return;
@@ -754,7 +799,10 @@ impl WorkspaceView {
             OpenNote::DeleteSelected(ids) => {
                 if self.any_session_versions_busy(ids, cx) {
                     self.set_status(
-                        "Finish resolving or restoring this note before deleting it.".into(),
+                        crate::i18n::t_resolved(
+                            "Finish resolving or restoring this note before deleting it.",
+                            cx,
+                        ),
                         cx,
                     );
                     return;
@@ -780,7 +828,10 @@ impl WorkspaceView {
             return;
         }
         if ids.iter().any(|id| self.recording.contains(id)) {
-            self.set_status("Stop the recording before moving this note.".into(), cx);
+            self.set_status(
+                crate::i18n::t_resolved("Stop the recording before moving this note.", cx),
+                cx,
+            );
             return;
         }
         let saving = cx
@@ -788,7 +839,10 @@ impl WorkspaceView {
             .is_some_and(|services| ids.iter().any(|id| services.capture.is_active(id)));
         if saving {
             self.set_status(
-                "Wait for the recording to finish saving before moving this note.".into(),
+                crate::i18n::t_resolved(
+                    "Wait for the recording to finish saving before moving this note.",
+                    cx,
+                ),
                 cx,
             );
             return;
@@ -799,7 +853,14 @@ impl WorkspaceView {
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(()) => this.reload(cx),
-                    Err(error) => this.set_status(format!("Could not move the note: {error}"), cx),
+                    Err(error) => this.set_status(
+                        crate::i18n::tf_resolved(
+                            "Could not move the note: {error}",
+                            &[("error", &crate::i18n::service_error(&error, cx).0)],
+                            cx,
+                        ),
+                        cx,
+                    ),
                 }
                 cx.notify();
             });
@@ -872,7 +933,7 @@ impl WorkspaceView {
             return None;
         };
         (self.pending.is_none()
-            && !self.creating
+            && self.creating.is_none()
             && self.pending_create.is_none()
             && !self.library.read(cx).opening()
             && self.note.read(cx).session_id() == Some(&session))
@@ -962,17 +1023,6 @@ impl WorkspaceView {
         self.pin_persistence = enabled;
     }
 
-    fn cache_title(&mut self, id: SessionId, title: Arc<str>) {
-        self.title_order.retain(|cached| cached != &id);
-        self.title_order.push_back(id.clone());
-        self.titles.insert(id, title);
-        if self.title_order.len() > 512
-            && let Some(oldest) = self.title_order.pop_front()
-        {
-            self.titles.remove(&oldest);
-        }
-    }
-
     pub fn open_session(&mut self, id: SessionId, cx: &mut Context<Self>) {
         self.navigate(Navigate::Open(Route::Session(id), false), cx);
     }
@@ -1030,6 +1080,10 @@ impl WorkspaceView {
         self.may_leave(Leave::Close, cx)
     }
 
+    pub fn can_open_settings(&mut self, cx: &mut Context<Self>) -> bool {
+        self.may_leave(Leave::Navigate, cx)
+    }
+
     pub fn can_flush_to_close(
         &mut self,
         mounted_editor: Option<&SessionId>,
@@ -1054,7 +1108,9 @@ impl WorkspaceView {
         };
         if matches!(leave, Leave::Close | Leave::Quit(_)) && !self.recording.is_empty() {
             Some(LeaveBlocker::Recording)
-        } else if self.creating {
+        } else if self.creating.is_some()
+            && (!matches!(leave, Leave::Navigate | Leave::Switch(_)) || !self.dirty.is_empty())
+        {
             Some(LeaveBlocker::Creating)
         } else if note.is_busy() {
             Some(LeaveBlocker::NoteBusy)
@@ -1080,7 +1136,7 @@ impl WorkspaceView {
             }
             Some(_) => "Save or restore unsaved edits before closing or changing tabs.",
         };
-        self.set_status(status.into(), cx);
+        self.set_status(crate::i18n::t_resolved(status, cx), cx);
         false
     }
 
@@ -1122,10 +1178,15 @@ impl WorkspaceView {
     }
 
     pub(super) fn navigate(&mut self, intent: Navigate, cx: &mut Context<Self>) {
-        self.pending_create = None;
+        if matches!(self.pending_create.take(), Some((true, ..))) && self.can_record(cx) {
+            self.recording_missed(cx);
+        }
         if self.note.read(cx).is_versions_busy() {
             self.set_status(
-                "Finish resolving or restoring this note before changing tabs.".into(),
+                crate::i18n::t_resolved(
+                    "Finish resolving or restoring this note before changing tabs.",
+                    cx,
+                ),
                 cx,
             );
             return;
@@ -1193,7 +1254,10 @@ impl WorkspaceView {
             .current()
             .map(|tab| tab.route.clone())
             .unwrap_or(Route::Home);
-        self.close_drawer(cx);
+        self.page_sidebar = false;
+        self.folders
+            .update(cx, |folders, cx| folders.close_folder_menu(cx));
+        cx.emit(WorkspaceAction::SidebarChanged);
         self.chat
             .update(cx, |chat, cx| chat.set_route(route.clone(), cx));
         self.library.update(cx, |library, cx| {
@@ -1267,12 +1331,7 @@ impl WorkspaceView {
             Route::SharedSession(id) => cx.emit(WorkspaceAction::OpenShared(id.clone())),
             _ => {}
         }
-        self.titles.retain(|id, _| {
-            self.navigation
-                .tabs
-                .iter()
-                .any(|tab| tab.route == Route::Session(id.clone()))
-        });
+        self.reload_held(cx);
         cx.notify();
     }
 
@@ -1329,7 +1388,7 @@ impl WorkspaceView {
                 Ok(watch) => watch,
                 Err(error) => {
                     let _ = this.update(cx, |this, cx| {
-                        this.set_status(error.to_string(), cx);
+                        this.set_status(crate::i18n::service_error(&error, cx), cx);
                         this.reload(cx);
                     });
                     return;
@@ -1346,7 +1405,14 @@ impl WorkspaceView {
                 if this
                     .update(cx, |this, cx| {
                         if let Some(error) = error {
-                            this.set_status(format!("Library watch failed: {error}"), cx);
+                            this.set_status(
+                                crate::i18n::tf_resolved(
+                                    "Library watch failed: {error}",
+                                    &[("error", &crate::i18n::service_error(&error, cx).0)],
+                                    cx,
+                                ),
+                                cx,
+                            );
                         } else {
                             this.reload(cx);
                         }
@@ -1389,7 +1455,14 @@ impl WorkspaceView {
                     .library
                     .update(cx, |library, cx| library.set_events(events, cx)),
                 Err(desktop_runtime::ServiceError::Cancelled) => {}
-                Err(error) => this.set_status(format!("Calendar events failed: {error}"), cx),
+                Err(error) => this.set_status(
+                    crate::i18n::tf_resolved(
+                        "Calendar events failed: {error}",
+                        &[("error", &crate::i18n::service_error(&error, cx).0)],
+                        cx,
+                    ),
+                    cx,
+                ),
             });
         })
         .detach();
@@ -1408,12 +1481,16 @@ impl WorkspaceView {
                 Ok(reply) => match reply.receive().await {
                     Ok(watch) => watch,
                     Err(error) => {
-                        let _ = this.update(cx, |this, cx| this.set_status(error.to_string(), cx));
+                        let _ = this.update(cx, |this, cx| {
+                            this.set_status(crate::i18n::service_error(&error, cx), cx)
+                        });
                         return;
                     }
                 },
                 Err(error) => {
-                    let _ = this.update(cx, |this, cx| this.set_status(error.to_string(), cx));
+                    let _ = this.update(cx, |this, cx| {
+                        this.set_status(crate::i18n::service_error(&error, cx), cx)
+                    });
                     return;
                 }
             };
@@ -1462,6 +1539,7 @@ impl WorkspaceView {
                     }) {
                         this.reload_events(cx);
                     }
+                    this.note.update(cx, |note, cx| note.follow_day(cx));
                     this.library.update(cx, |library, cx| library.tick(cx))
                 }) else {
                     break;
@@ -1484,6 +1562,10 @@ impl WorkspaceView {
         if !self.ready {
             return;
         }
+        if self.starting.is_some() && matches!(self.current_route(), Route::Session(_)) {
+            self.reload_waiting = true;
+            return;
+        }
         self.cancellation.cancel();
         self.cancellation = CancellationToken::new();
         let generation = self.generation.advance();
@@ -1503,7 +1585,11 @@ impl WorkspaceView {
                     Ok(page) => this.show_page(page, cx),
                     Err(error) => {
                         this.set_status(
-                            format!("Library refresh failed: {error}. Previous notes retained."),
+                            crate::i18n::tf_resolved(
+                                "Library refresh failed: {error}. Previous notes retained.",
+                                &[("error", &crate::i18n::service_error(&error, cx).0)],
+                                cx,
+                            ),
                             cx,
                         );
                         cx.notify();
@@ -1526,6 +1612,7 @@ impl WorkspaceView {
                     return;
                 }
                 if let Ok(Some(timeline)) = timeline.try_recv() {
+                    this.set_note_full_width(timeline.note_full_width, cx);
                     this.library.update(cx, |library, cx| {
                         library.set_clock(timeline.use_24_hour_time, timeline.timezone, cx);
                         library.set_metadata(timeline.show_folder, timeline.show_tags, cx);
@@ -1541,7 +1628,15 @@ impl WorkspaceView {
         .detach();
     }
 
-    fn show_page(&mut self, page: LibraryPage, cx: &mut Context<Self>) {
+    pub(super) fn show_page(&mut self, mut page: LibraryPage, cx: &mut Context<Self>) {
+        if !self.deletions.is_empty() {
+            page.items = page
+                .items
+                .iter()
+                .filter(|item| !self.undo_offered(&item.id))
+                .cloned()
+                .collect();
+        }
         if self
             .page
             .as_ref()
@@ -1557,34 +1652,8 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    pub fn create(&mut self, listen: bool, cx: &mut Context<Self>) {
-        self.create_note(listen, None, "".into(), cx);
-    }
-
-    pub fn create_from_dock(&mut self, cx: &mut Context<Self>) {
-        let policy = crate::meeting::automation::MeetingAutomation::global(cx)
-            .map(|automation| automation.read(cx).prefs().detection())
-            .filter(|policy| policy.enabled);
-        let Some((policy, apps)) = policy.zip(crate::meeting::schedule::apps::installed(cx)) else {
-            return self.create(false, cx);
-        };
-        let route = self.current_route();
-        let on_mic = cx.background_spawn(async move { apps.mic_apps().await });
-        self.dock_create = Some(cx.spawn(async move |this, cx| {
-            let listen = match on_mic.await {
-                Ok(apps) => apps.iter().any(|app| policy.tracks(&app.id)),
-                Err(error) => {
-                    tracing::warn!(%error, "failed to read microphone usage");
-                    false
-                }
-            };
-            this.update(cx, |this, cx| {
-                if this.current_route() == route {
-                    this.create(listen, cx);
-                }
-            })
-            .ok();
-        }));
+    pub fn new_recording(&mut self, cx: &mut Context<Self>) {
+        self.create_note(true, None, "".into(), cx);
     }
 
     pub fn create_meeting(&mut self, cx: &mut Context<Self>) -> oneshot::Receiver<SessionId> {
@@ -1593,37 +1662,53 @@ impl WorkspaceView {
         answer
     }
 
-    fn create_note(
+    fn can_record(&self, cx: &App) -> bool {
+        crate::meeting::live::LiveState::recording(cx)
+            .is_none_or(|recording| self.undo_offered(&recording))
+    }
+
+    pub(crate) fn is_creating(&self) -> bool {
+        self.creating.is_some() || self.starting.is_some() || self.pending_create.is_some()
+    }
+
+    pub(crate) fn create_note(
         &mut self,
         listen: bool,
         created: Option<oneshot::Sender<SessionId>>,
         folder: Arc<str>,
         cx: &mut Context<Self>,
     ) {
-        if !self.ready {
+        if !self.ready || self.is_creating() {
             return;
         }
-        self.dock_create = None;
-        if !self.creating
-            && let Some(saved) = self.note.update(cx, |note, cx| note.save_title(cx))
-        {
+        if let Some(saved) = self.note.update(cx, |note, cx| note.save_title(cx)) {
             self.pending = None;
             self.pending_create = Some((listen, created, folder));
             cx.notify();
             cx.spawn(async move |this, cx| {
-                let saved = matches!(saved.await, Ok(Ok(())));
+                let saved = saved.await;
                 let _ = this.update(cx, |this, cx| {
-                    if let Some((listen, created, folder)) = this.pending_create.take()
-                        && saved
-                    {
-                        this.create_note(listen, created, folder, cx);
+                    let Some((listen, created, folder)) = this.pending_create.take() else {
+                        return;
+                    };
+                    match saved {
+                        Ok(Ok(())) => this.create_note(listen, created, folder, cx),
+                        Ok(Err(error))
+                            if listen
+                                && !matches!(error, ServiceError::Cancelled)
+                                && this.can_record(cx) =>
+                        {
+                            this.recording_missed(cx)
+                        }
+                        _ => {}
                     }
                 });
             })
             .detach();
             return;
         }
-        if !self.may_leave(Leave::Navigate, cx) {
+        let mounted = self.note.read(cx).dirty_memo(cx).map(|(id, _)| id);
+        if !self.may_leave(Leave::Switch(mounted.as_ref()), cx) {
             return;
         }
         let untitled = crate::i18n::t_resolved("Untitled Note", cx);
@@ -1632,39 +1717,142 @@ impl WorkspaceView {
         } else {
             untitled.text
         };
-        let reply = self.runtime.create_note_in(title.into(), folder);
-        self.creating = true;
-        self.note.update(cx, |note, _| note.cancel_open());
-        self.pending = None;
+        let session = desktop_runtime::OpenSession::unstored(title.into(), folder);
+        let stored = match self.runtime.store_note(session.clone()) {
+            Ok(stored) => stored,
+            Err(error) => return self.note_not_created(&error, cx),
+        };
+        let id = session.summary.id.clone();
+        self.creating = Some(id.clone());
+        if listen && self.can_record(cx) {
+            self.starting = Some(id.clone());
+            toasts::dismiss(RECORDING_MISSED, cx);
+        }
+        let new_slot = self
+            .navigation
+            .current()
+            .is_none_or(|tab| tab.route != Route::Home);
+        self.pending = Some(Navigate::Open(Route::Session(id.clone()), new_slot));
+        self.note.update(cx, |note, cx| {
+            note.show(session.clone(), cx);
+            note.set_starting(self.starting.is_some(), cx);
+        });
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let result = match reply { Ok(reply) => reply.receive().await, Err(error) => Err(error) };
+            let result = stored.receive().await;
+            let stored = result.is_ok();
             let _ = this.update(cx, |this, cx| {
-                this.creating = false;
+                this.creating.take_if(|creating| *creating == id);
                 match result {
-                    Ok(session) => {
-                        crate::telemetry::track(
-                            "note_created",
-                            &[("has_event_id", serde_json::json!(false))],
-                        );
-                        if this.may_leave(Leave::Navigate, cx) {
-                            let id = session.summary.id.clone();
-                            let new_slot = this.navigation.current().is_none_or(|tab| tab.route != Route::Home);
-                            this.pending = Some(Navigate::Open(Route::Session(id.clone()), new_slot));
-                            if let Some(created) = created {
-                                let _ = created.send(id.clone());
-                            }
-                            this.auto_start = listen.then_some(id);
-                            this.note.update(cx, |note, cx| note.show(session, cx));
-                        } else {
-                            this.set_status("The new note was created and is available in the library. Save current edits before opening it.".into(), cx);
+                    Ok(()) => this.note_stored(id.clone(), created, cx),
+                    Err(error) => {
+                        this.start_answered(&id, cx);
+                        if !this.has_draft(&id, cx) {
+                            this.forget_sessions(&Arc::from([id.clone()]), cx);
                         }
+                        this.note_not_created(&error, cx);
                     }
-                    Err(error) => this.set_status(format!("Note not created: {error}"), cx),
                 }
                 cx.notify();
             });
-        }).detach();
+            if stored {
+                return;
+            }
+            loop {
+                cx.background_executor().timer(STORE_RETRY).await;
+                let retry = this.update(cx, |this, cx| {
+                    this.has_draft(&id, cx)
+                        .then(|| this.runtime.store_note(session.clone()))
+                });
+                let Ok(Some(retry)) = retry else {
+                    return;
+                };
+                if let Ok(retry) = retry
+                    && retry.receive().await.is_ok()
+                {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn has_draft(&self, id: &SessionId, cx: &App) -> bool {
+        let note = self.note.read(cx);
+        self.dirty.contains(id)
+            || self.saving.contains_key(id)
+            || note.session_id() == Some(id)
+                && (note.has_unsaved_title(cx) || note.dirty_memo(cx).is_some())
+    }
+
+    fn note_stored(
+        &mut self,
+        id: SessionId,
+        created: Option<oneshot::Sender<SessionId>>,
+        cx: &mut Context<Self>,
+    ) {
+        crate::telemetry::track(
+            "note_created",
+            &[("has_event_id", serde_json::json!(false))],
+        );
+        if self.visible_session(cx).as_ref() != Some(&id) {
+            if self.starting.as_ref() == Some(&id) {
+                self.recording_missed(cx);
+            }
+            self.start_answered(&id, cx);
+            return;
+        }
+        if let Some(created) = created {
+            let _ = created.send(id.clone());
+        }
+        if self.starting.is_some() {
+            cx.emit(WorkspaceEvent::Meeting(MeetingIntent::Start {
+                session_id: id,
+            }));
+        }
+    }
+
+    fn note_not_created(&mut self, error: &desktop_runtime::ServiceError, cx: &mut Context<Self>) {
+        self.set_status(
+            crate::i18n::tf_resolved(
+                "Note not created: {error}",
+                &[("error", &crate::i18n::service_error(error, cx).0)],
+                cx,
+            ),
+            cx,
+        );
+    }
+
+    fn recording_missed(&mut self, cx: &mut Context<Self>) {
+        let message = crate::i18n::t_resolved(RECORDING_MISSED, cx);
+        toasts::show(
+            toasts::Toast::error(message.text)
+                .locale(message.locale)
+                .id(RECORDING_MISSED),
+            cx,
+        );
+    }
+
+    pub fn start_answered(&mut self, id: &SessionId, cx: &mut Context<Self>) {
+        if self.starting.take_if(|starting| starting == id).is_none() {
+            return;
+        }
+        self.note
+            .update(cx, |note, cx| note.set_starting(false, cx));
+        self.reload_held(cx);
+    }
+
+    pub(super) fn cancel_start(&mut self, ids: &[SessionId], cx: &mut Context<Self>) {
+        self.creating.take_if(|creating| ids.contains(creating));
+        if let Some(id) = self.starting.clone().filter(|id| ids.contains(id)) {
+            self.start_answered(&id, cx);
+        }
+    }
+
+    fn reload_held(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.reload_waiting) {
+            self.reload(cx);
+        }
     }
 
     pub(super) fn show_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1673,11 +1861,7 @@ impl WorkspaceView {
         }
         self.return_focus = window.focused(cx);
         self.picker_open = true;
-        let offset = gpui::px(if self.current_route().custom_sidebar() {
-            2.
-        } else {
-            0.
-        });
+        let offset = gpui::px(if self.sidebar_expanded() { 2. } else { 0. });
         let active = match self.current_route() {
             Route::Session(id) => Some(id),
             _ => None,
@@ -1759,15 +1943,22 @@ impl WorkspaceView {
             && !modifiers.alt
             && !modifiers.shift
         {
-            if self.drawer.is_open() {
-                self.close_drawer(cx);
-            } else if self.chat.read(cx).is_open() {
+            cx.stop_propagation();
+            if self
+                .note
+                .update(cx, |note, cx| note.dismiss_live_transcript(cx))
+                || self
+                    .folders
+                    .update(cx, |folders, cx| folders.close_folder_menu(cx))
+            {
+                return;
+            }
+            if self.chat.read(cx).is_open() {
                 self.chat
                     .update(cx, |chat, cx| chat.event(ChatEvent::Close, window, cx));
             } else {
                 self.leave_overlay(cx);
             }
-            cx.stop_propagation();
         }
     }
 
@@ -1830,20 +2021,22 @@ fn same_page(previous: &LibraryPage, page: &LibraryPage) -> bool {
                 && a.event_start == b.event_start
                 && a.event_end == b.event_end
                 && a.event_all_day == b.event_all_day
+                && a.event_color == b.event_color
                 && a.has_event == b.has_event
                 && a.has_content == b.has_content
+                && a.meeting_kind == b.meeting_kind
         })
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use desktop_runtime::SessionSummary;
 
     use super::*;
 
     #[test]
-    fn a_note_whose_event_turns_all_day_is_a_changed_page() {
-        let page = |event_all_day| LibraryPage {
+    fn a_note_whose_event_turns_all_day_or_meeting_kind_changes_is_a_changed_page() {
+        let page = |event_all_day, meeting_kind| LibraryPage {
             items: [SessionSummary {
                 id: SessionId("note".into()),
                 title: "Offsite".into(),
@@ -1854,17 +2047,21 @@ mod tests {
                 event_start: "2026-12-10T00:00:00Z".into(),
                 event_end: "2026-12-11T00:00:00Z".into(),
                 event_all_day,
+                event_color: "".into(),
                 has_event: true,
                 has_content: false,
+                meeting_kind,
             }]
             .into(),
             offset: 0,
             has_more: false,
         };
-        assert!(!same_page(&page(false), &page(true)));
+        let kind = Some(desktop_runtime::MeetingKind::Interview);
+        assert!(!same_page(&page(false, None), &page(true, None)));
+        assert!(!same_page(&page(false, None), &page(false, kind)));
     }
 
-    fn settle(
+    pub(in crate::workspace) fn settle(
         cx: &mut gpui::VisualTestContext,
         done: impl Fn(&mut gpui::VisualTestContext) -> bool,
     ) {
@@ -1938,7 +2135,7 @@ mod tests {
         let _ = futures::executor::block_on(runtime.shutdown());
     }
 
-    fn shortcut_workspace<'a>(
+    pub(in crate::workspace) fn shortcut_workspace<'a>(
         cx: &'a mut gpui::TestAppContext,
         directory: &std::path::Path,
     ) -> (
@@ -1970,7 +2167,9 @@ mod tests {
             .detach()
         });
         settle(cx, |cx| {
-            workspace.read_with(cx, |workspace, _| workspace.ready)
+            workspace.read_with(cx, |workspace, _| {
+                workspace.ready && workspace.page.is_some()
+            })
         });
         workspace.update_in(cx, |workspace, window, cx| {
             workspace.focus.focus(window, cx)
@@ -1980,7 +2179,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_folder_drawer_opens_only_on_request(cx: &mut gpui::TestAppContext) {
+    fn the_folder_sidebar_opens_only_on_request(cx: &mut gpui::TestAppContext) {
         use futures::executor::block_on;
 
         let directory = tempfile::tempdir().unwrap();
@@ -2006,11 +2205,10 @@ mod tests {
     #[gpui::test]
     fn each_workspace_shortcut_runs_its_action(cx: &mut gpui::TestAppContext) {
         type Ran = fn(&WorkspaceView, bool, &App) -> bool;
-        let rows: [(&str, Ran); 8] = [
-            ("secondary-n", |workspace, _, _| {
-                matches!(workspace.current_route(), Route::Session(_))
+        let rows: [(&str, Ran); 7] = [
+            ("secondary-n", |workspace, started, _| {
+                started && matches!(workspace.current_route(), Route::Session(_))
             }),
-            ("secondary-shift-n", |_, started, _| started),
             ("secondary-k", |workspace, _, _| workspace.picker_open),
             ("secondary-j", |workspace, _, cx| {
                 workspace.chat.read(cx).is_open()
@@ -2064,8 +2262,12 @@ mod tests {
             Route::Session(id) => Some(id),
             _ => None,
         };
-        workspace.update(cx, |workspace, cx| workspace.create(false, cx));
-        settle(cx, |cx| open(cx).is_some());
+        workspace.update(cx, |workspace, cx| {
+            workspace.create_note(false, None, "".into(), cx)
+        });
+        settle(cx, |cx| {
+            workspace.read_with(cx, |w, cx| w.visible_session(cx).is_some())
+        });
         let titled = open(cx).unwrap();
         workspace.update(cx, |workspace, cx| {
             workspace.note.update(cx, |note, cx| {
@@ -2336,8 +2538,15 @@ mod tests {
         check("title saved", Some(&id), [None; 4], cx);
 
         let release = hold();
-        workspace.update(cx, |workspace, cx| workspace.create(false, cx));
-        check("creating a note", Some(&id), [Some(UNSAVED); 4], cx);
+        workspace.update(cx, |workspace, cx| {
+            workspace.create_note(false, None, "".into(), cx)
+        });
+        check(
+            "creating a note",
+            Some(&id),
+            [None, Some(UNSAVED), Some(UNSAVED), Some(UNSAVED)],
+            cx,
+        );
         release();
         settle(cx, |cx| {
             workspace.read_with(cx, |workspace, _| {
@@ -2404,6 +2613,308 @@ mod tests {
         rows[0]["title"].as_str().unwrap_or_default().to_owned()
     }
 
+    fn recordings_started(
+        workspace: &Entity<WorkspaceView>,
+        cx: &mut gpui::VisualTestContext,
+    ) -> (
+        std::rc::Rc<std::cell::RefCell<Vec<SessionId>>>,
+        Subscription,
+    ) {
+        let started = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let events = started.clone();
+        let subscription = cx.update(|_, cx| {
+            cx.subscribe(workspace, move |_, event: &WorkspaceEvent, _| {
+                if let WorkspaceEvent::Meeting(MeetingIntent::Start { session_id }) = event {
+                    events.borrow_mut().push(session_id.clone());
+                }
+            })
+        });
+        (started, subscription)
+    }
+
+    #[gpui::test]
+    fn a_new_recording_opens_at_once_and_starts_when_its_note_is_stored(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, _, cx) = shortcut_workspace(cx, directory.path());
+        let (started, _started) = recordings_started(&workspace, cx);
+        let release = hold(&runtime);
+        workspace.update(cx, |workspace, cx| workspace.new_recording(cx));
+        let Route::Session(id) = workspace.read_with(cx, |w, _| w.current_route()) else {
+            panic!("the note waits for the database");
+        };
+        workspace.update(cx, |workspace, cx| {
+            workspace.note.update(cx, |note, cx| {
+                note.edit_title_draft("Typed early".into(), cx)
+            });
+            workspace.new_recording(cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(*started.borrow(), []);
+        release();
+        settle(cx, |_| !started.borrow().is_empty());
+        assert_eq!(*started.borrow(), std::slice::from_ref(&id));
+        workspace.update(cx, |workspace, cx| {
+            workspace.note.update(cx, |note, cx| note.rename(cx))
+        });
+        settle(cx, |cx| {
+            workspace.read_with(cx, |w, cx| !w.note.read(cx).has_unsaved_title(cx))
+        });
+        assert_eq!(stored_title(&runtime, &id), "Typed early");
+        let _ = futures::executor::block_on(runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn a_new_recording_dropped_by_leaving_its_note_says_it_did_not_start(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        for (leave, says) in [
+            ("home", true),
+            ("while the last title saves", true),
+            ("while the last title fails to save", true),
+            ("delete", false),
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let (runtime, workspace, _, cx) = shortcut_workspace(cx, directory.path());
+            cx.update(|_, cx| toasts::install(cx));
+            let (started, _started) = recordings_started(&workspace, cx);
+            let refused = leave == "while the last title fails to save";
+            let queued = refused || leave == "while the last title saves";
+            if queued {
+                workspace.update(cx, |workspace, cx| {
+                    workspace.create_note(false, None, "".into(), cx)
+                });
+                settle(cx, |cx| {
+                    workspace.read_with(cx, |w, cx| w.visible_session(cx).is_some())
+                });
+                workspace.update(cx, |workspace, cx| {
+                    workspace.note.update(cx, |note, cx| {
+                        note.edit_title_draft("Last meeting".into(), cx)
+                    })
+                });
+                if refused {
+                    run_sql(
+                        &runtime,
+                        "CREATE TRIGGER refuse_rename BEFORE UPDATE OF title ON sessions
+                         BEGIN SELECT RAISE(ABORT, 'disk is full'); END",
+                    );
+                }
+            }
+            let release = hold(&runtime);
+            workspace.update(cx, |workspace, cx| {
+                workspace.new_recording(cx);
+                assert_eq!(workspace.pending_create.is_some(), queued);
+            });
+            workspace.update(cx, |workspace, cx| {
+                let Route::Session(id) = workspace.current_route() else {
+                    panic!("no note is open");
+                };
+                if leave == "delete" {
+                    workspace.delete_notes(std::slice::from_ref(&id), false, cx);
+                } else {
+                    workspace.open_route(Route::Home, false, cx);
+                }
+            });
+            release();
+            drain(&runtime);
+            settle(cx, |cx| {
+                workspace.read_with(cx, |w, cx| {
+                    !w.is_creating() && w.pending.is_none() && !w.note.read(cx).is_busy()
+                })
+            });
+            assert_eq!(*started.borrow(), [], "{leave}");
+            assert_eq!(
+                workspace.read_with(cx, |w, _| w.current_route()) == Route::Home,
+                !refused,
+                "{leave}"
+            );
+            assert_eq!(
+                cx.update(|_, cx| toasts::is_showing(RECORDING_MISSED, cx)),
+                says,
+                "{leave}"
+            );
+            if refused {
+                run_sql(&runtime, "DROP TRIGGER refuse_rename");
+            }
+            workspace.update(cx, |workspace, cx| workspace.new_recording(cx));
+            settle(cx, |_| !started.borrow().is_empty());
+            assert!(
+                !cx.update(|_, cx| toasts::is_showing(RECORDING_MISSED, cx)),
+                "{leave}"
+            );
+            let _ = futures::executor::block_on(runtime.shutdown());
+        }
+    }
+
+    #[gpui::test]
+    fn a_title_that_cannot_be_saved_says_the_waiting_recording_did_not_start(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        for listen in [true, false] {
+            let directory = tempfile::tempdir().unwrap();
+            let (runtime, workspace, _, cx) = shortcut_workspace(cx, directory.path());
+            cx.update(|_, cx| toasts::install(cx));
+            let (started, _started) = recordings_started(&workspace, cx);
+            let create = |listen, cx: &mut gpui::VisualTestContext| {
+                workspace.update(cx, |workspace, cx| {
+                    workspace.create_note(listen, None, "".into(), cx)
+                });
+                settle(cx, |cx| {
+                    workspace.read_with(cx, |w, cx| w.visible_session(cx).is_some())
+                });
+                workspace
+                    .read_with(cx, |w, cx| w.visible_session(cx))
+                    .unwrap()
+            };
+            let last = create(false, cx);
+            workspace.update(cx, |workspace, cx| {
+                workspace.note.update(cx, |note, cx| {
+                    note.edit_title_draft("Last meeting".into(), cx)
+                })
+            });
+            run_sql(
+                &runtime,
+                "CREATE TRIGGER refuse_rename BEFORE UPDATE OF title ON sessions
+                 BEGIN SELECT RAISE(ABORT, 'disk is full'); END",
+            );
+            assert_eq!(create(listen, cx), last);
+            assert!(workspace.read_with(cx, |w, cx| w.note.read(cx).has_unsaved_title(cx)));
+            assert_eq!(*started.borrow(), []);
+            assert_eq!(
+                cx.update(|_, cx| toasts::is_showing(RECORDING_MISSED, cx)),
+                listen
+            );
+            run_sql(&runtime, "DROP TRIGGER refuse_rename");
+            let next = create(listen, cx);
+            assert_ne!(next, last);
+            assert_eq!(stored_title(&runtime, &last), "Last meeting");
+            assert_eq!(
+                *started.borrow(),
+                if listen { vec![next] } else { Vec::new() }
+            );
+            assert!(!cx.update(|_, cx| toasts::is_showing(RECORDING_MISSED, cx)));
+            let _ = futures::executor::block_on(runtime.shutdown());
+        }
+    }
+
+    #[gpui::test]
+    fn deleting_a_note_leaves_the_next_one_being_created_or_opened_alone(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, _, cx) = shortcut_workspace(cx, directory.path());
+        let opened = |cx: &mut gpui::VisualTestContext| {
+            let Route::Session(id) = workspace.read_with(cx, |w, _| w.current_route()) else {
+                panic!("a new note opens at once");
+            };
+            id
+        };
+        let create = |cx: &mut gpui::VisualTestContext| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.create_note(false, None, "".into(), cx)
+            });
+            opened(cx)
+        };
+
+        let release_deleted = hold(&runtime);
+        let deleted = create(cx);
+        workspace.update(cx, |workspace, cx| {
+            workspace.delete_notes(std::slice::from_ref(&deleted), false, cx)
+        });
+        let stored = runtime.submit(|_| async { Ok(()) }).unwrap();
+        let release_next = hold(&runtime);
+        let next = create(cx);
+        assert_ne!(next, deleted);
+        release_deleted();
+        futures::executor::block_on(stored.receive()).unwrap();
+        cx.run_until_parked();
+        assert!(workspace.read_with(cx, |w, _| w.is_creating()));
+        release_next();
+        settle(cx, |cx| workspace.read_with(cx, |w, _| !w.is_creating()));
+        assert_eq!(opened(cx), next);
+
+        run_sql(
+            &runtime,
+            "CREATE TRIGGER reject_delete BEFORE UPDATE OF deleted_at ON sessions
+             WHEN NEW.deleted_at IS NOT NULL BEGIN SELECT RAISE(ABORT, 'rejected'); END",
+        );
+        let other =
+            futures::executor::block_on(runtime.create_note("Other".into()).unwrap().receive())
+                .unwrap()
+                .summary
+                .id;
+        let release_delete = hold(&runtime);
+        workspace.update(cx, |workspace, cx| {
+            workspace.delete_notes(std::slice::from_ref(&next), false, cx)
+        });
+        let rejected = runtime.submit(|_| async { Ok(()) }).unwrap();
+        let release_open = hold(&runtime);
+        workspace.update(cx, |workspace, cx| {
+            workspace.open_session(other.clone(), cx)
+        });
+        release_delete();
+        futures::executor::block_on(rejected.receive()).unwrap();
+        cx.run_until_parked();
+        release_open();
+        settle(cx, |cx| {
+            workspace.read_with(cx, |w, cx| w.visible_session(cx).is_some())
+        });
+        assert_eq!(opened(cx), other);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_note_that_cannot_be_stored_never_records_and_keeps_what_was_typed(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        for typed in [false, true] {
+            let directory = tempfile::tempdir().unwrap();
+            let (runtime, workspace, _, cx) = shortcut_workspace(cx, directory.path());
+            let (started, _started) = recordings_started(&workspace, cx);
+            run_sql(
+                &runtime,
+                "CREATE TRIGGER refuse_note BEFORE INSERT ON sessions
+                 BEGIN SELECT RAISE(ABORT, 'disk is full'); END",
+            );
+            let release = hold(&runtime);
+            workspace.update(cx, |workspace, cx| workspace.new_recording(cx));
+            let Route::Session(id) = workspace.read_with(cx, |w, _| w.current_route()) else {
+                panic!("the note waits for the database");
+            };
+            if typed {
+                workspace.update(cx, |workspace, cx| {
+                    workspace.note.update(cx, |note, cx| {
+                        note.edit_title_draft("Typed early".into(), cx)
+                    })
+                });
+            }
+            release();
+            settle(cx, |cx| {
+                workspace.read_with(cx, |w, _| w.creating.is_none())
+            });
+            let route = workspace.read_with(cx, |w, _| w.current_route());
+            if typed {
+                assert_eq!(route, Route::Session(id.clone()));
+                run_sql(&runtime, "DROP TRIGGER refuse_note");
+                cx.executor().advance_clock(STORE_RETRY);
+                cx.run_until_parked();
+                drain(&runtime);
+                workspace.update(cx, |workspace, cx| {
+                    workspace.note.update(cx, |note, cx| note.rename(cx))
+                });
+                settle(cx, |cx| {
+                    workspace.read_with(cx, |w, cx| !w.note.read(cx).has_unsaved_title(cx))
+                });
+                assert_eq!(stored_title(&runtime, &id), "Typed early");
+            } else {
+                assert_eq!(route, Route::Home);
+            }
+            assert_eq!(*started.borrow(), []);
+            let _ = futures::executor::block_on(runtime.shutdown());
+        }
+    }
+
     struct MovedDuringCreate {
         title: String,
         route: Route,
@@ -2426,11 +2937,12 @@ mod tests {
             Route::Session(id) => Some(id),
             _ => None,
         };
-        workspace.update(cx, |workspace, cx| workspace.create(false, cx));
+        workspace.update(cx, |workspace, cx| {
+            workspace.create_note(false, None, "".into(), cx)
+        });
         settle(cx, |cx| {
             open(cx).is_some() && workspace.read_with(cx, |w, cx| w.visible_session(cx).is_some())
         });
-        let titled = open(cx).unwrap();
         if refuse_rename {
             run_sql(
                 &runtime,
@@ -2450,6 +2962,7 @@ mod tests {
         let note = workspace.read_with(cx, |workspace, _| workspace.note.clone());
         let release = hold(&runtime);
         let mut first = workspace.update(cx, |workspace, cx| workspace.create_meeting(cx));
+        let titled = open(cx).unwrap();
         note.update(cx, |note, cx| {
             note.edit_title_draft("Drafted meanwhile".into(), cx)
         });

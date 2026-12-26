@@ -29,6 +29,7 @@ use super::recovery::{
     parse_inherited_target, protected_archive_sessions, release, remove_delete_on_stop,
     resolve_chunk_target, target_marker,
 };
+use super::resend;
 use super::retention::{Activities, Activity, session_directory};
 use super::store::{TranscriptStore, statement, string};
 
@@ -101,6 +102,11 @@ pub enum CaptureEvent {
         background: bool,
         outcome: EndOutcome,
     },
+    Abandoned {
+        session: SessionId,
+        transcribed: bool,
+    },
+    Recovered(SessionId),
 }
 
 pub type EndOutcome = std::result::Result<Option<u64>, (&'static str, ServiceError)>;
@@ -116,6 +122,13 @@ struct RepairContext {
     inherited: Vec<CaptureTarget>,
     preserve_existing_archive: bool,
     job: Arc<tokio::sync::Mutex<()>>,
+}
+
+impl RepairContext {
+    fn cancel(&self) {
+        self.inherited_recovery.cancellation.cancel();
+        self.recovery.cancellation.cancel();
+    }
 }
 
 const LOCAL_ACCOUNT: &str = "local";
@@ -734,10 +747,17 @@ enum Effect {
     Ended(ActiveCapture),
 }
 
+struct StartRequest {
+    session: SessionId,
+    abandoned: bool,
+}
+
 #[derive(Default)]
 struct State {
     lifecycle: Lifecycle,
     finishing: Vec<ActiveCapture>,
+    requested: Vec<StartRequest>,
+    abandoned: HashSet<SessionId>,
     ended: VecDeque<SavedInBackground>,
     #[cfg(test)]
     reported: usize,
@@ -819,6 +839,13 @@ impl State {
     }
 
     fn claim(&mut self, session: &SessionId) -> Result<()> {
+        let requested = self
+            .requested
+            .iter()
+            .position(|request| &request.session == session);
+        if requested.is_some_and(|index| self.requested.remove(index).abandoned) {
+            return Err(ServiceError::Cancelled);
+        }
         if self.lifecycle.is_active_session(session) && self.lifecycle.phase() != Phase::Finalizing
         {
             return Err(failure(ALREADY_RECORDING));
@@ -844,6 +871,38 @@ impl State {
         Ok(())
     }
 
+    fn abandon(&mut self, sessions: &[SessionId]) -> Vec<SessionId> {
+        for request in &mut self.requested {
+            request.abandoned |= sessions.contains(&request.session);
+        }
+        let active: Vec<_> = sessions
+            .iter()
+            .filter(|session| self.is_active(session))
+            .cloned()
+            .collect();
+        self.abandoned.extend(active.iter().cloned());
+        for capture in self.lifecycle.active().into_iter().chain(&self.finishing) {
+            if active.contains(&capture.session) {
+                capture.repair.cancel();
+            }
+        }
+        if matches!(&self.lifecycle, Lifecycle::Finalizing(front) if active.contains(&front.session))
+        {
+            let front = self.take_front();
+            self.finishing.push(front);
+            self.changed(Default::default());
+        }
+        active
+    }
+
+    fn finalize(&mut self, active: ActiveCapture) {
+        if self.abandoned.contains(&active.session) {
+            self.finishing.push(active);
+        } else {
+            self.lifecycle = Lifecycle::Finalizing(active);
+        }
+    }
+
     fn fail_start(&mut self, session: &SessionId, error: ServiceError) -> Option<ActiveCapture> {
         let aborted = match std::mem::take(&mut self.lifecycle) {
             Lifecycle::Preparing { session: s, .. } if &s == session => None,
@@ -853,6 +912,14 @@ impl State {
                 return None;
             }
         };
+        if self.abandoned.remove(session) {
+            self.changed(Default::default());
+            self.report(CaptureEvent::Abandoned {
+                session: session.clone(),
+                transcribed: false,
+            });
+            return aborted;
+        }
         self.lifecycle = Lifecycle::Idle(IdleState::Failed {
             session: Some(session.clone()),
             status: "Recording could not start.".into(),
@@ -944,13 +1011,13 @@ impl State {
                 let mut active = self.take_front();
                 active.status = "Finalizing transcript…".into();
                 active.stopped_at = Some(Instant::now());
-                self.lifecycle = Lifecycle::Finalizing(active);
+                self.finalize(active);
                 self.changed(Default::default());
             }
             (Stage::Starting | Stage::Listening, Event::Inactive) => {
                 let active = self.take_front();
                 let snapshot = active.finish_snapshot();
-                self.lifecycle = Lifecycle::Finalizing(active);
+                self.finalize(active);
                 self.report_status(Default::default());
                 return Some(Effect::Finish(snapshot));
             }
@@ -995,6 +1062,14 @@ impl State {
                     .iter()
                     .position(|active| active.capture.capture_id == capture_id)?;
                 let active = self.finishing.remove(index);
+                if self.abandoned.remove(&active.session) {
+                    self.changed(Default::default());
+                    self.report(CaptureEvent::Abandoned {
+                        session: active.session.clone(),
+                        transcribed: outcome.is_ok(),
+                    });
+                    return Some(Effect::Ended(active));
+                }
                 let outcome = outcome.map(|(_, audio_stopped_at_ms)| audio_stopped_at_ms);
                 self.ended.push_back(SavedInBackground {
                     session: active.session.clone(),
@@ -2590,9 +2665,12 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         }
     }
 
+    type OnceHook = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
+
     struct CountingAudio {
         inner: anlg_audio_mock::MockAudio,
         opens: Arc<std::sync::atomic::AtomicUsize>,
+        during_open: OnceHook,
     }
 
     impl AudioProvider for CountingAudio {
@@ -2601,6 +2679,9 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
             config: anlg_audio::CaptureConfig,
         ) -> std::result::Result<anlg_audio::CaptureStream, anlg_audio::Error> {
             self.opens.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if let Some(during_open) = self.during_open.lock().unwrap().take() {
+                during_open();
+            }
             self.inner.open_capture(config)
         }
         fn open_speaker_capture(
@@ -2950,6 +3031,7 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
             Arc::new(CountingAudio {
                 inner: anlg_audio_mock::MockAudio::new(1),
                 opens: opens.clone(),
+                during_open: Default::default(),
             }),
             Arc::new(DirStorage(dir.path().to_path_buf())),
             batch_fixture_resolver(),
@@ -3053,6 +3135,7 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
             Arc::new(CountingAudio {
                 inner: anlg_audio_mock::MockAudio::new(1),
                 opens: opens.clone(),
+                during_open: Default::default(),
             }),
             Arc::new(DirStorage(dir.path().to_path_buf())),
             batch_fixture_resolver(),
@@ -3109,6 +3192,180 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
     }
 
     #[tokio::test]
+    async fn deleting_a_note_whose_recording_is_starting_never_leaves_the_microphone_on() {
+        use crate::test_support::poll_until;
+
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        enum Deleted {
+            Resolving,
+            BeforeRootStart,
+            WhileOpening,
+            Recording,
+        }
+
+        let _lock = CAPTURE_TEST_LOCK.lock().await;
+        for deleted in [
+            Deleted::Resolving,
+            Deleted::BeforeRootStart,
+            Deleted::WhileOpening,
+            Deleted::Recording,
+        ] {
+            let [note, other] = ["deleted", "other"].map(|name| {
+                SessionId(format!("s-{name}-{}", uuid::Uuid::new_v4()).as_str().into())
+            });
+            let dir = tempfile::tempdir().unwrap();
+            let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+                database: dir.path().join("deleted.sqlite"),
+            })
+            .unwrap();
+            ready.receive().await.unwrap();
+            let ids = vec![json!(note.0), json!(other.0)];
+            runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "INSERT INTO sessions (id, title) VALUES (?, 'Deleted'), (?, 'Other')"
+                                .into(),
+                            ids,
+                        )
+                        .await
+                        .map(|_| ())
+                        .map_err(failure)
+                })
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+
+            let opens = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let during_open: OnceHook = Default::default();
+            let while_resolving: OnceHook = Default::default();
+            let resolver = batch_fixture_resolver();
+            let capture = CaptureService::spawn(
+                runtime.clone(),
+                Arc::new(CountingAudio {
+                    inner: anlg_audio_mock::MockAudio::new(1),
+                    opens: opens.clone(),
+                    during_open: during_open.clone(),
+                }),
+                Arc::new(DirStorage(dir.path().to_path_buf())),
+                {
+                    let while_resolving = while_resolving.clone();
+                    Arc::new(move |session| {
+                        if let Some(delete) = while_resolving.lock().unwrap().take() {
+                            delete();
+                        }
+                        let config = resolver(session);
+                        Box::pin(async move {
+                            let mut config = config.await?;
+                            if deleted == Deleted::BeforeRootStart {
+                                config.params.transcription_mode = TranscriptionMode::Live;
+                            }
+                            Ok(config)
+                        })
+                    })
+                },
+            )
+            .unwrap();
+            let mut reports = capture.state.lock().unwrap().reports.take().unwrap();
+            let delete: Box<dyn FnOnce() + Send> = {
+                let (capture, note) = (capture.clone(), note.clone());
+                Box::new(move || {
+                    capture.abandon_sessions(std::slice::from_ref(&note));
+                    drop(capture.stop_sessions(vec![note]));
+                })
+            };
+            let mut after_start = None;
+            match deleted {
+                Deleted::Resolving => *while_resolving.lock().unwrap() = Some(delete),
+                Deleted::BeforeRootStart => {
+                    let note = note.clone();
+                    capture.state.lock().unwrap().before_root_start_hook =
+                        Some(Box::new(move || {
+                            assert!(!resend::sent_audio(&note).is_empty());
+                            delete();
+                        }))
+                }
+                Deleted::WhileOpening => *during_open.lock().unwrap() = Some(delete),
+                Deleted::Recording => after_start = Some(delete),
+            }
+            let started = capture.start(note.clone()).unwrap().await.unwrap();
+            if let Some(delete) = after_start {
+                started.clone().unwrap();
+                poll_until("recorded sound", async || {
+                    capture.take_update(0).amplitude != (0, 0)
+                })
+                .await;
+                delete();
+            }
+            poll_until(
+                &format!("the recording end when deleted: {deleted:?}"),
+                async || !capture.is_active(&note) && !(capture.active_probe())(),
+            )
+            .await;
+
+            assert!(resend::sent_audio(&note).is_empty(), "{deleted:?}");
+            let events: Vec<_> = std::iter::from_fn(|| reports.try_recv().ok()).collect();
+            let abandoned: Vec<_> = events
+                .iter()
+                .filter_map(|event| match event {
+                    CaptureEvent::Abandoned {
+                        session,
+                        transcribed,
+                    } => Some((session.clone(), *transcribed)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(abandoned, [(note.clone(), false)], "{deleted:?}");
+            assert!(
+                !events
+                    .iter()
+                    .any(|event| matches!(event, CaptureEvent::Ended { .. })),
+                "{deleted:?}"
+            );
+            if deleted == Deleted::Resolving {
+                assert!(
+                    !events
+                        .iter()
+                        .any(|event| matches!(event, CaptureEvent::Started { .. }))
+                );
+            }
+            let opened = matches!(deleted, Deleted::WhileOpening | Deleted::Recording);
+            assert_eq!(
+                opens.load(std::sync::atomic::Ordering::SeqCst),
+                usize::from(opened),
+                "{deleted:?}"
+            );
+            let audio = session_directory(&dir.path().join("vault"), &note)
+                .unwrap()
+                .join("audio.mp3");
+            assert_eq!(audio.exists(), opened, "{deleted:?}");
+            let kept = i64::from(opened);
+            assert_eq!(
+                count_prepared_rows(&runtime, &note.0).await,
+                (kept, kept),
+                "{deleted:?}"
+            );
+
+            capture
+                .start(other.clone())
+                .unwrap()
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                capture.active_capture().map(|active| active.session_id),
+                Some(other.0.to_string()),
+                "{deleted:?}"
+            );
+            capture.stop_and_wait_settled_for_test().await;
+            drop(capture);
+            runtime.shutdown().await.unwrap();
+        }
+    }
+
+    #[tokio::test]
     async fn busy_cleanup_after_capture_ended_stays_pending_preserves_other_markers_and_allows_retry()
      {
         let _lock = CAPTURE_TEST_LOCK.lock().await;
@@ -3146,6 +3403,7 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
             Arc::new(CountingAudio {
                 inner: anlg_audio_mock::MockAudio::new(1),
                 opens: opens.clone(),
+                during_open: Default::default(),
             }),
             Arc::new(DirStorage(dir.path().to_path_buf())),
             batch_fixture_resolver(),
@@ -6931,17 +7189,7 @@ impl CaptureService {
     }
 
     pub fn start(&self, session: SessionId) -> Result<oneshot::Receiver<Result<()>>> {
-        let account_id = self.effective_account();
-        let (reply, receive) = oneshot::channel();
-        self.sender
-            .try_send(Command::Start {
-                session,
-                account_id,
-                extension_start: None,
-                reply,
-            })
-            .map_err(|_| ServiceError::Busy)?;
-        Ok(receive)
+        self.request_start(session, self.effective_account(), None)
     }
 
     pub fn start_extension(
@@ -6950,15 +7198,32 @@ impl CaptureService {
         request_id: String,
         account_id: String,
     ) -> Result<oneshot::Receiver<Result<()>>> {
+        self.request_start(session, account_id, Some(request_id))
+    }
+
+    fn request_start(
+        &self,
+        session: SessionId,
+        account_id: String,
+        extension_start: Option<String>,
+    ) -> Result<oneshot::Receiver<Result<()>>> {
         let (reply, receive) = oneshot::channel();
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
         self.sender
             .try_send(Command::Start {
-                session,
+                session: session.clone(),
                 account_id,
-                extension_start: Some(request_id),
+                extension_start,
                 reply,
             })
             .map_err(|_| ServiceError::Busy)?;
+        state.requested.push(StartRequest {
+            session,
+            abandoned: false,
+        });
         Ok(receive)
     }
 
@@ -7012,6 +7277,32 @@ impl CaptureService {
         Ok(receive)
     }
 
+    pub fn abandon_sessions(&self, sessions: &[SessionId]) -> Vec<SessionId> {
+        let (abandoned, capture) = {
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            let abandoned = state.abandon(sessions);
+            let capture = state
+                .lifecycle
+                .active()
+                .filter(|active| abandoned.contains(&active.session))
+                .map(|active| active.capture.clone());
+            (abandoned, capture)
+        };
+        if let Some(capture) = capture
+            && self
+                .meeting_runtime
+                .active()
+                .is_some_and(|active| active.identity == capture && active.scope.is_none())
+        {
+            self.meeting_router
+                .finish_capture(&capture, CaptureEndReason::UserStopped);
+        }
+        abandoned
+    }
+
     pub fn devices(&self) -> Result<oneshot::Receiver<Result<Devices>>> {
         let (reply, receive) = oneshot::channel();
         self.sender
@@ -7032,7 +7323,10 @@ impl CaptureService {
         let (reply, receive) = oneshot::channel();
         self.sender
             .try_send(Command::AudioPath(session, reply))
-            .map_err(|_| ServiceError::Busy)?;
+            .map_err(|error| match error {
+                mpsc::error::TrySendError::Full(_) => ServiceError::Busy,
+                mpsc::error::TrySendError::Closed(_) => ServiceError::Closed,
+            })?;
         Ok(receive)
     }
 
@@ -7484,8 +7778,7 @@ async fn start(
             );
             return Err(error);
         }
-        let capture_identity = capture_guard.disarm();
-        let capture_id = capture_identity.capture_id.clone();
+        let capture_id = capture_guard.identity().capture_id.clone();
         let repair_context = RepairContext {
             recovery: Recovery::default(),
             inherited_recovery: Recovery::default(),
@@ -7497,38 +7790,56 @@ async fn start(
             preserve_existing_archive,
             job: Arc::new(tokio::sync::Mutex::new(())),
         };
-        {
+        let rejected = {
             let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
-            let mut active = ActiveCapture::new(
-                session.clone(),
-                capture_identity,
-                transcript.clone(),
-                persistence,
-                activity,
-                repair_context.clone(),
-                config.retention,
-                config.provider.as_str().into(),
-            );
-            if let Some(setup) = config.setup {
-                active.transcription = Transcription::AudioOnly { setup, lost: None };
+            if state.abandoned.contains(&session) {
+                Some((persistence, capture_guard))
+            } else {
+                let mut active = ActiveCapture::new(
+                    session.clone(),
+                    capture_guard.disarm(),
+                    transcript.clone(),
+                    persistence,
+                    activity,
+                    repair_context.clone(),
+                    config.retention,
+                    config.provider.as_str().into(),
+                );
+                if let Some(setup) = config.setup {
+                    active.transcription = Transcription::AudioOnly { setup, lost: None };
+                }
+                state.report(CaptureEvent::Started {
+                    session: session.clone(),
+                    provider: active.provider.clone(),
+                    setup: config.setup,
+                    substituted: config.substituted,
+                });
+                if config.setup.is_none()
+                    && config.params.transcription_mode == TranscriptionMode::Live
+                    && !super::config::is_local(&config.provider, &config.params.model)
+                {
+                    resend::sent(&session, &resend::live(&capture_id));
+                }
+                state.lifecycle = Lifecycle::Starting(active);
+                state.report_status(Default::default());
+                None
             }
-            state.report(CaptureEvent::Started {
-                session: session.clone(),
-                provider: active.provider.clone(),
-                setup: config.setup,
-                substituted: config.substituted,
-            });
-            state.lifecycle = Lifecycle::Starting(active);
-            state.report_status(Default::default());
+        };
+        if let Some(rejected) = rejected {
+            drop(rejected);
+            cleanup_prepared_start(runtime, shared, &session, &transcript, previous_marker).await;
+            return Err(ServiceError::Cancelled);
         }
         #[cfg(test)]
-        if let Some(hook) = shared
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .before_root_start_hook
-            .take()
         {
-            hook();
+            let hook = shared
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .before_root_start_hook
+                .take();
+            if let Some(hook) = hook {
+                hook();
+            }
         }
         let response = match root
             .call(
@@ -7651,14 +7962,22 @@ async fn start(
                     .lifecycle
                     .detach_starting_for_cleanup(&session);
                 let _activity = detached.map(|active| {
-                    active.repair.inherited_recovery.cancellation.cancel();
-                    active.repair.recovery.cancellation.cancel();
+                    active.repair.cancel();
                     meeting_router.finish_capture(&active.capture, CaptureEndReason::CaptureFailed);
                     drop(active.persistence);
                     active.activity
                 });
                 cleanup_prepared_start(runtime, shared, &session, &transcript, previous_marker)
                     .await;
+                resend::settle(runtime, &session, &resend::live(&capture_id));
+                if shared
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner())
+                    .abandoned
+                    .contains(&session)
+                {
+                    return Err(ServiceError::Cancelled);
+                }
                 let current_account = meeting_runtime
                     .account()
                     .filter(|id| !id.is_empty())
@@ -7687,6 +8006,7 @@ async fn start(
                     }
                     anlg_listener_core::StartSessionError::CaptureEnded => "capture_ended",
                 };
+                resend::settle(runtime, &session, &resend::live(&capture_id));
                 let error = failure(format!(
                     "Capture failed: {error:?}; recovery marker retained."
                 ));
@@ -7702,15 +8022,18 @@ async fn start(
     }
     .await;
     if let Err(error) = &outcome {
-        let aborted = shared
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .fail_start(&session, error.clone());
+        let (abandoned, aborted) = {
+            let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
+            let abandoned = state.abandoned.contains(&session);
+            (abandoned, state.fail_start(&session, error.clone()))
+        };
         if let Some(active) = aborted {
-            active.repair.inherited_recovery.cancellation.cancel();
-            active.repair.recovery.cancellation.cancel();
+            active.repair.cancel();
             meeting_router.finish_capture(&active.capture, CaptureEndReason::CaptureFailed);
             drop(active);
+        }
+        if abandoned {
+            return Err(ServiceError::Cancelled);
         }
     }
     outcome
@@ -8554,6 +8877,7 @@ async fn finish_inner(
     }
     let transcript = snapshot.transcript.clone();
     let session_for_db = session_id.clone();
+    let settled = resend::keep_saved_audio(&session);
     runtime.submit(move |services| async move {
         let delete_target = transcript.clone();
         let mut statements = vec![statement(
@@ -8567,6 +8891,7 @@ async fn finish_inner(
                 vec![json!(format!("capture_lifecycle_pending:{session_for_db}")), json!(delete_target)],
                 Some(1),
             ));
+            statements.extend(settled);
             for inherited in inherited {
                 statements.push(statement(
                     "UPDATE transcripts SET ended_at_ms = COALESCE(ended_at_ms, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)) WHERE id = ? AND session_id = ? AND deleted_at IS NULL",
@@ -8578,6 +8903,11 @@ async fn finish_inner(
         services.executor.execute_transaction(statements).await.map_err(failure)?;
         Ok(())
     })?.receive().await?;
+    if unresolved {
+        resend::settle(runtime, &session, &resend::live(&snapshot.capture_id));
+    } else {
+        resend::settle_capture(runtime, &session);
+    }
     meeting_router.adopt(&session_id);
     let status: Arc<str> = if unresolved {
         "Recording saved; earlier audio is still waiting for recovery".into()
@@ -8851,6 +9181,9 @@ async fn repair_inherited_once(
     let Some(resolver) = repair.resolver.clone() else {
         return;
     };
+    if crate::log_err!(resend::waiting(runtime, session).await) != Some(false) {
+        return;
+    }
     let cancellation = repair.inherited_recovery.cancellation.clone();
     let store = TranscriptStore(runtime.clone());
     let mut prepared = HashSet::new();

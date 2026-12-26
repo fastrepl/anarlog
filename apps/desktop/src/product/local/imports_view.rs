@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use super::imports::{self, Direct, ImportResult, ImportRun, Mode, Provider, TextFile};
 use crate::i18n;
 use crate::ui::a11y::Accessible;
+use crate::ui::components::{BUTTON_HEIGHT, Button, ButtonVariant};
 use crate::{
     application::toasts,
     product::{
@@ -192,7 +193,7 @@ impl ImportsView {
         cx.spawn(async move |this, cx| {
             let result = sync(&runtime, service.as_ref(), provider, connection).await;
             if manual && let Err(error) = &result {
-                cx.update(|cx| toasts::error(error.to_string(), cx));
+                cx.update(|cx| toasts::localized_error(crate::i18n::service_error(error, cx), cx));
             }
             let _ = this.update(cx, |this, cx| {
                 let row = this.row(provider);
@@ -266,7 +267,7 @@ impl ImportsView {
                 && !matches!(error, ServiceError::Cancelled)
                 && !cancel.is_cancelled()
             {
-                cx.update(|cx| toasts::error(error.to_string(), cx));
+                cx.update(|cx| toasts::localized_error(crate::i18n::service_error(error, cx), cx));
             }
             let _ = this.update(cx, |this, cx| {
                 let row = this.row(provider);
@@ -368,7 +369,7 @@ impl ImportsView {
             if let Err(error) = &result
                 && !matches!(error, ServiceError::Cancelled)
             {
-                cx.update(|cx| toasts::error(error.to_string(), cx));
+                cx.update(|cx| toasts::localized_error(crate::i18n::service_error(error, cx), cx));
             }
             let _ = this.update(cx, |this, cx| {
                 let row = this.row(provider);
@@ -492,7 +493,7 @@ pub(crate) fn connect_group(
     div()
         .relative()
         .w(px(160.))
-        .h(px(28.))
+        .h(BUTTON_HEIGHT)
         .flex_none()
         .flex()
         .rounded(radius::FULL)
@@ -686,7 +687,7 @@ impl ImportsView {
             return div()
                 .id(SharedString::from(format!("import-files-{}", provider.id)))
                 .w(px(160.))
-                .h(px(28.))
+                .h(BUTTON_HEIGHT)
                 .flex_none()
                 .flex()
                 .items_center()
@@ -1074,27 +1075,13 @@ impl ImportsView {
     }
 }
 
-pub(crate) fn documentation_button(colors: &Theme, cx: &App) -> Stateful<Div> {
-    let ghost_hover = colors.accent;
+pub(crate) fn documentation_button(colors: &Theme, cx: &App) -> Button {
     let documentation = i18n::t_resolved("Documentation", cx);
-    div()
-        .id("imports-documentation")
-        .a11y_button(documentation.text)
+    Button::new("imports-documentation", ButtonVariant::Ghost, colors)
+        .label(documentation.text)
         .a11y_language(documentation.locale)
-        .h(px(28.))
-        .px_3()
-        .flex()
-        .flex_shrink_0()
-        .items_center()
-        .gap_2()
-        .rounded(radius::FULL)
-        .text_xs()
-        .font_weight(MEDIUM)
-        .cursor_pointer()
-        .hover(move |style| style.bg(ghost_hover))
+        .icon("product/ExternalLinkIcon.svg", 14.)
         .on_click(|_, _, cx| cx.open_url(imports::DOCUMENTATION_URL))
-        .child(documentation.text)
-        .child(icon("product/ExternalLinkIcon.svg", 14., colors.foreground))
 }
 
 impl Render for ImportsView {

@@ -86,11 +86,14 @@ impl SonioxAdapter {
         use crate::providers::Provider;
 
         let api_host = Self::api_host(api_base);
+        let domain = api_host
+            .strip_prefix("api.")
+            .or_else(|| api_host.strip_prefix("stt-rt."))
+            .or_else(|| Provider::Soniox.is_host(&api_host).then_some(&*api_host));
 
-        if let Some(rest) = api_host.strip_prefix("api.") {
-            format!("stt-rt.{}", rest)
-        } else {
-            Provider::Soniox.default_ws_host().to_string()
+        match domain {
+            Some(domain) => format!("stt-rt.{domain}"),
+            None => Provider::Soniox.default_ws_host().to_string(),
         }
     }
 
@@ -169,6 +172,16 @@ mod tests {
             (
                 "https://api.soniox.com",
                 "wss://stt-rt.soniox.com/transcribe-websocket",
+                vec![],
+            ),
+            (
+                "https://soniox.com",
+                "wss://stt-rt.soniox.com/transcribe-websocket",
+                vec![],
+            ),
+            (
+                "https://stt-rt.eu.soniox.com",
+                "wss://stt-rt.eu.soniox.com/transcribe-websocket",
                 vec![],
             ),
             (

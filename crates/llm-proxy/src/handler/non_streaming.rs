@@ -20,6 +20,15 @@ pub(super) async fn handle_non_stream_response(
 ) -> Response {
     let status = response.status();
     let http_status = status.as_u16();
+    let content_type = response
+        .headers()
+        .get(axum::http::header::CONTENT_TYPE)
+        .cloned()
+        .unwrap_or_else(|| axum::http::HeaderValue::from_static("application/json"));
+    let retry_after = response
+        .headers()
+        .get(axum::http::header::RETRY_AFTER)
+        .cloned();
     let latency_ms = start_time.elapsed().as_millis();
     let span = tracing::Span::current();
 
@@ -86,9 +95,11 @@ pub(super) async fn handle_non_stream_response(
         settle(&state, spender.as_ref(), event, analytics_ctx.opted_out).await;
     }
 
-    Response::builder()
+    let mut builder = Response::builder()
         .status(status)
-        .header("Content-Type", "application/json")
-        .body(Body::from(body_bytes))
-        .unwrap()
+        .header(axum::http::header::CONTENT_TYPE, content_type);
+    if let Some(retry_after) = retry_after {
+        builder = builder.header(axum::http::header::RETRY_AFTER, retry_after);
+    }
+    builder.body(Body::from(body_bytes)).unwrap()
 }

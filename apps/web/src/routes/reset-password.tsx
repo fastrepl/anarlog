@@ -4,13 +4,14 @@ import { useState } from "react";
 import { z } from "zod";
 
 import { ArrowLeft } from "@anlg/ui/components/icons";
+import { cn } from "@anlg/utils";
 
 import {
   AuthShell,
-  authInputClassName,
   authNoticeClassName,
   authPrimaryButtonClassName,
 } from "@/components/auth-shell";
+import { fieldClassName, textActionClassName } from "@/components/controls";
 import { isTurnstileEnabled, Turnstile } from "@/components/turnstile";
 import { doPasswordResetRequest } from "@/functions/auth";
 import { flowSearchSchema } from "@/functions/desktop-flow";
@@ -85,7 +86,7 @@ function Component() {
             onChange={(e) => setEmail(e.target.value)}
             placeholder="Email"
             required
-            className={authInputClassName}
+            className={fieldClassName}
           />
           <Turnstile key={captchaWidgetKey} onToken={setCaptchaToken} />
           {errorMessage && (
@@ -108,7 +109,7 @@ function Component() {
       <Link
         to="/auth/"
         search={toAuthFlowSearch(context)}
-        className="mt-5 flex items-center justify-center gap-1 text-sm text-[#756b5d] transition-colors hover:text-[#181613]"
+        className={cn([textActionClassName, "mx-auto mt-5 flex w-fit"])}
       >
         <ArrowLeft className="size-3.5" />
         Back to sign in

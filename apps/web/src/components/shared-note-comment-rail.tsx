@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 
 import { Avatar } from "@anlg/ui/components/avatar";
 import { ArrowUp, CircleNotch, DotsThree } from "@anlg/ui/components/icons";
+import { buttonVariants } from "@anlg/ui/components/ui/button";
 import { cn } from "@anlg/utils";
 
 import {
@@ -347,7 +348,11 @@ function CommentActions({
         type="button"
         aria-label="Comment actions"
         aria-expanded={open}
-        className="grid size-6 place-items-center rounded-full text-stone-500 hover:bg-stone-100 hover:text-stone-700 focus-visible:ring-2 focus-visible:ring-stone-900 focus-visible:outline-hidden"
+        className={buttonVariants({
+          variant: "ghost",
+          size: "icon-sm",
+          className: "-m-0.5",
+        })}
         disabled={deleteDisabled}
         onClick={(event) => {
           event.stopPropagation();
@@ -362,12 +367,12 @@ function CommentActions({
       </button>
       {open ? (
         <div
-          className="absolute top-7 right-0 z-20 w-28 rounded-lg border border-stone-200 bg-white p-1 shadow-lg"
+          className="border-border-subtle bg-surface absolute top-7 right-0 z-20 w-28 rounded-xl border p-1 shadow-lg"
           onClick={(event) => event.stopPropagation()}
         >
           <button
             type="button"
-            className="w-full rounded-full px-3 py-1.5 text-left text-xs text-stone-700 hover:bg-stone-100"
+            className="text-fg hover:bg-surface-subtle focus-visible:bg-surface-subtle w-full rounded-full px-3 py-1.5 text-left text-xs"
             disabled={deleteDisabled}
             onClick={() => {
               setOpen(false);
@@ -421,7 +426,7 @@ function ReplyComposer({
         void submit();
       }}
     >
-      <div className="flex items-end gap-2 rounded-[10px] border border-stone-300 bg-white p-1.5 pl-2 focus-within:border-stone-400 focus-within:ring-2 focus-within:ring-stone-200">
+      <div className="border-border-subtle bg-surface focus-within:border-brand-dark focus-within:ring-fg/10 flex items-end gap-2 rounded-2xl border p-1.5 pl-2 focus-within:ring-2">
         <Avatar seed="shared-note:you" label="You" size={24} />
         <textarea
           aria-label="Reply to comment"
@@ -441,7 +446,10 @@ function ReplyComposer({
         <button
           type="submit"
           aria-label="Send reply"
-          className="grid size-6 shrink-0 place-items-center rounded-full bg-stone-900 text-white disabled:bg-stone-200 disabled:text-stone-400"
+          className={buttonVariants({
+            size: "icon-sm",
+            className: "size-6 shrink-0",
+          })}
           disabled={!validated.valid || pending}
         >
           {pending ? (
