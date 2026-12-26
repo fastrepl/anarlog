@@ -1978,6 +1978,19 @@ fn a_persistent_notice_covers_neither_the_dock_nor_the_chat_composer() {
         900. - 16.,
         "it rests in the corner beside the dock"
     );
+    app.chat(|chat, window, cx| chat.event(ChatEvent::OpenRightPanel, window, cx));
+    let notice = bounds(Role::Status, "Saved to Clients");
+    assert_eq!(
+        (notice.x1, notice.y1),
+        (bounds(Role::Complementary, "Chat").x0 - 16., 900. - 16.),
+        "it rests in the corner beside the side panel"
+    );
+    resize(&app, 910., 606.);
+    let notice = bounds(Role::Status, "Saved to Clients");
+    assert!(
+        notice.x1 == 910. - 16. && notice.y1 <= bounds(Role::MultilineTextInput, "Chat draft").y0,
+        "it rests above the composer when Record leaves no room beside the panel"
+    );
 }
 
 #[cfg(target_os = "macos")]
