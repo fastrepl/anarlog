@@ -5161,10 +5161,14 @@ fn a_right_to_left_language_mirrors_controls_and_their_pointer_targets() {
 
     let app = Harness::start();
     let bounds = |role, name: &str| app.tree().find(role, name).raw().bounds().unwrap();
+    let window_controls = app
+        .app
+        .update(|cx| f64::from(desktop_gpui::zoom::window_controls_gutter(cx)) - 8.);
     let mirrored = |found: gpui::accesskit::Rect, english: gpui::accesskit::Rect, width: f64| {
+        let shifted = width + window_controls;
         assert!(
-            (found.x0 - (width - english.x1)).abs() < 1.
-                && (found.x1 - (width - english.x0)).abs() < 1.
+            (found.x0 - (shifted - english.x1)).abs() < 1.
+                && (found.x1 - (shifted - english.x0)).abs() < 1.
                 && (found.y0 - english.y0).abs() < 1.,
             "{found:?} mirrors {english:?} at {width}"
         );
