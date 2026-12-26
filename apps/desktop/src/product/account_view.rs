@@ -1633,7 +1633,7 @@ impl ProductPane {
             .grid_cols(if narrow { 1 } else { 2 })
             .gap_x_10()
             .gap_y_8()
-            .children(PLAN_TIERS.iter().map(|tier| {
+            .children(PLAN_TIERS.iter().enumerate().map(|(index, tier)| {
                 let is_current = Some(tier.id) == current;
                 let is_pro = tier.id == Tier::Pro;
                 let action = match (tier.id, current) {
@@ -1748,6 +1748,10 @@ impl ProductPane {
                         ))
                 };
                 div()
+                    .when(is_rtl() && !narrow, |tier| {
+                        tier.col_start(2 - (index % 2) as i16)
+                            .row_start((index / 2 + 1) as i16)
+                    })
                     .min_w_0()
                     .flex()
                     .flex_col()
