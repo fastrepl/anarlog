@@ -1101,7 +1101,7 @@ msgstr "Capturez 50 conversations. Une collection grandissante d'idées et de d�
 
 #: src/settings/stats/insights.tsx
 msgid "Capture at least 5 conversations in this period to see patterns."
-msgstr "Capturez au moins 5 conversations sur cette période."
+msgstr "Tendances visibles dès 5 conversations sur cette période."
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Capture conversations in 12 different weeks. A little at a time, at your own pace."
@@ -6817,7 +6817,7 @@ msgstr "À faire"
 
 #: src/product/onboarding/view/sections.rs
 msgid "Open {pane} in System Settings"
-msgstr "Ouvrir {pane} dans les Réglages Système"
+msgstr "Ouvrir {pane} dans Réglages Système"
 
 #: src/product/onboarding/view/sections.rs
 msgid "On-device AI uses Apple Speech and Apple Intelligence on this Mac, with no account."

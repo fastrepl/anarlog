@@ -1109,7 +1109,7 @@ msgstr "Captura 50 conversaciones. Una colección cada vez mayor de ideas y deci
 
 #: src/settings/stats/insights.tsx
 msgid "Capture at least 5 conversations in this period to see patterns."
-msgstr "Captura al menos 5 conversaciones en este periodo."
+msgstr "Verás patrones con 5 o más conversaciones en este periodo."
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Capture conversations in 12 different weeks. A little at a time, at your own pace."
@@ -2642,7 +2642,7 @@ msgstr "Ayudar a Anarlog a escucharte"
 
 #: src/onboarding/permissions.tsx
 msgid "Help Anarlog read meeting activity"
-msgstr "Ayudar a Anarlog a leer la actividad de la reunión"
+msgstr "Ayudar a Anarlog a leer datos de la reunión"
 
 #: src/chat/components/body/empty.tsx
 msgid "Hi, I'm Anarlog AI. Set up a language model and I'll be ready to help."
@@ -6038,7 +6038,7 @@ msgstr "Racha semanal: {0}"
 
 #: src/onboarding/index.tsx
 msgid "Welcome to Anarlog"
-msgstr "Te damos la bienvenida a Anarlog"
+msgstr "¡Hola! Esto es Anarlog"
 
 #: src/chat/components/body/empty.tsx
 msgid "What action items have come up so far in this meeting?"
