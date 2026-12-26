@@ -3234,6 +3234,8 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
 
     #[tokio::test]
     async fn a_start_can_be_cancelled_until_the_recorder_accepts_it() {
+        use crate::test_support::poll_until;
+
         let _lock = CAPTURE_TEST_LOCK.lock().await;
         let dir = tempfile::tempdir().unwrap();
         let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
@@ -3292,6 +3294,10 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         *during_open.lock().unwrap() = Some(cancel());
         let accepted = capture.start(session.clone()).unwrap().await.unwrap();
         accepted.unwrap();
+        poll_until("the cancellation while the microphone opens", async || {
+            cancelled.lock().unwrap().len() == 2
+        })
+        .await;
         assert_eq!(opens.load(std::sync::atomic::Ordering::SeqCst), 1);
         assert!(capture.active_capture().is_some());
         assert_eq!(*cancelled.lock().unwrap(), [true, false]);
