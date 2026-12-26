@@ -9323,6 +9323,168 @@ mod tests {
     }
 
     #[gpui::test]
+    fn transcribing_by_hand_after_undo_sends_once_and_retry_waits_for_a_locked_note(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::meeting::{
+            resend,
+            upload::{TranscriberGlobal, Transcription, UploadEvent, Uploads},
+        };
+
+        let _capture_lock =
+            futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        for sent_before_delete in [false, true] {
+            let fixture = open_app_with_detached_note(cx);
+            let (note, runtime) = (fixture.session_id.clone(), fixture.runtime.clone());
+            let capture = install_capture(
+                &fixture,
+                Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
+                cx,
+            );
+            let vault = cx.read(|cx| cx.global::<crate::meeting::MeetingServices>().vault.clone());
+            let directory = crate::meeting::retention::session_directory(&vault, &note).unwrap();
+            std::fs::create_dir_all(&directory).unwrap();
+            std::fs::write(directory.join("audio.wav"), b"synthetic").unwrap();
+
+            let jobs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let requests = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let transcribed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let stopped = Arc::new(tokio::sync::Semaphore::new(0));
+            let answers = Arc::new(tokio::sync::Semaphore::new(0));
+            let uploads = cx.update(|cx| {
+                let (jobs, requests) = (jobs.clone(), requests.clone());
+                let (stopped, answers) = (stopped.clone(), answers.clone());
+                cx.set_global(TranscriberGlobal(Arc::new(
+                    move |session, _, _, _, cancellation| {
+                        let first = jobs.fetch_add(1, Ordering::SeqCst) == 0;
+                        let (requests, stopped) = (requests.clone(), stopped.clone());
+                        let answers = answers.clone();
+                        Box::pin(async move {
+                            if first && !sent_before_delete {
+                                stopped.acquire().await.unwrap().forget();
+                                return Err(ServiceError::Cancelled);
+                            }
+                            resend::sent(&session, resend::SAVED_AUDIO);
+                            requests.fetch_add(1, Ordering::SeqCst);
+                            tokio::select! {
+                                _ = cancellation.cancelled() => return Err(ServiceError::Cancelled),
+                                answer = answers.acquire() => answer.unwrap().forget(),
+                            }
+                            Ok(Transcription {
+                                response: serde_json::from_value(json!({
+                                    "metadata": {},
+                                    "results": { "channels": [{ "alternatives": [{
+                                        "transcript": "transcribed",
+                                        "confidence": 1.0,
+                                        "words": [{ "word": "transcribed", "start": 0.0, "end": 0.2, "confidence": 1.0, "speaker": 0 }]
+                                    }] }] }
+                                }))
+                                .unwrap(),
+                                provider: "custom".into(),
+                                model: "synthetic".into(),
+                                coverage: None,
+                            })
+                        })
+                    },
+                )));
+                let transcribed = transcribed.clone();
+                let uploads = Uploads::global(cx);
+                cx.subscribe(&uploads, move |_, event, _| {
+                    if matches!(event, UploadEvent::Transcribed(_)) {
+                        transcribed.fetch_add(1, Ordering::SeqCst);
+                    }
+                })
+                .detach();
+                uploads
+            });
+            let transcribe = |cx: &mut gpui::TestAppContext| {
+                uploads.update(cx, |uploads, cx| {
+                    uploads.retranscribe(&runtime, note.clone(), cx)
+                })
+            };
+            let retry = |cx: &mut gpui::TestAppContext| {
+                uploads.update(cx, |uploads, cx| uploads.retry(&runtime, note.clone(), cx))
+            };
+            let waiting = || futures::executor::block_on(resend::waiting(&runtime, &note)).unwrap();
+            let settle = |cx: &mut gpui::TestAppContext| {
+                for _ in 0..3 {
+                    let mut looked_up = capture.audio_path(note.clone()).unwrap();
+                    wait_until(cx, |_| looked_up.try_recv().is_ok());
+                }
+            };
+            transcribe(cx);
+            wait_until(cx, |_| jobs.load(Ordering::SeqCst) == 1);
+
+            let workspace = cx.read(|cx| fixture.app_entity.read(cx).workspace.clone());
+            workspace.update(cx, |workspace, cx| {
+                workspace.handle_note(
+                    &crate::workspace::OpenNote::Delete(Arc::from([note.clone()])),
+                    cx,
+                )
+            });
+            let mut visual = gpui::VisualTestContext::from_window(fixture.main_window, cx);
+            assert!(visual.update(|window, cx| {
+                crate::application::toasts::trigger_action(
+                    &format!("undo-delete:{}", note.0),
+                    window,
+                    cx,
+                )
+            }));
+            if sent_before_delete {
+                let offered = format!("transcription-retry-{}", note.0);
+                wait_until(&mut visual, |cx| {
+                    cx.read(|cx| crate::application::toasts::is_showing(&offered, cx))
+                });
+                visual.update(|_, cx| {
+                    crate::application::lock::note_lock_changed(note.clone(), true, cx)
+                });
+                retry(&mut visual);
+                assert!(waiting());
+                visual.run_until_parked();
+                assert!(!uploads.read_with(&visual, |uploads, _| uploads.retrying(&note)));
+                visual.update(|_, cx| {
+                    crate::application::lock::note_lock_changed(note.clone(), false, cx)
+                });
+                settle(&mut visual);
+                assert_eq!(requests.load(Ordering::SeqCst), 1);
+                assert!(waiting());
+                transcribe(&mut visual);
+                wait_until(&mut visual, |_| requests.load(Ordering::SeqCst) == 2);
+                retry(&mut visual);
+            } else {
+                wait_until(&mut visual, |cx| {
+                    workspace.read_with(cx, |workspace, cx| {
+                        workspace.visible_session(cx).as_ref() == Some(&note)
+                    })
+                });
+                transcribe(&mut visual);
+                assert!(uploads.read_with(&visual, |uploads, _| uploads.retrying(&note)));
+                stopped.add_permits(1);
+            }
+            answers.add_permits(2);
+            wait_until(&mut visual, |_| transcribed.load(Ordering::SeqCst) == 1);
+            settle(&mut visual);
+            assert_eq!(
+                requests.load(Ordering::SeqCst),
+                if sent_before_delete { 2 } else { 1 }
+            );
+            assert!(!waiting());
+            uploads.read_with(&visual, |uploads, _| {
+                assert_eq!(uploads.job(&note), None);
+                assert!(!uploads.retrying(&note));
+            });
+
+            visual.update(|window, _| window.remove_window());
+            let _ = cx.update(|cx| {
+                cx.update_window(fixture.detached_window, |_, window, _| {
+                    window.remove_window()
+                })
+            });
+            let _ = futures::executor::block_on(fixture.runtime.shutdown());
+        }
+    }
+
+    #[gpui::test]
     fn the_menu_bar_drops_events_that_home_leaves_out(cx: &mut gpui::TestAppContext) {
         use anlg_db_app::IgnoredCalendarItemKind::{Events, Series};
 
