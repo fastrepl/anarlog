@@ -553,6 +553,14 @@ pub(crate) fn resume_deferred_recovery(session: SessionId, cx: &mut App) {
     }
 }
 
+pub(crate) fn recovering(session: &SessionId, cx: &App) -> bool {
+    read(cx, |lock| {
+        lock.recovery_queue
+            .iter()
+            .any(|(queued, cancellation)| queued == session && !cancellation.is_cancelled())
+    })
+}
+
 pub(super) fn recover_interrupted(runtime: RuntimeHandle, sessions: Vec<SessionId>, cx: &mut App) {
     if sessions.is_empty() {
         return;
@@ -569,14 +577,12 @@ pub(super) fn recover_interrupted(runtime: RuntimeHandle, sessions: Vec<SessionI
     let vault = services.vault.clone();
     let activities = services.capture.activities.clone();
     let resolver = providers.recovery_resolver();
-    let queue = &mut cx.default_global::<AppLock>().recovery_queue;
-    let running = !queue.is_empty();
+    let running = !cx.default_global::<AppLock>().recovery_queue.is_empty();
     for session in sessions {
-        if !queue
-            .iter()
-            .any(|(queued, cancellation)| queued == &session && !cancellation.is_cancelled())
-        {
-            queue.push_back((session, CancellationToken::new()));
+        if !recovering(&session, cx) {
+            cx.global_mut::<AppLock>()
+                .recovery_queue
+                .push_back((session, CancellationToken::new()));
         }
     }
     if running {
@@ -657,6 +663,7 @@ pub(super) fn recover_interrupted(runtime: RuntimeHandle, sessions: Vec<SessionI
             cx.update(|cx| {
                 cx.global_mut::<AppLock>().recovery_queue.pop_front();
                 if !cancellation.is_cancelled() {
+                    crate::meeting::resend::retry_ended(&session);
                     crate::meeting::upload::Uploads::global(cx)
                         .update(cx, |uploads, cx| uploads.retried(&session, cx));
                 }

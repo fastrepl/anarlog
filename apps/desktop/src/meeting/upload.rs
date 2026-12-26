@@ -26,7 +26,10 @@ use super::model::{Retention, failure};
 use super::playback::Command;
 use super::retention::{Activities, Activity, session_directory};
 use super::{MeetingServices, resend, store::statement};
-use crate::application::toasts;
+use crate::application::{
+    lock::{NoteAccess, note_access},
+    toasts,
+};
 use crate::platform::dialogs::{DialogAdapter, FileFilter, NativePicker, Picker};
 use crate::ui::theme::{Theme, radius};
 
@@ -716,7 +719,14 @@ pub async fn transcribe(
         warn,
         cancellation.clone(),
     )
-    .await?;
+    .await
+    .map_err(|error| {
+        if cancellation.is_cancelled() {
+            ServiceError::Cancelled
+        } else {
+            error
+        }
+    })?;
     let after = digest(audio).await;
     let audio_sha256 = before.filter(|before| after.as_ref() == Some(before));
     if cancellation.is_cancelled() {
@@ -1434,6 +1444,9 @@ impl Uploads {
         let Some(abandoned) = self.abandoned.remove(session) else {
             return;
         };
+        if matches!(deletion, Deletion::Undone(_)) {
+            self.retried(session, cx);
+        }
         match (abandoned.work, deletion) {
             (Interrupted::Finished(_), Deletion::Committed) => {}
             (Interrupted::Finished(Ok(())), Deletion::Undone(_)) => {
@@ -1449,6 +1462,11 @@ impl Uploads {
                 self.transition(session, failed, cx);
             }
             (work, deletion) => {
+                if matches!(deletion, Deletion::Undone(_))
+                    && !resend::unstored(session, resend::SAVED_AUDIO)
+                {
+                    self.restarting(session, cx);
+                }
                 self.abandoned
                     .insert(session.clone(), Abandoned { work, deletion });
             }
@@ -1605,7 +1623,9 @@ impl Uploads {
         dropped: bool,
         cx: &mut Context<Self>,
     ) {
-        if !is_audio(&source) && !(dropped && extension(&source) == "qta") {
+        if !is_audio(&source) && !(dropped && extension(&source) == "qta")
+            || self.retrying(&session)
+        {
             return;
         }
         if let Err(error) = crate::device_only::check_file(&source) {
@@ -1658,6 +1678,9 @@ impl Uploads {
         session: SessionId,
         cx: &mut Context<Self>,
     ) {
+        if self.retrying(&session) {
+            return;
+        }
         let Some(services) = cx.try_global::<MeetingServices>() else {
             return;
         };
@@ -1680,12 +1703,19 @@ impl Uploads {
         session: SessionId,
         cx: &mut Context<Self>,
     ) {
-        if self.retrying(&session) {
+        if self.retrying(&session) || self.running(&session) {
             return;
         }
         let (runtime, id) = (runtime.clone(), session.clone());
         let offer = cx.spawn(async move |this, cx| {
             if crate::log_err!(resend::waiting(&runtime, &session).await) != Some(true) {
+                if crate::log_err!(resend::interrupted(&runtime, &session).await) == Some(true) {
+                    let _ = this.update(cx, |this, cx| {
+                        if crate::application::lock::recovering(&session, cx) {
+                            this.restarting(&session, cx);
+                        }
+                    });
+                }
                 return;
             }
             let uploads = this.clone();
@@ -1710,10 +1740,17 @@ impl Uploads {
     }
 
     pub fn retry(&mut self, runtime: &RuntimeHandle, session: SessionId, cx: &mut Context<Self>) {
-        if !self.retrying.insert(session.clone()) {
+        if self.running(&session) || self.retrying(&session) {
             return;
         }
-        cx.notify();
+        if note_access(&session, cx) == NoteAccess::Locked {
+            let title = crate::i18n::t_resolved("Note is Locked", cx);
+            toasts::show(toasts::Toast::info(title.text).locale(title.locale), cx);
+            return;
+        }
+        self.restarting(&session, cx);
+        self.abandoned.remove(&session);
+        self.lookups.remove(&session);
         self.offers.remove(&session);
         toasts::dismiss(&retry_toast_id(&session), cx);
         crate::application::lock::stop_recovery(&session, cx);
@@ -1725,12 +1762,15 @@ impl Uploads {
                 if !this.retrying.contains(&session) {
                     return;
                 }
-                if !matches!(released, Ok(Some(resend::Retry::Capture))) {
-                    this.retried(&session, cx);
-                }
+                this.retried(&session, cx);
                 match released {
                     Ok(Some(resend::Retry::SavedAudio)) => this.restart(&runtime, session, cx),
                     Ok(Some(resend::Retry::Capture)) => {
+                        crate::application::lock::resume_deferred_recovery(session.clone(), cx);
+                        if !crate::application::lock::recovering(&session, cx) {
+                            return;
+                        }
+                        this.restarting(&session, cx);
                         let title = crate::i18n::t_resolved("Transcribing…", cx);
                         toasts::show(
                             toasts::Toast::info(title.text)
@@ -1738,7 +1778,6 @@ impl Uploads {
                                 .id(retry_toast_id(&session)),
                             cx,
                         );
-                        crate::application::lock::resume_deferred_recovery(session, cx);
                     }
                     Ok(None) => {}
                     Err(error) => {
@@ -1755,6 +1794,12 @@ impl Uploads {
         self.retrying.contains(session)
     }
 
+    fn restarting(&mut self, session: &SessionId, cx: &mut Context<Self>) {
+        if self.retrying.insert(session.clone()) {
+            cx.notify();
+        }
+    }
+
     pub fn retried(&mut self, session: &SessionId, cx: &mut Context<Self>) {
         if self.retrying.remove(session) {
             cx.notify();
@@ -1766,21 +1811,32 @@ impl Uploads {
             return;
         };
         let capture = services.capture.clone();
+        self.restarting(&session, cx);
         let (runtime, id) = (runtime.clone(), session.clone());
         let lookup = cx.spawn(async move |this, cx| {
-            let Ok(activity) = capture.activities.acquire_for_recovery(&id).await else {
-                return;
-            };
-            let audio = loop {
-                match capture.audio_path(id.clone()) {
-                    Ok(audio) => break audio,
-                    Err(ServiceError::Closed) => return,
-                    Err(_) => {
-                        cx.background_executor()
-                            .timer(std::time::Duration::from_millis(50))
-                            .await
+            let audio = async {
+                let activity = capture.activities.acquire_for_recovery(&id).await?;
+                loop {
+                    match capture.audio_path(id.clone()) {
+                        Ok(audio) => break Ok((activity, audio)),
+                        Err(ServiceError::Closed) => break Err(ServiceError::Closed),
+                        Err(_) => {
+                            cx.background_executor()
+                                .timer(std::time::Duration::from_millis(50))
+                                .await
+                        }
                     }
                 }
+            }
+            .await;
+            let Ok((activity, audio)) = audio else {
+                let _ = this.update(cx, |this, cx| {
+                    resend::retry_interrupted(&id);
+                    resend::hold(&runtime, &id);
+                    this.retried(&id, cx);
+                    this.offer_retry(&runtime, id, cx)
+                });
+                return;
             };
             let audio = audio.await.ok().and_then(Result::ok);
             let _ = this.update(cx, |this, cx| {
@@ -1799,7 +1855,9 @@ impl Uploads {
         cx: &mut Context<Self>,
     ) {
         self.lookups.remove(&session);
+        self.retried(&session, cx);
         let Some(audio) = audio else {
+            resend::retry_ended(&session);
             let message = crate::i18n::t_resolved(MISSING_RECORDING, cx);
             toasts::show(
                 toasts::Toast::error(message.text)
@@ -1818,7 +1876,10 @@ impl Uploads {
             move |host, session, updates, cancellation| {
                 Box::pin(async move {
                     let _lease = match activity {
-                        Some(activity) => activity,
+                        Some(activity) => {
+                            catalog_missing_audio(&host, session.clone()).await;
+                            activity
+                        }
                         None => host
                             .activities
                             .acquire(session.clone())
@@ -1865,6 +1926,8 @@ impl Uploads {
             return;
         }
         self.lookups.remove(&session);
+        self.offers.remove(&session);
+        toasts::dismiss(&retry_toast_id(&session), cx);
         let (updates, mut received) = mpsc::unbounded();
         let job_session = session.clone();
         let reply = runtime.service(move |_| work(host, job_session, updates, cancellation));
@@ -1931,7 +1994,7 @@ impl Uploads {
         path: PathBuf,
         cx: &mut Context<Self>,
     ) {
-        if !is_transcript(&path) || self.slots.contains_key(&session) {
+        if !is_transcript(&path) || self.slots.contains_key(&session) || self.retrying(&session) {
             return;
         }
         if let Err(error) = crate::device_only::check_file(&path) {
@@ -2191,6 +2254,28 @@ async fn transcribe_and_retain(
         let _ = updates.unbounded_send(Update::AudioChanged);
     }
     Ok(())
+}
+
+async fn catalog_missing_audio(host: &Host, session: SessionId) {
+    let id = session.0.clone();
+    let cataloged = async {
+        host.runtime
+            .submit(move |services| async move {
+                sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM session_attachments WHERE id = 'session-audio:' || ? AND deleted_at IS NULL)")
+                    .bind(id.as_ref())
+                    .fetch_one(services.db.pool())
+                    .await
+                    .map_err(failure)
+            })?
+            .receive()
+            .await
+    }
+    .await;
+    if crate::log_err!(cataloged) == Some(false) {
+        crate::log_err!(
+            catalog_session_audio(&host.runtime, host.directory.clone(), session).await
+        );
+    }
 }
 
 fn message(error: &ServiceError) -> String {

@@ -30,6 +30,7 @@ use super::{
     templates_view::{TemplatesEvent, TemplatesView},
 };
 use crate::{
+    application::toasts,
     chat::{ChatView, state::ChatEvent},
     contracts::{EditorEvent, LaneContext, MeetingIntent, ProductRoute, WorkspaceEvent},
     editor::menu::EditorRequest,
@@ -48,6 +49,7 @@ pub enum WorkspaceAction {
 
 pub(crate) const KEY_CONTEXT: &str = "Workspace";
 const STORE_RETRY: std::time::Duration = std::time::Duration::from_secs(2);
+const RECORDING_MISSED: &str = "Recording didn't start. The new note wasn't ready yet.";
 
 pub(crate) fn shortcut_hint(action: &dyn gpui::Action, window: &Window) -> Option<String> {
     let mut context = gpui::KeyContext::default();
@@ -1194,7 +1196,9 @@ impl WorkspaceView {
     }
 
     pub(super) fn navigate(&mut self, intent: Navigate, cx: &mut Context<Self>) {
-        self.pending_create = None;
+        if matches!(self.pending_create.take(), Some((true, ..))) && self.can_record(cx) {
+            self.recording_missed(cx);
+        }
         if self.note.read(cx).is_versions_busy() {
             self.set_status(
                 crate::i18n::t_resolved(
@@ -1676,6 +1680,11 @@ impl WorkspaceView {
         answer
     }
 
+    fn can_record(&self, cx: &App) -> bool {
+        crate::meeting::live::LiveState::recording(cx)
+            .is_none_or(|recording| self.undo_offered(&recording))
+    }
+
     pub(crate) fn is_creating(&self) -> bool {
         self.creating.is_some() || self.starting.is_some() || self.pending_create.is_some()
     }
@@ -1695,12 +1704,21 @@ impl WorkspaceView {
             self.pending_create = Some((listen, created, folder));
             cx.notify();
             cx.spawn(async move |this, cx| {
-                let saved = matches!(saved.await, Ok(Ok(())));
+                let saved = saved.await;
                 let _ = this.update(cx, |this, cx| {
-                    if let Some((listen, created, folder)) = this.pending_create.take()
-                        && saved
-                    {
-                        this.create_note(listen, created, folder, cx);
+                    let Some((listen, created, folder)) = this.pending_create.take() else {
+                        return;
+                    };
+                    match saved {
+                        Ok(Ok(())) => this.create_note(listen, created, folder, cx),
+                        Ok(Err(error))
+                            if listen
+                                && !matches!(error, ServiceError::Cancelled)
+                                && this.can_record(cx) =>
+                        {
+                            this.recording_missed(cx)
+                        }
+                        _ => {}
                     }
                 });
             })
@@ -1724,9 +1742,9 @@ impl WorkspaceView {
         };
         let id = session.summary.id.clone();
         self.creating = Some(id.clone());
-        let recording = crate::meeting::live::LiveState::recording(cx);
-        if listen && recording.is_none_or(|recording| self.undo_offered(&recording)) {
+        if listen && self.can_record(cx) {
             self.starting = Some(id.clone());
+            toasts::dismiss(RECORDING_MISSED, cx);
         }
         let new_slot = self
             .navigation
@@ -1796,6 +1814,9 @@ impl WorkspaceView {
             &[("has_event_id", serde_json::json!(false))],
         );
         if self.visible_session(cx).as_ref() != Some(&id) {
+            if self.starting.as_ref() == Some(&id) {
+                self.recording_missed(cx);
+            }
             self.start_answered(&id, cx);
             return;
         }
@@ -1816,6 +1837,16 @@ impl WorkspaceView {
                 &[("error", &crate::i18n::service_error(error, cx).0)],
                 cx,
             ),
+            cx,
+        );
+    }
+
+    fn recording_missed(&mut self, cx: &mut Context<Self>) {
+        let message = crate::i18n::t_resolved(RECORDING_MISSED, cx);
+        toasts::show(
+            toasts::Toast::error(message.text)
+                .locale(message.locale)
+                .id(RECORDING_MISSED),
             cx,
         );
     }
@@ -2650,6 +2681,139 @@ pub(super) mod tests {
         });
         assert_eq!(stored_title(&runtime, &id), "Typed early");
         let _ = futures::executor::block_on(runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn a_new_recording_dropped_by_leaving_its_note_says_it_did_not_start(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        for (leave, says) in [
+            ("home", true),
+            ("while the last title saves", true),
+            ("while the last title fails to save", true),
+            ("delete", false),
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let (runtime, workspace, _, cx) = shortcut_workspace(cx, directory.path());
+            cx.update(|_, cx| toasts::install(cx));
+            let (started, _started) = recordings_started(&workspace, cx);
+            let refused = leave == "while the last title fails to save";
+            let queued = refused || leave == "while the last title saves";
+            if queued {
+                workspace.update(cx, |workspace, cx| {
+                    workspace.create_note(false, None, "".into(), cx)
+                });
+                settle(cx, |cx| {
+                    workspace.read_with(cx, |w, cx| w.visible_session(cx).is_some())
+                });
+                workspace.update(cx, |workspace, cx| {
+                    workspace.note.update(cx, |note, cx| {
+                        note.edit_title_draft("Last meeting".into(), cx)
+                    })
+                });
+                if refused {
+                    run_sql(
+                        &runtime,
+                        "CREATE TRIGGER refuse_rename BEFORE UPDATE OF title ON sessions
+                         BEGIN SELECT RAISE(ABORT, 'disk is full'); END",
+                    );
+                }
+            }
+            let release = hold(&runtime);
+            workspace.update(cx, |workspace, cx| {
+                workspace.new_recording(cx);
+                assert_eq!(workspace.pending_create.is_some(), queued);
+            });
+            workspace.update(cx, |workspace, cx| {
+                let Route::Session(id) = workspace.current_route() else {
+                    panic!("no note is open");
+                };
+                if leave == "delete" {
+                    workspace.delete_notes(std::slice::from_ref(&id), false, cx);
+                } else {
+                    workspace.open_route(Route::Home, false, cx);
+                }
+            });
+            release();
+            drain(&runtime);
+            settle(cx, |cx| {
+                workspace.read_with(cx, |w, cx| {
+                    !w.is_creating() && w.pending.is_none() && !w.note.read(cx).is_busy()
+                })
+            });
+            assert_eq!(*started.borrow(), [], "{leave}");
+            assert_eq!(
+                workspace.read_with(cx, |w, _| w.current_route()) == Route::Home,
+                !refused,
+                "{leave}"
+            );
+            assert_eq!(
+                cx.update(|_, cx| toasts::is_showing(RECORDING_MISSED, cx)),
+                says,
+                "{leave}"
+            );
+            if refused {
+                run_sql(&runtime, "DROP TRIGGER refuse_rename");
+            }
+            workspace.update(cx, |workspace, cx| workspace.new_recording(cx));
+            settle(cx, |_| !started.borrow().is_empty());
+            assert!(
+                !cx.update(|_, cx| toasts::is_showing(RECORDING_MISSED, cx)),
+                "{leave}"
+            );
+            let _ = futures::executor::block_on(runtime.shutdown());
+        }
+    }
+
+    #[gpui::test]
+    fn a_title_that_cannot_be_saved_says_the_waiting_recording_did_not_start(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        for listen in [true, false] {
+            let directory = tempfile::tempdir().unwrap();
+            let (runtime, workspace, _, cx) = shortcut_workspace(cx, directory.path());
+            cx.update(|_, cx| toasts::install(cx));
+            let (started, _started) = recordings_started(&workspace, cx);
+            let create = |listen, cx: &mut gpui::VisualTestContext| {
+                workspace.update(cx, |workspace, cx| {
+                    workspace.create_note(listen, None, "".into(), cx)
+                });
+                settle(cx, |cx| {
+                    workspace.read_with(cx, |w, cx| w.visible_session(cx).is_some())
+                });
+                workspace
+                    .read_with(cx, |w, cx| w.visible_session(cx))
+                    .unwrap()
+            };
+            let last = create(false, cx);
+            workspace.update(cx, |workspace, cx| {
+                workspace.note.update(cx, |note, cx| {
+                    note.edit_title_draft("Last meeting".into(), cx)
+                })
+            });
+            run_sql(
+                &runtime,
+                "CREATE TRIGGER refuse_rename BEFORE UPDATE OF title ON sessions
+                 BEGIN SELECT RAISE(ABORT, 'disk is full'); END",
+            );
+            assert_eq!(create(listen, cx), last);
+            assert!(workspace.read_with(cx, |w, cx| w.note.read(cx).has_unsaved_title(cx)));
+            assert_eq!(*started.borrow(), []);
+            assert_eq!(
+                cx.update(|_, cx| toasts::is_showing(RECORDING_MISSED, cx)),
+                listen
+            );
+            run_sql(&runtime, "DROP TRIGGER refuse_rename");
+            let next = create(listen, cx);
+            assert_ne!(next, last);
+            assert_eq!(stored_title(&runtime, &last), "Last meeting");
+            assert_eq!(
+                *started.borrow(),
+                if listen { vec![next] } else { Vec::new() }
+            );
+            assert!(!cx.update(|_, cx| toasts::is_showing(RECORDING_MISSED, cx)));
+            let _ = futures::executor::block_on(runtime.shutdown());
+        }
     }
 
     #[gpui::test]

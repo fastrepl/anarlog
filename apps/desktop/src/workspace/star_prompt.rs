@@ -102,9 +102,10 @@ impl WorkspaceView {
     }
 
     fn star(&mut self, cx: &mut Context<Self>) {
-        if self.star_prompt.starring.is_some() {
+        if self.star_prompt.starring.is_some() || self.star_prompt.due != Some(true) {
             return;
         }
+        crate::telemetry::track("github_star_prompt_clicked", &[]);
         if cx.reduce_motion() {
             self.answer_star_prompt(true, cx);
             return;
@@ -132,9 +133,8 @@ impl WorkspaceView {
         self.star_prompt.due = Some(false);
         self.star_prompt.watch.cancel();
         if star {
-            crate::telemetry::track("github_star_prompt_clicked", &[]);
             cx.open_url(REPOSITORY);
-        } else {
+        } else if self.star_prompt.starring.is_none() {
             crate::telemetry::track("github_star_prompt_dismissed", &[]);
         }
         let write = self.runtime.submit(move |services| async move {
@@ -657,64 +657,161 @@ mod tests {
     #[gpui::test]
     fn star_prompt_stays_answered_after_a_relaunch(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
-        cx.update(crate::ui::theme::UiFonts::init);
-        for (case, button, reduce_motion, dismiss_while_starring, opens) in [
-            ("dismiss", "github-star-prompt-dismiss", false, false, None),
+        let shown = "github_star_prompt_shown";
+        let clicked = "github_star_prompt_clicked";
+        let dismissed = "github_star_prompt_dismissed";
+        for (case, steps, reduce_motion, events, opens) in [
+            (
+                "dismiss",
+                &["dismiss"][..],
+                false,
+                vec![shown, dismissed],
+                None,
+            ),
             (
                 "dismiss while starring",
-                "github-star-prompt-star",
+                &["star", "dismiss"][..],
                 false,
-                true,
+                vec![shown, clicked],
+                None,
+            ),
+            (
+                "repeat presses, then dismiss while starring",
+                &["star", "star", "enter", "space", "dismiss"][..],
+                false,
+                vec![shown, clicked],
+                None,
+            ),
+            (
+                "close the workspace while starring",
+                &["star", "close"][..],
+                false,
+                vec![shown, clicked],
                 None,
             ),
             (
                 "star",
-                "github-star-prompt-star",
+                &["star", "star", "enter", "space"][..],
                 false,
-                false,
+                vec![shown, clicked],
                 Some(REPOSITORY),
             ),
             (
                 "star with reduced motion",
-                "github-star-prompt-star",
+                &["star", "star"][..],
                 true,
+                vec![shown, clicked],
+                Some(REPOSITORY),
+            ),
+            (
+                "share usage data turned on while starring",
+                &["sharing off", "star", "sharing on"][..],
                 false,
+                vec![shown],
+                Some(REPOSITORY),
+            ),
+            (
+                "share usage data turned off while starring",
+                &["star", "sharing off"][..],
+                false,
+                vec![shown, clicked],
                 Some(REPOSITORY),
             ),
         ] {
+            let mut app = cx.new_app();
+            let cx = &mut app;
+            cx.update(crate::ui::theme::UiFonts::init);
             cx.update(|cx| cx.set_reduce_motion(reduce_motion));
+            crate::telemetry::set_thread_telemetry(true);
             let directory = tempfile::tempdir().unwrap();
             let (runtime, ready) = start(directory.path());
             for title in ["Standup", "Planning", "Retro"] {
                 finished(&runtime, title);
             }
+            tracked();
+            let closed = steps.contains(&"close");
             {
                 let (_, cx) = open(cx, &runtime, ready);
                 assert!(card(cx), "{case}");
-                let bounds = cx.debug_bounds(button).unwrap();
-                cx.simulate_click(bounds.center(), Modifiers::none());
-                if button == "github-star-prompt-star" && !reduce_motion {
-                    assert!(card(cx), "{case}: the card stays while the star animates");
-                    assert_eq!(cx.opened_url(), None, "{case}");
-                    if dismiss_while_starring {
-                        let bounds = cx.debug_bounds("github-star-prompt-dismiss").unwrap();
-                        cx.simulate_click(bounds.center(), Modifiers::none());
+                let star = cx.debug_bounds("github-star-prompt-star").unwrap().center();
+                let dismiss = cx
+                    .debug_bounds("github-star-prompt-dismiss")
+                    .unwrap()
+                    .center();
+                for (index, step) in steps.iter().enumerate() {
+                    match *step {
+                        "star" => cx.simulate_click(star, Modifiers::none()),
+                        "dismiss" => cx.simulate_click(dismiss, Modifiers::none()),
+                        "enter" | "space" => press(cx, step),
+                        "close" => cx.update(|window, _| window.remove_window()),
+                        "sharing off" => crate::telemetry::set_thread_telemetry(false),
+                        "sharing on" => crate::telemetry::set_thread_telemetry(true),
+                        _ => unreachable!(),
                     }
-                    finish_starring(cx);
+                    if index == 0 && *step == "star" && !reduce_motion {
+                        assert!(card(cx), "{case}: the card stays while the star animates");
+                        assert_eq!(cx.opened_url(), None, "{case}");
+                    }
                 }
-                assert!(!card(cx), "{case}");
+                finish_starring(cx);
+                if !closed {
+                    assert!(!card(cx), "{case}");
+                }
                 assert_eq!(cx.opened_url().as_deref(), opens, "{case}");
+                assert_eq!(tracked(), events, "{case}");
+                if closed {
+                    assert!(!answered(&runtime), "{case}");
+                } else {
+                    wait_until(cx.executor(), "the stored answer", || answered(&runtime));
+                }
                 shut_down(&runtime, cx);
             }
+            crate::telemetry::set_thread_telemetry(true);
             let (runtime, ready) = start(directory.path());
             let (workspace, cx) = open(cx, &runtime, ready);
             assert_eq!(
                 workspace.read_with(cx, |workspace, _| workspace.star_prompt.due),
-                Some(false),
+                Some(closed),
                 "{case}"
             );
-            assert!(!card(cx), "{case}");
+            assert_eq!(
+                card(cx),
+                closed,
+                "{case}: only an unfinished star asks again"
+            );
+            assert_eq!(
+                tracked(),
+                if closed { vec![shown] } else { vec![] },
+                "{case}"
+            );
             shut_down(&runtime, cx);
+            app.quit();
         }
+    }
+
+    fn answered(runtime: &RuntimeHandle) -> bool {
+        block_on(crate::product::local::data::setting_value(
+            runtime,
+            super::ANSWERED_KEY.into(),
+        ))
+        .unwrap()
+        .is_some()
+    }
+
+    fn tracked() -> Vec<String> {
+        crate::telemetry::take_tracked()
+            .into_iter()
+            .filter(|event| event.starts_with("github_star_prompt"))
+            .collect()
+    }
+
+    fn press(cx: &mut VisualTestContext, key: &'static str) {
+        let keystroke = Keystroke::parse(key).unwrap();
+        cx.simulate_event(KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        cx.simulate_event(KeyUpEvent { keystroke });
     }
 }

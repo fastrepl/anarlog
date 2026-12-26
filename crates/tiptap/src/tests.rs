@@ -140,6 +140,14 @@ fn test_tiptap_to_markdown() {
 }
 
 #[test]
+fn test_ordered_list_numbers_repeated_items_in_sequence() {
+    let markdown = "1. Repeat\n2. Repeat\n3. Other\n4. Repeat\n";
+    let document = md_to_tiptap_json(markdown).unwrap();
+
+    assert_eq!(to_md(document), markdown);
+}
+
+#[test]
 fn test_task_list() {
     let json = serde_json::json!({
         "type": "doc",
@@ -756,6 +764,34 @@ fn test_roundtrip_lists() {
 }
 
 #[test]
+fn test_roundtrip_ordered_list_at_marker_digit_limit() {
+    let list = |items: [&str; 3]| {
+        serde_json::json!({
+            "type": "doc",
+            "content": [{
+                "type": "orderedList",
+                "attrs": { "start": 999_999_998 },
+                "content": items.map(|text| serde_json::json!({
+                    "type": "listItem",
+                    "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": text }] }]
+                }))
+            }]
+        })
+    };
+
+    let distinct = list(["One", "Two", "Three"]);
+    assert_eq!(
+        to_md(distinct.clone()),
+        "999999998. One\n999999999. Two\n999999999. Three\n"
+    );
+
+    for document in [distinct, list(["Repeat"; 3])] {
+        let markdown = tiptap_json_to_md(&document).unwrap();
+        assert_eq!(md_to_tiptap_json(&markdown).unwrap(), document);
+    }
+}
+
+#[test]
 fn test_roundtrip_task_list() {
     let md = "- [ ] Task 1\n- [x] Task 2\n- [ ] Task 3";
     let json = md_to_tiptap_json(md).unwrap();
@@ -777,6 +813,61 @@ fn test_roundtrip_blockquote() {
     let json = md_to_tiptap_json(md).unwrap();
     let result = to_md(json);
     assert_eq!(result.trim(), md);
+}
+
+#[test]
+fn test_roundtrip_keeps_code_text_and_task_state() {
+    let task = |text: &str, checked: bool| {
+        serde_json::json!({
+            "type": "taskList",
+            "content": [{
+                "type": "taskItem",
+                "attrs": { "checked": checked },
+                "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": text }] }]
+            }]
+        })
+    };
+    let document = serde_json::json!({
+        "type": "doc",
+        "content": [
+            {
+                "type": "codeBlock",
+                "attrs": { "language": "yaml" },
+                "content": [{ "type": "text", "text": "steps:\n- build\n- grep '\\.rs$'" }]
+            },
+            {
+                "type": "paragraph",
+                "content": [{ "type": "text", "text": r"C:\_tmp\", "marks": [{ "type": "code" }] }]
+            },
+            { "type": "blockquote", "content": [task("Quoted", true)] },
+            task("Send the deck", false)
+        ]
+    });
+
+    let markdown = tiptap_json_to_md(&document).unwrap();
+
+    assert_eq!(md_to_tiptap_json(&markdown).unwrap(), document);
+}
+
+#[test]
+fn test_task_starting_with_heading_keeps_checkbox() {
+    let markdown = to_md(serde_json::json!({
+        "type": "doc",
+        "content": [{
+            "type": "taskList",
+            "content": [{
+                "type": "taskItem",
+                "attrs": { "checked": true },
+                "content": [{
+                    "type": "heading",
+                    "attrs": { "level": 2 },
+                    "content": [{ "type": "text", "text": "Ship release" }]
+                }]
+            }]
+        }]
+    }));
+
+    assert_eq!(markdown, "- [x] ## Ship release\n");
 }
 
 #[test]

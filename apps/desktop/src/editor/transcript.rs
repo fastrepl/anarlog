@@ -3525,6 +3525,7 @@ impl TranscriptView {
             Some(("meeting/RefreshIcon.svg", 16.)),
             true,
         )
+        .aria_description(crate::i18n::t(RETRY_DESCRIPTION, cx))
         .debug_selector(|| "transcript-retry".into())
         .relative()
         .child(crate::application::toasts::stands_in_for(retry_toast_id(

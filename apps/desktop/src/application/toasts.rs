@@ -322,7 +322,13 @@ struct WindowStacks(Vec<(AnyWindowHandle, WeakEntity<Toasts>)>);
 impl Global for WindowStacks {}
 
 #[derive(Default)]
-struct KeptClear(RefCell<HashMap<WindowId, Vec<Bounds<Pixels>>>>);
+struct KeptClear(RefCell<HashMap<WindowId, Kept>>);
+
+#[derive(Default)]
+struct Kept {
+    controls: Vec<Bounds<Pixels>>,
+    side_panel: Option<Bounds<Pixels>>,
+}
 
 impl Global for KeptClear {}
 
@@ -353,17 +359,25 @@ pub fn stands_in_for(id: impl Into<SharedString>) -> impl IntoElement {
 }
 
 pub fn keep_clear() -> impl IntoElement {
+    keep(|kept, bounds| kept.controls.push(bounds))
+}
+
+pub fn keep_beside() -> impl IntoElement {
+    keep(|kept, bounds| kept.side_panel = Some(bounds))
+}
+
+fn keep(record: impl FnOnce(&mut Kept, Bounds<Pixels>) + 'static) -> impl IntoElement {
     canvas(
-        |bounds, window, cx| {
+        move |bounds, window, cx| {
             let bounds = bounds.intersect(&window.content_mask().bounds);
             if !bounds.is_empty()
                 && let Some(kept) = cx.try_global::<KeptClear>()
             {
-                kept.0
-                    .borrow_mut()
-                    .entry(window.window_handle().window_id())
-                    .or_default()
-                    .push(bounds);
+                let mut kept = kept.0.borrow_mut();
+                record(
+                    kept.entry(window.window_handle().window_id()).or_default(),
+                    bounds,
+                );
             }
         },
         |_, _, _, _| {},
@@ -1590,7 +1604,8 @@ impl Render for Toasts {
                     });
                 }
                 stack.map(|mut stack| {
-                    let corner = bounds.bottom_right() - point(EDGE, bottom_gap(bounds, kept));
+                    let area = resting_area(bounds, &kept);
+                    let corner = area.bottom_right() - point(EDGE, bottom_gap(area, kept.controls));
                     let size = stack.layout_as_root(gpui::AvailableSpace::min_size(), window, cx);
                     stack.prepaint_at(corner - point(size.width, size.height), window, cx);
                     stack
@@ -1607,9 +1622,21 @@ impl Render for Toasts {
     }
 }
 
+fn resting_area(area: Bounds<Pixels>, kept: &Kept) -> Bounds<Pixels> {
+    kept.side_panel
+        .map(|panel| Bounds::from_corners(area.origin, point(panel.left(), area.bottom())))
+        .filter(|beside| {
+            beside.size.width >= COLLAPSIBLE_WIDTH + EDGE * 2.
+                && bottom_gap(*beside, kept.controls.clone()) == EDGE
+        })
+        .unwrap_or(area)
+}
+
 fn bottom_gap(area: Bounds<Pixels>, mut kept: Vec<Bounds<Pixels>>) -> Pixels {
     let reach = area.right() - EDGE - COLLAPSIBLE_WIDTH;
-    kept.retain(|kept| kept.right() > reach && kept.top() < area.bottom());
+    kept.retain(|kept| {
+        kept.right() > reach && kept.left() < area.right() && kept.top() < area.bottom()
+    });
     kept.sort_by(|a, b| f32::from(b.bottom()).total_cmp(&f32::from(a.bottom())));
     kept.into_iter()
         .fold(EDGE, |gap, kept| {

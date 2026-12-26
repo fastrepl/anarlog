@@ -102,6 +102,10 @@ pub(crate) fn consent_test_guard() -> std::sync::MutexGuard<'static, ()> {
 }
 
 pub fn telemetry_enabled() -> bool {
+    #[cfg(test)]
+    if let Some(enabled) = THREAD_TELEMETRY.with(std::cell::Cell::get) {
+        return enabled;
+    }
     TELEMETRY_ENABLED.load(Ordering::SeqCst)
 }
 
@@ -342,7 +346,28 @@ pub fn capture_operational_error_with_status_and_code(
 }
 
 pub fn track(event: impl Into<String>, props: &[(&str, Value)]) {
+    let event = event.into();
+    #[cfg(test)]
+    if telemetry_enabled() {
+        TRACKED.with(|tracked| tracked.borrow_mut().push(event.clone()));
+    }
     analytics::track(event, props);
+}
+
+#[cfg(test)]
+thread_local! {
+    static THREAD_TELEMETRY: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    static TRACKED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+pub(crate) fn set_thread_telemetry(enabled: bool) {
+    THREAD_TELEMETRY.with(|telemetry| telemetry.set(Some(enabled)));
+}
+
+#[cfg(test)]
+pub(crate) fn take_tracked() -> Vec<String> {
+    TRACKED.with(|tracked| std::mem::take(&mut *tracked.borrow_mut()))
 }
 
 pub fn set_properties(set: Map<String, Value>, set_once: Map<String, Value>) {

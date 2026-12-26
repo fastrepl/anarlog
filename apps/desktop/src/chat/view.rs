@@ -497,7 +497,10 @@ pub fn overlay(
                 if with_field {
                     button.rounded_l(radius::FULL)
                 } else {
-                    button.max_w_full().rounded(radius::FULL)
+                    button
+                        .max_w_full()
+                        .rounded(radius::FULL)
+                        .child(crate::application::toasts::keep_clear())
                 }
             });
             let slides = with_field && matches!(route, Route::Session(_));
@@ -524,13 +527,15 @@ pub fn overlay(
                     .flex_col()
                     .justify_end()
                     .items_center()
-                    .child(
-                        cta_column()
-                            .absolute()
-                            .bottom_0()
-                            .h(px(FLOATING_BOTTOM + FIELD_HEIGHT) + lift)
-                            .child(crate::application::toasts::keep_clear()),
-                    )
+                    .when(with_field, |dock| {
+                        dock.child(
+                            cta_column()
+                                .absolute()
+                                .bottom_0()
+                                .h(px(FLOATING_BOTTOM + FIELD_HEIGHT) + lift)
+                                .child(crate::application::toasts::keep_clear()),
+                        )
+                    })
                     .child(
                         cta_column()
                             .relative()
@@ -2356,7 +2361,11 @@ impl Render for ChatView {
             .flex_col()
             .min_h_0()
             .overflow_hidden()
-            .when(right, |view| view.size_full())
+            .when(right, |view| {
+                view.relative()
+                    .size_full()
+                    .child(crate::application::toasts::keep_beside())
+            })
             .when(!right, |view| view.max_h_full())
             .text_color(colors.card_foreground)
             .on_drop(
