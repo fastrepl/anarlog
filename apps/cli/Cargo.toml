@@ -11,6 +11,7 @@ path = "src/main.rs"
 anlg-agent-access = { workspace = true }
 anlg-db-app = { workspace = true }
 anlg-db-core = { workspace = true }
+anlg-http = { workspace = true, features = ["client"] }
 anlg-storage = { workspace = true }
 anlg-supabase-auth = { workspace = true }
 anlg-user-error = { workspace = true }

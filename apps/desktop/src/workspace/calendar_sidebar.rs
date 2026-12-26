@@ -65,7 +65,9 @@ impl Provider {
     }
 
     pub fn visible() -> &'static [Self] {
-        if cfg!(target_os = "macos") {
+        if crate::device_only::is_enforced() {
+            &[]
+        } else if cfg!(target_os = "macos") {
             &[Self::Apple, Self::Google, Self::Outlook]
         } else {
             &[Self::Google, Self::Outlook]

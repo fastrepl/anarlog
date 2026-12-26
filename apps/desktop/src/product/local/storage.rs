@@ -28,6 +28,7 @@ pub struct PreparedMove {
 
 impl PreparedMove {
     pub fn prepare(source: &Path, destination: &Path, cancel: &CancellationToken) -> Result<Self> {
+        crate::device_only::check_storage(destination)?;
         let source = source.canonicalize().map_err(failure)?;
         let destination = if destination.exists() {
             destination.canonicalize().map_err(failure)?

@@ -644,6 +644,11 @@ pub const APP_MIGRATION_STEPS: &[anlg_db_migrate::MigrationStep] = &[
         sql: include_str!("../migrations/20261219100000_note_home_folder_rules.sql"),
     },
     anlg_db_migrate::MigrationStep {
+        id: "20261222090000_device_only_note_homes",
+        scope: anlg_db_migrate::MigrationScope::Plain,
+        sql: include_str!("../migrations/20261222090000_device_only_note_homes.sql"),
+    },
+    anlg_db_migrate::MigrationStep {
         id: "20261224000000_session_meeting_kinds",
         scope: anlg_db_migrate::MigrationScope::Plain,
         sql: include_str!("../migrations/20261224000000_session_meeting_kinds.sql"),

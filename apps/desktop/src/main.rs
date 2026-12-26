@@ -47,24 +47,12 @@ fn main() -> anyhow::Result<()> {
     );
     let (storage, database, login_profile) = match mode {
         Mode::Sandbox(launch_profile) => {
-            let pointer = launch_profile.with_extension("storage.json");
-            let profile = if pointer.exists() {
-                let path: PathBuf = serde_json::from_slice(&std::fs::read(&pointer)?)?;
-                anyhow::ensure!(
-                    path.is_absolute() && path.is_dir(),
-                    "Stored native profile location is not available"
-                );
-                path
-            } else {
-                launch_profile.clone()
-            };
-            let database = profile.join("library.sqlite");
-            let storage = Storage {
-                channel: None,
-                root: profile.clone(),
-                database_dir: profile,
-                pointer: Some(pointer),
-            };
+            let storage = Storage::sandbox(
+                &launch_profile,
+                desktop_gpui::device_only::permits_launch_path,
+            )
+            .inspect_err(|_| desktop_gpui::platform::windows::attach_parent_console())?;
+            let database = storage.root.join("library.sqlite");
             (storage, database, launch_profile)
         }
         Mode::Channel(channel) => {
@@ -75,6 +63,10 @@ fn main() -> anyhow::Result<()> {
             (storage, locations.database(), root)
         }
     };
+    desktop_gpui::device_only::enforce(&storage);
+    let reporting_channel = storage
+        .channel
+        .filter(|_| !desktop_gpui::device_only::is_enforced());
     #[cfg(target_os = "macos")]
     let Some(_instance) =
         desktop_gpui::platform::macos_instance::claim(&storage.database_dir, package::channel())
@@ -100,7 +92,7 @@ fn main() -> anyhow::Result<()> {
         desktop_gpui::telemetry::set_telemetry_enabled(telemetry);
         desktop_gpui::telemetry::set_crash_reporting_enabled(crash);
     }
-    let sentry_guard = desktop_gpui::telemetry::init_sentry(storage.channel);
+    let sentry_guard = desktop_gpui::telemetry::init_sentry(reporting_channel);
     let fmt_filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn"));
     let sentry_filter = tracing_subscriber::EnvFilter::try_from_default_env()
@@ -113,7 +105,7 @@ fn main() -> anyhow::Result<()> {
         )
         .with(desktop_gpui::telemetry::sentry_tracing_layer().with_filter(sentry_filter))
         .init();
-    desktop_gpui::telemetry::init_analytics(storage.channel, storage.shipping_store());
+    desktop_gpui::telemetry::init_analytics(reporting_channel, storage.shipping_store());
     let events = NativeEvents::default();
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     let Some(instance) = desktop_gpui::platform::single_instance::claim(&storage.root, &urls, {
@@ -146,7 +138,7 @@ fn main() -> anyhow::Result<()> {
         return Ok(());
     }
     events.open_urls(urls);
-    let startup = match storage.channel {
+    let mut startup = match storage.channel {
         Some(channel) => Startup {
             takeover: Some(anlg_desktop_identity::takeover::Takeover {
                 version: package::VERSION.into(),
@@ -157,6 +149,11 @@ fn main() -> anyhow::Result<()> {
         },
         None => Startup::default(),
     };
+    if desktop_gpui::device_only::is_enforced() {
+        startup.refusal = desktop_gpui::device_only::policy_error().map(str::to_owned);
+        startup.permits_folder = Some(desktop_gpui::device_only::permits_folder);
+        startup.extra_service_jobs = desktop_gpui::meeting::device_queue::PLACES;
+    }
     let language = desktop_gpui::application::saved_language(&database);
     let (runtime, ready) = RuntimeHandle::start_with(Profile { database }, startup)?;
     let lock = desktop_gpui::application::lock::StartupLock::request(&runtime);

@@ -681,7 +681,7 @@ fn http_client(url: &reqwest::Url) -> Option<&'static reqwest::Client> {
     let loopback = url.host_str().is_some_and(anlg_http::is_loopback_host);
     if loopback { &LOOPBACK_CLIENT } else { &CLIENT }
         .get_or_init(|| {
-            let builder = reqwest::Client::builder()
+            let builder = anlg_http::client_builder()
                 .user_agent(ANARLOG_USER_AGENT)
                 .timeout(REQUEST_TIMEOUT)
                 .redirect(reqwest::redirect::Policy::none());

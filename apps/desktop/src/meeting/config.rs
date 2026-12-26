@@ -40,6 +40,8 @@ pub enum Setup {
     Plan,
     ApiKey,
     Model,
+    DeviceModel,
+    DeviceRecordings,
 }
 
 impl Setup {
@@ -56,6 +58,8 @@ impl Setup {
             Self::Model => {
                 "Your on-device transcription model isn't downloaded yet. Download it in Settings."
             }
+            Self::DeviceModel => crate::device_only::NO_TRANSCRIPTION_MODEL,
+            Self::DeviceRecordings => crate::device_only::RECORDINGS_OFF,
         }
     }
 
@@ -77,6 +81,8 @@ impl Setup {
             Self::Plan,
             Self::ApiKey,
             Self::Model,
+            Self::DeviceModel,
+            Self::DeviceRecordings,
         ]
         .into_iter()
         .find(|setup| setup.message() == message.as_ref())
@@ -266,14 +272,29 @@ impl ProviderServices {
         if matches!(kind, ProviderKind::Stt) {
             model = crate::product::provider_catalog::stt_model(&provider, &model).into();
         }
-        if provider.is_empty() || model.is_empty() {
+        if provider.is_empty() || model.is_empty() && !anlg_http::is_device_only() {
             return Err(match kind {
                 ProviderKind::Stt => Setup::Provider.into(),
                 ProviderKind::Llm => failure(NO_PROVIDER),
             });
         }
+        if !anlg_http::is_device_only() {
+            return self
+                .connect(preferences, kind, provider, model, batch)
+                .await;
+        }
+        if !crate::device_only::is_installed(kind, &model) {
+            return Err(crate::device_only::missing(kind));
+        }
         self.connect(preferences, kind, provider, model, batch)
             .await
+            .map_err(|error| {
+                if matches!(error, ServiceError::Cancelled) {
+                    return error;
+                }
+                tracing::warn!(%error, "an installed model could not be started");
+                crate::device_only::missing(kind)
+            })
     }
 
     async fn connect(
@@ -450,6 +471,9 @@ impl ProviderServices {
 
     pub async fn capture(&self, session: SessionId) -> Result<CaptureConfig> {
         let preferences = preferences(&self.runtime).await?;
+        if crate::device_only::recordings_off(&preferences.values) {
+            return Err(Setup::DeviceRecordings.into());
+        }
         let retention = Retention::from_setting(preferences.value("audio_retention"))?;
         let (connection, setup, substituted) = match self
             .connection(&preferences, ProviderKind::Stt, false)
@@ -539,6 +563,9 @@ impl ProviderServices {
         preferences: &Preferences,
         batch: bool,
     ) -> Option<Connection> {
+        if crate::device_only::is_enforced() {
+            return None;
+        }
         let installed = (self.on_device)().await.installed_stt_models;
         let live_only = !batch
             && Retention::from_setting(preferences.value("audio_retention"))

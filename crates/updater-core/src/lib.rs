@@ -288,7 +288,7 @@ impl UpdateChecker {
     }
 
     fn client_builder(&self) -> Result<ClientBuilder> {
-        let mut builder = ClientBuilder::new().user_agent(UPDATER_USER_AGENT);
+        let mut builder = anlg_http::client_builder().user_agent(UPDATER_USER_AGENT);
         if let Some(timeout) = self.config.timeout {
             builder = builder.timeout(timeout);
         }

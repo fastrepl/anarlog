@@ -67,6 +67,7 @@ impl Default for ExportOptions {
 }
 
 pub fn export(meeting: &CanonicalMeeting, options: &ExportOptions, path: &Path) -> Result<()> {
+    crate::device_only::check_export(path)?;
     let parent = path
         .parent()
         .ok_or_else(|| failure("Export path has no parent"))?;

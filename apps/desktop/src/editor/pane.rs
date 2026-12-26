@@ -7018,7 +7018,10 @@ impl Render for EditorPane {
             )
             .when(!self.message.is_empty(), |container| {
                 container.child(crate::chat::note_width(
-                    div().p_2().text_sm().child(self.message.clone()),
+                    div()
+                        .p_2()
+                        .text_sm()
+                        .child(crate::device_only::display(self.message.clone(), cx)),
                     self.full_width,
                 ))
             })

@@ -20,7 +20,8 @@ fn timing() -> Option<&'static Timing> {
             let file = PathBuf::from(target);
             Some(Timing {
                 start: Instant::now(),
-                file: file.is_absolute().then_some(file),
+                file: (file.is_absolute() && crate::device_only::permits_launch_path(&file))
+                    .then_some(file),
             })
         })
         .as_ref()

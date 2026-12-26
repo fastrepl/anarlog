@@ -1042,6 +1042,15 @@ impl ApplicationView {
     pub fn native_tick(&mut self, cx: &mut Context<Self>) {
         self.sync_recording_title(cx);
         self.poll_downloads(cx);
+        if crate::device_only::take_refused_link() {
+            let message = crate::i18n::t_resolved(anlg_http::REFUSED, cx);
+            let toast = toasts::Toast::info(message.text).locale(message.locale);
+            toasts::show(toast.id("link-refused"), cx);
+        }
+        if let Some(window) = crate::device_only::take_refused_drop() {
+            let message = crate::device_only::FILE_ELSEWHERE;
+            toasts::show_for(window, toasts::Toast::error(message).id(message), cx);
+        }
         let Some(services) = &self.services else {
             return;
         };

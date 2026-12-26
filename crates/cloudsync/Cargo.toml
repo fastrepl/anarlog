@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+anlg-http = { workspace = true }
 dirs = { workspace = true }
 futures-util = { workspace = true }
 libsqlite3-sys = "0.35"

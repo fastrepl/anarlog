@@ -23,6 +23,23 @@ pub fn compute_default_base_in(data_dir: &Path, bundle_id: &str, is_debug: bool)
     data_dir.join(resolve_app_folder(data_dir, bundle_id, is_debug))
 }
 
+#[cfg(target_os = "windows")]
+pub fn machine_dir() -> std::io::Result<PathBuf> {
+    use windows::Win32::{
+        System::Com::CoTaskMemFree,
+        UI::Shell::{FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, SHGetKnownFolderPath},
+    };
+
+    // SAFETY: Windows allocates the returned string, which is read before it is freed once.
+    let program_files = unsafe {
+        let folder = SHGetKnownFolderPath(&FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, None)?;
+        let path = folder.to_string();
+        CoTaskMemFree(Some(folder.as_ptr().cast()));
+        path.map_err(std::io::Error::other)?
+    };
+    Ok(PathBuf::from(program_files).join("Anarlog"))
+}
+
 fn resolve_app_folder<'a>(data_dir: &Path, bundle_id: &'a str, is_debug: bool) -> &'a str {
     if is_debug || matches!(bundle_id, STAGING_BUNDLE_ID | NIGHTLY_BUNDLE_ID) {
         bundle_id

@@ -64,6 +64,10 @@ both folders, and it never moves, copies or deletes files itself. A recorded fol
 missing or is the data folder itself has nothing to move, so the run opens the data folder as
 shipping does.
 
+Under the device-only network policy, a recorded folder that isn't on one of the computer's own
+drives stops the start before the library is opened. The run decides from the path alone, since
+looking for the folder would contact its server, so a folder that no longer exists is refused too.
+
 The first channel launch that opens the library writes `gpui-takeover.json` in the channel's
 data folder and never rewrites it (`anlg_desktop_identity::takeover`):
 

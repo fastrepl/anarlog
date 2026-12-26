@@ -135,7 +135,7 @@ anlg-export-core = { workspace = true }
 anlg-fs-sync-core = { workspace = true }
 anlg-hooks = { workspace = true }
 anlg-host = { workspace = true }
-anlg-http = { workspace = true }
+anlg-http = { workspace = true, features = ["client"] }
 anlg-language = { workspace = true }
 anlg-listener-core = { workspace = true }
 anlg-listener2-core = { workspace = true }

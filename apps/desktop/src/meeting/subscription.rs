@@ -1884,7 +1884,7 @@ fn credential_from_token_response(
 }
 
 fn oauth_client() -> Result<reqwest::Client> {
-    let client = reqwest::Client::builder()
+    let client = anlg_http::client_builder()
         .user_agent(ANARLOG_USER_AGENT)
         .timeout(OAUTH_HTTP_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none());

@@ -314,13 +314,31 @@ impl WorkspaceView {
                         Err(error) => error.to_string(),
                     });
                 }
-                Ok::<_, desktop_runtime::ServiceError>(messages.join(" · "))
+                Ok::<_, desktop_runtime::ServiceError>(messages)
             }
             .await;
             let _ = this.update(cx, |this, cx| match result {
-                Ok(message) if !message.is_empty() => crate::application::toasts::info(message, cx),
+                Ok(messages) => {
+                    let shown = messages
+                        .iter()
+                        .map(|message| crate::i18n::message_resolved(message, cx))
+                        .collect::<Vec<_>>();
+                    let locale = match shown.as_slice() {
+                        [(_, first), rest @ ..] if rest.iter().all(|(_, next)| next == first) => {
+                            first
+                        }
+                        _ => crate::i18n::SOURCE_LOCALE,
+                    };
+                    let message = shown
+                        .iter()
+                        .map(|(text, _)| text.as_str())
+                        .collect::<Vec<_>>();
+                    let message = message.join(" · ");
+                    if !message.is_empty() {
+                        crate::application::toasts::localized_info((message, locale), cx)
+                    }
+                }
                 Err(error) => this.set_status(crate::i18n::service_error(&error, cx), cx),
-                _ => {}
             });
         })
         .detach();

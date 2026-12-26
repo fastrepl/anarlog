@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use anlg_storage::local_path::is_on_this_computer;
 use anlg_supabase_auth::session::Session;
 
 use crate::{Error, Result};
@@ -48,17 +49,22 @@ pub(super) struct AuthStore {
     use_windows_data_protection: bool,
 }
 
+fn check_override(path: &Path, is_device_only: bool) -> Result<()> {
+    let refusal = if !path.is_absolute() {
+        "ANARLOG_AUTH_PATH must be an absolute path"
+    } else if is_device_only && !is_on_this_computer(path) {
+        "Your organization keeps Anarlog on this computer. Set ANARLOG_AUTH_PATH to a file on one of this computer's own drives."
+    } else {
+        return Ok(());
+    };
+    Err(Error::operation("resolve auth storage", refusal))
+}
+
 impl AuthStore {
     pub(super) fn new(bundle_id: &str) -> Result<Self> {
         let override_path = std::env::var_os("ANARLOG_AUTH_PATH").map(PathBuf::from);
-        if override_path
-            .as_ref()
-            .is_some_and(|path| !path.is_absolute())
-        {
-            return Err(Error::operation(
-                "resolve auth storage",
-                "ANARLOG_AUTH_PATH must be an absolute path",
-            ));
+        if let Some(path) = &override_path {
+            check_override(path, anlg_http::is_device_only())?;
         }
         let path = match override_path.as_ref() {
             Some(path) => path.clone(),

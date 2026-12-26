@@ -1,5 +1,15 @@
 use std::future::Future;
 
+mod ceiling;
+#[cfg(feature = "client")]
+mod client;
+
+pub use ceiling::{
+    OwnServer, REFUSED, is_device_only, own_server, permits, restrict_to_this_device,
+};
+#[cfg(feature = "client")]
+pub use client::{client_builder, client_builder_for};
+
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
 pub const ANARLOG_USER_AGENT: &str = "Anarlog";

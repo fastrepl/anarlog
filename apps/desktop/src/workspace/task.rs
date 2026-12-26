@@ -210,7 +210,9 @@ impl Github for PublicGithub {
     fn get(&self, path: String) -> BoxFuture<'static, Result<Value>> {
         let reply = self.0.abandonable_service(move |_| async move {
             let failed = |error: reqwest::Error| ServiceError::Failed(error.to_string().into());
-            let response = reqwest::Client::new()
+            let response = anlg_http::client_builder()
+                .build()
+                .map_err(failed)?
                 .get(format!("https://api.github.com{path}"))
                 .header("accept", "application/vnd.github+json")
                 .header("user-agent", "anarlog-desktop")

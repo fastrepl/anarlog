@@ -19,6 +19,8 @@ const SETUP_CODES: &[(&str, &str)] = &[
     (NO_LOCAL_MODEL_FILE, "model_not_downloaded"),
     (MODEL_NOT_DOWNLOADED, "model_not_downloaded"),
     (Setup::Model.message(), "model_not_downloaded"),
+    (Setup::DeviceModel.message(), "model_not_downloaded"),
+    (Setup::DeviceRecordings.message(), "needs_saved_audio"),
     (NEEDS_APPLE_SILICON, "model_unavailable"),
     (MISSING_BASE_URL, "missing_base_url"),
     (NVIDIA_ONE_LANGUAGE, "unsupported_language"),

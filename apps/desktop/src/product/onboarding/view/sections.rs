@@ -1301,6 +1301,13 @@ impl OnboardingView {
     }
 
     fn final_description(&self, colors: &Theme, cx: &App) -> AnyElement {
+        if crate::device_only::is_enforced() {
+            return i18n::t(
+                "Your organization keeps Anarlog on this computer, so there's nothing to connect.",
+                cx,
+            )
+            .into_any_element();
+        }
         let social = |id: &'static str, path: &'static str, size: f32, url: &'static str| {
             div()
                 .id(id)

@@ -136,7 +136,7 @@ impl AutomationClient {
         {
             return Err(failure("Automation API requires HTTPS"));
         }
-        let client = Client::builder()
+        let client = anlg_http::client_builder()
             .timeout(Duration::from_secs(30))
             .redirect(reqwest::redirect::Policy::none())
             .build()
@@ -443,6 +443,15 @@ pub fn run(
         if client.is_none() && steps.iter().any(|step| step["type"] != "markdown_export") {
             record(RunEvent::Record("error", "Sign in to run this automation".into())).await?;
             return Err(failure("Sign in to run this automation"));
+        }
+        let refused = steps
+            .iter()
+            .filter(|step| step["type"] == "markdown_export")
+            .filter_map(|step| step["directory"].as_str())
+            .find_map(|directory| crate::device_only::check_export(Path::new(directory)).err());
+        if let Some(error) = refused {
+            record(RunEvent::Record("error", error.to_string())).await?;
+            return Err(error);
         }
         let quitting = || database.shutdown_requested.is_cancelled();
         if quitting() {
@@ -1991,6 +2000,7 @@ fn write_export(step: &Value, export: &MeetingExport) -> Result<String> {
         .as_str()
         .filter(|directory| !directory.trim().is_empty())
         .ok_or_else(|| failure("Choose an export directory"))?;
+    crate::device_only::check_export(Path::new(directory))?;
     let options = &step["options"];
     let include = |key| options[key].as_bool().unwrap_or(true);
     let mut filtered = export.clone();

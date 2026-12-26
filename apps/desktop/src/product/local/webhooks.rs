@@ -238,7 +238,7 @@ async fn deliver(
     body: &str,
     delivery_id: &str,
 ) -> WebhookDelivery {
-    let mut client = reqwest::Client::builder()
+    let mut client = anlg_http::client_builder()
         .user_agent(ANARLOG_USER_AGENT)
         .timeout(Duration::from_secs(10));
     let loopback = |url: &reqwest::Url| url.host_str().is_some_and(anlg_http::is_loopback_host);

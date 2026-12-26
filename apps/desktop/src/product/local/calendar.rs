@@ -1166,7 +1166,7 @@ impl CalendarService {
         );
         let client = anlg_api_client::Client::new_with_client(
             &self.api_base,
-            reqwest::Client::builder()
+            anlg_http::client_builder()
                 .default_headers(headers)
                 .timeout(std::time::Duration::from_secs(30))
                 .build()

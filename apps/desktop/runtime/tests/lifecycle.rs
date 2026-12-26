@@ -249,6 +249,56 @@ async fn shipping_data_with_an_unfinished_storage_move_stays_closed_and_untouche
 }
 
 #[tokio::test]
+async fn a_storage_folder_off_this_computer_is_refused_whether_or_not_it_can_be_reached() {
+    for reachable in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("base");
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::create_dir_all(&base).unwrap();
+        if reachable {
+            std::fs::create_dir_all(elsewhere.join("sessions/s1")).unwrap();
+            std::fs::write(elsewhere.join("sessions/s1/audio.wav"), "custom").unwrap();
+        }
+        let config = json!({ "vault_path": elsewhere, "theme": "dark" }).to_string();
+        std::fs::write(base.join("global.json"), &config).unwrap();
+        let start = |permits_folder| {
+            RuntimeHandle::start_with(
+                Profile {
+                    database: base.join("app.db"),
+                },
+                Startup {
+                    permits_folder,
+                    ..Startup::shipping(base.clone(), "com.hyprnote.stable")
+                },
+            )
+            .unwrap()
+        };
+
+        let (runtime, ready) = start(Some(|_| false));
+        assert!(ready.receive().await.is_err());
+        assert_eq!(
+            *runtime.startup().borrow(),
+            StartupStatus::MoveFromElsewhere(anlg_desktop_identity::vault::UnfinishedMove {
+                from: elsewhere.clone(),
+                to: base.clone(),
+            })
+        );
+        assert_eq!(std::fs::read_dir(&base).unwrap().count(), 1);
+        assert_eq!(
+            std::fs::read_to_string(base.join("global.json")).unwrap(),
+            config
+        );
+        assert_eq!(elsewhere.join("sessions/s1/audio.wav").exists(), reachable);
+
+        let (runtime, ready) = start(Some(|_| true));
+        assert_eq!(ready.receive().await.is_err(), reachable);
+        if !reachable {
+            runtime.shutdown().await.unwrap();
+        }
+    }
+}
+
+#[tokio::test]
 async fn dropping_the_last_handle_releases_the_profile_while_a_service_waits() {
     let dir = tempfile::tempdir().unwrap();
     let profile = Profile {
@@ -869,4 +919,61 @@ async fn service_backpressure_is_independent_and_accepted_jobs_drain_after_shutd
     }
     assert_eq!(runtime.metrics().queued, 0);
     assert!(runtime.metrics().busy >= 1);
+}
+
+#[tokio::test]
+async fn a_refused_start_leaves_the_library_untouched() {
+    let dir = tempfile::tempdir().unwrap();
+    let database = dir.path().join("app.db");
+    std::fs::write(&database, "existing library").unwrap();
+    std::fs::write(dir.path().join("app.db.reset-requested"), "").unwrap();
+    let (_runtime, ready) = RuntimeHandle::start_with(
+        Profile {
+            database: database.clone(),
+        },
+        Startup {
+            refusal: Some("invalid managed settings file".into()),
+            ..Startup::shipping(dir.path().to_path_buf(), "com.hyprnote.stable")
+        },
+    )
+    .unwrap();
+    let error = ready.receive().await.unwrap_err();
+    assert!(error.to_string().contains("invalid managed settings file"));
+    assert_eq!(std::fs::read(&database).unwrap(), b"existing library");
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+}
+
+#[tokio::test]
+async fn waiting_jobs_leave_room_for_the_jobs_they_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start_with(
+        Profile {
+            database: dir.path().join("library.sqlite"),
+        },
+        Startup {
+            extra_service_jobs: 1,
+            ..Startup::default()
+        },
+    )
+    .unwrap();
+    ready.receive().await.unwrap();
+    let all_running = std::sync::Arc::new(tokio::sync::Barrier::new(4));
+    let jobs: Vec<_> = (0..4)
+        .map(|_| {
+            let (nested, all_running) = (runtime.clone(), all_running.clone());
+            runtime
+                .service(move |_| async move {
+                    all_running.wait().await;
+                    nested.service(|_| async { Ok(()) })?.receive().await
+                })
+                .unwrap()
+        })
+        .collect();
+    for job in jobs {
+        tokio::time::timeout(Duration::from_secs(5), job.receive())
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    runtime.shutdown().await.unwrap();
 }

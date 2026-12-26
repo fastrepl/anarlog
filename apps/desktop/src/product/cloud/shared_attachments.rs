@@ -2232,7 +2232,7 @@ fn validate_download_grant(
 }
 
 fn build_http_client() -> Result<reqwest::Client> {
-    reqwest::Client::builder()
+    anlg_http::client_builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|_| failure("Cannot build shared attachment HTTP client"))

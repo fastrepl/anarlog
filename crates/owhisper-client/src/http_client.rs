@@ -10,7 +10,9 @@ pub(crate) type RequestHeaders =
     Arc<dyn Fn(&url::Url) -> Option<Vec<(String, String)>> + Send + Sync>;
 
 fn is_loopback(url: &url::Url) -> bool {
-    url.host_str().is_some_and(anlg_http::is_loopback_host)
+    url.host_str().is_some_and(|host| {
+        anlg_http::is_loopback_host(host) && anlg_http::permits(host, url.port_or_known_default())
+    })
 }
 
 fn local_only(
@@ -29,7 +31,7 @@ fn local_only(
 }
 
 pub(crate) fn build_reqwest_client(destination: &str) -> reqwest::Client {
-    let builder = reqwest::Client::builder().user_agent(ANARLOG_USER_AGENT);
+    let builder = anlg_http::client_builder_for(destination).user_agent(ANARLOG_USER_AGENT);
     if url::Url::parse(destination).is_ok_and(|url| is_loopback(&url)) {
         local_only(builder, reqwest::redirect::Policy::default())
     } else {
@@ -40,7 +42,7 @@ pub(crate) fn build_reqwest_client(destination: &str) -> reqwest::Client {
 }
 
 pub(crate) fn create_client_without_redirects(destination: &str) -> ClientWithMiddleware {
-    let builder = reqwest::Client::builder()
+    let builder = anlg_http::client_builder_for(destination)
         .user_agent(ANARLOG_USER_AGENT)
         .redirect(reqwest::redirect::Policy::none());
     let builder = if url::Url::parse(destination).is_ok_and(|url| is_loopback(&url)) {
@@ -67,12 +69,12 @@ pub fn create_client_with_headers(
     let build = |local: bool| {
         let builder = |proxy_headers: bool| {
             let policy = redirect_policy(proxy_headers, request_headers.clone());
-            let builder = reqwest::Client::builder().user_agent(ANARLOG_USER_AGENT);
             if local {
-                local_only(builder, policy)
+                local_only(reqwest::Client::builder(), policy)
             } else {
-                builder.redirect(policy)
+                anlg_http::client_builder().redirect(policy)
             }
+            .user_agent(ANARLOG_USER_AGENT)
         };
         let mut client = builder(proxy_headers);
         if proxy_headers {
@@ -96,7 +98,11 @@ pub fn create_client_with_headers(
 
 fn route_loopback(client: ClientBuilder, direct: reqwest::Client) -> ClientBuilder {
     client.with(middleware(move |request, extensions, next| {
-        if is_loopback(request.url()) {
+        let url = request.url();
+        let permitted = url
+            .host_str()
+            .is_some_and(|host| anlg_http::permits(host, url.port_or_known_default()));
+        if is_loopback(url) && permitted {
             let direct = direct.clone();
             Box::pin(async move { Ok(direct.execute(request).await?) })
         } else {

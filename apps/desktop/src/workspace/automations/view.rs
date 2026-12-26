@@ -509,6 +509,12 @@ impl AutomationsView {
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
+            if let Err(error) = crate::device_only::check_export(&path) {
+                let _ = this.update(cx, |this, cx| {
+                    this.toast(Tone::Error, crate::i18n::service_error(&error, cx), cx);
+                });
+                return;
+            }
             let path = path.to_string_lossy().into_owned();
             let _ = this.update(cx, |this, cx| match target {
                 FolderTarget::Starter => this.starter(
@@ -1256,15 +1262,15 @@ impl AutomationsView {
             .flex()
             .items_center()
             .gap_2()
-            .child(
+            .children((!crate::device_only::is_enforced()).then(|| {
                 list::share_button("automation-share", colors, cx).on_click({
                     let (id, title): (Arc<str>, Arc<str>) = (
                         workflow.id.clone(),
                         workflow.localized_display_title(cx).into(),
                     );
                     cx.listener(move |this, _, _, cx| this.share(id.clone(), title.clone(), cx))
-                }),
-            )
+                })
+            }))
             .child(if enabled {
                 button(
                     "automation-disable",
@@ -3699,6 +3705,7 @@ fn last_run_line(
 ) -> Option<AnyElement> {
     let run = run?;
     let when = relative(&run.at).unwrap_or_default();
+    let detail = crate::device_only::display(run.detail.to_string(), cx);
     Some(
         div()
             .mt_3()
@@ -3713,13 +3720,13 @@ fn last_run_line(
             .child(if run.success {
                 crate::i18n::tf(
                     "Last run {relative}: {0}",
-                    &[("relative", &when), ("0", run.detail.as_ref())],
+                    &[("relative", &when), ("0", &detail)],
                     cx,
                 )
             } else {
                 crate::i18n::tf(
                     "Last run failed {relative}: {0}",
-                    &[("relative", &when), ("0", run.detail.as_ref())],
+                    &[("relative", &when), ("0", &detail)],
                     cx,
                 )
             })

@@ -19,6 +19,9 @@ thiserror = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
 
+[target.'cfg(target_os = "windows")'.dependencies]
+anlg-storage = { workspace = true }
+
 [features]
 default = []
 cli = []

@@ -190,7 +190,7 @@ pub(crate) async fn target(services: &ProviderServices, request: &Request) -> Re
     )
     .unwrap_or(true);
     let supported = target.is_some() && languages_supported;
-    let fallback = if supported {
+    let fallback = if supported || crate::device_only::is_enforced() {
         None
     } else if setup == Some(Setup::Provider) || provider == "zoom_scribe" {
         services

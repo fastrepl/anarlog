@@ -66,6 +66,9 @@ pub fn capture_command_completed(command: &str, outcome: &str, duration: Duratio
 }
 
 pub fn telemetry_enabled() -> bool {
+    if anlg_http::is_device_only() {
+        return false;
+    }
     std::env::var("ANARLOG_ANALYTICS")
         .map(|value| matches!(value.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
         .unwrap_or(false)

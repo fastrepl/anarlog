@@ -11,10 +11,10 @@ use futures::channel::oneshot;
 use gpui::{
     A11yCallbacks, Action, ActivationPolicy, ActivityGuard, AnyWindowHandle, AppLifecyclePhase,
     BackgroundExecutor, Bounds, Capslock, ClipboardItem, ClipboardReadError, Corners, CursorStyle,
-    Decorations, DispatchEventResult, ExternalDragPayload, FileDropEvent, ForegroundExecutor,
-    GpuSpecs, GraphicalEnvironment, Keymap, Menu, MenuItem, Modifiers, OwnedMenu,
-    PathPromptOptions, Pixels, Platform, PlatformAtlas, PlatformDisplay, PlatformGestures,
-    PlatformInfo, PlatformInput, PlatformInputHandler, PlatformKeyboardLayout,
+    Decorations, DispatchEventResult, ExternalDragPayload, ExternalPaths, FileDropEvent,
+    ForegroundExecutor, GpuSpecs, GraphicalEnvironment, Keymap, Menu, MenuItem, Modifiers,
+    OwnedMenu, PathPromptOptions, Pixels, Platform, PlatformAtlas, PlatformDisplay,
+    PlatformGestures, PlatformInfo, PlatformInput, PlatformInputHandler, PlatformKeyboardLayout,
     PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow, Point, PowerMode, PromptButton,
     PromptLevel, RequestFrameOptions, ResizeEdge, Scene, ScreenCaptureSource, ScrollDelta, Size,
     SystemNotification, SystemNotificationResponse, SystemWindowTab, Task, TextInputConfiguration,
@@ -147,6 +147,7 @@ impl ZoomPlatform {
 }
 
 struct ZoomWindow {
+    handle: AnyWindowHandle,
     native: Box<dyn PlatformWindow>,
     factor: Factor,
     content_size: Rc<Cell<Size<Pixels>>>,
@@ -171,6 +172,39 @@ fn down(point: Point<Pixels>, factor: f32) -> Point<Pixels> {
 
 fn up(bounds: Bounds<Pixels>, factor: f32) -> Bounds<Pixels> {
     bounds.map(|value| value * factor)
+}
+
+fn keep_local_files(
+    event: PlatformInput,
+    is_local: impl Fn(&Path) -> bool,
+    has_refused: &mut bool,
+) -> (PlatformInput, bool) {
+    let PlatformInput::FileDrop(event) = event else {
+        return (event, false);
+    };
+    let mut is_refused_drop = false;
+    let event = match event {
+        FileDropEvent::Entered { position, paths } => {
+            let found = paths.0.len();
+            let paths = ExternalPaths(paths.0.into_iter().filter(|path| is_local(path)).collect());
+            *has_refused = paths.0.len() < found;
+            if *has_refused && paths.0.is_empty() {
+                FileDropEvent::Pending { position }
+            } else {
+                FileDropEvent::Entered { position, paths }
+            }
+        }
+        FileDropEvent::Submit { .. } => {
+            is_refused_drop = std::mem::take(has_refused);
+            event
+        }
+        FileDropEvent::Exited | FileDropEvent::Ended => {
+            *has_refused = false;
+            event
+        }
+        FileDropEvent::Pending { .. } => event,
+    };
+    (PlatformInput::FileDrop(event), is_refused_drop)
 }
 
 pub(super) fn unzoom(event: PlatformInput, factor: f32) -> PlatformInput {
@@ -359,6 +393,7 @@ impl Platform for ZoomPlatform {
             );
         }
         Ok(Box::new(ZoomWindow {
+            handle,
             content_size: Rc::new(Cell::new(native.content_size())),
             native,
             factor: self.factor.clone(),
@@ -492,7 +527,9 @@ impl Platform for ZoomPlatform {
     }
 
     fn open_url(&self, url: &str) {
-        self.native.open_url(url)
+        if crate::device_only::permits_link(url) {
+            self.native.open_url(url)
+        }
     }
 
     fn on_open_urls(&self, callback: Box<dyn FnMut(Vec<String>)>) {
@@ -565,7 +602,13 @@ impl Platform for ZoomPlatform {
         suggested_name: Option<&str>,
     ) -> oneshot::Receiver<Result<Option<PathBuf>>> {
         let resolved = crate::platform::os::resolve_dialog_directory(directory);
-        let target_dir = resolved.as_deref().unwrap_or(directory);
+        let target_dir = resolved.as_deref().unwrap_or_else(|| {
+            if crate::device_only::permits_folder(directory) {
+                directory
+            } else {
+                Path::new("")
+            }
+        });
         let native = self.native.prompt_for_new_path(target_dir, suggested_name);
         #[cfg(target_os = "linux")]
         {
@@ -607,6 +650,9 @@ impl Platform for ZoomPlatform {
     }
 
     fn reveal_path(&self, path: &Path) {
+        if !crate::device_only::permits_link(&path.to_string_lossy()) {
+            return;
+        }
         #[cfg(target_os = "linux")]
         crate::platform::os::reveal_path(path);
         #[cfg(not(target_os = "linux"))]
@@ -614,7 +660,9 @@ impl Platform for ZoomPlatform {
     }
 
     fn open_with_system(&self, path: &Path) {
-        self.native.open_with_system(path)
+        if crate::device_only::permits_link(&path.to_string_lossy()) {
+            self.native.open_with_system(path)
+        }
     }
 
     fn on_quit(&self, callback: Box<dyn FnMut() -> bool>) {
@@ -875,7 +923,17 @@ impl PlatformWindow for ZoomWindow {
     fn on_input(&self, mut callback: Box<dyn FnMut(PlatformInput) -> DispatchEventResult>) {
         let factor = self.factor.clone();
         let content_size = self.content_size.clone();
+        let handle = self.handle;
+        let mut has_refused_file = false;
         self.native.on_input(Box::new(move |event| {
+            let (event, is_refused_drop) = keep_local_files(
+                event,
+                crate::device_only::permits_folder,
+                &mut has_refused_file,
+            );
+            if is_refused_drop {
+                crate::device_only::refuse_drop(handle);
+            }
             let event = wheel_pixels(event, Engine::NATIVE, content_size.get());
             callback(unzoom(event, factor.get()))
         }))
@@ -1363,6 +1421,45 @@ mod tests {
     use gpui::{MouseButton, MouseDownEvent, ScrollEvent, TouchPhase, size};
 
     use super::*;
+
+    #[test]
+    fn dragged_files_off_this_computer_never_reach_the_app() {
+        let position = point(px(1.), px(1.));
+        let mut has_refused = false;
+        let mut send = |event, is_local: fn(&Path) -> bool| {
+            let (event, is_refused_drop) =
+                keep_local_files(PlatformInput::FileDrop(event), is_local, &mut has_refused);
+            let paths = match event {
+                PlatformInput::FileDrop(FileDropEvent::Entered { paths, .. }) => {
+                    paths.paths().to_vec()
+                }
+                _ => Vec::new(),
+            };
+            (paths, is_refused_drop)
+        };
+        let enter = |paths: &[PathBuf]| FileDropEvent::Entered {
+            position,
+            paths: ExternalPaths(paths.iter().cloned().collect()),
+        };
+        let drop = || FileDropEvent::Submit { position };
+        let is_local = anlg_storage::local_path::is_on_this_computer;
+        let files = ["//server.invalid/share/a.wav", r"C:\Users\me\b.wav"].map(PathBuf::from);
+        let (share, local) = files.split_at(1);
+
+        assert_eq!(send(enter(&files), is_local).0, local);
+        assert!(send(drop(), is_local).1);
+        assert!(!send(drop(), is_local).1);
+
+        assert!(send(enter(share), is_local).0.is_empty());
+        send(FileDropEvent::Exited, is_local);
+        assert!(!send(drop(), is_local).1);
+
+        assert_eq!(send(enter(local), is_local).0, local);
+        assert!(!send(drop(), is_local).1);
+
+        assert_eq!(send(enter(&files), |_| true).0, files);
+        assert!(!send(drop(), |_| true).1);
+    }
 
     #[test]
     fn pointer_input_lands_on_the_zoomed_layout() {

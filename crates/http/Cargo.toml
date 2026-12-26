@@ -3,4 +3,13 @@ name = "anlg-http-utils"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+client = ["dep:reqwest", "dep:tower-layer", "dep:tower-service"]
+
 [dependencies]
+reqwest = { version = "0.13", default-features = false, optional = true }
+tower-layer = { version = "0.3", optional = true }
+tower-service = { version = "0.3", optional = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "net", "rt", "time"] }

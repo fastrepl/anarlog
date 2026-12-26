@@ -138,7 +138,7 @@ pub(super) fn check_directory_size(
 impl Transport {
     pub fn new(config: CloudConfig) -> Result<Self> {
         config.validate()?;
-        let client = Client::builder()
+        let client = anlg_http::client_builder()
             .user_agent(format!(
                 "{}/{}",
                 anlg_http::ANARLOG_USER_AGENT,

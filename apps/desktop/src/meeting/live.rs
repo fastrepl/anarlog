@@ -492,6 +492,9 @@ pub(crate) fn join_sentences(
 const LOCAL_PROVIDERS: [&str; 3] = ["soniqo", "apple_speech", "local_file"];
 
 pub fn online() -> bool {
+    if anlg_http::is_device_only() {
+        return false;
+    }
     std::net::UdpSocket::bind("0.0.0.0:0")
         .and_then(|socket| socket.connect("1.1.1.1:53"))
         .is_ok()

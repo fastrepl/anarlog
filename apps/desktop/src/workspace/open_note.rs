@@ -3690,8 +3690,10 @@ impl NoteView {
     }
 
     fn meeting_control(&self, colors: Theme, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        (self.mode != SessionMode::Finalizing && self.meeting_over())
-            .then(|| self.share_button(colors, cx))
+        (self.mode != SessionMode::Finalizing
+            && self.meeting_over()
+            && !crate::device_only::is_enforced())
+        .then(|| self.share_button(colors, cx))
     }
 
     fn share_button(&self, colors: Theme, cx: &mut Context<Self>) -> impl IntoElement {

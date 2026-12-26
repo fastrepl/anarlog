@@ -29,9 +29,39 @@ msgstr "(Unavailable — using current default)"
 msgid "Add label"
 msgstr "Add label"
 
+#. Startup screen title. Shown under a company policy when the policy file is missing or can't be read. The app window shows only this screen.
+#: src/application/startup.rs
+msgid "Anarlog can't open on this computer yet"
+msgstr "Anarlog can't open on this computer yet"
+
+#. Transcription error under a company policy when the user asks to transcribe a recording that is already being transcribed. Nothing went wrong.
+#: src/device_only.rs
+msgid "Anarlog is still working on this recording. Its transcript appears when it finishes."
+msgstr "Anarlog is still working on this recording. Its transcript appears when it finishes."
+
+#. Shown in a notification, in Settings and when Record is refused under a company policy. Use the same wording as the "Keep recordings" setting and its "Don't save" option.
+#: src/device_only.rs
+msgid "Anarlog transcribes the saved recording on this computer, so it can't record while Keep recordings is set to Don't save. Choose how long to keep recordings."
+msgstr "Anarlog transcribes the saved recording on this computer, so it can't record while Keep recordings is set to Don't save. Choose how long to keep recordings."
+
+#. Replaces "Copy details" on the same button after it is pressed.
+#: src/application/startup.rs
+msgid "Copied details"
+msgstr "Copied details"
+
+#. Startup screen button. Copies version, system and error details for support or IT.
+#: src/application/startup.rs
+msgid "Copy details"
+msgstr "Copy details"
+
 #: src/workspace/calendar_sidebar.rs
 msgid "Could not save the label."
 msgstr "Could not save the label."
+
+#. Status line under the startup screen buttons after "Copy details" is pressed.
+#: src/application/startup.rs
+msgid "Details copied to clipboard"
+msgstr "Details copied to clipboard"
 
 #: src/workspace/calendar_sidebar.rs
 msgid "Edit label"
@@ -44,6 +74,11 @@ msgstr "Finalizing transcript..."
 #: src/product/pages.rs
 msgid "Full width"
 msgstr "Full width"
+
+#. Disabled button beside the AI model that is currently selected in Settings.
+#: src/product/device_models.rs
+msgid "In use"
+msgstr "In use"
 
 #: src/workspace/calendar_sidebar.rs
 msgid "Label"
@@ -112,6 +147,26 @@ msgstr "No on-device models to add."
 #: src/product/providers.rs
 msgid "On device"
 msgstr "On device"
+
+#. Company policy keeps Anarlog on this computer. Shown in Settings, summary errors and chat errors when no language model is installed or it can't be used. The user can't download one.
+#: src/device_only.rs
+msgid "On-device summaries and chat aren't ready on this computer. Ask your IT team to check the language model."
+msgstr "On-device summaries and chat aren't ready on this computer. Ask your IT team to check the language model."
+
+#. Company policy keeps Anarlog on this computer. Shown in Settings, recording notices and transcription errors when no speech model is installed or it can't be used. The user can't download one.
+#: src/device_only.rs
+msgid "On-device transcription isn't ready on this computer. Ask your IT team to check the transcription model."
+msgstr "On-device transcription isn't ready on this computer. Ask your IT team to check the transcription model."
+
+#. Transcription error under a company policy when too many recordings are waiting. "This recording" is the note's audio, which is kept. "They" are the other recordings.
+#: src/device_only.rs
+msgid "Other recordings are still being transcribed. This recording is saved, so transcribe it once they finish."
+msgstr "Other recordings are still being transcribed. This recording is saved, so transcribe it once they finish."
+
+#. Title of the notification shown when recording can't start because recordings aren't kept.
+#: src/application/notifications.rs
+msgid "Recording is unavailable"
+msgstr "Recording is unavailable"
 
 #: src/product/providers.rs
 msgid "Remove key"
@@ -695,6 +750,11 @@ msgstr "Also edited on another device"
 #: src/session/components/outer-header/overflow/always-on-top.tsx
 msgid "Always on Top"
 msgstr "Always on Top"
+
+#. Startup screen text under "Anarlog can't open on this computer yet". Shown under a company policy. The "Previous folder" and "Current folder" rows appear below it.
+#: src/application/startup.rs
+msgid "An earlier version of Anarlog kept notes and recordings in a folder that isn't on one of this computer's own drives. Your organization keeps Anarlog on this computer, so Anarlog didn't open that folder, and nothing was changed. Ask your IT administrator for help with it."
+msgstr "An earlier version of Anarlog kept notes and recordings in a folder that isn't on one of this computer's own drives. Your organization keeps Anarlog on this computer, so Anarlog didn't open that folder, and nothing was changed. Ask your IT administrator for help with it."
 
 #: src/shared/control.tsx
 msgid "An unexpected error occurred."
@@ -1911,6 +1971,11 @@ msgstr "Current default"
 #: src/settings/team/index.tsx
 msgid "Current domain"
 msgstr "Current domain"
+
+#. Startup screen label above the folder path Anarlog uses now.
+#: src/application/startup.rs
+msgid "Current folder"
+msgstr "Current folder"
 
 #: src/workspace/library.rs
 msgid "Customer call"
@@ -4127,6 +4192,11 @@ msgstr "Press shortcut…"
 msgid "Preview"
 msgstr "Preview"
 
+#. Startup screen label above the folder path an earlier version of Anarlog used.
+#: src/application/startup.rs
+msgid "Previous folder"
+msgstr "Previous folder"
+
 #: src/session/components/note-input/search/bar.tsx
 msgid "Previous match"
 msgstr "Previous match"
@@ -5597,6 +5667,11 @@ msgstr "Thinking..."
 msgid "This adds a copy you can edit without changing the shared item."
 msgstr "This adds a copy you can edit without changing the shared item."
 
+#. Shown when a company policy blocks a link or a connection. "Policy" is a rule set by the company's IT team; "services" are online services.
+#: crates/http/src/ceiling.rs
+msgid "This computer's policy keeps Anarlog on this device, so it can't connect to other apps or services."
+msgstr "This computer's policy keeps Anarlog on this device, so it can't connect to other apps or services."
+
 #: src/session/components/version-history-dialog.tsx
 #: src/settings/sync/index.tsx
 msgid "This device"
@@ -5946,6 +6021,11 @@ msgstr "Uploads meeting content for remote access while Anarlog is closed."
 msgid "Usage"
 msgstr "Usage"
 
+#. Button beside an installed AI model in Settings. Selects that model.
+#: src/product/device_models.rs
+msgid "Use"
+msgstr "Use"
+
 #: src/settings/appearance/time-format.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Use 24-hour time"
@@ -6237,6 +6317,41 @@ msgstr "You will become the Primary owner of {workspaceName}, with control over 
 #: src/settings/general/account.tsx
 msgid "You'll need to sign in again to use cloud sync and account features."
 msgstr "You'll need to sign in again to use cloud sync and account features."
+
+#. Answer to "Check for Updates" under a company policy. Updates come from the IT team, not from the app.
+#: src/application/lifecycle.rs
+msgid "Your IT administrator installs updates to Anarlog."
+msgstr "Your IT administrator installs updates to Anarlog."
+
+#. Shown when an export, an export folder choice or the Markdown export automation points to a network folder or network drive under a company policy. Nothing was exported there and the saved setting was not changed.
+#: src/device_only.rs
+msgid "Your organization keeps Anarlog on this computer. Choose an export folder on one of this computer's own drives."
+msgstr "Your organization keeps Anarlog on this computer. Choose an export folder on one of this computer's own drives."
+
+#. Shown under a company policy when the user picks or drags in a file (a recording, transcript, attachment, photo or notes to import) from a network folder or network drive. Anarlog did not open the file.
+#: src/device_only.rs
+msgid "Your organization keeps Anarlog on this computer. Copy the file to one of this computer's own drives first."
+msgstr "Your organization keeps Anarlog on this computer. Copy the file to one of this computer's own drives first."
+
+#. Shown when a company policy is on and the user picks a new storage location for notes and recordings on a network folder or network drive. Nothing was moved.
+#: src/device_only.rs
+msgid "Your organization keeps Anarlog on this computer. Choose a storage folder on one of this computer's own drives."
+msgstr "Your organization keeps Anarlog on this computer. Choose a storage folder on one of this computer's own drives."
+
+#. Note above the model list in Settings under a company policy. "Models" are speech and language AI models.
+#: src/product/device_models.rs
+msgid "Your organization keeps Anarlog on this computer. Only models installed here are available."
+msgstr "Your organization keeps Anarlog on this computer. Only models installed here are available."
+
+#. Text on the last setup screen under a company policy, in place of links to online communities. "Connect" means connecting to online services.
+#: src/product/onboarding/view/sections.rs
+msgid "Your organization keeps Anarlog on this computer, so there's nothing to connect."
+msgstr "Your organization keeps Anarlog on this computer, so there's nothing to connect."
+
+#. Startup screen text under "Anarlog can't open on this computer yet". managed_settings.json is a file name; don't translate it.
+#: src/application/startup.rs
+msgid "Your organization's settings for Anarlog are missing or can't be read, so Anarlog didn't open or connect to anything. Your existing data was left unchanged. Ask your IT administrator to check managed_settings.json."
+msgstr "Your organization's settings for Anarlog are missing or can't be read, so Anarlog didn't open or connect to anything. Your existing data was left unchanged. Ask your IT administrator to check managed_settings.json."
 
 #: src/onboarding/account/after-login.tsx
 msgid "You're on a Pro trial"

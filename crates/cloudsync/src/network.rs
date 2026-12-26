@@ -176,6 +176,9 @@ pub async fn network_init<'e, E>(executor: E, connection_string: &str) -> Result
 where
     E: Executor<'e, Database = Sqlite>,
 {
+    if anlg_http::is_device_only() {
+        return Err(Error::DeviceOnly);
+    }
     sqlx::query("SELECT cloudsync_network_init(?)")
         .bind(connection_string)
         .fetch_optional(executor)

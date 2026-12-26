@@ -798,8 +798,15 @@ impl Render for ExportModal {
                     ),
             )
             .when(self.failed(), |card| {
+                let is_permitted = self
+                    .directory()
+                    .is_none_or(|directory| crate::device_only::permits_folder(&directory));
                 let error_text = crate::i18n::t_resolved(
-                    "Could not export. Check the export location in Settings and try again.",
+                    if is_permitted {
+                        "Could not export. Check the export location in Settings and try again."
+                    } else {
+                        crate::device_only::EXPORT_ELSEWHERE
+                    },
                     cx,
                 );
                 card.child(crate::i18n::locale_scope(

@@ -18,7 +18,6 @@ use super::ProgressiveProvider;
 use super::bootstrap::{ProviderJob, run_provider_task};
 use crate::{BatchEvent, BatchRuntime};
 
-const BATCH_STREAM_TIMEOUT_SECS: u64 = 30;
 const PROVIDER_RESPONSE_ACK_TIMEOUT: Duration = Duration::from_secs(1);
 const STREAM_TASK_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 const TASK_PANICKED: &str = "Transcription failed (internal task error).";
@@ -39,6 +38,7 @@ pub(super) async fn run_progressive_batch(
         base_url: params.base_url,
         api_key: params.api_key,
         listen_params,
+        response_timeout: runtime.response_timeout(),
     };
     let task: ProviderTask =
         Box::new(|myself, shutdown_rx| run_provider_task(job, myself, shutdown_rx).boxed());
@@ -368,6 +368,7 @@ pub(super) async fn process_provider_stream(
     shutdown_rx: tokio::sync::oneshot::Receiver<()>,
     provider: &str,
     context: &str,
+    response_timeout: Duration,
 ) {
     futures_util::pin_mut!(stream);
     process_stream_loop(
@@ -376,6 +377,7 @@ pub(super) async fn process_provider_stream(
         shutdown_rx,
         provider,
         context,
+        response_timeout,
         1,
         std::convert::identity,
     )
@@ -388,6 +390,7 @@ async fn process_stream_loop<S, Item, E, F>(
     mut shutdown_rx: tokio::sync::oneshot::Receiver<()>,
     provider: &str,
     context: &str,
+    response_timeout: Duration,
     expected_completions: usize,
     mut into_response: F,
 ) where
@@ -397,7 +400,6 @@ async fn process_stream_loop<S, Item, E, F>(
     F: FnMut(Item) -> BatchStreamEvent,
 {
     let mut response_count = 0;
-    let response_timeout = Duration::from_secs(BATCH_STREAM_TIMEOUT_SECS);
     let mut completions_seen: usize = 0;
 
     loop {
@@ -735,6 +737,7 @@ mod test {
             base_url,
             api_key: String::new(),
             listen_params: owhisper_interface::ListenParams::default(),
+            response_timeout: Duration::from_secs(30),
         };
 
         run_provider_task(job, actor.clone(), shutdown_rx).await;
@@ -906,6 +909,38 @@ mod test {
                 (failure.code(), failure.kind()),
                 (code, crate::BatchFailureKind::Internal)
             );
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_runtime_decides_how_long_a_slow_model_may_take_to_answer() {
+        for (limit, finishes) in [(30, false), (600, true)] {
+            let task: ProviderTask = Box::new(move |myself, shutdown_rx| {
+                async move {
+                    let stream: StreamingBatchStream =
+                        Box::pin(futures_util::stream::once(async {
+                            tokio::time::sleep(Duration::from_secs(120)).await;
+                            Ok(BatchStreamEvent::Terminal {
+                                request_id: "req".into(),
+                                created: "now".into(),
+                                duration: 1.0,
+                                channels: 1,
+                            })
+                        }));
+                    let _ = myself.call(BatchMsg::Started, None).await;
+                    let limit = Duration::from_secs(limit);
+                    process_provider_stream(stream, myself, shutdown_rx, "p", "test", limit).await;
+                }
+                .boxed()
+            });
+            let run = run_batch_actor(
+                Arc::new(super::super::super::test_fixtures::NeverCancelled),
+                "s".to_string(),
+                "whispercpp",
+                task,
+            )
+            .await;
+            assert_eq!(run.is_ok(), finishes, "{limit}");
         }
     }
 }

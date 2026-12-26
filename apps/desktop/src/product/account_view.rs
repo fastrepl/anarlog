@@ -525,6 +525,14 @@ impl ProductPane {
                         .as_ref()
                         .and_then(|service| service.read(cx).note_homes(cx)),
                 ),
+            "developers" if crate::device_only::is_enforced() => body()
+                .child(self.page_links(
+                    "Connected apps",
+                    &[("imports", "Import notes")],
+                    colors,
+                    cx,
+                ))
+                .children(self.service.clone()),
             "developers" => body()
                 .child(self.page_links(
                     "Connected apps",

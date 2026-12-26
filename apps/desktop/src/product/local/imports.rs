@@ -374,6 +374,7 @@ pub fn read_files(paths: Vec<PathBuf>) -> Result<Vec<TextFile>> {
     paths
         .into_iter()
         .map(|path| {
+            crate::device_only::check_file(&path)?;
             let metadata = std::fs::metadata(&path).map_err(failure)?;
             total += metadata.len();
             if !metadata.is_file() || metadata.len() > 20 * 1024 * 1024 || total > 100 * 1024 * 1024

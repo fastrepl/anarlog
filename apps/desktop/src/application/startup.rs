@@ -19,6 +19,8 @@ use crate::{
 
 const DELAY: Duration = Duration::from_millis(400);
 const NEEDS_UPDATE: &str = "Your data was updated by a newer version of Anarlog, such as Anarlog Nightly, and this version cannot open it yet. Your existing data was left unchanged. Install the latest version of Anarlog, or keep using the newer app until this version catches up.";
+const POLICY_UNREADABLE: &str = "Your organization's settings for Anarlog are missing or can't be read, so Anarlog didn't open or connect to anything. Your existing data was left unchanged. Ask your IT administrator to check managed_settings.json.";
+const FOLDER_ELSEWHERE: &str = "An earlier version of Anarlog kept notes and recordings in a folder that isn't on one of this computer's own drives. Your organization keeps Anarlog on this computer, so Anarlog didn't open that folder, and nothing was changed. Ask your IT administrator for help with it.";
 const SUPPORT_EMAIL: &str = "team@fastrepl.com";
 const SUPPORT_DISCORD_URL: &str = "https://anarlog.so/discord";
 
@@ -69,18 +71,20 @@ enum Notice {
     Loading(StartupStatus),
     NeedsUpdate(SharedString),
     UnfinishedMove(UnfinishedMove),
+    MoveFromElsewhere(UnfinishedMove),
+    ManagedPolicy(&'static str),
 }
 
 struct Refusal {
     title: &'static str,
     detail: (String, &'static str),
     paths: Option<(String, String)>,
-    email_url: &'static str,
+    email_url: Option<&'static str>,
     copy_text: String,
 }
 
 pub fn saved_language(database: &Path) -> String {
-    if !database.is_file() {
+    if crate::device_only::policy_error().is_some() || !database.is_file() {
         return String::new();
     }
     crate::telemetry::read_stored_settings(
@@ -116,6 +120,9 @@ pub fn install(runtime: &RuntimeHandle, cx: &mut App) {
                 )
             };
             cx.update(|cx| {
+                if let Some(notice) = &notice {
+                    show_in_system_language(notice, sys_locale::get_locale().as_deref(), cx);
+                }
                 let (copied, focus) = cx
                     .try_global::<StartupGate>()
                     .map(|gate| (gate.notice == notice && gate.copied, gate.focus.clone()))
@@ -158,8 +165,14 @@ fn notice(state: &RuntimeState, status: &StartupStatus) -> Option<Notice> {
         {
             Some(Notice::NeedsUpdate(error.to_string().into()))
         }
+        (RuntimeState::Closed(Err(_)), _) if crate::device_only::policy_error().is_some() => {
+            crate::device_only::policy_error().map(Notice::ManagedPolicy)
+        }
         (RuntimeState::Closed(Err(_)), StartupStatus::UnfinishedMove(pending)) => {
             Some(Notice::UnfinishedMove(pending.clone()))
+        }
+        (RuntimeState::Closed(Err(_)), StartupStatus::MoveFromElsewhere(recorded)) => {
+            Some(Notice::MoveFromElsewhere(recorded.clone()))
         }
         (
             RuntimeState::Starting,
@@ -186,11 +199,19 @@ fn loading_detail(status: &StartupStatus, locale: &str) -> (String, &'static str
             "Another Anarlog process is preparing your data, possibly finishing an update. The app will open automatically when it is ready.",
             &[],
         ),
-        StartupStatus::Opening | StartupStatus::UnfinishedMove(_) => tf_resolved_for(
+        StartupStatus::Opening
+        | StartupStatus::UnfinishedMove(_)
+        | StartupStatus::MoveFromElsewhere(_) => tf_resolved_for(
             locale,
             "Checking your local database. This is taking longer than expected.",
             &[],
         ),
+    }
+}
+
+fn show_in_system_language(notice: &Notice, system: Option<&str>, cx: &mut App) {
+    if let (Notice::ManagedPolicy(_), Some(locale)) = (notice, system) {
+        crate::i18n::set_locale(locale, cx);
     }
 }
 
@@ -207,11 +228,34 @@ fn refusal_for(notice: &Notice, locale: &str) -> Option<Refusal> {
             title: "Anarlog needs an update",
             detail: tf_resolved_for(locale, NEEDS_UPDATE, &[]),
             paths: None,
-            email_url: "mailto:team@fastrepl.com?subject=Anarlog%20update%20help",
+            email_url: Some("mailto:team@fastrepl.com?subject=Anarlog%20update%20help"),
             copy_text: format!(
                 "Issue: Database requires a newer version of Anarlog\nVersion: {version}\nOS: {os}\nError: {error}"
             ),
         }),
+        Notice::ManagedPolicy(error) => Some(Refusal {
+            title: "Anarlog can't open on this computer yet",
+            detail: tf_resolved_for(locale, POLICY_UNREADABLE, &[]),
+            paths: None,
+            email_url: None,
+            copy_text: format!(
+                "Issue: Managed settings could not be applied\nVersion: {version}\nOS: {os}\nError: {error}"
+            ),
+        }),
+        Notice::MoveFromElsewhere(recorded) => {
+            let from = recorded.from.display().to_string();
+            let to = recorded.to.display().to_string();
+            Some(Refusal {
+                title: "Anarlog can't open on this computer yet",
+                detail: tf_resolved_for(locale, FOLDER_ELSEWHERE, &[]),
+                email_url: None,
+                copy_text: format!(
+                    "Issue: Recorded storage folder is not on this computer\nVersion: {version}\nOS: {os}\nSetting: vault_path in {}\nPrevious folder: {from}\nCurrent folder: {to}",
+                    recorded.to.join("global.json").display()
+                ),
+                paths: Some((from, to)),
+            })
+        }
         Notice::UnfinishedMove(pending) => {
             let from = pending.from.display().to_string();
             let to = pending.to.display().to_string();
@@ -226,7 +270,7 @@ fn refusal_for(notice: &Notice, locale: &str) -> Option<Refusal> {
                     "Issue: Unfinished storage move\nVersion: {version}\nOS: {os}\nPrevious folder: {from}\nCurrent folder: {to}"
                 ),
                 paths: Some((from, to)),
-                email_url: "mailto:team@fastrepl.com?subject=Anarlog%20storage%20move%20help",
+                email_url: Some("mailto:team@fastrepl.com?subject=Anarlog%20storage%20move%20help"),
             })
         }
     }
@@ -423,7 +467,7 @@ pub fn gate(window: &mut Window, cx: &mut App) -> Option<Div> {
                                     )),
                             )
                         })
-                        .child(
+                        .children(refusal.email_url.map(|email_url| {
                             div()
                                 .flex()
                                 .flex_wrap()
@@ -442,7 +486,7 @@ pub fn gate(window: &mut Window, cx: &mut App) -> Option<Div> {
                                         &[("name", SUPPORT_EMAIL)],
                                     ),
                                     SUPPORT_EMAIL,
-                                    refusal.email_url,
+                                    email_url,
                                     &focus.email,
                                     window,
                                     &colors,
@@ -458,8 +502,8 @@ pub fn gate(window: &mut Window, cx: &mut App) -> Option<Div> {
                                     &focus.discord,
                                     window,
                                     &colors,
-                                )),
-                        )
+                                ))
+                        }))
                         .child(
                             div()
                                 .mt_2()
@@ -563,6 +607,37 @@ pub fn gate(window: &mut Window, cx: &mut App) -> Option<Div> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn a_policy_refusal_uses_the_system_language_and_keeps_details_in_english(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            let update = Notice::NeedsUpdate("newer".into());
+            show_in_system_language(&update, Some("ko-KR"), cx);
+            assert_eq!(crate::i18n::current_locale(cx), "en");
+
+            let policy = Notice::ManagedPolicy("invalid setting");
+            show_in_system_language(&policy, Some("ko-KR"), cx);
+            assert_eq!(crate::i18n::current_locale(cx), "ko");
+            let refusal = refusal_for(&policy, "ko").unwrap();
+            assert!(
+                refusal
+                    .copy_text
+                    .starts_with("Issue: Managed settings could not be applied\n")
+            );
+            assert!(refusal.copy_text.ends_with("Error: invalid setting"));
+
+            crate::i18n::set_locale("ja", cx);
+            let elsewhere = Notice::MoveFromElsewhere(UnfinishedMove {
+                from: "/old".into(),
+                to: "/new".into(),
+            });
+            show_in_system_language(&elsewhere, Some("ko-KR"), cx);
+            assert_eq!(crate::i18n::current_locale(cx), "ja");
+            crate::i18n::set_locale("en", cx);
+        });
+    }
 
     #[test]
     fn the_saved_language_is_readable_before_the_library_opens() {

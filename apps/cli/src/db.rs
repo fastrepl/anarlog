@@ -1,7 +1,7 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use crate::{Args, Error, Result};
+use crate::{Args, Error, Result, policy};
 
 pub async fn open(args: &Args) -> Result<anlg_db_core::Db> {
     let path = resolve_path(args)?;
@@ -25,7 +25,24 @@ pub async fn open_write(args: &Args) -> Result<anlg_db_core::Db> {
         .map_err(|error| Error::operation("open database for writes", error.to_string()))
 }
 
+pub(crate) fn managed_policy(args: &Args) -> Result<anlg_db_app::ManagedPolicy> {
+    let unreadable =
+        |error: sqlx::Error| Error::operation("read managed settings", error.to_string());
+    if let Some(policy) = anlg_db_app::machine_policy().map_err(unreadable)? {
+        return Ok(policy);
+    }
+    let path = requested_path(args)?;
+    let directory = path.parent().unwrap_or(Path::new(""));
+    anlg_db_app::managed_policy(directory).map_err(unreadable)
+}
+
 pub(crate) fn resolve_path(args: &Args) -> Result<PathBuf> {
+    let path = requested_path(args)?;
+    policy::check_library(args, &path)?;
+    Ok(path)
+}
+
+pub(crate) fn requested_path(args: &Args) -> Result<PathBuf> {
     if let Some(path) = &args.db_path {
         return Ok(path.clone());
     }

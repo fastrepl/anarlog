@@ -9,6 +9,7 @@ pub mod capture;
 pub mod config;
 pub mod context;
 pub mod correction;
+pub mod device_queue;
 pub mod floating;
 pub mod foundation;
 pub mod hooks;

@@ -145,6 +145,14 @@ async fn try_connect(
     let mut req = req
         .into_client_request()
         .map_err(|error| crate::Error::invalid_request(error.to_string()))?;
+    let secure = matches!(req.uri().scheme_str(), Some("wss" | "https"));
+    let port = req
+        .uri()
+        .port_u16()
+        .unwrap_or(if secure { 443 } else { 80 });
+    if !anlg_http::permits(req.uri().host().unwrap_or_default(), Some(port)) {
+        return Err(crate::Error::invalid_request(anlg_http::REFUSED));
+    }
     for (name, value) in request_headers.map_or_else(Vec::new, |headers| headers(req.uri())) {
         if let (Ok(name), Ok(value)) = (
             HeaderName::from_bytes(name.as_bytes()),

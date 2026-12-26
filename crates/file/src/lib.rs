@@ -24,7 +24,11 @@ use {
 static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
 fn get_client() -> &'static reqwest::Client {
-    CLIENT.get_or_init(reqwest::Client::new)
+    CLIENT.get_or_init(|| {
+        anlg_http::client_builder()
+            .build()
+            .expect("the default HTTP client")
+    })
 }
 
 pub async fn request_with_range(

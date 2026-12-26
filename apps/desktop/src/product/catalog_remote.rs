@@ -316,7 +316,7 @@ impl Remote {
         open: &CancellationToken,
     ) -> Option<(Catalog, Vec<u8>, Option<String>)> {
         let open = open.clone();
-        let client = reqwest::Client::builder()
+        let client = anlg_http::client_builder()
             .timeout(self.timeout)
             .referer(false)
             .redirect(reqwest::redirect::Policy::custom(move |attempt| {

@@ -20,6 +20,15 @@ impl fmt::Display for UnfinishedMove {
     }
 }
 
+pub fn recorded_move(base: &Path) -> Option<UnfinishedMove> {
+    anlg_storage::vault::recorded_vault_path(base, base)
+        .filter(|from| from != base && !from.as_os_str().is_empty())
+        .map(|from| UnfinishedMove {
+            from,
+            to: base.to_path_buf(),
+        })
+}
+
 pub fn unfinished_move(base: &Path) -> Option<UnfinishedMove> {
     anlg_storage::vault::pending_vault_path(base, base).map(|from| UnfinishedMove {
         from,

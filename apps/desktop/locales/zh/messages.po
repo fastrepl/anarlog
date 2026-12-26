@@ -12250,3 +12250,75 @@ msgstr "设备控制和数据访问"
 #: src/platform/permissions.rs:297
 msgid "System & App Protection Override"
 msgstr "系统与 App 保护覆盖"
+
+#: src/application/startup.rs
+msgid "Anarlog can't open on this computer yet"
+msgstr "Anarlog 暂时无法在这台电脑上打开"
+
+#: src/device_only.rs
+msgid "Anarlog is still working on this recording. Its transcript appears when it finishes."
+msgstr "Anarlog 仍在处理此录音，完成后会显示转录文本。"
+
+#: src/device_only.rs
+msgid "Anarlog transcribes the saved recording on this computer, so it can't record while Keep recordings is set to Don't save. Choose how long to keep recordings."
+msgstr "Anarlog 会在这台电脑上转录已保存的录音，因此当“录音保留期限”设为“不保存”时无法录音。请选择录音的保留期限。"
+
+#: src/product/device_models.rs
+msgid "In use"
+msgstr "使用中"
+
+#: src/device_only.rs
+msgid "On-device summaries and chat aren't ready on this computer. Ask your IT team to check the language model."
+msgstr "这台电脑上的本机摘要和聊天尚未就绪。请联系 IT 部门检查语言模型。"
+
+#: src/device_only.rs
+msgid "On-device transcription isn't ready on this computer. Ask your IT team to check the transcription model."
+msgstr "这台电脑上的本机转录尚未就绪。请联系 IT 部门检查转录模型。"
+
+#: src/device_only.rs
+msgid "Other recordings are still being transcribed. This recording is saved, so transcribe it once they finish."
+msgstr "其他录音仍在转录中。此录音已保存，请等它们完成后再转录。"
+
+#: src/application/notifications.rs
+msgid "Recording is unavailable"
+msgstr "无法录音"
+
+#: crates/http/src/ceiling.rs
+msgid "This computer's policy keeps Anarlog on this device, so it can't connect to other apps or services."
+msgstr "这台电脑的策略已将 Anarlog 设为仅限本机使用，因此它无法连接其他应用或服务。"
+
+#: src/product/device_models.rs
+msgid "Use"
+msgstr "使用"
+
+#: src/application/lifecycle.rs
+msgid "Your IT administrator installs updates to Anarlog."
+msgstr "Anarlog 的更新由你的 IT 管理员安装。"
+
+#: src/device_only.rs
+msgid "Your organization keeps Anarlog on this computer. Choose an export folder on one of this computer's own drives."
+msgstr "你的组织已将 Anarlog 设为仅限本机使用。请选择这台电脑本地磁盘上的导出文件夹。"
+
+#: src/product/device_models.rs
+msgid "Your organization keeps Anarlog on this computer. Only models installed here are available."
+msgstr "你的组织已将 Anarlog 设为仅限本机使用，只能使用这台电脑上已安装的模型。"
+
+#: src/product/onboarding/view/sections.rs
+msgid "Your organization keeps Anarlog on this computer, so there's nothing to connect."
+msgstr "你的组织已将 Anarlog 设为仅限本机使用，因此无需连接任何服务。"
+
+#: src/application/startup.rs
+msgid "Your organization's settings for Anarlog are missing or can't be read, so Anarlog didn't open or connect to anything. Your existing data was left unchanged. Ask your IT administrator to check managed_settings.json."
+msgstr "你的组织为 Anarlog 设定的配置缺失或无法读取，因此 Anarlog 没有打开，也没有建立任何连接。你的现有数据保持不变。请联系 IT 管理员检查 managed_settings.json。"
+
+#: src/application/startup.rs
+msgid "An earlier version of Anarlog kept notes and recordings in a folder that isn't on one of this computer's own drives. Your organization keeps Anarlog on this computer, so Anarlog didn't open that folder, and nothing was changed. Ask your IT administrator for help with it."
+msgstr "旧版 Anarlog 曾将笔记和录音保存在一个不在这台电脑本地磁盘上的文件夹中。你的组织已将 Anarlog 设为仅限本机使用，因此 Anarlog 没有打开该文件夹，也没有更改任何内容。请联系 IT 管理员协助处理。"
+
+#: src/device_only.rs
+msgid "Your organization keeps Anarlog on this computer. Copy the file to one of this computer's own drives first."
+msgstr "你的组织已将 Anarlog 设为仅限本机使用。请先将文件复制到这台电脑的本地磁盘。"
+
+#: src/device_only.rs
+msgid "Your organization keeps Anarlog on this computer. Choose a storage folder on one of this computer's own drives."
+msgstr "你的组织已将 Anarlog 设为仅限本机使用。请选择这台电脑本地磁盘上的存储文件夹。"

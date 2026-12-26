@@ -166,7 +166,7 @@ impl AttachmentBackupClient {
         if !secure_or_local_url(&base_url) {
             return Err(Error::InvalidDownloadUrl);
         }
-        let client = reqwest::Client::builder()
+        let client = anlg_http::client_builder()
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(Error::Download)?;

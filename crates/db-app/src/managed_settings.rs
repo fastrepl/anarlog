@@ -1,7 +1,36 @@
 use serde::Deserialize;
 use serde_json::Value;
 use sqlx::SqlitePool;
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
+
+pub const NETWORK_ACCESS: &str = "network_access";
+pub const SUPPORTS_DEVICE_ONLY: bool = cfg!(any(target_os = "windows", target_os = "linux"));
+const DEVICE_ONLY: &str = "device_only";
+const POLICY_FILE: &str = "managed_settings.json";
+const MACHINE_ASSETS: [&str; 2] = ["models", "engine"];
+const ONLINE_SETTINGS: [&str; 6] = [
+    "telemetry_consent",
+    "crash_reporting_consent",
+    "cloud_sync_enabled",
+    "automatic_updates",
+    "model_catalog_updates",
+    "antigravity_enabled",
+];
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ManagedPolicy {
+    pub settings: BTreeMap<String, Value>,
+    pub machine_dir: Option<PathBuf>,
+}
+
+impl ManagedPolicy {
+    pub fn is_device_only(&self) -> bool {
+        self.settings.contains_key(NETWORK_ACCESS)
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -48,6 +77,7 @@ fn validate(bytes: &[u8]) -> Result<ManagedSettings, sqlx::Error> {
     if doc.schema_version != 1 {
         return Err(invalid());
     }
+    let is_device_only = doc.settings.contains_key(NETWORK_ACCESS);
     for (key, value) in &doc.settings {
         let valid = match key.as_str() {
             "telemetry_consent"
@@ -60,6 +90,8 @@ fn validate(bytes: &[u8]) -> Result<ManagedSettings, sqlx::Error> {
             | "auto_start_scheduled_meetings"
             | "auto_pre_meeting_brief"
             | "save_recordings" => value.is_boolean(),
+            "current_llm_provider" if is_device_only => value == "local",
+            "current_stt_provider" if is_device_only => value == "local_file",
             "current_llm_provider" => value.as_str().is_some_and(|s| {
                 matches!(
                     s,
@@ -73,6 +105,7 @@ fn validate(bytes: &[u8]) -> Result<ManagedSettings, sqlx::Error> {
                         | "azure_ai"
                 )
             }),
+            NETWORK_ACCESS => SUPPORTS_DEVICE_ONLY && value == DEVICE_ONLY,
             "current_llm_model" => value.as_str().is_some_and(|s| s.len() <= 200),
             "audio_retention" => value.as_str().is_some_and(|s| {
                 matches!(
@@ -97,6 +130,9 @@ fn validate(bytes: &[u8]) -> Result<ManagedSettings, sqlx::Error> {
             "current_stt_model" => value
                 .as_str()
                 .is_some_and(|s| !s.is_empty() && s.trim() == s && s.len() <= 200),
+            key if is_device_only && (key == "stt:custom" || key.starts_with("ai_provider:")) => {
+                false
+            }
             "stt:custom"
             | "ai_provider:stt:custom"
             | "ai_provider:stt:mistral"
@@ -127,6 +163,12 @@ fn validate(bytes: &[u8]) -> Result<ManagedSettings, sqlx::Error> {
         .settings
         .get("current_stt_model")
         .and_then(Value::as_str);
+    let recordings_off = doc.settings.get("save_recordings") == Some(&Value::Bool(false));
+    if is_device_only && (retention_none || recordings_off) {
+        return Err(sqlx::Error::Protocol(
+            "network_access device_only needs saved recordings: remove save_recordings false and audio_retention none from managed_settings.json".into(),
+        ));
+    }
     if retention_none
         && (matches!(
             stt_provider,
@@ -138,12 +180,83 @@ fn validate(bytes: &[u8]) -> Result<ManagedSettings, sqlx::Error> {
     Ok(doc)
 }
 
-pub fn read_managed_settings(
-    path: &std::path::Path,
-) -> Result<BTreeMap<String, Value>, sqlx::Error> {
+pub fn machine_dir() -> Result<Option<PathBuf>, sqlx::Error> {
+    #[cfg(debug_assertions)]
+    if let Some(dir) = std::env::var_os("ANARLOG_MACHINE_DIR") {
+        return Ok(Some(dir.into()));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        anlg_storage::global::machine_dir()
+            .map(Some)
+            .map_err(sqlx::Error::Io)
+    }
+    #[cfg(not(target_os = "windows"))]
+    Ok(None)
+}
+
+pub fn machine_policy() -> Result<Option<ManagedPolicy>, sqlx::Error> {
+    machine_policy_in(machine_dir()?.as_deref())
+}
+
+pub fn managed_policy(database_dir: &Path) -> Result<ManagedPolicy, sqlx::Error> {
+    managed_policy_in(machine_dir()?.as_deref(), database_dir)
+}
+
+fn machine_policy_in(machine_dir: Option<&Path>) -> Result<Option<ManagedPolicy>, sqlx::Error> {
+    let Some(dir) = machine_dir else {
+        return Ok(None);
+    };
+    Ok(read_machine_settings(dir)?.map(|settings| ManagedPolicy {
+        settings: with_implied_settings(settings),
+        machine_dir: Some(dir.into()),
+    }))
+}
+
+fn managed_policy_in(
+    machine_dir: Option<&Path>,
+    database_dir: &Path,
+) -> Result<ManagedPolicy, sqlx::Error> {
+    if let Some(policy) = machine_policy_in(machine_dir)? {
+        return Ok(policy);
+    }
+    Ok(ManagedPolicy {
+        settings: with_implied_settings(
+            read_managed_settings(&database_dir.join(POLICY_FILE))?.unwrap_or_default(),
+        ),
+        machine_dir: None,
+    })
+}
+
+fn read_machine_settings(dir: &Path) -> Result<Option<BTreeMap<String, Value>>, sqlx::Error> {
+    let file = dir.join(POLICY_FILE);
+    if let Some(settings) = read_managed_settings(&file)? {
+        return Ok(Some(settings));
+    }
+    for assets in MACHINE_ASSETS {
+        if dir.join(assets).try_exists()? {
+            return Err(sqlx::Error::Protocol(format!(
+                "{} is missing on a computer prepared for offline use",
+                file.display()
+            )));
+        }
+    }
+    Ok(None)
+}
+
+fn with_implied_settings(mut settings: BTreeMap<String, Value>) -> BTreeMap<String, Value> {
+    if settings.contains_key(NETWORK_ACCESS) {
+        for key in ONLINE_SETTINGS {
+            settings.insert(key.into(), Value::Bool(false));
+        }
+    }
+    settings
+}
+
+fn read_managed_settings(path: &Path) -> Result<Option<BTreeMap<String, Value>>, sqlx::Error> {
     match std::fs::read(path) {
-        Ok(bytes) => Ok(validate(&bytes)?.settings),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+        Ok(bytes) => Ok(Some(validate(&bytes)?.settings)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(sqlx::Error::Io(e)),
     }
 }
@@ -160,11 +273,7 @@ pub async fn apply_managed_settings(pool: &SqlitePool) -> Result<(), sqlx::Error
     if file.is_empty() {
         return Ok(());
     }
-    let path = std::path::Path::new(file)
-        .parent()
-        .ok_or_else(invalid)?
-        .join("managed_settings.json");
-    let mut settings = read_managed_settings(&path)?;
+    let mut settings = managed_policy(Path::new(file).parent().ok_or_else(invalid)?)?.settings;
     if let Some(legacy) = settings.get("stt:custom").cloned() {
         settings
             .entry("ai_provider:stt:custom".into())
@@ -413,5 +522,108 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    #[test]
+    fn device_only_locks_online_settings_and_refuses_other_destinations() {
+        let policy = |settings: &str| {
+            validate(format!(r#"{{"schema_version":1,"settings":{{{settings}}}}}"#).as_bytes())
+        };
+        for rejected in [
+            r#""network_access":"company""#,
+            r#""network_access":null"#,
+            r#""network_access":"device_only","current_llm_provider":"ollama""#,
+            r#""network_access":"device_only","current_llm_provider":"""#,
+            r#""network_access":"device_only","current_stt_provider":"custom""#,
+            r#""network_access":"device_only","current_stt_provider":"apple_speech""#,
+            r#""network_access":"device_only","audio_retention":"none""#,
+            r#""network_access":"device_only","save_recordings":false"#,
+            r#""network_access":"device_only","save_recordings":false,"audio_retention":"oneDay""#,
+            r#""network_access":"device_only","ai_provider:llm:ollama":{"type":"llm","base_url":"http://127.0.0.1:11434/v1","api_key":""}"#,
+        ] {
+            assert!(policy(rejected).is_err(), "{rejected}");
+        }
+        let accepted = policy(
+            r#""network_access":"device_only","current_stt_provider":"local_file","current_llm_provider":"local","save_recordings":true"#,
+        )
+        .unwrap();
+        let settings = with_implied_settings(accepted.settings);
+        for key in ONLINE_SETTINGS {
+            assert_eq!(settings[key], Value::Bool(false), "{key}");
+        }
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    #[test]
+    fn a_prepared_computer_never_falls_back_to_online() {
+        let root = tempfile::tempdir().unwrap();
+        let machine = root.path().join("Program Files/Anarlog");
+        let profile = root.path().join("profile");
+        std::fs::create_dir_all(&profile).unwrap();
+        let load = || managed_policy_in(Some(&machine), &profile);
+        assert_eq!(load().unwrap(), ManagedPolicy::default());
+
+        std::fs::create_dir_all(machine.join("models")).unwrap();
+        assert!(load().is_err());
+
+        std::fs::write(
+            machine.join(POLICY_FILE),
+            r#"{"schema_version":1,"settings":{"network_access":"device_only"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            profile.join(POLICY_FILE),
+            r#"{"schema_version":1,"settings":{"save_recordings":true}}"#,
+        )
+        .unwrap();
+        let policy = load().unwrap();
+        assert!(policy.is_device_only() && policy.machine_dir.is_some());
+        assert!(!policy.settings.contains_key("save_recordings"));
+
+        std::fs::write(machine.join(POLICY_FILE), "{").unwrap();
+        assert!(load().is_err());
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    #[tokio::test]
+    async fn notes_made_on_a_device_only_computer_stay_on_the_device() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = dir.path().join(POLICY_FILE);
+        std::fs::write(
+            &policy,
+            r#"{"schema_version":1,"settings":{"network_access":"device_only"}}"#,
+        )
+        .unwrap();
+        let db = anlg_db_core::Db::connect_local_plain(&dir.path().join("app.db"))
+            .await
+            .unwrap();
+        crate::prepare_schema(&db).await.unwrap();
+        let device = crate::ensure_device_home(db.pool()).await.unwrap();
+        let mut conn = db.pool().acquire().await.unwrap();
+        let home = crate::resolve_note_home(&mut conn, Default::default()).await;
+        assert_eq!(home.unwrap(), device);
+
+        sqlx::query(
+            "INSERT INTO app_settings (id, value_json) VALUES ('cloudsync_workspace_binding', '{\"workspace_id\":\"personal\"}') ON CONFLICT(id) DO UPDATE SET value_json=excluded.value_json",
+        )
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+        let home = crate::resolve_note_home(&mut conn, Default::default()).await;
+        assert_eq!(home.unwrap(), device);
+        drop(conn);
+
+        std::fs::remove_file(&policy).unwrap();
+        apply_managed_settings(db.pool()).await.unwrap();
+        let mut conn = db.pool().acquire().await.unwrap();
+        let home = crate::resolve_note_home(&mut conn, Default::default()).await;
+        assert_eq!(home.unwrap(), "personal");
+        let sync: String =
+            sqlx::query_scalar("SELECT value_json FROM app_settings WHERE id='cloud_sync_enabled'")
+                .fetch_one(&mut *conn)
+                .await
+                .unwrap();
+        assert_eq!(sync, "false");
     }
 }

@@ -930,6 +930,19 @@ mod tests {
     }
 
     #[test]
+    fn translators_can_reach_every_device_only_message() {
+        for message in crate::device_only::MESSAGES {
+            assert!(
+                catalog()
+                    .msgids
+                    .iter()
+                    .any(|candidate| candidate == message),
+                "locales/en/messages.po has no entry for {message:?}"
+            );
+        }
+    }
+
+    #[test]
     fn resolve_display_locale_matches_desktop_locales_ts() {
         assert_eq!(resolve_display_locale("fil-PH"), "tl");
         assert_eq!(resolve_display_locale("fil"), "tl");

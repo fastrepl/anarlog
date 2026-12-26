@@ -2,6 +2,7 @@ pub mod application;
 mod application_services;
 pub mod chat;
 pub mod contracts;
+pub mod device_only;
 pub mod dictation;
 pub mod editor;
 pub mod i18n;
