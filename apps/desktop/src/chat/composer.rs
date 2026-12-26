@@ -1491,7 +1491,9 @@ impl Render for Composer {
                             cx,
                         );
                         reveal.update(cx, |this, cx| {
-                            this.reveal_caret(window);
+                            if this.reveal_caret(window) {
+                                return;
+                            }
                             if let Some(position) = this.caret_bounds(this.model.selection.head)
                                 && let Some(caret) = &this.caret
                             {
@@ -1511,12 +1513,12 @@ impl Render for Composer {
 }
 
 impl Composer {
-    fn reveal_caret(&mut self, window: &mut Window) {
+    fn reveal_caret(&mut self, window: &mut Window) -> bool {
         if !std::mem::take(&mut self.reveal) {
-            return;
+            return false;
         }
         let Some(caret) = self.caret_bounds(self.model.selection.head) else {
-            return;
+            return false;
         };
         let viewport = self.scroll.bounds();
         let offset = self.scroll.offset();
@@ -1525,10 +1527,11 @@ impl Composer {
         } else if caret.bottom() > viewport.bottom() {
             viewport.bottom() - caret.bottom()
         } else {
-            return;
+            return false;
         };
         self.scroll.set_offset(point(offset.x, offset.y + shift));
-        window.refresh();
+        window.request_animation_frame();
+        true
     }
 }
 
@@ -1841,6 +1844,25 @@ mod tests {
         cx.simulate_keystrokes("left");
         assert_eq!(reports(cx), 1);
         assert_eq!(reports(cx), 0);
+
+        composer.update(cx, |composer, cx| {
+            composer.max_height = 60.;
+            composer.insert_text(&"synthetic words ".repeat(200), cx);
+        });
+        for expected in [1, 1, 0] {
+            assert_eq!(
+                cx.update(|window, cx| window.simulate_next_frame(cx)),
+                expected
+            );
+        }
+        composer.read_with(cx, |composer, _| {
+            let caret = composer
+                .caret_bounds(composer.model.selection.head)
+                .unwrap();
+            let viewport = composer.scroll.bounds();
+            assert!(caret.top() >= viewport.top() && caret.bottom() <= viewport.bottom());
+            assert!(composer.scroll.offset().y < px(0.));
+        });
     }
 
     #[cfg(not(target_os = "macos"))]
