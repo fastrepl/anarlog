@@ -4940,7 +4940,7 @@ msgstr "Mostra app nel Dock"
 
 #: src/session/components/outer-header/overflow/index.tsx
 msgid "Show Audio in Explorer"
-msgstr "Mostra audio in Esplora file"
+msgstr "Mostra file audio"
 
 #: src/session/components/outer-header/overflow/index.tsx
 msgid "Show Audio in Finder"
@@ -4948,7 +4948,7 @@ msgstr "Mostra audio nel Finder"
 
 #: src/session/components/outer-header/overflow/index.tsx
 msgid "Show Audio in Folder"
-msgstr "Mostra audio nella cartella"
+msgstr "Mostra audio in cartella"
 
 #: src/settings/general/meeting-settings.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -6070,7 +6070,7 @@ msgstr "Serie settimanale: {0}"
 
 #: src/onboarding/index.tsx
 msgid "Welcome to Anarlog"
-msgstr "Ti diamo il benvenuto in Anarlog"
+msgstr "Ciao! Ecco Anarlog"
 
 #: src/chat/components/body/empty.tsx
 msgid "What action items have come up so far in this meeting?"
@@ -9782,7 +9782,7 @@ msgstr "Impossibile collegare l'abbonamento {provider}."
 
 #: src/meeting/subscription.rs
 msgid "Could not remove {provider} credentials from the keyring ({keyring_error}), and could not restore settings ({restore_error})."
-msgstr "Impossibile rimuovere le credenziali di {provider} dal portachiavi ({keyring_error}) e ripristinare le impostazioni ({restore_error})."
+msgstr "Impossibile rimuovere le credenziali di {provider} dal portachiavi ({keyring_error}) né ripristinare le impostazioni ({restore_error})."
 
 #: src/meeting/subscription.rs
 msgid "Could not restore previous {provider} settings ({error})."
@@ -9790,7 +9790,7 @@ msgstr "Impossibile ripristinare le impostazioni precedenti di {provider} ({erro
 
 #: src/meeting/subscription.rs
 msgid "Could not save {provider} credentials to secure storage ({keyring_error}), and could not restore previous settings ({rollback_error})."
-msgstr "Impossibile salvare le credenziali di {provider} nell'archiviazione sicura ({keyring_error}) e ripristinare le impostazioni precedenti ({rollback_error})."
+msgstr "Impossibile salvare le credenziali di {provider} nell'archiviazione sicura ({keyring_error}) né ripristinare le impostazioni precedenti ({rollback_error})."
 
 #: src/meeting/subscription.rs
 msgid "Subscription refresh did not return access."
@@ -9836,7 +9836,7 @@ msgstr "L'uso del piano ChatGPT non è stato consentito ad Anarlog, quindi non �
 
 #: src/meeting/subscription/chatgpt_plan.rs
 msgid "You signed in with a different ChatGPT account than the one you picked, so nothing changed. Choose Use another account to add it. {message}"
-msgstr "Hai effettuato l'accesso con un account ChatGPT diverso da quello scelto, quindi non è cambiato nulla. Scegli Usa un altro account per aggiungerlo. {message}"
+msgstr "Hai effettuato l'accesso con un account ChatGPT diverso da quello scelto, quindi non è cambiato nulla. Per aggiungerlo, scegli l'opzione per usare un altro account. {message}"
 
 #: src/meeting/subscription/chatgpt_plan.rs
 msgid "Your ChatGPT plan can't be used in Anarlog for this account or workspace."
@@ -9967,7 +9967,7 @@ msgstr "Accesso al microfono negato in Impostazioni di Sistema"
 #: src/platform/permissions.rs
 #: src/product/onboarding/view/sections.rs
 msgid "Device Control and Data Access"
-msgstr "Controllo dei dispositivi e accesso ai dati"
+msgstr "Controllo dispositivo e accesso ai dati"
 
 #: src/platform/permissions.rs
 #: src/product/onboarding/view/sections.rs

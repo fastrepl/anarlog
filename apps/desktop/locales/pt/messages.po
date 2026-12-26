@@ -856,7 +856,7 @@ msgstr "Aprovar"
 
 #: src/settings/general/camera-watermark.tsx
 msgid "Approve Anarlog Camera in System Settings under Login Items & Extensions."
-msgstr "Aprove a Anarlog Camera nos Ajustes do Sistema, em Itens de Início e Extensões."
+msgstr "Aprove a Anarlog Camera nos Ajustes do Sistema, em Itens de Início de Sessão e Extensões."
 
 #: src/product/cloud/sync_view.rs
 msgid "Approve from another device"
@@ -4940,7 +4940,7 @@ msgstr "Mostrar app no Dock"
 
 #: src/session/components/outer-header/overflow/index.tsx
 msgid "Show Audio in Explorer"
-msgstr "Mostrar áudio no Explorador"
+msgstr "Ver áudio no Explorador"
 
 #: src/session/components/outer-header/overflow/index.tsx
 msgid "Show Audio in Finder"
@@ -9753,7 +9753,7 @@ msgstr "Digite um nome de até 512 bytes."
 
 #: src/meeting/store.rs
 msgid "Finish or discard the pending recording before clearing its transcript."
-msgstr "Conclua ou descarte a gravação pendente antes de limpar a transcrição dela."
+msgstr "Conclua ou descarte a gravação pendente antes de apagar a transcrição dela."
 
 #: src/meeting/store.rs
 msgid "Oversized live journal entry."
@@ -9765,7 +9765,7 @@ msgstr "A transcrição excede o limite de tamanho do instantâneo; o original f
 
 #: src/meeting/store.rs
 msgid "Unlock this note before clearing its transcript."
-msgstr "Desbloqueie esta nota antes de limpar a transcrição."
+msgstr "Desbloqueie esta nota antes de apagar a transcrição."
 
 #: src/meeting/store.rs
 #: src/workspace/notes.rs
@@ -9836,7 +9836,7 @@ msgstr "O uso do plano do ChatGPT não foi permitido para o Anarlog, então nada
 
 #: src/meeting/subscription/chatgpt_plan.rs
 msgid "You signed in with a different ChatGPT account than the one you picked, so nothing changed. Choose Use another account to add it. {message}"
-msgstr "Você entrou com uma conta do ChatGPT diferente da que escolheu, então nada mudou. Escolha Usar outra conta para adicioná-la. {message}"
+msgstr "Você entrou com uma conta do ChatGPT diferente da que escolheu, então nada mudou. Para adicioná-la, escolha a opção de usar outra conta. {message}"
 
 #: src/meeting/subscription/chatgpt_plan.rs
 msgid "Your ChatGPT plan can't be used in Anarlog for this account or workspace."
