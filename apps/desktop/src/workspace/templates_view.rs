@@ -29,6 +29,7 @@ use crate::{
         components::{BUTTON_HEIGHT, Button, ButtonVariant, floating},
         input::{InputEvent, TextInput},
         theme::{Theme, is_dark, radius, theme},
+        wrapped_text::wrapped_text,
     },
 };
 
@@ -1122,7 +1123,7 @@ impl TemplatesView {
             .group(id)
             .h(BUTTON_HEIGHT)
             .px_3()
-            .flex_shrink_0()
+            .min_w_0()
             .flex()
             .items_center()
             .gap_2()
@@ -1135,7 +1136,7 @@ impl TemplatesView {
                     button
                         .text_color(emerald)
                         .child(icon("CheckIconBold", 14., emerald))
-                        .child(resolved.text)
+                        .child(div().min_w_0().truncate().child(resolved.text))
                 } else {
                     let hover = if is_dark(window) {
                         colors.foreground
@@ -1146,7 +1147,7 @@ impl TemplatesView {
                         .cursor_pointer()
                         .text_color(colors.muted_foreground)
                         .hover(move |style| style.bg(colors.accent).text_color(hover))
-                        .child(resolved.text)
+                        .child(div().min_w_0().truncate().child(resolved.text))
                 }
             })
     }
@@ -1172,19 +1173,21 @@ impl TemplatesView {
             .flex_col()
             .child(
                 div()
-                    .h(px(48.))
+                    .min_h(px(48.))
                     .flex_shrink_0()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .justify_between()
-                    .gap_3()
+                    .gap_x_3()
+                    .py_2()
                     .pr_1()
                     .pl_3()
                     .child(
                         self.gate(
                             div()
                                 .flex_1()
-                                .min_w_0()
+                                .min_w(px(120.))
                                 .flex()
                                 .items_center()
                                 .gap_2()
@@ -1223,8 +1226,12 @@ impl TemplatesView {
                     )
                     .child(
                         div()
+                            .max_w_full()
+                            .ml_auto()
                             .flex()
+                            .flex_wrap()
                             .items_center()
+                            .justify_end()
                             .child(list::share_button("template-share", colors, cx).on_click(
                                 cx.listener(|this, _, _, cx| {
                                     this.share(cx);
@@ -1255,6 +1262,7 @@ impl TemplatesView {
                                     .id("template-favorite")
                                     .group("template-favorite")
                                     .size(px(28.))
+                                    .flex_shrink_0()
                                     .flex()
                                     .items_center()
                                     .justify_center()
@@ -1793,6 +1801,7 @@ impl TemplatesView {
             .as_ref()
             .is_some_and(|auto| auto.text != auto.initial);
         let menu_open = self.menu == Some(Menu::AutoActions);
+        let improve = crate::i18n::t("Improve with examples", cx);
         div()
             .size_full()
             .flex()
@@ -1810,13 +1819,12 @@ impl TemplatesView {
                     .child(
                         div()
                             .flex()
-                            .min_w_0()
+                            .flex_shrink_0()
                             .items_center()
                             .gap_2()
                             .child(icon("SparkleIcon", 16., rgb(0x8b5cf6).into()))
                             .child(
                                 div()
-                                    .truncate()
                                     .text_sm()
                                     .font(crate::ui::theme::heading_font())
                                     .child("Auto"),
@@ -1825,7 +1833,7 @@ impl TemplatesView {
                     .children(crate::platform::windows::title_bar_space())
                     .child(
                         div()
-                            .flex_shrink_0()
+                            .min_w_0()
                             .flex()
                             .items_center()
                             .gap_1()
@@ -1854,7 +1862,7 @@ impl TemplatesView {
                                     .when(menu_open, |button| {
                                         button.child(dropdown(
                                             Anchor::TopRight,
-                                            floating::ring(colors).w(px(224.)).child(
+                                            floating::ring(colors).min_w(px(224.)).child(
                                                 floating::menu(colors).child(
                                                     menu_item(
                                                         "reset-format",
@@ -1901,17 +1909,23 @@ impl TemplatesView {
                             .child(
                                 div()
                                     .flex()
+                                    .flex_wrap()
                                     .items_start()
                                     .justify_between()
                                     .gap_4()
                                     .child(
                                         div()
+                                            .flex_1()
+                                            .min_w(px(160.))
                                             .child(
                                                 div()
                                                     .text_lg()
                                                     .line_height(px(28.))
                                                     .font(crate::ui::theme::heading_font())
-                                                    .child(crate::i18n::t("Summary format", cx)),
+                                                    .child(wrapped_text(crate::i18n::t(
+                                                        "Summary format",
+                                                        cx,
+                                                    ))),
                                             )
                                             .child(
                                                 div()
@@ -1919,16 +1933,22 @@ impl TemplatesView {
                                                     .text_sm()
                                                     .line_height(px(20.))
                                                     .text_color(colors.muted_foreground)
-                                                    .child(crate::i18n::t(
+                                                    .child(wrapped_text(crate::i18n::t(
                                                         "Choose how Auto structures and styles your summaries.",
                                                         cx,
-                                                    )),
+                                                    ))),
                                             ),
                                     )
                                     .child(
                                         Button::new("improve-format", ButtonVariant::Outline, &colors)
-.child(icon("MagicWand01Icon", 16., colors.foreground))
-.label(crate::i18n::t("Improve with examples", cx))
+.h_auto()
+.min_h(BUTTON_HEIGHT)
+.max_w_full()
+.py_1()
+.whitespace_normal()
+.child(icon("MagicWand01Icon", 16., colors.foreground).flex_shrink_0())
+.a11y_button(improve)
+.child(div().min_w_0().text_center().child(wrapped_text(improve)))
 .on_click(cx.listener(|this, _, _, cx| {
 if !account::is_pro(cx) {
 this.notify_pro(cx);
@@ -2469,6 +2489,51 @@ mod tests {
                 },
             ]
         );
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[test]
+    fn narrow_templates_keep_their_title_and_actions_in_view() {
+        use crate::{test_support::block_until, ui::a11y::TestA11yWindow};
+        use gpui::Role;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        block_on(templates::create(&runtime).unwrap().receive()).unwrap();
+        let view_runtime = runtime.clone();
+        let window = TestA11yWindow::open(
+            gpui::size(px(275.), px(900.)),
+            |cx| cx.set_global(crate::i18n::LocaleState::new("en")),
+            move |_, cx| {
+                let mut view = TemplatesView::new(view_runtime, cx);
+                view.activate(cx);
+                view.select(Selection::Auto, cx);
+                view
+            },
+        );
+        block_until("the template library", || {
+            window.update_view(|view, _, _| !view.library.templates.is_empty())
+        });
+        let improve = window
+            .draw_tree()
+            .find(Role::Button, "Improve with examples")
+            .raw()
+            .bounds()
+            .unwrap();
+        assert!(improve.x1 <= 251.);
+        window.update_view(|view, _, cx| {
+            let id = view.library.templates[0].id.clone();
+            view.select(Selection::Mine(id), cx);
+        });
+        let title = window.draw_tree().root().items(Role::TextInput)[0]
+            .raw()
+            .bounds()
+            .unwrap();
+        assert!(title.width() >= 80.);
         block_on(runtime.shutdown()).unwrap();
     }
 
