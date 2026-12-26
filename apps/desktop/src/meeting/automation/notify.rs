@@ -560,8 +560,8 @@ mod tests {
     #[test]
     fn notifications_format_placeholders_and_localize_actions() {
         let invite_ko = team_invitation_for_locale("1", "Acme", Some("a@b.co"), "ko");
-        assert_eq!(invite_ko.title, "You've been invited to join Acme");
-        assert_eq!(invite_ko.message, "Invited by a@b.co");
+        assert_eq!(invite_ko.title, "Acme에 초대받았어요");
+        assert_eq!(invite_ko.message, "a@b.co 님이 초대했어요");
         assert_eq!(invite_ko.action_label.as_deref(), Some("보기"));
 
         let invite_es = team_invitation_for_locale("1", "Acme", Some("a@b.co"), "es");
