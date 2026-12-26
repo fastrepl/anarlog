@@ -611,6 +611,62 @@ fn timeline_events_carry_their_calendar_colour_and_whether_a_calendar_is_connect
 }
 
 #[test]
+fn an_opened_event_keeps_its_calendar_colour_on_the_note_that_replaces_it() {
+    block_on(async {
+        let (_directory, runtime) = start().await;
+        execute(
+            &runtime,
+            "INSERT INTO calendars(id,name,enabled,color) VALUES ('work','Work',1,'#3b82f6')",
+            vec![],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO events(id,title,calendar_id,tracking_id_event,started_at,ended_at)
+            VALUES ('standup','Standup','work','standup',strftime('%Y-%m-%dT%H:%M:%SZ','now','+1 hours'),
+                strftime('%Y-%m-%dT%H:%M:%SZ','now','+2 hours'))",
+            vec![],
+        )
+        .await;
+        let plain = runtime
+            .create_note("Scratch".into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+            .summary
+            .id;
+        let opened = super::calendar::open_event(&runtime, "standup".into(), None)
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert!(upcoming_events(&runtime).await.events.is_empty());
+        let page = runtime
+            .library(
+                desktop_runtime::LibraryQuery {
+                    limit: 10,
+                    ..Default::default()
+                },
+                CancellationToken::new(),
+            )
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let colour = |id: &SessionId| {
+            page.items
+                .iter()
+                .find(|item| &item.id == id)
+                .map(|item| item.event_color.to_string())
+        };
+        assert_eq!(colour(&opened).as_deref(), Some("#3b82f6"));
+        assert_eq!(colour(&plain).as_deref(), Some(""));
+        runtime.shutdown().await.unwrap();
+    });
+}
+
+#[test]
 fn note_folder_resolution_follows_moved_and_locked_notes_and_rejects_deleted_notes() {
     block_on(async {
         let (directory, runtime) = start().await;

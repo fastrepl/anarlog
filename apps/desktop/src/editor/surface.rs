@@ -16,9 +16,9 @@ use super::{
 use crate::ui::{
     a11y::Accessible,
     input::{
-        glyph_index_in_wrapped_line, hit_test_visual_row, hit_test_wrapped_line,
-        position_in_wrapped_line, range_rects_in_wrapped_line, visual_row_for_index, visual_row_x,
-        wrapped_visual_rows,
+        editable_visual_rows, glyph_index_in_wrapped_line, hit_test_visual_row,
+        hit_test_wrapped_line, position_in_wrapped_line, range_rects_in_wrapped_line,
+        visual_row_for_index, visual_row_x, wrapped_visual_rows,
     },
     theme::{radius, text_selection, theme},
 };
@@ -576,6 +576,16 @@ impl VisibleLayout {
         self.byte_rects(start_byte..end_byte)
     }
 
+    pub fn last_text_row_center(&self) -> Pixels {
+        let after_text = self.layout.line_layouts().last().map_or(0, |line| {
+            let start = self.row.text.rfind('\n').map_or(0, |newline| newline + 1);
+            wrapped_visual_rows(line).len()
+                - editable_visual_rows(line, self.row.text.len() - start).len()
+        });
+        let line_height = self.layout.line_height();
+        self.layout.bounds().bottom() - line_height * (after_text as f32 + 0.5)
+    }
+
     pub fn step_visual_row(
         &self,
         position: usize,
@@ -593,7 +603,7 @@ impl VisibleLayout {
         let mut flat = Vec::new();
         let mut line_start_byte = 0usize;
         for (line_idx, line) in lines.iter().enumerate() {
-            let vrows = wrapped_visual_rows(line);
+            let vrows = editable_visual_rows(line, self.row.text.len() - line_start_byte);
             let count = vrows.len();
             for vrow in vrows {
                 flat.push((line_idx, line_start_byte, count, vrow));
@@ -612,7 +622,8 @@ impl VisibleLayout {
             }
             scan = end + 1;
         }
-        let cur_vrows = wrapped_visual_rows(&lines[cur_line_idx]);
+        let cur_vrows =
+            editable_visual_rows(&lines[cur_line_idx], self.row.text.len() - cur_line_start);
         let cur_local = byte
             .saturating_sub(cur_line_start)
             .min(lines[cur_line_idx].len());
@@ -651,7 +662,7 @@ impl VisibleLayout {
             let line_end = scan + line.len();
             if byte <= line_end || idx + 1 == lines.len() {
                 let local = byte.saturating_sub(scan).min(line.len());
-                let vrows = wrapped_visual_rows(line);
+                let vrows = editable_visual_rows(line, self.row.text.len() - scan);
                 let row_ix = visual_row_for_index(&vrows, local, wrap_end);
                 let vrow = &vrows[row_ix];
                 let (target_local, next_wrap_end) = if end {
@@ -719,6 +730,7 @@ pub fn render_row(
     current: bool,
     place: RowPlace,
     placeholder: Option<SharedString>,
+    suffix: Option<String>,
     marked: Option<Range<usize>>,
     window: &mut Window,
     cx: &mut Context<EditorPane>,
@@ -833,7 +845,7 @@ pub fn render_row(
     if runs.is_empty() {
         runs.push(TextRun {
             len: text.len(),
-            ..base
+            ..base.clone()
         });
     }
     if let Some(marked) = marked
@@ -851,6 +863,17 @@ pub fn render_row(
             }
         }
     }
+    let text: SharedString = match &suffix {
+        Some(suffix) => {
+            base.font.weight = FontWeight::BOLD;
+            runs.push(TextRun {
+                len: suffix.len(),
+                ..base
+            });
+            format!("{text}{suffix}").into()
+        }
+        None => text,
+    };
     let text = StyledText::new(text).with_runs(runs);
     let layout = text.layout().clone();
     let visible = VisibleLayout {
@@ -939,10 +962,6 @@ pub fn render_row(
                         if !current {
                             return;
                         }
-                        let misspellings = this.row_misspellings(visible.row.id);
-                        if !misspellings.is_empty() {
-                            paint_misspellings(&visible, &misspellings, window, colors.destructive);
-                        }
                         if let Some(model) = &this.model {
                             paint_selection(
                                 &visible,
@@ -968,7 +987,7 @@ pub fn render_row(
         if row.text.trim().is_empty() {
             SharedString::from(fallback)
         } else {
-            row.text.clone()
+            format!("{}{}", row.text, suffix.as_deref().unwrap_or_default()).into()
         }
     };
 
@@ -1312,30 +1331,6 @@ fn paint_changes(
                 accent.opacity(if dark { 0.7 } else { 0.55 }),
             ));
             left += px(10.);
-        }
-    }
-}
-
-fn paint_misspellings(
-    layout: &VisibleLayout,
-    misspellings: &[Range<usize>],
-    window: &mut Window,
-    color: gpui::Hsla,
-) {
-    let style = UnderlineStyle {
-        thickness: px(1.5),
-        color: Some(color),
-        wavy: true,
-    };
-    for range in misspellings {
-        for rect in layout.byte_rects(range.clone()) {
-            if rect.size.width > px(0.) {
-                window.paint_underline(
-                    point(rect.left(), rect.bottom() - px(2.)),
-                    rect.size.width,
-                    &style,
-                );
-            }
         }
     }
 }

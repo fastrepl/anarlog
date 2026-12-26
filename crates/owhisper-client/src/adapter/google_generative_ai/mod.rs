@@ -35,6 +35,9 @@ impl GoogleGenerativeAiAdapter {
             Some(model) if providers::is_meta_model(model) || model.is_empty() => {
                 DEFAULT_LIVE_MODEL.to_string()
             }
+            Some(model) if model_id(model) == "gemini-transcribe-1" => {
+                "gemini-transcribe-live-1".to_string()
+            }
             Some(model) if Self::is_live_model(model) => model_id(model).to_string(),
             _ => DEFAULT_LIVE_MODEL.to_string(),
         }
@@ -44,6 +47,9 @@ impl GoogleGenerativeAiAdapter {
         match model {
             Some(model) if providers::is_meta_model(model) || model.is_empty() => {
                 DEFAULT_BATCH_MODEL.to_string()
+            }
+            Some(model) if model_id(model) == "gemini-transcribe-live-1" => {
+                "gemini-transcribe-1".to_string()
             }
             Some(model) if Self::is_live_model(model) => DEFAULT_BATCH_MODEL.to_string(),
             Some(model) => model_id(model).to_string(),
@@ -136,6 +142,10 @@ mod tests {
 
     #[test]
     fn maps_file_selection_to_live_model_for_streaming() {
+        assert_eq!(
+            GoogleGenerativeAiAdapter::resolve_live_model(Some("gemini-transcribe-1")),
+            "gemini-transcribe-live-1"
+        );
         assert_eq!(
             GoogleGenerativeAiAdapter::resolve_live_model(Some("gemini-3.5-transcribe")),
             DEFAULT_LIVE_MODEL

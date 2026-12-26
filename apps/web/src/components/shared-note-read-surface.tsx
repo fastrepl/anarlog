@@ -520,8 +520,8 @@ function DraftComposer({
                   autoFocus
                   aria-label="Comment on selected text"
                   className={cn([
-                    "surface-subtle border-color-subtle text-color min-h-20 min-w-0 flex-1 resize-y rounded-xl border px-3 py-2",
-                    "placeholder:text-color-muted text-sm leading-6 focus:border-stone-400 focus:ring-2 focus:ring-stone-300 focus:outline-hidden",
+                    "bg-surface-subtle border-border-subtle text-fg min-h-20 min-w-0 flex-1 resize-y rounded-xl border px-3 py-2",
+                    "placeholder:text-color-muted focus:border-brand-dark focus:ring-fg/10 text-sm leading-6 focus:ring-2 focus:outline-hidden",
                   ])}
                   aria-invalid={tooLong}
                   placeholder="Comment on the selected text…"
@@ -546,7 +546,7 @@ function DraftComposer({
                   type="button"
                   className={cn([
                     sharedSecondaryButtonClassName,
-                    "min-h-9 px-3 text-xs",
+                    "px-3 text-xs",
                   ])}
                   disabled={pending}
                   onClick={onCancel}
@@ -555,15 +555,12 @@ function DraftComposer({
                 </button>
                 <button
                   type="submit"
-                  className={cn([
-                    sharedPrimaryButtonClassName,
-                    "min-h-9 px-3 text-xs",
-                  ])}
+                  className={cn([sharedPrimaryButtonClassName, "px-3 text-xs"])}
                   disabled={pending || !comment.valid}
                 >
                   {pending && (
                     <CircleNotch
-                      className="mr-1.5 size-3.5 animate-spin"
+                      className="size-3.5 animate-spin"
                       aria-hidden="true"
                     />
                   )}

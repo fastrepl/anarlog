@@ -64,7 +64,7 @@ function PricingPage() {
             </p>
 
             <div className="relative left-1/2 mt-8 w-[100cqw] max-w-[1100px] -translate-x-1/2 px-5 md:px-8">
-              <div className="overflow-x-auto rounded-3xl border border-[#eadfce] bg-white [corner-shape:round]">
+              <div className="border-border-subtle bg-surface overflow-x-auto rounded-3xl border">
                 <table className="w-full min-w-[760px] border-separate border-spacing-0 text-left text-sm">
                   <thead>
                     <tr>

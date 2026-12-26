@@ -538,7 +538,7 @@ async fn complete(
         "llm_completion_request_finished"
     );
 
-    if stream {
+    if stream && response.status().is_success() {
         handle_stream_response(state, response, start_time, analytics_ctx, spender).await
     } else {
         handle_non_stream_response(state, response, start_time, analytics_ctx, spender).await
@@ -713,5 +713,63 @@ mod tests {
                 "p_cost_usd": fallback_cost_usd(1000, 100)
             })
         );
+    }
+
+    #[tokio::test]
+    async fn streaming_request_preserves_json_content_type_and_retry_after_on_upstream_error() {
+        let upstream = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(
+                ResponseTemplate::new(429)
+                    .insert_header("Retry-After", "5")
+                    .set_body_json(serde_json::json!({
+                        "error": { "message": "Rate limit exceeded" }
+                    })),
+            )
+            .mount(&upstream)
+            .await;
+
+        let config = LlmProxyConfig::new("test-key")
+            .with_provider(Arc::new(OpenRouterProvider::new(upstream.uri())));
+
+        let response = router(config)
+            .layer(axum::Extension(LlmAccount {
+                user_id: "user-1".to_string(),
+                plan: LlmPlan::Paid,
+            }))
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/chat/completions")
+                    .header("Content-Type", "application/json")
+                    .body(Body::from(
+                        r#"{"stream":true,"messages":[{"role":"user","content":"hi"}]}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(
+            response
+                .headers()
+                .get(axum::http::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("application/json")
+        );
+        assert_eq!(
+            response
+                .headers()
+                .get(axum::http::header::RETRY_AFTER)
+                .and_then(|v| v.to_str().ok()),
+            Some("5")
+        );
+
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(payload["error"]["message"], "Rate limit exceeded");
     }
 }

@@ -1,3 +1,5 @@
+import { buttonVariants } from "@anlg/ui/components/ui/button";
+
 import {
   BOOK_CALL_URL,
   ENTERPRISE_EVENTS,
@@ -27,7 +29,7 @@ export function BookFounderCall({
           page,
         })
       }
-      className="inline-flex h-11 items-center justify-center rounded-full bg-[#181613] px-6 text-sm font-medium text-white transition-[scale,background-color] hover:scale-[102%] hover:bg-[#4f4940] active:scale-[98%]"
+      className={buttonVariants({ size: "lg" })}
     >
       Book a call with the founder
     </a>

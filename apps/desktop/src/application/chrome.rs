@@ -23,12 +23,13 @@ pub(super) struct Chrome {
     item: usize,
     return_focus: Option<FocusHandle>,
     menu_bar: Rc<Cell<Bounds<Pixels>>>,
+    menu_lefts: Rc<Cell<[Pixels; MENUS.len()]>>,
     shortcuts: Option<Subscription>,
 }
 
 #[derive(Clone, Copy)]
 enum Command {
-    NewNote,
+    NewRecording,
     Settings,
     Close,
     Quit,
@@ -46,14 +47,15 @@ struct Entry {
     command: Command,
 }
 
-const MENUS: [(&str, &[Option<Entry>]); 4] = [
+const MENUS: [(&str, &str, &[Option<Entry>]); 4] = [
     (
+        "file",
         "File",
         &[
             Some(Entry {
-                label: "New Note",
+                label: "Start Recording",
                 shortcut: "Ctrl+N",
-                command: Command::NewNote,
+                command: Command::NewRecording,
             }),
             Some(Entry {
                 label: "Settings",
@@ -74,7 +76,8 @@ const MENUS: [(&str, &[Option<Entry>]); 4] = [
         ],
     ),
     (
-        "Edit",
+        "edit",
+        "Edit menu",
         &[
             Some(Entry {
                 label: "Undo",
@@ -110,7 +113,8 @@ const MENUS: [(&str, &[Option<Entry>]); 4] = [
         ],
     ),
     (
-        "View",
+        "view",
+        "View menu",
         &[
             Some(Entry {
                 label: "Actual Size",
@@ -141,6 +145,7 @@ const MENUS: [(&str, &[Option<Entry>]); 4] = [
         ],
     ),
     (
+        "help",
         "Help",
         &[
             Some(Entry {
@@ -204,14 +209,7 @@ impl ApplicationView {
             return;
         }
         match command {
-            Command::NewNote => {
-                if self.product.is_some() {
-                    self.leave_product(Route::Home, cx);
-                }
-                if self.product.is_none() {
-                    self.workspace.update(cx, |view, cx| view.create(false, cx));
-                }
-            }
+            Command::NewRecording => self.new_recording(cx),
             Command::Settings => self.leave_product(Route::settings("app"), cx),
             Command::Close => self.close_main(window, cx),
             Command::Quit => self.quit_now(window, cx),
@@ -262,7 +260,7 @@ impl ApplicationView {
             self.close_menu(window, cx);
             return false;
         }
-        let entries = MENUS[menu].1;
+        let entries = MENUS[menu].2;
         match key.key.as_str() {
             "escape" | "tab" => self.close_menu(window, cx),
             "left" => self.open_menu((menu + MENUS.len() - 1) % MENUS.len(), window, cx),
@@ -299,18 +297,25 @@ impl ApplicationView {
                 .relative()
                 .ml_2()
                 .flex()
+                .min_w_0()
+                .overflow_hidden()
                 .child(
                     canvas(move |bounds, _, _| menu_bar.set(bounds), |_, (), _, _| {})
                         .absolute()
                         .size_full(),
                 )
-                .children(MENUS.iter().enumerate().map(|(index, (label, _))| {
+                .children(MENUS.iter().enumerate().map(|(index, (_, label, _))| {
                     let label = crate::i18n::t_resolved(label, cx);
+                    let lefts = self.chrome.menu_lefts.clone();
                     div()
                         .id(("application-menu", index))
                         .a11y_button(label.text)
                         .a11y_language(label.locale)
-                        .w(px(46.))
+                        .relative()
+                        .flex_none()
+                        .min_w(px(46.))
+                        .px(px(6.))
+                        .whitespace_nowrap()
                         .h(px(28.))
                         .rounded(radius::FULL)
                         .flex()
@@ -337,6 +342,20 @@ impl ApplicationView {
                                 this.open_menu(index, window, cx);
                             }
                         }))
+                        .child(
+                            canvas(
+                                move |bounds, _, _| {
+                                    let mut all = lefts.get();
+                                    all[index] = bounds.left();
+                                    lefts.set(all);
+                                },
+                                |_, (), _, _| {},
+                            )
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full(),
+                        )
                         .child(label.text)
                 }))
                 .into_any_element()
@@ -347,26 +366,20 @@ impl ApplicationView {
     pub(super) fn title_menu(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
         let menu = self.chrome.menu?;
         let colors = theme(window);
-        let menu_title = crate::i18n::t_resolved(MENUS[menu].0, cx);
+        let menu_title = crate::i18n::t_resolved(MENUS[menu].1, cx);
         Some(
             deferred(
                 anchored()
-                    .position(point(
-                        self.chrome.menu_bar.get().origin.x
-                            + self.chrome.menu_bar.get().size.width
-                                * (menu as f32 / MENUS.len() as f32),
-                        px(STRIP_HEIGHT),
-                    ))
+                    .position(point(self.chrome.menu_lefts.get()[menu], px(STRIP_HEIGHT)))
                     .snap_to_window()
                     .child(
                         div()
                             .id("application-menu-popup")
-                            .debug_selector(move || {
-                                format!("application-menu-{}", MENUS[menu].0.to_ascii_lowercase())
-                            })
+                            .debug_selector(move || format!("application-menu-{}", MENUS[menu].0))
                             .a11y_group(gpui::Role::Menu, menu_title.text)
                             .a11y_language(menu_title.locale)
-                            .w(px(224.))
+                            .min_w(px(224.))
+                            .whitespace_nowrap()
                             .p_1()
                             .rounded(radius::LG)
                             .border_1()
@@ -390,7 +403,7 @@ impl ApplicationView {
                                     }
                                 },
                             ))
-                            .children(MENUS[menu].1.iter().enumerate().map(|(index, entry)| {
+                            .children(MENUS[menu].2.iter().enumerate().map(|(index, entry)| {
                                 let Some(entry) = entry else {
                                     return div()
                                         .h(px(1.))
@@ -419,6 +432,7 @@ impl ApplicationView {
                                     .flex()
                                     .items_center()
                                     .justify_between()
+                                    .gap_4()
                                     .cursor_pointer()
                                     .when(index == self.chrome.item, |view| view.bg(colors.accent))
                                     .on_hover(cx.listener(move |this, hovered, _, cx| {
@@ -516,13 +530,15 @@ fn window_button_group<T: 'static>(
         .flex()
         .items_center()
         .children(buttons.into_iter().map(|button| {
-            let (id, icon) = match button {
-                WindowButton::Minimize => ("Minimize", "workspace/WindowMinimize.svg"),
-                WindowButton::Maximize if maximized => ("Restore", "workspace/WindowRestore.svg"),
-                WindowButton::Maximize => ("Maximize", "workspace/WindowMaximize.svg"),
-                WindowButton::Close => ("Close", "workspace/WindowClose.svg"),
+            let (id, name, icon) = match button {
+                WindowButton::Minimize => ("Minimize", "Minimize", "workspace/WindowMinimize.svg"),
+                WindowButton::Maximize if maximized => {
+                    ("Restore", "Restore window", "workspace/WindowRestore.svg")
+                }
+                WindowButton::Maximize => ("Maximize", "Maximize", "workspace/WindowMaximize.svg"),
+                WindowButton::Close => ("Close", "Close", "workspace/WindowClose.svg"),
             };
-            let label = crate::i18n::t_resolved(id, cx);
+            let label = crate::i18n::t_resolved(name, cx);
             div()
                 .id(id)
                 .group(id)

@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 
 import { ArrowRight } from "@anlg/ui/components/icons";
-import { cn } from "@anlg/utils";
+import { buttonVariants } from "@anlg/ui/components/ui/button";
 
 import { Icon } from "@/components/icon";
 import { SiteShell } from "@/components/site-shell";
@@ -9,7 +9,6 @@ import { simpleIconsGithub } from "@/lib/icons";
 import { getResizedImageSrcSet, getResizedImageUrl } from "@/lib/image-cdn";
 import { MANIFESTO_SIGNERS } from "@/lib/team";
 
-import { primaryCtaClassName } from "./cta";
 import { DictationSection } from "./dictation-section";
 import { HeroSection } from "./hero-section";
 import { PricingSection } from "./pricing-section";
@@ -142,9 +141,12 @@ function FinalCtaSection() {
         <p className="mx-auto mt-6 max-w-2xl text-lg leading-8 text-[#4f4940]">
           Try Anarlog today and be present in meetings.
         </p>
-        <Link to="/download/" className={cn(["mt-8", primaryCtaClassName])}>
+        <Link
+          to="/download/"
+          className={buttonVariants({ size: "hero", className: "mt-8" })}
+        >
           <span>Download for free</span>
-          <ArrowRight size={16} weight="bold" aria-hidden="true" />
+          <ArrowRight size={16} aria-hidden="true" />
         </Link>
       </div>
     </section>
@@ -177,7 +179,11 @@ function OpenSourceSection({
           href="https://github.com/fastrepl/anarlog"
           target="_blank"
           rel="noopener noreferrer"
-          className="mt-6 inline-flex items-center gap-2 rounded-full border border-neutral-300 bg-white px-5 py-3 text-sm font-medium text-neutral-900 transition-colors hover:border-neutral-900 hover:bg-neutral-900 hover:text-white"
+          className={buttonVariants({
+            variant: "outline",
+            size: "lg",
+            className: "mt-6",
+          })}
         >
           <Icon
             icon={simpleIconsGithub}

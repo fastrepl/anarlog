@@ -21,6 +21,8 @@ use gpui::{
 use platform::A11yPlatform;
 use tree::Tree;
 
+pub(crate) static CAPTURE_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 pub struct Harness {
     pub platform: Rc<A11yPlatform>,
     pub app: ApplicationHandle,
@@ -477,6 +479,33 @@ impl Harness {
                 position,
                 modifiers,
                 click_count: 1,
+            }),
+        ]);
+    }
+
+    pub fn drag(&self, from: gpui::Point<gpui::Pixels>, to: gpui::Point<gpui::Pixels>) {
+        let motion = |position| {
+            gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                position,
+                pressed_button: Some(gpui::MouseButton::Left),
+                ..Default::default()
+            })
+        };
+        self.hover(from);
+        self.pointer([
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                button: gpui::MouseButton::Left,
+                position: from,
+                click_count: 1,
+                ..Default::default()
+            }),
+            motion(from - point(px(10.), px(0.))),
+            motion(to),
+            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                button: gpui::MouseButton::Left,
+                position: to,
+                click_count: 1,
+                ..Default::default()
             }),
         ]);
     }

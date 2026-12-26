@@ -1,5 +1,8 @@
 import { Link } from "@tanstack/react-router";
 
+import { cn } from "@anlg/utils";
+
+import { textActionClassName } from "@/components/controls";
 import { useMountEffect } from "@/hooks/useMountEffect";
 import { useAnalytics } from "@/providers/posthog";
 
@@ -75,14 +78,14 @@ export function UpgradePrompt({
             onClick={() => {
               window.location.href = `${scheme}://integration/callback?integration_id=${integrationId}&status=upgrade_required`;
             }}
-            className="cursor-pointer text-sm text-neutral-500 transition-colors hover:text-neutral-700"
+            className={cn([textActionClassName, "self-center"])}
           >
             Back to app
           </button>
         ) : (
           <Link
             to="/app/account/"
-            className="text-sm text-neutral-500 transition-colors hover:text-neutral-700"
+            className={cn([textActionClassName, "self-center"])}
           >
             Back to account
           </Link>

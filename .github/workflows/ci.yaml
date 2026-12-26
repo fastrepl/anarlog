@@ -17,6 +17,9 @@ jobs:
       - run: |
           python3 .github/scripts/test_check_swift_bridge_modules.py
           python3 .github/scripts/check_swift_bridge_modules.py
+      - run: |
+          python3 .github/scripts/test_check_desktop_i18n.py
+          python3 .github/scripts/check_desktop_i18n.py
       - run: python3 .github/scripts/test_affected_root_crates.py
       - run: node scripts/sync-desktop-changelogs.mjs --check
       - run: node scripts/release-version.mjs --check

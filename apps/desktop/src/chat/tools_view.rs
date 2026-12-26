@@ -769,6 +769,8 @@ impl ChatView {
                 let (decline, apply) = (id.clone(), id.clone());
                 card.child(
                     div()
+                        .relative()
+                        .child(crate::application::toasts::keep_clear())
                         .flex()
                         .justify_end()
                         .gap_2()
@@ -1067,7 +1069,11 @@ impl ChatView {
             let _ = this.update(cx, |this, cx| {
                 this.deciding.remove(&id);
                 if let Some(error) = failure.or(persisted.err()) {
-                    this.show_toast(super::voice::Tone::Error, error.to_string(), cx);
+                    this.show_toast(
+                        super::voice::Tone::Error,
+                        crate::i18n::service_error(&error, cx),
+                        cx,
+                    );
                 }
                 cx.notify();
             });
@@ -1147,7 +1153,11 @@ impl ChatView {
                 this.deciding.remove(&id);
                 match result {
                     Ok(_) | Err(ServiceError::Cancelled) => {}
-                    Err(error) => this.show_toast(super::voice::Tone::Error, error.to_string(), cx),
+                    Err(error) => this.show_toast(
+                        super::voice::Tone::Error,
+                        crate::i18n::service_error(&error, cx),
+                        cx,
+                    ),
                 }
                 cx.notify();
             });
@@ -1198,7 +1208,11 @@ impl ChatView {
             let _ = this.update(cx, |this, cx| {
                 this.undoing.remove(&id);
                 if let Err(error) = result {
-                    this.show_toast(super::voice::Tone::Error, error.to_string(), cx);
+                    this.show_toast(
+                        super::voice::Tone::Error,
+                        crate::i18n::service_error(&error, cx),
+                        cx,
+                    );
                 }
                 cx.notify();
             });
@@ -1249,7 +1263,11 @@ impl ChatView {
                         }
                     }
                     Ok(_) => this.changes_unavailable(cx),
-                    Err(error) => this.show_toast(super::voice::Tone::Error, error.to_string(), cx),
+                    Err(error) => this.show_toast(
+                        super::voice::Tone::Error,
+                        crate::i18n::service_error(&error, cx),
+                        cx,
+                    ),
                 });
             })
             .detach();
@@ -1258,7 +1276,7 @@ impl ChatView {
         let Some(editor) = self.changes_editor(&session, &summary, cx) else {
             self.show_toast(
                 super::voice::Tone::Error,
-                crate::i18n::t("Open this summary to see its changes.", cx),
+                crate::i18n::t_resolved("Open this summary to see its changes.", cx),
                 cx,
             );
             return;
@@ -1271,7 +1289,7 @@ impl ChatView {
         if !editor.read(cx).shows_version(&after.0, &after.1) {
             self.show_toast(
                 super::voice::Tone::Error,
-                crate::i18n::t(
+                crate::i18n::t_resolved(
                     "The summary changed after this edit, so its changes can't be shown. Its version history keeps earlier versions.",
                     cx,
                 ),
@@ -1285,10 +1303,11 @@ impl ChatView {
         match shown {
             Some(true) => {}
             Some(false) => {
-                let message = SharedString::from(
-                    crate::i18n::t("This edit has no visible changes to show.", cx).to_owned(),
-                );
-                let toast = crate::application::toasts::Toast::info(message.clone()).id(message);
+                let message =
+                    crate::i18n::t_resolved("This edit has no visible changes to show.", cx);
+                let toast = crate::application::toasts::Toast::info(message.text)
+                    .id(message.text)
+                    .locale(message.locale);
                 match &self.toasts {
                     Some(stack) => crate::application::toasts::show_in(stack, toast, cx),
                     None => crate::application::toasts::show(toast, cx),
@@ -1302,7 +1321,7 @@ impl ChatView {
     fn changes_unavailable(&mut self, cx: &mut Context<Self>) {
         self.show_toast(
             super::voice::Tone::Error,
-            crate::i18n::t("These changes are no longer available.", cx),
+            crate::i18n::t_resolved("These changes are no longer available.", cx),
             cx,
         );
     }

@@ -1,152 +1,187 @@
 ---
 meta_title: "Bot-Free AI Meeting Assistants: Capture Options (2026)"
-meta_description: "Compare bot-free meeting assistants that capture from your device or browser. Understand recording, AI processing, local data, and participant notice separately."
+meta_description: "How teams transcribe Zoom and Microsoft Teams locally after bot bans, plus a comparison of device-capture tools and what bot-free still sends to the cloud."
 author: "John Jeong"
 category: "Comparisons"
 date: "2025-08-27"
 ---
 
-Bot-free meeting assistants capture audio or meeting text through your device or browser without adding a recording participant to the call. That can suit calls where a meeting bot is unwelcome, but it does not establish how the content is processed or whether recording has been approved.
+A company that blocks Zoom or Microsoft Teams meeting bots is usually trying to stop two things at once: a stranger in the participant list, and a vendor that walks away with the recording. Those are not the same problem, and solving the first one does not solve the second.
 
-Compare the capture method, transcription and summary providers, stored data, and sharing settings separately. A bot-free tool can still send audio or text to a cloud service.
+"Bot-free" only describes how audio is collected. A desktop app can stay off the Zoom roster and still stream speech to a hosted transcriber. It can delete the wav file and still keep a searchable transcript in someone else's cloud. If your policy is "no bots on the call," you still have to ask where the words go after capture.
 
-**Sources checked October 14, 2026.** This compares published capture paths and conditions, not a new hands-on benchmark of all twelve services. Meeting.ai's documented bot-free cases are in-person capture and uploads; its video-call workflow uses a bot.
+**Sources checked December 23, 2026.** This is a comparison of published capture paths, admin controls, and plan terms, not a new accuracy bake-off of every product below. Meeting.ai's documented bot-free cases are in-person capture and uploads; its video-call path uses a bot.
 
-For plan allowances, use the [free AI notetaker comparison](/blog/free-ai-notetakers/). For summary review, use the [meeting summary tools guide](/blog/ai-meeting-summary-tools/).
+Related reading: the [free AI notetaker comparison](/blog/free-ai-notetakers/) for plan allowances, and the [meeting summary tools guide](/blog/ai-meeting-summary-tools/) if you are judging recap quality rather than capture architecture.
+
+---
+
+If you also want bot-based tools in the mix, start from the [full best AI meeting assistants list](/blog/best-ai-meeting-assistant-for-taking-notes/). The questions at the end cover consent, capture paths, and why people pick a local stack.
 
 ---
 
-**💡 Before we proceed:**
+## Why do companies ban Zoom and Microsoft Teams meeting bots?
 
-- Check out our [full best AI meeting assistants list](/blog/best-ai-meeting-assistant-for-taking-notes/) for both bot-free and bot-based tools to get the complete picture.
-- If you're curious about how bot-free assistants work and why to choose them, don't miss the FAQs at the end.
+Security and compliance teams block notetaker guests because the guest is both a social problem and a data-path problem. People freeze when a "Fireflies" or "OtterPilot" square appears. Admins worry about something sharper: a third party that was never on the approved vendor list now holds the meeting.
 
----
+Microsoft's own [external-bot guidance](https://learn.microsoft.com/en-us/microsoftteams/manage-external-bots) is explicit about those risks. Teams documents that outside assistant bots can record or transcribe without participants noticing, and can park meeting content in third-party systems outside the organization's compliance boundary. Admins set `ExternalBotAccessMode` on a meeting policy with `Set-CsTeamsMeetingPolicy`: `AllowBots`, `RequireApprovalWhenDetected` (detected bots wait in the lobby), or `BlockDetectedBots` (detected bots never join). The default is approval-when-detected. Blocking is available when organizers should not be able to admit a flagged bot at all.
+
+Zoom gives admins a parallel set of controls. The [bot-blocking article](https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0088381) covers Marketplace SDK/RTMS paths versus unofficial native or web-app automation, plus waiting rooms, sign-in requirements, and a bot-blocking dashboard. The [SDK app access article](https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0083775) is the allow-list / block-list for Meeting SDK apps that try to join as a participant.
+
+Public discussion has been pointing at the same mess for a while. A [July 2025 Hacker News thread](https://news.ycombinator.com/item?id=44446916) on AI notetakers flooding Zoom calls is still the easy citation for "why did this become an IT ticket." In December 2026, developers keep shipping botless, user-controlled recorders instead: [Wafflenote](https://news.ycombinator.com/item?id=50721559) (device audio, local-or-cloud switches, no guest in the call) and [a local-only audio transcriber](https://news.ycombinator.com/item?id=50982187). That is demand for capture that IT can reason about, not another Marketplace bot.
+
+A bot ban still leaves a hole. Device-audio tools are invisible on the roster. [Vishal Sachar's December 22, 2026 post](https://x.com/vsachar/status/2135488408919396476) is a public reminder that deleting the recording while keeping a cloud transcript with no end date is still cloud exposure. The wav is gone. The words are not.
+
+EU reviewers treat that distinction as the whole file. On-device speech can remove a vendor from the audio path without retiring controller duties: see [GDPR-compliant transcription on the device](/blog/gdpr-compliant-transcription-on-device/). An EU bucket inside a US cloud does not settle legal control: see [US CLOUD Act and EU data residency](/blog/us-cloud-act-eu-data-residency-ai-notetakers/). Employee representatives can still freeze a silent desktop recorder: see [works council approval for AI notetakers](/blog/ai-notetaker-works-council-approval-eu/) and the [EU evaluation page](/eu/).
 
 ## How do you transcribe Zoom and Microsoft Teams calls locally when meeting bots are banned?
 
-When a company bans Zoom and Microsoft Teams meeting bots, teams transcribe calls locally by capturing system audio at the OS level, saving transcripts and notes in local SQLite (`app.db`) with separate local audio files, routing AI through approved local or BYOK providers, and enforcing startup policy locks via `managed_settings.json`.
+**Use a bot-free desktop notetaker that captures OS-level device audio, writes the meeting record to a local database, and lets IT lock the AI path.** [Anarlog](/) (formerly Hyprnote) is the concrete local-first example: system audio on macOS, Windows, and Linux with no Zoom or Teams guest; session metadata, notes, and transcript text in local SQLite (`app.db`); recordings as ordinary files beside that database; Transcription and Intelligence as separate settings; and fail-closed `managed_settings.json` locks for MDM. Char at [char.com](https://char.com) is a different product (an agentic notepad), not a hosted edition of Anarlog.
 
-A meeting bot ban usually targets two risks at once: unapproved third-party participants entering external or internal calls, and unvetted SaaS vendors ingesting sensitive audio into cloud workspaces. Simply picking any "bot-free" app does not satisfy IT if that desktop app still uploads audio to a vendor cloud or lets employees toggle Cloud Sync back on.
+A bot ban, as Microsoft and Zoom document it, targets unapproved participants and unvetted vendors. Picking any "no bot" Mac app does not finish the review if that app still uploads speech, or if employees can turn Cloud Sync back on after IT told them not to.
 
-A compliant local setup separates four controls cleanly:
+Four controls actually matter:
 
-- **Device-level system audio capture:** Captures microphone and call audio directly on macOS, Windows, or Linux without adding a third-party participant to the Zoom or Teams call. Local capture still requires your organization's approval and explicit participant notice and consent.
-- **Local SQLite (`app.db`) and separate local audio files:** Canonical sessions, notes, and transcripts live on the endpoint in local SQLite (`app.db`), audio recordings stay as separate local files with configurable retention (`Don't save`, `1 day`, `3 days`, `1 week`, `1 month`, or `Forever`), and Markdown serves as a portable export format rather than a central cloud repository.
-- **Decoupled Transcription and Intelligence settings:** Speech recognition and LLM summaries are independent settings. Apple Silicon Macs can run built-in Soniqo Parakeet, Apple Speech (macOS 26), or On-device file whisper.cpp `.bin` models alongside Ollama, LM Studio, or Unsloth; Windows and Linux endpoints can point Transcription at a local Deepgram-compatible server or an IT-approved BYOK/internal HTTPS gateway (with a non-empty API key or placeholder key).
-- **Fail-closed MDM policy locks (`managed_settings.json`):** Per the [Managed deployment and MDM documentation](https://docs.anarlog.so/enterprise/managed-deployment), IT teams deploy `managed_settings.json` (`schema_version: 1`) alongside the active `app.db` (default `~/Library/Application Support/anarlog/` on macOS, `%APPDATA%\anarlog\` on Windows, `~/.local/share/anarlog/` on Linux, or legacy `hyprnote/` / `com.hyprnote.stable/` folders on upgraded hosts). SQLite triggers prevent users from changing, renaming, or deleting locked keys inside the app, and Anarlog fails closed at startup if an existing policy file is unreadable, malformed JSON, over 64 KiB, or fails schema/value validation. Anarlog does not perform cryptographic tamper detection, and removing the file or keys unlocks those settings on next launch, so deploy `managed_settings.json` with OS-level read-only permissions via MDM. Verified MDM keys include `cloud_sync_enabled: false`, `telemetry_consent: false`, `crash_reporting_consent: false`, `automatic_updates: false`, `intelligence_disabled: true`, `current_llm_provider: ""`, `current_llm_model: ""`, `auto_start_scheduled_meetings`, `save_recordings`, `audio_retention: "forever"`, plus `current_stt_provider: "custom"`, `current_stt_model`, and `stt:custom` (`type: "stt"`, HTTPS `base_url`, and empty `api_key: ""`). Locking `current_stt_provider: "custom"` and `stt:custom` restricts provider choice without supplying the active endpoint URL or credentials to the desktop transcription resolver (GPUI reads `ai_provider:stt:custom` and rejects empty transcription API keys, while policy files reject plaintext secrets), so IT admins or users must still configure the custom transcription URL and API key separately before recording works.
+- **OS-level device capture:** Microphone plus what the computer is playing, on the laptop that is already in the call. Nothing extra joins Zoom or Teams. You still need organizational approval, plus whatever notice and consent the meeting requires. Capture without a guest is not a permission grant.
+- **Local SQLite plus files on disk:** Anarlog keeps the session, notes, and transcript text in `app.db`. Audio is not stuffed into SQLite; it is stored as separate local files, with retention you (or MDM) can set. Markdown is a portable export, not the canonical store.
+- **Independent Transcription and Intelligence:** Speech-to-text and the summary model are not one switch. Apple Silicon Macs can run built-in live on-device STT (Soniqo Parakeet, Apple Speech on macOS 26, or a whisper.cpp `.bin` file) next to Ollama, LM Studio, or Unsloth. Windows and Linux do not ship that bundled live on-device STT path; point Transcription at a Deepgram-compatible server on the machine, or at an HTTPS gateway your IT team already approved (with a real API key or a non-empty placeholder, depending on that gateway).
+- **Fail-closed MDM (`managed_settings.json`):** The [managed deployment documentation](https://docs.anarlog.so/enterprise/managed-deployment) has IT place `managed_settings.json` (`schema_version: 1`) beside the live `app.db` in Anarlog's application-data directory (macOS Application Support, Windows APPDATA, Linux XDG data home, or leftover `hyprnote/` / `com.hyprnote.stable/` folders after an upgrade). Database triggers stop users from editing locked keys in the UI. If the file is unreadable, not JSON, larger than 64 KiB, or fails schema checks, Anarlog will not start. There is no cryptographic tamper seal; deleting the file unlocks those keys on the next launch, so MDM should mark the file read-only at the OS. Typical locks turn off Cloud Sync, product analytics, and crash reports, and can pin a custom STT URL without putting secrets in the JSON.
 
-For a full legal, Works Council, and security review of local MDM enforcement, read our [GDPR-compliant AI notetaker guide](/blog/gdpr-compliant-ai-notetaker/).
+For the legal and employee-rep version of that lockdown, use the [GDPR-compliant AI notetaker guide](/blog/gdpr-compliant-ai-notetaker/).
 
 ## What are the best bot-free meeting assistants?
 
 ### 1. Anarlog
 
-**Disclosure:** I'm a co-founder of Anarlog.
+I work on Anarlog at Fastrepl. That is a conflict of interest, and it is disclosed here.
 
-[Anarlog](/) is an open-source AI meeting notetaker across macOS, Windows (beta), and Linux (beta), shipping on Tauri `1.4.x` today with its single-process native Rust and GPUI `2.0` rebuild (`apps/desktop-gpui`) rolling out in preview. It captures microphone and system audio without joining the call as a participant. Canonical sessions, notes, and transcripts live in local SQLite (`app.db`); Markdown is an export format, and recordings are separate local files. Both the shipping Tauri desktop app (`apps/desktop`) and the GPUI `2.0` rebuild (`apps/desktop-gpui`), along with community packages, are MIT-licensed on [GitHub](https://github.com/fastrepl/anarlog), separate from the commercial `enterprise/` workspace.
+[Anarlog](/) is Fastrepl's open-source AI meeting notetaker. The community desktop app is native Rust + GPUI 2.0 (stable `desktop_v2.0.20`), MIT-licensed on [GitHub](https://github.com/fastrepl/anarlog), and ships for macOS, Windows, and Linux. The commercial `enterprise/` workspace is a separate license. Capture is microphone plus computer audio, and Anarlog never appears as a Zoom or Teams participant. Session rows, notes, and transcript text live in local SQLite (`app.db`). Markdown is how you take a copy out. Recordings remain files on disk.
 
-Use your own notes alongside the transcript, then generate and review a structured summary. [Transcription and Intelligence are independent settings](https://docs.anarlog.so/models-and-providers): local speech recognition does not make AI summaries local. Hosted transcription receives audio; hosted Intelligence receives the text and context needed for its request. For fully local setups, follow the [offline Mac guide](/blog/offline-meeting-transcription-mac/) (Apple Silicon on-device Soniqo, Apple Speech, or whisper.cpp `.bin`), the [Linux offline AI meeting notetaker guide](/blog/linux-offline-ai-meeting-notetaker/) (local Deepgram-compatible STT plus Ollama, LM Studio, or Unsloth), the [Claude Code and Cursor MCP guide](/blog/claude-code-cursor-mcp-meeting-notes/) for local `--json` CLI and zero-port stdio MCP access, or the [GDPR and MDM lockdown guide](/blog/gdpr-compliant-ai-notetaker/).
+You can type while the transcript runs, then ask for a structured recap and edit it. [Transcription and Intelligence are separate settings](https://docs.anarlog.so/models-and-providers): a local speech engine does not make the summary local. Hosted transcription is sent audio. Hosted Intelligence is sent the text and context for that request. For an all-local Mac, follow the [offline Mac guide](/blog/offline-meeting-transcription-mac/) (Apple Silicon on-device Soniqo, Apple Speech, or whisper.cpp `.bin`). For Linux, follow the [Linux offline AI meeting notetaker guide](/blog/linux-offline-ai-meeting-notetaker/) (local Deepgram-compatible STT plus Ollama, LM Studio, or Unsloth). For agents, follow the [Claude Code and Cursor MCP guide](/blog/claude-code-cursor-mcp-meeting-notes/) (`--json` CLI and stdio MCP with no listening port). For EU procurement, start with the [GDPR and MDM lockdown guide](/blog/gdpr-compliant-ai-notetaker/).
 
-Bot-free capture does not confirm permission to record. Anarlog's [recording guide](https://docs.anarlog.so/meetings) and [recording terms](/terms/) put the required notice and consent with the person recording. A disclosure message is not proof that every participant agreed; do not assume verbal consent detection or a compliance guarantee.
+Skipping a bot does not mean you were allowed to record. Anarlog's [recording guide](https://docs.anarlog.so/meetings) and [recording terms](/terms/) put notice and consent on the person who hits record. An in-app disclosure is not proof that every participant agreed. Do not treat this as a compliance certificate, and do not assume the app detected verbal consent.
 
-**Pricing:** The [Free plan](/pricing/) supports on-device transcription on supported hardware, local SQLite storage, CLI/MCP access, and your own provider keys. Pro adds hosted transcription, cloud AI, encrypted CloudSync, and other hosted features. Using your own keys can incur provider charges.
+**Pricing:** The [Free plan](/pricing/) includes the local `app.db` store, on-device transcription on supported Apple Silicon hardware (or a local Deepgram-compatible STT server on Windows and Linux), the `--json` CLI, stdio MCP with no open port, and BYOK provider keys. Pro adds hosted transcription, cloud AI, and encrypted CloudSync. Keys you bring yourself can still incur provider charges. Fastrepl does not claim SOC 2, ISO, or HIPAA for Anarlog.
 
-[Download Anarlog](/download/) to try the capture and summary configuration that fits your workflow.
+[Download Anarlog](/download/) and configure capture plus models for the workflow you actually run.
 
 <Image src="anarlog/blog/library/products/anarlog/desktop/2026-08-20-meeting-summary.jpg" alt="Anarlog meeting summary with recent meetings in the local sidebar"/>
 
 #### Useful capabilities
 
-- Desktop app across macOS, Windows (beta), and Linux (beta), shipping on Tauri `1.4.x` with native Rust and GPUI `2.0` in preview
-- Local SQLite (`app.db`) meeting records with separate audio files and portable Markdown/JSON exports
-- Bundled `--json` CLI and zero-port stdio MCP server with human-reviewed diff proposals
-- Fail-closed `managed_settings.json` MDM policy locks for IT-managed fleets (paired with OS file permissions)
-- Independently selected transcription and summary providers
-- Templates for different meeting structures, AI Chat, and local Tantivy search across stored meetings
-- MIT-licensed community desktop application ([GitHub](https://github.com/fastrepl/anarlog)), separate from `enterprise/`
+- Native Rust + GPUI 2.0 community app (stable `desktop_v2.0.20`) on macOS, Windows, and Linux
+- Local SQLite (`app.db`) for the meeting record, audio as separate files, Markdown/JSON as exports
+- Bundled `--json` CLI and stdio MCP (no listening port), with human-reviewed diff proposals
+- Fail-closed `managed_settings.json` MDM locks, paired with OS file permissions
+- Transcription and summary providers chosen independently
+- Meeting templates, AI Chat, and local Tantivy search over stored sessions
+- MIT-licensed community desktop code ([GitHub](https://github.com/fastrepl/anarlog)), separate from commercial `enterprise/`
 
 #### Considerations
 
-Check platform and model availability before choosing a setup. Cloud AI, sync, sharing, and other connected features have separate data paths. Review [summary output](/blog/ai-meeting-summary-tools/) before relying on it or sharing it.
+Confirm the OS build and the models you intend to run before you standardize on one setup. Cloud AI, sync, sharing, and other connected features each have their own data path. Read a [generated recap](/blog/ai-meeting-summary-tools/) before you trust it or forward it.
 
-<CtaCard/>
+<CtaCard
+  href="/download/"
+  title="Transcribe Zoom and Teams locally after a meeting-bot ban"
+  description="Install MIT-licensed Anarlog 2.0 (native Rust + GPUI, stable desktop_v2.0.20) on macOS, Windows, or Linux. Keep notes and transcripts in local SQLite, with audio as files on disk."
+  cta="Download Anarlog"
+/>
 
-### 2. Jamie AI
+### 2. Meetily
 
-[Jamie AI](https://www.meetjamie.ai/) captures meeting audio without adding a recording participant. Its [data-handling documentation](https://docs.meetjamie.ai/faqs-troubleshooting/data) describes uploading audio for server transcription, deleting the audio after processing, and using an AI API to generate meeting notes. The transcript remains in the hosted workspace. Bot-free capture does not make this a fully offline workflow.
+[Meetily](https://meetily.ai/pricing) is an MIT-licensed, bot-free desktop app from Zackriya Solutions. The [public GitHub repo](https://github.com/Zackriya-Solutions/meetily/) describes on-device Whisper/Parakeet transcription on macOS, Windows, and Linux, with no meeting guest. Summaries can run through Ollama on the machine or through a key you bring.
 
-**Pricing:** The [Free plan](https://www.meetjamie.ai/pricing) lists ten AI notes per month with a 30-minute meeting limit. Paid plans expand allowances and integrations; check the current plan and billing basis before choosing one.
+The Community Edition is free. Meetily Pro is $10/user/month billed yearly at $120/user. Pro is what unlocks named-speaker diarization, custom AI model connectors, custom recap templates, automatic meeting detection, file exports as PDF, DOCX, or Markdown, plus MCP, webhooks, and CLI. Community remains a well-known open-source recorder. If you need `--json` CLI, stdio MCP with no open port, the SQLite meeting store, and BYOK on day one without a paid SKU, that combination is on Anarlog's Free plan rather than behind Meetily Pro.
+
+Treat Meetily as a primary local option, not a footnote. Check the edition you will actually run: Community versus Pro is an architecture choice (exports, connectors, automation), not a cosmetic upgrade.
+
+#### Useful capabilities
+
+- MIT-licensed Community Edition with local Whisper/Parakeet speech-to-text
+- Desktop builds for macOS, Windows, and Linux
+- Ollama or BYOK summaries, without a Zoom/Teams participant
+- Pro automation surface: MCP, webhooks, CLI, custom connectors
+
+#### Considerations
+
+Pro gates several developer and export features that Anarlog's Free plan already includes. Confirm speaker labeling, file formats, and connector support against the [current Meetily plan table](https://meetily.ai/pricing) before you tell a team "the open-source build does that."
+
+### 3. Jamie AI
+
+[Jamie AI](https://www.meetjamie.ai/) records meeting audio without adding a notetaker guest. Its [data-handling documentation](https://docs.meetjamie.ai/faqs-troubleshooting/data) describes uploading audio for server transcription, discarding the recording after that job, and calling an AI API for notes. The transcript stays in Jamie's hosted workspace. Device capture here is not an offline pipeline.
+
+**Pricing:** Jamie's [free tier](https://www.meetjamie.ai/pricing) advertises 10 AI notes each month, and each note is capped at 30 minutes. Paid tiers raise those limits and add integrations. Confirm the current allowance and billing basis on Jamie's site before you pick a SKU.
 
 <Image src="anarlog/blog/library/products/jamie/meeting-notes/2026-08-27-summary-assistant.webp" alt="Jamie meeting-note workspace with a generated summary and AI assistant"/>
 
 #### Useful capabilities
 
-The [Meeting Output guide](https://docs.meetjamie.ai/getting-started/summary) describes editable topic-based summaries, transcripts, tasks, and a private scratchpad. Summary templates and detail settings let you shape the output; Ask Jamie provides a follow-up interface for meeting context.
+The [Meeting Output guide](https://docs.meetjamie.ai/getting-started/summary) describes editable topic-based recaps, transcripts, tasks, and a private scratchpad. Templates and detail controls shape the note. Ask Jamie is the follow-up surface for meeting context.
 
 #### Considerations
 
-Evaluate the cloud processing and storage policy separately from the recording method. Check meeting-duration limits and review generated task owners and deadlines before sharing the result. Recording without a bot does not establish participant approval.
+Judge the cloud processing and retention policy on their own, not as a side effect of "no bot." Watch duration caps, and review generated task owners before you share them. Quiet capture does not establish that participants approved recording.
 
-### 3. Granola AI
+### 4. Granola AI
 
 <Image src="anarlog/blog/library/products/granola/notepad/2026-08-27-meeting-summary.webp" alt="Granola collaborative meeting note with AI-generated summary and action items"/>
 
-[Granola's current plan comparison](https://www.granola.ai/pricing) lists bot-free device-audio capture, meeting notes, chat, shared folders, and customized templates. It suits a workflow where you type context during the meeting and use AI to expand the note afterward.
+[Granola's plan page](https://www.granola.ai/pricing) (checked December 23, 2026) still describes bot-free device-audio capture, meeting notes, chat, shared folders, and customized templates. It fits people who type during the call and let a hosted model expand the note afterward.
 
-Basic includes meeting notes with **30 days of meeting history**. Business adds unlimited notes/history and broader integrations. Review retention, sharing, and model-training settings for the chosen account; device-audio capture alone does not establish local AI processing.
+Basic is $0 with limited history (the comparison table lists 30 days). Business is $14/user/month. Enterprise starts from $35/user/month. Desktop is documented for macOS and Windows. There is no Linux client. Granola transcribes in the cloud and states that audio is discarded after that step. Review retention, sharing, and model-training toggles for the account you will actually use. Device capture alone does not put speech-to-text on the laptop.
 
 For other storage and workflow choices, see [Granola alternatives](/blog/granola-ai-alternatives/).
 
-### 4. Tactiq
+### 5. Tactiq
 
 <Image src="anarlog/blog/library/products/tactiq/google-meet/2026-08-27-live-transcript.webp" alt="Tactiq live transcript panel beside a Google Meet browser call"/>
 
-[Tactiq](https://tactiq.io/) offers a bot-free browser transcript workflow for Google Meet, Zoom, and Microsoft Teams. Its FAQ says this workflow saves transcript text without recording or storing meeting audio. This matters if you want a transcript but also need to know whether an audio recording will be available for review.
+[Tactiq](https://tactiq.io/) is a browser transcript workflow for Google Meet, Zoom, and Microsoft Teams, without a recording guest. Its FAQ says this path saves transcript text and does not keep meeting audio. That matters if you need a written record and also need to know whether a recording will exist later.
 
-The [Free plan](https://tactiq.io/buy) includes ten transcripts and five AI credits per month. Transcript capacity and AI requests are separate allowances. Check the exact browser/client support, transcript notification, and export workflow before relying on it for your calls.
+The [free allowance](https://tactiq.io/buy) is 10 transcripts plus 5 AI credits monthly. Transcript count and AI requests are separate meters. Confirm browser/client support, in-meeting notice, and export before you rely on it for production calls.
 
-### 5. Krisp
+### 6. Krisp
 
 <Image src="anarlog/blog/library/products/krisp/meeting-notes/2026-08-27-summary-action-items.webp" alt="Krisp generated meeting summary with an action-item checklist"/>
 
 [Krisp's meeting assistant](https://krisp.ai/ai-meeting-assistant/) combines audio-level capture, transcription, summaries, and noise cancellation. It documents both bot-free recording and an optional meeting bot, plus desktop and mobile capture paths.
 
-It is worth evaluating when you need audio cleanup alongside meeting notes. Choose the recording method explicitly: having Krisp installed does not establish which capture path is active. Check the [current plan comparison](https://krisp.ai/pricing/) for capture, transcription, and noise-cancellation allowances. Test transcript quality with the accents and audio conditions in your actual calls.
+Evaluate it when you need audio cleanup next to notes. Pick the recording method on purpose: having Krisp installed does not tell you which capture path is live. Check the [current plan comparison](https://krisp.ai/pricing/) for capture, transcription, and noise-cancellation allowances. Test transcript quality against the accents and rooms you actually have.
 
-### 6. Superpowered
+### 7. Superpowered
 
 ![Superpowered meeting-note templates for interviews, customer success, and sales calls](anarlog/blog/library/products/superpowered/templates/2026-08-30-meeting-templates.webp)
 
-[Superpowered](https://superpowered.me/) describes live transcription of device audio without a meeting bot. Its FAQ distinguishes audio from transcripts: audio is transcribed live and deleted immediately, while transcripts are retained for seven days to allow note generation. That is not a seven-day audio archive.
+[Superpowered](https://superpowered.me/) describes live transcription of device audio without a meeting guest. Its FAQ splits audio from transcripts: audio is transcribed live and discarded immediately, while transcripts are kept for seven days so notes can be generated. That is not a seven-day audio archive.
 
-The service lists macOS and Windows support; mobile and Linux are not listed as supported. Its homepage also distinguishes note-history and AI-note allowances by plan. Check those separately from transcript retention, especially if you need to revisit the original conversation after generating a note.
+The service lists macOS and Windows. Mobile and Linux are not listed. The homepage also splits note-history and AI-note allowances by plan. Check those separately from transcript retention if you need to reopen the original conversation after a note exists.
 
-### 7. Circleback AI
+### 8. Circleback AI
 
 <Image src="anarlog/blog/articles/bot-free-ai-meeting-assistants/circleback.webp" alt="Circleback onboarding screen with an upcoming meeting and automatic-join control"/>
 
-[Circleback's FAQ](https://circleback.ai/) documents bot-free recording through its desktop app, in-person recording, and imports of past audio/video. Generated notes, action items, search, and automations support follow-up workflows.
+[Circleback's FAQ](https://circleback.ai/) documents bot-free recording through its desktop app, in-person recording, and imports of past audio/video. Generated notes, action items, search, and automations support follow-up work.
 
-Its current integrations include CRM and project tools as well as API, webhook, CLI, and MCP access. Consider it when meeting output needs to reach another system, but review the configured automations and destinations before enabling them. Desktop capture and a calendar-connected recording workflow are different choices; confirm which one your account will use.
+Current integrations include CRM and project tools plus API, webhook, CLI, and MCP access. Consider it when meeting output has to land in another system, then review those destinations before you turn them on. Desktop capture and a calendar-connected recording workflow are different choices. Confirm which one your account will use.
 
-### 8. Notta
+### 9. Notta
 
 <Image src="anarlog/blog/library/products/notta/chrome-extension/2026-08-27-youtube-transcript.webp" alt="Notta Chrome Transcript view with a YouTube video and live language controls"/>
 
-Notta offers several capture and processing paths. [Desktop Privacy Mode](https://www.notta.ai/en/features/privacy-mode) records and transcribes locally, keeping the related files in local storage. It requires initial setup and an offline model download. Other Notta modes include bot-free capture with cloud workflows, so the app name alone does not establish the data path.
+Notta has several capture and processing modes. [Desktop Privacy Mode](https://www.notta.ai/en/features/privacy-mode) records and transcribes locally, keeping the related files in local storage. It needs initial setup and an offline model download. Other Notta modes include bot-free capture with cloud workflows, so the product name alone does not establish the data path.
 
-Privacy Mode's supported languages depend on the selected local model. Pro local transcription does not consume cloud transcription minutes; long recordings still depend on device resources. Review [current plans](https://www.notta.ai/en/pricing) and the mode-specific requirements before comparing its allowances with cloud transcription.
+Privacy Mode language coverage depends on the selected local model. When Privacy Mode is transcribing on the device, those minutes are not billed as cloud transcription; long recordings still depend on the machine. Review [current plans](https://www.notta.ai/en/pricing) and the mode-specific requirements before you compare allowances with a cloud transcriber.
 
-### 9. Bluedot AI
+### 10. Bluedot AI
 
 <Image src="anarlog/blog/articles/bot-free-ai-meeting-assistants/bluedot.webp" alt="Bluedot meeting note with transcript text and selectable note templates"/>
 
 [Bluedot](https://www.bluedothq.com/) documents capture through a Chrome extension or desktop app without adding a meeting participant. Its product page also describes browser, desktop, and mobile options, so verify the exact recording method for your platform.
 
-It combines meeting transcripts and summaries with sharing and follow-up workflows. This can suit teams that want meeting output in an existing workspace. Check what the selected mode retains, how recordings are shared, and which plan enables the integrations you intend to use. Bot-free capture should not be treated as a permission or compliance guarantee.
+It combines meeting transcripts and summaries with sharing and follow-up workflows. That can suit teams that want meeting output in an existing workspace. Check what the selected mode retains, how recordings are shared, and which plan enables the integrations you intend to use. Bot-free capture should not be treated as a permission or compliance guarantee.
 
-### 10. Voicenotes
+### 11. Voicenotes
 
 <Image src="anarlog/blog/articles/bot-free-ai-meeting-assistants/voicenotes.webp" alt="Voicenotes meeting record with summary, transcript, creations, and Ask AI tabs"/>
 
@@ -154,7 +189,7 @@ It combines meeting transcripts and summaries with sharing and follow-up workflo
 
 It is a candidate when you want meetings and other spoken notes in one service. Check the intended recording mode, exports, and account retention before using it as your only archive. Its homepage advertises multilingual support; test the languages you use before relying on a transcript for follow-up.
 
-### 11. Meeting.ai: In-Person Capture and Uploads
+### 12. Meeting.ai: In-Person Capture and Uploads
 
 <Image src="anarlog/blog/articles/bot-free-ai-meeting-assistants/meeting-ai.webp" alt="Meeting.ai desktop and mobile meeting-note workspaces"/>
 
@@ -162,7 +197,7 @@ Meeting.ai needs a narrower qualification in a bot-free comparison. Its [first-m
 
 The documented in-person/upload paths can produce a transcript, summary, and visual note without a bot joining a call. They do not establish a bot-free native capture path for video meetings. Choose it for the documented workflow you need rather than assuming every recording mode is bot-free. Review the processing and sharing settings for that workflow before uploading a recording.
 
-### 12. Sonnet AI
+### 13. Sonnet AI
 
 <Image src="anarlog/blog/library/products/sonnet/meeting-library/2026-08-27-templates.webp" alt="Sonnet meeting library with templates and categorized conversations"/>
 
@@ -174,21 +209,28 @@ The homepage advertises **five free notes per month**. The available public pric
 
 ## How do you choose the right bot-free meeting workflow?
 
-Start with the call you need to capture: a browser meeting, native desktop client, phone conversation, or in-person discussion. Test that exact path before adopting a tool. An available mobile app, file upload, or calendar bot is not proof that the desktop video-call path is bot-free.
+Start from the call you have to capture this week: native Zoom or Teams desktop, a browser meeting, a phone handset, or people in a room. Test that exact path. A mobile app, a file upload, or a calendar bot does not prove the desktop video-call path is bot-free, and it does not prove the transcript stays on the laptop.
 
-Then check the processing and archive separately. Anarlog offers independent transcription and summary selections; Notta distinguishes Privacy Mode from other workflows; Jamie documents server transcription; Superpowered distinguishes live audio deletion from temporary transcript retention. These are different configurations, not a universal privacy ranking.
+Then split processing from archive. Anarlog lets you pick speech-to-text and the summary model independently, and can keep the canonical record in `app.db` with audio as files. Notta's Privacy Mode is a local mode inside a product that also has cloud modes. Jamie documents server transcription. Superpowered discards live audio and keeps a short-lived transcript. Granola and many other device-audio apps still run speech-to-text in a vendor cloud. Meetily's Community Edition is local Whisper/Parakeet with Pro sitting in front of CLI, MCP, and named-file exports. These are different configurations, not a single privacy ranking.
 
-Before enabling automatic capture or sharing, confirm the required participant notice and permission, inspect the recipients, and check whether you can correct and export the output. Verify monthly allowances, per-meeting limits, retention, and the price for your chosen billing period on the provider's current plan.
+Before you turn on automatic capture or sharing, confirm the notice and permission your organization requires, inspect every recipient of audio or text, and check that you can correct and export the output. Read monthly allowances, per-meeting caps, retention, and the price for the billing period you will actually buy. If the driver is a Zoom/Teams bot ban plus local transcription, Anarlog (formerly Hyprnote) is the stack this page walks through: device capture, local SQLite, separate audio files, and MDM locks. [Download it](/download/) and run one approved meeting before you roll it out.
+
+<CtaCard
+  href="/download/"
+  title="Keep the transcript on the laptop after IT bans meeting bots"
+  description="Anarlog 2.0 captures Zoom and Teams from the device, stores notes in local SQLite, and lets IT fail-close Cloud Sync with managed_settings.json."
+  cta="Get Anarlog"
+/>
 
 ## Frequently asked questions
 
 ### 1. What are bot-free AI meeting assistants?
 
-Bot-free tools capture audio or meeting text through your device or browser instead of adding a visible recording participant. Their processing, storage, and sharing settings still need a separate review.
+They collect audio or meeting text from your computer or browser instead of inserting a visible recording guest. Processing, storage, and sharing still need their own review. "No bot" is a capture method, not a privacy conclusion.
 
 ### 2. How are bot-free meeting assistants different from bot-based assistants?
 
-Compare recording methods rather than treating one as an automatic privacy or compliance guarantee. Some products offer both methods.
+Compare recording methods. Do not treat one column as an automatic compliance win. Some products offer both methods.
 
 | Aspect | Bot-based capture | Bot-free capture |
 | --- | --- | --- |
@@ -200,15 +242,15 @@ Compare recording methods rather than treating one as an automatic privacy or co
 
 ### 3. How do you take AI meeting notes without bots?
 
-Choose a tool that supports the meeting platform and capture method you need. For audio capture, grant the required microphone and system-audio permissions. Then select the transcription and summary setup: [local AI meeting notes](/blog/local-ai-meeting-notes/) and cloud AI have different configuration and data paths. Check the result before sharing it.
+Pick a tool that supports the platform and capture method you need. For audio capture, grant microphone and system-audio permissions. Then choose transcription and summary: [local AI meeting notes](/blog/local-ai-meeting-notes/) and cloud AI are different data paths. Read the result before you share it.
 
 ### 4. How do botless meeting assistants work?
 
-The capture path is specific to each tool. A desktop audio recorder, browser extension, and uploaded recording have different permissions and availability. Confirm whether your exact meeting client is supported rather than assuming bot-free capture works with every app.
+The capture path belongs to the product. A desktop audio recorder, a browser extension, and an uploaded file have different permissions and availability. Confirm your exact meeting client. Do not assume bot-free capture works with every app.
 
 ### 5. How does consent work with bot-free meeting assistants?
 
-Do not infer agreement from the absence of a bot or from a recording notice. Anarlog's [terms](/terms/) make the person recording responsible for required notice and consent. Confirm the workflow your organization requires before recording, and check the tool's disclosure, participant-response, and sharing controls. Audio deletion or local storage does not establish that participants approved capture.
+Do not infer agreement from an empty participant list or from a recording banner. Anarlog's [terms](/terms/) make the person recording responsible for required notice and consent. Confirm the workflow your organization requires, and check the tool's disclosure, participant-response, and sharing controls. Deleting audio or keeping files locally does not prove that participants approved capture.
 
 ### 6. Why would someone choose a bot-free meeting assistant over a bot-based one?
 
@@ -217,8 +259,6 @@ People often choose bot-free assistants because:
 - They want to avoid awkward or distracting bot participants in sensitive meetings.
 - They want to choose a capture method that fits their meeting platform and workflow.
 - They need to assess processing, retention, and access controls independently of capture.
-- They prefer seamless, natural conversations without extra virtual guests.
+- They prefer conversations without extra virtual guests.
 - They need a local setup and have verified both transcription and summary models work offline.
-- They want full control over where and how meeting data is processed and stored.
-
-<CtaCard/>
+- They want control over where and how meeting data is processed and stored.

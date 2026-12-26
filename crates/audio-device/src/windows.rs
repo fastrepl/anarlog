@@ -1,4 +1,4 @@
-use crate::device::name_suggests_speaker;
+use crate::device::{name_identifies_speaker, name_suggests_speaker};
 use crate::{AudioDevice, AudioDeviceBackend, AudioDirection, DeviceId, Error, TransportType};
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
@@ -189,6 +189,12 @@ fn get_transport_type_from_name(name: &str) -> TransportType {
     } else {
         TransportType::Unknown
     }
+}
+
+fn name_without_endpoint_type(name: &str) -> &str {
+    name.split_once(" (")
+        .and_then(|(_, device)| device.strip_suffix(')'))
+        .unwrap_or(name)
 }
 
 fn is_headphone_from_name(name: &str) -> bool {
@@ -413,9 +419,12 @@ impl AudioDeviceBackend for WindowsBackend {
             return false;
         }
 
-        is_headphone_from_name(&device.name)
-            || (device.transport_type == TransportType::Bluetooth
-                && !name_suggests_speaker(&device.name))
+        if device.transport_type != TransportType::Bluetooth {
+            return is_headphone_from_name(&device.name);
+        }
+
+        !name_identifies_speaker(name_without_endpoint_type(&device.name))
+            && (is_headphone_from_name(&device.name) || !name_suggests_speaker(&device.name))
     }
 
     fn get_device_volume(&self, device_id: &DeviceId) -> Result<f32, Error> {

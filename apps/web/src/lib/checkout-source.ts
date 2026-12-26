@@ -10,6 +10,13 @@ export const checkoutSourceSchema = z.enum([
   "unknown",
 ]);
 
+export const checkoutTrialSchema = z
+  .union([
+    z.boolean(),
+    z.enum(["true", "false"]).transform((value) => value === "true"),
+  ])
+  .catch(false);
+
 export type CheckoutSource = z.infer<typeof checkoutSourceSchema>;
 
 export function buildBillingRefreshDeeplink({

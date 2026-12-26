@@ -93,7 +93,7 @@ jobs:
       - run: cargo fmt --check
       - working-directory: .
         run: python3 -m unittest discover -s apps/desktop/packaging
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-nextest@0.9.152
       - run: cargo nextest run --locked --workspace --no-fail-fast --profile ci
@@ -147,7 +147,7 @@ jobs:
       - run: cargo fmt --check
       - working-directory: .
         run: python3 -m unittest discover -s apps/desktop/packaging
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-nextest@0.9.152
       - run: cargo nextest run --locked --workspace --no-fail-fast --profile ci
@@ -304,7 +304,7 @@ jobs:
         with:
           platform: windows
       - if: ${{ github.event_name == 'schedule' || inputs.rebuild_cloudsync == true }}
-        uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2
+        uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2
         with:
           msystem: UCRT64
           install: git make mingw-w64-ucrt-x86_64-gcc

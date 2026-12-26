@@ -9,7 +9,7 @@ use super::NoteView;
 use crate::ui::a11y::Accessible;
 use crate::{
     editor::EditorPane,
-    meeting::model::failure,
+    meeting::{live::SessionMode, model::failure},
     ui::theme::{Theme, radius},
     workspace::templates::{Library, Template},
 };
@@ -116,6 +116,7 @@ impl NoteView {
         let editor = self.memo_editor()?;
         if !editor.read(cx).is_pristine()
             || self.brief_generating()
+            || self.mode == SessionMode::Active
             || self.tabs().contains(&super::NoteTab::Transcript)
         {
             return None;

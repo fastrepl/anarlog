@@ -44,10 +44,11 @@ export function AccountTabs({
               onFocus={() => onPreload?.(tab.id)}
               onClick={() => onSelect(tab.id)}
               className={cn([
-                "flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-sm whitespace-nowrap transition-colors",
+                "flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3 text-sm font-medium whitespace-nowrap transition-colors",
+                "focus-visible:outline-brand-dark focus-visible:outline-2 focus-visible:-outline-offset-2",
                 isActive
-                  ? "bg-[#fff0b3] font-medium text-[#181613]"
-                  : "text-[#756b5d] hover:text-[#181613]",
+                  ? "bg-surface-subtle text-fg"
+                  : "text-brand-dark hover:bg-surface-subtle hover:text-fg",
               ])}
             >
               <TabIcon size={16} aria-hidden="true" />

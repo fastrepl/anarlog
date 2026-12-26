@@ -17,7 +17,6 @@ export const Route = createFileRoute("/api/og/blog/$slug")({
 
         return renderBlogOgImage({
           title: article.meta_title || article.title,
-          description: article.meta_description,
           date: article.date,
           author: Array.isArray(article.author)
             ? article.author.join(", ")

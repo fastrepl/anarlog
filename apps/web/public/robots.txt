@@ -1,4 +1,5 @@
 # https://www.robotstxt.org/robotstxt.html
+# AI content: /llms.txt (index) and /llms-full.txt (full product guide)
 
 # Allow all major search engines
 User-agent: *
@@ -124,8 +125,20 @@ Allow: /api/og/
 Disallow: /product/
 Disallow: /press-kit
 
-# AI-specific content reference
-# AI crawlers can find detailed content at /llms.txt
+User-agent: Google-Extended
+User-agent: Applebot-Extended
+User-agent: anthropic-ai
+Allow: /
+Disallow: /_view/app/
+Disallow: /app/
+Disallow: /admin/
+Disallow: /auth
+Disallow: /_view/callback/
+Disallow: /api/
+Allow: /api/assets/
+Allow: /api/og/
+Disallow: /product/
+Disallow: /press-kit
 
 # Sitemap location
 Sitemap: https://anarlog.so/sitemap.xml

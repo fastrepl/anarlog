@@ -141,9 +141,9 @@ impl SegmentEncoder {
     fn finish(mut self) -> Result<(), Error> {
         self.drain()?;
         self.encoded.clear();
-        match &mut self.encoder {
-            Encoder::Mono(encoder) => encoder.flush(&mut self.encoded)?,
-            Encoder::Stereo(encoder) => encoder.flush(&mut self.encoded)?,
+        match self.encoder {
+            Encoder::Mono(encoder) => encoder.finish(&mut self.encoded)?,
+            Encoder::Stereo(encoder) => encoder.finish(&mut self.encoded)?,
         }
         self.writer.write_all(&self.encoded)?;
         self.writer.flush()?;

@@ -114,6 +114,27 @@ fn settings_retry_keeps_the_pane_in_the_fallback_language() {
 }
 
 #[test]
+fn settings_retry_translates_the_pane_with_the_button() {
+    for locale in ["ko", "ja"] {
+        for pane in [
+            "Microphone",
+            "System Audio",
+            accessibility_pane("26.4"),
+            accessibility_pane("27.2.1"),
+            accessibility_pane("27.3"),
+        ] {
+            let (label, resolved) = sections::settings_label(pane, locale);
+            assert_eq!(resolved, locale);
+            assert!(!label.contains(pane), "{label}");
+            assert!(
+                label.contains(&*crate::i18n::t_for(locale, pane)),
+                "{label}"
+            );
+        }
+    }
+}
+
+#[test]
 fn untrusted_accessibility_opens_settings_and_advances_when_granted() {
     let directory = tempfile::tempdir().unwrap();
     let (runtime, ready) = RuntimeHandle::start(Profile {
@@ -203,6 +224,53 @@ fn untrusted_accessibility_opens_settings_and_advances_when_granted() {
         .insert(Permission::Accessibility);
     poll();
     window.draw_tree().find(Role::Heading, "Create account");
+
+    futures::executor::block_on(runtime.shutdown()).unwrap();
+}
+
+#[test]
+fn a_long_permission_action_wraps_instead_of_losing_the_pane_name() {
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("library.sqlite"),
+    })
+    .unwrap();
+    futures::executor::block_on(ready.receive()).unwrap();
+    let height = |width| {
+        let runtime = runtime.clone();
+        let window = TestA11yWindow::open(
+            size(px(width), px(600.)),
+            |cx| {
+                cx.set_global(crate::i18n::LocaleState::default());
+                cx.set_global(OnboardingPreview {
+                    step: Some(Step::Permissions),
+                    state: State {
+                        system_audio: Access::Denied,
+                        ..State::default()
+                    },
+                });
+            },
+            move |window, cx| {
+                let mut view = OnboardingView::new(
+                    Arc::new(crate::product::services::UnavailableServices),
+                    None,
+                    runtime,
+                    window,
+                    cx,
+                );
+                view.steps = steps(true);
+                view
+            },
+        );
+        window
+            .draw_tree()
+            .find(Role::Button, "Open System Audio in System Settings")
+            .raw()
+            .bounds()
+            .unwrap()
+            .height()
+    };
+    assert!(height(300.) > height(910.));
 
     futures::executor::block_on(runtime.shutdown()).unwrap();
 }

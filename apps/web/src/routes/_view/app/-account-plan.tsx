@@ -26,7 +26,11 @@ import {
 } from "@anlg/ui/components/ui/dialog";
 import { cn } from "@anlg/utils";
 
-import { authInputClassName } from "@/components/auth-shell";
+import {
+  fieldClassName,
+  segmentedGroupClassName,
+  segmentedItemClassName,
+} from "@/components/controls";
 import {
   createRetentionOffer,
   getAccountSubscription,
@@ -380,8 +384,8 @@ function YcPerkApplyForm({
                 onBlur={field.handleBlur}
                 onChange={(event) => field.handleChange(event.target.value)}
                 className={cn([
-                  authInputClassName,
-                  "h-9 rounded-full px-4 text-sm",
+                  fieldClassName,
+                  "h-9",
                   field.state.meta.errors.length > 0
                     ? "border-red-500"
                     : undefined,
@@ -411,14 +415,14 @@ function YcPerkApplyForm({
           href="https://www.ycombinator.com/verify"
           target="_blank"
           rel="noreferrer"
-          className="hover:text-color underline decoration-[var(--color-border)] underline-offset-4 transition"
+          className="hover:text-fg underline decoration-[var(--color-border)] underline-offset-4 transition"
         >
           Get one from YC
         </a>
         {" · "}
         <Link
           to="/yc/"
-          className="hover:text-color underline decoration-[var(--color-border)] underline-offset-4 transition"
+          className="hover:text-fg underline decoration-[var(--color-border)] underline-offset-4 transition"
         >
           Learn more
         </Link>
@@ -469,7 +473,7 @@ function PlanComparison({
             <div
               role="group"
               aria-label="Billing period"
-              className="surface-subtle border-color-subtle flex rounded-full border p-0.5"
+              className={segmentedGroupClassName}
             >
               {(["monthly", "yearly"] as const).map((period) => (
                 <button
@@ -478,10 +482,8 @@ function PlanComparison({
                   aria-pressed={billingPeriod === period}
                   onClick={() => setBillingPeriod(period)}
                   className={cn([
-                    "rounded-full px-3 py-1 text-xs font-medium transition",
-                    billingPeriod === period
-                      ? "bg-surface text-color shadow-sm"
-                      : "text-color-muted hover:text-color",
+                    segmentedItemClassName(billingPeriod === period),
+                    "h-7 px-3 text-xs",
                   ])}
                 >
                   {period === "monthly" ? "Monthly" : "Yearly"}
@@ -643,10 +645,7 @@ function DowngradeDialog({
             <button
               onClick={onAcceptOffer}
               disabled={isApplyingOffer}
-              className={cn([
-                accountPillPrimaryClassName,
-                "w-full bg-stone-700 hover:bg-stone-600 sm:w-auto",
-              ])}
+              className={cn([accountPillPrimaryClassName, "w-full sm:w-auto"])}
             >
               {isApplyingOffer ? "Applying..." : "Stay on Pro — 2 months free"}
             </button>

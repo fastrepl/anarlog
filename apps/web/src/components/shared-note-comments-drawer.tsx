@@ -1,5 +1,6 @@
 import { Avatar } from "@anlg/ui/components/avatar";
 import { Chat } from "@anlg/ui/components/icons";
+import { buttonVariants } from "@anlg/ui/components/ui/button";
 import {
   Dialog,
   DialogContent,
@@ -26,15 +27,15 @@ export function SharedNoteCommentsDrawer({
         <button
           type="button"
           aria-label={`Open comments${count ? ` (${count})` : ""}`}
-          className={cn([
-            "relative grid size-9 place-items-center rounded-full bg-transparent text-stone-600",
-            "transition-colors hover:text-stone-900",
-            "focus-visible:ring-2 focus-visible:ring-stone-900 focus-visible:ring-offset-2 focus-visible:outline-hidden",
-          ])}
+          className={buttonVariants({
+            variant: "ghost",
+            size: "icon",
+            className: "relative",
+          })}
         >
           <Chat className="size-[19px]" aria-hidden="true" />
           {count > 0 ? (
-            <span className="absolute -top-0.5 -right-0.5 grid min-w-4 place-items-center rounded-full border-2 border-white bg-stone-700 px-0.5 text-[9px] leading-3 text-white">
+            <span className="border-surface bg-fg text-surface absolute -top-0.5 -right-0.5 grid min-w-4 place-items-center rounded-full border-2 px-0.5 text-[9px] leading-3">
               {count > 99 ? "99+" : count}
             </span>
           ) : null}

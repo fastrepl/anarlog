@@ -65,7 +65,7 @@ impl MeetingRecords {
                     this.resolve(id, cx);
                 }
             });
-        let reply = runtime.watch_query(QUERY.into(), vec![json!(session)]);
+        let reply = runtime.follow_query(QUERY.into(), vec![json!(session)]);
         let watch = cx.spawn(async move |this, cx| {
             let Ok(mut watch) = async { reply?.receive().await }.await else {
                 return;

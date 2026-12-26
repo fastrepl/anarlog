@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { ChatCenteredDots } from "@anlg/ui/components/icons";
-import { cn } from "@anlg/utils";
+import { buttonVariants } from "@anlg/ui/components/ui/button";
 
 export type SelectionRect = {
   left: number;
@@ -73,13 +73,11 @@ export function SharedNoteSelectionComment({
       ref={setPill}
       type="button"
       style={{ left: 0, position: "fixed", top: 0, visibility: "hidden" }}
-      className={cn([
-        "z-50 inline-flex items-center gap-1.5",
-        "surface border-color-subtle rounded-full border px-3 py-1.5 shadow-md",
-        "text-color text-xs font-medium",
-        "hover:bg-surface-subtle transition-colors",
-        "focus-visible:ring-2 focus-visible:ring-stone-500 focus-visible:outline-hidden",
-      ])}
+      className={buttonVariants({
+        variant: "outline",
+        size: "sm",
+        className: "z-50 shadow-md",
+      })}
       onMouseDown={(event) => event.preventDefault()}
       onClick={onStart}
     >

@@ -40,11 +40,12 @@ use sqlx::SqlitePool;
 use uuid::Uuid;
 
 use super::{CloudServices, auth::SecureAuthProvider, transport::failure};
-use crate::meeting::retention::SessionAudioLocks;
+use crate::meeting::{recovery::pending_deletion_epoch, retention::SessionAudioLocks};
 
 pub const MAX_JOBS_PER_PASS: usize = 4;
 const STALE_ACTIVE_MINUTES: i64 = 15;
 const MAX_RETRY_DELAY_MS: u64 = 15 * 60 * 1000;
+const PENDING_DELETION_RETRY: chrono::Duration = chrono::Duration::seconds(5);
 const DELETE_GUARD_RECONCILE_INTERVAL: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Default)]
@@ -1041,7 +1042,17 @@ impl AttachmentSyncRunner {
         job: &AttachmentTransferJob,
         cancel: &CancellationToken,
     ) -> std::result::Result<bool, TransferError> {
+        let session = SessionId(job.session_id.as_str().into());
+        let deletion_epoch = pending_deletion_epoch(&session);
         let should_delete = prepare_delete_transfer(pool, job).await?;
+        if should_delete
+            && (deletion_epoch.is_none() || pending_deletion_epoch(&session) != deletion_epoch)
+        {
+            let next =
+                (Utc::now() + PENDING_DELETION_RETRY).to_rfc3339_opts(SecondsFormat::Millis, true);
+            retry_transfer_job(pool, job, "", &next).await?;
+            return Ok(false);
+        }
         let (prepare_op, _prepare_bridge) =
             start_controlled_operation(self.cloud.download_control(), None, cancel)?;
         let guard = prepare_delete_guard(

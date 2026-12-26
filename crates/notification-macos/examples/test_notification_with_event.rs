@@ -69,7 +69,7 @@ fn main() {
             .start_time(start_time)
             .build();
 
-        show(&notification);
+        show(&notification, &NotificationLabels::english());
         std::thread::sleep(Duration::from_secs(100));
         std::process::exit(0);
     });

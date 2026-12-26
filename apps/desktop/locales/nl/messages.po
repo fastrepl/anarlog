@@ -2163,6 +2163,15 @@ msgstr "Gratis maanden verdienen"
 msgid "Edit"
 msgstr "Bewerken"
 
+#: src/application/chrome.rs
+#: src/native_events.rs
+msgid "Edit menu"
+msgstr "Bewerk"
+
+#: src/workspace/navigation.rs
+msgid "Edit page title"
+msgstr "Bewerk"
+
 #: src/session/components/outer-header/metadata/date.tsx
 msgid "Edit date"
 msgstr "Datum bewerken"
@@ -5905,6 +5914,15 @@ msgstr "Versiegeschiedenis"
 #: src/main/windows-title-bar.tsx
 #: src/settings/team/invitation-toast.tsx
 msgid "View"
+msgstr "Weergave"
+
+#: src/application/chrome.rs
+#: src/native_events.rs
+msgid "View menu"
+msgstr "Weergave"
+
+#: src/editor/app_link.rs
+msgid "Saved view"
 msgstr "Weergave"
 
 #: src/lock/gate.tsx

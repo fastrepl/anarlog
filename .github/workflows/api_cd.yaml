@@ -146,7 +146,7 @@ jobs:
             --output-file="$ai_secrets_json"
 
           printf '[]' > "$webhook_secrets_json"
-          if [ "$SERVICE" = billing ]; then
+          if [ "$SERVICE" = billing ] || [ "$SERVICE" = core ]; then
             infisical export --token="$INFISICAL_TOKEN" --env=prod \
               --projectId="$INFISICAL_PROJECT_ID" --path=/anarlog/stripe-sync \
               --format=json --output-file="$webhook_secrets_json"

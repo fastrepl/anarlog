@@ -29,9 +29,12 @@ pub fn directory(runtime: &RuntimeHandle, session: SessionId) -> Result<Reply<Pa
         let fs = super::folders::filesystem(&services.vault);
         tokio::task::spawn_blocking(move || {
             let path = fs.resolve_session_dir(&session.0).map_err(failure)?;
-            let metadata = path
-                .metadata()
-                .map_err(|error| failure(format!("Note folder is unavailable: {error}")))?;
+            let metadata = path.metadata().map_err(|error| {
+                failure(crate::i18n::source_message(
+                    crate::i18n::NOTE_FOLDER_UNAVAILABLE,
+                    &[("error", &error.to_string())],
+                ))
+            })?;
             if !metadata.is_dir() {
                 return Err(failure("The note folder path is not a directory."));
             }

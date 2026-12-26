@@ -8,11 +8,10 @@ import {
 import { useState } from "react";
 import { z } from "zod";
 
-import {
-  AuthShell,
-  authInputClassName,
-  authPrimaryButtonClassName,
-} from "@/components/auth-shell";
+import { cn } from "@anlg/utils";
+
+import { AuthShell, authPrimaryButtonClassName } from "@/components/auth-shell";
+import { fieldClassName, textActionClassName } from "@/components/controls";
 import { doUpdatePassword, fetchUser } from "@/functions/auth";
 import { flowSearchSchema } from "@/functions/desktop-flow";
 import { toAuthFlowSearch } from "@/lib/auth-flow-context";
@@ -111,7 +110,7 @@ function Component() {
           onChange={(e) => setPassword(e.target.value)}
           placeholder="New password"
           required
-          className={authInputClassName}
+          className={fieldClassName}
         />
         <input
           type="password"
@@ -119,7 +118,7 @@ function Component() {
           onChange={(e) => setConfirmPassword(e.target.value)}
           placeholder="Confirm new password"
           required
-          className={authInputClassName}
+          className={fieldClassName}
         />
         {errorMessage && (
           <p className="text-center text-sm text-red-700">{errorMessage}</p>
@@ -136,7 +135,7 @@ function Component() {
       <Link
         to="/auth/"
         search={toAuthFlowSearch(context)}
-        className="mt-5 flex items-center justify-center gap-1 text-sm text-[#756b5d] transition-colors hover:text-[#181613]"
+        className={cn([textActionClassName, "mx-auto mt-5 flex w-fit"])}
       >
         Back to sign in
       </Link>

@@ -322,8 +322,8 @@ impl NoteHomesView {
             let result = async { reply?.receive().await }.await;
             let _ = this.update(cx, |this, cx| {
                 if result.is_err() {
-                    crate::application::toasts::error(
-                        i18n::t("Couldn't save this setting.", cx),
+                    crate::application::toasts::localized_error(
+                        i18n::t_resolved("Couldn't save this setting.", cx),
                         cx,
                     );
                 }

@@ -76,8 +76,10 @@ pub fn failed(source: Source, message: SharedString, cx: &mut App) {
     expire_shared(cx);
     let retry = crate::i18n::t_resolved("Retry setup", cx);
     let condition = message.clone();
+    let (text, locale) = crate::i18n::message_resolved(&message, cx);
     toasts::show(
-        Toast::error(message)
+        Toast::error(text)
+            .locale(locale)
             .id(id)
             .keep_on_action()
             .localized_action(retry, move |_, cx| {

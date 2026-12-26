@@ -11,7 +11,7 @@ use gtk::{
 use indexmap::IndexMap;
 
 use anlg_notification_interface::{
-    DismissTimer, ParticipantStatus, PrimaryAction, expanded_schedule_text, unix_now,
+    DismissTimer, NotificationLabels, ParticipantStatus, PrimaryAction, unix_now,
 };
 
 use crate::callbacks;
@@ -35,6 +35,7 @@ thread_local! {
 struct NotificationInstance {
     key: String,
     payload: anlg_notification_interface::Notification,
+    labels: NotificationLabels,
     window: Window,
     timeout_source: Option<glib::SourceId>,
     dismiss_timer: Option<DismissTimer>,
@@ -188,9 +189,9 @@ impl NotificationInstance {
         title_label.style_context().add_class("notification-title");
         text_box.pack_start(&title_label, false, false, 0);
 
-        let body = payload.compact_message(self.compact_remaining(Instant::now()));
+        let body = payload.compact_message(self.compact_remaining(Instant::now()), &self.labels);
         if !body.trim().is_empty() {
-            let message_label = Label::new(Some(&body));
+            let message_label = Label::new(Some(body));
             message_label.set_halign(Align::Start);
             message_label.set_ellipsize(pango::EllipsizeMode::End);
             message_label
@@ -207,7 +208,7 @@ impl NotificationInstance {
         content_event_box.add(&content_box);
         main_box.pack_start(&content_event_box, true, true, 0);
 
-        let options_button = match payload.primary_action() {
+        let options_button = match payload.primary_action(&self.labels) {
             PrimaryAction::Options(options) => {
                 let menu = Menu::new();
                 for (index, option) in options.iter().enumerate() {
@@ -220,7 +221,7 @@ impl NotificationInstance {
                     menu.append(&menu_item);
                 }
 
-                let create_new_item = MenuItem::with_label("Create New Note...");
+                let create_new_item = MenuItem::with_label(&self.labels.create_new_note);
                 let create_new_index = options.len() as i32;
                 let option_key = self.key.clone();
                 create_new_item.connect_activate(move |_| {
@@ -231,7 +232,7 @@ impl NotificationInstance {
                 menu.show_all();
 
                 let menu_button = MenuButton::new();
-                menu_button.set_label("Options");
+                menu_button.set_label(&self.labels.options);
                 menu_button.style_context().add_class("action-button");
                 menu_button.set_popup(Some(&menu));
                 main_box.pack_start(&menu_button, false, false, 0);
@@ -346,7 +347,7 @@ impl NotificationInstance {
         title.style_context().add_class("notification-title");
         header.pack_start(&title, true, true, 0);
 
-        let collapse = Button::with_label("Show less");
+        let collapse = Button::with_label(&self.labels.show_less);
         let collapse_key = self.key.clone();
         collapse.connect_clicked(move |_| {
             NotificationManager::toggle_expanded_global(&collapse_key);
@@ -387,16 +388,31 @@ impl NotificationInstance {
         }
 
         if let Some(details) = &payload.event_details {
-            container.pack_start(&detail_row("What:", &details.what), false, false, 0);
+            container.pack_start(
+                &detail_row(&self.labels.what, &details.what),
+                false,
+                false,
+                0,
+            );
             if let Some(timezone) = &details.timezone {
-                container.pack_start(&detail_row("Invitee Time Zone:", timezone), false, false, 0);
+                container.pack_start(
+                    &detail_row(&self.labels.time_zone, timezone),
+                    false,
+                    false,
+                    0,
+                );
             }
             if let Some(location) = &details.location {
-                container.pack_start(&detail_row("Where:", location), false, false, 0);
+                container.pack_start(
+                    &detail_row(&self.labels.location, location),
+                    false,
+                    false,
+                    0,
+                );
             }
         }
 
-        let action_button = Button::with_label(payload.expanded_action_label());
+        let action_button = Button::with_label(payload.expanded_action_label(&self.labels));
         action_button.style_context().add_class("action-button");
         if payload.is_destructive_action() {
             action_button
@@ -412,7 +428,7 @@ impl NotificationInstance {
 
         if payload.start_time.is_some() {
             let remaining = self.schedule_remaining().unwrap_or_default();
-            let timer = Label::new(Some(&expanded_schedule_text(remaining)));
+            let timer = Label::new(Some(&self.labels.expanded_schedule(remaining)));
             timer.style_context().add_class("notification-message");
             container.pack_start(&timer, false, false, 0);
             self.expanded_timer_label = Some(timer);
@@ -443,7 +459,11 @@ impl NotificationManager {
         }
     }
 
-    fn show(&mut self, notification: anlg_notification_interface::Notification) {
+    fn show(
+        &mut self,
+        notification: anlg_notification_interface::Notification,
+        labels: NotificationLabels,
+    ) {
         if !self.ensure_gtk() {
             return;
         }
@@ -489,6 +509,7 @@ impl NotificationManager {
         let mut instance = NotificationInstance {
             key: key.clone(),
             payload: notification,
+            labels,
             window: window.clone(),
             timeout_source: None,
             dismiss_timer: timeout.map(DismissTimer::new),
@@ -567,15 +588,17 @@ impl NotificationManager {
         }
         if let Some(label) = &instance.message_label {
             label.set_text(
-                &instance
+                instance
                     .payload
-                    .compact_message(instance.compact_remaining(now)),
+                    .compact_message(instance.compact_remaining(now), &instance.labels),
             );
         }
         if let Some(label) = &instance.expanded_timer_label {
-            label.set_text(&expanded_schedule_text(
-                instance.schedule_remaining().unwrap_or_default(),
-            ));
+            label.set_text(
+                &instance
+                    .labels
+                    .expanded_schedule(instance.schedule_remaining().unwrap_or_default()),
+            );
         }
     }
 
@@ -836,11 +859,12 @@ progressbar progress {
 }
 "#;
 
-pub fn show(notification: &anlg_notification_interface::Notification) {
+pub fn show(notification: &anlg_notification_interface::Notification, labels: &NotificationLabels) {
     let notification = notification.clone();
+    let labels = labels.clone();
     glib::MainContext::default().invoke(move || {
         NOTIFICATION_MANAGER.with(|manager| {
-            manager.borrow_mut().show(notification);
+            manager.borrow_mut().show(notification, labels);
         });
     });
 }

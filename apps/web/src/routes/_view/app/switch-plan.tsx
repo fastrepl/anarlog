@@ -2,7 +2,7 @@ import { useMutation } from "@tanstack/react-query";
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { z } from "zod";
 
-import { cn } from "@anlg/utils";
+import { buttonVariants } from "@anlg/ui/components/ui/button";
 
 import { createPlanSwitchSession } from "@/functions/billing";
 import { desktopSchemeSchema } from "@/functions/desktop-flow";
@@ -90,7 +90,7 @@ function Component() {
             type="button"
             disabled={confirm.isPending}
             onClick={() => confirm.mutate()}
-            className="h-12 rounded-full bg-stone-600 text-white disabled:opacity-50"
+            className={buttonVariants({ size: "lg" })}
           >
             {confirm.isPending ? "Updating..." : "Confirm billing change"}
           </button>
@@ -103,10 +103,10 @@ function Component() {
         )}
         <a
           href={scheme ? `/app/portal?scheme=${scheme}` : "/app/portal"}
-          className={cn([
-            "flex h-12 w-full items-center justify-center text-base font-medium transition-transform",
-            "rounded-full bg-linear-to-t from-stone-600 to-stone-500 text-white shadow-md hover:scale-[102%] hover:shadow-lg active:scale-[98%]",
-          ])}
+          className={buttonVariants({
+            variant: confirmation ? "outline" : "default",
+            size: "lg",
+          })}
         >
           Manage billing
         </a>

@@ -1,6 +1,6 @@
 pkgbase = anarlog-bin
 	pkgdesc = AI notepad for meetings — local-first, E2EE desktop note-taking app
-	pkgver = 2.0.20
+	pkgver = 2.0.22
 	pkgrel = 1
 	url = https://anarlog.so
 	arch = x86_64
@@ -30,11 +30,11 @@ pkgbase = anarlog-bin
 	provides = anarlog
 	conflicts = anarlog
 	options = !strip
-	source = LICENSE-2.0.20::https://raw.githubusercontent.com/fastrepl/anarlog/desktop_v2.0.20/LICENSE
+	source = LICENSE-2.0.22::https://raw.githubusercontent.com/fastrepl/anarlog/desktop_v2.0.22/LICENSE
 	sha256sums = ba9cc3a7e074c5cfe3985d6956f24c9f7575592a0483e314c9fcb4f72ee1b615
-	source_x86_64 = anarlog-2.0.20-x86_64.deb::https://github.com/fastrepl/anarlog/releases/download/desktop_v2.0.20/anarlog-linux-x86_64.deb
-	sha256sums_x86_64 = 89a7ca300faea2a5a2050693f88d4ff73ba389a45dac3b053d0fd6d6bf05d70b
-	source_aarch64 = anarlog-2.0.20-aarch64.deb::https://github.com/fastrepl/anarlog/releases/download/desktop_v2.0.20/anarlog-linux-aarch64.deb
-	sha256sums_aarch64 = d966d323f2ba0d667750f92d615ce1112f64842112c53c2bff1df5e367a38fa3
+	source_x86_64 = anarlog-2.0.22-x86_64.deb::https://github.com/fastrepl/anarlog/releases/download/desktop_v2.0.22/anarlog-linux-x86_64.deb
+	sha256sums_x86_64 = 3ee7dff655e8bfa3f5dc74b0e7e23c71ebfbf1172de13c79116e33f972591e2b
+	source_aarch64 = anarlog-2.0.22-aarch64.deb::https://github.com/fastrepl/anarlog/releases/download/desktop_v2.0.22/anarlog-linux-aarch64.deb
+	sha256sums_aarch64 = 3b7a8a9ab96b74bac85f8fe6125be26ee1e8010b25bc1972b7bdf3b71422a2bf
 
 pkgname = anarlog-bin

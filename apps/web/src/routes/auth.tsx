@@ -7,11 +7,16 @@ import { cn } from "@anlg/utils";
 
 import {
   AuthShell,
-  authInputClassName,
   authNoticeClassName,
   authPrimaryButtonClassName,
   authSecondaryButtonClassName,
 } from "@/components/auth-shell";
+import {
+  fieldClassName,
+  segmentedGroupClassName,
+  segmentedItemClassName,
+  textActionClassName,
+} from "@/components/controls";
 import { isTurnstileEnabled, Turnstile } from "@/components/turnstile";
 import {
   createDesktopSession,
@@ -434,32 +439,22 @@ function EmailAuthView({
     <div className="flex flex-col gap-5">
       <button
         onClick={onBack}
-        className="flex cursor-pointer items-center gap-1 self-start text-sm text-[#756b5d] transition-colors hover:text-[#181613]"
+        className={cn([textActionClassName, "self-start"])}
       >
         <ArrowLeft className="size-3.5" />
         Back
       </button>
 
-      <div className="flex gap-1 rounded-full bg-[#f4efe6] p-1">
+      <div className={cn([segmentedGroupClassName, "h-11 text-sm"])}>
         <button
           onClick={() => setMode("password")}
-          className={cn([
-            "flex-1 cursor-pointer rounded-full py-2 text-sm font-medium transition-colors",
-            mode === "password"
-              ? "bg-white text-[#181613] shadow-sm"
-              : "text-[#756b5d] hover:text-[#181613]",
-          ])}
+          className={segmentedItemClassName(mode === "password")}
         >
           Password
         </button>
         <button
           onClick={() => setMode("magic-link")}
-          className={cn([
-            "flex-1 cursor-pointer rounded-full py-2 text-sm font-medium transition-colors",
-            mode === "magic-link"
-              ? "bg-white text-[#181613] shadow-sm"
-              : "text-[#756b5d] hover:text-[#181613]",
-          ])}
+          className={segmentedItemClassName(mode === "magic-link")}
         >
           Magic link
         </button>
@@ -547,7 +542,7 @@ function SsoAuthView({
       {onBack ? (
         <button
           onClick={onBack}
-          className="flex cursor-pointer items-center gap-1 self-start text-sm text-[#756b5d] transition-colors hover:text-[#181613]"
+          className={cn([textActionClassName, "self-start"])}
         >
           <ArrowLeft className="size-3.5" />
           Back
@@ -566,7 +561,7 @@ function SsoAuthView({
           placeholder="you@company.com"
           value={domain}
           onChange={(event) => setDomain(event.target.value)}
-          className={authInputClassName}
+          className={fieldClassName}
         />
         <button
           type="submit"
@@ -733,7 +728,7 @@ function PasswordForm({
           placeholder="Name"
           autoComplete="name"
           required
-          className={authInputClassName}
+          className={fieldClassName}
         />
       )}
       <input
@@ -742,7 +737,7 @@ function PasswordForm({
         onChange={(e) => setEmail(e.target.value)}
         placeholder="Email"
         required
-        className={authInputClassName}
+        className={fieldClassName}
       />
       <input
         type="password"
@@ -750,7 +745,7 @@ function PasswordForm({
         onChange={(e) => setPassword(e.target.value)}
         placeholder="Password"
         required
-        className={authInputClassName}
+        className={fieldClassName}
       />
       {isSignUp && (
         <input
@@ -759,7 +754,7 @@ function PasswordForm({
           onChange={(e) => setConfirmPassword(e.target.value)}
           placeholder="Confirm password"
           required
-          className={authInputClassName}
+          className={fieldClassName}
         />
       )}
       <Turnstile
@@ -790,7 +785,7 @@ function PasswordForm({
             setName("");
             setConfirmPassword("");
           }}
-          className="cursor-pointer text-sm text-[#756b5d] transition-colors hover:text-[#181613] hover:underline"
+          className={textActionClassName}
         >
           {isSignUp
             ? "Already have an account? Sign in"
@@ -806,7 +801,7 @@ function PasswordForm({
               code_challenge,
               redirect,
             })}
-            className="text-sm text-[#756b5d] transition-colors hover:text-[#181613] hover:underline"
+            className={textActionClassName}
           >
             Forgot password?
           </Link>
@@ -951,7 +946,7 @@ function MagicLinkForm({
         onChange={(e) => setEmail(e.target.value)}
         placeholder="Enter your email"
         required
-        className={authInputClassName}
+        className={fieldClassName}
       />
       <Turnstile key={captchaWidgetKey} onToken={setCaptchaToken} />
       {errorMessage && (

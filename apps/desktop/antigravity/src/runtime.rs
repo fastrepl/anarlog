@@ -134,12 +134,12 @@ fn supported(name: &str, version: &str) -> Result<String, Error> {
     }
     match parse_version(version) {
         Some(found) if found >= MIN_VERSION => Ok(version.to_owned()),
-        Some(_) => Err(Error::Failed(format!(
-            "Google Antigravity {version} is too old. Version 1.5.1 or later is needed."
-        ))),
-        None => Err(Error::Failed(format!(
-            "Google Antigravity reported a version Anarlog doesn't recognize: \"{version}\". Version 1.5.1 or later is needed."
-        ))),
+        Some(_) => Err(Error::Failed(
+            crate::VERSION_TOO_OLD.replace("{version}", version),
+        )),
+        None => Err(Error::Failed(
+            crate::VERSION_UNRECOGNIZED.replace("{version}", version),
+        )),
     }
 }
 
@@ -230,7 +230,7 @@ pub(crate) async fn install(
     client_version: &str,
 ) -> Result<Runtime, Error> {
     let failed = |error: &dyn std::fmt::Display| {
-        Error::Failed(format!("Couldn't download Google Antigravity: {error}"))
+        Error::Failed(crate::DOWNLOAD_FAILED.replace("{error}", &error.to_string()))
     };
     tokio::fs::create_dir_all(dir)
         .await
@@ -255,9 +255,9 @@ pub(crate) async fn install(
     for name in [asset.executable, asset.harness] {
         let path = unpacked.join(name);
         if !path.is_file() {
-            return Err(Error::Failed(format!(
-                "Google's archive is missing {name}. Try again later."
-            )));
+            return Err(Error::Failed(
+                crate::ARCHIVE_INCOMPLETE.replace("{name}", name),
+            ));
         }
         #[cfg(unix)]
         {
@@ -317,7 +317,7 @@ async fn download(
     cancel: &CancellationToken,
 ) -> Result<(), Error> {
     let failed = |error: &dyn std::fmt::Display| {
-        Error::Failed(format!("Couldn't download Google Antigravity: {error}"))
+        Error::Failed(crate::DOWNLOAD_FAILED.replace("{error}", &error.to_string()))
     };
     let response = tokio::select! {
         biased;

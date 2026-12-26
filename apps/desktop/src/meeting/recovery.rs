@@ -19,6 +19,7 @@ use serde_json::json;
 use tokio::sync::Mutex;
 
 use super::model::{Interval, MAX_TEXT, MAX_WORDS, TranscriptionError, Word, failure};
+use super::resend;
 use super::retention::{Activities, Activity, session_directory};
 use super::store::TranscriptStore;
 use super::store::{statement, string};
@@ -26,50 +27,8 @@ use super::store::{statement, string};
 pub type RecoveryResolver =
     Arc<dyn Fn(SessionId, PathBuf) -> BoxFuture<'static, Result<BatchParams>> + Send + Sync>;
 
-struct PendingDeletionState {
-    holds: BTreeMap<String, usize>,
-    epoch: u64,
-}
-
-static PENDING_DELETIONS: std::sync::Mutex<PendingDeletionState> =
-    std::sync::Mutex::new(PendingDeletionState {
-        holds: BTreeMap::new(),
-        epoch: 0,
-    });
-
-pub(crate) struct PendingDeletionHold(String);
-
-impl PendingDeletionHold {
-    pub(crate) fn acquire(session: &SessionId) -> Self {
-        let mut state = PENDING_DELETIONS
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        state.epoch = state.epoch.wrapping_add(1);
-        *state.holds.entry(session.0.to_string()).or_insert(0) += 1;
-        Self(session.0.to_string())
-    }
-}
-
-impl Drop for PendingDeletionHold {
-    fn drop(&mut self) {
-        let mut state = PENDING_DELETIONS
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        state.epoch = state.epoch.wrapping_add(1);
-        if let Some(count) = state.holds.get_mut(&self.0) {
-            *count -= 1;
-            if *count == 0 {
-                state.holds.remove(&self.0);
-            }
-        }
-    }
-}
-
-fn pending_deletion_epoch(session: &SessionId) -> Option<u64> {
-    let state = PENDING_DELETIONS
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner());
-    (!state.holds.contains_key(session.0.as_ref())).then_some(state.epoch)
+pub(crate) fn pending_deletion_epoch(session: &SessionId) -> Option<u64> {
+    anlg_db_app::pending_deletion_epoch(&session.0)
 }
 
 #[cfg(test)]
@@ -674,6 +633,7 @@ pub async fn recover_startup(
             vault.clone(),
             activities.acquire_for_recovery(&session).await?,
             resolver.clone(),
+            CancellationToken::new(),
         )
         .await?
         {
@@ -688,6 +648,7 @@ pub async fn recover_session(
     vault: PathBuf,
     activity: Activity,
     resolver: RecoveryResolver,
+    cancellation: CancellationToken,
 ) -> Result<Option<InterruptedCapture>> {
     let key = format!("capture_lifecycle_pending:{}", activity.session.0);
     let rows = runtime
@@ -711,7 +672,15 @@ pub async fn recover_session(
     let Some(row) = rows.into_iter().next() else {
         return Ok(None);
     };
-    recover_marker_row(runtime, &vault, &activity.registry, &resolver, row).await
+    recover_marker_row(
+        runtime,
+        &vault,
+        &activity.registry,
+        &resolver,
+        cancellation,
+        row,
+    )
+    .await
 }
 
 async fn recover_marker_row(
@@ -719,6 +688,7 @@ async fn recover_marker_row(
     vault: &Path,
     activities: &Activities,
     resolver: &RecoveryResolver,
+    cancellation: CancellationToken,
     row: serde_json::Value,
 ) -> Result<Option<InterruptedCapture>> {
     let parsed = match parse_marker_row(&row) {
@@ -892,6 +862,13 @@ async fn recover_marker_row(
             }));
         }
     }
+    if resend::waiting(runtime, &session).await? {
+        tracing::info!(
+            session_id = %session.0,
+            "leaving interrupted capture until its transcription is retried"
+        );
+        return Ok(None);
+    }
     if failed_build.as_deref() == Some(crate::platform::package::VERSION) {
         if notice_pending {
             return Ok(Some(InterruptedCapture {
@@ -926,7 +903,10 @@ async fn recover_marker_row(
             }
             _ => {}
         }
-        let recovery = Recovery::default();
+        let recovery = Recovery {
+            cancellation,
+            ..Recovery::default()
+        };
         let earliest_ms = earliest.max(0) as u64;
         let mut failed_chunks = HashSet::new();
         let mut audio_only_chunks = Vec::new();
@@ -2283,8 +2263,9 @@ async fn finalize_marker(
     transcript: Arc<str>,
     options: FinalizeMarkerOptions,
 ) -> Result<()> {
+    let settled = session.clone();
     runtime.submit(move |services| async move {
-        let mut statements = Vec::new();
+        let mut statements = Vec::from(resend::keep_saved_audio(&session));
         if !matches!(options.primary_transcript, PrimaryTranscriptClose::Skip) {
             let expected = matches!(
                 options.primary_transcript,
@@ -2314,7 +2295,9 @@ async fn finalize_marker(
         }
         services.executor.execute_transaction(statements).await.map_err(failure)?;
         Ok(())
-    })?.receive().await
+    })?.receive().await?;
+    resend::settle_capture(runtime, &settled);
+    Ok(())
 }
 
 pub fn chunk_interval(chunk: &RecoveryAudioChunk, started_at: i64) -> Interval {
@@ -2424,9 +2407,17 @@ impl Recovery {
             {
                 return Err(ServiceError::Conflict.into());
             }
+            let sent = !resend::on_device(&params.provider) && resend::sent(&session, &chunk.id);
+            if self.cancellation.is_cancelled() {
+                if sent {
+                    resend::settle(&store.0, &session, &chunk.id);
+                }
+                return Err(ServiceError::Cancelled.into());
+            }
             Ok::<_, TranscriptionError>(run_batch(Arc::new(BatchAdapter(batch)), params).await?)
         };
         let output = tokio::select! {
+            biased;
             _ = self.cancellation.cancelled() => return Err(ServiceError::Cancelled.into()),
             result = tokio::time::timeout(self.timeout, transcribe) => result.map_err(|_| TranscriptionError {
                 error: failure(REPAIR_TIMED_OUT),
@@ -2490,7 +2481,10 @@ impl Recovery {
                 .receive()
                 .await?;
         }
-        self.check(generation)?;
+        resend::settle(&store.0, &session, &chunk.id);
+        if self.generation() != generation {
+            return Err(ServiceError::Cancelled.into());
+        }
         let directory = path
             .parent()
             .and_then(|path| path.parent())

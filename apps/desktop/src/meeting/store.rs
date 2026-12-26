@@ -2669,6 +2669,79 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn numbered_apply_to_all_never_names_another_voice_that_reuses_the_number() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        for sql in [
+            "INSERT INTO sessions (id, title) VALUES ('s', 'Resumed Call')",
+            "INSERT INTO humans (id, name) VALUES ('ana', 'Ana'), ('ben', 'Ben')",
+            "INSERT INTO session_participants (id, session_id, human_id, source) VALUES ('p-ana', 's', 'ana', 'auto'), ('p-ben', 's', 'ben', 'auto')",
+            r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json, speaker_hints_json)
+            VALUES
+              ('t1', 's', 0, 1000,
+               '[{"id":"mic","text":"Mic","start_ms":0,"end_ms":100,"channel":0},{"id":"first","text":"First","start_ms":200,"end_ms":300,"channel":1},{"id":"other","text":"Other","start_ms":400,"end_ms":500,"channel":1},{"id":"again","text":"Again","start_ms":600,"end_ms":700,"channel":1}]',
+               '[{"id":"h1","word_id":"mic","type":"provider_speaker_index","value":"{\"channel\":0,\"speaker_index\":0}"},{"id":"h2","word_id":"first","type":"provider_speaker_index","value":"{\"channel\":1,\"speaker_index\":0}"},{"id":"h3","word_id":"other","type":"provider_speaker_index","value":"{\"channel\":1,\"speaker_index\":1}"},{"id":"h4","word_id":"again","type":"provider_speaker_index","value":"{\"channel\":1,\"speaker_index\":0}"}]'),
+              ('t2', 's', 5000, 6000,
+               '[{"id":"resumed","text":"Resumed","start_ms":0,"end_ms":100,"channel":1}]',
+               '[{"id":"h5","word_id":"resumed","type":"provider_speaker_index","value":"{\"channel\":1,\"speaker_index\":0}"}]')"#,
+        ] {
+            runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute(sql.into(), vec![])
+                        .await
+                        .map_err(failure)
+                })
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+        }
+
+        let store = TranscriptStore(runtime.clone());
+        store
+            .assign_participant(
+                SessionId("s".into()),
+                SpeakerAssignment {
+                    transcript_id: "t1".into(),
+                    anchor: "first".into(),
+                    human_id: "ana".into(),
+                    scope: SpeakerScope::All {
+                        channel: 1,
+                        speaker_index: 0,
+                    },
+                },
+                None,
+                None,
+            )
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        let loaded = store
+            .load(SessionId("s".into()), CancellationToken::new())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let named: Vec<&str> = loaded
+            .segments
+            .iter()
+            .filter(|segment| segment.speaker_label == "Ana")
+            .map(|segment| segment.text.as_str())
+            .collect();
+        assert_eq!(named, ["First", "Again"]);
+
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
     async fn unnumbered_remote_and_mixed_apply_to_all_stays_within_selected_transcript() {
         use anlg_transcript::{ChannelProfile, FinalizedWord, SegmentKey, WordState};
 

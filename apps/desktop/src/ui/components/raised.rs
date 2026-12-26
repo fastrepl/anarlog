@@ -3,6 +3,12 @@ use gpui::{Background, BoxShadow, Styled, linear_color_stop, linear_gradient, po
 use crate::ui::theme::Theme;
 
 pub fn raised<E: Styled>(element: E, colors: Theme) -> E {
+    element
+        .bg(raised_fill(colors, false))
+        .shadow(raised_shadow(colors))
+}
+
+pub fn raised_shadow(colors: Theme) -> Vec<BoxShadow> {
     let shadow = |y: f32, blur: f32, alpha: f32| BoxShadow {
         color: gpui::black().opacity(alpha),
         offset: point(px(0.), px(y)),
@@ -10,12 +16,11 @@ pub fn raised<E: Styled>(element: E, colors: Theme) -> E {
         spread_radius: px(0.),
         inset: false,
     };
-    let shadows = if colors.background.l < 0.5 {
+    if colors.background.l < 0.5 {
         vec![shadow(1., 4., 0.28), shadow(3., 10., 0.16)]
     } else {
         vec![shadow(1., 3., 0.05), shadow(3., 10., 0.04)]
-    };
-    element.bg(raised_fill(colors, false)).shadow(shadows)
+    }
 }
 
 pub fn raised_fill(colors: Theme, hovered: bool) -> Background {

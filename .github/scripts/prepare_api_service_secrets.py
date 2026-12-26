@@ -122,19 +122,23 @@ def select(
         required |= {"RESEND_API_KEY", "RESEND_FROM_EMAIL"}
         if rollback_image:
             values["ANARLOG_SQLITECLOUD_MODE"] = "retired"
+    webhook_values = {
+        secret["key"]: secret.get("value", "") for secret in webhook_secrets
+    }
     if service == "billing":
-        webhook_values = {
-            secret["key"]: secret.get("value", "") for secret in webhook_secrets
-        }
         for key in {"DATABASE_URL", "STRIPE_WEBHOOK_SECRET"}:
             values[key] = webhook_values.get(key, "")
             required.add(key)
         values["LOOPS_API_KEY"] = values.get("LOOPS_KEY", "")
         if webhook_values.get("SENTRY_DSN"):
             values["BILLING_SENTRY_DSN"] = webhook_values["SENTRY_DSN"]
-        for key in ("SLACK_ALERT_ANARLOG_WEBHOOK_URL", "SLACK_ALERT_CHAR_WEBHOOK_URL"):
-            if webhook_values.get(key):
-                values[key] = webhook_values[key]
+    slack_alerts = {
+        "billing": ("SLACK_ALERT_ANARLOG_WEBHOOK_URL", "SLACK_ALERT_CHAR_WEBHOOK_URL"),
+        "core": ("SLACK_ALERT_ANARLOG_WEBHOOK_URL",),
+    }
+    for key in slack_alerts.get(service, ()):
+        if webhook_values.get(key):
+            values[key] = webhook_values[key]
     missing = sorted(key for key in required if not values.get(key))
     if missing:
         raise ValueError("Missing required service secrets: " + ", ".join(missing))

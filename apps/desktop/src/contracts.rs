@@ -28,6 +28,7 @@ pub enum EditorEvent {
         session_id: SessionId,
         error: ServiceError,
     },
+    Typed,
     OpenLink(Arc<str>),
     OpenAttachment(AttachmentId),
     MentionHuman(HumanId),
@@ -37,13 +38,6 @@ pub enum EditorEvent {
 pub enum MeetingIntent {
     Start { session_id: SessionId },
     Stop { sessions: Vec<SessionId> },
-}
-
-#[derive(Clone, Debug)]
-pub enum MeetingEvent {
-    NoteEnhanced(SessionId),
-    Recording { session_id: SessionId, active: bool },
-    Failed(ServiceError),
 }
 
 #[derive(Clone, Debug)]
@@ -85,5 +79,6 @@ pub enum WorkspaceEvent {
         document: DocumentSnapshot,
     },
     Meeting(MeetingIntent),
+    MeetingCompleted(SessionId),
     Product(ProductRoute),
 }

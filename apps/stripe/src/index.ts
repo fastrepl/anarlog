@@ -13,6 +13,7 @@ import { startReferralMonthWorker } from "./referral-month-worker";
 import { routes } from "./routes";
 import { drainServer } from "./shutdown";
 import { startSubscriptionNoticeWorker } from "./subscription-notice-runtime";
+import { startWorkspaceDeletionAlertWorker } from "./workspace-deletion-alert-worker";
 import { startWorkspaceSeatWorker } from "./workspace-seat-worker";
 
 Sentry.init({
@@ -63,11 +64,13 @@ app.notFound((c) => c.text("not_found", 404));
 const stopSeatWorker = startWorkspaceSeatWorker();
 const stopReferralWorker = startReferralMonthWorker();
 const stopNoticeWorker = startSubscriptionNoticeWorker();
+const stopWorkspaceDeletionAlerts = startWorkspaceDeletionAlertWorker();
 const stopWorkers = async () => {
   await Promise.all([
     stopSeatWorker(),
     stopReferralWorker(),
     stopNoticeWorker(),
+    stopWorkspaceDeletionAlerts(),
   ]);
 };
 const server = Bun.serve({

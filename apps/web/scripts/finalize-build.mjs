@@ -1,8 +1,10 @@
 import { traceNodeModules } from "nf3";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { cp, mkdir } from "node:fs/promises";
+import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+
+import { getCanonicalUrl, localeHubs } from "../src/lib/seo.ts";
 
 const vercel =
   process.env.NITRO_PRESET === "vercel" || process.env.VERCEL === "1";
@@ -21,6 +23,20 @@ await traceNodeModules([createRequire(import.meta.url).resolve("sharp")], {
 });
 
 await cp("public/sitemap.xml", `${publicDir}/sitemap.xml`);
+const localizedLinks = localeHubs
+  .filter(
+    ({ path }) => path !== "/" && existsSync(`${publicDir}${path}index.html`),
+  )
+  .map(({ name, path }) => `- [${name}](${getCanonicalUrl(path)})`);
+if (localizedLinks.length) {
+  for (const file of ["llms.txt", "llms-full.txt"]) {
+    const source = await readFile(`public/${file}`, "utf8");
+    await writeFile(
+      `${publicDir}/${file}`,
+      `${source.trimEnd()}\n\n## Localized Hubs\n\n${localizedLinks.join("\n")}\n`,
+    );
+  }
+}
 await mkdir(`${serverDir}/public`, { recursive: true });
 await cp("public/fonts", `${serverDir}/public/fonts`, { recursive: true });
 const result = spawnSync("pnpm", ["exec", "pagefind", "--site", publicDir], {

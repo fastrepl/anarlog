@@ -21,6 +21,7 @@ use crate::test_support::wait_until;
 struct Harness {
     editor: Entity<EditorPane>,
     passed: Rc<RefCell<Vec<PathBuf>>>,
+    away: bool,
 }
 
 impl Render for Harness {
@@ -37,7 +38,9 @@ impl Render for Harness {
                 SessionDrag::new(SessionId("weekly".into()), "Weekly sync"),
                 |drag, _, _, cx| cx.new(|_| drag.clone()),
             ))
-            .child(div().flex_1().h_full().child(self.editor.clone()))
+            .when(!self.away, |view| {
+                view.child(div().flex_1().h_full().child(self.editor.clone()))
+            })
     }
 }
 
@@ -75,7 +78,11 @@ fn fixture(cx: &mut TestAppContext, content: Vec<Value>) -> (Fixture, &mut Visua
             return_focus: cx.focus_handle(),
         };
         let editor = cx.new(|cx| EditorPane::new(context, init, window, cx));
-        Harness { editor, passed }
+        Harness {
+            editor,
+            passed,
+            away: false,
+        }
     });
     let editor = harness.read_with(cx, |harness, _| harness.editor.clone());
     settle(cx, |cx| {
@@ -660,6 +667,36 @@ impl crate::platform::spellcheck::SpellChecker for StubSpellChecker {
 }
 
 #[gpui::test]
+fn misspelled_words_paint_no_squiggle_and_keep_underlines(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(
+        cx,
+        vec![json!({"type": "paragraph", "content": [
+            {"type": "text", "text": "speling and "},
+            {"type": "text", "text": "underlined", "marks": [{"type": "underline"}]},
+        ]})],
+    );
+    let editor = fixture.editor.clone();
+    let stub = std::sync::Arc::new(StubSpellChecker::new(&["speling"]));
+    editor.update(cx, |editor, cx| editor.set_spell_checker(stub, cx));
+    let id = editor.read_with(cx, |editor, _| {
+        let root = &editor.model.as_ref().unwrap().document.root;
+        root.children.get(0).unwrap().id
+    });
+    settle(cx, |cx| {
+        editor.read_with(cx, |editor, _| editor.row_misspellings(id).len() == 1)
+    });
+    frame(cx);
+    let wavy: Vec<_> = cx.update(|window, _| {
+        window
+            .painted_underlines()
+            .iter()
+            .map(|underline| underline.wavy.as_bool())
+            .collect()
+    });
+    assert_eq!(wavy, [false]);
+}
+
+#[gpui::test]
 fn spellcheck_context_menu_replaces_ignores_learns_and_skips_code(cx: &mut TestAppContext) {
     let (fixture, cx) = fixture(
         cx,
@@ -815,6 +852,57 @@ fn title_and_editor_focus_transitions_preserve_cursor_and_transfer_text(cx: &mut
     cx.simulate_keystrokes("up");
     frame(cx);
     assert!(cx.update(|window, cx| title.focus_handle(cx).is_focused(window)));
+}
+
+#[gpui::test]
+fn a_wrapped_title_date_takes_clicks_at_the_title_end_and_no_arrow_stops(cx: &mut TestAppContext) {
+    let title = json!({
+        "type": "heading",
+        "attrs": {"level": 1},
+        "content": [{"type": "text", "text": "Design sync"}]
+    });
+    let (fixture, cx) = fixture(cx, vec![title, paragraph("Body")]);
+    let editor = fixture.editor.clone();
+    editor.update(cx, |editor, cx| {
+        editor.title = Some("Design sync".into());
+        editor.set_title_date(
+            Some(crate::ui::input::TitleDate {
+                title: "Design sync".into(),
+                date: "Dec 28, 2026".into(),
+            }),
+            cx,
+        );
+    });
+    cx.simulate_resize(gpui::size(gpui::px(260.), gpui::px(400.)));
+    frame(cx);
+    frame(cx);
+    let head = |cx: &mut VisualTestContext| {
+        editor.read_with(cx, |editor, _| {
+            editor.model.as_ref().unwrap().selection.head
+        })
+    };
+    let (start, end, date) = editor.read_with(cx, |editor, _| {
+        let start = editor.model.as_ref().unwrap().document.first_caret();
+        let layout = editor.layout_for(start).unwrap();
+        let bounds = layout.layout.bounds();
+        assert!(layout.last_text_row_center() < bounds.bottom() - layout.layout.line_height());
+        let date = gpui::point(
+            bounds.left() + gpui::px(1.),
+            bounds.bottom() - layout.layout.line_height() / 2.,
+        );
+        (start, start + "Design sync".len(), date)
+    });
+    cx.simulate_click(date, gpui::Modifiers::none());
+    frame(cx);
+    assert_eq!(head(cx), end);
+    cx.simulate_keystrokes("down");
+    frame(cx);
+    assert!(head(cx) > end);
+    cx.simulate_keystrokes("home");
+    frame(cx);
+    cx.simulate_keystrokes("up");
+    frame(cx);
+    assert!((start..end).contains(&head(cx)));
 }
 
 #[gpui::test]
@@ -4874,4 +4962,150 @@ fn show_changes_matches_an_image_summary_and_clears_for_good_after_an_edit_is_un
         assert_eq!(editor.showing_changes(), None);
     });
     frame(cx);
+}
+
+fn caret_reports(cx: &mut VisualTestContext) -> usize {
+    frame(cx);
+    cx.update(|window, cx| window.simulate_next_frame(cx))
+}
+
+fn reported_caret(
+    editor: &Entity<EditorPane>,
+    cx: &mut VisualTestContext,
+) -> gpui::Bounds<gpui::Pixels> {
+    editor.update_in(cx, |editor, window, cx| {
+        let head = editor.model.as_ref().unwrap().selection.head;
+        gpui::EntityInputHandler::bounds_for_range(
+            editor,
+            head..head,
+            Default::default(),
+            window,
+            cx,
+        )
+        .unwrap()
+    })
+}
+
+fn caret_to_start(editor: &Entity<EditorPane>, cx: &mut VisualTestContext) {
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    editor.update_in(cx, |editor, window, cx| {
+        editor.focus.clone().focus(window, cx);
+        editor
+            .model
+            .as_mut()
+            .unwrap()
+            .move_document_boundary(false, false);
+        cx.notify();
+    });
+    frame(cx);
+    caret_reports(cx);
+}
+
+#[gpui::test]
+fn moving_the_caret_repositions_the_input_method_once(cx: &mut TestAppContext) {
+    let content = vec![
+        paragraph("Synthetic first line"),
+        json!({"type": "taskList", "content": [{"type": "taskItem",
+            "attrs": {"checked": false, "status": "todo", "taskId": "t1", "taskItemId": "i1"},
+            "content": [paragraph("합성 할 일")]}]}),
+        json!({"type": "table", "content": [{"type": "tableRow", "content": [
+            {"type": "tableCell", "content": [paragraph("셀 하나")]},
+            {"type": "tableCell", "content": [paragraph("セル")]}]}]}),
+        paragraph("last"),
+    ];
+    let (fixture, cx) = fixture(cx, content);
+    let editor = fixture.editor.clone();
+    caret_to_start(&editor, cx);
+    assert_eq!(caret_reports(cx), 0);
+    for key in ["right", "down", "right", "down", "right", "tab", "down"] {
+        cx.simulate_keystrokes(key);
+        assert_eq!(caret_reports(cx), 1, "{key}");
+        assert_eq!(caret_reports(cx), 0, "{key}");
+    }
+}
+
+#[gpui::test]
+fn the_input_method_follows_the_caret_to_the_end_of_a_wrapped_row(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![paragraph(&"synthetic words ".repeat(20))]);
+    let editor = fixture.editor.clone();
+    cx.simulate_resize(gpui::size(gpui::px(320.), gpui::px(600.)));
+    caret_to_start(&editor, cx);
+    let start = reported_caret(&editor, cx);
+    cx.simulate_keystrokes("end");
+    frame(cx);
+    let end = reported_caret(&editor, cx);
+    assert_eq!(end.top(), start.top());
+    assert!(end.left() > start.left());
+}
+
+#[gpui::test]
+fn scrolling_the_caret_out_of_view_leaves_the_input_method_in_place(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![paragraph(&"synthetic words ".repeat(200))]);
+    let editor = fixture.editor.clone();
+    cx.simulate_resize(gpui::size(gpui::px(320.), gpui::px(400.)));
+    let scroll = |cx: &mut VisualTestContext, distance: f32| {
+        editor.update(cx, |editor, cx| {
+            editor.list.scroll_by(gpui::px(distance));
+            cx.notify();
+        });
+    };
+    caret_to_start(&editor, cx);
+    assert_eq!(caret_reports(cx), 0);
+    scroll(cx, 300.);
+    assert_eq!(caret_reports(cx), 0);
+    editor.read_with(cx, |editor, _| {
+        let head = editor.model.as_ref().unwrap().selection.head;
+        let caret = editor
+            .layouts
+            .values()
+            .find_map(|layout| layout.caret_bounds(head, false))
+            .unwrap();
+        assert!(!editor.viewport.unwrap().intersects(&caret));
+    });
+    scroll(cx, -300.);
+    assert_eq!(caret_reports(cx), 1);
+}
+
+#[gpui::test]
+fn an_inactive_window_leaves_the_input_method_to_the_active_one(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("Synthetic line"), paragraph("last")]);
+    let editor = fixture.editor.clone();
+    caret_to_start(&editor, cx);
+    cx.deactivate_window();
+    assert_eq!(caret_reports(cx), 0);
+    editor.update(cx, |editor, cx| {
+        editor
+            .model
+            .as_mut()
+            .unwrap()
+            .move_document_boundary(true, false);
+        cx.notify();
+    });
+    assert_eq!(caret_reports(cx), 0);
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    assert_eq!(caret_reports(cx), 1);
+}
+
+#[gpui::test]
+fn returning_to_the_note_reports_an_unmoved_caret(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("Synthetic line")]);
+    let editor = fixture.editor.clone();
+    caret_to_start(&editor, cx);
+    let show = |away: bool, cx: &mut VisualTestContext| {
+        fixture.harness.update(cx, |harness, cx| {
+            harness.away = away;
+            cx.notify();
+        });
+    };
+    let caret = reported_caret(&editor, cx);
+    show(true, cx);
+    assert_eq!(caret_reports(cx), 0);
+    show(false, cx);
+    editor.update_in(cx, |editor, window, cx| {
+        editor.focus.clone().focus(window, cx)
+    });
+    assert_eq!(caret_reports(cx), 1);
+    assert_eq!(reported_caret(&editor, cx), caret);
 }

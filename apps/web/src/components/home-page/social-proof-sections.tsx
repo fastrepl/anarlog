@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { type CSSProperties, useState } from "react";
 
 import { ArrowRight, XLogo } from "@anlg/ui/components/icons";
+import { buttonVariants } from "@anlg/ui/components/ui/button";
 import { cn } from "@anlg/utils";
 
 import { getResizedImageSrcSet, getResizedImageUrl } from "@/lib/image-cdn";
@@ -230,7 +231,7 @@ function TestimonialTweetCard({
             rel="noreferrer"
             aria-label={`View ${testimonial.author} post on X`}
             onClick={(event) => event.stopPropagation()}
-            className="inline-flex size-9 shrink-0 items-center justify-center rounded-full text-[#181613] transition-colors hover:bg-[#f7f4ef]"
+            className={buttonVariants({ variant: "ghost", size: "icon" })}
           >
             <XLogo size={15} aria-hidden="true" />
           </a>
@@ -372,12 +373,9 @@ export function TestimonialsSection() {
             Try for yourself.
           </p>
           <div className="mt-6 flex items-center justify-center">
-            <Link
-              to="/download/"
-              className="inline-flex items-center gap-2 rounded-full bg-[#181613] px-5 py-3 text-sm font-medium text-white transition-colors hover:bg-[#4f4940]"
-            >
+            <Link to="/download/" className={buttonVariants({ size: "lg" })}>
               Start using for free
-              <ArrowRight size={16} weight="bold" aria-hidden="true" />
+              <ArrowRight size={16} aria-hidden="true" />
             </Link>
           </div>
         </div>

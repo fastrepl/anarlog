@@ -516,7 +516,7 @@ impl CrmView {
                 && !matches!(error, ServiceError::Cancelled)
                 && !cancel.is_cancelled()
             {
-                cx.update(|cx| toasts::error(error.to_string(), cx));
+                cx.update(|cx| toasts::localized_error(crate::i18n::service_error(error, cx), cx));
             }
             let _ = this.update(cx, |this, cx| {
                 let row = this.rows.entry(provider.id).or_default();
@@ -570,7 +570,9 @@ impl CrmView {
                     Err(error) if disconnect => {
                         toasts::error(integrations::setup_error_message(&error, cx), cx);
                     }
-                    Err(error) => toasts::error(error.to_string(), cx),
+                    Err(error) => {
+                        toasts::localized_error(crate::i18n::service_error(&error, cx), cx)
+                    }
                 }
             });
         })

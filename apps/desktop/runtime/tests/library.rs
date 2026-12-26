@@ -4,8 +4,8 @@ use std::sync::{
 };
 
 use desktop_runtime::{
-    CancellationToken, DocumentSnapshot, Generation, LibraryQuery, Profile, QUEUE_CAPACITY,
-    RenameSession, RuntimeHandle, SaveDocument, ServiceError, SessionId,
+    CancellationToken, DocumentSnapshot, Generation, LibraryQuery, MeetingKind, Profile,
+    QUEUE_CAPACITY, RenameSession, RuntimeHandle, SaveDocument, ServiceError, SessionId,
 };
 use serde_json::json;
 use sqlx::{Connection, sqlite::SqliteConnectOptions};
@@ -15,6 +15,98 @@ async fn start(profile: &Profile) -> RuntimeHandle {
     let (runtime, ready) = RuntimeHandle::start(profile.clone()).unwrap();
     ready.receive().await.unwrap();
     runtime
+}
+
+#[tokio::test]
+async fn a_meeting_kind_refreshes_the_library_and_an_unknown_one_reads_as_none() {
+    let directory = tempfile::tempdir().unwrap();
+    let profile = Profile {
+        database: directory.path().join("kinds.sqlite"),
+    };
+    let runtime = start(&profile).await;
+    let execute = |sql: &'static str| {
+        runtime
+            .submit(move |services| async move {
+                services.executor.execute(sql.into(), vec![]).await.unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+    };
+    execute("INSERT INTO sessions(id,title) VALUES ('one','First')")
+        .await
+        .unwrap();
+    let mut watch = runtime.watch_library().unwrap().receive().await.unwrap();
+    watch.snapshots.borrow_and_update();
+    for (sql, expected) in [
+        (
+            "INSERT INTO session_meeting_kinds(session_id,kind) VALUES ('one','interview')",
+            Some(MeetingKind::Interview),
+        ),
+        (
+            "UPDATE session_meeting_kinds SET kind='from-a-newer-build'",
+            None,
+        ),
+    ] {
+        execute(sql).await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), watch.snapshots.changed())
+            .await
+            .unwrap()
+            .unwrap();
+        watch.snapshots.borrow_and_update();
+        let page = runtime
+            .library(LibraryQuery::default(), CancellationToken::new())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(page.items[0].meeting_kind, expected);
+    }
+    watch.unsubscribe().await.unwrap();
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn opening_the_library_clears_the_kinds_of_deleted_notes() {
+    let directory = tempfile::tempdir().unwrap();
+    let profile = Profile {
+        database: directory.path().join("kinds.sqlite"),
+    };
+    let runtime = start(&profile).await;
+    runtime
+        .submit(|services| async move {
+            for sql in [
+                "INSERT INTO sessions(id,deleted_at) VALUES ('kept',NULL),('deleted','2026-09-01T00:00:00Z')",
+                "INSERT INTO session_meeting_kinds(session_id,kind) VALUES ('kept','interview'),('deleted','planning'),('purged','planning')",
+            ] {
+                services.executor.execute(sql.into(), vec![]).await.unwrap();
+            }
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    runtime.shutdown().await.unwrap();
+
+    let runtime = start(&profile).await;
+    let rows = runtime
+        .submit(|services| async move {
+            Ok(services
+                .executor
+                .execute(
+                    "SELECT session_id, kind FROM session_meeting_kinds".into(),
+                    vec![],
+                )
+                .await
+                .unwrap())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(rows, [json!({"session_id": "kept", "kind": "interview"})]);
+    runtime.shutdown().await.unwrap();
 }
 
 #[tokio::test]
@@ -898,6 +990,110 @@ async fn watch_admission_is_bounded_and_released_by_unsubscribe() {
 }
 
 #[tokio::test]
+async fn note_watches_stay_current_without_a_slot_and_take_one_when_it_is_released() {
+    let directory = tempfile::tempdir().unwrap();
+    let runtime = start(&Profile {
+        database: directory.path().join("library.sqlite"),
+    })
+    .await;
+    let note = runtime
+        .create_note("Before".into())
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let document = note.note.unwrap();
+    let mut taken = Vec::new();
+    for _ in 0..desktop_runtime::MAX_WATCHES {
+        taken.push(runtime.watch_library().unwrap().receive().await.unwrap());
+    }
+
+    let mut title = runtime
+        .follow_query("SELECT title FROM sessions".into(), vec![])
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let mut body = runtime
+        .watch_document_by_id(document.id.clone())
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(
+        title.snapshots.borrow_and_update().rows[0]["title"],
+        "Before"
+    );
+    assert_eq!(
+        body.snapshots.borrow_and_update().rows[0]["body"],
+        document.body.as_ref()
+    );
+
+    let write = async |text: &'static str| {
+        runtime
+            .submit(move |services| async move {
+                for sql in [
+                    "UPDATE sessions SET title = ?",
+                    "UPDATE session_documents SET body = ?",
+                ] {
+                    services
+                        .executor
+                        .execute(sql.into(), vec![json!(text)])
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+                }
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    };
+    let reads = async |watch: &mut desktop_runtime::QueryWatch, field: &str, text: &str| {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            watch
+                .snapshots
+                .wait_for(|snapshot| snapshot.rows[0][field] == text),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    };
+    write("Waiting").await;
+    reads(&mut title, "title", "Waiting").await;
+    reads(&mut body, "body", "Waiting").await;
+    assert!(matches!(
+        runtime.watch_library().unwrap().receive().await,
+        Err(ServiceError::Busy)
+    ));
+
+    for _ in 0..2 {
+        taken.pop().unwrap().unsubscribe().await.unwrap();
+    }
+    write("Live").await;
+    reads(&mut title, "title", "Live").await;
+    reads(&mut body, "body", "Live").await;
+    assert!(matches!(
+        runtime.watch_library().unwrap().receive().await,
+        Err(ServiceError::Busy)
+    ));
+
+    title.unsubscribe().await.unwrap();
+    body.unsubscribe().await.unwrap();
+    for _ in 0..2 {
+        taken.push(runtime.watch_library().unwrap().receive().await.unwrap());
+    }
+    let _waiting = runtime
+        .follow_query("SELECT title FROM sessions".into(), vec![])
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn whole_library_orders_by_event_start_in_either_direction() {
     let directory = tempfile::tempdir().unwrap();
     let runtime = start(&Profile {
@@ -972,6 +1168,57 @@ async fn whole_library_orders_by_event_start_in_either_direction() {
         .await
         .unwrap();
     assert_eq!(opened.summary.starts_at(), "2026-08-01T09:00:00Z");
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_calendar_colour_change_refreshes_its_linked_notes() {
+    let directory = tempfile::tempdir().unwrap();
+    let runtime = start(&Profile {
+        database: directory.path().join("colour.sqlite"),
+    })
+    .await;
+    let run = |sql: &'static str| {
+        let runtime = runtime.clone();
+        async move {
+            runtime
+                .submit(move |services| async move {
+                    services.executor.execute(sql.into(), vec![]).await.unwrap();
+                    Ok(())
+                })
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+        }
+    };
+    run("INSERT INTO calendars(id,name,enabled,color) VALUES ('work','Work',1,'#3b82f6')").await;
+    run("INSERT INTO events(id,calendar_id,started_at,ended_at) VALUES ('standup','work','2026-09-01T09:00:00Z','2026-09-01T09:30:00Z')").await;
+    run("INSERT INTO sessions(id,title,created_at,event_id) VALUES ('note','Standup','2026-09-01T00:00:00Z','standup')").await;
+    let colour = || {
+        let runtime = runtime.clone();
+        async move {
+            runtime
+                .library(LibraryQuery::default(), CancellationToken::new())
+                .unwrap()
+                .receive()
+                .await
+                .unwrap()
+                .items[0]
+                .event_color
+                .to_string()
+        }
+    };
+    assert_eq!(colour().await, "#3b82f6");
+    let mut watch = runtime.watch_library().unwrap().receive().await.unwrap();
+    watch.snapshots.borrow_and_update();
+    run("UPDATE calendars SET color='#ef4444' WHERE id='work'").await;
+    tokio::time::timeout(std::time::Duration::from_secs(5), watch.snapshots.changed())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(colour().await, "#ef4444");
+    watch.unsubscribe().await.unwrap();
     runtime.shutdown().await.unwrap();
 }
 

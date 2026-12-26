@@ -16,6 +16,8 @@ use markdown::{
     message::Message,
 };
 
+const MAX_ORDERED_NUMBER: &str = "999999999";
+
 impl Handle for ListItem {
     fn handle(
         &self,
@@ -39,11 +41,18 @@ impl Handle for ListItem {
                 };
 
                 if state.options.increment_list_marker {
-                    if let Some(position_node) = list.children.iter().position(|x| *x == *node) {
+                    if let Some(position_node) =
+                        list.children.iter().position(|x| core::ptr::eq(x, node))
+                    {
                         bullet = format!("{}{}", bullet_number + position_node, bullet);
                     }
                 } else {
                     bullet = format!("{}{}", bullet_number, bullet);
+                }
+
+                let digits = bullet.len() - 1;
+                if digits > MAX_ORDERED_NUMBER.len() {
+                    bullet.replace_range(..digits, MAX_ORDERED_NUMBER);
                 }
             }
         }
@@ -68,6 +77,11 @@ impl Handle for ListItem {
 
         state.enter(ConstructName::ListItem);
 
+        let checkbox = match self.checked {
+            Some(true) => "[x] ",
+            Some(false) => "[ ] ",
+            None => "",
+        };
         let value = state.container_flow(node)?;
         let value = state.indent_lines(&value, |line, index, blank| {
             if index > 0 {
@@ -91,6 +105,7 @@ impl Handle for ListItem {
                 let mut result = String::with_capacity(blank.len() + line.len() + bullet.len());
                 result.push_str(&bullet);
                 result.push_str(&blank);
+                result.push_str(checkbox);
                 result.push_str(line);
                 result
             }

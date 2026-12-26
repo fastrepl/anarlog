@@ -320,7 +320,7 @@
   [type="button"],
   [type="submit"],
   [type="reset"] {
-    font-family: var(--font-mono);
+    font-family: var(--font-sans);
     cursor: pointer;
   }
 
@@ -361,7 +361,7 @@
     width: 1rem;
     height: 1rem;
     min-width: 1rem;
-    border: 1.5px solid var(--color-fg-subtle);
+    border: 1.5px solid var(--color-border);
     border-radius: 0.25rem;
     background-color: transparent;
     cursor: pointer;
@@ -812,7 +812,7 @@
   margin-top: 1.5rem;
   margin-bottom: 1.5rem;
   overflow-x: hidden;
-  border-radius: 0.375rem;
+  border-radius: 1rem;
   background: #2b2523;
   padding: 1rem 1.125rem;
 }
@@ -1222,14 +1222,31 @@
   --cc-primary-color: var(--color-fg);
   --cc-secondary-color: var(--color-fg-secondary);
   --cc-link-color: var(--color-fg);
-  --cc-btn-primary-bg: var(--color-brand-dark);
-  --cc-btn-primary-border-color: var(--color-brand-dark);
-  --cc-btn-primary-hover-bg: var(--color-fg);
-  --cc-btn-primary-hover-border-color: var(--color-fg);
+  --cc-modal-border-radius: 1.5rem;
+  --cc-btn-border-radius: 1.375rem;
+  --cc-btn-primary-bg: var(--color-fg);
+  --cc-btn-primary-border-color: var(--color-fg);
+  --cc-btn-primary-hover-bg: color-mix(
+    in oklab,
+    var(--color-fg) 80%,
+    transparent
+  );
+  --cc-btn-primary-hover-border-color: transparent;
   --cc-btn-secondary-bg: var(--color-surface);
   --cc-btn-secondary-border-color: var(--color-border-subtle);
   --cc-btn-secondary-hover-bg: var(--color-surface-subtle);
   --cc-btn-secondary-hover-border-color: var(--color-border);
-  --cc-toggle-on-bg: var(--color-brand-dark);
+  --cc-toggle-on-bg: var(--color-fg);
+  --cc-toggle-off-bg: var(--color-fg-secondary);
+  --cc-toggle-readonly-bg: var(--color-border);
+  --cc-cookie-category-block-bg: var(--color-surface-subtle);
+  --cc-cookie-category-block-border: var(--color-surface-subtle);
+  --cc-cookie-category-block-hover-bg: var(--color-border-subtle);
+  --cc-cookie-category-block-hover-border: var(--color-border-subtle);
+  --cc-cookie-category-expanded-block-hover-bg: var(--color-surface-subtle);
+  --cc-separator-border-color: var(--color-border-subtle);
+  --cc-footer-bg: var(--color-surface-subtle);
+  --cc-footer-color: var(--color-fg-secondary);
+  --cc-footer-border-color: var(--color-border-subtle);
   --cc-modal-transition-duration: var(--transition-duration-fast);
 }

@@ -8,6 +8,7 @@ import {
   PlanFeatureList,
 } from "@anlg/pricing";
 import { CaretDown } from "@anlg/ui/components/icons";
+import { buttonVariants } from "@anlg/ui/components/ui/button";
 import { cn } from "@anlg/utils";
 
 export function PricingSection({
@@ -39,7 +40,7 @@ export function PricingSection({
         <div className="mt-8">
           <Link
             to="/pricing/"
-            className="text-color-muted hover:text-color text-sm underline decoration-current underline-offset-4 transition-colors"
+            className="text-fg-secondary hover:text-fg text-sm underline decoration-current underline-offset-4 transition-colors"
           >
             Compare with other AI notetakers
           </Link>
@@ -58,7 +59,7 @@ function PricingCard({ plan }: { plan: MarketingPlanData }) {
         "surface border-color-subtle flex min-h-[32rem] flex-col rounded-3xl border p-6 shadow-sm transition-colors [corner-shape:squircle]",
         plan.popular
           ? "border-color-bright ring-fg/10 shadow-lg ring-1"
-          : "hover:border-color-brand hover:shadow-md",
+          : "hover:shadow-md",
       ])}
     >
       <div className="flex items-start">
@@ -86,12 +87,11 @@ function PricingCard({ plan }: { plan: MarketingPlanData }) {
       <div className="mt-auto pt-6">
         <Link
           to={plan.id === "enterprise" ? "/enterprise/" : "/download/"}
-          className={cn([
-            "flex h-11 w-full items-center justify-center rounded-full text-sm font-medium transition-colors",
-            plan.popular
-              ? "bg-fg hover:bg-fg/90 text-white"
-              : "surface-subtle text-color hover:bg-page",
-          ])}
+          className={buttonVariants({
+            variant: plan.popular ? "default" : "secondary",
+            size: "lg",
+            className: "w-full",
+          })}
         >
           {getPlanActionLabel(plan)}
         </Link>

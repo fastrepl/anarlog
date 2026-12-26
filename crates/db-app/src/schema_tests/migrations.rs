@@ -197,6 +197,7 @@ async fn migrations_apply_cleanly() {
             "session_disclosure_deliveries",
             "session_document_versions",
             "session_documents",
+            "session_meeting_kinds",
             "session_participant_consent",
             "session_participants",
             "session_proposals",

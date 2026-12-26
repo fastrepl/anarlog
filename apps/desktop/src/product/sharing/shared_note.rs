@@ -1844,6 +1844,8 @@ impl SharedNoteView {
                                 .border_t_1()
                                 .border_color(colors.border.opacity(0.4))
                                 .pt_2()
+                                .pl(px(6.))
+                                .pr_4()
                                 .child(player),
                         )
                     }),

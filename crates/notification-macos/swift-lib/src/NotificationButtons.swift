@@ -43,7 +43,7 @@ class CloseButton: NSButton, TrackableButton {
     if #available(macOS 11.0, *) {
       let cfg = NSImage.SymbolConfiguration(
         pointSize: CloseButtonConfig.symbolPointSize, weight: .medium)
-      image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close")?
+      image = NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)?
         .withSymbolConfiguration(cfg)
     } else {
       image = NSImage(named: NSImage.stopProgressTemplateName)
@@ -238,7 +238,7 @@ class NotificationButton: NSButton {
 
     if #available(macOS 11.0, *) {
       let cfg = NSImage.SymbolConfiguration(pointSize: Fonts.buttonSize, weight: .semibold)
-      image = NSImage(systemSymbolName: "square.fill", accessibilityDescription: "Stop")?
+      image = NSImage(systemSymbolName: "square.fill", accessibilityDescription: label)?
         .withSymbolConfiguration(cfg)
     } else {
       image = nil
@@ -627,7 +627,7 @@ class OptionsButton: NotificationButton {
   }
 
   func showOptionsMenu() {
-    guard notification != nil else { return }
+    guard let notification else { return }
 
     let menu = NSMenu()
     menu.autoenablesItems = false
@@ -644,7 +644,8 @@ class OptionsButton: NotificationButton {
     menu.addItem(NSMenuItem.separator())
 
     let createNewItem = NSMenuItem(
-      title: "Create New Note...", action: #selector(optionSelected(_:)), keyEquivalent: "")
+      title: notification.payload.labels.createNewNote, action: #selector(optionSelected(_:)),
+      keyEquivalent: "")
     createNewItem.target = self
     createNewItem.tag = options.count
     createNewItem.isEnabled = true
@@ -662,7 +663,7 @@ class OptionsButton: NotificationButton {
 }
 
 class SemanticMenuButton: NotificationButton {
-  var menuLabel = "Open meeting"
+  var menuLabel = ""
   var onMenuClosed: (() -> Void)?
 
   override func layout() {
@@ -706,7 +707,6 @@ class CollapseButton: NSButton, TrackableButton {
     isBordered = false
     bezelStyle = .regularSquare
     imagePosition = .noImage
-    title = "Show less"
     font = NSFont.systemFont(ofSize: Fonts.bodySize, weight: Fonts.bodyWeight)
     contentTintColor = NSColor.secondaryLabelColor
     layer?.backgroundColor = NSColor.clear.cgColor

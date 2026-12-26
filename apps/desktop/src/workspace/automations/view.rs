@@ -25,7 +25,7 @@ use crate::{
         },
     },
     ui::{
-        components::floating,
+        components::{Button, ButtonVariant as Variant, floating},
         input::{InputEvent, TextInput},
         theme::{Theme, is_dark, radius, theme},
     },
@@ -194,7 +194,9 @@ impl AutomationsView {
             |this, rows, cx| {
                 match rows {
                     Ok(rows) => this.settings = Arc::new(Settings::decode(&rows)),
-                    Err(error) => this.toast(Tone::Error, error, cx),
+                    Err(error) => {
+                        this.toast(Tone::Error, crate::i18n::message_resolved(&error, cx), cx)
+                    }
                 }
                 cx.notify();
             },
@@ -283,7 +285,7 @@ impl AutomationsView {
                     Ok(value) => then(this, value, cx),
                     Err(_) => this.toast(
                         Tone::Error,
-                        crate::i18n::t("Could not update the automation", cx),
+                        crate::i18n::t_resolved("Could not update the automation", cx),
                         cx,
                     ),
                 }
@@ -330,7 +332,7 @@ impl AutomationsView {
                 if result.is_err() {
                     this.toast(
                         Tone::Error,
-                        crate::i18n::t("Could not update the automation", cx),
+                        crate::i18n::t_resolved("Could not update the automation", cx),
                         cx,
                     );
                 }
@@ -425,7 +427,7 @@ impl AutomationsView {
             reply,
             move |this, _, cx| {
                 this.clear(&selection);
-                this.toast(Tone::Success, crate::i18n::t(message, cx), cx);
+                this.toast(Tone::Success, crate::i18n::t_resolved(message, cx), cx);
             },
             cx,
         );
@@ -479,10 +481,12 @@ impl AutomationsView {
                 this.pending = false;
                 match (result, success) {
                     (Ok(()), Some(message)) => {
-                        this.toast(Tone::Success, crate::i18n::t(message, cx), cx)
+                        this.toast(Tone::Success, crate::i18n::t_resolved(message, cx), cx)
                     }
                     (Ok(()), None) => {}
-                    (Err(_), _) => this.toast(Tone::Error, crate::i18n::t(failure, cx), cx),
+                    (Err(_), _) => {
+                        this.toast(Tone::Error, crate::i18n::t_resolved(failure, cx), cx)
+                    }
                 }
                 cx.notify();
             });
@@ -542,9 +546,9 @@ impl AutomationsView {
             .filter(|_| self.client.is_some());
         let Some(cloud) = cloud else {
             let message = if !self.signed_in {
-                crate::i18n::t("Sign in to continue", cx)
+                crate::i18n::t_resolved("Sign in to continue", cx)
             } else {
-                crate::i18n::t(crate::product::integrations::SETUP_ERROR, cx)
+                crate::i18n::t_resolved(crate::product::integrations::SETUP_ERROR, cx)
             };
             self.toast(Tone::Error, message, cx);
             return;
@@ -572,7 +576,8 @@ impl AutomationsView {
                     if crate::product::integrations::is_pro_required(&error) {
                         this.notify_pro(cx);
                     } else {
-                        let message = crate::product::integrations::setup_error_message(&error, cx);
+                        let message =
+                            crate::product::integrations::setup_error_resolved(&error, cx);
                         this.toast(Tone::Error, message, cx);
                     }
                 }
@@ -639,10 +644,15 @@ impl AutomationsView {
         .detach();
     }
 
-    fn toast(&mut self, tone: Tone, message: impl Into<SharedString>, cx: &mut Context<Self>) {
+    fn toast(
+        &mut self,
+        tone: Tone,
+        message: impl Into<crate::application::toasts::Localized>,
+        cx: &mut Context<Self>,
+    ) {
         match tone {
-            Tone::Success => crate::application::toasts::success(message, cx),
-            Tone::Error => crate::application::toasts::error(message, cx),
+            Tone::Success => crate::application::toasts::localized_success(message, cx),
+            Tone::Error => crate::application::toasts::localized_error(message, cx),
         }
     }
 
@@ -2747,7 +2757,10 @@ impl AutomationsView {
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.toast(
                             Tone::Error,
-                            "Choosing a Google Drive folder is not available in this app yet",
+                            crate::i18n::t_resolved(
+                                "Choosing a Google Drive folder is not available in this app yet",
+                                cx,
+                            ),
                             cx,
                         )
                     })),
@@ -3329,13 +3342,6 @@ fn starter_icon(id: StarterId, size: f32, header: bool, colors: Theme) -> AnyEle
         .into_any_element()
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Variant {
-    Primary,
-    Outline,
-    Link,
-}
-
 fn button(
     id: impl Into<ElementId>,
     icon: Option<SharedString>,
@@ -3343,58 +3349,11 @@ fn button(
     variant: Variant,
     enabled: bool,
     colors: Theme,
-) -> Stateful<Div> {
-    let foreground = match variant {
-        Variant::Primary => colors.primary_foreground,
-        Variant::Outline => colors.foreground,
-        Variant::Link => colors.primary,
-    };
-    div()
-        .id(id)
-        .h(px(28.))
-        .px_3()
-        .rounded(radius::FULL)
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap_2()
-        .text_xs()
-        .line_height(px(16.))
-        .font_weight(crate::ui::theme::MEDIUM)
-        .whitespace_nowrap()
-        .text_color(foreground)
-        .map(|button| match variant {
-            Variant::Primary => button.bg(colors.primary).shadow_xs(),
-            Variant::Outline => button
-                .when(enabled, |button| button.px(px(11.)))
-                .border_1()
-                .border_color(colors.input)
-                .bg(colors.background)
-                .shadow_xs(),
-            Variant::Link => button,
-        })
-        .when_some(icon, |button, icon| {
-            button.child(
-                svg()
-                    .path(icon)
-                    .size(px(14.))
-                    .flex_shrink_0()
-                    .text_color(foreground),
-            )
-        })
+) -> Button {
+    Button::new(id, variant, &colors)
+        .when_some(icon, |button, icon| button.icon(icon, 14.))
         .child(label.into())
-        .map(|button| {
-            if !enabled {
-                button.opacity(0.5).cursor_not_allowed()
-            } else {
-                button.cursor_pointer().hover(move |style| match variant {
-                    Variant::Primary => style.bg(colors.primary.opacity(0.9)),
-                    Variant::Outline => style.bg(colors.accent),
-                    Variant::Link => style.underline(),
-                })
-            }
-        })
+        .disabled(!enabled)
 }
 
 fn button_ghost_icon(id: &str, colors: Theme) -> Stateful<Div> {

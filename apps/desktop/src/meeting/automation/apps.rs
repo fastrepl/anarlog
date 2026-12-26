@@ -453,43 +453,66 @@ pub fn ignorable(apps: &[MicApp]) -> Vec<MicApp> {
         .collect()
 }
 
-pub fn ignore_footer_text(apps: &[MicApp]) -> String {
+pub fn ignore_footer_text(apps: &[MicApp], locale: &str) -> String {
+    use crate::i18n::{t_static, tf_for};
     let first = apps
         .first()
         .map(|app| display_name(app).trim().to_owned())
         .unwrap_or_default();
     if apps.len() == 1 {
         return if first.is_empty() {
-            "Ignore this app?".into()
+            t_static(locale, "Ignore this app?").into()
         } else {
-            format!("Ignore {first}?")
+            tf_for(locale, "Ignore {app}?", &[("app", &first)])
         };
     }
     if first.is_empty() {
-        return "Ignore these apps?".into();
+        return t_static(locale, "Ignore these apps?").into();
     }
     let second = apps
         .get(1)
         .map(|app| display_name(app).trim().to_owned())
         .unwrap_or_default();
     if apps.len() == 2 && !second.is_empty() {
-        return format!("Ignore {first} and {second}?");
+        return tf_for(
+            locale,
+            "Ignore {app} and {other}?",
+            &[("app", &first), ("other", &second)],
+        );
     }
     let others = apps.len() - 1;
-    format!(
-        "Ignore {first} and {others} other app{}?",
-        if others == 1 { "" } else { "s" }
-    )
+    if others == 1 {
+        tf_for(locale, "Ignore {app} and 1 other app?", &[("app", &first)])
+    } else {
+        tf_for(
+            locale,
+            "Ignore {app} and {count} other apps?",
+            &[("app", &first), ("count", &others.to_string())],
+        )
+    }
 }
 
-pub fn detected_title(event: Option<&NearbyEvent>) -> String {
+pub fn detected_title(event: Option<&NearbyEvent>, locale: &str) -> String {
+    use crate::i18n::{t_static, tf_for};
     let Some(event) = event else {
-        return "Are you in a meeting?".into();
+        return t_static(locale, "Are you in a meeting?").into();
     };
     match event.participant_names.as_slice() {
-        [one] => format!("Are you talking to {one} right now?"),
-        [one, two] => format!("Are you talking to {one} and {two} right now?"),
-        _ => format!("Are you in {} right now?", event.title),
+        [one] => tf_for(
+            locale,
+            "Are you talking to {name} right now?",
+            &[("name", one)],
+        ),
+        [one, two] => tf_for(
+            locale,
+            "Are you talking to {name} and {other} right now?",
+            &[("name", one), ("other", two)],
+        ),
+        _ => tf_for(
+            locale,
+            "Are you in {title} right now?",
+            &[("title", &event.title)],
+        ),
     }
 }
 

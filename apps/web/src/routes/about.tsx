@@ -14,12 +14,14 @@ import {
   whoUsesAnarlog,
 } from "@/lib/about";
 import {
-  ANARLOG_SITE_URL,
   getCanonicalUrl,
+  getFaqPageJsonLd,
+  getOrganizationJsonLd,
   getStructuredDataGraph,
 } from "@/lib/seo";
 
 const title = "About · Anarlog";
+const organization = getOrganizationJsonLd();
 const description =
   "Who builds Anarlog, what it does, how it differs from Granola, Otter, and Fathom, who uses it, and the key facts about the company.";
 
@@ -43,11 +45,8 @@ export const Route = createFileRoute("/about")({
         children: JSON.stringify(
           getStructuredDataGraph([
             {
-              "@type": "Organization",
-              name: "Anarlog",
+              ...organization,
               legalName: "Fastrepl, Inc.",
-              url: getCanonicalUrl(),
-              logo: `${ANARLOG_SITE_URL}/logo.svg`,
               foundingDate: "2023",
               founder: {
                 "@type": "Person",
@@ -71,20 +70,11 @@ export const Route = createFileRoute("/about")({
                 contactType: "customer support",
               },
               sameAs: [
-                "https://github.com/fastrepl/anarlog",
-                "https://x.com/anarlogapp",
-                "https://www.linkedin.com/company/anarlog/",
+                ...organization.sameAs,
                 "https://www.reddit.com/r/anarlog/",
               ],
             },
-            {
-              "@type": "FAQPage",
-              mainEntity: faqs.map((faq) => ({
-                "@type": "Question",
-                name: faq.question,
-                acceptedAnswer: { "@type": "Answer", text: faq.answer },
-              })),
-            },
+            getFaqPageJsonLd(faqs),
           ]),
         ),
       },

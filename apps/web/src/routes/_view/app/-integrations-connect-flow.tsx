@@ -6,7 +6,9 @@ import { jwtDecode } from "jwt-decode";
 import { createSession, type SessionResponse } from "@anlg/api-client";
 import { createClient } from "@anlg/api-client/client";
 import { CircleNotch } from "@anlg/ui/components/icons";
+import { cn } from "@anlg/utils";
 
+import { textActionClassName } from "@/components/controls";
 import { env } from "@/env";
 import { getAccessToken } from "@/functions/access-token";
 import { useMountEffect } from "@/hooks/useMountEffect";
@@ -252,7 +254,7 @@ export function ConnectFlow({
       <div className="flex flex-col items-center gap-3">
         <span
           aria-hidden="true"
-          className="flex size-12 items-center justify-center rounded-2xl border border-stone-200 bg-stone-50"
+          className="border-border-subtle bg-surface-subtle flex size-12 items-center justify-center rounded-2xl border"
         >
           {integrationIcon(search.integration_id, 24)}
         </span>
@@ -272,7 +274,7 @@ export function ConnectFlow({
           </p>
           <button
             type="button"
-            className="cursor-pointer text-sm text-neutral-500 underline hover:text-neutral-700 disabled:cursor-not-allowed"
+            className={cn([textActionClassName, "underline"])}
             disabled={switchAccount.isPending}
             onClick={() => switchAccount.mutate()}
           >

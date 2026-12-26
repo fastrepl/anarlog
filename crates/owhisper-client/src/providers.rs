@@ -15,9 +15,6 @@ pub enum Auth {
         name: &'static str,
         prefix: Option<&'static str>,
     },
-    FirstMessage {
-        field_name: &'static str,
-    },
     SessionInit {
         header_name: &'static str,
     },
@@ -37,27 +34,7 @@ impl Auth {
                 };
                 Some((name, value))
             }
-            Auth::FirstMessage { .. } | Auth::SessionInit { .. } => None,
-        }
-    }
-
-    pub fn transform_first_message(&self, payload: String, api_key: &str) -> String {
-        match self {
-            Auth::FirstMessage { field_name } => {
-                match serde_json::from_str::<serde_json::Value>(&payload) {
-                    Ok(mut json) => {
-                        if let Some(obj) = json.as_object_mut() {
-                            obj.insert(
-                                (*field_name).to_string(),
-                                serde_json::Value::String(api_key.to_string()),
-                            );
-                        }
-                        serde_json::to_string(&json).unwrap_or(payload)
-                    }
-                    Err(_) => payload,
-                }
-            }
-            Auth::Header { .. } | Auth::SessionInit { .. } => payload,
+            Auth::SessionInit { .. } => None,
         }
     }
 }
@@ -181,8 +158,9 @@ impl Provider {
             Self::Gladia => Auth::SessionInit {
                 header_name: "x-gladia-key",
             },
-            Self::Soniox => Auth::FirstMessage {
-                field_name: "api_key",
+            Self::Soniox => Auth::Header {
+                name: "Authorization",
+                prefix: Some("Bearer "),
             },
             Self::ElevenLabs => Auth::Header {
                 name: "xi-api-key",

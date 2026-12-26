@@ -4,10 +4,8 @@ import { useState } from "react";
 import { Globe, XLogo } from "@anlg/ui/components/icons";
 import { cn } from "@anlg/utils";
 
-import {
-  authInputClassName,
-  authNoticeClassName,
-} from "@/components/auth-shell";
+import { authNoticeClassName } from "@/components/auth-shell";
+import { fieldClassName } from "@/components/controls";
 import { Icon } from "@/components/icon";
 import { updateUserEmail } from "@/functions/auth";
 import { getSupabaseBrowserClient } from "@/functions/supabase";
@@ -137,7 +135,7 @@ export function ProfileInfoSection({ email }: { email?: string }) {
                   value={newEmail}
                   onChange={(e) => setNewEmail(e.target.value)}
                   placeholder={email || "Enter new email"}
-                  className={authInputClassName}
+                  className={fieldClassName}
                   autoFocus
                 />
                 {updateEmailMutation.isError && (
@@ -378,7 +376,7 @@ function DetailsField({
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder={placeholder}
-          className={cn([authInputClassName])}
+          className={fieldClassName}
           aria-invalid={error ? "true" : undefined}
           aria-errormessage={error || undefined}
         />

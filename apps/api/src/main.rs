@@ -479,7 +479,8 @@ fn main() -> std::io::Result<()> {
                     .as_ref()
                     .expect("cleanup requires Stripe and Loops configuration");
                 let config =
-                    anlg_api_subscription::SubscriptionConfig::new(&env.supabase, stripe, loops);
+                    anlg_api_subscription::SubscriptionConfig::new(&env.supabase, stripe, loops)
+                        .with_slack_alert_webhook_url(env.slack_alert_anarlog_webhook_url.clone());
                 let worker = anlg_api_subscription::CleanupWorker::new(&config);
                 let worker_cancellation = cancellation.clone();
                 tokio::spawn(worker.run(worker_cancellation))

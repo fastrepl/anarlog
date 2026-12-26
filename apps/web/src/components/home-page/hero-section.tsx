@@ -2,10 +2,12 @@ import { Link, useHydrated } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 
 import { ArrowRight, CaretDown } from "@anlg/ui/components/icons";
+import { buttonVariants } from "@anlg/ui/components/ui/button";
 import { DancingSticks } from "@anlg/ui/components/ui/dancing-sticks";
 import { Spinner } from "@anlg/ui/components/ui/spinner";
 import { cn } from "@anlg/utils";
 
+import { textActionClassName } from "@/components/controls";
 import { Icon } from "@/components/icon";
 import { IphoneDownloadDialog } from "@/components/iphone-download-dialog";
 import { NotebookGrid } from "@/components/notebook-grid";
@@ -30,7 +32,6 @@ import { runWhenIdle } from "@/lib/run-when-idle";
 import { createTrackedTimers } from "@/lib/tracked-timers";
 import { useAnalytics } from "@/providers/posthog";
 
-import { ctaFillClassName, ctaFrameClassName } from "./cta";
 import { CredibilityLogoMarquee } from "./social-proof-sections";
 
 export function HeroSection({
@@ -61,7 +62,7 @@ export function HeroSection({
               href="https://github.com/fastrepl/anarlog"
               target="_blank"
               rel="noopener noreferrer"
-              className="border-color-brand text-fg hover:bg-brand-dark focus-visible:outline-brand-dark flex h-12 items-center gap-2 rounded-full border px-6 text-sm whitespace-nowrap transition-[background-color,color,scale] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 active:scale-[98%] sm:h-14 sm:px-8 sm:text-base"
+              className={buttonVariants({ variant: "outline", size: "hero" })}
             >
               <Icon
                 icon={simpleIconsGithub}
@@ -383,7 +384,7 @@ function DownloadButton() {
   return (
     <div className="flex flex-col items-start gap-3">
       <div ref={containerRef} className="relative inline-flex">
-        <div className={ctaFrameClassName}>
+        <div className="inline-flex items-center">
           <a
             href={preferredDownload.url}
             onClick={
@@ -400,10 +401,11 @@ function DownloadButton() {
                       event,
                     )
             }
-            className={cn([
-              ctaFillClassName,
-              "inline-flex h-full items-center gap-2 rounded-l-full pr-2 pl-4 sm:pr-3 sm:pl-6",
-            ])}
+            className={buttonVariants({
+              size: "hero",
+              className:
+                "rounded-r-none pr-2 pl-4 focus-visible:z-10 sm:pr-3 sm:pl-6",
+            })}
           >
             {getPlatformIcon(primaryPlatform, 16)}
             <span>{preferredLabel}</span>
@@ -415,18 +417,19 @@ function DownloadButton() {
             aria-expanded={open}
             aria-haspopup="menu"
             onClick={() => setOpen((previous) => !previous)}
-            className={cn([
-              ctaFillClassName,
-              "inline-flex h-full cursor-pointer items-center rounded-r-full border-l border-white/15 pr-3 pl-2 sm:pr-5 sm:pl-3",
-            ])}
+            className={buttonVariants({
+              size: "hero",
+              className:
+                "rounded-l-none border-l border-white/15 pr-3 pl-2 focus-visible:z-10 sm:pr-5 sm:pl-3",
+            })}
           >
-            <CaretDown size={17} weight="bold" aria-hidden="true" />
+            <CaretDown size={16} aria-hidden="true" />
           </button>
         </div>
         {open && (
           <div
             role="menu"
-            className="surface border-color-brand absolute top-[calc(100%+0.5rem)] left-0 z-30 w-72 max-w-[calc(100vw-2.5rem)] rounded-2xl border p-2 text-left text-sm shadow-[0_14px_40px_rgba(24,22,19,0.12)] transition-[translate,opacity] motion-safe:starting:-translate-y-1 motion-safe:starting:opacity-0"
+            className="surface border-color-subtle absolute top-[calc(100%+0.5rem)] left-0 z-30 w-72 max-w-[calc(100vw-2.5rem)] rounded-[20px] border p-1.5 text-left text-sm shadow-[0_14px_40px_rgba(24,22,19,0.12)] transition-[translate,opacity] motion-safe:starting:-translate-y-1 motion-safe:starting:opacity-0"
           >
             {orderedSections.map((section) =>
               section.downloads.map((download) => {
@@ -452,7 +455,7 @@ function DownloadButton() {
                       );
                       setOpen(false);
                     }}
-                    className="text-color hover:surface-subtle flex items-center gap-3 rounded-full px-3.5 py-2.5 transition-colors"
+                    className="text-color hover:bg-surface-subtle flex items-center gap-3 rounded-full px-3.5 py-2.5 transition-colors"
                   >
                     {getPlatformIcon(section.platform, 20)}
                     <span>
@@ -471,7 +474,7 @@ function DownloadButton() {
                   iphoneReturnFocusRef.current = menuButtonRef.current;
                   setIphoneOpen(true);
                 }}
-                className="text-color hover:surface-subtle flex w-full cursor-pointer items-center gap-3 rounded-full px-3.5 py-2.5 text-left transition-colors"
+                className="text-color hover:bg-surface-subtle flex w-full cursor-pointer items-center gap-3 rounded-full px-3.5 py-2.5 text-left transition-colors"
               >
                 {getPlatformIcon("ios", 20)}
                 <span>{iphoneDownload.label}</span>
@@ -481,10 +484,10 @@ function DownloadButton() {
               to="/download/"
               role="menuitem"
               onClick={() => setOpen(false)}
-              className="text-color-muted hover:surface-subtle mt-1 flex items-center justify-between rounded-full px-3.5 py-2.5 transition-colors"
+              className="text-color-muted hover:bg-surface-subtle mt-1 flex items-center justify-between rounded-full px-3.5 py-2.5 transition-colors"
             >
               <span>View all downloads</span>
-              <ArrowRight size={15} weight="bold" aria-hidden="true" />
+              <ArrowRight size={16} aria-hidden="true" />
             </Link>
           </div>
         )}
@@ -496,7 +499,7 @@ function DownloadButton() {
             iphoneReturnFocusRef.current = event.currentTarget;
             setIphoneOpen(true);
           }}
-          className="text-brand-dark hover:text-fg inline-flex cursor-pointer items-center gap-1.5 px-1 text-sm underline-offset-4 transition-colors hover:underline"
+          className={cn([textActionClassName, "px-1"])}
         >
           {getPlatformIcon("ios", 14)}
           <span>{`Also on ${iphoneDownload.label}`}</span>

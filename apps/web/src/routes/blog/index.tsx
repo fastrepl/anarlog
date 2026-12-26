@@ -10,8 +10,8 @@ import {
   Rocket,
   SquaresFour,
 } from "@anlg/ui/components/icons";
-import { cn } from "@anlg/utils";
 
+import { chipClassName } from "@/components/controls";
 import { SiteShell } from "@/components/site-shell";
 import { formatBlogDate } from "@/lib/blog-date";
 import { getCanonicalUrl } from "@/lib/seo";
@@ -64,7 +64,7 @@ function Component() {
           </h1>
           <Link
             to="/guides/transcription/"
-            className="border-border-subtle hover:bg-surface-subtle mt-8 block rounded-lg border p-5"
+            className="border-border-subtle hover:bg-surface-subtle mt-8 block rounded-2xl border p-5"
           >
             <h2 className="text-brand-dark text-xl leading-snug font-semibold tracking-tight">
               Start with the transcription guides
@@ -85,14 +85,9 @@ function Component() {
                 type="button"
                 aria-pressed={selectedCategory === category.value}
                 onClick={() => setSelectedCategory(category.value)}
-                className={cn([
-                  "focus-visible:outline-brand-dark rounded-pill inline-flex items-center gap-2 border px-4 py-2 font-sans text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-4",
-                  selectedCategory === category.value
-                    ? "border-border bg-surface-subtle text-fg"
-                    : "border-border-subtle bg-surface text-fg-secondary hover:border-border hover:bg-surface-subtle",
-                ])}
+                className={chipClassName(selectedCategory === category.value)}
               >
-                <category.icon size={18} aria-hidden="true" />
+                <category.icon size={16} aria-hidden="true" />
                 {category.label}
               </button>
             ))}

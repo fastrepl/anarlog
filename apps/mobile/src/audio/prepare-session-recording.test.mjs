@@ -44,6 +44,7 @@ const mocks = {
         throw error;
       }
     }`,
+  "expo-audio": `export function createAudioPlayer() { throw new Error('Unexpected audio player'); }`,
   "expo-file-system": `const f = globalThis.prepareResumeFixture;
     export const Paths = { document: '/resume-fixture' };
     export const FileMode = { ReadOnly: 'r', ReadWrite: 'rw' };

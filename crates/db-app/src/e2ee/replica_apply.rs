@@ -5,6 +5,8 @@ use anlg_e2ee::WorkspaceKeyring;
 use serde_json::{Value, json};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool, Transaction};
 
+use crate::pending_deletion::{HeldRow, is_deletion_field};
+
 use super::chunks::{
     ChunkPart, chunk_count_field, chunk_field, chunk_size_for, join_chunks, parse_array,
     parse_chunk_field, split_chunks,
@@ -646,6 +648,20 @@ pub(super) async fn apply_e2ee_replica_changes_inner(
         let mut states =
             load_row_local_states(&mut transaction, &workspace_id, &table, &row_id).await?;
         rollback_if_cancelled!(transaction, is_cancelled);
+        let held = HeldRow::find(&mut transaction, &table, &row_id)
+            .await?
+            .is_some();
+        rollback_if_cancelled!(transaction, is_cancelled);
+        let held_deletion: Option<String> = if held && table == "sessions" {
+            sqlx::query_scalar("SELECT deleted_at FROM sessions WHERE id = ?")
+                .bind(&row_id)
+                .fetch_optional(&mut *transaction)
+                .await?
+                .flatten()
+        } else {
+            None
+        };
+        rollback_if_cancelled!(transaction, is_cancelled);
         let cloud_authority: bool = require_witness
             && sqlx::query_scalar(
                 "SELECT EXISTS(SELECT 1 FROM e2ee_cloud_authority WHERE workspace_id = ?)",
@@ -667,6 +683,7 @@ pub(super) async fn apply_e2ee_replica_changes_inner(
                     &row_id,
                     present,
                     &states,
+                    held,
                 )
                 .await?
             {
@@ -770,6 +787,7 @@ pub(super) async fn apply_e2ee_replica_changes_inner(
                 &row_id,
                 row_was_present,
                 &states,
+                held,
             )
             .await?;
             rollback_if_cancelled!(transaction, is_cancelled);
@@ -941,9 +959,11 @@ pub(super) async fn apply_e2ee_replica_changes_inner(
                     continue;
                 };
                 rollback_if_cancelled!(transaction, is_cancelled);
-                let matches_snapshot = keyring.generations().any(|key| {
-                    key.value_tag(&table, &row_id, field_name, false, &current) == state.value_tag
-                });
+                let matches_snapshot = held && is_deletion_field(field_name)
+                    || keyring.generations().any(|key| {
+                        key.value_tag(&table, &row_id, field_name, false, &current)
+                            == state.value_tag
+                    });
                 if !matches_snapshot {
                     let local_edited_at_ms =
                         dirty_row_edited_at_ms(&mut transaction, &workspace_id, &table, &row_id)
@@ -1190,6 +1210,10 @@ pub(super) async fn apply_e2ee_replica_changes_inner(
         remove_apply_guard(&mut transaction, &workspace_id, &table, &row_id).await?;
         rollback_if_cancelled!(transaction, is_cancelled);
         pending.retain(|(record_id, _)| !deferred_pending_ids.contains(record_id));
+        if let Some(replaced) = held_deletion {
+            crate::session_deletion::follow_replaced_deletion(&mut transaction, &row_id, &replaced)
+                .await?;
+        }
         let identity =
             super::library::LibraryIdentity::load(&mut *transaction, &workspace_id).await?;
         crate::session_deletion::reconcile_session_deletion(

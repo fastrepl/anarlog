@@ -12,7 +12,7 @@ use super::{
 };
 use crate::ui::a11y::Accessible;
 use crate::ui::{
-    components::floating,
+    components::{BUTTON_HEIGHT, Button, ButtonVariant, floating},
     input::{InputEvent, TextInput},
     theme::{Theme, radius, theme},
 };
@@ -579,26 +579,11 @@ impl Contacts {
             .child(match &page.new_email {
                 Some(row) => field_row(None, colors).child(input_box(row.input.clone())),
                 None => field_row(None, colors).child(
-                    div().flex_1().child(
-                        text_xs(div())
-                            .id("add-email")
-                            .a11y_button(add_email.text)
+                    div().flex_1().flex().child(
+                        Button::new("add-email", ButtonVariant::Muted, &colors)
+                            .label(add_email.text)
                             .a11y_language(add_email.locale)
                             .ml(px(-12.))
-                            .h(px(28.))
-                            .px_3()
-                            .rounded(radius::FULL)
-                            .flex()
-                            .items_center()
-                            .w_auto()
-                            .flex_none()
-                            .font_weight(crate::ui::theme::MEDIUM)
-                            .text_color(colors.muted_foreground)
-                            .cursor_pointer()
-                            .hover(move |style| {
-                                style.bg(colors.accent).text_color(colors.accent_foreground)
-                            })
-                            .child(add_email.text)
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.add_email(window, cx)),
                             ),
@@ -986,20 +971,12 @@ impl Contacts {
                             ),
                     )
                     .child(
-                        text_xs(div())
-                            .id(SharedString::from(format!("merge-{duplicate_id}")))
-                            .h(px(28.))
-                            .px_3()
-                            .rounded(radius::FULL)
-                            .flex()
-                            .items_center()
-                            .font_weight(crate::ui::theme::MEDIUM)
-                            .bg(colors.primary)
-                            .text_color(colors.primary_foreground)
-                            .shadow_xs()
-                            .cursor_pointer()
-                            .hover(move |style| style.bg(colors.primary.opacity(0.9)))
-                            .child(crate::i18n::t("Merge", cx))
+                        Button::new(
+SharedString::from(format!("merge-{duplicate_id}")),
+ButtonVariant::Primary,
+&colors,
+)
+.label(crate::i18n::t("Merge", cx))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.write(
                                     Write::Merge {
@@ -1176,7 +1153,7 @@ impl Contacts {
             .debug_selector(|| "contact-this-is-me".into())
             .a11y_button(label.text)
             .a11y_language(label.locale)
-            .h(px(28.))
+            .h(BUTTON_HEIGHT)
             .px_3()
             .rounded(radius::FULL)
             .flex()
@@ -1243,7 +1220,7 @@ impl Contacts {
                     .a11y_button(crate::i18n::t("Enrich contact from CRM", cx))
                     .a11y_disabled(!enabled)
                     .group("enrich-contact-button")
-                    .h(px(28.))
+.h(BUTTON_HEIGHT)
                     .px_3()
                     .rounded(radius::FULL)
                     .flex()
@@ -1280,11 +1257,11 @@ impl Contacts {
             )
             .when(self.prompt, |view| {
                 view.child(dropdown(
-                    true,
-                    38.,
-                    text_sm(div())
-                        .relative()
-                        .w(px(288.))
+true,
+42.,
+text_sm(div())
+.relative()
+.w(px(288.))
                         .px_3()
                         .py(px(10.))
                         .rounded(radius::LG)

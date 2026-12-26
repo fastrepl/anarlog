@@ -11,7 +11,7 @@ fn main() {
         .timeout(std::time::Duration::from_secs(5))
         .build();
 
-    show(&notification);
+    show(&notification, &NotificationLabels::english());
 
     glib::timeout_add_seconds_local_once(10, || {
         gtk::main_quit();

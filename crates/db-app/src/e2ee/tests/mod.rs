@@ -99,6 +99,7 @@ mod document_versions;
 mod edit_conflicts;
 mod library;
 mod note_home_moves;
+mod pending_deletion;
 mod replica_apply;
 mod revision_conflicts;
 mod roundtrip;

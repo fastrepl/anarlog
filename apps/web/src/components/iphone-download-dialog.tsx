@@ -2,6 +2,7 @@ import type { RefObject } from "react";
 import { encode } from "uqr";
 
 import { ArrowUpRight } from "@anlg/ui/components/icons";
+import { buttonVariants } from "@anlg/ui/components/ui/button";
 import {
   Dialog,
   DialogContent,
@@ -28,7 +29,7 @@ export function IphoneDownloadDialog({
           event.preventDefault();
           returnFocusRef.current?.focus();
         }}
-        className="surface border-color-brand w-[calc(100vw-2.5rem)] max-w-[22rem] gap-5 rounded-3xl p-6 text-left shadow-[0_14px_40px_rgba(24,22,19,0.12)] sm:rounded-3xl"
+        className="w-[calc(100vw-2.5rem)] max-w-[22rem] gap-5 text-left"
       >
         <div className="flex flex-col gap-2 pr-6">
           <span className="text-brand-dark text-xs font-medium">
@@ -41,17 +42,17 @@ export function IphoneDownloadDialog({
             {iphoneDownload.description}
           </DialogDescription>
         </div>
-        <div className="border-color-brand text-color mx-auto rounded-2xl border bg-white p-3">
+        <div className="border-color-subtle text-color mx-auto rounded-2xl border bg-white p-3">
           <QrCode value={iphoneDownload.url} className="size-48" />
         </div>
         <a
           href={iphoneDownload.url}
           target="_blank"
           rel="noopener noreferrer"
-          className="surface-dark inline-flex h-11 items-center justify-center gap-2 rounded-full px-5 text-sm text-white"
+          className={buttonVariants({ size: "lg" })}
         >
           <span>{iphoneDownload.actionLabel}</span>
-          <ArrowUpRight size={15} weight="bold" aria-hidden="true" />
+          <ArrowUpRight size={16} aria-hidden="true" />
         </a>
       </DialogContent>
     </Dialog>

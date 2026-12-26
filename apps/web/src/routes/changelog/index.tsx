@@ -1,8 +1,8 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 
 import { ArrowRight } from "@anlg/ui/components/icons";
-import { cn } from "@anlg/utils";
 
+import { chipClassName } from "@/components/controls";
 import { SiteShell } from "@/components/site-shell";
 import { changelogEntries, formatChangelogDate } from "@/lib/changelog";
 import {
@@ -63,12 +63,7 @@ function Component() {
               to="/changelog/"
               search={{ stream: filter }}
               aria-current={stream === filter ? "page" : undefined}
-              className={cn([
-                "rounded-full border px-4 py-2 text-sm transition-colors",
-                stream === filter
-                  ? "border-brand-dark bg-brand-dark text-white"
-                  : "border-border-subtle text-brand-dark hover:bg-surface-subtle",
-              ])}
+              className={chipClassName(stream === filter)}
             >
               {filter ? changelogStreamLabel(filter) : "All updates"}
             </Link>

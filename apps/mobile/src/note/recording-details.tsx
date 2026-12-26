@@ -34,6 +34,8 @@ function setupFailureAction(
       return `On-device transcription doesn't support ${language} — tap to ${hasPro ? "use Anarlog Pro" : "set up your own provider"}`;
     case "on_device_unavailable":
       return "On-device transcription unavailable · Choose provider";
+    case "recording_too_long_for_model":
+      return "Gemini Transcribe 1 needs a recording of 15 minutes or less — tap to choose another model";
   }
 }
 

@@ -63,7 +63,7 @@ export class EditorErrorBoundary extends Component<
       return (
         <div
           role="alert"
-          className="border-border bg-muted text-muted-foreground flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm"
+          className="border-border bg-muted text-muted-foreground flex items-center justify-between gap-3 rounded-2xl border px-4 py-2 text-sm"
         >
           <span>
             The editor failed to render. Your recording is still running.
@@ -71,7 +71,7 @@ export class EditorErrorBoundary extends Component<
           <button
             type="button"
             onClick={this.retry}
-            className="border-border bg-card text-muted-foreground hover:bg-accent shrink-0 rounded-md border px-2 py-1 text-xs font-medium"
+            className="border-border bg-card text-muted-foreground hover:bg-accent h-7 shrink-0 rounded-full border px-3 text-xs font-medium"
           >
             Reload editor
           </button>

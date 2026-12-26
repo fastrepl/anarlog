@@ -1,122 +1,172 @@
 ---
-meta_title: "Anarlog vs. Meetily: Which Is Better?"
-meta_description: "Anarlog and Meetily are both local-first, bot-free, open-source AI meeting tools. Here's what sets them apart and which one fits your workflow."
+meta_title: "Anarlog vs Meetily: Local-First Open-Source Privacy, Bot-Free Transcription"
+meta_description: "Anarlog vs Meetily for local-first, bot-free, open-source meeting notes. Compare privacy, EU sovereignty, platforms, workflow, and Dec 2026 pricing."
 author:
   - "John Jeong"
 featured: false
 category: "Comparisons"
-date: "2026-04-15"
+date: "2026-12-25"
 ---
 
-Anarlog and Meetily were both created in December 2024. Both are written in Rust. Both capture system audio without a bot. Both are open-source and local-first. 
+Choose Anarlog if your bar is a local-first meeting notepad: SQLite on disk, live notes beside a transcript, calendar hooks, and an AI path you can keep on-device or point at a key you already trust. Choose Meetily if your bar is a packaged transcription recorder: Whisper and Parakeet on the laptop, a Vulkan Windows build, and Pro at $120 per license per year.
 
-They look like the same product. They are not.
+Both products capture computer audio without adding a Zoom, Meet, or Teams guest. Both ship MIT community code. They still solve different jobs. Anarlog (the app that used to ship as Hyprnote and later Char) is a native Rust notepad rebuilt on GPUI, with calendar, CLI, MCP, and a local API in the free tier. Meetily is a single Tauri app (Rust backend, Next.js frontend) whose Community Edition is a self-contained local recorder.
 
-Meetily is a private transcription recorder. It records, transcribes locally, and generates a summary. Anarlog is a meeting notepad. Its bet is that meetings are part of your workflow, not a separate activity. Transcription is one component of that.
+This page is written by Fastrepl, the team that ships Anarlog. Treat it as a vendor comparison that cites Meetily's public README, [pricing page](https://meetily.ai/buy-now), GitHub issues, and two Hacker News comments. Product facts were checked on December 25, 2026. Recheck the linked pages before you buy. This is not a speech-accuracy bake-off.
 
-## **TL;DR: Anarlog vs Meetily**
-
-**Use Meetily if:** you are on Windows, or you want local transcription that works in minutes with no API keys.
-
-**Use Anarlog if:** you are on Mac, you take active notes during meetings, or you want your meeting history connected to your calendar, contacts, and developer tools.
-
-## **Anarlog vs Meetily: Side-by-Side Comparison**
-
-
-|                  |                                                                      |                                                         |
-| ---------------- | -------------------------------------------------------------------- | ------------------------------------------------------- |
-|                  | **Anarlog**                                                             | **Meetily**                                             |
-| **Platform**     | macOS (check download page for updates)                              | macOS, Windows                                          |
-| **Free tier**    | On-device Transcription and Bring Your Own AI Model (cloud or local) | Ollama                                                  |
-| **Paid**         | $14/mo or $140/year (Pro)                                            | $10/mo (Pro)                                            |
-| **License**      | MIT                                                                  | MIT                                                     |
-| **GitHub stars** | [8,213](https://github.com/fastrepl/anarlog)                            | [11,081](https://github.com/Zackriya-Solutions/meetily) |
-| **Calendar**     | Google, Apple, Outlook                                               | Not available                                           |
-| **CLI**          | Yes                                                                  | No                                                      |
-| **Daily notes**  | In preview                                                           | No                                                      |
-
-
-## **Similarities Between Anarlog and Meetily**
+| | **Anarlog** | **Meetily** |
+| --- | --- | --- |
+| **Platforms** | macOS. Live on-device STT (Soniqo, Apple Speech) on Apple Silicon. Windows and Linux installers are beta. Built-in Whisper can batch-transcribe on Apple Silicon, Windows, and Linux (x86-64 with AVX2). | Windows x64 installer with Vulkan Whisper (AVX2 CPU). macOS Apple Silicon `.dmg` with Metal/CoreML. Linux x86_64 `.deb` / AppImage with OpenBLAS CPU. CUDA and Linux GPU need a source build. |
+| **Architecture** | Native Rust desktop on GPUI. Latest stable `desktop_v2.0.21` (December 23, 2026). | Single self-contained Tauri app. Latest `v0.5.1` (December 17, 2026). |
+| **Storage** | Canonical sessions, notes, transcripts, and metadata in local SQLite (`app.db`). Audio and attachments as separate files. Markdown is an export, not the store of record. | Local audio and transcript storage on the device. |
+| **STT / LLM / BYOK** | Live Soniqo or Apple Speech on Apple Silicon. Built-in Whisper in batches on Apple Silicon, Windows, and Linux. Also 100% local-only via Ollama or LM Studio, or a BYOK split for STT and LLM (including EU-hosted / zero-data-retention APIs with no per-seat markup). | Local Whisper and Parakeet STT. Summaries via Ollama, Claude, Groq, OpenRouter, OpenAI, or a custom OpenAI-compatible endpoint. |
+| **Privacy / EU sovereignty** | Default record lives on the laptop. Fastrepl's optional hosted cloud is US-hosted; there is no certified EU cloud SKU. EU paths that Fastrepl actually ships: local-only, EU BYOK, or customer-hosted capture. No SOC 2, ISO 27001, or HIPAA claim. | Markets GDPR as built-in. Community path keeps capture and STT on the machine. Enterprise plans market self-hosted team deployment. Sending a summary to a US API is still a transfer. |
+| **Workflow / calendar / MCP** | Active notepad, live transcript, Google / Apple / Outlook calendar, chat across meetings, custom templates, local API, CLI, MCP, webhooks. | Bot-free local capture and local STT. README currently lists Calendar Integration and Chat with Meetings as "(Coming Soon)". |
+| **Pricing** | Free $0. Pro $14/person/month or $140/person/year. Enterprise is a custom founder-led rollout. | Community Edition $0 (MIT). Pro $10/user/month billed annually ($120/license/year, 14-day trial). |
+| **License** | MIT community. Enterprise components are commercial. | MIT Community Edition. Pro and Enterprise are commercial. |
+| **GitHub stars (Dec 2026)** | [14,196](https://github.com/fastrepl/anarlog) on December 25, 2026 | [33,702](https://github.com/Zackriya-Solutions/meetily) on December 25, 2026 |
 
 ![Anarlog and Meetily compared: both local-first, differing in polish and focus](anarlog/blog/articles/char-vs-meetily/anarlog-vs-meetily-axes.png)
 
-Both tools were built as a direct reaction to cloud meeting tools like Otter and Fireflies. They share the same foundational decisions:
+If the search that brought you here was "meetily", the useful split is not "which logo is more open source." It is where the file of record lives, who can compel it, and whether you needed a notepad or a recorder.
 
-- System audio capture. No bot joins your call. No calendar permissions required.
-- 100% local processing available. Audio never has to leave your device.
-- Open-source codebases. You can audit exactly how your data is handled.
-- Ollama support. Both work with locally-run models for fully offline operation.
-- Bot-free recording. No visible recording participant in your meetings.
-- Built in Rust.
+## How do Anarlog and Meetily treat privacy, security, and data sovereignty?
 
-If your primary requirement is "no cloud, no bot, open-source," both tools satisfy it. The differences start after that.
+Start with the file of record, not the landing-page adjective "local."
 
-## **Differences Between Anarlog and Meetily**
+Anarlog keeps the working copy of sessions, notes, transcripts, and metadata in the SQLite file `app.db` on the machine. Recordings and attachments sit beside that database as ordinary files. You can export Markdown when you want a portable copy; that file is a copy, not the database Anarlog reads as the working record. That ownership model is the point of a [security review for AI notetakers](/blog/ai-notetaker-security-review/): IT can point at a path on disk, set retention, and leave without scraping a vendor workspace.
 
-### **1. Platform support**
+Meetily also stores audio and transcripts locally. That is a real alternative to Otter-style hosted archives. The fork in the road is what you turn on after capture. A local Whisper or Parakeet pass can keep speech on the laptop. A Claude, Groq, OpenRouter, or OpenAI summary sends transcript text to that provider. Ollama keeps the summary on the box you already run. The same split exists in Anarlog: local-only through Ollama or LM Studio, or BYOK for STT and LLM as two independent choices.
 
-Meetily runs on macOS and Windows, with Linux available through a source build. Anarlog has stable macOS builds plus Windows and Linux beta builds. If platform maturity is the deciding factor, compare the current installers on your own hardware.
+EU teams should not flatten those modes into one "GDPR product." [On-device transcription](/blog/gdpr-compliant-transcription-on-device/) can take a vendor out of the audio path. It does not retire controller duties. Notice, retention, lawful basis, and access still attach to whatever transcript sits on that workstation. Meetily markets GDPR compliance as built-in. Anarlog does not treat a local model as a certificate. Fastrepl's optional hosted cloud runs in the United States. Fastrepl does not sell a certified EU-region cloud SKU. The sovereignty paths that exist today are:
 
-### **2. What each tool is built to do**
+1. Local-only (on-device STT where it ships, plus a local LLM).
+2. BYOK to an EU-hosted or zero-data-retention API you already have a DPA with, with no Fastrepl per-seat markup on that key.
+3. Customer-hosted capture for teams that must keep the pipeline inside their own estate.
 
-Meetily is a recorder. Record, transcribe with Whisper or Parakeet via Ollama, get a summary. The product loop is short and intentional.
+A US CLOUD Act analysis is about who controls a copy, not which flag is painted on a bucket. If meeting content sits in Fastrepl's hosted cloud, it sits in a US-hosted service. If it never leaves the laptop, Fastrepl is not holding that transcript. The longer residency argument is in the [CLOUD Act residency article](/blog/us-cloud-act-eu-data-residency-ai-notetakers/). Procurement checklists for EU reviewers start on the [EU evaluation page](/eu/).
 
-Anarlog is a meeting notepad. It connects to your calendar (Google, Apple, Outlook), tracks your contacts, gives you a rich editor for notes, ships an AI assistant called Charlie that can edit your notes directly, and has daily notes in preview with task carry-forward. Meetings in Anarlog connect to the rest of your work. 
+Honest compliance posture, because questionnaires get this wrong:
 
-### **3. Taking notes during a meeting**
+- Anarlog does not currently hold SOC 2, ISO 27001, or HIPAA attestations.
+- Self-hosted end-to-end sync and auth is forthcoming, not a shipped SKU. Docker sync and Bedrock EU are not available.
+- Live integration APIs are Slack, Notion, and Linear. Google Drive export is not a live path.
+- Enterprise governance that does ship: domain SSO and SCIM, `managed_settings.json` / MDM locks, plus sharing, retention, and consent policy controls.
 
-Meetily is passive. You get a transcript and summary after the call. There is no editor.
+Meetily's Enterprise story is self-hosted team deployment. That can be the right IT shape if you want one recorder fleet you operate. Anarlog's IT shape is an endpoint database plus fail-closed policy files beside `app.db`. Pick the control plane you can actually staff.
+
+Capture without a guest is still recording. The [bot-free assistants guide](/blog/bot-free-ai-meeting-assistants/) is the longer version of that distinction: staying off the Zoom roster does not decide where the words go, and it does not decide whether the other people on the call were told.
+
+## Does Meetily win on Windows and Linux Whisper hardware?
+
+On packaged local speech, Meetily currently has the broader installer story. Anarlog currently has the stronger Mac on-device story. That is not a slogan. It is what the two READMEs describe.
+
+Meetily's public README (checked December 25, 2026) ships:
+
+- Windows x64 `.exe`, Vulkan-enabled Whisper, AVX2 CPU required. CUDA is a source build.
+- macOS Apple Silicon `.dmg` with Metal/CoreML.
+- Linux x86_64 `.deb` / AppImage with OpenBLAS on CPU. GPU on Linux is a source build.
+
+That packaging is why Windows and Linux engineers keep landing on Meetily. You get Whisper and Parakeet without first standing up a separate STT server. Anarlog's live on-device speech (Soniqo, Apple Speech) is an Apple Silicon path. Windows and Linux remain beta. Those clients can still run built-in Whisper after the recording, in batches, on x86-64 CPUs with AVX2 (plus FMA, F16C, and BMI2). That is not Meetily's live Whisper/Parakeet installer loop.
+
+The hardware story is not frictionless. [Meetily issue #456](https://github.com/Zackriya-Solutions/meetily/issues/456) is the public thread for "local Whisper is not using my GPU." A Community user on Windows 11 with an RTX 3060 reported Whisper Small taking 35 seconds to process 4 seconds of audio while the GPU sat idle. Maintainers pointed at Vulkan for broader compatibility; CUDA remained a source-build path, and one commenter described patching `whisper-rs-sys` by hand to get a Blackwell card working. If your evaluation is "download, transcribe, done on NVIDIA," read that issue on the OS you will actually run. Vulkan in the Windows installer is a real Meetily advantage. CUDA-from-source is still work.
+
+Anarlog's bet on Apple Silicon is the opposite packaging: live speech that ships with the Mac, plus Ollama or LM Studio for the summary, plus BYOK if you would rather pay a provider than manage a GPU. On a Linux fleet that must stay fully local, Anarlog can batch Whisper on a supported CPU, or you can point Transcription at a speech server you run. Meetily's OpenBLAS AppImage is the other packaged option; GPU on Linux is a source build.
+
+## Why do people argue about speaker labels sitting behind Meetily Pro?
+
+Because labeling who said what is the difference between a transcript you can trust and a wall of text you cannot rescue in the summary.
+
+[Meetily issue #230](https://github.com/Zackriya-Solutions/meetily/issues/230) (open as of December 2026) is the long-running Community thread. Users asked for speaker segmentation, persistent voice profiles, and names on each line. Several people then asked why the capability sits in Pro. One maintainer note in the thread describes Pro as the place where their current on-device identification path is accurate enough to ship. Community contributors have opened PRs to bring local diarization into the free app. The issue is still the place to watch; do not treat a PR as the Community Edition you will download today.
+
+Meetily Pro, per the README and [buy page](https://meetily.ai/buy-now), adds on-device speaker diarization and identification, a custom AI model connector, auto-detect meetings, and PDF/DOCX export, at $10/user/month billed annually ($120/license/year) with a 14-day trial. That is a lower annual sticker than Anarlog Pro.
+
+Anarlog's Free plan includes manual speaker labeling. Pro adds better speaker identification, hosted STT/LLM, optional E2EE CloudSync, team workspaces, scheduled auto-recording, custom templates, system-wide dictation, and the Slack / Notion / Linear connectors. If named speakers are the feature you will pay for, compare those two Pro SKUs on your own audio rather than assuming Community Meetily already names people.
+
+The same pattern shows up for workflow automation. [Meetily issue #387](https://github.com/Zackriya-Solutions/meetily/issues/387) asks for recording that starts when Zoom, Teams, or Meet appears, without a human hitting Record. A maintainer replied that auto-detect is in Pro. Later comments split "the app noticed a meeting" from "it recorded with no dialog." If forgotten recordings are the failure mode, Pro auto-detect (Meetily) or scheduled auto-recording (Anarlog Pro) is the paid row to test. Community Meetily still expects you to start the recorder.
+
+## Is Anarlog a live notepad with calendar, and Meetily a transcription recorder?
+
+Yes. That is the product split after privacy.
+
+Meetily's loop is record, transcribe locally, summarize. It is a strong loop if the meeting is a self-contained artifact: a file, a PDF, a DOCX, a transcript you might never open again. Calendar Integration and Chat with Meetings are listed as "(Coming Soon)" on the README checked December 25, 2026. Do not plan a calendar-aware or cross-meeting chat workflow on Community Meetily today.
+
+Anarlog's loop is prepare, capture, type, then ask. You can write an agenda before the call. You can type while the live transcript runs. Afterward, chat can use that session and other sessions. Google, Apple, and Outlook calendars attach context to the note. Custom templates shape the recap. The local API, CLI, MCP, and webhooks are in the free tier, so an agent or a script can query `app.db` without a paid connector SKU.
 
 ![Meetily interface showing a timestamped transcript beside a generated summary, decisions, and action items](anarlog/blog/library/products/meetily/meeting-summary/2026-07-19-summary.png)
 
 *Meetily's official repository screenshot shows the transcript and generated meeting record side by side. Source: [Meetily](https://github.com/Zackriya-Solutions/meetily#readme).*
 
-Anarlog has a built-in editor. You write notes before the meeting starts: agenda items, context, things you need to close on. You take notes during the call. After the meeting, the AI folds your notes and the transcript into a structured summary. Your pre-meeting context shapes the output.
+If you do not take notes during meetings, Meetily's recorder loop is less overhead. If your notes are the source of truth and the transcript is evidence, Anarlog's editor is the reason to pick it. Neither tool should be sold as "the same OSS Granola." Granola is a hosted notepad. These two are local-first codebases with different surfaces on top of capture.
 
-![Current Anarlog new-note screen with the Record button and suggested templates](anarlog/blog/library/products/anarlog/desktop/2026-08-27-new-note.png)
+## What do public GitHub issues and Hacker News threads actually ask?
 
-*Anarlog keeps recording controls and meeting templates in the same desktop view where you prepare notes before a call.*
+They ask about friction, not about license text.
 
-Charlie, the persistent chat assistant, keeps the full session in context. It can reformat the summary, draft a follow-up email, or extract decisions. It edits your notes in place.
+On Hacker News, [wkirby (August 2026)](https://news.ycombinator.com/item?id=49243813) described trying Meetily and similar local tools after refusing to put client meetings in a cloud notetaker. Their failure mode was not "the app joined as a bot." It was local diarization and speaker identification: when speakers are wrong, the summary cannot be saved downstream. That comment sits under a thread about cloud meeting archives left open. It is the privacy-versus-quality trade in one post: people want the file on the laptop, and they still need speakers to be right.
 
-### **3. Developer tools**
+An earlier Hyprnote launch thread captured the setup complaint. [b0dhimind (July 2025)](https://news.ycombinator.com/item?id=44726392) wrote that Meetily was nice but setup felt convoluted, with backend and frontend installed separately. Meetily has since shipped the single Tauri app described above. Treat the 2025 setup complaint as history, not as the current installer. The useful residue is that "local-first" still has a setup cost: models, GPU backends, and which edition you actually downloaded.
 
-Anarlog ships with a CLI, a REST API, and an MCP server. Tools like Cursor and Claude Code can query your meeting history directly. A JS plugin runtime lets you write custom extensions. Shell hooks trigger automations when a meeting ends. You can also point Anarlog's storage at your Obsidian vault.
+The GitHub issues above are the same questions with serial numbers:
 
-Meetily is a standalone app with no API, CLI, or plugin layer.
+- [#230](https://github.com/Zackriya-Solutions/meetily/issues/230): who is speaking, and why is that Pro?
+- [#387](https://github.com/Zackriya-Solutions/meetily/issues/387): can the app notice the meeting so I stop forgetting to hit Record?
+- [#456](https://github.com/Zackriya-Solutions/meetily/issues/456): why is Whisper on CPU when I bought a GPU?
 
-Anarlog and Meetily are both MIT licensed.
+Anarlog's answers to those three are different: manual labels on Free and stronger identification on Pro; calendar plus scheduled auto-recording on Pro rather than process-sniffing in Community; Apple Silicon on-device STT instead of a packaged Vulkan Whisper `.exe`. None of that makes Meetily's Community GPU work disappear. It is why a Windows engineer can prefer Meetily even when they like Anarlog's notepad.
 
-### **4. Pricing**
+## How do licenses, GitHub stars, and prices compare in December 2026?
 
-Meetily's community edition works out of the box with Ollama. No account required, no API key.
+Stars are a popularity signal, not a security control. As of December 25, 2026, [Meetily](https://github.com/Zackriya-Solutions/meetily) has 33,702 stars and [Anarlog](https://github.com/fastrepl/anarlog) has 14,196. Meetily is the larger public repo. Anarlog is the smaller one. Both are MIT on the community desktop. Both keep a commercial edition for Pro/Enterprise work. Read the license in the tree you will run; `enterprise/` in Anarlog is not MIT.
 
-Anarlog's free tier offers unlimited local transcription and requires a BYOK API key for AI summaries (OpenAI, Anthropic, Deepgram) or a local model via Ollama or LM Studio. Two minutes of setup if you have keys already. 
+Price, checked the same day:
 
-- **Anarlog Pro: $14/month or $140/year.** Cloud transcription, cloud LLM, speaker identification, calendar connections, local-cloud sync, and DocSend-style shareable links with view tracking and expiration.
-- **Meetily Pro: $10/month.** Enhanced accuracy, auto-meeting detection, PDF and DOCX export, improved diarization. 14-day free trial.
+**Anarlog Free ($0):** on-device transcription on Apple Silicon, local recordings, BYOK STT/LLM, notes and folders, chat and exports, local API / CLI / MCP / webhooks, manual speaker labeling.
 
-## **When Should You Use Meetily?**
+**Anarlog Pro ($14/person/month or $140/person/year):** hosted STT/LLM, optional E2EE CloudSync, team workspaces, scheduled auto-recording, custom templates, system-wide dictation, better speaker identification, Slack / Notion / Linear.
 
-- You are on Windows. 
-- You want a local transcription tool with zero configuration. Download, open, record.
-- Your meetings are self-contained. You do not need calendar integration, contacts, or cross-session history.
-- You want MIT-licensed code you can fork or self-host without restrictions.
+**Anarlog Enterprise:** custom, founder-led. Domain SSO and SCIM, `managed_settings.json` / MDM, sharing / retention / consent policies.
 
-## **When Should You Use Anarlog?**
+**Meetily Community:** MIT, $0.
 
-![Current Anarlog meeting summary with recent meetings in the sidebar](anarlog/blog/library/products/anarlog/desktop/2026-08-20-meeting-summary.jpg)
+**Meetily Pro:** $10/user/month billed annually ($120/license/year), 14-day trial. On-device speaker diarization and identification, custom AI model connector, auto-detect meetings, PDF/DOCX exports.
 
-*Anarlog keeps the structured summary beside the local meeting history, so the record remains connected to the rest of your work.*
+Meetily Pro is cheaper by year. Anarlog Free includes developer surface (CLI, MCP, local API, webhooks) that Meetily's README does not list as Community. If your team will live in PDF/DOCX exports and auto-detect, Meetily Pro is the SKU to price. If your team will live in `app.db`, calendar, and an agent that speaks MCP, Anarlog Free may already be the SKU.
 
-- You are on Mac and want meetings connected to your broader workflow.
-- You take notes before or during meetings and want the AI to use that context.
-- You are a developer who wants CLI access, MCP server support, shell hooks, or Obsidian integration.
-- You want calendar-aware sessions: auto-creation from events, participant context, meeting countdown.
-- You want a long-term contact and meeting history that links across sessions.
+## When should you pick Meetily over Anarlog?
 
-## **Get Started with Anarlog**
+Pick Meetily when:
 
-Anarlog is free to download. The free tier works offline with a local model through Ollama or LM Studio. No subscription required to start.
+- You are on Windows or Linux and you want Whisper or Parakeet inside the installer, including Vulkan on the Windows x64 build, without standing up a separate speech server.
+- You want Parakeet as a first-class local STT option on all three desktop OSes Meetily documents.
+- $120 per license per year is the budget, and Pro's diarization, auto-detect, custom model connector, and PDF/DOCX exports are the features you will use.
+- The meeting is a recording-to-summary job and you do not need calendar, cross-meeting chat, CLI, or MCP today.
+- You want to operate a self-hosted team deployment on Meetily's enterprise plans, and that matches how your IT team already runs internal apps.
 
-[Download Anarlog](https://anarlog.so/download) and run your first meeting with local processing. Upgrade to Pro at $14/month if you want cloud transcription and speaker identification without managing API keys.
+Meetily is a serious local recorder. Treat it that way in a bake-off. Download Community, then Pro trial, on the GPU you actually own, and read issues #230, #387, and #456 before you tell a security review "the open-source build already does that."
+
+## When should you pick Anarlog over Meetily?
+
+Pick Anarlog when:
+
+- You take notes before and during the call, and you want the recap to use that memo plus the transcript.
+- Google, Apple, or Outlook calendar context should attach to the session, and you want chat across meetings now, not on a "(Coming Soon)" README line.
+- Canonical ownership means SQLite you can copy, plus Markdown as an export, plus CLI / MCP / local API / webhooks on day one.
+- You need a 100% local-only mode (Ollama or LM Studio) or a clean BYOK split, including EU-hosted or zero-data-retention endpoints, without Fastrepl marking up the key.
+- IT must lock the data path with `managed_settings.json` and MDM, or you need domain SSO and SCIM in a founder-led Enterprise rollout.
+- You are on Apple Silicon and you want the built-in on-device STT path, with Windows and Linux as documented beta clients rather than the center of the fleet.
+
+Search still finds this URL under the old Char name. The meeting notetaker is Anarlog. Hyprnote is the original name, useful only as history. The Char brand on [char.com](https://char.com) is an agentic todo notepad, not this app.
+
+## How do you try Anarlog after this comparison?
+
+Install the current stable desktop build (`desktop_v2.0.21` as of December 23, 2026) from [anarlog.so/download](https://anarlog.so/download). Keep Transcription and Intelligence on local or BYOK settings if the requirement is that meeting content stay off Fastrepl's US-hosted cloud. Leave CloudSync off until you have a reason to turn it on. Recheck [pricing](https://anarlog.so/pricing) at checkout.
+
+If Meetily already fits the recorder job on your Windows GPU, keep using it. The useful outcome of this page is a clear split, not a forced migration.
+
+<CtaCard
+  href="/download/"
+  title="Run the notepad locally, then pick STT and LLM yourself"
+  description="Anarlog 2.0.21 is MIT-licensed GPUI on the desktop. Sessions live in local SQLite. Apple Silicon can transcribe on-device; Windows and Linux clients are beta. Pair a local LLM or a BYOK endpoint, and leave hosted cloud off if that is the policy."
+  cta="Download Anarlog"
+/>

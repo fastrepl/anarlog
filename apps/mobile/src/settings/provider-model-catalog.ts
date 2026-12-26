@@ -50,7 +50,12 @@ const TRANSCRIPTION_MODELS: Record<string, readonly string[]> = {
   ],
   zai: ["glm-asr-2512"],
   siliconflow: ["FunAudioLLM/SenseVoiceSmall", "TeleAI/TeleSpeechASR"],
-  google_generative_ai: ["gemini-3.5-transcribe-live", "gemini-3.5-transcribe"],
+  google_generative_ai: [
+    "gemini-3.5-transcribe-live",
+    "gemini-3.5-transcribe",
+    "gemini-transcribe-live-1",
+    "gemini-transcribe-1",
+  ],
   google_cloud: ["latest_long"],
   aws_transcribe: ["amazon-transcribe"],
   azure_speech: ["fast-transcription", "MAI-Transcribe-2.5"],

@@ -409,13 +409,14 @@ impl Render for ProfileCard {
                 div()
                     .min_w_0()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap_4()
                     .child(avatar(&label, self.photo.as_ref(), 48., &colors))
                     .child(
                         div()
                             .flex_1()
-                            .min_w_0()
+                            .min_w(px(128.))
                             .h(px(36.))
                             .px_3()
                             .flex()
@@ -429,7 +430,7 @@ impl Render for ProfileCard {
                     .child(crate::i18n::locale_scope(
                         "locale:profile-edit-in-contacts",
                         edit.locale,
-                        controls::outline_button(
+                        controls::wrapping_button(
                             "profile-edit-in-contacts",
                             edit.text,
                             true,

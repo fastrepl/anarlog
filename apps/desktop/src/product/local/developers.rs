@@ -122,9 +122,9 @@ impl DeveloperTools {
             CliState::Unsupported | CliState::ResourceMissing => return Ok(status),
             CliState::Conflict => {
                 return Err(status.details.unwrap_or_else(|| {
-                    format!(
-                        "Another file already exists at {}. Move it before installing the Anarlog CLI.",
-                        status.install_path
+                    crate::i18n::source_message(
+                        crate::i18n::CLI_PATH_TAKEN,
+                        &[("path", status.install_path.as_str())],
                     )
                 }));
             }
@@ -159,9 +159,9 @@ impl DeveloperTools {
             }
             CliState::Conflict if !status.can_replace_with_backup => {
                 return Err(status.details.unwrap_or_else(|| {
-                    format!(
-                        "Another file already exists at {}. Move it before installing the Anarlog CLI.",
-                        status.install_path
+                    crate::i18n::source_message(
+                        crate::i18n::CLI_PATH_TAKEN,
+                        &[("path", status.install_path.as_str())],
                     )
                 }));
             }
@@ -204,9 +204,12 @@ impl DeveloperTools {
             match std::fs::symlink_metadata(&install_path) {
                 Ok(metadata) if metadata.file_type().is_symlink() => {
                     let target = std::fs::read_link(&install_path).map_err(|error| {
-                        format!(
-                            "Failed to inspect the installed command at {}: {error}",
-                            install_path.display()
+                        crate::i18n::source_message(
+                            crate::i18n::CLI_COMMAND_INSPECT_FAILED,
+                            &[
+                                ("path", &install_path.display().to_string()),
+                                ("error", &error.to_string()),
+                            ],
                         )
                     })?;
                     if replaceable_target(&target, &managed) {
@@ -226,9 +229,12 @@ impl DeveloperTools {
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => {
-                    return Err(format!(
-                        "Failed to inspect {}: {error}",
-                        install_path.display()
+                    return Err(crate::i18n::source_message(
+                        crate::i18n::PATH_INSPECT_FAILED,
+                        &[
+                            ("path", &install_path.display().to_string()),
+                            ("error", &error.to_string()),
+                        ],
                     ));
                 }
             }
@@ -258,9 +264,9 @@ impl DeveloperTools {
 
     pub fn install_skill(&self, agent: SkillAgent) -> Result<SkillAgentStatus, String> {
         if !agent.config_dir(&self.home).is_dir() {
-            return Err(format!(
-                "{} was not found on this machine.",
-                agent.display_name()
+            return Err(crate::i18n::source_message(
+                crate::i18n::AGENT_NOT_FOUND,
+                &[("agent", agent.display_name())],
             ));
         }
         let directory = agent.skill_dir(&self.home);
@@ -269,10 +275,24 @@ impl DeveloperTools {
             let parent = target
                 .parent()
                 .ok_or_else(|| "The skill install path is invalid.".to_string())?;
-            std::fs::create_dir_all(parent)
-                .map_err(|error| format!("Could not create {}: {error}", parent.display()))?;
-            std::fs::write(&target, content)
-                .map_err(|error| format!("Could not write {}: {error}", target.display()))?;
+            std::fs::create_dir_all(parent).map_err(|error| {
+                crate::i18n::source_message(
+                    crate::i18n::PATH_CREATE_FAILED,
+                    &[
+                        ("path", &parent.display().to_string()),
+                        ("error", &error.to_string()),
+                    ],
+                )
+            })?;
+            std::fs::write(&target, content).map_err(|error| {
+                crate::i18n::source_message(
+                    crate::i18n::PATH_WRITE_FAILED,
+                    &[
+                        ("path", &target.display().to_string()),
+                        ("error", &error.to_string()),
+                    ],
+                )
+            })?;
         }
         Ok(self.skill_status(agent))
     }
@@ -384,14 +404,27 @@ fn file_sha256(path: &Path) -> Result<String, String> {
 
     use sha2::{Digest, Sha256};
 
-    let mut file = std::fs::File::open(path)
-        .map_err(|error| format!("Failed to read {}: {error}", path.display()))?;
+    let mut file = std::fs::File::open(path).map_err(|error| {
+        crate::i18n::source_message(
+            crate::i18n::PATH_READ_FAILED,
+            &[
+                ("path", &path.display().to_string()),
+                ("error", &error.to_string()),
+            ],
+        )
+    })?;
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 64 * 1024];
     loop {
-        let read = file
-            .read(&mut buf)
-            .map_err(|error| format!("Failed to read {}: {error}", path.display()))?;
+        let read = file.read(&mut buf).map_err(|error| {
+            crate::i18n::source_message(
+                crate::i18n::PATH_READ_FAILED,
+                &[
+                    ("path", &path.display().to_string()),
+                    ("error", &error.to_string()),
+                ],
+            )
+        })?;
         if read == 0 {
             break;
         }
@@ -486,14 +519,17 @@ fn classify_windows_with(
                 }
             }
         }
-        Ok(_) => Ok(WindowsCliCheck::Conflict(format!(
-            "Another file already exists at {}.",
-            install_path.display()
+        Ok(_) => Ok(WindowsCliCheck::Conflict(crate::i18n::source_message(
+            crate::i18n::PATH_TAKEN,
+            &[("path", &install_path.display().to_string())],
         ))),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(WindowsCliCheck::Missing),
-        Err(error) => Err(format!(
-            "Failed to inspect {}: {error}",
-            install_path.display()
+        Err(error) => Err(crate::i18n::source_message(
+            crate::i18n::PATH_INSPECT_FAILED,
+            &[
+                ("path", &install_path.display().to_string()),
+                ("error", &error.to_string()),
+            ],
         )),
     }
 }
@@ -551,16 +587,19 @@ fn allocate_unique_sibling_path(
             Ok(()) => return Ok(candidate),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(error) => {
-                return Err(format!(
-                    "Could not move the existing CLI aside to {}: {error}",
-                    candidate.display()
+                return Err(crate::i18n::source_message(
+                    crate::i18n::CLI_MOVE_ASIDE_FAILED,
+                    &[
+                        ("path", &candidate.display().to_string()),
+                        ("error", &error.to_string()),
+                    ],
                 ));
             }
         }
     }
-    Err(format!(
-        "Could not allocate a unique backup path next to {}.",
-        install_path.display()
+    Err(crate::i18n::source_message(
+        crate::i18n::CLI_BACKUP_PATH_UNAVAILABLE,
+        &[("path", &install_path.display().to_string())],
     ))
 }
 
@@ -693,23 +732,26 @@ fn windows_copy_replace_impl(
             } else if allow_unmanaged_backup {
                 Existing::UnmanagedKeepBackup
             } else {
-                return Err(format!(
-                    "Another file already exists at {}. Move it before installing the Anarlog CLI.",
-                    install_path.display()
+                return Err(crate::i18n::source_message(
+                    crate::i18n::CLI_PATH_TAKEN,
+                    &[("path", &install_path.display().to_string())],
                 ));
             }
         }
         Ok(_) => {
-            return Err(format!(
-                "Another file already exists at {}. Move it before installing the Anarlog CLI.",
-                install_path.display()
+            return Err(crate::i18n::source_message(
+                crate::i18n::CLI_PATH_TAKEN,
+                &[("path", &install_path.display().to_string())],
             ));
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Existing::Absent,
         Err(error) => {
-            return Err(format!(
-                "Failed to inspect {}: {error}",
-                install_path.display()
+            return Err(crate::i18n::source_message(
+                crate::i18n::PATH_INSPECT_FAILED,
+                &[
+                    ("path", &install_path.display().to_string()),
+                    ("error", &error.to_string()),
+                ],
             ));
         }
     };
@@ -717,8 +759,15 @@ fn windows_copy_replace_impl(
     let install_dir = install_path
         .parent()
         .ok_or_else(|| "The CLI install directory is invalid.".to_string())?;
-    std::fs::create_dir_all(install_dir)
-        .map_err(|error| format!("Could not create {}: {error}", install_dir.display()))?;
+    std::fs::create_dir_all(install_dir).map_err(|error| {
+        crate::i18n::source_message(
+            crate::i18n::PATH_CREATE_FAILED,
+            &[
+                ("path", &install_dir.display().to_string()),
+                ("error", &error.to_string()),
+            ],
+        )
+    })?;
 
     let file_name = install_path
         .file_name()
@@ -730,17 +779,23 @@ fn windows_copy_replace_impl(
     ));
     if std::fs::symlink_metadata(&temp_path).is_ok() {
         std::fs::remove_file(&temp_path).map_err(|error| {
-            format!(
-                "Could not prepare the CLI update at {}: {error}",
-                temp_path.display()
+            crate::i18n::source_message(
+                crate::i18n::CLI_UPDATE_PREPARE_FAILED,
+                &[
+                    ("path", &temp_path.display().to_string()),
+                    ("error", &error.to_string()),
+                ],
             )
         })?;
     }
 
     std::fs::copy(resource_path, &temp_path).map_err(|error| {
-        format!(
-            "Could not copy the bundled CLI to {}: {error}",
-            temp_path.display()
+        crate::i18n::source_message(
+            crate::i18n::CLI_COPY_FAILED,
+            &[
+                ("path", &temp_path.display().to_string()),
+                ("error", &error.to_string()),
+            ],
         )
     })?;
     let sha256 = match file_sha256(&temp_path) {
@@ -763,9 +818,12 @@ fn windows_copy_replace_impl(
     .map_err(|error| format!("Could not serialize the CLI manifest: {error}"))?;
     if let Err(error) = std::fs::write(&temp_manifest, manifest_bytes) {
         let _ = std::fs::remove_file(&temp_path);
-        return Err(format!(
-            "Could not write the CLI manifest at {}: {error}",
-            temp_manifest.display()
+        return Err(crate::i18n::source_message(
+            crate::i18n::CLI_MANIFEST_WRITE_FAILED,
+            &[
+                ("path", &temp_manifest.display().to_string()),
+                ("error", &error.to_string()),
+            ],
         ));
     }
 
@@ -791,9 +849,9 @@ fn windows_copy_replace_impl(
                 let _ = std::fs::remove_file(&temp_path);
                 let _ = std::fs::remove_file(&temp_manifest);
                 if rename_no_replace(&backup_path, install_path).is_ok() {
-                    return Err(format!(
-                        "Another file replaced {} during installation. Move it before installing the Anarlog CLI.",
-                        install_path.display()
+                    return Err(crate::i18n::source_message(
+                        crate::i18n::CLI_REPLACED_DURING_INSTALL,
+                        &[("path", &install_path.display().to_string())],
                     ));
                 }
                 let preserved = allocate_unique_sibling_path(
@@ -802,10 +860,12 @@ fn windows_copy_replace_impl(
                     &backup_path,
                 )
                 .unwrap_or(backup_path);
-                return Err(format!(
-                    "Another file replaced {} during installation; it was preserved at {}.",
-                    install_path.display(),
-                    preserved.display()
+                return Err(crate::i18n::source_message(
+                    crate::i18n::CLI_REPLACED_PRESERVED,
+                    &[
+                        ("path", &install_path.display().to_string()),
+                        ("backup", &preserved.display().to_string()),
+                    ],
                 ));
             }
             (Some(backup_path), false)
@@ -829,14 +889,17 @@ fn windows_copy_replace_impl(
             let _ = rename_no_replace(backup_path, install_path);
         }
         if error.kind() == std::io::ErrorKind::AlreadyExists {
-            return Err(format!(
-                "Another file already exists at {}. Move it before installing the Anarlog CLI.",
-                install_path.display()
+            return Err(crate::i18n::source_message(
+                crate::i18n::CLI_PATH_TAKEN,
+                &[("path", &install_path.display().to_string())],
             ));
         }
-        return Err(format!(
-            "Could not install the CLI at {}: {error}",
-            install_path.display()
+        return Err(crate::i18n::source_message(
+            crate::i18n::CLI_INSTALL_FAILED,
+            &[
+                ("path", &install_path.display().to_string()),
+                ("error", &error.to_string()),
+            ],
         ));
     }
 
@@ -846,9 +909,12 @@ fn windows_copy_replace_impl(
         if let Some(backup_path) = &moved_aside {
             let _ = rename_no_replace(backup_path, install_path);
         }
-        return Err(format!(
-            "Could not record CLI ownership at {}: {error}",
-            manifest_path.display()
+        return Err(crate::i18n::source_message(
+            crate::i18n::CLI_OWNERSHIP_RECORD_FAILED,
+            &[
+                ("path", &manifest_path.display().to_string()),
+                ("error", &error.to_string()),
+            ],
         ));
     }
 
@@ -897,7 +963,13 @@ fn has_other_cli_in_dir(install_path: &Path) -> Result<bool, String> {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(error) => {
-            return Err(format!("Failed to inspect {}: {error}", dir.display()));
+            return Err(crate::i18n::source_message(
+                crate::i18n::PATH_INSPECT_FAILED,
+                &[
+                    ("path", &dir.display().to_string()),
+                    ("error", &error.to_string()),
+                ],
+            ));
         }
     };
     for entry in entries.flatten() {
@@ -949,9 +1021,12 @@ fn windows_uninstall_with(
             let _ = std::fs::remove_file(&manifest_path);
         }
         Err(error) => {
-            return Err(format!(
-                "Failed to inspect {}: {error}",
-                install_path.display()
+            return Err(crate::i18n::source_message(
+                crate::i18n::PATH_INSPECT_FAILED,
+                &[
+                    ("path", &install_path.display().to_string()),
+                    ("error", &error.to_string()),
+                ],
             ));
         }
     }
@@ -1215,11 +1290,20 @@ mod windows_cli {
                     expandable: false,
                 });
             }
-            Err(error) => return Err(format!("Could not read PATH: {error}")),
+            Err(error) => {
+                return Err(crate::i18n::source_message(
+                    crate::i18n::PATH_VARIABLE_READ_FAILED,
+                    &[("error", &error.to_string())],
+                ));
+            }
         };
         let expandable = value.ty() == windows_registry::Type::ExpandString;
-        let raw =
-            String::try_from(value).map_err(|error| format!("Could not read PATH: {error}"))?;
+        let raw = String::try_from(value).map_err(|error| {
+            crate::i18n::source_message(
+                crate::i18n::PATH_VARIABLE_READ_FAILED,
+                &[("error", &error.to_string())],
+            )
+        })?;
         Ok(WindowsPathValue { raw, expandable })
     }
 
@@ -1231,11 +1315,19 @@ mod windows_cli {
         if expandable {
             environment
                 .set_expand_string("Path", updated)
-                .map_err(|error| format!("Could not update the user PATH: {error}"))
+                .map_err(|error| {
+                    crate::i18n::source_message(
+                        crate::i18n::PATH_VARIABLE_UPDATE_FAILED,
+                        &[("error", &error.to_string())],
+                    )
+                })
         } else {
-            environment
-                .set_string("Path", updated)
-                .map_err(|error| format!("Could not update the user PATH: {error}"))
+            environment.set_string("Path", updated).map_err(|error| {
+                crate::i18n::source_message(
+                    crate::i18n::PATH_VARIABLE_UPDATE_FAILED,
+                    &[("error", &error.to_string())],
+                )
+            })
         }
     }
 
@@ -1276,7 +1368,12 @@ mod windows_cli {
             .ok();
         let environment = windows_registry::CURRENT_USER
             .create("Environment")
-            .map_err(|error| format!("Could not open the user environment: {error}"))?;
+            .map_err(|error| {
+                crate::i18n::source_message(
+                    crate::i18n::USER_ENVIRONMENT_OPEN_FAILED,
+                    &[("error", &error.to_string())],
+                )
+            })?;
         let path = read_path_value(&environment)?;
         let Some(updated) = append_to_path_list_with(&path, install_dir, |name| {
             lookup_persisted_env(Some(&environment), system_env.as_ref(), name)
@@ -1350,9 +1447,12 @@ fn classify(install_path: &Path, managed_path: &Path) -> Result<CliState, String
             return Ok(CliState::Missing);
         }
         Err(error) => {
-            return Err(format!(
-                "Failed to inspect {}: {error}",
-                install_path.display()
+            return Err(crate::i18n::source_message(
+                crate::i18n::PATH_INSPECT_FAILED,
+                &[
+                    ("path", &install_path.display().to_string()),
+                    ("error", &error.to_string()),
+                ],
             ));
         }
     };
@@ -1360,9 +1460,12 @@ fn classify(install_path: &Path, managed_path: &Path) -> Result<CliState, String
         return Ok(CliState::Conflict);
     }
     let target = std::fs::read_link(install_path).map_err(|error| {
-        format!(
-            "Failed to inspect the installed command at {}: {error}",
-            install_path.display()
+        crate::i18n::source_message(
+            crate::i18n::CLI_COMMAND_INSPECT_FAILED,
+            &[
+                ("path", &install_path.display().to_string()),
+                ("error", &error.to_string()),
+            ],
         )
     })?;
     if !replaceable_target(&target, managed_path) {
@@ -1377,9 +1480,12 @@ fn classify(install_path: &Path, managed_path: &Path) -> Result<CliState, String
             return Ok(CliState::Missing);
         }
         Err(error) => {
-            return Err(format!(
-                "Failed to resolve the managed CLI at {}: {error}",
-                managed_path.display()
+            return Err(crate::i18n::source_message(
+                crate::i18n::CLI_MANAGED_RESOLVE_FAILED,
+                &[
+                    ("path", &managed_path.display().to_string()),
+                    ("error", &error.to_string()),
+                ],
             ));
         }
     };
@@ -1456,9 +1562,12 @@ fn temporary(path: &Path) -> Result<PathBuf, String> {
     ));
     if std::fs::symlink_metadata(&temp).is_ok() {
         std::fs::remove_file(&temp).map_err(|error| {
-            format!(
-                "Could not prepare the CLI update at {}: {error}",
-                temp.display()
+            crate::i18n::source_message(
+                crate::i18n::CLI_UPDATE_PREPARE_FAILED,
+                &[
+                    ("path", &temp.display().to_string()),
+                    ("error", &error.to_string()),
+                ],
             )
         })?;
     }
@@ -1472,13 +1581,23 @@ fn install_managed(resource: &Path, managed: &Path, install: &Path) -> Result<()
     let directory = managed
         .parent()
         .ok_or_else(|| "The managed CLI directory is invalid.".to_string())?;
-    std::fs::create_dir_all(directory)
-        .map_err(|error| format!("Could not create {}: {error}", directory.display()))?;
+    std::fs::create_dir_all(directory).map_err(|error| {
+        crate::i18n::source_message(
+            crate::i18n::PATH_CREATE_FAILED,
+            &[
+                ("path", &directory.display().to_string()),
+                ("error", &error.to_string()),
+            ],
+        )
+    })?;
     let temp = temporary(managed)?;
     std::fs::copy(resource, &temp).map_err(|error| {
-        format!(
-            "Could not copy the bundled CLI to {}: {error}",
-            temp.display()
+        crate::i18n::source_message(
+            crate::i18n::CLI_COPY_FAILED,
+            &[
+                ("path", &temp.display().to_string()),
+                ("error", &error.to_string()),
+            ],
         )
     })?;
     let result = std::fs::metadata(&temp)
@@ -1488,16 +1607,22 @@ fn install_managed(resource: &Path, managed: &Path, install: &Path) -> Result<()
             std::fs::set_permissions(&temp, permissions)
         })
         .map_err(|error| {
-            format!(
-                "Could not make the CLI executable at {}: {error}",
-                temp.display()
+            crate::i18n::source_message(
+                crate::i18n::CLI_EXECUTABLE_FAILED,
+                &[
+                    ("path", &temp.display().to_string()),
+                    ("error", &error.to_string()),
+                ],
             )
         })
         .and_then(|()| {
             std::fs::rename(&temp, managed).map_err(|error| {
-                format!(
-                    "Could not install the managed CLI at {}: {error}",
-                    managed.display()
+                crate::i18n::source_message(
+                    crate::i18n::CLI_MANAGED_INSTALL_FAILED,
+                    &[
+                        ("path", &managed.display().to_string()),
+                        ("error", &error.to_string()),
+                    ],
                 )
             })
         });
@@ -1509,13 +1634,23 @@ fn install_managed(resource: &Path, managed: &Path, install: &Path) -> Result<()
     let directory = install
         .parent()
         .ok_or_else(|| "The CLI install directory is invalid.".to_string())?;
-    std::fs::create_dir_all(directory)
-        .map_err(|error| format!("Could not create {}: {error}", directory.display()))?;
+    std::fs::create_dir_all(directory).map_err(|error| {
+        crate::i18n::source_message(
+            crate::i18n::PATH_CREATE_FAILED,
+            &[
+                ("path", &directory.display().to_string()),
+                ("error", &error.to_string()),
+            ],
+        )
+    })?;
     let temp = temporary(install)?;
     std::os::unix::fs::symlink(managed, &temp).map_err(|error| {
-        format!(
-            "Could not prepare the command at {}: {error}",
-            temp.display()
+        crate::i18n::source_message(
+            crate::i18n::CLI_COMMAND_PREPARE_FAILED,
+            &[
+                ("path", &temp.display().to_string()),
+                ("error", &error.to_string()),
+            ],
         )
     })?;
     let replaceable = match std::fs::symlink_metadata(install) {
@@ -1527,15 +1662,18 @@ fn install_managed(resource: &Path, managed: &Path, install: &Path) -> Result<()
     };
     let result = if replaceable {
         std::fs::rename(&temp, install).map_err(|error| {
-            format!(
-                "Could not install the command at {}: {error}",
-                install.display()
+            crate::i18n::source_message(
+                crate::i18n::CLI_COMMAND_INSTALL_FAILED,
+                &[
+                    ("path", &install.display().to_string()),
+                    ("error", &error.to_string()),
+                ],
             )
         })
     } else {
-        Err(format!(
-            "Another file already exists at {}.",
-            install.display()
+        Err(crate::i18n::source_message(
+            crate::i18n::PATH_TAKEN,
+            &[("path", &install.display().to_string())],
         ))
     };
     if result.is_err() {

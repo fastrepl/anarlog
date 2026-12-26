@@ -272,6 +272,7 @@ extension NotificationManager {
     let closeButton = CloseButton()
     closeButton.notification = notification
     closeButton.backdropView = backdropView
+    closeButton.image?.accessibilityDescription = notification.payload.labels.close
     closeButton.translatesAutoresizingMaskIntoConstraints = false
     clickableView.addSubview(closeButton, positioned: .above, relativeTo: backdropView)
 

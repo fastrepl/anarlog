@@ -18,7 +18,6 @@ const graphemeSegmenter = new Intl.Segmenter(undefined, {
 test("renders blog metadata into a post-specific image", async () => {
   const svg = createBlogOgSvg({
     title: "How to take better meeting notes",
-    description: "A practical guide for focused meetings.",
     date: "2026-08-06T00:00:00Z",
     author: "John & team",
   });
@@ -141,9 +140,9 @@ test("keeps full-width title glyphs inside the right inset", () => {
   const cases = [
     {
       svg: createBlogOgSvg({ title }),
-      fontSize: 76,
-      left: 86,
-      right: 1114,
+      fontSize: 64,
+      left: 168,
+      right: 1032,
     },
     {
       svg: createSharedNoteOgSvg({ title }),

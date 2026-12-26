@@ -16,7 +16,9 @@ use owhisper_client::{
 use owhisper_interface::batch::{Alternatives, Channel, Response, Results};
 use tracing::Instrument;
 
-use super::super::upload::{audio_duration, segment_plan, split_batch_upload_with_channels};
+use super::super::upload::{
+    audio_duration, limit_with_split_headroom, segment_plan, split_batch_upload_with_channels,
+};
 use super::super::{
     BatchParams, BatchRunMode, BatchRunOutput, format_user_friendly_error, log_batch_failure,
     session_span,
@@ -70,7 +72,11 @@ macro_rules! dispatch_batch {
                     run_channel_split_batch::<$adapter>($runtime, &provider, $params, $lp, $limit)
                         .await
                 } else {
-                    run_direct_batch::<$adapter>(&provider, $params, $lp, $limit).await
+                    let limit = $limit.map(|limit| {
+                        let path = &$params.file_path;
+                        limit_with_split_headroom(path, audio_duration(path), limit)
+                    });
+                    run_direct_batch::<$adapter>(&provider, $params, $lp, limit).await
                 }
             })+
             $(AdapterKind::$unsup => {
@@ -365,6 +371,8 @@ pub(super) async fn run_channel_split_batch<A: BatchSttAdapter>(
         }
         let mut channel_params = params.clone();
         channel_params.file_path = channel_file.file.path().to_string_lossy().into_owned();
+        let path = &channel_params.file_path;
+        let limit = limit.map(|limit| limit_with_split_headroom(path, audio_duration(path), limit));
         let output =
             run_direct_batch::<A>(provider, channel_params, listen_params.clone(), limit).await?;
         responses.push(output.response);

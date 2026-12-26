@@ -284,6 +284,7 @@ mod tests {
             "UPDATE session_documents SET body='Raw current note' WHERE id='note-1'",
             r#"INSERT INTO transcripts(id,session_id,ended_at_ms,words_json) VALUES('transcript-1','meeting-1',1000,'[{"text":"Raw private word","start_ms":0,"end_ms":1000,"channel":0,"state":"final"}]')"#,
             "INSERT INTO transcript_live_state(transcript_id) VALUES('transcript-1')",
+            "INSERT INTO session_meeting_kinds(session_id,kind) VALUES('meeting-1','interview')",
             r#"INSERT INTO transcript_live_deltas(id,transcript_id,sequence,delta_json) VALUES('delta-1','transcript-1',0,'{"new_words":["Raw partial"],"replaced_ids":[],"partials":[]}')"#,
         ] {
             sqlx::query(statement).execute(db.pool()).await.unwrap();
@@ -383,6 +384,7 @@ mod tests {
             "transcripts",
             "transcript_live_state",
             "transcript_live_deltas",
+            "session_meeting_kinds",
             "local_meeting_purges",
         ] {
             let count: i64 =

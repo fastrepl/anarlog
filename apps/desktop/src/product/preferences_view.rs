@@ -2,6 +2,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
     sync::Arc,
+    time::Duration,
 };
 
 use anlg_camera_watermark_core::{
@@ -43,6 +44,8 @@ pub(crate) const GENERAL_SETTINGS_KEYS: &[&str] = &[
     "capture_meeting_chat",
     "capture_shared_screens",
 ];
+
+const WATCH_RETRY: Duration = Duration::from_secs(2);
 
 type OnSelect = Rc<dyn Fn(&mut PreferencesView, String, &mut Context<PreferencesView>)>;
 
@@ -235,77 +238,95 @@ impl PreferencesView {
         self.cancellation.cancel();
         self.cancellation = CancellationToken::new();
         let cancel = self.cancellation.clone();
-        let reply = settings::watch(&self.runtime);
+        let runtime = self.runtime.clone();
+        let reply = settings::watch(&runtime);
         cx.spawn(async move |this, cx| {
             let result = match reply {
                 Ok(reply) => reply.receive().await,
                 Err(error) => Err(error),
             };
-            let mut watch = match result {
-                Ok(watch) => watch,
-                Err(error) => {
-                    if !cancel.is_cancelled() {
-                        let _ = this.update(cx, |this, cx| this.fail(error, cx));
-                    }
-                    return;
-                }
-            };
-            loop {
-                if cancel.is_cancelled() {
-                    break;
-                }
-                let error = watch
-                    .terminal_error()
-                    .or_else(|| watch.errors.try_recv().ok());
-                if let Some(error) = error {
-                    let _ = this.update(cx, |this, cx| this.fail(error, cx));
-                    break;
-                }
-                let rows = watch.snapshots.borrow_and_update().rows.clone();
-                if this.update(cx, |this, _| this.confirmed.clear()).is_err() {
-                    break;
-                }
-                let decoded = cx
-                    .background_executor()
-                    .spawn(async move { settings::decode(&rows).map(Arc::new) })
-                    .await;
-                if cancel.is_cancelled() {
-                    break;
-                }
-                if this
-                    .update(cx, |this, cx| match decoded {
-                        Ok(mut snapshot) => {
-                            for (key, setting) in std::mem::take(&mut this.confirmed) {
-                                Arc::make_mut(&mut snapshot).insert(key, setting);
-                            }
-                            this.status = None;
-                            this.snapshot = Some(snapshot);
-                            cx.notify();
+            let error = match result {
+                Ok(mut watch) => {
+                    let error = loop {
+                        if cancel.is_cancelled() {
+                            break None;
                         }
-                        Err(error) => this.fail(error, cx),
-                    })
-                    .is_err()
-                {
-                    break;
+                        let error = watch
+                            .terminal_error()
+                            .or_else(|| watch.errors.try_recv().ok());
+                        if error.is_some() {
+                            break error;
+                        }
+                        let rows = watch.snapshots.borrow_and_update().rows.clone();
+                        if this.update(cx, |this, _| this.confirmed.clear()).is_err() {
+                            break None;
+                        }
+                        let decoded = cx
+                            .background_executor()
+                            .spawn(async move { settings::decode(&rows) })
+                            .await;
+                        if cancel.is_cancelled()
+                            || this.update(cx, |this, cx| this.show(decoded, cx)).is_err()
+                        {
+                            break None;
+                        }
+                        match select(
+                            Box::pin(cancel.cancelled()),
+                            Box::pin(watch.snapshots.changed()),
+                        )
+                        .await
+                        {
+                            Either::Left(_) | Either::Right((Err(_), _)) => break None,
+                            Either::Right((Ok(()), _)) => {}
+                        }
+                    };
+                    let _ = watch.unsubscribe().await;
+                    error
                 }
-                match select(
-                    Box::pin(cancel.cancelled()),
-                    Box::pin(watch.snapshots.changed()),
-                )
-                .await
-                {
-                    Either::Left(_) | Either::Right((Err(_), _)) => break,
-                    Either::Right((Ok(()), _)) => {}
-                }
+                Err(error) => Some(error),
+            };
+            let Some(error) = error else {
+                return;
+            };
+            tracing::debug!(%error, "settings are read without live updates");
+            if cancel.is_cancelled() || this.update(cx, |this, _| this.confirmed.clear()).is_err() {
+                return;
             }
-            let _ = watch.unsubscribe().await;
+            let rows = async { settings::read(&runtime)?.receive().await }.await;
+            let closed = matches!(rows, Err(ServiceError::Closed));
+            let decoded = cx
+                .background_executor()
+                .spawn(async move { rows.and_then(|rows| settings::decode(&rows)) })
+                .await;
+            if cancel.is_cancelled()
+                || this.update(cx, |this, cx| this.show(decoded, cx)).is_err()
+                || closed
+            {
+                return;
+            }
+            cx.background_executor().timer(WATCH_RETRY).await;
+            if !cancel.is_cancelled() {
+                let _ = this.update(cx, |this, cx| this.watch(cx));
+            }
         })
         .detach();
     }
 
-    fn fail(&mut self, error: ServiceError, cx: &mut Context<Self>) {
-        self.status = Some(error.to_string());
-        cx.emit(error);
+    fn show(&mut self, decoded: desktop_runtime::Result<Snapshot>, cx: &mut Context<Self>) {
+        match decoded {
+            Ok(mut snapshot) => {
+                snapshot.append(&mut self.confirmed);
+                self.status = None;
+                self.snapshot = Some(Arc::new(snapshot));
+            }
+            Err(error) => {
+                let status = Some(error.to_string());
+                if self.status != status {
+                    self.status = status;
+                    cx.emit(error);
+                }
+            }
+        }
         cx.notify();
     }
 
@@ -640,7 +661,10 @@ impl PreferencesView {
         };
         match camera.watermark().set_enabled(enabled) {
             Ok(state) => self.camera_state = Some(state),
-            Err(error) => crate::application::toasts::error(error.to_string(), cx),
+            Err(error) => crate::application::toasts::localized_error(
+                crate::i18n::message_resolved(&error.to_string(), cx),
+                cx,
+            ),
         }
         cx.notify();
     }
@@ -651,7 +675,10 @@ impl PreferencesView {
         };
         match camera.watermark().set_auto_switch(auto_switch) {
             Ok(state) => self.camera_state = Some(state),
-            Err(error) => crate::application::toasts::error(error.to_string(), cx),
+            Err(error) => crate::application::toasts::localized_error(
+                crate::i18n::message_resolved(&error.to_string(), cx),
+                cx,
+            ),
         }
         cx.notify();
     }
@@ -665,7 +692,10 @@ impl PreferencesView {
             .set_background(camera_background_from_value(&value))
         {
             Ok(state) => self.camera_state = Some(state),
-            Err(error) => crate::application::toasts::error(error.to_string(), cx),
+            Err(error) => crate::application::toasts::localized_error(
+                crate::i18n::message_resolved(&error.to_string(), cx),
+                cx,
+            ),
         }
         cx.notify();
     }
@@ -690,7 +720,10 @@ impl PreferencesView {
                         this.camera_adding = false;
                         match result {
                             Ok(state) => this.camera_state = Some(state),
-                            Err(error) => crate::application::toasts::error(error.to_string(), cx),
+                            Err(error) => crate::application::toasts::localized_error(
+                                crate::i18n::service_error(&error, cx),
+                                cx,
+                            ),
                         }
                         cx.notify();
                     });
@@ -699,7 +732,10 @@ impl PreferencesView {
             }
             Err(error) => {
                 self.camera_adding = false;
-                crate::application::toasts::error(error.to_string(), cx);
+                crate::application::toasts::localized_error(
+                    crate::i18n::service_error(&error, cx),
+                    cx,
+                );
             }
         }
         cx.notify();
@@ -718,7 +754,10 @@ impl PreferencesView {
             return;
         };
         if let Err(error) = camera.watermark().open_extension_settings() {
-            crate::application::toasts::error(error.to_string(), cx);
+            crate::application::toasts::localized_error(
+                crate::i18n::message_resolved(&error.to_string(), cx),
+                cx,
+            );
         }
     }
 
@@ -1389,7 +1428,24 @@ impl Drop for PreferencesView {
 impl Render for PreferencesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme(window);
+        let unknown = !self.loaded() && (self.status.is_some() || self.section != "shortcuts");
         let page = match self.section {
+            _ if unknown => {
+                let loading = crate::i18n::t_resolved("Loading...", cx);
+                div()
+                    .when(self.status.is_none(), |view| {
+                        view.child(
+                            div()
+                                .id("settings-loading")
+                                .a11y_status(loading.text, false)
+                                .a11y_language(loading.locale)
+                                .text_sm()
+                                .text_color(colors.muted_foreground)
+                                .child(loading.text),
+                        )
+                    })
+                    .into_any_element()
+            }
             "app" => self.general(window, cx),
             "notifications" => self.notifications(window, cx),
             "shortcuts" => self.shortcuts(window, cx),
@@ -1454,8 +1510,7 @@ mod tests {
         panic!("settings view did not settle");
     }
 
-    #[gpui::test]
-    fn rapid_changes_to_one_setting_persist_the_last_value(cx: &mut TestAppContext) {
+    fn start_runtime(cx: &mut TestAppContext) -> (tempfile::TempDir, RuntimeHandle) {
         cx.executor().allow_parking();
         let directory = tempfile::tempdir().unwrap();
         let (runtime, ready) = RuntimeHandle::start(Profile {
@@ -1463,6 +1518,146 @@ mod tests {
         })
         .unwrap();
         futures::executor::block_on(ready.receive()).unwrap();
+        (directory, runtime)
+    }
+
+    fn execute(runtime: &RuntimeHandle, sql: &'static str) {
+        futures::executor::block_on(
+            runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute(sql.into(), vec![])
+                        .await
+                        .map(|_| ())
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+    }
+
+    fn take_every_watch(runtime: &RuntimeHandle) -> Vec<desktop_runtime::QueryWatch> {
+        let watches = (0..desktop_runtime::MAX_WATCHES)
+            .map(|_| {
+                let reply = runtime.watch_query("SELECT 1".into(), vec![]).unwrap();
+                futures::executor::block_on(reply.receive()).unwrap()
+            })
+            .collect();
+        let refused = settings::watch(runtime).unwrap();
+        assert!(matches!(
+            futures::executor::block_on(refused.receive()),
+            Err(ServiceError::Busy)
+        ));
+        watches
+    }
+
+    fn stored_flag(runtime: &RuntimeHandle, key: &str) -> Value {
+        let reply = settings::read(runtime).unwrap();
+        let rows = futures::executor::block_on(reply.receive()).unwrap();
+        settings::decode(&rows).unwrap()[key].value.clone()
+    }
+
+    #[gpui::test]
+    fn settings_show_and_save_real_values_while_every_watch_is_taken(cx: &mut TestAppContext) {
+        let (_directory, runtime) = start_runtime(cx);
+        execute(
+            &runtime,
+            "INSERT INTO app_settings (id, value_json) VALUES
+             ('consent_auto_send_chat', 'true'), ('auto_stop_meetings', 'false')",
+        );
+        let watches = take_every_watch(&runtime);
+
+        let view = cx.new(|cx| PreferencesView::new(runtime.clone(), None, cx));
+        settle(cx, |cx| view.read_with(cx, |view, _| view.loaded()));
+        view.update(cx, |view, cx| {
+            assert_eq!(view.status, None);
+            assert!(view.flag("consent_auto_send_chat"));
+            assert!(!view.flag("auto_stop_meetings"));
+            assert!(view.writable("consent_auto_send_chat"));
+            view.set("consent_auto_send_chat", Value::Bool(false), cx);
+        });
+        settle(cx, |cx| {
+            view.read_with(cx, |view, cx| !view.has_unsaved(cx))
+        });
+        assert!(!view.read_with(cx, |view, _| view.flag("consent_auto_send_chat")));
+        assert_eq!(stored_flag(&runtime, "consent_auto_send_chat"), false);
+
+        view.update(cx, |view, cx| {
+            view.suspend(cx);
+            view.select("meetings", cx);
+            view.set("consent_auto_send_chat", Value::Bool(true), cx);
+        });
+        cx.executor().advance_clock(WATCH_RETRY);
+        settle(cx, |cx| {
+            view.read_with(cx, |view, cx| {
+                assert!(view.flag("consent_auto_send_chat"));
+                !view.has_unsaved(cx)
+            })
+        });
+        assert_eq!(stored_flag(&runtime, "consent_auto_send_chat"), true);
+
+        execute(
+            &runtime,
+            "UPDATE app_settings SET value_json = 'true' WHERE id = 'auto_stop_meetings'",
+        );
+        cx.executor().advance_clock(WATCH_RETRY);
+        settle(cx, |cx| {
+            view.read_with(cx, |view, _| view.flag("auto_stop_meetings"))
+        });
+
+        for watch in watches {
+            futures::executor::block_on(watch.unsubscribe()).unwrap();
+        }
+        cx.executor().advance_clock(WATCH_RETRY);
+        cx.run_until_parked();
+        execute(
+            &runtime,
+            "UPDATE app_settings SET value_json = 'false' WHERE id = 'auto_stop_meetings'",
+        );
+        settle(cx, |cx| {
+            view.read_with(cx, |view, _| !view.flag("auto_stop_meetings"))
+        });
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn unreadable_settings_show_no_controls_until_they_load(cx: &mut TestAppContext) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (_directory, runtime) = start_runtime(cx);
+        execute(
+            &runtime,
+            "INSERT INTO app_settings (id, value_json)
+             VALUES ('auto_summary_prompt', printf('\"%.*c\"', 600000, 'x'))",
+        );
+        let _watches = take_every_watch(&runtime);
+
+        let (view, cx) =
+            cx.add_window_view(|_, cx| PreferencesView::new(runtime.clone(), None, cx));
+        cx.simulate_resize(gpui::size(px(900.), px(4000.)));
+        settle(cx, |cx| view.read_with(cx, |view, _| view.status.is_some()));
+        let shown = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.debug_bounds("settings-whats-new").is_some()
+        };
+        assert!(!shown(cx));
+        assert!(!view.read_with(cx, |view, _| view.loaded()));
+
+        execute(
+            &runtime,
+            "DELETE FROM app_settings WHERE id = 'auto_summary_prompt'",
+        );
+        cx.executor().advance_clock(WATCH_RETRY);
+        settle(cx, |cx| view.read_with(cx, |view, _| view.loaded()));
+        view.read_with(cx, |view, _| assert_eq!(view.status, None));
+        assert!(shown(cx));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn rapid_changes_to_one_setting_persist_the_last_value(cx: &mut TestAppContext) {
+        let (_directory, runtime) = start_runtime(cx);
         let view = cx.new(|cx| PreferencesView::new(runtime.clone(), None, cx));
         settle(cx, |cx| view.read_with(cx, |view, _| view.loaded()));
 
@@ -1544,14 +1739,8 @@ mod tests {
     #[cfg(not(target_os = "windows"))]
     #[gpui::test]
     fn turning_microphone_detection_off_closes_its_open_delay_menu(cx: &mut TestAppContext) {
-        cx.executor().allow_parking();
         cx.update(crate::ui::theme::UiFonts::init);
-        let directory = tempfile::tempdir().unwrap();
-        let (runtime, ready) = RuntimeHandle::start(Profile {
-            database: directory.path().join("library.sqlite"),
-        })
-        .unwrap();
-        futures::executor::block_on(ready.receive()).unwrap();
+        let (_directory, runtime) = start_runtime(cx);
         let (view, cx) =
             cx.add_window_view(|_, cx| PreferencesView::new(runtime.clone(), None, cx));
         settle(cx, |cx| view.read_with(cx, |view, _| view.loaded()));
@@ -1579,6 +1768,54 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.run_until_parked();
         assert!(cx.debug_bounds("mic_active_threshold-menu").is_none());
+
+        drop(view);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[gpui::test]
+    fn an_app_to_ignore_can_be_picked_at_the_bottom_of_the_window(cx: &mut TestAppContext) {
+        use crate::meeting::automation::{self, MeetingAutomation, apps::MicApp};
+
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (_directory, runtime) = start_runtime(cx);
+        let mut platform = automation::tests::Recorder::default();
+        platform.installed = vec![
+            MicApp::new("synthetic.pine", "Pine Browser"),
+            MicApp::new("synthetic.opal", "Opal Music"),
+        ];
+        cx.update(|cx| cx.set_global(automation::Installed(Arc::new(platform))));
+        let (view, cx) =
+            cx.add_window_view(|_, cx| PreferencesView::new(runtime.clone(), None, cx));
+        let _automation = cx.update(|window, cx| {
+            cx.new(|cx| MeetingAutomation::new(runtime.clone(), None, window, cx))
+        });
+        settle(cx, |cx| view.read_with(cx, |view, _| view.loaded()));
+        let window = gpui::size(px(923.), px(604.));
+        cx.simulate_resize(window);
+        view.update(cx, |view, cx| {
+            view.select("meetings", cx);
+            view.open_advanced("meetings", cx);
+            view.menu = Some("excluded-apps");
+        });
+        settle(cx, |cx| !cx.update(automation::installed_apps).is_empty());
+        cx.simulate_input("pine");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let menu = cx.debug_bounds("excluded-apps-menu").unwrap();
+        assert!(
+            menu.top() >= px(0.) && menu.bottom() <= window.height,
+            "{menu:?} is outside the {window:?} window"
+        );
+        cx.simulate_click(
+            gpui::point(menu.center().x, menu.bottom() - px(20.)),
+            gpui::Modifiers::default(),
+        );
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.text("ignored_platforms"), r#"["synthetic.pine"]"#);
+            assert_eq!(view.menu, None);
+        });
 
         drop(view);
         futures::executor::block_on(runtime.shutdown()).unwrap();

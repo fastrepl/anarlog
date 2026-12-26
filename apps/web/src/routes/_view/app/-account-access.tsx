@@ -2,6 +2,7 @@ import { useMutation } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 
+import { buttonVariants } from "@anlg/ui/components/ui/button";
 import {
   Dialog,
   DialogContent,
@@ -10,7 +11,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@anlg/ui/components/ui/dialog";
-import { cn } from "@anlg/utils";
 
 import { signOutEverywhereFn, signOutFn } from "@/functions/auth";
 import { captureOperationalError } from "@/lib/error-reporting";
@@ -102,7 +102,7 @@ export function AccountAccessSection() {
         </button>
       </div>
 
-      <div className="flex flex-col gap-4 border-t border-[#ede7dc] p-6 sm:flex-row sm:items-center sm:justify-between sm:p-8">
+      <div className="border-border-subtle flex flex-col gap-4 border-t p-6 sm:flex-row sm:items-center sm:justify-between sm:p-8">
         <div>
           <p className="text-base font-medium text-[#181613]">
             Sign out everywhere
@@ -153,10 +153,7 @@ export function AccountAccessSection() {
             <button
               onClick={handleConfirm}
               disabled={pending}
-              className={cn([
-                accountPillDangerClassName,
-                "bg-red-700 text-white hover:bg-red-800",
-              ])}
+              className={buttonVariants({ variant: "destructive" })}
             >
               {pending ? "Signing out..." : "Sign out"}
             </button>

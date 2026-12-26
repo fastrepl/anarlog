@@ -7,7 +7,9 @@ use owhisper_interface::ListenParams;
 use owhisper_interface::batch::{Response, Word};
 use owhisper_interface::batch_stream::BatchStreamEvent;
 
-use super::super::upload::{SegmentedUpload, audio_duration, segment_plan, split_batch_upload};
+use super::super::upload::{
+    SegmentedUpload, audio_duration, limit_with_split_headroom, segment_plan, split_batch_upload,
+};
 
 const SEGMENT_OPEN_KEEPALIVE: Duration = Duration::from_secs(10);
 
@@ -23,7 +25,9 @@ pub(super) async fn plan_openai_segments(
     model: Option<&str>,
 ) -> crate::Result<Option<SegmentedPlan>> {
     let total_duration = audio_duration(file_path);
-    let limit = AdapterKind::OpenAI.batch_upload_limit(model);
+    let limit = AdapterKind::OpenAI
+        .batch_upload_limit(model)
+        .map(|limit| limit_with_split_headroom(file_path, total_duration, limit));
 
     let Some(segment_duration) = segment_plan(file_path, total_duration, limit) else {
         return Ok(None);

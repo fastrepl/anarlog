@@ -96,13 +96,23 @@ impl Recorder {
         let _runtime = self.runtime.enter();
         let stream = audio
             .open_mic_capture(microphone, SAMPLE_RATE, CHUNK_SIZE)
-            .map_err(|error| failed(format!("microphone capture failed: {error}")))?;
+            .map_err(|error| {
+                failed(crate::i18n::source_message(
+                    crate::i18n::MICROPHONE_CAPTURE_FAILED,
+                    &[("error", &error.to_string())],
+                ))
+            })?;
         let (_, path) = tempfile::Builder::new()
             .prefix("anarlog-dictation-")
             .suffix(".wav")
             .tempfile()
             .and_then(|file| file.keep().map_err(|error| error.error))
-            .map_err(|error| failed(format!("voice recording failed: {error}")))?;
+            .map_err(|error| {
+                failed(crate::i18n::source_message(
+                    crate::i18n::VOICE_RECORDING_FAILED,
+                    &[("error", &error.to_string())],
+                ))
+            })?;
         let (stop_tx, stop_rx) = oneshot::channel();
         let task = {
             let handle = self.runtime.clone();
@@ -178,7 +188,10 @@ impl Recorder {
         match std::fs::remove_file(path) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(failed(format!("voice recording failed: {error}"))),
+            Err(error) => Err(failed(crate::i18n::source_message(
+                crate::i18n::VOICE_RECORDING_FAILED,
+                &[("error", &error.to_string())],
+            ))),
         }
     }
 
@@ -222,7 +235,12 @@ async fn record(
         bits_per_sample: 32,
         sample_format: hound::SampleFormat::Float,
     };
-    let recording = |error: hound::Error| failed(format!("voice recording failed: {error}"));
+    let recording = |error: hound::Error| {
+        failed(crate::i18n::source_message(
+            crate::i18n::VOICE_RECORDING_FAILED,
+            &[("error", &error.to_string())],
+        ))
+    };
     let mut writer = hound::WavWriter::create(path, spec).map_err(recording)?;
     tokio::pin!(deadline);
     let mut samples_written = 0_u64;
@@ -236,7 +254,7 @@ async fn record(
             _ = &mut deadline => break,
             next = stream.next() => {
                 let Some(frame) = next else { break };
-                let frame = frame.map_err(|error| failed(format!("microphone capture failed: {error}")))?;
+                let frame = frame.map_err(|error| failed(crate::i18n::source_message(crate::i18n::MICROPHONE_CAPTURE_FAILED, &[("error", &error.to_string())])))?;
                 let samples = frame.preferred_mic();
                 for sample in samples.iter() {
                     writer.write_sample(*sample).map_err(recording)?;

@@ -53,6 +53,7 @@ pub const PAGES: &[Page] = &[
             "Light",
             "Dark",
             "System",
+            "Full width",
             "Use 24-hour time",
             "Timezone",
             "Week starts on",
@@ -112,7 +113,6 @@ pub const PAGES: &[Page] = &[
             "Right Command",
             "Recording shortcut",
             "In Anarlog",
-            "New note",
             "New note and start recording",
             "Search",
             "Show or hide chat",
@@ -728,7 +728,7 @@ mod tests {
         assert_eq!(found_in("기본 언어", "ko"), ["app"]);
         assert_eq!(found_in("Main language", "ko"), ["app"]);
         assert_eq!(found_in("앱 기본 언어", "ko"), ["app"]);
-        assert_eq!(found_in("회의 시작", "ko"), ["meetings"]);
+        assert_eq!(found_in("회의가 시작되면", "ko"), ["meetings"]);
         assert_eq!(found_in("メイン言語", "ja"), ["app"]);
         assert_eq!(found_in("地域", "ja"), ["app"]);
         assert!(found_in("기본 언어", "en").is_empty());

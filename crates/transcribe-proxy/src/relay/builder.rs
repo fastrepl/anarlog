@@ -5,6 +5,7 @@ use std::time::Duration;
 use owhisper_client::Auth;
 pub use tokio_tungstenite::tungstenite::ClientRequestBuilder;
 
+use super::client_credential_filter;
 use super::handler::WebSocketProxy;
 use super::types::{
     ClientBinaryMessageMapper, ClientMessageFilter, FirstMessageTransformer, InitialMessage,
@@ -108,14 +109,6 @@ impl<S> WebSocketProxyBuilder<S> {
         self
     }
 
-    pub fn transform_first_message<F>(mut self, transformer: F) -> Self
-    where
-        F: Fn(String) -> String + Send + Sync + 'static,
-    {
-        self.transform_first_message = Some(Arc::new(transformer));
-        self
-    }
-
     pub fn connect_timeout(mut self, timeout: Duration) -> Self {
         self.connect_timeout = timeout;
         self
@@ -168,19 +161,17 @@ impl<S: HasHeaders> WebSocketProxyBuilder<S> {
         self
     }
 
-    pub fn apply_auth(self, selected: &SelectedProvider) -> Self {
+    pub fn apply_auth(mut self, selected: &SelectedProvider) -> Self {
         let provider = selected.provider();
         let api_key = selected.api_key();
 
         match provider.auth() {
-            Auth::Header { .. } => match provider.build_auth_header(api_key) {
-                Some((name, value)) => self.header(name, value),
-                None => self,
-            },
-            Auth::FirstMessage { .. } => {
-                let auth = provider.auth();
-                let api_key = api_key.to_string();
-                self.transform_first_message(move |msg| auth.transform_first_message(msg, &api_key))
+            Auth::Header { .. } => {
+                self.transform_first_message = client_credential_filter(provider);
+                match provider.build_auth_header(api_key) {
+                    Some((name, value)) => self.header(name, value),
+                    None => self,
+                }
             }
             Auth::SessionInit { .. } => self,
         }

@@ -62,6 +62,8 @@ pub struct Env {
     pub posthog_api_key: Option<String>,
     #[serde(default)]
     pub anarlog_attachment_backup_gc_enabled: bool,
+    #[serde(default, deserialize_with = "anlg_api_env::filter_empty")]
+    pub slack_alert_anarlog_webhook_url: Option<String>,
 
     #[serde(flatten)]
     pub observability: crate::observability::Env,

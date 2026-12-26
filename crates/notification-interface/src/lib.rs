@@ -128,6 +128,82 @@ pub struct NotificationActionMenu {
     pub action: NotificationAction,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotificationCountdown {
+    StopListening,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotificationLabels {
+    pub open_anarlog: String,
+    pub accept: String,
+    pub options: String,
+    pub create_new_note: String,
+    pub show_less: String,
+    pub close: String,
+    pub what: String,
+    pub time_zone: String,
+    pub who: String,
+    pub location: String,
+    pub started: String,
+    pub starting_soon: String,
+    pub starting_in_minutes: Vec<String>,
+    pub begins_in: String,
+    pub stop_listening_in_seconds: Vec<String>,
+}
+
+impl NotificationLabels {
+    pub fn english() -> Self {
+        Self {
+            open_anarlog: "Open Anarlog".into(),
+            accept: "Accept".into(),
+            options: "Options".into(),
+            create_new_note: "Create New Note...".into(),
+            show_less: "Show less".into(),
+            close: "Close".into(),
+            what: "What:".into(),
+            time_zone: "Invitee Time Zone:".into(),
+            who: "Who:".into(),
+            location: "Where:".into(),
+            started: "Started".into(),
+            starting_soon: "Starting soon".into(),
+            starting_in_minutes: (1..=5)
+                .map(|minutes| match minutes {
+                    1 => "Starting in 1 minute".into(),
+                    _ => format!("Starting in {minutes} minutes"),
+                })
+                .collect(),
+            begins_in: "Begins in {time}".into(),
+            stop_listening_in_seconds: (0..=30)
+                .map(|seconds| format!("Anarlog will stop listening in {seconds} seconds."))
+                .collect(),
+        }
+    }
+
+    pub fn compact_schedule(&self, remaining: Option<Duration>) -> &str {
+        let Some(remaining) = remaining else {
+            return &self.starting_soon;
+        };
+        if remaining.is_zero() {
+            return &self.started;
+        }
+        self.starting_in_minutes
+            .get(whole_minutes(remaining) as usize - 1)
+            .unwrap_or(&self.starting_soon)
+    }
+
+    pub fn expanded_schedule(&self, remaining: Duration) -> String {
+        if remaining.is_zero() {
+            return self.started.clone();
+        }
+        let seconds = remaining.as_secs();
+        self.begins_in
+            .replace("{time}", &format!("{}:{:02}", seconds / 60, seconds % 60))
+    }
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Notification {
     pub key: Option<String>,
@@ -142,6 +218,7 @@ pub struct Notification {
     pub action_variant: Option<NotificationActionVariant>,
     pub action: Option<NotificationAction>,
     pub action_menu: Option<NotificationActionMenu>,
+    pub countdown: Option<NotificationCountdown>,
     pub options: Option<Vec<String>>,
     pub footer: Option<NotificationFooter>,
     pub icon: Option<NotificationIcon>,
@@ -211,7 +288,7 @@ impl DismissTimer {
     }
 
     pub fn resume(&mut self, now: Instant) {
-        if self.running_since.is_none() && !self.remaining.is_zero() {
+        if self.running_since.is_none() {
             self.running_since = Some(now);
         }
     }
@@ -234,8 +311,7 @@ impl Notification {
     }
 
     pub fn shows_stop_countdown(&self) -> bool {
-        self.is_destructive_action()
-            && self.action_label.as_deref() == Some("Stop")
+        self.countdown == Some(NotificationCountdown::StopListening)
             && self.timeout.is_some_and(|timeout| !timeout.is_zero())
     }
 
@@ -260,15 +336,11 @@ impl Notification {
             || self.event_details.is_some()
     }
 
-    pub fn default_action_label(&self) -> &str {
-        self.action_label.as_deref().unwrap_or("Open Anarlog")
+    pub fn expanded_action_label<'a>(&'a self, labels: &'a NotificationLabels) -> &'a str {
+        self.action_label.as_deref().unwrap_or(&labels.accept)
     }
 
-    pub fn expanded_action_label(&self) -> &str {
-        self.action_label.as_deref().unwrap_or("Accept")
-    }
-
-    pub fn primary_action(&self) -> PrimaryAction<'_> {
+    pub fn primary_action<'a>(&'a self, labels: &'a NotificationLabels) -> PrimaryAction<'a> {
         if let Some(options) = self
             .options
             .as_deref()
@@ -278,7 +350,7 @@ impl Notification {
         }
 
         PrimaryAction::Accept {
-            label: self.default_action_label(),
+            label: self.action_label.as_deref().unwrap_or(&labels.open_anarlog),
             destructive: self.is_destructive_action(),
         }
     }
@@ -300,44 +372,32 @@ impl Notification {
             .is_some_and(|start_time| should_dismiss_started_notification(start_time, now_unix))
     }
 
-    pub fn compact_message(&self, remaining: Option<Duration>) -> String {
+    pub fn compact_message<'a>(
+        &'a self,
+        remaining: Option<Duration>,
+        labels: &'a NotificationLabels,
+    ) -> &'a str {
         if self.start_time.is_some() {
-            return match remaining {
-                Some(value) if value.is_zero() => "Started".to_string(),
-                Some(value) => compact_schedule_text(value),
-                None => "Starting soon".to_string(),
-            };
+            return labels.compact_schedule(remaining);
         }
 
         if self.shows_stop_countdown() {
-            return stop_countdown_text(remaining.unwrap_or(Duration::ZERO));
+            return labels
+                .stop_listening_in_seconds
+                .get(whole_seconds(remaining.unwrap_or_default()) as usize)
+                .unwrap_or(&self.message);
         }
 
-        self.message.clone()
+        &self.message
     }
 }
 
-pub fn compact_schedule_text(remaining: Duration) -> String {
-    let minutes = (remaining.as_secs_f64() / 60.0).ceil().max(1.0) as u64;
-    if minutes == 1 {
-        "Starting in 1 minute".to_string()
-    } else {
-        format!("Starting in {minutes} minutes")
-    }
+pub fn whole_minutes(remaining: Duration) -> u64 {
+    whole_seconds(remaining).div_ceil(60).max(1)
 }
 
-pub fn expanded_schedule_text(remaining: Duration) -> String {
-    if remaining.is_zero() {
-        return "Started".to_string();
-    }
-
-    let total_seconds = remaining.as_secs();
-    format!("Begins in {}:{:02}", total_seconds / 60, total_seconds % 60)
-}
-
-pub fn stop_countdown_text(remaining: Duration) -> String {
-    let seconds = remaining.as_secs_f64().ceil() as u64;
-    format!("Anarlog will stop listening in {seconds} seconds.")
+pub fn whole_seconds(remaining: Duration) -> u64 {
+    remaining.as_secs() + u64::from(remaining.subsec_nanos() > 0)
 }
 
 impl NotificationSource {
@@ -403,6 +463,7 @@ pub struct NotificationBuilder {
     action_variant: Option<NotificationActionVariant>,
     action: Option<NotificationAction>,
     action_menu: Option<NotificationActionMenu>,
+    countdown: Option<NotificationCountdown>,
     options: Option<Vec<String>>,
     footer: Option<NotificationFooter>,
     icon: Option<NotificationIcon>,
@@ -472,6 +533,11 @@ impl NotificationBuilder {
         self
     }
 
+    pub fn countdown(mut self, countdown: NotificationCountdown) -> Self {
+        self.countdown = Some(countdown);
+        self
+    }
+
     pub fn options(mut self, options: Vec<String>) -> Self {
         self.options = Some(options);
         self
@@ -506,6 +572,7 @@ impl NotificationBuilder {
             action_variant: self.action_variant,
             action: self.action,
             action_menu: self.action_menu,
+            countdown: self.countdown,
             options: self.options,
             footer: self.footer,
             icon,
@@ -664,7 +731,7 @@ mod tests {
             .build();
 
         assert_eq!(
-            notification.primary_action(),
+            notification.primary_action(&NotificationLabels::english()),
             PrimaryAction::Options(&["Design sync".to_string(), "Planning".to_string()])
         );
     }
@@ -681,7 +748,7 @@ mod tests {
 
         assert!(notification.has_action_menu());
         assert_eq!(
-            notification.primary_action(),
+            notification.primary_action(&NotificationLabels::english()),
             PrimaryAction::Accept {
                 label: "Join & record",
                 destructive: false
@@ -690,28 +757,54 @@ mod tests {
     }
 
     #[test]
-    fn stop_countdown_copy_matches_macos() {
-        let notification = Notification::builder()
-            .title("Did your meeting end?")
-            .message("Anarlog will stop listening soon.")
-            .action_label("Stop")
-            .action_variant(NotificationActionVariant::Destructive)
-            .timeout(Duration::from_secs(30))
-            .build();
+    fn countdowns_follow_the_supplied_labels_and_never_the_button_text() {
+        let prompt = |label: &str| {
+            Notification::builder()
+                .title("회의가 끝났나요?")
+                .message("곧 중지합니다.")
+                .action_label(label)
+                .action_variant(NotificationActionVariant::Destructive)
+                .timeout(Duration::from_secs(30))
+        };
+        let labels = NotificationLabels {
+            started: "시작됨".into(),
+            starting_soon: "곧 시작".into(),
+            starting_in_minutes: vec!["1분 후 시작".into(), "2분 후 시작".into()],
+            begins_in: "{time} 후 시작".into(),
+            stop_listening_in_seconds: (0..=30)
+                .map(|seconds| format!("{seconds}초 후 중지"))
+                .collect(),
+            ..NotificationLabels::english()
+        };
 
-        assert!(notification.shows_stop_countdown());
+        let counting = prompt("중지")
+            .countdown(NotificationCountdown::StopListening)
+            .build();
+        let at = |seconds| Some(Duration::from_secs_f64(seconds));
+        assert_eq!(counting.compact_message(at(30.), &labels), "30초 후 중지");
+        assert_eq!(counting.compact_message(at(4.2), &labels), "5초 후 중지");
+        assert_eq!(counting.compact_message(at(0.), &labels), "0초 후 중지");
         assert_eq!(
-            notification.compact_message(Some(Duration::from_secs_f64(4.2))),
-            "Anarlog will stop listening in 5 seconds."
+            prompt("Stop").build().compact_message(at(4.2), &labels),
+            "곧 중지합니다."
         );
-        assert_eq!(
-            compact_schedule_text(Duration::from_secs(90)),
-            "Starting in 2 minutes"
-        );
-        assert_eq!(
-            expanded_schedule_text(Duration::from_secs(75)),
-            "Begins in 1:15"
-        );
+
+        let reminder = Notification::builder()
+            .title("Standup")
+            .message("")
+            .start_time(1_700_000_000)
+            .build();
+        for (seconds, compact, expanded) in [
+            (90., "2분 후 시작", "1:30 후 시작"),
+            (60., "1분 후 시작", "1:00 후 시작"),
+            (5., "1분 후 시작", "0:05 후 시작"),
+            (0., "시작됨", "시작됨"),
+            (600., "곧 시작", "10:00 후 시작"),
+        ] {
+            let remaining = Duration::from_secs_f64(seconds);
+            assert_eq!(reminder.compact_message(Some(remaining), &labels), compact);
+            assert_eq!(labels.expanded_schedule(remaining), expanded);
+        }
     }
 
     #[test]
@@ -737,6 +830,11 @@ mod tests {
         );
         assert!((timer.progress_ratio(resumed + Duration::from_secs(2)) - 0.4).abs() < 1e-9);
         assert!(timer.is_expired(resumed + Duration::from_secs(6)));
+
+        let expired = resumed + Duration::from_secs(6);
+        timer.pause(expired);
+        timer.resume(expired);
+        assert!(timer.is_running() && timer.is_expired(expired));
     }
 
     #[test]

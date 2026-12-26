@@ -7,6 +7,7 @@ import {
   Clock,
   DownloadSimple,
 } from "@anlg/ui/components/icons";
+import { buttonVariants } from "@anlg/ui/components/ui/button";
 import { cn } from "@anlg/utils";
 
 import { Icon } from "@/components/icon";
@@ -29,8 +30,7 @@ import { useAnalytics } from "@/providers/posthog";
 
 const downloadSections = desktopDownloadSections;
 
-const downloadButtonClassName =
-  "items-center gap-1.5 rounded-full bg-[#181613] px-4 py-3 text-[13px] font-medium text-white sm:text-sm";
+const downloadButtonClassName = buttonVariants({ size: "lg" });
 
 const gridCellClassName =
   "border-color-subtle flex flex-col gap-7 border-b py-10 md:border-l md:px-9 md:[&:nth-child(3n+1)]:border-l-0 md:[&:nth-child(3n+1)]:pl-0 md:[&:nth-child(3n)]:pr-0";
@@ -75,7 +75,7 @@ function IphoneDownloadActions({
           ref={qrButtonRef}
           type="button"
           onClick={() => setQrOpen(true)}
-          className={cn([downloadButtonClassName, className, "cursor-pointer"])}
+          className={cn([downloadButtonClassName, className])}
         >
           <span>Show QR code</span>
         </button>

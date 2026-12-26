@@ -1197,6 +1197,7 @@ mod tests {
                 transcript: true,
                 ..Default::default()
             },
+            &mut Vec::new(),
         )
         .unwrap()
         .transcript

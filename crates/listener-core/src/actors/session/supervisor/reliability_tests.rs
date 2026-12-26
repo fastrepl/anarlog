@@ -40,7 +40,7 @@ impl Actor for FinalizationGate {
         state: &mut Self::State,
     ) -> Result<(), ActorProcessingErr> {
         let _ = state.0.take().unwrap().send(());
-        let _ = state.1.take().unwrap().await;
+        state.1.take().unwrap().await?;
         Ok(())
     }
 }
@@ -52,6 +52,43 @@ async fn record_audio(recorder: &ractor::ActorCell) {
         ractor::call_t!(recorder, RecMsg::AudioSingle, 1000, audio).unwrap(),
         crate::actors::RecorderEnqueueResult::Accepted,
     );
+}
+
+#[tokio::test]
+async fn shutdown_waits_for_a_recorder_that_stopped_first_without_hanging() {
+    for (exits_first, fails) in [(false, false), (false, true), (true, false), (true, true)] {
+        let (entered_tx, entered_rx) = oneshot::channel();
+        let (release_tx, release_rx) = oneshot::channel();
+        let (recorder, recorder_task) =
+            Actor::spawn(None, FinalizationGate, (Some(entered_tx), Some(release_rx)))
+                .await
+                .unwrap();
+        let mut state = test_state(test_ctx());
+        state.recorder = super::RecorderSlot::Running(recorder.get_cell());
+        recorder.stop(Some("audio_storage_backpressure".into()));
+        timeout(Duration::from_secs(5), entered_rx)
+            .await
+            .unwrap()
+            .unwrap();
+        let finish = || {
+            if fails {
+                drop(release_tx);
+            } else {
+                release_tx.send(()).unwrap();
+            }
+        };
+        let shutdown = children::shutdown_children(&mut state, "session_stop");
+        tokio::pin!(shutdown);
+        if exits_first {
+            finish();
+            recorder_task.await.unwrap();
+        } else {
+            assert!(futures_util::poll!(shutdown.as_mut()).is_pending());
+            finish();
+        }
+        timeout(Duration::from_secs(5), shutdown).await.unwrap();
+        assert_eq!(recorder.get_status(), ActorStatus::Stopped);
+    }
 }
 
 #[tokio::test]

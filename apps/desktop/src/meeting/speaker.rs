@@ -13,11 +13,25 @@ use super::model::failure;
 pub const SELF_HUMAN_ID_SETTING_KEY: &str = "self_human_id";
 pub const SELF_HUMAN_OWNER_SETTING_KEY: &str = "self_human_owner";
 pub const DEFAULT_SELF_LABEL: &str = "You";
+pub const PROFILE_SQL: &str = "(SELECT json_object('human_id', COALESCE(me.id, ?2), 'name', COALESCE(me.name, ''))
+    FROM sessions note
+    LEFT JOIN (SELECT json_extract(value_json, '$.workspace_id') AS id,
+        json_extract(value_json, '$.account_user_id') AS account
+      FROM app_settings WHERE id = 'cloudsync_workspace_binding' AND json_valid(value_json)) device ON 1
+    LEFT JOIN humans me ON me.deleted_at IS NULL AND me.id IN (?2,
+      CASE WHEN ?2 IS NULL THEN device.id END,
+      CASE WHEN ?2 IS NULL THEN '00000000-0000-0000-0000-000000000000' END)
+    WHERE note.id = ?1 AND (
+      note.owner_user_id IN ('', '00000000-0000-0000-0000-000000000000', ?2,
+        (SELECT library_workspace_id FROM local_library_connections WHERE active = 1))
+      OR (note.owner_user_id = device.id AND (?2 IS NULL OR device.account IS NULL)))
+    ORDER BY trim(COALESCE(me.name, '')) = '', me.id IS NOT device.id LIMIT 1)";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SelfIdentity {
     pub human_id: Option<String>,
     pub name: Option<String>,
+    pub profile: Option<RenderTranscriptHuman>,
 }
 
 impl SelfIdentity {
@@ -30,7 +44,33 @@ impl SelfIdentity {
                 .filter(|name| !name.is_empty())
                 .map(str::to_owned)
         });
-        Self { human_id, name }
+        Self {
+            human_id,
+            name,
+            profile: None,
+        }
+    }
+
+    pub fn with_profile(self, profile: &Value) -> Self {
+        Self {
+            profile: profile
+                .as_str()
+                .and_then(|json| serde_json::from_str(json).ok()),
+            ..self
+        }
+    }
+
+    pub fn own_id(&self) -> Option<&str> {
+        self.human_id
+            .as_deref()
+            .or_else(|| Some(self.profile.as_ref()?.human_id.as_str()))
+    }
+
+    pub fn display_name(&self) -> Option<&str> {
+        self.name
+            .as_deref()
+            .and_then(person_name)
+            .or_else(|| person_name(&self.profile.as_ref()?.name))
     }
 
     pub fn label(&self) -> &str {
@@ -46,12 +86,20 @@ impl SelfIdentity {
     }
 }
 
+fn person_name(name: &str) -> Option<&str> {
+    let name = name.trim();
+    let email = name
+        .split_once('@')
+        .is_some_and(|(user, host)| !user.is_empty() && host.contains('.'));
+    (!name.is_empty() && !email).then_some(name)
+}
+
 pub fn self_display_label(name: Option<&str>, cx: &gpui::App) -> String {
     self_display_label_for(crate::i18n::current_locale(cx), name)
 }
 
 pub fn self_display_label_for(locale: &str, name: Option<&str>) -> String {
-    match name.map(str::trim).filter(|name| !name.is_empty()) {
+    match name.and_then(person_name) {
         Some(name) => crate::i18n::tf_for(locale, "{name} (you)", &[("name", name)]),
         None => crate::i18n::t_static(locale, DEFAULT_SELF_LABEL).to_owned(),
     }

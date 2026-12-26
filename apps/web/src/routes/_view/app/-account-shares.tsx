@@ -29,6 +29,7 @@ import {
   accountCardClassName,
   accountMenuTriggerClassName,
   accountPillDangerClassName,
+  accountPillSecondaryClassName,
 } from "./-account-ui";
 
 const SCOPE_LABELS = {
@@ -144,16 +145,16 @@ export function SharedNotesSection() {
       {!sharesQuery.isError && (
         <div
           role="search"
-          className="surface border-color-subtle text-color-muted focus-within:border-color-bright mt-6 flex h-11 items-center gap-3 rounded-full border px-4"
+          className="border-border-subtle bg-surface text-fg-secondary focus-within:border-brand-dark focus-within:ring-fg/10 hover:border-border mt-6 flex h-11 items-center gap-2 rounded-full border px-4 transition-[border-color,box-shadow] focus-within:ring-2"
         >
-          <MagnifyingGlass size={18} aria-hidden="true" />
+          <MagnifyingGlass size={16} aria-hidden="true" />
           <input
             type="search"
             aria-label="Search shared note titles"
             value={searchQuery}
             onChange={(event) => setSearchQuery(event.target.value)}
             placeholder="Search note titles"
-            className="text-color placeholder:text-color-muted min-w-0 flex-1 bg-transparent text-sm outline-none"
+            className="text-color placeholder:text-fg-secondary min-w-0 flex-1 bg-transparent text-sm outline-none"
           />
         </div>
       )}
@@ -214,7 +215,7 @@ export function SharedNotesSection() {
                   className={cn([
                     "surface border-color-subtle relative min-w-0 overflow-hidden rounded-[20px] border transition",
                     share.hasSnapshot &&
-                      "group hover:border-color-bright hover:shadow-lg",
+                      "group hover:border-border-bright hover:shadow-lg",
                   ])}
                 >
                   {share.hasSnapshot ? (
@@ -255,7 +256,7 @@ export function SharedNotesSection() {
             type="button"
             onClick={() => sharesQuery.fetchNextPage()}
             disabled={sharesQuery.isFetchingNextPage}
-            className="surface border-color-subtle text-color hover:border-color-bright mx-auto mt-6 flex h-10 items-center justify-center rounded-full border px-5 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-50"
+            className={cn([accountPillSecondaryClassName, "mx-auto mt-6 flex"])}
           >
             {sharesQuery.isFetchingNextPage ? "Loading..." : "Load more"}
           </button>

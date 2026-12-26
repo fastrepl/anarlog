@@ -865,6 +865,7 @@ pub(super) async fn row_changed_since_snapshot(
     row_id: &str,
     row_exists: bool,
     states: &HashMap<String, LocalState>,
+    held: bool,
 ) -> E2eeReplicaResult<bool> {
     let row_states = states.values().filter(|state| {
         state.workspace_id == workspace_id && state.table_name == table && state.row_id == row_id
@@ -883,7 +884,7 @@ pub(super) async fn row_changed_since_snapshot(
             }
             continue;
         }
-        if !row_exists {
+        if !row_exists || held && crate::pending_deletion::is_deletion_field(&state.field_name) {
             continue;
         }
         let Some(value) =

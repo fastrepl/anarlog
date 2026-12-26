@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-import { isIphoneDownloadAvailable } from "@/lib/download";
+import { iphoneDownload, isIphoneDownloadAvailable } from "@/lib/download";
 
 function subscribe(onChange: () => void) {
   const interval = setInterval(onChange, 60_000);
@@ -16,7 +16,7 @@ function subscribe(onChange: () => void) {
 export function useIphoneDownloadAvailable() {
   return useSyncExternalStore(
     subscribe,
-    () => isIphoneDownloadAvailable(Date.now()),
+    () => !iphoneDownload.paused && isIphoneDownloadAvailable(Date.now()),
     () => false,
   );
 }

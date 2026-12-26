@@ -95,14 +95,14 @@ class NotificationInstance {
     let remaining = startTime.timeIntervalSinceNow
 
     if remaining <= 0 {
-      compactMessageLabel?.stringValue = "Started"
-      timerLabel?.stringValue = "Started"
+      compactMessageLabel?.stringValue = payload.labels.started
+      timerLabel?.stringValue = payload.labels.started
       countdownTimer?.invalidate()
       countdownTimer = nil
       scheduleStartedDismiss()
     } else {
-      compactMessageLabel?.stringValue = compactScheduleText(remaining)
-      timerLabel?.stringValue = expandedScheduleText(remaining)
+      compactMessageLabel?.stringValue = payload.labels.compactSchedule(remaining)
+      timerLabel?.stringValue = payload.labels.expandedSchedule(remaining)
     }
   }
 
@@ -120,17 +120,6 @@ class NotificationInstance {
     }
 
     scheduleDismissTimer(after: delay)
-  }
-
-  private func compactScheduleText(_ remaining: TimeInterval) -> String {
-    let minutes = max(1, Int(ceil(remaining / 60)))
-    return "Starting in \(minutes) minute\(minutes == 1 ? "" : "s")"
-  }
-
-  private func expandedScheduleText(_ remaining: TimeInterval) -> String {
-    let minutes = Int(remaining) / 60
-    let seconds = Int(remaining) % 60
-    return "Begins in \(minutes):\(String(format: "%02d", seconds))"
   }
 
   func startDismissTimer(timeoutSeconds: Double) {
@@ -229,11 +218,6 @@ class NotificationInstance {
     }
   }
 
-  func stopCountdownText(_ remainingSeconds: Double) -> String {
-    let seconds = max(0, Int(ceil(remainingSeconds)))
-    return "Anarlog will stop listening in \(seconds) seconds."
-  }
-
   private func startStopCountdownUpdates() {
     guard stopCountdownLabel != nil else { return }
     updateStopCountdownLabel()
@@ -257,7 +241,7 @@ class NotificationInstance {
       remaining = remainingDismissSeconds
     }
 
-    stopCountdownLabel?.stringValue = stopCountdownText(remaining)
+    stopCountdownLabel?.stringValue = payload.stopCountdownText(remaining)
   }
 
   deinit {

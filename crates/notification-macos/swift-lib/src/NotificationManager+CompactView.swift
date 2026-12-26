@@ -4,14 +4,14 @@ extension NotificationManager {
   private func compactPrimaryButton(notification: NotificationInstance) -> NSView {
     if notification.payload.hasOptions {
       let optionsButton = OptionsButton()
-      optionsButton.title = "Options"
+      optionsButton.title = notification.payload.labels.options
       optionsButton.options = notification.payload.options ?? []
       optionsButton.notification = notification
       return optionsButton
     }
 
     let actionButton = CompactActionButton()
-    let actionLabel = notification.payload.actionLabel ?? "Open Anarlog"
+    let actionLabel = notification.payload.actionLabel ?? notification.payload.labels.openAnarlog
     if notification.payload.isDestructiveAction {
       actionButton.configureDestructiveAction(label: actionLabel)
       actionButton.showsProgress = notification.payload.showsStopCountdown
@@ -136,9 +136,9 @@ extension NotificationManager {
 
     let compactMessage: String
     if notification.meetingStartTime != nil {
-      compactMessage = "Starting soon"
+      compactMessage = notification.payload.labels.startingSoon
     } else if notification.payload.showsStopCountdown {
-      compactMessage = notification.stopCountdownText(notification.payload.timeoutSeconds)
+      compactMessage = notification.payload.stopCountdownText(notification.payload.timeoutSeconds)
     } else {
       compactMessage = notification.payload.message
     }

@@ -183,6 +183,7 @@ pub struct Timeline {
     pub show_folder: bool,
     pub show_tags: bool,
     pub upcoming_meetings_only: bool,
+    pub note_full_width: bool,
 }
 
 impl Timeline {
@@ -202,6 +203,7 @@ impl Timeline {
             show_folder: flag("sidebar_show_folder", true),
             show_tags: flag("sidebar_show_tags", false),
             upcoming_meetings_only: flag("home_upcoming_meetings_only", true),
+            note_full_width: flag("note_full_width", false),
         }
     }
 }

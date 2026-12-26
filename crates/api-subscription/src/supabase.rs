@@ -252,7 +252,7 @@ impl SupabaseClient {
         Ok(())
     }
 
-    pub async fn begin_account_deletion(&self, user_id: &str) -> Result<()> {
+    pub async fn begin_account_deletion(&self, user_id: &str) -> Result<bool> {
         #[derive(Serialize)]
         struct Request<'a> {
             p_owner_user_id: &'a str,
@@ -287,8 +287,7 @@ impl SupabaseClient {
                 "Account deletion RPC returned an invalid response".to_string(),
             ));
         }
-        let _ = row.was_created;
-        Ok(())
+        Ok(row.was_created)
     }
 
     pub(crate) async fn assign_profile_stripe_customer(

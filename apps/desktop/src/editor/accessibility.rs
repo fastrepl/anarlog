@@ -498,11 +498,19 @@ pub(crate) fn emit_editor_a11y_with_affinity<B: A11yTreeSink>(
                     let vrows = wrapped_visual_rows(line);
                     let last_vrow_ix = vrows.len().saturating_sub(1);
                     for vrow in &vrows {
+                        if vrow.row_ix > 0
+                            && line_byte_offset + vrow.bytes.start >= block_slice.len()
+                        {
+                            break;
+                        }
                         let global_start =
                             block.plain_bytes.start + line_byte_offset + vrow.bytes.start;
                         let mut global_end =
-                            block.plain_bytes.start + line_byte_offset + vrow.bytes.end;
-                        if vrow.row_ix == last_vrow_ix
+                            (block.plain_bytes.start + line_byte_offset + vrow.bytes.end)
+                                .min(block.plain_bytes.end);
+                        let soft_wrap_end =
+                            vrow.row_ix < last_vrow_ix && global_end < block.plain_bytes.end;
+                        if !soft_wrap_end
                             && (has_inner_nl || (is_last_line && block.has_trailing_newline))
                         {
                             global_end += 1;
@@ -529,7 +537,7 @@ pub(crate) fn emit_editor_a11y_with_affinity<B: A11yTreeSink>(
                                 row_top: line_top + line_height * vrow.row_ix as f32,
                                 line_height,
                                 scale,
-                                soft_wrap_end: vrow.row_ix < last_vrow_ix,
+                                soft_wrap_end,
                                 x_at: &measure,
                             }),
                         );

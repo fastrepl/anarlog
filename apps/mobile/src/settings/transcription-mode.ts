@@ -92,3 +92,10 @@ export function batchTranscriptionModel(provider: string, model: string) {
     return model.replace(/^stt-(?:rt-)?/, "stt-async-");
   return model;
 }
+
+export function maxRecordingSeconds(provider: string, model: string) {
+  return provider === "google_generative_ai" &&
+    model.replace(/^models\//, "") === "gemini-transcribe-1"
+    ? 15 * 60
+    : null;
+}

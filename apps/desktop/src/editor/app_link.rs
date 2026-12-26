@@ -89,7 +89,7 @@ pub fn display_parts_for_locale(attrs: &Value, locale: &'static str) -> (String,
                 "project" => titled("Project"),
                 "route" => titled("Route"),
                 "team" => titled(tr("Team")),
-                _ => titled(tr("View")),
+                _ => titled(tr("Saved view")),
             },
         ),
         "notion" => (
@@ -164,7 +164,7 @@ pub fn display_parts_for_locale(attrs: &Value, locale: &'static str) -> (String,
                 "table" => "Table".into(),
                 "task" => numbered("Task"),
                 "video" => "Video".into(),
-                _ => tr("View").into(),
+                _ => tr("Saved view").into(),
             };
             (header.into(), subline)
         }

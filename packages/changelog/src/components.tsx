@@ -117,7 +117,7 @@ const baseChangelogComponents = {
     </a>
   ),
   img: ({ src, alt }: { src?: string; alt?: string }) => (
-    <img src={src} alt={alt} className="border-border my-6 rounded-lg border" />
+    <img src={src} alt={alt} className="border-border my-6 rounded-xl border" />
   ),
 };
 

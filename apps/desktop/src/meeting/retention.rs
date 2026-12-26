@@ -10,6 +10,7 @@ use tokio::sync::OwnedMutexGuard;
 
 use super::config;
 use super::model::{Retention, failure};
+use super::recovery::pending_deletion_epoch;
 use super::store::{integer, string};
 
 #[derive(Clone, Default)]
@@ -635,6 +636,7 @@ where
             };
             let _audio_guard = activities.lock_session_audio(session.0.as_ref()).await;
 
+            let deletion_epoch = pending_deletion_epoch(&session);
             let fresh_id = session.clone();
             let fresh_query = single_sql.clone();
             let fresh_rows = runtime
@@ -652,6 +654,11 @@ where
             };
             let current = RetentionCandidate::from_row(fresh_row, retention, cutoff)?;
             if !current.eligible() {
+                continue;
+            }
+            if current.tombstone
+                && (deletion_epoch.is_none() || pending_deletion_epoch(&session) != deletion_epoch)
+            {
                 continue;
             }
 

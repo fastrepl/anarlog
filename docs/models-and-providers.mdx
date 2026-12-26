@@ -122,7 +122,7 @@ When you open **Settings → Voice** or **Settings → Intelligence**, the deskt
 
 If the check fails or the host is blocked, Settings keeps the lists it already has: the last downloaded copy, or the lists built into your installed version. To always use the built-in lists, set `model_catalog_updates` to `false` in [managed settings](/enterprise/managed-deployment). This only stops the catalog download: when a provider's API lists its models, Settings still shows that live list.
 
-You can also connect a subscription for Intelligence instead of an API key: **Claude**, **ChatGPT**, **Grok**, **GitHub Copilot**, or **Kimi Code**. Open **Settings → Intelligence**, select **Add model**, choose **Anthropic**, **OpenAI**, **xAI**, **Moonshot AI**, or **GitHub Copilot**, and use **Connect** on its card.
+You can also connect a subscription for Intelligence instead of an API key: **Claude**, **ChatGPT**, **Grok**, **GitHub Copilot**, or **Kimi Code**. Open **Settings → Intelligence** and select the service under **Subscriptions**. ChatGPT Plus and Pro connect through OpenAI's Sign in with ChatGPT, and requests go directly from your computer to OpenAI. See [Subscription providers](/ai-setup#subscription-providers).
 
 ### Google Antigravity
 
@@ -154,7 +154,7 @@ To use **Scaleway**, add your Scaleway API secret key in **Settings → Voice** 
 
 ### LiteLLM gateway
 
-**LiteLLM** (forthcoming on desktop) connects one [LiteLLM Proxy](https://docs.litellm.ai/docs/proxy/user_keys) for both Intelligence and Voice:
+**LiteLLM** connects one [LiteLLM Proxy](https://docs.litellm.ai/docs/proxy/user_keys) for both Intelligence and Voice:
 
 1. Open **Settings → Intelligence**, type `LiteLLM` in **Search providers…** under **API keys**, and select **Set up** on the LiteLLM card.
 2. Enter the proxy URL, including any path prefix your reverse proxy adds, such as `https://llm.example.com/litellm/v1`. URLs with or without `/v1` both work. Plain `http://` is accepted on loopback and private network addresses, or for a public gateway used without a key.
@@ -170,10 +170,11 @@ Recent bring-your-own Transcription models in Settings include:
 - **ElevenLabs Scribe v3** (`scribe_v3` after recording) and **Scribe v3 Live** (`scribe_v3_live` during the meeting)
 - **AssemblyAI STT 3.7** (`assemblyai-stt-3-7` after recording) and **STT 3.7 Realtime** (`assemblyai-stt-3-7-realtime` during the meeting), alongside **Universal 3.5 Pro** (`universal-3-5-pro-realtime` during the meeting, `universal-3-5-pro` after recording)
 - **Google Gemini 3.5 Transcribe** (`gemini-3.5-transcribe-live` during the meeting, `gemini-3.5-transcribe` after recording)
+- **Google Gemini Transcribe 1** on desktop (`gemini-transcribe-live-1` during the meeting, `gemini-transcribe-1` after recording)
 - **Mistral Voxtral Mini Transcribe 3** and **Voxtral Small Transcribe 3** (`voxtral-mini-transcribe-3-0` and `voxtral-small-transcribe-3-0` after recording, in 53 languages) with **Voxtral Realtime 3** (`voxtral-mini-transcribe-realtime-3-0`) during the meeting. Mistral lists all three as a public preview.
 - **Cohere Transcribe 2** (`cohere-transcribe-2.0`) and **Cohere Transcribe 2 Nano** (`cohere-transcribe-2.0-nano`) after recording. They detect the language, so a meeting with several of Cohere's 14 languages no longer needs a single one.
 - **Fish Audio Transcribe 2 Pro** (`transcribe-2-pro`) and **Transcribe 1 Pro** (`transcribe-1-pro`) after recording, with speaker labels. Fish Audio accepts at most 60 minutes per request. On desktop, Anarlog sends longer recordings in 55-minute parts. On mobile, Anarlog sends the recording as one file of up to 50 MiB, about 27 minutes of mobile audio, so longer mobile recordings need another provider.
-- **Zoom Scribe** (forthcoming on desktop) for live meetings, dictation, and recorded or imported audio. To use it, select Zoom Scribe and enter your Zoom AI Services API key. Anarlog sends audio directly to your configured endpoint, by default Zoom's US endpoint (`api.zoom.us`), along with any dictionary terms, meeting title, and participant names used as vocabulary hints. Live meetings use separate connections for your microphone and system audio. For recordings, [Zoom Fast](https://developers.zoom.us/docs/ai-services/scribe/fast-mode/) limits each request to 2 MB including the encoded audio and settings. If a request would exceed that limit, Anarlog converts the audio locally and sends MP3 parts of up to 80 seconds each. **Multilingual** detects languages automatically and shows completed phrases during dictation. **English Pro** and the dedicated language models use their own language instead of your spoken language settings.
+- **Zoom Scribe** for live meetings, dictation, and recorded or imported audio. To use it, select Zoom Scribe and enter your Zoom AI Services API key. Anarlog sends audio directly to your configured endpoint, by default Zoom's US endpoint (`api.zoom.us`), along with any dictionary terms, meeting title, and participant names used as vocabulary hints. Live meetings use separate connections for your microphone and system audio. For recordings, [Zoom Fast](https://developers.zoom.us/docs/ai-services/scribe/fast-mode/) limits each request to 2 MB including the encoded audio and settings. If a request would exceed that limit, Anarlog converts the audio locally and sends MP3 parts of up to 80 seconds each. **Multilingual** detects languages automatically and shows completed phrases during dictation. **English Pro** and the dedicated language models use their own language instead of your spoken language settings.
 - **MAI-Transcribe 2.5** (preview, `MAI-Transcribe-2.5`) through your Azure AI Speech resource, after recording with speaker labels, in the Azure regions Microsoft lists for MAI-Transcribe.
 - **Smallest AI Pulse** (`pulse`) and **Pulse Pro** (`pulse-pro`) for live and after-recording transcription
 - **Meta Muse Voice Transcribe** (`muse-voice-transcribe-1.0`) for live and after-recording transcription with speaker labels

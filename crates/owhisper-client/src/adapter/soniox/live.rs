@@ -37,8 +37,8 @@ impl RealtimeSttAdapter for SonioxAdapter {
         url
     }
 
-    fn build_auth_header(&self, _api_key: Option<&str>) -> Option<(&'static str, String)> {
-        None
+    fn build_auth_header(&self, api_key: Option<&str>) -> Option<(&'static str, String)> {
+        api_key.and_then(|k| crate::providers::Provider::Soniox.build_auth_header(k))
     }
 
     fn keep_alive_message(&self) -> Option<Message> {
@@ -47,12 +47,10 @@ impl RealtimeSttAdapter for SonioxAdapter {
 
     fn initial_message(
         &self,
-        api_key: Option<&str>,
+        _api_key: Option<&str>,
         params: &ListenParams,
         channels: u8,
     ) -> Option<Message> {
-        let api_key = api_key.unwrap_or("");
-
         let model = SonioxAdapter::resolve_model(params.model.as_deref()).live_model();
 
         let context = if params.keywords.is_empty() {
@@ -70,7 +68,6 @@ impl RealtimeSttAdapter for SonioxAdapter {
         let single_speaker = params.num_speakers == Some(1) || params.max_speakers == Some(1);
 
         let cfg = SonioxConfig {
-            api_key,
             model,
             audio_format: "pcm_s16le",
             num_channels: channels,
@@ -179,7 +176,6 @@ struct TranslationTerm {
 
 #[derive(Serialize)]
 struct SonioxConfig<'a> {
-    api_key: &'a str,
     model: &'a str,
     audio_format: &'a str,
     num_channels: u8,

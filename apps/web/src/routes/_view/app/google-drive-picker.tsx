@@ -2,6 +2,8 @@ import { useMutation } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 
+import { buttonVariants } from "@anlg/ui/components/ui/button";
+
 import { consumeDrivePickerHandoff } from "@/lib/drive-picker";
 import { returnToDesktop } from "@/lib/integration-desktop-return";
 
@@ -42,7 +44,7 @@ function DrivePickerPage() {
             connected to Anarlog.
           </p>
           <button
-            className="rounded-full border px-5 py-2 font-mono"
+            className={buttonVariants({ size: "lg" })}
             onClick={() => window.location.assign(handoff.authorizationUrl!)}
           >
             Continue to Google
@@ -54,7 +56,7 @@ function DrivePickerPage() {
             Return to Anarlog to finish validating your folder.
           </p>
           <button
-            className="rounded-full border px-5 py-2 font-mono"
+            className={buttonVariants({ size: "lg" })}
             disabled={delivery.isPending}
             onClick={() =>
               deliver({ callback: handoff.callback!, port: handoff.port })

@@ -1,6 +1,8 @@
 use std::marker::PhantomData;
 
-use mp3lame_encoder::{Builder as LameBuilder, DualPcm, FlushNoGap, MonoPcm};
+use mp3lame_encoder::{
+    Builder as LameBuilder, DualPcm, EncoderFlush, FlushGap, FlushNoGap, MonoPcm,
+};
 
 use crate::Error;
 
@@ -28,7 +30,11 @@ impl<M> StreamEncoder<M> {
     }
 
     pub fn flush(&mut self, output: &mut Vec<u8>) -> Result<(), Error> {
-        self.core.flush(output)
+        self.core.flush::<FlushNoGap>(output)
+    }
+
+    pub fn finish(mut self, output: &mut Vec<u8>) -> Result<(), Error> {
+        self.core.flush::<FlushGap>(output)
     }
 }
 
@@ -146,10 +152,10 @@ impl EncoderCore {
         })
     }
 
-    fn flush(&mut self, output: &mut Vec<u8>) -> Result<(), Error> {
+    fn flush<F: EncoderFlush>(&mut self, output: &mut Vec<u8>) -> Result<(), Error> {
         output.reserve(mp3lame_encoder::max_required_buffer_size(0));
         self.encoder
-            .flush_to_vec::<FlushNoGap>(output)
+            .flush_to_vec::<F>(output)
             .map_err(|e| Error::LameFlush(format!("{:?}", e)))?;
         Ok(())
     }

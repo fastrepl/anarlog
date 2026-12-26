@@ -7,6 +7,7 @@ import {
   Play,
   SpeakerHigh,
 } from "@anlg/ui/components/icons";
+import { buttonVariants } from "@anlg/ui/components/ui/button";
 import { cn } from "@anlg/utils";
 
 import type { SharedAttachmentResolver } from "@/components/shared-note-document";
@@ -117,7 +118,7 @@ export function SharedNoteAudioPlayer({
       <section
         aria-label={`Audio recording: ${attachment.filename}`}
         className={cn([
-          "mb-6 flex min-w-0 items-center gap-3 rounded-full border border-stone-200 bg-white/80 px-4 py-2",
+          "border-border-subtle bg-surface mb-6 flex min-w-0 items-center gap-3 rounded-full border px-4 py-2",
           "text-stone-600",
         ])}
       >
@@ -130,11 +131,11 @@ export function SharedNoteAudioPlayer({
         </span>
         <button
           type="button"
-          className={cn([
-            "shrink-0 rounded-full border border-stone-300 bg-white px-3 py-1 text-xs font-medium text-stone-700 shadow-xs",
-            "hover:bg-stone-50",
-            "focus-visible:ring-2 focus-visible:ring-stone-900 focus-visible:ring-offset-2 focus-visible:outline-hidden",
-          ])}
+          className={buttonVariants({
+            variant: "outline",
+            size: "sm",
+            className: "shrink-0",
+          })}
           disabled={downloadQuery.isFetching}
           onClick={() => void downloadQuery.refetch()}
         >
@@ -148,7 +149,7 @@ export function SharedNoteAudioPlayer({
     <section
       aria-label={`Audio recording: ${attachment.filename}`}
       className={cn([
-        "mb-6 flex min-w-0 items-center gap-2 rounded-full border border-stone-200 bg-white/80 p-1.5 pr-3",
+        "border-border-subtle bg-surface mb-6 flex min-w-0 items-center gap-2 rounded-full border p-1.5 pr-3",
         "text-stone-600",
       ])}
     >
@@ -207,12 +208,11 @@ export function SharedNoteAudioPlayer({
       <button
         type="button"
         aria-label={playing ? "Pause recording" : "Play recording"}
-        className={cn([
-          "grid size-7 shrink-0 place-items-center rounded-full border border-stone-300 bg-white text-stone-800 shadow-xs",
-          "transition-transform hover:scale-105 hover:bg-stone-50",
-          "focus-visible:ring-2 focus-visible:ring-stone-900 focus-visible:ring-offset-2 focus-visible:outline-hidden",
-          "disabled:cursor-default disabled:opacity-50",
-        ])}
+        className={buttonVariants({
+          variant: "outline",
+          size: "icon-sm",
+          className: "shrink-0",
+        })}
         disabled={!activeDownload}
         onClick={() => void togglePlayback()}
       >

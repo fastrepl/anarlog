@@ -14,6 +14,7 @@ pub(crate) mod navigation;
 pub mod onboarding;
 mod pages;
 mod preferences_view;
+pub(crate) use pages::binding_label;
 pub(crate) use preferences_view::GENERAL_SETTINGS_KEYS;
 pub mod processing;
 mod profile;
@@ -38,7 +39,7 @@ use gpui::{
 use crate::{
     contracts::{LaneContext, ProductEvent, ProductRoute},
     ui::{
-        components::{Button, ButtonVariant},
+        components::{BUTTON_HEIGHT, Button, ButtonVariant},
         input::{InputEvent, TextInput},
         theme::{Theme, radius, system_font, theme},
     },
@@ -712,7 +713,12 @@ impl EventEmitter<OpenContact> for ProductPane {}
 impl EventEmitter<RestartToUpdate> for ProductPane {}
 
 const SIDEBAR_WIDTH: Pixels = px(224.);
+const DIVIDER_WIDTH: Pixels = px(1.);
 const CONTENT_TOP: Pixels = px(18.);
+
+pub(crate) fn navigation_width() -> Pixels {
+    SIDEBAR_WIDTH + DIVIDER_WIDTH
+}
 
 fn nav_item(
     id: &'static str,
@@ -1111,10 +1117,10 @@ impl ProductPane {
                 div()
                     .ml_auto()
                     .h(px(48.))
-                    .pt(inset)
+                    .pt((inset - px(2.)).max(px(0.)))
                     .pl_3()
                     .pr_5()
-                    .child(action)
+                    .child(div().h(BUTTON_HEIGHT).flex().items_center().child(action))
             }));
         div()
             .flex_shrink_0()
@@ -1276,7 +1282,7 @@ impl ProductPane {
         })
     }
 
-    fn page(&mut self, colors: &Theme, cx: &mut Context<Self>) -> Div {
+    fn page(&mut self, colors: &Theme, window: &Window, cx: &mut Context<Self>) -> Div {
         let preferences = self.service.is_none()
             && matches!(
                 self.active.id,
@@ -1301,7 +1307,7 @@ impl ProductPane {
         if matches!(
             surface,
             None | Some(Surface::Teams | Surface::CloudSync | Surface::Developers)
-        ) && let Some(page) = self.account_page(colors, cx)
+        ) && let Some(page) = self.account_page(colors, window, cx)
         {
             return page;
         }
@@ -1481,7 +1487,7 @@ impl Render for ProductPane {
         let surface = if dark { colors.accent } else { colors.card };
         let sidebar = self.sidebar(&colors, surface, window, cx);
         let header = self.header(&colors, window, cx);
-        let page = self.page(&colors, cx);
+        let page = self.page(&colors, window, cx);
         let dialog = self.sign_out_dialog(&colors, cx);
         let add_model = self.add_model_dialog(&colors, window, cx);
         div()
@@ -1512,7 +1518,7 @@ impl Render for ProductPane {
                     .flex()
                     .flex_col()
                     .bg(surface)
-                    .border_l_1()
+                    .border_l(DIVIDER_WIDTH)
                     .border_color(colors.border)
                     .child(header)
                     .child(
@@ -2106,6 +2112,111 @@ mod tests {
                 .is_none()
         });
         assert_eq!(home(false), "me");
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[test]
+    fn narrow_settings_keep_sync_sign_in_and_the_profile_name_in_view() {
+        use crate::{test_support::block_until, ui::a11y::TestA11yWindow};
+        use gpui::Role;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let pane_runtime = runtime.clone();
+        let window = TestA11yWindow::open(
+            gpui::size(px(500.), px(900.)),
+            |cx| cx.set_global(crate::i18n::LocaleState::new("en")),
+            move |window, cx| {
+                ProductPane::new(
+                    LaneContext {
+                        runtime: pane_runtime,
+                    },
+                    ProductRoute::CloudSync,
+                    window,
+                    cx,
+                )
+            },
+        );
+        let bounds = |role, name: &str| {
+            block_until(name, || window.draw_tree().try_find(role, name).is_some());
+            window.draw_tree().find(role, name).raw().bounds().unwrap()
+        };
+        assert!(bounds(Role::Button, "Sign in").x1 <= 480.);
+        window.update_view(|pane, _, cx| pane.select_page(navigation::page("profile"), cx));
+        assert!(bounds(Role::TextInput, "Name").width() >= 100.);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[test]
+    fn narrow_settings_keep_signed_in_buttons_in_view() {
+        use crate::{test_support::block_until, ui::a11y::TestA11yWindow};
+        use gpui::Role;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let cloud = LapsedCloud(runtime.clone());
+        let pane_runtime = runtime.clone();
+        let window = TestA11yWindow::open(
+            gpui::size(px(427.), px(900.)),
+            move |cx| {
+                cx.set_global(crate::i18n::LocaleState::new("en"));
+                cx.set_global(cloud::calls::AccountCloud(Arc::new(cloud)));
+                account::set(
+                    account::Account {
+                        user: Some(account::User {
+                            id: "synthetic-user".into(),
+                            email: Some("alex@example.com".into()),
+                            created_at: None,
+                        }),
+                        claims: Some(account::Claims {
+                            entitlements: vec!["hyprnote_pro".into()],
+                            subscription_status: Some("active".into()),
+                            ..account::Claims::default()
+                        }),
+                        workspaces: Some(Arc::from([])),
+                        ..account::Account::default()
+                    },
+                    cx,
+                );
+            },
+            move |window, cx| {
+                ProductPane::new(
+                    LaneContext {
+                        runtime: pane_runtime,
+                    },
+                    ProductRoute::CloudSync,
+                    window,
+                    cx,
+                )
+            },
+        );
+        for (page, name, lines) in [
+            ("sync", "Sync now", 1.),
+            ("sync", "Add device", 1.),
+            ("profile", "Edit in Contacts", 1.),
+            ("profile", "Manage sign-in methods", 2.),
+        ] {
+            window.update_view(|pane, _, cx| pane.select_page(navigation::page(page), cx));
+            block_until(name, || {
+                window.draw_tree().try_find(Role::Button, name).is_some()
+            });
+            let tree = window.draw_tree();
+            let button = tree.find(Role::Button, name).raw().bounds().unwrap();
+            assert!(button.x1 <= 407., "{name} ends at {}", button.x1);
+            assert!(
+                button.height() >= 16. * lines + 8.,
+                "{name} is {} tall",
+                button.height()
+            );
+        }
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 

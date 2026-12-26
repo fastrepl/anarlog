@@ -16,6 +16,7 @@ use super::model::{MAX_TEXT, failure};
 use super::store::{statement, string};
 
 mod condense;
+mod kind;
 
 const WELCOME_TRACKING_ID: &str = "anarlog-onboarding-demo-v1";
 
@@ -398,27 +399,6 @@ impl AiServices {
         })
     }
 
-    pub fn queue_summary(
-        self: &Arc<Self>,
-        base: DocumentSnapshot,
-        context: SummaryContext,
-        cancellation: CancellationToken,
-        observe: StreamObserver,
-    ) -> Result<oneshot::Receiver<Result<DocumentSnapshot>>> {
-        let services = self.clone();
-        let (send, receive) = oneshot::channel();
-        self.jobs
-            .try_send(Box::pin(async move {
-                let _ = send.send(
-                    services
-                        .summarize(base, context, cancellation, observe)
-                        .await,
-                );
-            }))
-            .map_err(|_| ServiceError::Busy)?;
-        Ok(receive)
-    }
-
     pub fn chat(self: &Arc<Self>, session: SessionId, group: Arc<str>) -> Result<Arc<ChatSession>> {
         let mut sessions = self.sessions.lock().map_err(failure)?;
         if let Some(chat) = sessions.get(&session).and_then(Weak::upgrade) {
@@ -471,7 +451,7 @@ impl AiServices {
             if rows.is_empty() { return Err(ServiceError::Conflict); }
             Ok(())
         })?.receive().await?;
-        let system =
+        let mut system =
             anlg_template_app::render(anlg_template_app::Template::EnhanceSystem(context.system))
                 .map_err(failure)?;
         let mut user = anlg_template_app::render(anlg_template_app::Template::EnhanceUser(
@@ -500,6 +480,14 @@ impl AiServices {
             )
             .await?;
         }
+        let classified = format!("{system}{}", kind::INSTRUCTIONS);
+        let asked = classified.len() + user.len() <= MAX_TEXT
+            && provider
+                .context_window()
+                .is_none_or(|window| condense::fits(&classified, &user, window));
+        if asked {
+            system = classified;
+        }
         let request = Request {
             session: base.session_id.clone(),
             messages: vec![
@@ -522,13 +510,28 @@ impl AiServices {
             _ = cancellation.cancelled() => return Err(ServiceError::Cancelled),
             result = provider.stream(request) => result?,
         };
+        let (observe, finish) = if asked {
+            let (observe, finish) = kind::hide(observe);
+            (observe, Some(finish))
+        } else {
+            (observe, None)
+        };
         let output = consume(stream, &cancellation, 0, &observe).await?;
+        if let Some(finish) = finish {
+            finish();
+        }
         if !output.tools.is_empty() {
             return Err(failure(
                 "Summary provider returned an unexpected tool call.",
             ));
         }
-        if output.text.trim().is_empty() {
+        let (text, answer) = if asked {
+            let (text, answer) = kind::split(&output.text);
+            (text, Some(answer))
+        } else {
+            (output.text, None)
+        };
+        if text.trim().is_empty() {
             return Err(failure(
                 "Summary provider returned no content; existing summary preserved.",
             ));
@@ -539,7 +542,7 @@ impl AiServices {
         if (self.capture_active)(&base.session_id) {
             return Err(ServiceError::Busy);
         }
-        let body: Arc<str> = summary_document(&output.text)?.to_string().into();
+        let body: Arc<str> = summary_document(&text)?.to_string().into();
         if cancellation.is_cancelled() {
             return Err(ServiceError::Cancelled);
         }
@@ -549,6 +552,9 @@ impl AiServices {
             .save_document(SaveDocument { base, body })?
             .receive()
             .await?;
+        if let Some(answer) = answer {
+            crate::log_err!(kind::save(&self.runtime, session.clone(), answer).await);
+        }
         if crate::telemetry::telemetry_enabled()
             && let Some(event) = meeting_note_completion_event(&self.runtime, session).await
         {

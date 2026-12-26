@@ -24,6 +24,16 @@ const MAX_REPLY_BYTES: usize = 1024 * 1024;
 const MAX_ACCOUNT_BYTES: u64 = 256 * 1024;
 const GUARD: &str = "Use only the input below. Do not use tools, read or write files, run commands, browse, or ask questions.";
 
+pub const REMOVE_FAILED: &str = "Couldn't remove Google Antigravity: {error}";
+pub const MODEL_LIST_SAVE_FAILED: &str = "Couldn't save the model list: {error}";
+pub const SIGN_IN_UNFINISHED: &str = "Google sign-in didn't finish: {detail}";
+pub const SIGN_IN_REMOVE_FAILED: &str = "Couldn't remove the Google sign-in: {error}";
+pub const VERSION_TOO_OLD: &str =
+    "Google Antigravity {version} is too old. Version 1.5.1 or later is needed.";
+pub const VERSION_UNRECOGNIZED: &str = "Google Antigravity reported a version Anarlog doesn't recognize: \"{version}\". Version 1.5.1 or later is needed.";
+pub const DOWNLOAD_FAILED: &str = "Couldn't download Google Antigravity: {error}";
+pub const ARCHIVE_INCOMPLETE: &str = "Google's archive is missing {name}. Try again later.";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
     SignInRequired,
@@ -179,7 +189,7 @@ impl Antigravity {
         let _changing = self.lock.write().await;
         remove_dir(&self.runtimes())
             .await
-            .map_err(|error| Error::Failed(format!("Couldn't remove Google Antigravity: {error}")))
+            .map_err(|error| Error::Failed(REMOVE_FAILED.replace("{error}", &error.to_string())))
     }
 
     pub fn account(&self) -> Option<Account> {
@@ -194,8 +204,9 @@ impl Antigravity {
     fn save_account(&self, account: &Account) -> Result<(), Error> {
         let bytes =
             serde_json::to_vec(account).map_err(|error| Error::Failed(error.to_string()))?;
-        std::fs::write(self.account_path(), bytes)
-            .map_err(|error| Error::Failed(format!("Couldn't save the model list: {error}")))
+        std::fs::write(self.account_path(), bytes).map_err(|error| {
+            Error::Failed(MODEL_LIST_SAVE_FAILED.replace("{error}", &error.to_string()))
+        })
     }
 
     fn forget_account(&self) -> std::io::Result<()> {
@@ -239,9 +250,9 @@ impl Antigravity {
                 tokio::select! {
                     reply = &mut authenticate => {
                         reply.map_err(|call| match call {
-                            Call::Rpc { message, .. } => Error::Failed(format!(
-                                "Google sign-in didn't finish: {message}"
-                            )),
+                            Call::Rpc { message, .. } => {
+                                Error::Failed(SIGN_IN_UNFINISHED.replace("{detail}", &message))
+                            }
                             Call::Stopped(error) => error,
                         })?;
                         break;
@@ -297,10 +308,11 @@ impl Antigravity {
             agent.close().await;
         }
         remove_dir(&profile).await.map_err(|error| {
-            Error::Failed(format!("Couldn't remove the Google sign-in: {error}"))
+            Error::Failed(SIGN_IN_REMOVE_FAILED.replace("{error}", &error.to_string()))
         })?;
-        self.forget_account()
-            .map_err(|error| Error::Failed(format!("Couldn't remove the Google sign-in: {error}")))
+        self.forget_account().map_err(|error| {
+            Error::Failed(SIGN_IN_REMOVE_FAILED.replace("{error}", &error.to_string()))
+        })
     }
 
     pub async fn generate(

@@ -83,7 +83,7 @@ pub fn markdown_to_typst(md: &str) -> String {
             }
             Event::TaskListMarker(checked) => {
                 result.push_str(if checked {
-                    "#sym.ballot-check "
+                    "#sym.ballot.check "
                 } else {
                     "#sym.ballot "
                 });
@@ -192,6 +192,7 @@ pub fn markdown_to_typst(md: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::markdown_to_typst;
+    use crate::typst::compile_to_pdf;
 
     #[test]
     fn single_column_table_uses_array() {
@@ -215,5 +216,17 @@ mod tests {
     fn fence_metadata_uses_first_token() {
         let out = markdown_to_typst("```rust title=main.rs\nfn main() {}\n```");
         assert!(out.contains("lang: \"rust\""), "{out}");
+    }
+
+    #[test]
+    fn checked_and_unchecked_tasks_compile() {
+        let out = markdown_to_typst(
+            "行动项：\n\n- [x] 李明：发送会议纪要\n- [ ] 王芳：确认报价 #2\n\n下次会议：周三",
+        );
+        compile_to_pdf(&out).unwrap();
+        assert_eq!(
+            out,
+            "行动项：\n\n- #sym.ballot.check 李明：发送会议纪要\n- #sym.ballot 王芳：确认报价 \\#2\n\n下次会议：周三"
+        );
     }
 }

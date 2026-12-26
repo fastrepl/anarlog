@@ -3,7 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use desktop_runtime::{DocumentSnapshot, RuntimeHandle, SaveDocument, ServiceError};
+use desktop_runtime::{DocumentSnapshot, Reply, RuntimeHandle, SaveDocument, ServiceError};
 use futures::{
     SinkExt,
     channel::{mpsc, oneshot},
@@ -136,7 +136,7 @@ impl SaveJournal {
             wake: Condvar::new(),
         });
         let guard = Arc::downgrade(&shared);
-        runtime.register_owned_flush(&shared, Box::new(move || Box::pin(async move {
+        let registered = runtime.register_owned_flush(&shared, Box::new(move || Box::pin(async move {
             if let Some(shared) = guard.upgrade() {
                 let state = shared.state.lock().map_err(|_| failed("Editor journal lock failed"))?;
                 match &state.phase {
@@ -152,12 +152,12 @@ impl SaveJournal {
                 }
             }
             Ok(())
-        })))?.receive().await?;
+        })))?;
         let (events, receiver) = mpsc::channel(8);
         let worker = shared.clone();
         std::thread::Builder::new()
             .name("anarlog-editor-save".into())
-            .spawn(move || run(runtime, worker, events))
+            .spawn(move || run(runtime, worker, events, registered))
             .map_err(|error| failed(error.to_string()))?;
         Ok((Self { shared }, receiver))
     }
@@ -492,7 +492,13 @@ impl Drop for SaveJournal {
     }
 }
 
-fn run(runtime: RuntimeHandle, shared: Arc<Shared>, mut events: mpsc::Sender<SaveEvent>) {
+fn run(
+    runtime: RuntimeHandle,
+    shared: Arc<Shared>,
+    mut events: mpsc::Sender<SaveEvent>,
+    registered: Reply<()>,
+) {
+    let mut registered = block_on(registered.receive());
     loop {
         let (draft, base, stopping) = {
             let mut state = shared.state.lock().expect("editor journal");
@@ -541,11 +547,13 @@ fn run(runtime: RuntimeHandle, shared: Arc<Shared>, mut events: mpsc::Sender<Sav
             }
         };
         let body = draft.document.serialize_for_save().map_err(failed);
-        let result = body.clone().and_then(|body| {
-            runtime
-                .save_document(SaveDocument { base, body })
-                .and_then(|reply| block_on(reply.receive()))
-        });
+        let result = std::mem::replace(&mut registered, Ok(()))
+            .and(body.clone())
+            .and_then(|body| {
+                runtime
+                    .save_document(SaveDocument { base, body })
+                    .and_then(|reply| block_on(reply.receive()))
+            });
         if let (Ok(snapshot), Ok(body)) = (&result, &body)
             && let Err(error) = super::tasks::sync(&runtime, snapshot, body)
         {
