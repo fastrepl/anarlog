@@ -228,6 +228,35 @@ fn untrusted_accessibility_opens_settings_and_advances_when_granted() {
     futures::executor::block_on(runtime.shutdown()).unwrap();
 }
 
+fn permissions_tree(runtime: &RuntimeHandle, width: f32) -> crate::ui::a11y::test_tree::Tree {
+    let runtime = runtime.clone();
+    TestA11yWindow::open(
+        size(px(width), px(600.)),
+        |cx| {
+            cx.set_global(crate::i18n::LocaleState::default());
+            cx.set_global(OnboardingPreview {
+                step: Some(Step::Permissions),
+                state: State {
+                    system_audio: Access::Denied,
+                    ..State::default()
+                },
+            });
+        },
+        move |window, cx| {
+            let mut view = OnboardingView::new(
+                Arc::new(crate::product::services::UnavailableServices),
+                None,
+                runtime,
+                window,
+                cx,
+            );
+            view.steps = steps(true);
+            view
+        },
+    )
+    .draw_tree()
+}
+
 #[test]
 fn a_long_permission_action_wraps_instead_of_losing_the_pane_name() {
     let directory = tempfile::tempdir().unwrap();
@@ -237,33 +266,7 @@ fn a_long_permission_action_wraps_instead_of_losing_the_pane_name() {
     .unwrap();
     futures::executor::block_on(ready.receive()).unwrap();
     let height = |width| {
-        let runtime = runtime.clone();
-        let window = TestA11yWindow::open(
-            size(px(width), px(600.)),
-            |cx| {
-                cx.set_global(crate::i18n::LocaleState::default());
-                cx.set_global(OnboardingPreview {
-                    step: Some(Step::Permissions),
-                    state: State {
-                        system_audio: Access::Denied,
-                        ..State::default()
-                    },
-                });
-            },
-            move |window, cx| {
-                let mut view = OnboardingView::new(
-                    Arc::new(crate::product::services::UnavailableServices),
-                    None,
-                    runtime,
-                    window,
-                    cx,
-                );
-                view.steps = steps(true);
-                view
-            },
-        );
-        window
-            .draw_tree()
+        permissions_tree(&runtime, width)
             .find(Role::Button, "Open System Audio in System Settings")
             .raw()
             .bounds()
@@ -271,6 +274,27 @@ fn a_long_permission_action_wraps_instead_of_losing_the_pane_name() {
             .height()
     };
     assert!(height(300.) > height(910.));
+
+    futures::executor::block_on(runtime.shutdown()).unwrap();
+}
+
+#[test]
+fn a_long_welcome_title_wraps_instead_of_leaving_the_window() {
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("library.sqlite"),
+    })
+    .unwrap();
+    futures::executor::block_on(ready.receive()).unwrap();
+    let steps_top = |width| {
+        permissions_tree(&runtime, width)
+            .find(Role::Heading, "Start with permissions")
+            .raw()
+            .bounds()
+            .unwrap()
+            .y0
+    };
+    assert!(steps_top(300.) > steps_top(910.));
 
     futures::executor::block_on(runtime.shutdown()).unwrap();
 }
