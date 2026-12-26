@@ -16,6 +16,8 @@ use markdown::{
     message::Message,
 };
 
+const MAX_ORDERED_NUMBER: &str = "999999999";
+
 impl Handle for ListItem {
     fn handle(
         &self,
@@ -44,6 +46,11 @@ impl Handle for ListItem {
                     }
                 } else {
                     bullet = format!("{}{}", bullet_number, bullet);
+                }
+
+                let digits = bullet.len() - 1;
+                if digits > MAX_ORDERED_NUMBER.len() {
+                    bullet.replace_range(..digits, MAX_ORDERED_NUMBER);
                 }
             }
         }
