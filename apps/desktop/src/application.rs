@@ -142,7 +142,7 @@ pub struct ApplicationView {
     background_cancel: desktop_runtime::CancellationToken,
     lifecycle: lifecycle::Lifecycle,
     toasts: Entity<toasts::Toasts>,
-    capture_notice: Option<SessionId>,
+    capture_notice: Option<(SessionId, bool)>,
     closing: bool,
     drain_timed_out: bool,
     drained: bool,
@@ -1077,7 +1077,7 @@ impl ApplicationView {
                 crate::telemetry::track("recording_started", &[("provider", provider)]);
                 if let Some(setup) = *setup {
                     self.recording_without_transcript(setup, cx);
-                    self.capture_notice = Some(session.clone());
+                    self.capture_notice = Some((session.clone(), true));
                 }
                 if let Some(substituted) = *substituted {
                     toasts::localized_info(
@@ -1098,7 +1098,7 @@ impl ApplicationView {
                 transcribed,
             } => {
                 lock::capture_ended(session, cx);
-                self.capture_notice.take_if(|notice| notice == session);
+                self.drop_capture_notice(std::slice::from_ref(session), cx);
                 if *transcribed {
                     self.workspace
                         .update(cx, |workspace, cx| workspace.finish_abandoned(session, cx));
@@ -1117,14 +1117,15 @@ impl ApplicationView {
         };
         self.remember_recording(&session, cx);
         lock::capture_ended(&session, cx);
-        let setup = setup.filter(|_| self.capture_notice.as_ref() == Some(&session));
+        let setup = setup.filter(|_| {
+            self.capture_notice
+                .as_ref()
+                .is_some_and(|(notice, _)| *notice == session)
+        });
         let audio_stopped_at_ms = match outcome {
             Ok(audio_stopped_at_ms) => *audio_stopped_at_ms,
             Err((stage, error)) => {
-                if self.capture_notice.as_ref() == Some(&session) {
-                    self.recording_without_transcript_failed(cx);
-                    self.capture_notice = None;
-                }
+                self.drop_capture_notice(std::slice::from_ref(&session), cx);
                 let properties = crate::telemetry::failure_properties(error, stage);
                 crate::telemetry::track("recording_failed", &properties);
                 if *background {
@@ -1781,6 +1782,7 @@ impl ApplicationView {
                     self.editor_subscriptions.clear();
                     self.editor = None;
                 }
+                self.drop_capture_notice(ids, cx);
                 self.close_note_windows(ids, cx);
                 cx.notify();
             }

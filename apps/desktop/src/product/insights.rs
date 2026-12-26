@@ -396,9 +396,16 @@ impl InsightsView {
         .detach();
     }
 
-    fn range_filter(&self, colors: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+    fn range_filter(
+        &self,
+        narrow: bool,
+        colors: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         div()
+            .max_w_full()
             .flex()
+            .flex_wrap()
             .gap_1()
             .p_1()
             .rounded(radius::FULL)
@@ -415,7 +422,7 @@ impl InsightsView {
                     let text = i18n::t(label, cx);
                     div()
                         .id(label)
-                        .px_3()
+                        .when_else(narrow, |view| view.px_2(), |view| view.px_3())
                         .py(px(6.))
                         .rounded(radius::FULL)
                         .text_xs()
@@ -456,7 +463,7 @@ fn panel(colors: &Theme) -> gpui::Div {
         .border_color(colors.border)
 }
 
-fn patterns(stats: &Stats, colors: &Theme, cx: &gpui::App) -> gpui::Div {
+fn patterns(stats: &Stats, narrow: bool, colors: &Theme, cx: &gpui::App) -> gpui::Div {
     let peak = stats
         .weekdays
         .iter()
@@ -520,6 +527,7 @@ fn patterns(stats: &Stats, colors: &Theme, cx: &gpui::App) -> gpui::Div {
     let figure = |label: SharedString, value: SharedString, note: SharedString| {
         panel(colors)
             .flex_1()
+            .min_w_0()
             .p_4()
             .flex()
             .flex_col()
@@ -551,6 +559,8 @@ fn patterns(stats: &Stats, colors: &Theme, cx: &gpui::App) -> gpui::Div {
                 )
                 .child(
                     div()
+                        .flex_1()
+                        .min_w_0()
                         .flex()
                         .flex_col()
                         .gap_2()
@@ -583,7 +593,7 @@ fn patterns(stats: &Stats, colors: &Theme, cx: &gpui::App) -> gpui::Div {
                             .items_baseline()
                             .justify_between()
                             .gap_2()
-                            .child(heading(i18n::t("Your week at a glance", cx)))
+                            .child(heading(i18n::t("Your week at a glance", cx)).min_w_0())
                             .child(small(
                                 i18n::tf(
                                     "Conversations: {total}",
@@ -633,6 +643,7 @@ fn patterns(stats: &Stats, colors: &Theme, cx: &gpui::App) -> gpui::Div {
                 view.child(
                     div()
                         .flex()
+                        .when(narrow, |view| view.flex_col())
                         .gap_3()
                         .child(figure(
                             i18n::t_shared("Typical conversation length", cx),
@@ -664,6 +675,10 @@ fn patterns(stats: &Stats, colors: &Theme, cx: &gpui::App) -> gpui::Div {
         )))
 }
 
+fn content_width(window: &Window) -> gpui::Pixels {
+    window.viewport_size().width - super::navigation_width() - px(40.)
+}
+
 fn more_activity(locale: &str) -> &'static str {
     let quantity = i18n::t_resolved_for(locale, "More activity");
     if quantity.locale == i18n::resolve_display_locale(locale) {
@@ -673,7 +688,13 @@ fn more_activity(locale: &str) -> &'static str {
     }
 }
 
-fn heatmap(stats: &Stats, monday: bool, colors: &Theme) -> gpui::Div {
+fn heatmap(
+    stats: &Stats,
+    monday: bool,
+    colors: &Theme,
+    window: &Window,
+    cx: &gpui::App,
+) -> gpui::Div {
     let shades: [Hsla; 5] = [
         colors.muted,
         colors.foreground.opacity(0.2),
@@ -684,75 +705,115 @@ fn heatmap(stats: &Stats, monday: bool, colors: &Theme) -> gpui::Div {
     let weeks = stats.days.chunks(7).collect::<Vec<_>>();
     let short = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
     let first = u32::from(monday);
-    let mut previous_month = None;
-    let months = weeks.iter().map(|week| {
-        let month = week[0].0.month();
-        let label = (previous_month != Some(month)).then(|| week[0].0.format("%b").to_string());
-        previous_month = Some(month);
-        div()
-            .flex_1()
-            .min_w_0()
-            .overflow_hidden()
-            .whitespace_nowrap()
-            .child(label.unwrap_or_default())
-    });
+    let width = f32::from(content_width(window)) - 40. + 3.;
+    let rows = (weeks.len() as f32 * 7.9 / width).ceil().max(1.) as usize;
+    let columns = weeks.len().div_ceil(rows);
+    let pitch = width / columns as f32;
+    let label_width = |label: &str| {
+        let run = gpui::TextRun {
+            len: label.len(),
+            font: gpui::font(crate::ui::theme::system_font(cx)),
+            color: colors.muted_foreground,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        window
+            .text_system()
+            .shape_line(label.to_owned().into(), px(10.), &[run], None)
+            .width
+    };
+    let month_label = |weeks: &[&[(NaiveDate, usize)]], column: usize| {
+        let month = weeks.get(column)?[0].0.month();
+        if column > 0 && weeks[column - 1][0].0.month() == month {
+            return None;
+        }
+        let label = weeks[column][0].0.format("%b").to_string();
+        let next = weeks[column..]
+            .iter()
+            .position(|week| week[0].0.month() != month);
+        next.is_none_or(|next| label_width(&label) + px(3.) <= px(next as f32 * pitch))
+            .then_some(label)
+    };
     div()
-        .child(
+        .flex()
+        .flex_col()
+        .gap_4()
+        .children(weeks.chunks(columns).enumerate().map(|(row, weeks)| {
             div()
-                .mb_2()
-                .ml(px(40.))
-                .flex()
-                .gap(px(3.))
-                .text_size(px(10.))
-                .text_color(colors.muted_foreground)
-                .children(months),
-        )
-        .child(
-            div()
-                .flex()
-                .gap_2()
                 .child(
                     div()
-                        .w(px(32.))
-                        .flex_shrink_0()
+                        .mb_2()
+                        .ml(px(40.))
                         .flex()
-                        .flex_col()
                         .gap(px(3.))
-                        .text_size(px(9.))
+                        .text_size(px(10.))
                         .text_color(colors.muted_foreground)
-                        .children((0..7).map(|row| {
-                            div().flex_1().flex().items_center().child(if row % 2 == 1 {
-                                short[((row + first) % 7) as usize]
-                            } else {
-                                ""
-                            })
+                        .children((0..columns).map(|column| {
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .whitespace_nowrap()
+                                .child(month_label(weeks, column).unwrap_or_default())
                         })),
                 )
                 .child(
                     div()
-                        .flex_1()
                         .flex()
-                        .gap(px(3.))
-                        .children(weeks.iter().map(|week| {
+                        .gap_2()
+                        .child(
                             div()
-                                .flex_1()
+                                .w(px(32.))
+                                .flex_shrink_0()
                                 .flex()
                                 .flex_col()
                                 .gap(px(3.))
-                                .children(week.iter().map(|(_, count)| {
+                                .text_size(px(9.))
+                                .line_height(px(10.))
+                                .text_color(colors.muted_foreground)
+                                .children((0..7).map(|day| {
                                     div()
-                                        .w_full()
+                                        .debug_selector(|| format!("insights-weekday-{row}-{day}"))
                                         .h(px(10.))
-                                        .rounded(radius::XS)
-                                        .bg(shades[(*count).min(4)])
-                                }))
-                        })),
-                ),
-        )
+                                        .child(if day % 2 == 1 {
+                                            short[((day + first) % 7) as usize]
+                                        } else {
+                                            ""
+                                        })
+                                })),
+                        )
+                        .child(div().flex_1().min_w_0().flex().gap(px(3.)).children(
+                            (0..columns).map(|column| {
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(3.))
+                                    .children(weeks.get(column).into_iter().flat_map(|week| {
+                                        week.iter().enumerate().map(move |(day, (_, count))| {
+                                            let index = (row * columns + column) * 7 + day;
+                                            div()
+                                                .debug_selector(|| format!("insights-day-{index}"))
+                                                .w_full()
+                                                .h(px(10.))
+                                                .rounded(radius::XS)
+                                                .bg(shades[(*count).min(4)])
+                                        })
+                                    }))
+                            }),
+                        )),
+                )
+        }))
 }
 
 impl InsightsView {
-    fn badge_collection(&self, colors: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn badge_collection(
+        &self,
+        colors: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         let small = |text: SharedString| {
             div()
                 .text_xs()
@@ -829,6 +890,7 @@ impl InsightsView {
                 )
         });
         let try_again = i18n::t_resolved("Try again", cx);
+        let columns = ((f32::from(content_width(window)) + 12.) / 120.).clamp(1., 3.) as u16;
         div()
             .flex()
             .flex_col()
@@ -842,6 +904,7 @@ impl InsightsView {
                     .gap_2()
                     .child(
                         div()
+                            .min_w_0()
                             .flex()
                             .flex_col()
                             .gap_1()
@@ -863,7 +926,7 @@ impl InsightsView {
                         .into(),
                     )),
             )
-            .child(div().grid().grid_cols(3).gap_3().children(cards))
+            .child(div().grid().grid_cols(columns).gap_3().children(cards))
             .child(small(i18n::t_shared(
                 "Collected badges stay yours on this device, even when you delete a note or take a break. Imported transcripts count; the welcome demo doesn't.",
                 cx,
@@ -1050,6 +1113,7 @@ impl Render for InsightsView {
             Some(Ok(records)) => records,
         };
         let stats = summarize(records, Utc::now(), self.zone, self.monday, self.range);
+        let narrow = window.viewport_size().width < px(640.);
         let small = |text: SharedString| {
             div()
                 .text_xs()
@@ -1076,29 +1140,36 @@ impl Render for InsightsView {
                 .child(
                     div()
                         .flex()
+                        .flex_wrap()
                         .items_center()
                         .justify_between()
                         .gap_3()
                         .child(heading(i18n::t("Overview", cx)))
-                        .child(self.range_filter(&colors, cx)),
+                        .child(self.range_filter(narrow, &colors, cx)),
                 )
                 .child(
                     div()
                         .flex()
+                        .when(narrow, |view| view.flex_col())
                         .gap_3()
                         .children(metrics.into_iter().map(|(label, value)| {
-                            panel(&colors).flex_1().p_4().child(small(label)).child(
-                                div()
-                                    .mt_2()
-                                    .text_3xl()
-                                    .line_height(px(36.))
-                                    .font_weight(crate::ui::theme::MEDIUM)
-                                    .child(value),
-                            )
+                            panel(&colors)
+                                .flex_1()
+                                .min_w_0()
+                                .p_4()
+                                .child(small(label))
+                                .child(
+                                    div()
+                                        .mt_2()
+                                        .text_3xl()
+                                        .line_height(px(36.))
+                                        .font_weight(crate::ui::theme::MEDIUM)
+                                        .child(value),
+                                )
                         })),
                 ),
         )
-        .child(patterns(&stats, &colors, cx))
+        .child(patterns(&stats, narrow, &colors, cx))
         .child(
             div()
                 .flex()
@@ -1111,7 +1182,7 @@ impl Render for InsightsView {
                         .items_baseline()
                         .justify_between()
                         .gap_2()
-                        .child(heading(i18n::t("Activity over the past year", cx)))
+                        .child(heading(i18n::t("Activity over the past year", cx)).min_w_0())
                         .child(small(
                             i18n::tf(
                                 "Weekly streak: {0}",
@@ -1121,7 +1192,7 @@ impl Render for InsightsView {
                             .into(),
                         )),
                 )
-                .child(heatmap(&stats, self.monday, &colors))
+                .child(heatmap(&stats, self.monday, &colors, window, cx))
                 .child(
                     div()
                         .flex()
@@ -1131,12 +1202,16 @@ impl Render for InsightsView {
                         .gap_3()
                         .text_xs()
                         .text_color(colors.muted_foreground)
-                        .child(i18n::t("Every conversation adds to your story.", cx))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .child(i18n::t("Every conversation adds to your story.", cx)),
+                        )
                         .child(
                             div()
                                 .flex()
                                 .items_center()
-                                .gap(px(6.))
+                                .gap(px(if narrow { 3. } else { 6. }))
                                 .child(i18n::t("Less", cx))
                                 .children([0., 0.2, 0.4, 0.6, 0.8].into_iter().map(|alpha| {
                                     div().size(px(10.)).rounded(radius::XS).bg(if alpha == 0. {
@@ -1149,7 +1224,7 @@ impl Render for InsightsView {
                         ),
                 ),
         )
-        .child(self.badge_collection(&colors, cx))
+        .child(self.badge_collection(&colors, window, cx))
         .child(small(i18n::t_shared(
             "Includes imported transcripts. Deleted conversations are excluded.",
             cx,
@@ -1181,6 +1256,37 @@ mod tests {
         }
         for locale in ["ru", "zh"] {
             assert_ne!(more_activity(locale), "More");
+        }
+    }
+
+    #[gpui::test]
+    fn narrow_settings_keep_every_week_readable_beside_its_weekday(cx: &mut gpui::TestAppContext) {
+        struct Grid(Stats);
+        impl Render for Grid {
+            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .pl(crate::product::navigation_width() + px(20.))
+                    .pr(px(20.))
+                    .child(heatmap(&self.0, false, &theme(window), window, cx))
+            }
+        }
+
+        cx.update(crate::ui::theme::UiFonts::init);
+        let now = Utc.timestamp_millis_opt(at("2026-12-26", 12)).unwrap();
+        let (_, cx) =
+            cx.add_window_view(|_, _| Grid(summarize(&[], now, Tz::UTC, false, Range::All)));
+        for width in [427., 500., 725., 910.] {
+            cx.simulate_resize(gpui::size(px(width), px(900.)));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let mut bounds = |selector| cx.debug_bounds(selector).unwrap();
+            for week in [bounds("insights-day-0"), bounds("insights-day-370")] {
+                assert!(week.size.width >= px(4.), "{width}: {week:?}");
+                assert!(week.right() <= px(width - 20.), "{width}: {week:?}");
+            }
+            assert_eq!(
+                bounds("insights-weekday-0-5").center().y,
+                bounds("insights-day-5").center().y,
+            );
         }
     }
 

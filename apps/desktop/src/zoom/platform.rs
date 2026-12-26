@@ -150,6 +150,7 @@ struct ZoomWindow {
     native: Box<dyn PlatformWindow>,
     factor: Factor,
     content_size: Rc<Cell<Size<Pixels>>>,
+    resized: Option<Rc<Cell<bool>>>,
     dialog_parent: Rc<crate::platform::os::DialogParentGuard>,
     #[cfg(not(target_os = "macos"))]
     appearance: Rc<AppearanceState>,
@@ -317,6 +318,7 @@ impl Platform for ZoomPlatform {
             options.bounds.size = options.bounds.size.max(&minimum);
             self.min_sizes.borrow_mut().push((handle, base));
         }
+        let resized = (options.kind == gpui::WindowKind::PopUp).then(Rc::default);
         #[cfg(target_os = "windows")]
         let panel = (options.kind == gpui::WindowKind::PopUp && !options.focus && options.show)
             .then(|| {
@@ -362,6 +364,7 @@ impl Platform for ZoomPlatform {
             content_size: Rc::new(Cell::new(native.content_size())),
             native,
             factor: self.factor.clone(),
+            resized,
             dialog_parent,
             #[cfg(not(target_os = "macos"))]
             appearance: self.appearance.clone(),
@@ -884,8 +887,12 @@ impl PlatformWindow for ZoomWindow {
     fn on_resize(&self, mut callback: Box<dyn FnMut(Size<Pixels>, f32)>) {
         let factor = self.factor.clone();
         let content_size = self.content_size.clone();
+        let resized = self.resized.clone();
         self.native.on_resize(Box::new(move |size, scale| {
             content_size.set(size);
+            if let Some(resized) = &resized {
+                resized.set(true);
+            }
             let factor = factor.get();
             callback(size.map(|length| length / factor), scale * factor)
         }))
@@ -1061,7 +1068,10 @@ impl PlatformWindow for ZoomWindow {
     }
 
     fn on_request_frame(&self, callback: Box<dyn FnMut(RequestFrameOptions)>) {
-        self.native.on_request_frame(callback)
+        self.native.on_request_frame(match &self.resized {
+            Some(resized) => present_resizes(resized.clone(), callback),
+            None => callback,
+        })
     }
 
     fn on_active_status_change(&self, mut callback: Box<dyn FnMut(bool)>) {
@@ -1349,6 +1359,16 @@ impl PlatformWindow for ZoomWindow {
     }
 }
 
+fn present_resizes(
+    resized: Rc<Cell<bool>>,
+    mut callback: Box<dyn FnMut(RequestFrameOptions)>,
+) -> Box<dyn FnMut(RequestFrameOptions)> {
+    Box::new(move |mut options| {
+        options.require_presentation |= resized.take();
+        callback(options)
+    })
+}
+
 #[cfg(target_os = "linux")]
 fn is_linux_portal_missing(error: &anyhow::Error) -> bool {
     let text = format!("{error:#}").to_lowercase();
@@ -1459,6 +1479,23 @@ mod tests {
             scroll(Engine::WebKit, trackpad, false),
             point(px(0.), px(-7.5))
         );
+    }
+
+    #[test]
+    fn a_resized_panel_draws_its_next_frame_without_waiting_for_the_frame_limit() {
+        let resized = Rc::new(Cell::new(false));
+        let required = Rc::new(RefCell::new(Vec::new()));
+        let mut request_frame = present_resizes(resized.clone(), {
+            let required = required.clone();
+            Box::new(move |options| required.borrow_mut().push(options.require_presentation))
+        });
+
+        request_frame(RequestFrameOptions::default());
+        resized.set(true);
+        request_frame(RequestFrameOptions::default());
+        request_frame(RequestFrameOptions::default());
+
+        assert_eq!(*required.borrow(), [false, true, false]);
     }
 
     #[test]

@@ -26,6 +26,7 @@ use crate::{
         components::{Button, ButtonVariant},
         input::{InputEvent, TextInput},
         theme::{MEDIUM, Theme, monospace_font, radius, theme},
+        wrapped_text::wrapped_text,
     },
     workspace::resource_list as list,
 };
@@ -676,7 +677,7 @@ fn small_text(text: impl Into<SharedString>, color: gpui::Hsla) -> Div {
         .text_xs()
         .line_height(px(16.))
         .text_color(color)
-        .child(text.into())
+        .child(wrapped_text(text))
 }
 
 impl SyncView {
@@ -910,22 +911,24 @@ impl SyncView {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .justify_between()
                     .gap_4()
-                    .child(small_text(
-                        i18n::t("Keep notes current automatically.", cx),
-                        colors.muted_foreground,
-                    ))
                     .child(
-                        button(
-                            "sync-now",
+                        small_text(
+                            i18n::t("Keep notes current automatically.", cx),
+                            colors.muted_foreground,
+                        )
+                        .flex_1()
+                        .min_w(px(128.)),
+                    )
+                    .child(
+                        controls::wrapping_label(
+                            Button::new("sync-now", ButtonVariant::Outline, colors)
+                                .icon("product/RefreshIcon.svg", 14.)
+                                .disabled(!sync_now_enabled),
                             i18n::t("Sync now", cx),
-                            Variant::Outline,
-                            true,
-                            Some("product/RefreshIcon.svg"),
-                            sync_now_enabled,
-                            colors,
                         )
                         .when(sync_now_enabled, |view| {
                             view.on_click(cx.listener(|this, _, _, cx| {
@@ -1001,12 +1004,13 @@ impl SyncView {
                     .hover(move |style| style.bg(hover))
                     .child(
                         div()
+                            .min_w_0()
                             .child(
                                 div()
                                     .text_xs()
                                     .line_height(px(16.))
                                     .font(crate::ui::theme::heading_font())
-                                    .child(i18n::t("Sync log", cx)),
+                                    .child(wrapped_text(i18n::t("Sync log", cx))),
                             )
                             .child(
                                 div()
@@ -1014,10 +1018,10 @@ impl SyncView {
                                     .text_size(px(11.))
                                     .line_height(px(16.))
                                     .text_color(colors.muted_foreground)
-                                    .child(i18n::t(
+                                    .child(wrapped_text(i18n::t(
                                         "Recent CloudSync entries from the app log.",
                                         cx,
-                                    )),
+                                    ))),
                             ),
                     )
                     .child(
@@ -1080,6 +1084,7 @@ impl SyncView {
         let header = div()
             .mb_4()
             .flex()
+            .flex_wrap()
             .items_center()
             .justify_between()
             .gap_4()
@@ -1095,21 +1100,15 @@ impl SyncView {
                     })),
             )
             .child(
-                div().flex().items_center().gap_2().child(
-                    button(
-                        "add-device",
-                        i18n::t("Add device", cx),
-                        Variant::Outline,
-                        true,
-                        Some("product/PlusIcon.svg"),
-                        true,
-                        colors,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.add_device = true;
-                        cx.notify();
-                    })),
-                ),
+                controls::wrapping_label(
+                    Button::new("add-device", ButtonVariant::Outline, colors)
+                        .icon("product/PlusIcon.svg", 14.),
+                    i18n::t("Add device", cx),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.add_device = true;
+                    cx.notify();
+                })),
             );
         let title = |name: Option<&str>, current: bool, cx: &Context<Self>| {
             div()
@@ -1143,12 +1142,12 @@ impl SyncView {
         };
         let disconnect = |device: Arc<str>, cx: &mut Context<Self>| {
             let spinning = matches!(&self.pending, Some(Pending::Remove(fp)) if fp == &device);
-            Button::new(format!("disconnect-{device}"), ButtonVariant::Ghost, colors)
+            let button = Button::new(format!("disconnect-{device}"), ButtonVariant::Ghost, colors)
                 .text_color(colors.muted_foreground)
                 .when(spinning, |view| {
                     view.child(spinner(14., colors.muted_foreground))
-                })
-                .label(i18n::t("Disconnect", cx))
+                });
+            controls::wrapping_label(button, i18n::t("Disconnect", cx))
                 .disabled(any_pending)
                 .a11y_disabled(any_pending)
                 .when(!any_pending, |view| {
@@ -1173,22 +1172,19 @@ impl SyncView {
                     .px_4()
                     .py_3()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .justify_between()
                     .gap_3()
-                    .child(small_text(
-                        i18n::t("Could not load your devices.", cx),
-                        red(),
-                    ))
                     .child(
-                        button(
-                            "devices-retry",
+                        small_text(i18n::t("Could not load your devices.", cx), red())
+                            .flex_1()
+                            .min_w(px(128.)),
+                    )
+                    .child(
+                        controls::wrapping_label(
+                            Button::new("devices-retry", ButtonVariant::Outline, colors),
                             i18n::t("Retry", cx),
-                            Variant::Outline,
-                            true,
-                            None,
-                            true,
-                            colors,
                         )
                         .on_click(cx.listener(|this, _, _, cx| this.load_devices(cx))),
                     )
@@ -1210,11 +1206,12 @@ impl SyncView {
                             .px_4()
                             .py_3()
                             .flex()
+                            .flex_wrap()
                             .items_center()
                             .gap_3()
                             .child(
                                 div()
-                                    .min_w_0()
+                                    .min_w(px(128.))
                                     .flex_1()
                                     .child(title(device.name.as_deref(), current, cx))
                                     .child(
