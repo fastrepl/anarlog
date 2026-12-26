@@ -1686,12 +1686,21 @@ impl WorkspaceView {
             self.pending_create = Some((listen, created, folder));
             cx.notify();
             cx.spawn(async move |this, cx| {
-                let saved = matches!(saved.await, Ok(Ok(())));
+                let saved = saved.await;
                 let _ = this.update(cx, |this, cx| {
-                    if let Some((listen, created, folder)) = this.pending_create.take()
-                        && saved
-                    {
-                        this.create_note(listen, created, folder, cx);
+                    let Some((listen, created, folder)) = this.pending_create.take() else {
+                        return;
+                    };
+                    match saved {
+                        Ok(Ok(())) => this.create_note(listen, created, folder, cx),
+                        Ok(Err(error))
+                            if listen
+                                && !matches!(error, ServiceError::Cancelled)
+                                && this.can_record(cx) =>
+                        {
+                            this.recording_missed(cx)
+                        }
+                        _ => {}
                     }
                 });
             })
@@ -2734,6 +2743,57 @@ pub(super) mod tests {
                 !cx.update(|_, cx| toasts::is_showing(RECORDING_MISSED, cx)),
                 "{leave}"
             );
+            let _ = futures::executor::block_on(runtime.shutdown());
+        }
+    }
+
+    #[gpui::test]
+    fn a_title_that_cannot_be_saved_says_the_waiting_recording_did_not_start(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        for listen in [true, false] {
+            let directory = tempfile::tempdir().unwrap();
+            let (runtime, workspace, _, cx) = shortcut_workspace(cx, directory.path());
+            cx.update(|_, cx| toasts::install(cx));
+            let (started, _started) = recordings_started(&workspace, cx);
+            let create = |listen, cx: &mut gpui::VisualTestContext| {
+                workspace.update(cx, |workspace, cx| {
+                    workspace.create_note(listen, None, "".into(), cx)
+                });
+                settle(cx, |cx| {
+                    workspace.read_with(cx, |w, cx| w.visible_session(cx).is_some())
+                });
+                workspace
+                    .read_with(cx, |w, cx| w.visible_session(cx))
+                    .unwrap()
+            };
+            let last = create(false, cx);
+            workspace.update(cx, |workspace, cx| {
+                workspace.note.update(cx, |note, cx| {
+                    note.edit_title_draft("Last meeting".into(), cx)
+                })
+            });
+            run_sql(
+                &runtime,
+                "CREATE TRIGGER refuse_rename BEFORE UPDATE OF title ON sessions
+                 BEGIN SELECT RAISE(ABORT, 'disk is full'); END",
+            );
+            assert_eq!(create(listen, cx), last);
+            assert!(workspace.read_with(cx, |w, cx| w.note.read(cx).has_unsaved_title(cx)));
+            assert_eq!(*started.borrow(), []);
+            assert_eq!(
+                cx.update(|_, cx| toasts::is_showing(RECORDING_MISSED, cx)),
+                listen
+            );
+            run_sql(&runtime, "DROP TRIGGER refuse_rename");
+            let next = create(listen, cx);
+            assert_ne!(next, last);
+            assert_eq!(stored_title(&runtime, &last), "Last meeting");
+            assert_eq!(
+                *started.borrow(),
+                if listen { vec![next] } else { Vec::new() }
+            );
+            assert!(!cx.update(|_, cx| toasts::is_showing(RECORDING_MISSED, cx)));
             let _ = futures::executor::block_on(runtime.shutdown());
         }
     }
