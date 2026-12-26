@@ -637,6 +637,7 @@ pub(crate) fn hover_label(
     let hovered = hovered.into();
     div()
         .relative()
+        .min_w_0()
         .flex()
         .flex_col()
         .items_center()
@@ -656,7 +657,7 @@ pub(crate) fn hover_label(
                 .items_center()
                 .justify_center()
                 .group_hover(group.clone(), |style| style.invisible())
-                .child(idle),
+                .child(div().min_w_0().truncate().child(idle)),
         )
         .child(
             div()
@@ -667,7 +668,7 @@ pub(crate) fn hover_label(
                 .justify_center()
                 .invisible()
                 .group_hover(group, |style| style.visible())
-                .child(hovered),
+                .child(div().min_w_0().truncate().child(hovered)),
         )
 }
 
