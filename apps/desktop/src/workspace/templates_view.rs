@@ -2910,6 +2910,15 @@ mod tests {
         }
         cx.simulate_keystrokes("escape");
         assert_eq!(route(cx), Route::Home);
+        workspace.update(cx, |w, cx| w.open_route(Route::Templates, false, cx));
+        view.update_in(cx, |view, window, cx| view.share(window, cx));
+        workspace.update_in(cx, |w, window, cx| {
+            w.open_route(Route::Calendar, false, cx);
+            w.focus.focus(window, cx);
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.simulate_keystrokes("escape");
+        assert_ne!(route(cx), Route::Calendar);
         block_on(runtime.shutdown()).unwrap();
     }
 
