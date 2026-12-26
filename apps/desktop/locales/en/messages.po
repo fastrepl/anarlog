@@ -7491,6 +7491,11 @@ msgstr "{0} is verified."
 msgid "{0} minutes before start"
 msgstr "{0} minutes before start"
 
+#: src/meeting/schedule/auto_stop.rs
+#: src/platform/notifications.rs
+msgid "Anarlog will stop listening in {seconds} seconds."
+msgstr "Anarlog will stop listening in {seconds} seconds."
+
 #: src/meeting/config.rs
 msgid "{0} The audio is saved, so you can transcribe it after the meeting."
 msgstr "{0} The audio is saved, so you can transcribe it after the meeting."
@@ -7506,3 +7511,325 @@ msgstr "Meeting chat capture needs the desktop accessibility bus"
 #: src/product/services.rs
 msgid "Share meeting"
 msgstr "Share meeting"
+
+#: src/application/meeting_schedule.rs
+msgid "A participant declined recording. Anarlog stopped listening."
+msgstr "A participant declined recording. Anarlog stopped listening."
+
+#: src/application/account_refresh.rs
+msgid "Account refresh: {error}"
+msgstr "Account refresh: {error}"
+
+#: src/application.rs
+msgid "Anarlog retries after an update, or you can discard its unrecovered audio."
+msgstr "Anarlog retries after an update, or you can discard its unrecovered audio."
+
+#: src/application.rs
+msgid "Anarlog retries at the next launch, or you can discard its unrecovered audio."
+msgstr "Anarlog retries at the next launch, or you can discard its unrecovered audio."
+
+#: src/workspace/shell.rs
+msgid "Calendar events failed: {error}"
+msgstr "Calendar events failed: {error}"
+
+#: src/workspace/automations/view.rs
+msgid "Choosing a Google Drive folder is not available in this app yet"
+msgstr "Choosing a Google Drive folder is not available in this app yet"
+
+#: src/product/account_view.rs
+msgid "Cloud sign-in needs VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY at build or run time."
+msgstr "Cloud sign-in needs VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY at build or run time."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Could not add participant: {error}"
+msgstr "Could not add participant: {error}"
+
+#: src/workspace/shell.rs
+msgid "Could not delete event: {error}"
+msgstr "Could not delete event: {error}"
+
+#: src/workspace/shell.rs
+msgid "Could not move the note: {error}"
+msgstr "Could not move the note: {error}"
+
+#: src/workspace/shell.rs
+msgid "Could not open event: {error}"
+msgstr "Could not open event: {error}"
+
+#: src/workspace/shell.rs
+msgid "Could not open the destination. The current tab is unchanged."
+msgstr "Could not open the destination. The current tab is unchanged."
+
+#: src/workspace/shell.rs
+msgid "Could not open the isolated library: {error}"
+msgstr "Could not open the isolated library: {error}"
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Could not remove participant: {error}"
+msgstr "Could not remove participant: {error}"
+
+#: src/workspace/contacts/mod.rs
+msgid "Could not save the contact: {error}"
+msgstr "Could not save the contact: {error}"
+
+#: src/workspace/templates_view.rs
+msgid "Could not save the template: {error}"
+msgstr "Could not save the template: {error}"
+
+#: src/workspace/undo_delete.rs
+msgid "Could not save this note's latest edits, so it was not deleted."
+msgstr "Could not save this note's latest edits, so it was not deleted."
+
+#: src/workspace/shell.rs
+msgid "Could not show note folder: {error}"
+msgstr "Could not show note folder: {error}"
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Could not update default template: {error}"
+msgstr "Could not update default template: {error}"
+
+#: src/workspace/templates_view.rs
+msgid "Could not update templates: {error}"
+msgstr "Could not update templates: {error}"
+
+#: src/meeting/schedule/auto_stop.rs
+msgid "Did your meeting end?"
+msgstr "Did your meeting end?"
+
+#: src/editor/transcript.rs
+msgid "Draft copied to clipboard"
+msgstr "Draft copied to clipboard"
+
+#: src/application/lifecycle.rs
+msgid "Failed to check for updates: {error}"
+msgstr "Failed to check for updates: {error}"
+
+#: src/application/lifecycle.rs
+msgid "Failed to download update: {error}"
+msgstr "Failed to download update: {error}"
+
+#: src/application/lifecycle.rs
+msgid "Failed to install update: {error}"
+msgstr "Failed to install update: {error}"
+
+#: src/application/automation.rs
+#: src/application/lifecycle.rs
+msgid "Finish pending work before starting capture."
+msgstr "Finish pending work before starting capture."
+
+#: src/workspace/shell.rs
+msgid "Finish resolving or restoring this note before changing tabs."
+msgstr "Finish resolving or restoring this note before changing tabs."
+
+#: src/workspace/shell.rs
+msgid "Finish resolving or restoring this note before deleting it."
+msgstr "Finish resolving or restoring this note before deleting it."
+
+#: src/meeting/automation/notify.rs
+msgid "Ignore it"
+msgstr "Ignore it"
+
+#: src/meeting/automation/notify.rs
+msgid "Ignore them"
+msgstr "Ignore them"
+
+#: src/chat/composer.rs
+msgid "Images must be 8 MB or smaller."
+msgstr "Images must be 8 MB or smaller."
+
+#: src/application/lock.rs
+msgid "Interrupted recording recovery failed: {error}"
+msgstr "Interrupted recording recovery failed: {error}"
+
+#: src/workspace/shell.rs
+msgid "Library refresh failed: {error}. Previous notes retained."
+msgstr "Library refresh failed: {error}. Previous notes retained."
+
+#: src/workspace/shell.rs
+msgid "Library watch failed: {error}"
+msgstr "Library watch failed: {error}"
+
+#: src/workspace/open_note.rs
+msgid "Memo copied to clipboard"
+msgstr "Memo copied to clipboard"
+
+#: src/product/cloud/device_approval_view.rs
+msgid "New device approved"
+msgstr "New device approved"
+
+#: src/workspace/undo_delete.rs
+msgid "Note deleted, but its shared link could not be removed."
+msgstr "Note deleted, but its shared link could not be removed."
+
+#: src/application/lifecycle.rs
+#: src/workspace/shell.rs
+msgid "Note not created: {error}"
+msgstr "Note not created: {error}"
+
+#: src/application/recording_reminder.rs
+msgid "Recording check timed out. Click Record to start manually."
+msgstr "Recording check timed out. Click Record to start manually."
+
+#: src/workspace/shell.rs
+msgid "Save or restore unsaved edits before closing or changing tabs."
+msgstr "Save or restore unsaved edits before closing or changing tabs."
+
+#: src/workspace/shell.rs
+msgid "Stop recording and finish saving before closing the window."
+msgstr "Stop recording and finish saving before closing the window."
+
+#: src/workspace/shell.rs
+msgid "Stop the recording before moving this note."
+msgstr "Stop the recording before moving this note."
+
+#: src/application.rs
+msgid "The interrupted recording could not be discarded: {error}"
+msgstr "The interrupted recording could not be discarded: {error}"
+
+#: src/application.rs
+msgid "The interrupted recording in “{title}” could not be recovered"
+msgstr "The interrupted recording in “{title}” could not be recovered"
+
+#: src/application/lifecycle.rs
+msgid "There are currently no updates available."
+msgstr "There are currently no updates available."
+
+#: src/workspace/shell.rs
+msgid "This link scheme is not supported by the native preview."
+msgstr "This link scheme is not supported by the native preview."
+
+#: src/product/cloud/device_approval_view.rs
+msgid "This request changed. Start again on the new device."
+msgstr "This request changed. Start again on the new device."
+
+#: src/product/pages.rs
+msgid "This shortcut is already used for dictation. Choose another shortcut."
+msgstr "This shortcut is already used for dictation. Choose another shortcut."
+
+#: src/product/pages.rs
+msgid "This shortcut is already used for meeting recording. Choose another shortcut."
+msgstr "This shortcut is already used for meeting recording. Choose another shortcut."
+
+#: src/editor/transcript.rs
+msgid "Transcript cleared"
+msgstr "Transcript cleared"
+
+#: src/editor/transcript.rs
+msgid "Transcript copied to clipboard"
+msgstr "Transcript copied to clipboard"
+
+#: src/application/lifecycle.rs
+msgid "Update Available"
+msgstr "Update Available"
+
+#: src/application/lifecycle.rs
+msgid "Update Check Failed"
+msgstr "Update Check Failed"
+
+#: src/application/lifecycle.rs
+msgid "Update Failed"
+msgstr "Update Failed"
+
+#: src/application/lifecycle.rs
+msgid "Update v{version} is available!"
+msgstr "Update v{version} is available!"
+
+#: src/meeting/upload.rs
+msgid "Using a batch transcription provider"
+msgstr "Using a batch transcription provider"
+
+#: src/workspace/shell.rs
+msgid "Wait for the recording to finish saving before moving this note."
+msgstr "Wait for the recording to finish saving before moving this note."
+
+#: src/meeting/automation/notify.rs
+msgid "Yes"
+msgstr "Yes"
+
+#: src/meeting/automation/notify.rs
+msgid "Your Anarlog data is ready on this device."
+msgstr "Your Anarlog data is ready on this device."
+
+#: src/product/local/developers_view.rs
+msgid "{command} replaced; previous file kept at {path}"
+msgstr "{command} replaced; previous file kept at {path}"
+
+#: src/product/local/developers_view.rs
+msgid "{message} Previous file kept at {path}."
+msgstr "{message} Previous file kept at {path}."
+
+#: src/dictation/transcribe.rs
+msgid "{model} is not available for batch transcription. Using Pro cloud transcription instead."
+msgstr "{model} is not available for batch transcription. Using Pro cloud transcription instead."
+
+#: src/dictation/transcribe.rs
+msgid "{model} is not available for batch transcription. Using Soniqo batch transcription instead."
+msgstr "{model} is not available for batch transcription. Using Soniqo batch transcription instead."
+
+#: src/dictation/transcribe.rs
+msgid "{model} is not available for batch transcription. Using on-device transcription instead."
+msgstr "{model} is not available for batch transcription. Using on-device transcription instead."
+
+#: src/workspace/open_note.rs
+msgid "{title} copied to clipboard"
+msgstr "{title} copied to clipboard"
+
+#: src/main.rs
+msgid "Anarlog can't open your notes yet"
+msgstr "Anarlog can't open your notes yet"
+
+#: src/application/lifecycle.rs
+msgid "App Name: {name}"
+msgstr "App Name: {name}"
+
+#: src/application/lifecycle.rs
+msgid "App Version: {version}"
+msgstr "App Version: {version}"
+
+#: src/platform/updater/deb.rs
+msgid "Authentication Required"
+msgstr "Authentication Required"
+
+#: src/platform/updater/deb.rs
+msgid "Enter your password to install the update:"
+msgstr "Enter your password to install the update:"
+
+#: src/platform/notifications.rs
+msgid "Started"
+msgstr "Started"
+
+#: src/platform/notifications.rs
+msgid "Starting soon"
+msgstr "Starting soon"
+
+#: src/platform/notifications.rs
+msgid "Begins in {time}"
+msgstr "Begins in {time}"
+
+#: src/platform/notifications.rs
+msgid "Create New Note..."
+msgstr "Create New Note..."
+
+#: src/platform/notifications.rs
+msgid "Invitee Time Zone:"
+msgstr "Invitee Time Zone:"
+
+#: src/platform/notifications.rs
+msgid "Options"
+msgstr "Options"
+
+#: src/platform/notifications.rs
+msgid "Show less"
+msgstr "Show less"
+
+#: src/platform/notifications.rs
+msgid "What:"
+msgstr "What:"
+
+#: src/platform/notifications.rs
+msgid "Where:"
+msgstr "Where:"
+
+#: src/platform/notifications.rs
+msgid "Who:"
+msgstr "Who:"
