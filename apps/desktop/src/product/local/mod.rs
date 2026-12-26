@@ -636,11 +636,14 @@ impl LocalServices {
                 if request.cancel.is_cancelled() {
                     return Err(ServiceError::Cancelled);
                 }
-                tokio::task::spawn_blocking(move || {
+                let missing_characters = tokio::task::spawn_blocking(move || {
                     export::export(&meeting, &options, file.path())
                 })
                 .await
                 .map_err(failure)??;
+                if missing_characters {
+                    return Ok(Outcome::ExportedWithMissingCharacters);
+                }
             }
             (Surface::Models, action) => {
                 let model = models::ModelService::resolve(target)?;

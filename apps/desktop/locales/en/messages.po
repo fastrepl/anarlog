@@ -3989,6 +3989,10 @@ msgstr "Pause"
 msgid "Paused"
 msgstr "Paused"
 
+#: src/product/local/export.rs
+msgid "PDF saved. Some characters may appear as boxes. Check that a supported font such as Noto Sans CJK SC is installed, restart Anarlog, then export again."
+msgstr "PDF saved. Some characters may appear as boxes. Check that a supported font such as Noto Sans CJK SC is installed, restart Anarlog, then export again."
+
 #: src/settings/team/index.tsx
 msgid "Pending"
 msgstr "Pending"

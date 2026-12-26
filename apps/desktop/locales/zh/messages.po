@@ -3718,6 +3718,10 @@ msgstr "暂停"
 msgid "Paused"
 msgstr "已暂停"
 
+#: src/product/local/export.rs
+msgid "PDF saved. Some characters may appear as boxes. Check that a supported font such as Noto Sans CJK SC is installed, restart Anarlog, then export again."
+msgstr "PDF 已保存。部分字符可能显示为方框。请确认已安装受支持的字体（例如 Noto Sans CJK SC），重启 Anarlog，然后重新导出。"
+
 #: src/settings/team/index.tsx
 msgid "Pending"
 msgstr "待接受"

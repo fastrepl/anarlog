@@ -402,17 +402,27 @@ pub fn window_stack(window: AnyWindowHandle, cx: &mut App) -> Entity<Toasts> {
     toasts
 }
 
-pub fn show_for(window: AnyWindowHandle, toast: Toast, cx: &mut App) {
-    let stack = cx.try_global::<WindowStacks>().and_then(|stacks| {
+fn stack_for(window: AnyWindowHandle, cx: &App) -> Option<Entity<Toasts>> {
+    cx.try_global::<WindowStacks>().and_then(|stacks| {
         stacks
             .0
             .iter()
             .find(|(handle, _)| *handle == window)
             .and_then(|(_, stack)| stack.upgrade())
-    });
-    match stack {
+    })
+}
+
+pub fn show_for(window: AnyWindowHandle, toast: Toast, cx: &mut App) {
+    match stack_for(window, cx) {
         Some(stack) => show_in(&stack, toast, cx),
         None => show(toast, cx),
+    }
+}
+
+pub fn dismiss_for(window: AnyWindowHandle, id: &str, cx: &mut App) {
+    match stack_for(window, cx) {
+        Some(stack) => dismiss_in(&stack, id, cx),
+        None => dismiss(id, cx),
     }
 }
 
@@ -435,7 +445,11 @@ pub fn dismiss(id: &str, cx: &mut App) {
     let Some(store) = cx.try_global::<ToastStore>().map(|store| store.0.clone()) else {
         return;
     };
-    store.update(cx, |toasts, cx| {
+    dismiss_in(&store, id, cx);
+}
+
+fn dismiss_in(stack: &Entity<Toasts>, id: &str, cx: &mut App) {
+    stack.update(cx, |toasts, cx| {
         if toasts.dismiss(id, Instant::now()) {
             toasts.watch(cx);
             cx.notify();
