@@ -437,6 +437,7 @@ impl WorkspaceView {
             if let Some(abandoned) = self.abandoned.get_mut(id) {
                 *abandoned = Abandoned::Deleted;
             }
+            resend::retry_interrupted(id);
             resend::hold(&self.runtime, id);
             toasts::dismiss(&retry_toast_id(id), cx);
         }
@@ -457,6 +458,7 @@ impl WorkspaceView {
             None => {}
         }
         let runtime = self.runtime.clone();
+        resend::retry_interrupted(&id);
         resend::hold(&runtime, &id);
         let saving = cx
             .try_global::<crate::meeting::MeetingServices>()

@@ -2803,7 +2803,7 @@ impl NoteView {
     fn recording_menu_items(&self, cx: &gpui::App) -> Vec<MenuItem> {
         let row = MenuItem::new;
         let running = matches!(self.batch, Some(Job::Running { .. }));
-        let inactive = self.mode == SessionMode::Inactive && !running;
+        let inactive = self.mode == SessionMode::Inactive && !running && !self.retrying;
         let mut items = Vec::new();
         if self.audio.is_some() && !self.details.has_transcript && inactive {
             items.push(row(
