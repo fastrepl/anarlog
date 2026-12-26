@@ -307,6 +307,26 @@ pub(crate) async fn fetch_identity(
     }
 }
 
+pub(crate) async fn fetch_microsoft_user_id(
+    nango: &anlg_nango::NangoClient,
+    integration_id: &str,
+    connection_id: &str,
+) -> std::result::Result<Option<String>, String> {
+    let me: serde_json::Value =
+        OwnedNangoProxy::new(nango, integration_id.to_string(), connection_id.to_string())
+            .get("/v1.0/me?$select=id")
+            .map_err(|e| e.to_string())?
+            .send()
+            .await
+            .map_err(|e| e.to_string())?
+            .error_for_status()
+            .map_err(|e| e.to_string())?
+            .json()
+            .await
+            .map_err(|e| e.to_string())?;
+    Ok(nonempty(me["id"].as_str().map(str::to_owned)))
+}
+
 fn nonempty(value: Option<String>) -> Option<String> {
     value.and_then(|value| {
         let trimmed = value.trim();
