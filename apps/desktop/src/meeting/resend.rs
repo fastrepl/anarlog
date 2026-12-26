@@ -11,6 +11,7 @@ use serde_json::json;
 use super::{model::failure, store::statement};
 
 pub(crate) const SAVED_AUDIO: &str = "saved";
+pub(super) const UNFINISHED: &str = "unfinished";
 const REMOVE: &str = "UPDATE app_settings SET value_json = (SELECT json_group_array(value) FROM json_each(app_settings.value_json) WHERE value NOT IN (SELECT value FROM json_each(?2))) WHERE id = ?1";
 const KEEP_SAVED: &str = "UPDATE app_settings SET value_json = (SELECT json_group_array(value) FROM json_each(app_settings.value_json) WHERE value = ?2) WHERE id = ?1";
 const DROP_EMPTY: &str =
@@ -290,6 +291,7 @@ pub(super) fn release(
         }
         let stored = stored.and_then(|stored| serde_json::from_str::<Vec<String>>(&stored).ok());
         retrying.extend(stored.unwrap_or_default());
+        retrying.insert(UNFINISHED.to_owned());
         Ok(Some(Retry::Capture))
     })?;
     if held && let Some(unstored) = sessions.get_mut(session.0.as_ref()) {

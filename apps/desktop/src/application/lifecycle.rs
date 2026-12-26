@@ -8419,6 +8419,7 @@ mod tests {
         requests: Arc<std::sync::atomic::AtomicUsize>,
         dropped: Arc<std::sync::atomic::AtomicUsize>,
         answer: Arc<std::sync::atomic::AtomicBool>,
+        answer_one: Arc<std::sync::atomic::AtomicBool>,
     }
 
     fn held_transcriber() -> HeldTranscriber {
@@ -8430,17 +8431,23 @@ mod tests {
             requests: Arc::default(),
             dropped: Arc::default(),
             answer: Arc::default(),
+            answer_one: Arc::default(),
         };
-        let (requests, dropped, answer) = (
+        let (requests, dropped, answer, answer_one) = (
             held.requests.clone(),
             held.dropped.clone(),
             held.answer.clone(),
+            held.answer_one.clone(),
         );
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let mut stream = stream.unwrap();
-                let (requests, dropped, answer) =
-                    (requests.clone(), dropped.clone(), answer.clone());
+                let (requests, dropped, answer, answer_one) = (
+                    requests.clone(),
+                    dropped.clone(),
+                    answer.clone(),
+                    answer_one.clone(),
+                );
                 std::thread::spawn(move || {
                     let (mut request, mut buffer) = (Vec::new(), [0; 4096]);
                     loop {
@@ -8468,7 +8475,9 @@ mod tests {
                     stream
                         .set_read_timeout(Some(Duration::from_millis(10)))
                         .unwrap();
-                    while !answer.load(Ordering::SeqCst) {
+                    while !answer.load(Ordering::SeqCst)
+                        && !answer_one.swap(false, Ordering::SeqCst)
+                    {
                         match stream.read(&mut buffer) {
                             Err(error)
                                 if matches!(
@@ -9659,6 +9668,8 @@ mod tests {
             StillLoading,
             BehindAnotherRecovery,
             AfterSending,
+            AsFirstOfTwoSaves,
+            DuringSecondOfTwo,
         }
 
         let _capture_lock =
@@ -9670,6 +9681,8 @@ mod tests {
             (false, Locks::StillLoading),
             (false, Locks::BehindAnotherRecovery),
             (false, Locks::AfterSending),
+            (false, Locks::AsFirstOfTwoSaves),
+            (false, Locks::DuringSecondOfTwo),
         ] {
             let fixture = open_app_with_detached_note(cx);
             let (note, runtime) = (fixture.session_id.clone(), fixture.runtime.clone());
@@ -9774,6 +9787,10 @@ mod tests {
                 interrupt(&note);
                 resend::sent(&note, "1000-0-1000-0.mp3");
             }
+            let two_pieces = matches!(locks, Locks::AsFirstOfTwoSaves | Locks::DuringSecondOfTwo);
+            if two_pieces {
+                record(&note, "audio-recovery/1000-1000-2000-1000.mp3");
+            }
             resend::hold(&runtime, &note);
             uploads.update(cx, |uploads, cx| {
                 uploads.offer_retry(&runtime, note.clone(), cx)
@@ -9842,6 +9859,24 @@ mod tests {
                     set_locked(true, cx);
                     provider.answer.store(true, Ordering::SeqCst);
                 }
+                Locks::AsFirstOfTwoSaves => {
+                    rows(
+                        "CREATE TRIGGER lock_note AFTER UPDATE OF words_json ON transcripts WHEN NEW.words_json LIKE '%transcribed%' BEGIN UPDATE sessions SET locked = 1 WHERE id = NEW.session_id; END",
+                        Vec::new(),
+                    );
+                    assert!(press(cx));
+                    wait_until(cx, |_| requests() == 1);
+                    cx.update(|cx| lock::note_lock_changed(note.clone(), true, cx));
+                    provider.answer.store(true, Ordering::SeqCst);
+                }
+                Locks::DuringSecondOfTwo => {
+                    assert!(press(cx));
+                    wait_until(cx, |_| requests() == 1);
+                    provider.answer_one.store(true, Ordering::SeqCst);
+                    wait_until(cx, |_| requests() == 2);
+                    set_locked(true, cx);
+                    provider.answer.store(true, Ordering::SeqCst);
+                }
             }
             let waits_for_retry = |cx: &mut gpui::TestAppContext| {
                 wait_until(cx, |cx| {
@@ -9863,11 +9898,17 @@ mod tests {
             let sent = requests();
             assert_eq!(
                 sent,
-                usize::from(matches!(
-                    locks,
-                    Locks::BehindAnotherRecovery | Locks::AfterSending
-                ))
+                match locks {
+                    Locks::BeforeRetry | Locks::DuringRetry | Locks::StillLoading => 0,
+                    Locks::BehindAnotherRecovery
+                    | Locks::AfterSending
+                    | Locks::AsFirstOfTwoSaves => 1,
+                    Locks::DuringSecondOfTwo => 2,
+                }
             );
+            if two_pieces {
+                rows("DROP TRIGGER IF EXISTS lock_note", Vec::new());
+            }
             if locks == Locks::StillLoading {
                 cx.update(|cx| lock::install_for_test(runtime.clone(), Default::default(), cx));
             }
@@ -9878,11 +9919,11 @@ mod tests {
             assert!(press(cx), "saved {saved}, {locks:?}");
             wait_until(cx, |_| {
                 rows(
-                    "SELECT id FROM transcripts WHERE session_id = ? AND deleted_at IS NULL AND words_json LIKE '%transcribed%'",
+                    "SELECT t.id FROM transcripts t, json_each(t.words_json) word WHERE t.session_id = ? AND t.deleted_at IS NULL AND word.value LIKE '%transcribed%'",
                     vec![json!(note)],
                 )
                 .len()
-                    == 1
+                    == 1 + usize::from(two_pieces)
             });
             wait_until(cx, |cx| {
                 !cx.read(|cx| lock::recovering(&note, cx))
