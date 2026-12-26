@@ -47,8 +47,9 @@ struct Entry {
     command: Command,
 }
 
-const MENUS: [(&str, &[Option<Entry>]); 4] = [
+const MENUS: [(&str, &str, &[Option<Entry>]); 4] = [
     (
+        "file",
         "File",
         &[
             Some(Entry {
@@ -75,7 +76,8 @@ const MENUS: [(&str, &[Option<Entry>]); 4] = [
         ],
     ),
     (
-        "Edit",
+        "edit",
+        "Edit menu",
         &[
             Some(Entry {
                 label: "Undo",
@@ -111,7 +113,8 @@ const MENUS: [(&str, &[Option<Entry>]); 4] = [
         ],
     ),
     (
-        "View",
+        "view",
+        "View menu",
         &[
             Some(Entry {
                 label: "Actual Size",
@@ -142,6 +145,7 @@ const MENUS: [(&str, &[Option<Entry>]); 4] = [
         ],
     ),
     (
+        "help",
         "Help",
         &[
             Some(Entry {
@@ -256,7 +260,7 @@ impl ApplicationView {
             self.close_menu(window, cx);
             return false;
         }
-        let entries = MENUS[menu].1;
+        let entries = MENUS[menu].2;
         match key.key.as_str() {
             "escape" | "tab" => self.close_menu(window, cx),
             "left" => self.open_menu((menu + MENUS.len() - 1) % MENUS.len(), window, cx),
@@ -300,7 +304,7 @@ impl ApplicationView {
                         .absolute()
                         .size_full(),
                 )
-                .children(MENUS.iter().enumerate().map(|(index, (label, _))| {
+                .children(MENUS.iter().enumerate().map(|(index, (_, label, _))| {
                     let label = crate::i18n::t_resolved(label, cx);
                     let lefts = self.chrome.menu_lefts.clone();
                     div()
@@ -362,7 +366,7 @@ impl ApplicationView {
     pub(super) fn title_menu(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
         let menu = self.chrome.menu?;
         let colors = theme(window);
-        let menu_title = crate::i18n::t_resolved(MENUS[menu].0, cx);
+        let menu_title = crate::i18n::t_resolved(MENUS[menu].1, cx);
         Some(
             deferred(
                 anchored()
@@ -371,9 +375,7 @@ impl ApplicationView {
                     .child(
                         div()
                             .id("application-menu-popup")
-                            .debug_selector(move || {
-                                format!("application-menu-{}", MENUS[menu].0.to_ascii_lowercase())
-                            })
+                            .debug_selector(move || format!("application-menu-{}", MENUS[menu].0))
                             .a11y_group(gpui::Role::Menu, menu_title.text)
                             .a11y_language(menu_title.locale)
                             .min_w(px(224.))
@@ -401,7 +403,7 @@ impl ApplicationView {
                                     }
                                 },
                             ))
-                            .children(MENUS[menu].1.iter().enumerate().map(|(index, entry)| {
+                            .children(MENUS[menu].2.iter().enumerate().map(|(index, entry)| {
                                 let Some(entry) = entry else {
                                     return div()
                                         .h(px(1.))
@@ -528,13 +530,15 @@ fn window_button_group<T: 'static>(
         .flex()
         .items_center()
         .children(buttons.into_iter().map(|button| {
-            let (id, icon) = match button {
-                WindowButton::Minimize => ("Minimize", "workspace/WindowMinimize.svg"),
-                WindowButton::Maximize if maximized => ("Restore", "workspace/WindowRestore.svg"),
-                WindowButton::Maximize => ("Maximize", "workspace/WindowMaximize.svg"),
-                WindowButton::Close => ("Close", "workspace/WindowClose.svg"),
+            let (id, name, icon) = match button {
+                WindowButton::Minimize => ("Minimize", "Minimize", "workspace/WindowMinimize.svg"),
+                WindowButton::Maximize if maximized => {
+                    ("Restore", "Restore window", "workspace/WindowRestore.svg")
+                }
+                WindowButton::Maximize => ("Maximize", "Maximize", "workspace/WindowMaximize.svg"),
+                WindowButton::Close => ("Close", "Close", "workspace/WindowClose.svg"),
             };
-            let label = crate::i18n::t_resolved(id, cx);
+            let label = crate::i18n::t_resolved(name, cx);
             div()
                 .id(id)
                 .group(id)
