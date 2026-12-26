@@ -7,8 +7,9 @@ use gpui::{
 };
 
 use crate::ui::a11y::Accessible;
-use crate::ui::components::{Button, ButtonVariant};
+use crate::ui::components::{BUTTON_HEIGHT, Button, ButtonVariant};
 use crate::ui::theme::{Theme, radius};
+use crate::ui::wrapped_text::wrapped_text;
 
 pub const CONTROL_WIDTH: f32 = 192.;
 
@@ -339,6 +340,38 @@ pub fn outline_button(
 ) -> Button {
     Button::new(id, ButtonVariant::Outline, colors)
         .label(label)
+        .a11y_disabled(!enabled)
+        .disabled(!enabled)
+        .when_some(on_click.filter(|_| enabled), |button, on_click| {
+            button.tab_index(0).on_click(on_click)
+        })
+}
+
+pub fn wrapping_label<E: Accessible + Styled + ParentElement>(
+    button: E,
+    label: impl Into<SharedString>,
+) -> E {
+    let label = label.into();
+    button
+        .a11y_button(label.clone())
+        .h_auto()
+        .min_h(BUTTON_HEIGHT)
+        .min_w_0()
+        .max_w_full()
+        .flex_shrink_1()
+        .py_1()
+        .whitespace_normal()
+        .child(div().min_w_0().text_center().child(wrapped_text(label)))
+}
+
+pub fn wrapping_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+    colors: &Theme,
+    on_click: Option<Handler>,
+) -> Button {
+    wrapping_label(Button::new(id, ButtonVariant::Outline, colors), label)
         .a11y_disabled(!enabled)
         .disabled(!enabled)
         .when_some(on_click.filter(|_| enabled), |button, on_click| {
