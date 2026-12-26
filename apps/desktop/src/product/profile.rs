@@ -430,7 +430,7 @@ impl Render for ProfileCard {
                     .child(crate::i18n::locale_scope(
                         "locale:profile-edit-in-contacts",
                         edit.locale,
-                        controls::outline_button(
+                        controls::wrapping_button(
                             "profile-edit-in-contacts",
                             edit.text,
                             true,

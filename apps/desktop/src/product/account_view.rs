@@ -164,13 +164,15 @@ fn pill(
         .flex_shrink_0()
         .rounded(radius::FULL)
         .when(chip, |view| {
-            view.px_2()
+            view.max_w_full()
+                .text_center()
+                .px_2()
                 .py(px(2.))
                 .text_size(px(10.))
                 .line_height(px(15.))
         })
         .when(!chip, |view| {
-            view.h(BUTTON_HEIGHT)
+            controls::wrapping_label(view, label.text)
                 .px_3()
                 .flex()
                 .items_center()
@@ -189,9 +191,10 @@ fn pill(
                 .text_color(colors.muted_foreground)
                 .hover(move |style| style.text_color(foreground))
         })
-        .a11y_button(label.text)
+        .when(chip, |view| {
+            view.a11y_button(label.text).child(wrapped_text(label.text))
+        })
         .a11y_language(label.locale)
-        .child(label.text)
 }
 
 fn status_chip(label: crate::i18n::LocalizedText, emphasis: bool, colors: &Theme) -> Stateful<Div> {
@@ -221,10 +224,10 @@ fn small_outline(
     label: crate::i18n::LocalizedText,
     colors: &Theme,
 ) -> Button {
-    Button::new(id, ButtonVariant::Outline, colors)
+    let button = Button::new(id, ButtonVariant::Outline, colors)
         .when_some(icon, |button, icon| button.icon(icon, 14.))
-        .label(label.text)
-        .a11y_language(label.locale)
+        .a11y_language(label.locale);
+    controls::wrapping_label(button, label.text)
 }
 
 fn container(
@@ -235,13 +238,14 @@ fn container(
     div()
         .min_w_0()
         .flex()
+        .flex_wrap()
         .items_start()
         .justify_between()
         .gap_4()
         .child(
             div()
                 .flex_1()
-                .min_w_0()
+                .min_w(px(128.))
                 .flex()
                 .flex_col()
                 .gap_2()
@@ -249,7 +253,7 @@ fn container(
                 .when_some(description, |view, description| view.child(description)),
         )
         .when_some(action, |view, action| {
-            view.child(div().flex_shrink_0().child(action))
+            view.child(div().flex_shrink_0().max_w_full().child(action))
         })
 }
 
@@ -762,7 +766,7 @@ impl ProductPane {
                     crate::i18n::locale_scope(
                         "locale:account-connected",
                         manage_methods.locale,
-                        controls::outline_button(
+                        controls::wrapping_button(
                             "account-connected",
                             manage_methods.text,
                             !busy,
@@ -1185,8 +1189,12 @@ impl ProductPane {
                                 div().font_weight(FontWeight::SEMIBOLD).child(text)
                             }
                         }))
-                        .when_some(renewal, |view, renewal| view.child(renewal))
-                        .when_some(provider, |view, provider| view.child(provider))
+                        .when_some(renewal, |view, renewal| {
+                            view.child(div().min_w_0().child(wrapped_text(renewal)))
+                        })
+                        .when_some(provider, |view, provider| {
+                            view.child(div().min_w_0().child(wrapped_text(provider)))
+                        })
                         .into_any_element(),
                 )
             }
@@ -1307,6 +1315,7 @@ impl ProductPane {
                     .px_4()
                     .py_4()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .justify_between()
                     .gap_4()
@@ -1315,7 +1324,8 @@ impl ProductPane {
                     .border_color(colors.border.opacity(0.6))
                     .child(
                         div()
-                            .min_w_0()
+                            .flex_1()
+                            .min_w(px(128.))
                             .when(tier.is_none(), |view| {
                                 view.child(
                                     div()
@@ -1347,6 +1357,7 @@ impl ProductPane {
                     .child(
                         div()
                             .flex_shrink_0()
+                            .max_w_full()
                             .flex()
                             .items_center()
                             .gap_2()
@@ -1387,16 +1398,17 @@ impl ProductPane {
                 .child(
                     div()
                         .flex()
+                        .flex_wrap()
                         .items_baseline()
                         .justify_between()
-                        .gap_4()
-                        .child(heading(label))
+                        .gap_x_4()
+                        .child(heading(label).min_w_0())
                         .child(
                             div()
-                                .flex_shrink_0()
+                                .min_w_0()
                                 .text_sm()
                                 .line_height(px(20.))
-                                .child(metric),
+                                .child(wrapped_text(metric)),
                         ),
                 )
                 .when_some(sublabel, |view, sublabel| {
@@ -1519,11 +1531,13 @@ impl ProductPane {
         div().flex().child(
             div()
                 .mb_4()
+                .max_w_full()
                 .p(px(2.))
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .gap(px(2.))
-                .rounded(radius::FULL)
+                .rounded(radius::WRAPPING_FIELD)
                 .bg(colors.muted)
                 .children(options.into_iter().map(|(yearly, label)| {
                     let selected = self.account_ui.yearly == yearly;
@@ -1533,6 +1547,7 @@ impl ProductPane {
                         } else {
                             "period-monthly"
                         })
+                        .max_w_full()
                         .px_3()
                         .py_1()
                         .rounded(radius::FULL)
@@ -1553,7 +1568,7 @@ impl ProductPane {
                             this.account_ui.yearly = yearly;
                             cx.notify();
                         }))
-                        .child(label)
+                        .child(wrapped_text(label))
                 })),
         )
     }
@@ -2334,15 +2349,21 @@ fn sync_preview(colors: &Theme, cx: &gpui::App) -> Div {
         .child(
             div()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
                 .gap_4()
                 .child(
                     div()
+                        .flex_1()
+                        .min_w(px(128.))
                         .text_xs()
                         .line_height(px(16.))
                         .text_color(colors.muted_foreground)
-                        .child(crate::i18n::t("Keep notes current automatically.", cx)),
+                        .child(wrapped_text(crate::i18n::t(
+                            "Keep notes current automatically.",
+                            cx,
+                        ))),
                 )
                 .child(small_outline(
                     "sync-preview-now",

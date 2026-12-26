@@ -2151,6 +2151,70 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
+    #[test]
+    fn narrow_settings_keep_signed_in_buttons_in_view() {
+        use crate::{test_support::block_until, ui::a11y::TestA11yWindow};
+        use gpui::Role;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let cloud = LapsedCloud(runtime.clone());
+        let pane_runtime = runtime.clone();
+        let window = TestA11yWindow::open(
+            gpui::size(px(427.), px(900.)),
+            move |cx| {
+                cx.set_global(crate::i18n::LocaleState::new("en"));
+                cx.set_global(cloud::calls::AccountCloud(Arc::new(cloud)));
+                account::set(
+                    account::Account {
+                        user: Some(account::User {
+                            id: "synthetic-user".into(),
+                            email: Some("alex@example.com".into()),
+                            created_at: None,
+                        }),
+                        claims: Some(account::Claims {
+                            entitlements: vec!["hyprnote_pro".into()],
+                            subscription_status: Some("active".into()),
+                            ..account::Claims::default()
+                        }),
+                        workspaces: Some(Arc::from([])),
+                        ..account::Account::default()
+                    },
+                    cx,
+                );
+            },
+            move |window, cx| {
+                ProductPane::new(
+                    LaneContext {
+                        runtime: pane_runtime,
+                    },
+                    ProductRoute::CloudSync,
+                    window,
+                    cx,
+                )
+            },
+        );
+        for (page, name) in [
+            ("sync", "Sync now"),
+            ("sync", "Add device"),
+            ("profile", "Edit in Contacts"),
+            ("profile", "Manage sign-in methods"),
+        ] {
+            window.update_view(|pane, _, cx| pane.select_page(navigation::page(page), cx));
+            block_until(name, || {
+                window.draw_tree().try_find(Role::Button, name).is_some()
+            });
+            let tree = window.draw_tree();
+            let button = tree.find(Role::Button, name).raw().bounds().unwrap();
+            assert!(button.x1 <= 407., "{name} ends at {}", button.x1);
+        }
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
     #[derive(Default)]
     struct Checkout(std::sync::Mutex<Vec<&'static str>>);
 
