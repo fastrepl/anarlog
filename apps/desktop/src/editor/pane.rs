@@ -507,6 +507,7 @@ impl EditorPane {
             .detach();
         cx.on_blur(&focus, window, |this, _, cx| {
             this.focused = false;
+            this.ime_caret = None;
             this.resize = None;
             this.dragging = false;
             this.drag_scroll = None;
@@ -681,6 +682,7 @@ impl EditorPane {
             .detach();
         cx.on_blur(&focus, window, |this, _, cx| {
             this.focused = false;
+            this.ime_caret = None;
             this.resize = None;
             this.dragging = false;
             this.drag_scroll = None;
@@ -7391,7 +7393,7 @@ impl Render for EditorPane {
                             )),
                             cx,
                         );
-                        let focused = focus.is_focused(window);
+                        let focused = focus.is_focused(window) && window.is_window_active();
                         let scale = window.scale_factor();
                         handler.update(cx, |this, _| {
                             let caret = this
