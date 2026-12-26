@@ -8989,7 +8989,13 @@ mod tests {
                     wait_until(&mut visual, |_| {
                         provider.requests.load(Ordering::SeqCst) == 1
                     });
-                    assert!(retrying(&mut visual));
+                    wait_until(&mut visual, |cx| {
+                        cx.update(|cx| {
+                            crate::meeting::upload::Uploads::global(cx)
+                                .read(cx)
+                                .retrying(&note)
+                        })
+                    });
                     provider.answer.store(true, Ordering::SeqCst);
                 } else {
                     waits_for_retry(&mut visual);
@@ -9445,7 +9451,9 @@ mod tests {
                 visual.update(|_, cx| {
                     crate::application::lock::note_lock_changed(note.clone(), false, cx)
                 });
-                settle(&mut visual);
+                wait_until(&mut visual, |cx| {
+                    cx.read(|cx| !crate::application::lock::recovering(&note, cx))
+                });
                 assert_eq!(requests.load(Ordering::SeqCst), 1);
                 assert!(waiting());
                 transcribe(&mut visual);
