@@ -528,7 +528,7 @@ msgstr "始终置顶"
 
 #: src/settings/appearance/app-icon.tsx
 msgid "Anagram"
-msgstr "Anagram"
+msgstr "易位构词"
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Analyzing structure..."
@@ -592,6 +592,10 @@ msgstr "Anarlog 已锁定"
 #: src/services/camera-guidance.tsx
 msgid "Anarlog left {app}'s blur or background on because it couldn't confirm Anarlog Camera hides your room yet."
 msgstr "Anarlog 无法确认房间背景是否已隐藏，因此保留了 {app} 的背景模糊或虚拟背景。"
+
+#: src/application.rs
+msgid "Anarlog locked before recording started. Press Record again."
+msgstr "录音开始前 Anarlog 已锁定。请再次点击“录音”。"
 
 #: src/session-sharing/access-management.tsx
 msgid "Anarlog member"
@@ -1107,7 +1111,7 @@ msgstr "选择 Google 云端硬盘文件夹"
 
 #: src/templates/auto-form.tsx
 msgid "Choose how Auto structures and styles your summaries."
-msgstr "选择自动生成的摘要应采用的结构和风格。"
+msgstr "选择自动模板生成摘要时采用的结构和风格。"
 
 #: src/sidebar/settings-nav-groups.ts
 msgid "Choose how long recordings stay on this device."
@@ -2022,7 +2026,7 @@ msgstr "编辑"
 
 #: src/workspace/navigation.rs
 msgid "Edit page title"
-msgstr "编辑"
+msgstr "修改"
 
 #: src/session/components/outer-header/metadata/date.tsx
 msgid "Edit date"
@@ -2413,7 +2417,7 @@ msgstr "前往"
 
 #: src/chat/components/body/index.tsx
 msgid "Go to recent"
-msgstr "跳至最新内容"
+msgstr "跳至最新消息"
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Good Listener"
@@ -3546,7 +3550,7 @@ msgstr "最早"
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "On-device models can take a few minutes to warm up before text appears."
-msgstr "本机模型可能需要几分钟才能准备就绪，之后才会显示转录文本。"
+msgstr "本机模型可能需要几分钟才能准备就绪，之后才会显示文字。"
 
 #: src/settings/general/billing.tsx
 msgid "On-device transcription, recordings, and your own keys."
@@ -3796,7 +3800,7 @@ msgstr "在“转录文本”中播放或暂停录音"
 
 #: src/settings/team/index.tsx
 msgid "Policies"
-msgstr "政策"
+msgstr "策略"
 
 #: src/automations/starters.tsx
 msgid "Post a meeting recap to a Slack channel."
@@ -4199,7 +4203,7 @@ msgstr "还原"
 
 #: src/application/chrome.rs
 msgid "Restore window"
-msgstr "还原"
+msgstr "向下还原"
 
 #: src/settings/general/billing.tsx
 msgid "Resume"
@@ -4443,7 +4447,7 @@ msgstr "选择组织查看详细信息"
 
 #: src/settings/general/week-start.tsx
 msgid "Select day"
-msgstr "选择日期"
+msgstr "选择星期几"
 
 #: src/session/components/folder-picker.tsx
 msgid "Select folder"
@@ -4471,7 +4475,7 @@ msgstr "发送消息"
 
 #: src/sidebar/settings-nav-groups.ts
 msgid "Send sanitized crash and error reports to help improve Anarlog."
-msgstr "发送经过脱敏处理的崩溃报告和错误报告，帮助改进 Anarlog。"
+msgstr "发送已过滤敏感字段的崩溃和错误报告，帮助改进 Anarlog。"
 
 #: src/automations/starters.tsx
 msgid "Send the recap to the selected Slack channel."
@@ -4853,7 +4857,7 @@ msgstr "声音"
 
 #: src/settings/general/notification.tsx
 msgid "Sparkle"
-msgstr "Sparkle"
+msgstr "闪耀"
 
 #: src/product/pages.rs
 msgid "Speech-to-text"
@@ -5358,7 +5362,7 @@ msgstr "将已分配的后续事项转为 Linear 议题草稿。"
 
 #: src/settings/general/camera-watermark.tsx
 msgid "Turn on Anarlog Camera in System Settings under Privacy & Security, Camera."
-msgstr "在“系统设置”→“隐私与安全性”→“相机”中启用 Anarlog Camera。"
+msgstr "在“系统设置”→“隐私与安全性”→“摄像头”中启用 Anarlog Camera。"
 
 #: src/calendar/components/apple/permission.tsx
 msgid "Turn on Anarlog in System Settings → Privacy & Security → Calendars, then return here."
@@ -5624,7 +5628,7 @@ msgstr "版本历史"
 #: src/main/windows-title-bar.tsx
 #: src/settings/team/invitation-toast.tsx
 msgid "View"
-msgstr "显示"
+msgstr "查看"
 
 #: src/application/chrome.rs
 #: src/native_events.rs
@@ -5633,7 +5637,7 @@ msgstr "显示"
 
 #: src/editor/app_link.rs
 msgid "Saved view"
-msgstr "显示"
+msgstr "视图"
 
 #: src/lock/gate.tsx
 msgid "View Anarlog"
@@ -5661,7 +5665,7 @@ msgstr "等到转录文本和笔记完成。"
 
 #: src/settings/sync/index.tsx
 msgid "Waiting for an existing device"
-msgstr "等待现有设备"
+msgstr "正在等待已有设备批准"
 
 #: src/product/cloud/sync_view.rs
 msgid "Waiting for approval"
@@ -7658,3 +7662,4591 @@ msgstr "默认（自动）"
 #: src/workspace/calendar.rs
 msgid "Default template: {title}"
 msgstr "默认模板：{title}"
+
+#: src/workspace/automations/mod.rs
+msgid "A CRM note with the meeting summary and action items on matched contacts."
+msgstr "一条 CRM 备注，包含会议摘要和待办事项，记录在匹配的联系人上。"
+
+#: src/workspace/automations/mod.rs
+msgid "A concise pre-meeting brief saved in the upcoming meeting's empty note."
+msgstr "一份简明的会前简报，保存在即将开始的会议的空白笔记中。"
+
+#: src/application/lifecycle.rs
+msgid "A recording is in progress"
+msgstr "正在录音"
+
+#: src/product/providers.rs
+msgid "API key"
+msgstr "API 密钥"
+
+#: src/product/providers.rs
+msgid "API keys"
+msgstr "API 密钥"
+
+#: src/product/cloud/teams_view.rs
+msgid "Add domain"
+msgstr "添加域名"
+
+#: src/product/cloud/teams_view.rs
+msgid "Add each email domain your team uses, then verify it with a DNS TXT record."
+msgstr "添加团队使用的每个邮箱域名，然后通过 DNS TXT 记录进行验证。"
+
+#: src/product/cloud/teams_view.rs
+msgid "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
+msgstr "添加团队使用的每个邮箱域名，然后通过 DNS TXT 记录进行验证。在企业版中，使用已验证域名新注册的用户也会加入此团队，并受“要求使用单点登录（SSO）”约束。"
+
+#: src/product/cloud/teams_view.rs
+msgid "Add this TXT record to the DNS for {0}, then select Check again. DNS changes can take a few minutes to show up."
+msgstr "将此 TXT 记录添加到 {0} 的 DNS，然后选择“重新检查”。DNS 更改可能需要几分钟才能生效。"
+
+#: src/product/cloud/teams_view.rs
+msgid "Add this TXT record to the DNS for {0}, then select Verify domain again. Once it's verified, new sign-ups on {0} join this team and you can turn on Require SSO."
+msgstr "将此 TXT 记录添加到 {0} 的 DNS，然后再次选择“验证域名”。验证通过后，使用 {0} 新注册的用户会加入此团队，你也可以开启“要求使用单点登录（SSO）”。"
+
+#: src/product/account_view.rs
+msgid "Also remove this device's recovery key. You'll need it, or another signed-in device, to sync again."
+msgstr "同时移除此设备上的恢复密钥。之后要重新同步，需要这把密钥或另一台已登录的设备。"
+
+#: src/product/sharing/popover.rs
+msgid "Anarlog footer"
+msgstr "Anarlog 页脚"
+
+#: src/product/onboarding/view/sections.rs
+msgid "Anarlog needs microphone and system audio to transcribe your meetings, plus {pane} to read meeting controls and visible chat."
+msgstr "Anarlog 需要麦克风和系统音频权限来转录你的会议，还需要“{pane}”权限来读取会议控件和可见的聊天内容。"
+
+#: src/product/onboarding/view/sections.rs
+msgid "Apple Calendar connected"
+msgstr "已连接 Apple 日历"
+
+#: src/workspace/edit_review.rs
+msgid "Apply changes"
+msgstr "应用更改"
+
+#: src/workspace/automations/mod.rs
+msgid "Attach a dated note to matching contacts and linked deals in your CRM."
+msgstr "在 CRM 中为匹配的联系人和关联的交易添加一条带日期的备注。"
+
+#: src/workspace/automations/mod.rs
+msgid "Before a meeting starts"
+msgstr "会议开始前"
+
+#: src/workspace/automations/mod.rs
+msgid "Before meeting starts"
+msgstr "会议开始前"
+
+#: src/workspace/automations/view.rs
+msgid "CRM context"
+msgstr "CRM 背景信息"
+
+#: src/workspace/edit_review.rs
+msgid "Changes from chat"
+msgstr "来自聊天的更改"
+
+#: src/product/cloud/teams_view.rs
+msgid "Check again"
+msgstr "重新检查"
+
+#: src/product/cloud/teams_view.rs
+msgid "Check {domain} again"
+msgstr "重新检查 {domain}"
+
+#: src/workspace/folders_view.rs
+msgid "Choose Folder settings from a folder's menu to edit it."
+msgstr "在文件夹菜单中选择“文件夹设置”即可编辑。"
+
+#: src/workspace/automations/view.rs
+msgid "Choose a CRM"
+msgstr "选择 CRM"
+
+#: src/product/providers.rs
+msgid "Cloud"
+msgstr "云端"
+
+#: src/workspace/automations/mod.rs
+msgid "Combine past notes & CRM"
+msgstr "整合往期笔记与 CRM"
+
+#: src/product/onboarding/view/sections.rs
+msgid "Connect Apple Calendar"
+msgstr "连接 Apple 日历"
+
+#: src/product/onboarding/view/sections.rs
+msgid "Connect a meeting app"
+msgstr "连接会议应用"
+
+#: src/workspace/automations/view.rs
+msgid "Connected CRMs (auto)"
+msgstr "已连接的 CRM（自动）"
+
+#: src/product/sharing/popover.rs
+msgid "Could not check who will get access to this note."
+msgstr "无法检查谁将获得此笔记的访问权限。"
+
+#: src/product/cloud/teams_view.rs
+msgid "Could not load domains."
+msgstr "无法加载域名。"
+
+#: src/product/sharing/popover.rs
+msgid "Could not update this setting."
+msgstr "无法更新此设置。"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Couldn't load where notes are kept."
+msgstr "无法加载笔记的存放位置。"
+
+#: src/workspace/open_note/home.rs
+msgid "Couldn't move this note."
+msgstr "无法移动此笔记。"
+
+#: src/product/onboarding/view/sections.rs
+msgid "Couldn't open Anarlog. Please try again."
+msgstr "无法打开 Anarlog。请重试。"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Couldn't save this setting."
+msgstr "无法保存此设置。"
+
+#: src/product/onboarding/view/sections.rs
+msgid "Couldn't set up on-device AI. Please try again."
+msgstr "无法设置设备端 AI。请重试。"
+
+#: src/product/providers.rs
+msgid "Default model"
+msgstr "默认模型"
+
+#: src/workspace/open_note/home.rs
+msgid "Deleting its files from cloud backup. The note moves once that's done."
+msgstr "正在从云端备份中删除它的文件。删除完成后，笔记就会移动。"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Disabled or removed calendar"
+msgstr "已停用或已移除的日历"
+
+#: src/product/cloud/teams_view.rs
+msgid "Domains"
+msgstr "域名"
+
+#: src/product/onboarding/view/sections.rs
+msgid "Downloading Apple Speech {percent}%"
+msgstr "正在下载 Apple Speech {percent}%"
+
+#: src/product/navigation.rs
+msgid "Edit in Contacts"
+msgstr "在联系人中编辑"
+
+#: src/chat/tools_view.rs
+msgid "Edit summary"
+msgstr "编辑摘要"
+
+#: src/product/cloud/teams_view.rs
+msgid "Email domain"
+msgstr "邮箱域名"
+
+#: src/product/local/developers_view.rs
+msgid "Enabling it uploads a separate server-readable copy of your meeting titles, notes, summaries, participants, action items, and transcripts. Notes kept only on this device aren't uploaded or updated; a copy uploaded before a note moved there can stay until you delete the note or turn this off. Your normal cloud sync stays end-to-end encrypted. Turning it off deletes the server-readable copies."
+msgstr "启用后，会另外上传一份服务器可读取的副本，内容包括会议标题、笔记、摘要、参会者、待办事项和转录文本。仅保存在此设备上的笔记不会上传或更新；笔记移到此设备前已上传的副本可能会保留，直到你删除该笔记或关闭此功能。你的常规云同步仍保持端到端加密。关闭此功能会删除这些服务器可读取的副本。"
+
+#: src/product/sharing/popover.rs
+msgid "Ends the email with \"Made with Anarlog\" and a download link."
+msgstr "在邮件末尾添加“Made with Anarlog”和下载链接。"
+
+#: src/product/providers.rs
+msgid "Enter a model ID…"
+msgstr "输入模型 ID…"
+
+#: src/product/account_view.rs
+msgid "Enterprise"
+msgstr "企业版"
+
+#: src/product/integrations.rs
+msgid "Failed to load integrations"
+msgstr "无法加载集成"
+
+#: src/workspace/folders_view.rs
+msgid "Folder settings"
+msgstr "文件夹设置"
+
+#: src/workspace/automations/mod.rs
+msgid "Format CRM update"
+msgstr "整理 CRM 更新内容"
+
+#: src/product/insights.rs
+msgid "Friday"
+msgstr "周五"
+
+#: src/workspace/automations/mod.rs
+msgid "Gather the summary, open action items, and attendee emails or names."
+msgstr "汇总摘要、未完成的待办事项，以及参会者的邮箱或姓名。"
+
+#: src/workspace/automations/mod.rs
+msgid "Generate a brief from past notes and CRM context before calendar meetings start."
+msgstr "在日历会议开始前，根据往期笔记和 CRM 背景信息生成简报。"
+
+#: src/product/local/view.rs
+msgid "Granted"
+msgstr "已授权"
+
+#: src/chat/tools_view.rs
+msgid "Hide changes"
+msgstr "隐藏更改"
+
+#: src/workspace/open_note/home.rs
+msgid "If Cloud API is on, a copy it already made can stay on Anarlog's server until you delete the note or turn off Cloud API."
+msgstr "如果已开启云 API，它已创建的副本可能会保留在 Anarlog 的服务器上，直到你删除该笔记或关闭云 API。"
+
+#: src/application/lifecycle.rs
+msgid "Keep Recording"
+msgstr "继续录音"
+
+#: src/workspace/open_note/home.rs
+msgid "Keep in Personal"
+msgstr "保留在“个人”中"
+
+#: src/product/providers.rs
+msgid "Key saved"
+msgstr "密钥已保存"
+
+#: src/product/providers.rs
+msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
+msgstr "密钥保存在系统钥匙串中，并直接发送给服务商。已保存密钥对应的模型会显示在模型选择器中。"
+
+#: src/product/navigation.rs
+msgid "Local models"
+msgstr "本机模型"
+
+#: src/workspace/automations/mod.rs
+msgid "Log meeting summaries and action items as notes on matched CRM contacts and deals."
+msgstr "将会议摘要和待办事项作为备注记录到 CRM 中匹配的联系人和交易上。"
+
+#: src/workspace/automations/mod.rs
+msgid "Log meeting update to CRM"
+msgstr "将会议更新记录到 CRM"
+
+#: src/workspace/automations/mod.rs
+msgid "Log note in CRM"
+msgstr "在 CRM 中记录备注"
+
+#: src/product/navigation.rs
+msgid "Manage local models"
+msgstr "管理本机模型"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Meetings from Apple Calendar"
+msgstr "来自 Apple 日历的会议"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Meetings from Google Calendar"
+msgstr "来自 Google 日历的会议"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Meetings from Outlook"
+msgstr "来自 Outlook 的会议"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Meetings from this calendar"
+msgstr "来自此日历的会议"
+
+#: src/product/cloud/teams_view.rs
+msgid "Members on a claimed email domain must sign in with SSO instead of Google, GitHub, or email."
+msgstr "使用已认领邮箱域名的成员必须通过单点登录（SSO）登录，不能使用 Google、GitHub 或邮箱登录。"
+
+#: src/product/onboarding/view/sections.rs
+msgid "More import options"
+msgstr "更多导入方式"
+
+#: src/workspace/open_note/home.rs
+msgid "Move to Personal"
+msgstr "移到“个人”"
+
+#: src/workspace/open_note/home.rs
+msgid "Moved to Personal."
+msgstr "已移到“个人”。"
+
+#: src/product/onboarding/view/sections.rs
+msgid "Mute"
+msgstr "静音"
+
+#: src/product/onboarding/view/sections.rs
+msgid "New accounts start with a free Pro trial for transcripts and summaries."
+msgstr "新账户可免费试用 Pro 版，体验转录和摘要功能。"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "New notes"
+msgstr "新笔记"
+
+#: src/workspace/automations/view.rs
+msgid "No CRM selected yet."
+msgstr "尚未选择 CRM。"
+
+#: src/product/providers.rs
+msgid "No models found."
+msgstr "未找到模型。"
+
+#: src/workspace/folders_view.rs
+msgid "No notes"
+msgstr "没有笔记"
+
+#: src/product/mod.rs
+msgid "No on-device models to add."
+msgstr "没有可添加的本机模型。"
+
+#: src/product/pages.rs
+msgid "No shortcuts match your search."
+msgstr "没有与搜索内容匹配的快捷键。"
+
+#: src/workspace/series_template_picker.rs
+msgid "No templates found."
+msgstr "未找到模板。"
+
+#: src/product/local/view.rs
+msgid "Not granted"
+msgstr "未授权"
+
+#: src/product/providers.rs
+msgid "Not listed for your key"
+msgstr "不在此密钥的模型列表中"
+
+#: src/workspace/contacts/list.rs
+msgid "Not me"
+msgstr "不是我"
+
+#: src/product/cloud/teams_view.rs
+msgid "Not verified"
+msgstr "未验证"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Notes and recordings you start yourself."
+msgstr "你自己创建的笔记和录音。"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Notes you create inside a folder or its subfolders."
+msgstr "你在某个文件夹或其子文件夹中创建的笔记。"
+
+#: src/product/provider_catalog.rs
+msgid "On device"
+msgstr "设备端"
+
+#: src/product/onboarding/view/sections.rs
+msgid "On-device AI uses Apple Speech and Apple Intelligence on this Mac, with no account."
+msgstr "设备端 AI 使用此 Mac 上的 Apple Speech 和 Apple Intelligence，无需账户。"
+
+#: src/chat/tools_view.rs
+msgid "Open this summary to see its changes."
+msgstr "打开此摘要以查看其更改。"
+
+#: src/product/onboarding/view/sections.rs
+msgid "Open {pane} in System Settings"
+msgstr "在系统设置中打开“{pane}”"
+
+#: src/workspace/automations/view.rs
+msgid "Past notes only"
+msgstr "仅往期笔记"
+
+#: src/product/cloud/teams_view.rs
+msgid "Paused: no one joins automatically until you verify a domain."
+msgstr "已暂停：在你验证域名之前，不会有人自动加入。"
+
+#: src/product/cloud/teams_view.rs
+msgid "People with a confirmed email on a verified domain join this team when they sign in. Billing starts when they join and is prorated for the remaining billing period."
+msgstr "邮箱已确认且属于已验证域名的用户登录后会加入此团队。自加入起开始计费，并按当前计费周期的剩余时间按比例收费。"
+
+#: src/product/cloud/teams_view.rs
+msgid "People with a confirmed email on your company's domains join this team when they sign in."
+msgstr "邮箱已确认且属于你公司域名的用户登录后会加入此团队。"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Personal"
+msgstr "个人"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Personal notes sync to your devices, end-to-end encrypted, while sync is on. Notes kept only on {device} aren't synced or backed up, though AI, transcription and integrations you've turned on still use them. Changing these doesn't move existing notes."
+msgstr "开启同步后，“个人”中的笔记会以端到端加密的方式同步到你的设备。仅保存在“{device}”上的笔记不会同步或备份，但你已开启的 AI、转录和集成功能仍会使用它们。更改这些设置不会移动现有笔记。"
+
+#: src/product/sharing/comments.rs
+msgid "Posting…"
+msgstr "正在发布…"
+
+#: src/workspace/automations/mod.rs
+msgid "Pre-meeting brief"
+msgstr "会前简报"
+
+#: src/workspace/automations/mod.rs
+msgid "Prepare a pre-meeting brief"
+msgstr "准备会前简报"
+
+#: src/workspace/automations/mod.rs
+msgid "Prepare pre-meeting briefs"
+msgstr "准备会前简报"
+
+#: src/workspace/automations/mod.rs
+msgid "Pull related past notes and connected CRM deals, notes, and contact info."
+msgstr "提取相关的往期笔记，以及已连接 CRM 中的交易、备注和联系人信息。"
+
+#: src/product/navigation.rs
+msgid "Quit Anarlog"
+msgstr "退出 Anarlog"
+
+#: src/workspace/automations/view.rs
+msgid "Reconnect {0}"
+msgstr "重新连接 {0}"
+
+#: src/product/cloud/view.rs
+msgid "Refreshing…"
+msgstr "正在刷新…"
+
+#: src/product/navigation.rs
+msgid "Release notes"
+msgstr "更新日志"
+
+#: src/product/providers.rs
+msgid "Remove key"
+msgstr "移除密钥"
+
+#: src/product/cloud/teams_view.rs
+msgid "Remove {domain}"
+msgstr "移除 {domain}"
+
+#: src/product/local/developers_view.rs
+msgid "Replace (keep backup)"
+msgstr "替换（保留备份）"
+
+#: src/product/local/view.rs
+msgid "Request access"
+msgstr "请求访问权限"
+
+#: src/chat/tools_view.rs
+msgid "Reverted"
+msgstr "已还原"
+
+#: src/product/cloud/teams_view.rs
+msgid "Role"
+msgstr "角色"
+
+#: src/workspace/automations/mod.rs
+msgid "Runs automatically ahead of upcoming calendar meetings with attendees."
+msgstr "在有参会者的日历会议开始前自动运行。"
+
+#: src/product/insights.rs
+msgid "Saturday"
+msgstr "周六"
+
+#: src/workspace/automations/mod.rs
+msgid "Save the brief into the upcoming meeting's empty note before you join."
+msgstr "在你加入会议前，将简报保存到即将开始的会议的空白笔记中。"
+
+#: src/product/local/mod.rs
+msgid "Screen recording (optional)"
+msgstr "屏幕录制（可选）"
+
+#: src/product/providers.rs
+msgid "Search models"
+msgstr "搜索模型"
+
+#: src/product/mod.rs
+msgid "Search shortcuts"
+msgstr "搜索快捷键"
+
+#: src/product/providers.rs
+msgid "Set up"
+msgstr "配置"
+
+#: src/product/onboarding/view/sections.rs
+msgid "Setting up on-device AI…"
+msgstr "正在设置设备端 AI…"
+
+#: src/product/sharing/resource_dialog.rs
+msgid "Share this folder"
+msgstr "共享此文件夹"
+
+#: src/meeting/schedule/capture.rs
+msgid "Shared screen capture needs Screen Recording permission in Settings"
+msgstr "捕获共享屏幕需要在设置中授予“屏幕录制”权限"
+
+#: src/chat/tools_view.rs
+msgid "Show changes"
+msgstr "显示更改"
+
+#: src/workspace/folders_view.rs
+msgid "Show more"
+msgstr "显示更多"
+
+#: src/product/cloud/auth.rs
+msgid "Sign in to continue"
+msgstr "登录以继续"
+
+#: src/product/providers.rs
+msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
+msgstr "使用你已付费的订阅登录。请求会计入该订阅的用量限制。"
+
+#: src/product/pages.rs
+msgid "Stretch note content across the window instead of matching the Ask anything bar."
+msgstr "将笔记内容铺满整个窗口宽度，而不是与“随便问点什么”栏同宽。"
+
+#: src/application/lifecycle.rs
+msgid "Stop and Quit"
+msgstr "停止并退出"
+
+#: src/application/lifecycle.rs
+msgid "Stop recording and quit? What was recorded is saved."
+msgstr "停止录音并退出？已录制的内容会保存。"
+
+#: src/workspace/open_note/home.rs
+msgid "Stop sharing this note first."
+msgstr "请先停止共享此笔记。"
+
+#: src/meeting/subscription.rs
+msgid "Subscription"
+msgstr "订阅"
+
+#: src/product/providers.rs
+msgid "Subscriptions"
+msgstr "订阅"
+
+#: src/product/navigation.rs
+msgid "Summaries and chat"
+msgstr "摘要和聊天"
+
+#: src/chat/tools_view.rs
+msgid "The summary changed after this edit, so its changes can't be shown. Its version history keeps earlier versions."
+msgstr "此次编辑后摘要又发生了变化，因此无法显示这些更改。摘要的版本历史中保留了早期版本。"
+
+#: src/chat/tools_view.rs
+msgid "These changes are no longer available."
+msgstr "这些更改已不可用。"
+
+#: src/product/sharing/popover.rs
+msgid "These people will get access to this note: {names}"
+msgstr "以下人员将获得此笔记的访问权限：{names}"
+
+#: src/chat/tools_view.rs
+msgid "This edit has no visible changes to show."
+msgstr "此次编辑没有可显示的更改。"
+
+#: src/workspace/contacts/list.rs
+msgid "This is me"
+msgstr "这是我"
+
+#: src/workspace/open_note/home.rs
+msgid "This note stays in Personal."
+msgstr "此笔记仍保留在“个人”中。"
+
+#: src/workspace/open_note/home.rs
+msgid "This note stays in Personal. Backup is back on for its files, and any already deleted upload again."
+msgstr "此笔记仍保留在“个人”中。其文件的备份已重新开启，已删除的文件会重新上传。"
+
+#: src/product/insights.rs
+msgid "Thursday"
+msgstr "周四"
+
+#: src/product/navigation.rs
+msgid "Todo"
+msgstr "待办事项"
+
+#: src/product/insights.rs
+msgid "Tuesday"
+msgstr "周二"
+
+#: src/product/onboarding/view/sections.rs
+msgid "Unmute"
+msgstr "取消静音"
+
+#: src/workspace/automations/mod.rs
+msgid "Update CRM"
+msgstr "更新 CRM"
+
+#: src/workspace/automations/mod.rs
+msgid "Update CRM after meetings"
+msgstr "会后更新 CRM"
+
+#: src/chat/tools_view.rs
+msgid "Updated"
+msgstr "已更新"
+
+#: src/product/providers.rs
+msgid "Use Intelligence key"
+msgstr "使用智能助手中的密钥"
+
+#: src/product/onboarding/view/sections.rs
+msgid "Use on-device AI"
+msgstr "使用设备端 AI"
+
+#: src/product/onboarding/view/sections.rs
+msgid "Using on-device AI"
+msgstr "正在使用设备端 AI"
+
+#: src/product/cloud/teams_view.rs
+msgid "Value"
+msgstr "值"
+
+#: src/product/cloud/teams_view.rs
+msgid "Verified"
+msgstr "已验证"
+
+#: src/product/cloud/teams_view.rs
+msgid "Verify"
+msgstr "验证"
+
+#: src/product/cloud/teams_view.rs
+msgid "Verify {domain}"
+msgstr "验证 {domain}"
+
+#: src/product/cloud/teams_view.rs
+msgid "Waiting for DNS"
+msgstr "等待 DNS 生效"
+
+#: src/product/insights.rs
+msgid "Wednesday"
+msgstr "周三"
+
+#: src/workspace/automations/view.rs
+msgid "When to generate"
+msgstr "生成时间"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Where notes are kept"
+msgstr "笔记存放位置"
+
+#: src/product/cloud/view.rs
+msgid "Working…"
+msgstr "正在处理…"
+
+#: src/workspace/automations/mod.rs
+msgid "Write to empty note"
+msgstr "写入空白笔记"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Your plan doesn't include sync. Notes kept only on {device} aren't synced or backed up. You can set new notes back to Personal; this doesn't turn on sync or move existing notes."
+msgstr "你的订阅方案不包含同步功能。仅保存在“{device}”上的笔记不会同步或备份。你可以将新笔记重新设为保存在“个人”中；这不会开启同步，也不会移动现有笔记。"
+
+#: src/workspace/open_note/header.rs
+msgid "and {count} more"
+msgstr "及另外 {count} 人"
+
+#: src/workspace/open_note/header.rs
+msgid "at {time}"
+msgstr "· {time}"
+
+#: src/workspace/open_note/header.rs
+msgid "with"
+msgstr "与"
+
+#: src/product/cloud/teams_view.rs
+msgid "{0} is verified."
+msgstr "{0} 已验证。"
+
+#: src/workspace/automations/view.rs
+msgid "{0} minutes before start"
+msgstr "开始前 {0} 分钟"
+
+#: src/meeting/schedule/capture.rs
+msgid "Meeting chat capture needs the desktop accessibility bus"
+msgstr "会议聊天捕获需要桌面辅助功能总线"
+
+#: src/meeting/schedule/capture.rs
+msgid "Recording started, but Anarlog could not post the meeting chat disclosure."
+msgstr "录音已开始，但 Anarlog 无法在会议聊天中发布录音告知。"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Same as account"
+msgstr "与账户相同"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Same as new notes"
+msgstr "与新笔记相同"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Same as parent folder"
+msgstr "与上级文件夹相同"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Not set"
+msgstr "未设置"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "This Mac"
+msgstr "此 Mac"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "This PC"
+msgstr "此电脑"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "This computer"
+msgstr "本机"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "this Mac"
+msgstr "此 Mac"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "this PC"
+msgstr "此电脑"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "this computer"
+msgstr "本机"
+
+#: src/product/services.rs
+msgid "Share meeting"
+msgstr "共享会议"
+
+#: src/product/services.rs
+msgid "Export meeting"
+msgstr "导出会议"
+
+#: src/product/navigation.rs
+msgid "Automatic summary"
+msgstr "自动摘要"
+
+#: src/product/sharing/popover.rs
+msgid "Could not update shared audio."
+msgstr "无法更新音频共享设置。"
+
+#: src/product/cloud/sharing.rs
+msgid "Could not invite everyone, so the meeting notes were not sent."
+msgstr "未能邀请所有人，因此会议笔记未发送。"
+
+#: src/product/cloud/sharing.rs
+msgid "Some recipients don't have access to this note yet. Invite them, then email the notes."
+msgstr "部分收件人还没有此笔记的访问权限。请先邀请他们，再通过邮件发送笔记。"
+
+#: src/product/cloud/sharing.rs
+msgid "You've reached today's email limit. Try again tomorrow."
+msgstr "你已达到今天的邮件发送上限。请明天再试。"
+
+#: src/product/cloud/sharing.rs
+msgid "Notes kept on this device can't be shared. Move it to Personal first."
+msgstr "仅保存在此设备上的笔记无法共享。请先将其移到“个人”。"
+
+#: src/workspace/open_note/home.rs
+msgid "Keep on this Mac"
+msgstr "仅保留在此 Mac 上"
+
+#: src/workspace/open_note/home.rs
+msgid "Keep on this PC"
+msgstr "仅保留在此电脑上"
+
+#: src/workspace/open_note/home.rs
+msgid "Keep on this computer"
+msgstr "仅保留在本机上"
+
+#: src/workspace/open_note/home.rs
+msgid "Some of this note's recordings or files aren't on this device, so it stays in Personal."
+msgstr "此笔记的部分录音或文件不在此设备上，因此仍保留在“个人”中。"
+
+#: src/workspace/open_note/home.rs
+msgid "Not synced to your other devices or backed up."
+msgstr "不会同步到你的其他设备，也不会备份。"
+
+#: src/workspace/open_note/home.rs
+msgid "Remove this note's attachments from cloud backup first."
+msgstr "请先从云端备份中移除此笔记的附件。"
+
+#: src/workspace/open_note/home.rs
+msgid "Moving to this Mac"
+msgstr "正在移到此 Mac"
+
+#: src/workspace/open_note/home.rs
+msgid "Moving to this PC"
+msgstr "正在移到此电脑"
+
+#: src/workspace/open_note/home.rs
+msgid "Moving to this computer"
+msgstr "正在移到本机"
+
+#: src/workspace/open_note/home.rs
+msgid "Waiting for its files to leave cloud backup."
+msgstr "正在等待其文件从云端备份中移除。"
+
+#: src/workspace/open_note/home.rs
+msgid "Synced to your devices, end-to-end encrypted."
+msgstr "会以端到端加密的方式同步到你的设备。"
+
+#: src/workspace/open_note/home.rs
+msgid "Syncs to your devices when Cloud Sync is on."
+msgstr "开启云同步后会同步到你的设备。"
+
+#: src/workspace/open_note/home.rs
+msgid "Keep this note only on this Mac?"
+msgstr "仅在此 Mac 上保留此笔记？"
+
+#: src/workspace/open_note/home.rs
+msgid "Keep this note only on this PC?"
+msgstr "仅在此电脑上保留此笔记？"
+
+#: src/workspace/open_note/home.rs
+msgid "Keep this note only on this computer?"
+msgstr "仅在本机上保留此笔记？"
+
+#: src/workspace/open_note/home.rs
+msgid "Its recordings and files are deleted from cloud backup first, which can't be undone. The copies on this device stay, and the note moves once that's done. It then stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."
+msgstr "系统会先从云端备份中删除它的录音和文件，此操作无法撤销。此设备上的副本会保留，删除完成后笔记就会移动。之后它将停止同步，并从你的其他设备上移除。较早的加密副本可能会在同步历史中保留一段时间。你已开启的 AI、转录和集成功能仍会使用它。"
+
+#: src/workspace/open_note/home.rs
+msgid "It stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."
+msgstr "它将停止同步，并从你的其他设备上移除。较早的加密副本可能会在同步历史中保留一段时间。你已开启的 AI、转录和集成功能仍会使用它。"
+
+msgid "Transcription isn't set up. Choose a provider in Settings."
+msgstr "尚未设置转录。请在设置中选择服务商。"
+
+msgid "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings."
+msgstr "使用 Anarlog 转录需要登录。请登录，或在设置中选择其他服务商。"
+
+msgid "Your transcription provider needs an API key. Add it in Settings."
+msgstr "你的转录服务商需要 API 密钥。请在设置中添加。"
+
+#: src/product/trial.rs
+msgid "Audio and transcripts are processed on Anarlog's servers in the US and by its AI providers."
+msgstr "音频和转录文本会在 Anarlog 位于美国的服务器上处理，并由其 AI 服务商处理。"
+
+msgid "Use my own provider"
+msgstr "使用我自己的服务商"
+
+msgid "Pick a transcription and AI provider in Settings, including ones that process data in the EU."
+msgstr "在“设置”中选择转录和 AI 服务商，包括在欧盟处理数据的服务商。"
+
+msgid "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings."
+msgstr "使用 Anarlog 转录需要有效的订阅方案或试用。请在设置中选择设备端转录或你自己的 API 密钥。"
+
+#: src/product/pages.rs
+msgid "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation."
+msgstr "你的桌面环境未分配键盘取消快捷键。请使用“取消”按钮取消听写。"
+
+#: src/product/trial.rs
+msgid "Where should your meetings be processed?"
+msgstr "你希望在哪里处理会议？"
+
+#: src/product/trial.rs
+msgid "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it."
+msgstr "Pro 版包含在 Anarlog Cloud 上进行的转录和摘要，该服务运行在美国。除非你选择，否则不会向其发送任何内容。"
+
+msgid "Transcription and summaries run on this Mac, so nothing is sent out for processing. You pick and download the on-device models next."
+msgstr "转录和摘要在此 Mac 上运行，因此不会发送任何内容进行处理。接下来你将选择并下载设备端模型。"
+
+#: src/product/trial.rs
+msgid "You can change this later in Settings."
+msgstr "你可以稍后在“设置”中更改。"
+
+#: src/workspace/navigation.rs
+msgid "Note"
+msgstr "笔记"
+
+#: src/workspace/navigation.rs
+msgid "Daily summary"
+msgstr "每日摘要"
+
+#: src/workspace/navigation.rs
+msgid "Shared preview"
+msgstr "共享预览"
+
+#: src/workspace/navigation.rs
+msgid "Task"
+msgstr "任务"
+
+#: src/workspace/navigation.rs
+msgid "Welcome"
+msgstr "欢迎"
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "{day}, {time}"
+msgstr "{day} {time}"
+
+#: src/editor/transcript.rs
+msgid "Clear transcript"
+msgstr "清除转录文本"
+
+#: src/editor/transcript.rs
+msgid "Delete recording"
+msgstr "删除录音"
+
+#: src/dictation/overlay.rs
+msgid "Finishing…"
+msgstr "正在完成…"
+
+#: src/application/toasts.rs
+msgid "Press {key} to finish"
+msgstr "按 {key} 结束"
+
+#: src/dictation/insertion/windows.rs
+msgid "Release {key} to finish"
+msgstr "松开 {key} 结束"
+
+#: src/editor/transcript.rs
+msgid "Resume listening"
+msgstr "继续聆听"
+
+#: src/application.rs
+msgid "A note you left was not saved; reopen it to retry."
+msgstr "刚才离开的笔记未保存；重新打开即可重试。"
+
+#: src/meeting/schedule/capture.rs
+msgid "A participant declined recording. Anarlog stopped listening."
+msgstr "有参会者拒绝录音。Anarlog 已停止聆听。"
+
+#: src/application/account_refresh.rs
+msgid "Account refresh: {error}"
+msgstr "刷新账户失败：{error}"
+
+#: src/application.rs
+msgid "Account updated."
+msgstr "账户已更新。"
+
+#: src/application.rs
+msgid "Anarlog retries after an update, or you can discard its unrecovered audio."
+msgstr "Anarlog 会在更新后重试，你也可以丢弃未恢复的音频。"
+
+#: src/application.rs
+msgid "Anarlog retries at the next launch, or you can discard its unrecovered audio."
+msgstr "Anarlog 会在下次启动时重试，你也可以丢弃未恢复的音频。"
+
+#: src/meeting/schedule/auto_stop.rs
+msgid "Anarlog will stop listening in {seconds} seconds."
+msgstr "Anarlog 将在 {seconds} 秒后停止聆听。"
+
+#: src/meeting/automation/apps.rs
+msgid "Are you in a meeting?"
+msgstr "你在开会吗？"
+
+#: src/meeting/automation/apps.rs
+msgid "Are you in {title} right now?"
+msgstr "你现在在参加“{title}”吗？"
+
+#: src/meeting/automation/apps.rs
+msgid "Are you talking to {name} and {other} right now?"
+msgstr "你现在在和 {name}、{other} 通话吗？"
+
+#: src/meeting/automation/apps.rs
+msgid "Are you talking to {name} right now?"
+msgstr "你现在在和 {name} 通话吗？"
+
+#: src/workspace/shell.rs
+msgid "Calendar events failed: {error}"
+msgstr "日历事件加载失败：{error}"
+
+#: src/workspace/automations/view.rs
+msgid "Choosing a Google Drive folder is not available in this app yet"
+msgstr "此应用暂不支持选择 Google 云端硬盘文件夹"
+
+#: src/application.rs
+msgid "Close a note window or finish pending work before opening another."
+msgstr "请先关闭一个笔记窗口或完成待处理的操作，再打开新的窗口。"
+
+#: src/product/account_view.rs
+msgid "Cloud sign-in needs VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY at build or run time."
+msgstr "云端登录需要在构建或运行时提供 VITE_SUPABASE_URL 和 VITE_SUPABASE_ANON_KEY。"
+
+#: src/application.rs
+msgid "Configure cloud sign-in before opening this link."
+msgstr "请先配置云端登录，再打开此链接。"
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Could not add participant: {error}"
+msgstr "无法添加参会者：{error}"
+
+#: src/workspace/shell.rs
+msgid "Could not delete event: {error}"
+msgstr "无法删除日程：{error}"
+
+#: src/workspace/shell.rs
+msgid "Could not move the note: {error}"
+msgstr "无法移动笔记：{error}"
+
+#: src/workspace/calendar.rs
+msgid "Could not open event: {error}"
+msgstr "无法打开日程：{error}"
+
+#: src/workspace/shell.rs
+msgid "Could not open the destination. The current tab is unchanged."
+msgstr "无法打开目标位置。当前标签页未更改。"
+
+#: src/workspace/shell.rs
+msgid "Could not open the isolated library: {error}"
+msgstr "无法打开隔离的资料库：{error}"
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Could not remove participant: {error}"
+msgstr "无法移除参会者：{error}"
+
+#: src/workspace/contacts/mod.rs
+msgid "Could not save the contact: {error}"
+msgstr "无法保存联系人：{error}"
+
+#: src/workspace/templates_view.rs
+msgid "Could not save the template: {error}"
+msgstr "无法保存模板：{error}"
+
+#: src/application/lifecycle.rs
+msgid "Could not save this note's latest edits, so it was not deleted."
+msgstr "无法保存此笔记的最新编辑，因此未删除该笔记。"
+
+#: src/workspace/shell.rs
+msgid "Could not show note folder: {error}"
+msgstr "无法显示笔记文件夹：{error}"
+
+#: src/workspace/calendar.rs
+msgid "Could not update default template: {error}"
+msgstr "无法更新默认模板：{error}"
+
+#: src/workspace/templates_view.rs
+msgid "Could not update templates: {error}"
+msgstr "无法更新模板：{error}"
+
+#: src/meeting/schedule/auto_stop.rs
+msgid "Did your meeting end?"
+msgstr "会议结束了吗？"
+
+#: src/editor/transcript.rs
+msgid "Draft copied to clipboard"
+msgstr "草稿已复制到剪贴板"
+
+#: src/application/lifecycle.rs
+msgid "Failed to check for updates: {error}"
+msgstr "检查更新失败：{error}"
+
+#: src/application/lifecycle.rs
+msgid "Failed to download update: {error}"
+msgstr "下载更新失败：{error}"
+
+#: src/application.rs
+msgid "Failed to install update: {error}"
+msgstr "安装更新失败：{error}"
+
+#: src/application.rs
+msgid "Finish pending work before starting capture."
+msgstr "请先完成待处理的操作，再开始录音。"
+
+#: src/workspace/open_note.rs
+msgid "Finish resolving or restoring this note before changing tabs."
+msgstr "请先完成此笔记的冲突处理或恢复，再切换标签页。"
+
+#: src/workspace/open_note.rs
+msgid "Finish resolving or restoring this note before deleting it."
+msgstr "请先完成此笔记的冲突处理或恢复，再删除它。"
+
+#: src/meeting/automation/notify.rs
+msgid "Ignore it"
+msgstr "忽略此应用"
+
+#: src/meeting/automation/notify.rs
+msgid "Ignore them"
+msgstr "忽略这些应用"
+
+#: src/meeting/automation/apps.rs
+msgid "Ignore these apps?"
+msgstr "要忽略这些应用吗？"
+
+#: src/meeting/automation/apps.rs
+msgid "Ignore this app?"
+msgstr "要忽略此应用吗？"
+
+#: src/editor/pane.rs
+msgid "Ignore {app} and 1 other app?"
+msgstr "要忽略 {app} 和另外 1 个应用吗？"
+
+#: src/editor/pane.rs
+msgid "Ignore {app} and {count} other apps?"
+msgstr "要忽略 {app} 和另外 {count} 个应用吗？"
+
+#: src/editor/pane.rs
+msgid "Ignore {app} and {other}?"
+msgstr "要忽略 {app} 和 {other} 吗？"
+
+#: src/editor/pane.rs
+msgid "Ignore {app}?"
+msgstr "要忽略 {app} 吗？"
+
+#: src/chat/composer.rs
+msgid "Images must be 8 MB or smaller."
+msgstr "图片不能超过 8 MB。"
+
+#: src/application.rs
+msgid "Integration refreshed."
+msgstr "集成已刷新。"
+
+#: src/application.rs
+msgid "Interrupted recording recovery failed: {error}"
+msgstr "恢复中断的录音失败：{error}"
+
+#: src/workspace/shell.rs
+msgid "Library refresh failed: {error}. Previous notes retained."
+msgstr "刷新资料库失败（{error}）。已保留之前的笔记。"
+
+#: src/workspace/shell.rs
+msgid "Library watch failed: {error}"
+msgstr "监听资料库失败：{error}"
+
+#: src/meeting/schedule/capture.rs
+msgid "Meeting chat capture needs Accessibility permission in Settings"
+msgstr "会议聊天捕获需要在设置中授予“辅助功能”权限"
+
+#: src/application.rs
+msgid "Meeting services are still starting. Try again shortly."
+msgstr "会议服务仍在启动。请稍后重试。"
+
+#: src/application.rs
+msgid "Meeting services failed to start: {error}"
+msgstr "会议服务启动失败：{error}"
+
+#: src/application.rs
+msgid "Meeting startup failed: {error}"
+msgstr "会议服务启动失败：{error}"
+
+#: src/workspace/open_note.rs
+msgid "Memo copied to clipboard"
+msgstr "备忘录已复制到剪贴板"
+
+#: src/application.rs
+msgid "Native services failed to start: {error}"
+msgstr "原生服务启动失败：{error}"
+
+#: src/product/cloud/device_approval_view.rs
+msgid "New device approved"
+msgstr "已批准新设备"
+
+#: src/workspace/undo_delete.rs
+msgid "Note deleted, but its shared link could not be removed."
+msgstr "笔记已删除，但无法移除其共享链接。"
+
+#: src/application/lifecycle.rs
+msgid "Note not created: {error}"
+msgstr "无法创建笔记：{error}"
+
+#: src/application.rs
+msgid "Pinned tabs are still saving; retry quit after the save completes."
+msgstr "固定的标签页仍在保存；保存完成后请重试退出。"
+
+#: src/application.rs
+msgid "Pins not saved: {error}"
+msgstr "固定标签页未保存：{error}"
+
+#: src/application.rs
+msgid "Pins not saved; in-memory tabs retained: {error}"
+msgstr "固定标签页未保存；已保留内存中的标签页：{error}"
+
+#: src/application.rs
+msgid "Quit Anyway"
+msgstr "仍然退出"
+
+#: src/application.rs
+msgid "Quit paused: {error}"
+msgstr "退出已暂停：{error}"
+
+#: src/application/recording_reminder.rs
+msgid "Recording check timed out. Click Record to start manually."
+msgstr "录音检查超时。请点击“录音”手动开始。"
+
+msgid "Request cancelled."
+msgstr "请求已取消。"
+
+#: src/application.rs
+msgid "Save or restore product edits before quitting."
+msgstr "请先保存或还原设置中的编辑，再退出。"
+
+#: src/application/lifecycle.rs
+msgid "Save or restore unsaved edits before closing or changing tabs."
+msgstr "请先保存或还原未保存的编辑，再关闭或切换标签页。"
+
+#: src/application.rs
+msgid "Save the note before opening a shared note."
+msgstr "请先保存笔记，再打开共享笔记。"
+
+#: src/application.rs
+msgid "Save the note before opening this service."
+msgstr "请先保存笔记，再打开此服务。"
+
+#: src/workspace/shell.rs
+msgid "Stop recording and finish saving before closing the window."
+msgstr "请先停止录音并完成保存，再关闭窗口。"
+
+#: src/workspace/shell.rs
+msgid "Stop the recording before moving this note."
+msgstr "请先停止录音，再移动此笔记。"
+
+#: src/application.rs
+msgid "The interrupted recording could not be discarded: {error}"
+msgstr "无法丢弃中断的录音：{error}"
+
+#: src/application.rs
+msgid "The interrupted recording in “{title}” could not be recovered"
+msgstr "无法恢复“{title}”里中断的录音"
+
+#: src/workspace/shell.rs
+msgid "The new note was created and is available in the library. Save current edits before opening it."
+msgstr "新笔记已创建，可在资料库中找到。请先保存当前编辑，再打开它。"
+
+msgid "The record changed or was removed. Reload before saving."
+msgstr "该记录已更改或被删除。请先重新加载，再保存。"
+
+msgid "The runtime is closed."
+msgstr "运行时已关闭。"
+
+msgid "The runtime is starting or its work queue is full. Wait for readiness or pending work."
+msgstr "运行时正在启动或任务队列已满。请等待其就绪或待处理任务完成。"
+
+#: src/application/lifecycle.rs
+msgid "There are currently no updates available."
+msgstr "当前没有可用的更新。"
+
+#: src/application.rs
+msgid "This link scheme is not supported by the native preview."
+msgstr "原生预览不支持此链接协议。"
+
+#: src/product/cloud/calls.rs
+msgid "This request changed. Start again on the new device."
+msgstr "此请求已更改。请在新设备上重新开始。"
+
+#: src/recording_shortcut.rs
+msgid "This shortcut is already used for dictation. Choose another shortcut."
+msgstr "此快捷键已用于听写。请选择其他快捷键。"
+
+#: src/recording_shortcut.rs
+msgid "This shortcut is already used for meeting recording. Choose another shortcut."
+msgstr "此快捷键已用于会议录音。请选择其他快捷键。"
+
+#: src/editor/transcript.rs
+msgid "Transcript cleared"
+msgstr "转录文本已清除"
+
+#: src/editor/transcript.rs
+msgid "Transcript copied to clipboard"
+msgstr "转录文本已复制到剪贴板"
+
+msgid "Unsupported: {reason}"
+msgstr "不支持：{reason}"
+
+#: src/application/lifecycle.rs
+msgid "Update Available"
+msgstr "有可用更新"
+
+#: src/application/lifecycle.rs
+msgid "Update Check Failed"
+msgstr "检查更新失败"
+
+#: src/application/lifecycle.rs
+msgid "Update Failed"
+msgstr "更新失败"
+
+#: src/application/lifecycle.rs
+msgid "Update v{version} is available!"
+msgstr "新版本 v{version} 已可用！"
+
+#: src/meeting/upload.rs
+msgid "Using a batch transcription provider"
+msgstr "正在使用批量转录服务商"
+
+#: src/workspace/shell.rs
+msgid "Wait for the recording to finish saving before moving this note."
+msgstr "请等待录音保存完成，再移动此笔记。"
+
+#: src/chat/state.rs
+msgid "Yes"
+msgstr "是"
+
+#: src/meeting/automation/notify.rs
+msgid "Your Anarlog data is ready on this device."
+msgstr "你的 Anarlog 数据已在此设备上准备就绪。"
+
+msgid "{command} replaced; previous file kept at {path}"
+msgstr "已替换 {command}；之前的文件保存在 {path}"
+
+msgid "{message} Previous file kept at {path}."
+msgstr "{message} 之前的文件保存在 {path}。"
+
+msgid "{model} is not available for batch transcription. Using Pro cloud transcription instead."
+msgstr "{model} 不支持批量转录。将改用 Pro 云端转录。"
+
+msgid "{model} is not available for batch transcription. Using Soniqo batch transcription instead."
+msgstr "{model} 不支持批量转录。将改用 Soniqo 批量转录。"
+
+msgid "{model} is not available for batch transcription. Using on-device transcription instead."
+msgstr "{model} 不支持批量转录。将改用设备端转录。"
+
+msgid "{title} copied to clipboard"
+msgstr "{title} 已复制到剪贴板"
+
+#: src/product/account_view.rs:50
+msgid "/month"
+msgstr "/月"
+
+#: src/product/account_view.rs:67
+msgid "/person/month"
+msgstr "/人/月"
+
+#: src/product/account_view.rs:68
+msgid "or $140/person/year"
+msgstr "或 $140/人/年"
+
+#: src/product/cloud/device_approval_view.rs:253
+msgid "A new device"
+msgstr "一台新设备"
+
+#: src/product/providers.rs:2667
+msgid "API key removed."
+msgstr "API 密钥已移除。"
+
+#: src/product/account_view.rs:74
+msgid "Advanced AI context and web research"
+msgstr "高级 AI 上下文与网络搜索"
+
+#: src/product/local/developers.rs:475
+msgid "An existing file at {path} is not managed by this Anarlog build (for example, an older CLI install). Replace it to upgrade while keeping the existing file as a backup."
+msgstr "{path} 处已有一个不由此 Anarlog 版本管理的文件（例如旧版 CLI 安装）。替换它即可升级，原文件会保留为备份。"
+
+#: src/product/local/developers.rs:331
+msgid "Another file already exists at {path}."
+msgstr "{path} 处已存在另一个文件。"
+
+#: src/product/local/developers.rs:489
+msgid "Another {exe_name} at {shadow} appears earlier on PATH than {path}. Remove or reorder it, or run {path} directly."
+msgstr "PATH 中位于 {shadow} 的另一个 {exe_name} 排在 {path} 之前。请移除它或调整顺序，或直接运行 {path}。"
+
+#: src/product/locale.rs:2
+msgid "Arabic"
+msgstr "阿拉伯语"
+
+#: src/product/sharing/shared_note.rs:1618
+msgid "Attachment is downloading again."
+msgstr "附件正在重新下载。"
+
+#: src/product/sharing/shared_note.rs:1674
+msgid "Attachment is not available locally."
+msgstr "本地没有此附件。"
+
+#: src/product/locale.rs:5
+msgid "Bangla"
+msgstr "孟加拉语"
+
+#: src/product/locale.rs:3
+msgid "Belarusian"
+msgstr "白俄罗斯语"
+
+#: src/product/account_view.rs:78
+msgid "Better Speaker Identification"
+msgstr "更准确的说话人识别"
+
+#: src/product/locale.rs:6
+msgid "Bosnian"
+msgstr "波斯尼亚语"
+
+#: src/product/account_view.rs:56
+msgid "Bring your own keys for STT and AI"
+msgstr "自备语音转文字和 AI 密钥"
+
+#: src/product/locale.rs:4
+msgid "Bulgarian"
+msgstr "保加利亚语"
+
+#: src/product/local/developers.rs:75
+msgid "Bundled CLI installation is not yet available on this platform."
+msgstr "此平台暂不支持安装内置 CLI。"
+
+#: src/product/locale.rs:7
+msgid "Catalan"
+msgstr "加泰罗尼亚语"
+
+#: src/product/account_view.rs:87
+msgid "Centralized per-seat billing"
+msgstr "按席位统一计费"
+
+#: src/product/account_view.rs:58
+msgid "Chat and exports"
+msgstr "聊天与导出"
+
+#: src/product/providers.rs:2923
+msgid "ChatGPT sign-in cancelled. {outcome}"
+msgstr "已取消 ChatGPT 登录。{outcome}"
+
+#: src/product/providers.rs:1806
+msgid "Checking Apple Intelligence availability…"
+msgstr "正在检查 Apple Intelligence 是否可用…"
+
+#: src/product/providers.rs:1796
+msgid "Checking on-device availability…"
+msgstr "正在检查本机支持情况…"
+
+#: src/product/locale.rs:50
+msgid "Chinese"
+msgstr "中文"
+
+#: src/product/providers.rs:5431
+msgid "Cleanup required"
+msgstr "需要清理"
+
+#: src/product/account_view.rs:77
+msgid "Cloud LLM"
+msgstr "云端 AI 模型"
+
+#: src/product/account_view.rs:76
+msgid "Cloud Transcription"
+msgstr "云端转录"
+
+#: src/product/account_view.rs:79
+msgid "Cloud sync (unlimited devices)"
+msgstr "云同步（设备数量不限）"
+
+#: src/product/providers.rs:3716
+msgid "Connected {name} subscription."
+msgstr "已连接 {name} 订阅。"
+
+#: src/product/providers.rs:1695
+msgid "Couldn't download {label}: {error}"
+msgstr "无法下载 {label}：{error}"
+
+#: src/product/account_view.rs:73
+msgid "Create and edit custom templates"
+msgstr "创建和编辑自定义模板"
+
+#: src/product/locale.rs:20
+msgid "Croatian"
+msgstr "克罗地亚语"
+
+#: src/product/account_view.rs:96
+msgid "Custom"
+msgstr "定制"
+
+#: src/product/account_view.rs:84
+msgid "Custom dictionaries and summary formats"
+msgstr "自定义词汇表和摘要格式"
+
+#: src/product/account_view.rs:105
+msgid "Custom workspace subdomain"
+msgstr "自定义工作区子域名"
+
+#: src/product/account_view.rs:106
+msgid "Customer-hosted capture and data plane"
+msgstr "由客户托管的录制与数据平面"
+
+#: src/product/locale.rs:8
+msgid "Czech"
+msgstr "捷克语"
+
+#: src/product/locale.rs:9
+msgid "Danish"
+msgstr "丹麦语"
+
+#: src/product/provider_catalog.rs:1188
+msgid "Deepgram-compatible"
+msgstr "兼容 Deepgram"
+
+#: src/product/providers.rs:3870
+msgid "Disconnected {name} in Anarlog, but {name} didn't confirm the sign-out. You can remove Anarlog in {name} Settings."
+msgstr "已在 Anarlog 中断开 {name}，但 {name} 未确认退出登录。你可以在 {name} 设置中移除 Anarlog。"
+
+#: src/product/providers.rs:3864
+msgid "Disconnected {name} subscription."
+msgstr "已断开 {name} 订阅。"
+
+#: src/product/account_view.rs:102
+msgid "Domain SSO and SCIM"
+msgstr "域名 SSO 和 SCIM"
+
+#: src/product/providers.rs:2430
+msgid "Download this model before selecting it."
+msgstr "请先下载此模型，再选择它。"
+
+#: src/product/locale.rs:32
+msgid "Dutch"
+msgstr "荷兰语"
+
+#: src/product/cloud/teams.rs:100
+msgid "Email unavailable. Invitation link copied instead"
+msgstr "无法发送邮件，已改为复制邀请链接"
+
+#: src/product/account_view.rs:80
+msgid "End-to-end encryption (E2EE)"
+msgstr "端到端加密（E2EE）"
+
+#: src/product/locale.rs:12
+msgid "English"
+msgstr "英语"
+
+#: src/product/providers.rs:639
+msgid "Enter a base URL."
+msgstr "请输入基础 URL。"
+
+#: src/product/providers.rs:1882
+msgid "Enter a model and press Return to use this provider."
+msgstr "输入模型名称并按回车键，即可使用此服务商。"
+
+#: src/product/providers.rs:641
+msgid "Enter an API key."
+msgstr "请输入 API 密钥。"
+
+#: src/product/providers.rs:2521
+msgid "Enter an ASCII API key."
+msgstr "请输入仅含 ASCII 字符的 API 密钥。"
+
+#: src/product/providers.rs:2544
+msgid "Enter the LiteLLM gateway URL before its key."
+msgstr "请先输入 LiteLLM 网关 URL，再输入其密钥。"
+
+#: src/product/locale.rs:14
+msgid "Estonian"
+msgstr "爱沙尼亚语"
+
+#: src/product/account_view.rs:71
+msgid "Everything in Free"
+msgstr "包含免费版全部功能"
+
+#: src/product/account_view.rs:101
+msgid "Everything in Pro"
+msgstr "包含 Pro 版全部功能"
+
+#: src/product/locale.rs:45
+msgid "Filipino"
+msgstr "菲律宾语"
+
+#: src/product/cloud/view.rs:112
+msgid "Finish or cancel the current change before switching workspaces"
+msgstr "请先完成或取消当前更改，再切换工作区"
+
+#: src/product/locale.rs:16
+msgid "Finnish"
+msgstr "芬兰语"
+
+#: src/product/account_view.rs:83
+msgid "Folder sharing with access controls"
+msgstr "带访问控制的文件夹共享"
+
+#: src/product/account_view.rs:98
+msgid "Founder-led rollout"
+msgstr "由创始人亲自主导部署"
+
+#: src/product/account_view.rs:107
+msgid "Founder-led security review and rollout"
+msgstr "由创始人亲自主导安全审查和部署"
+
+#: src/product/locale.rs:17
+msgid "French"
+msgstr "法语"
+
+#: src/product/provider_catalog.rs:164
+msgid "Gateway"
+msgstr "网关"
+
+#: src/product/providers.rs:2669
+msgid "Gateway saved. Enter its virtual key if it needs one; a key saved for another gateway is never sent here."
+msgstr "网关已保存。如需虚拟密钥，请输入；为其他网关保存的密钥绝不会发送到这里。"
+
+#: src/product/locale.rs:10
+msgid "German"
+msgstr "德语"
+
+#: src/product/locale.rs:11
+msgid "Greek"
+msgstr "希腊语"
+
+#: src/product/locale.rs:18
+msgid "Hebrew"
+msgstr "希伯来语"
+
+#: src/product/locale.rs:19
+msgid "Hindi"
+msgstr "印地语"
+
+#: src/product/account_view.rs:69
+msgid "Hosted transcription, AI, dictation, sync, and collaboration for individuals and teams."
+msgstr "为个人和团队提供托管的转录、AI、听写、同步与协作。"
+
+#: src/product/locale.rs:21
+msgid "Hungarian"
+msgstr "匈牙利语"
+
+#: src/product/locale.rs:22
+msgid "Indonesian"
+msgstr "印度尼西亚语"
+
+#: src/product/local/developers.rs:457
+msgid "Install the command at {path} and add it to your user PATH."
+msgstr "将命令安装到 {path}，并添加到你的用户 PATH 中。"
+
+#: src/product/local/developers.rs:330
+msgid "Install the command at {path}."
+msgstr "将命令安装到 {path}。"
+
+#: src/product/local/developers.rs:454
+msgid "Installed at {path} and available in new terminals."
+msgstr "已安装到 {path}，可在新打开的终端中使用。"
+
+#: src/product/local/developers.rs:328
+msgid "Installed at {path} and managed by Anarlog."
+msgstr "已安装到 {path}，由 Anarlog 管理。"
+
+#: src/product/account_view.rs:82
+msgid "Integrations and personal automations"
+msgstr "集成与个人自动化"
+
+#: src/product/locale.rs:23
+msgid "Italian"
+msgstr "意大利语"
+
+#: src/product/locale.rs:24
+msgid "Japanese"
+msgstr "日语"
+
+#: src/product/locale.rs:25
+msgid "Kannada"
+msgstr "卡纳达语"
+
+#: src/product/locale.rs:26
+msgid "Korean"
+msgstr "韩语"
+
+#: src/product/locale.rs:28
+msgid "Latvian"
+msgstr "拉脱维亚语"
+
+#: src/product/locale.rs:27
+msgid "Lithuanian"
+msgstr "立陶宛语"
+
+#: src/product/account_view.rs:59
+msgid "Local API, CLI, MCP, and webhooks"
+msgstr "本地 API、CLI、MCP 和 Webhook"
+
+#: src/product/account_view.rs:55
+msgid "Local recordings and audio player"
+msgstr "本地录音和音频播放器"
+
+#: src/product/locale.rs:29
+msgid "Macedonian"
+msgstr "马其顿语"
+
+#: src/product/locale.rs:31
+msgid "Malay"
+msgstr "马来语"
+
+#: src/product/account_view.rs:60
+msgid "Manual Speaker Labeling"
+msgstr "手动标注说话人"
+
+#: src/product/locale.rs:30
+msgid "Marathi"
+msgstr "马拉地语"
+
+#: src/product/onboarding/view.rs:1031
+msgid "Meetings imported"
+msgstr "会议已导入"
+
+#: src/product/account_view.rs:86
+msgid "Members, roles, and invitations"
+msgstr "成员、角色与邀请"
+
+#: src/product/providers.rs:1967
+msgid "Model file saved. Meetings are transcribed on this device after recording."
+msgstr "模型文件已保存。录音结束后，会议会在此设备上转录。"
+
+#: src/product/locale.rs:33
+msgid "Norwegian"
+msgstr "挪威语"
+
+#: src/product/local/models.rs:24
+msgid "Not available in this build"
+msgstr "此版本不提供"
+
+#: src/product/account_view.rs:57
+msgid "Notes, folders, and community templates"
+msgstr "笔记、文件夹和社区模板"
+
+#: src/product/account_view.rs:99
+msgid "Organization-wide security, policy, and deployment controls with a founder-led rollout."
+msgstr "覆盖整个组织的安全、策略和部署管控，由创始人亲自主导部署。"
+
+#: src/product/providers.rs:3370
+msgid "Paste a valid Kimi Code API key."
+msgstr "请粘贴有效的 Kimi Code API 密钥。"
+
+#: src/product/locale.rs:15
+msgid "Persian"
+msgstr "波斯语"
+
+#: src/product/locale.rs:34
+msgid "Polish"
+msgstr "波兰语"
+
+#: src/product/locale.rs:35
+msgid "Portuguese"
+msgstr "葡萄牙语"
+
+#: src/product/providers.rs:2391
+msgid "Press Return to save the provider, or clear the API key field."
+msgstr "按回车键保存服务商，或清空 API 密钥字段。"
+
+#: src/product/account_view.rs:52
+msgid "Private, local meeting notes with on-device models or your own API keys."
+msgstr "私密的本地会议笔记，使用本机模型或你自己的 API 密钥。"
+
+#: src/product/providers.rs:2481
+msgid "Provider choice saved. Credentials are checked when the provider is used."
+msgstr "已保存服务商选择。使用该服务商时会验证凭据。"
+
+#: src/product/providers.rs:2671
+msgid "Provider saved. API keys are stored in the system keyring."
+msgstr "服务商已保存。API 密钥存储在系统钥匙串中。"
+
+#: src/product/providers.rs:7003
+msgid "Reasoning effort saved."
+msgstr "推理强度已保存。"
+
+#: src/product/provider_catalog.rs:24
+msgid "Recommended"
+msgstr "推荐"
+
+#: src/product/cloud/view.rs:482
+msgid "Remove selected member"
+msgstr "移除所选成员"
+
+#: src/product/cloud/view.rs:481
+msgid "Rename workspace"
+msgstr "重命名工作区"
+
+#: src/product/providers.rs:1795
+msgid "Requires Apple Silicon."
+msgstr "需要 Apple 芯片。"
+
+#: src/product/local/whisper.rs:32
+msgid "Requires a processor with AVX2."
+msgstr "需要支持 AVX2 的处理器。"
+
+#: src/product/providers.rs:1800
+msgid "Requires macOS 26 or later."
+msgstr "需要 macOS 26 或更高版本。"
+
+#: src/product/providers.rs:3466
+msgid "Restored previous {name} settings."
+msgstr "已恢复之前的 {name} 设置。"
+
+#: src/product/cloud/view.rs:490
+msgid "Revoke selected access"
+msgstr "撤销所选访问权限"
+
+#: src/product/locale.rs:36
+msgid "Romanian"
+msgstr "罗马尼亚语"
+
+#: src/product/locale.rs:37
+msgid "Russian"
+msgstr "俄语"
+
+#: src/product/cloud/view.rs:378
+msgid "Save or cancel the current form before changing selection"
+msgstr "请先保存或取消当前表单，再更改选择"
+
+#: src/product/providers.rs:4966
+msgid "Save or undo the gateway changes before removing the key."
+msgstr "请先保存或撤销网关修改，再移除密钥。"
+
+#: src/product/account_view.rs:72
+msgid "Scheduled auto-recording and joining"
+msgstr "按日程自动录音和入会"
+
+#: src/product/provider_catalog.rs:364
+msgid "Self-hosted"
+msgstr "自托管"
+
+#: src/product/locale.rs:40
+msgid "Serbian"
+msgstr "塞尔维亚语"
+
+#: src/product/account_view.rs:81
+msgid "Share individual notes"
+msgstr "分享单篇笔记"
+
+#: src/product/account_view.rs:90
+msgid "Shared team automations"
+msgstr "团队共享自动化"
+
+#: src/product/account_view.rs:88
+msgid "Shared team folders"
+msgstr "团队共享文件夹"
+
+#: src/product/account_view.rs:89
+msgid "Shared team templates"
+msgstr "团队共享模板"
+
+#: src/product/account_view.rs:85
+msgid "Shared workspaces and notes"
+msgstr "共享工作区和笔记"
+
+#: src/product/account_view.rs:103
+msgid "Sharing, retention, and consent policies"
+msgstr "共享、保留和录音同意策略"
+
+#: src/product/locale.rs:38
+msgid "Slovak"
+msgstr "斯洛伐克语"
+
+#: src/product/locale.rs:39
+msgid "Slovenian"
+msgstr "斯洛文尼亚语"
+
+#: src/product/locale.rs:13
+msgid "Spanish"
+msgstr "西班牙语"
+
+#: src/product/locale.rs:41
+msgid "Swedish"
+msgstr "瑞典语"
+
+#: src/product/account_view.rs:75
+msgid "System-wide dictation"
+msgstr "全局听写"
+
+#: src/product/locale.rs:42
+msgid "Tamil"
+msgstr "泰米尔语"
+
+#: src/product/locale.rs:43
+msgid "Telugu"
+msgstr "泰卢固语"
+
+#: src/product/locale.rs:44
+msgid "Thai"
+msgstr "泰语"
+
+#: src/product/local/developers.rs:86
+msgid "The CLI is not included in this build of Anarlog."
+msgstr "此 Anarlog 版本未包含 CLI。"
+
+#: src/product/locale.rs:46
+msgid "Turkish"
+msgstr "土耳其语"
+
+#: src/product/locale.rs:47
+msgid "Ukrainian"
+msgstr "乌克兰语"
+
+#: src/product/local/models.rs:23
+msgid "Unavailable on this platform"
+msgstr "此平台不可用"
+
+#: src/product/account_view.rs:54
+msgid "Unlimited on-device transcription"
+msgstr "无限本机转录"
+
+#: src/product/locale.rs:48
+msgid "Urdu"
+msgstr "乌尔都语"
+
+#: src/product/account_view.rs:104
+msgid "Usage and audit visibility"
+msgstr "用量与审计可见性"
+
+#: src/product/locale.rs:49
+msgid "Vietnamese"
+msgstr "越南语"
+
+#: src/product/providers.rs:2665
+msgid "Virtual key removed. Summaries, chat and Voice now call this gateway without a key."
+msgstr "虚拟密钥已移除。摘要、聊天和语音现在调用此网关时不再附带密钥。"
+
+#: src/product/providers.rs:2663
+msgid "Voice no longer uses the OpenRouter key from Intelligence."
+msgstr "语音不再使用智能助手中的 OpenRouter 密钥。"
+
+#: src/product/providers.rs:2758
+msgid "Voice now uses the OpenRouter key and region from Intelligence."
+msgstr "语音现在使用智能助手中的 OpenRouter 密钥和区域。"
+
+#: src/product/providers.rs:1922
+msgid "Wait for the current change to finish, then choose the model again."
+msgstr "请等待当前更改完成后，再重新选择模型。"
+
+#: src/product/providers.rs:2845
+msgid "{error}. Draft retained; reload to resolve a concurrent change."
+msgstr "{error}——草稿已保留；请重新加载以处理同时发生的更改。"
+
+#: src/product/providers.rs:1702
+msgid "{label} didn't start downloading. Try again."
+msgstr "{label} 未能开始下载，请重试。"
+
+#: src/workspace/calendar_sidebar.rs:1654
+msgid "Add label"
+msgstr "添加标签"
+
+#: src/workspace/calendar_sidebar.rs:1654
+msgid "Edit label"
+msgstr "编辑标签"
+
+#: src/product/pages.rs
+msgid "Full width"
+msgstr "全宽"
+
+#: src/workspace/calendar_sidebar.rs:550
+msgid "Label"
+msgstr "标签"
+
+#: src/workspace/calendar_sidebar.rs:1662
+msgid "Could not save the label."
+msgstr "无法保存标签。"
+
+#: src/workspace/calendar_sidebar.rs:1664
+msgid "Leave blank to show the original name."
+msgstr "留空则显示原始名称。"
+
+#: src/workspace/calendar_sidebar.rs:548
+msgid "e.g. Work or Personal"
+msgstr "例如：工作或个人"
+
+msgid "Failed to download update."
+msgstr "更新下载失败。"
+
+#: src/platform/permissions.rs:324
+msgid "Allow calendar access in System Settings"
+msgstr "请在系统设置中允许访问日历"
+
+#: src/application/startup.rs:218
+msgid "Anarlog can't open your notes yet"
+msgstr "Anarlog 暂时无法打开你的笔记"
+
+#: src/platform/macos_instance.rs:53
+msgid "Anarlog did not release the library before relaunch"
+msgstr "Anarlog 在重新启动前未释放资料库"
+
+#: src/platform/shortcuts.rs:465
+msgid "Anarlog global shortcut"
+msgstr "Anarlog 全局快捷键"
+
+#: src/application/startup.rs:206
+msgid "Anarlog needs an update"
+msgstr "Anarlog 需要更新"
+
+#: src/application/startup.rs:185
+msgid "Another Anarlog process is preparing your data, possibly finishing an update. The app will open automatically when it is ready."
+msgstr "另一个 Anarlog 进程正在准备你的数据，可能正在完成更新。准备就绪后，应用会自动打开。"
+
+#: src/application/lifecycle.rs:580
+msgid "App Name: {name}"
+msgstr "应用名称：{name}"
+
+#: src/application/lifecycle.rs:581
+msgid "App Version: {version}"
+msgstr "应用版本：{version}"
+
+#: src/platform/permissions.rs:57
+msgid "Audio media type unavailable"
+msgstr "音频媒体类型不可用"
+
+#: src/platform/updater/deb.rs:263
+msgid "Authentication Required"
+msgstr "需要身份验证"
+
+#: src/platform/shortcuts.rs:464
+msgid "Cancel Anarlog dictation"
+msgstr "取消 Anarlog 听写"
+
+#: src/application/startup.rs:190
+msgid "Checking your local database. This is taking longer than expected."
+msgstr "正在检查本地数据库，所需时间比预期更长。"
+
+#: src/dictation/shortcut.rs:85
+msgid "Choose a shortcut with Control, Alt, Shift, or Command."
+msgstr "请选择包含 Control、Alt、Shift 或 Command 的快捷键。"
+
+#: src/note_window.rs:404
+msgid "Close paused; draft retained: {error}"
+msgstr "已暂停关闭，草稿已保留：{error}"
+
+#: src/note_window.rs:369
+msgid "Close paused; finish resolving or restoring this note first."
+msgstr "已暂停关闭，请先完成此笔记的冲突处理或恢复。"
+
+#: src/note_window.rs:402
+msgid "Close paused; review transcript draft: {error}"
+msgstr "已暂停关闭，请检查转录草稿：{error}"
+
+#: src/note_window.rs:136
+msgid "Close paused; the title was not saved."
+msgstr "已暂停关闭，标题尚未保存。"
+
+#: src/note_window.rs:375
+msgid "Close paused; writers are paused with an unsaved title."
+msgstr "已暂停关闭，写入已暂停，标题尚未保存。"
+
+#: src/application/startup.rs:392
+msgid "Copied details"
+msgstr "已复制详细信息"
+
+#: src/application/startup.rs:394
+msgid "Copy details"
+msgstr "复制详细信息"
+
+#: src/application/startup.rs:418
+msgid "Current folder"
+msgstr "当前文件夹"
+
+#: src/recording_shortcut.rs:674
+msgid "Desktop closed the global shortcut session."
+msgstr "桌面环境关闭了全局快捷键会话。"
+
+#: src/application/startup.rs:547
+msgid "Details copied to clipboard"
+msgstr "详细信息已复制到剪贴板"
+
+#: src/platform/shortcuts.rs:462
+msgid "Dictate with Anarlog"
+msgstr "使用 Anarlog 听写"
+
+#: src/platform/permissions.rs:218
+msgid "Enable Screen Recording for Anarlog in System Settings"
+msgstr "请在系统设置中为 Anarlog 开启“屏幕录制”"
+
+#: src/platform/updater/deb.rs:264
+msgid "Enter your password to install the update:"
+msgstr "输入密码以安装更新："
+
+#: src/recording_shortcut.rs:60
+msgid "Escape cannot be used as a recording shortcut. Choose another key."
+msgstr "Esc 键不能用作录音快捷键，请选择其他按键。"
+
+#: src/dictation/shortcut.rs:512
+msgid "Global shortcuts are unavailable in this desktop session."
+msgstr "当前桌面会话不支持全局快捷键。"
+
+#: src/platform/permissions.rs:62
+msgid "Microphone access denied in System Settings"
+msgstr "系统设置中已拒绝麦克风访问"
+
+#: src/application/startup.rs:177
+msgid "Migrating your local database ({current} of {total}). This may take a few minutes."
+msgstr "正在迁移本地数据库（{current}/{total}），可能需要几分钟。"
+
+#: src/application/startup.rs:412
+msgid "Previous folder"
+msgstr "原文件夹"
+
+#: src/platform/shortcuts.rs:1610
+msgid "Shortcut approval was declined. Retry setup and approve your desktop's shortcut prompt."
+msgstr "快捷键授权被拒绝。请重试设置，并在桌面环境的快捷键提示中批准。"
+
+#: src/platform/shortcuts.rs:1509
+msgid "Shortcut setup timed out. Retry setup and approve your desktop's shortcut prompt."
+msgstr "快捷键设置超时。请重试设置，并在桌面环境的快捷键提示中批准。"
+
+#: src/runtime_bridge.rs:36
+msgid "Shutdown is still draining after 12 seconds; Anarlog quits once accepted writes finish."
+msgstr "关闭已等待 12 秒，仍在完成写入；已提交的写入完成后，Anarlog 就会退出。"
+
+#: src/application/startup.rs:221
+msgid "Some notes and recordings are still in {from}, a storage folder from an earlier version of Anarlog, and haven't finished moving into {to}. This version doesn't move files, so both folders were left unchanged. Contact support for help finishing the move."
+msgstr "部分笔记和录音仍在 {from}（早期版本 Anarlog 的存储文件夹）中，尚未完全移至 {to}。此版本不会移动文件，因此两个文件夹都保持不变。请联系支持团队协助完成迁移。"
+
+#: src/platform/shortcuts.rs:461
+msgid "Start or stop Anarlog recording"
+msgstr "开始或停止 Anarlog 录音"
+
+#: src/application/startup.rs:435
+msgid "Support:"
+msgstr "支持："
+
+#: src/platform/permissions.rs:71
+msgid "System audio recording denied in System Settings"
+msgstr "系统设置中已拒绝系统音频录制"
+
+#: src/platform/shortcuts.rs:1241
+msgid "Timed out creating a desktop global shortcut session."
+msgstr "创建桌面全局快捷键会话超时。"
+
+#: src/platform/shortcuts.rs:1172
+msgid "Timed out subscribing to desktop global shortcut events."
+msgstr "订阅桌面全局快捷键事件超时。"
+
+#: src/platform/shortcuts.rs:1311
+msgid "Timed out subscribing to desktop shortcut session closure."
+msgstr "订阅桌面快捷键会话关闭事件超时。"
+
+#: src/application/startup.rs:21
+msgid "Your data was updated by a newer version of Anarlog, such as Anarlog Nightly, and this version cannot open it yet. Your existing data was left unchanged. Install the latest version of Anarlog, or keep using the newer app until this version catches up."
+msgstr "你的数据已由较新版本的 Anarlog（例如 Anarlog Nightly）更新，此版本暂时无法打开。现有数据未作任何更改。请安装最新版 Anarlog，或继续使用较新的应用，直到此版本支持这些数据。"
+
+#: src/dictation/mod.rs:891
+msgid "Your desktop closed the global shortcut session. Retry setup to reconnect."
+msgstr "桌面环境关闭了全局快捷键会话。请重试设置以重新连接。"
+
+#: src/recording_shortcut.rs:35
+msgid "Your desktop did not assign a key for the recording shortcut. Retry setup and approve it in the system prompt."
+msgstr "桌面环境没有为录音快捷键分配按键。请重试设置，并在系统提示中批准。"
+
+#: src/platform/shortcuts.rs:1384
+msgid "Your desktop did not keep the dictation shortcut active. Retry setup and approve all shortcuts in the system prompt."
+msgstr "桌面环境没有保持听写快捷键处于启用状态。请重试设置，并在系统提示中批准所有快捷键。"
+
+#: src/platform/shortcuts.rs:1380
+msgid "Your desktop did not keep the meeting recording shortcut active. Retry setup and approve all shortcuts in the system prompt."
+msgstr "桌面环境没有保持会议录音快捷键处于启用状态。请重试设置，并在系统提示中批准所有快捷键。"
+
+#: src/platform/shortcuts.rs:1376
+msgid "Your desktop did not keep your active global shortcuts bound. Retry setup and approve all shortcuts in the system prompt."
+msgstr "桌面环境没有保留你启用的全局快捷键绑定。请重试设置，并在系统提示中批准所有快捷键。"
+
+#: src/platform/device_auth.rs:5
+msgid "change lock settings"
+msgstr "更改锁定设置"
+
+#: src/application/lock.rs:21
+msgid "lock this note"
+msgstr "锁定此笔记"
+
+#: src/application/lock.rs:22
+msgid "unlock this note"
+msgstr "解锁此笔记"
+
+msgid "Begins in {time}"
+msgstr "{time} 后开始"
+
+msgid "Create New Note..."
+msgstr "新建笔记…"
+
+msgid "Invitee Time Zone:"
+msgstr "受邀者时区："
+
+msgid "Options"
+msgstr "选项"
+
+msgid "Show less"
+msgstr "收起"
+
+msgid "Started"
+msgstr "已开始"
+
+msgid "Starting soon"
+msgstr "即将开始"
+
+msgid "What:"
+msgstr "主题："
+
+msgid "Where:"
+msgstr "地点："
+
+msgid "Who:"
+msgstr "参与者："
+
+#: src/editor/document.rs:412
+msgid "A local attachment has no catalogued attachmentId. Draft retained; catalog the attachment before saving."
+msgstr "本地附件没有已登记的 attachmentId。草稿已保留；请先登记附件再保存。"
+
+#: src/editor/pane/conflict.rs:69
+msgid "A newer remote revision arrived; choose again."
+msgstr "收到了更新的远端版本，请重新选择。"
+
+#: src/editor/pane.rs:57
+msgid "A remote revision is available. Your draft and composition are retained; resolve before saving."
+msgstr "有可用的远端版本。你的草稿和正在输入的内容已保留；请先处理后再保存。"
+
+#: src/editor/attachments.rs:1307
+msgid "Attachment has no valid local reference"
+msgstr "附件没有有效的本地引用"
+
+#: src/editor/attachments.rs:1161
+msgid "Attachment is not available locally"
+msgstr "本地没有此附件"
+
+#: src/editor/attachments.rs:1298
+msgid "Attachment is not catalogued in this session"
+msgstr "此会议中未登记该附件"
+
+#: src/editor/attachments.rs:1157
+msgid "Attachment is stored in the cloud and queued for download"
+msgstr "附件存储在云端，已加入下载队列"
+
+#: src/editor/pane.rs:3860
+msgid "Attachment is unavailable"
+msgstr "附件不可用"
+
+#: src/editor/model.rs:2033
+msgid "Attachment moved; retry removal"
+msgstr "附件位置已变，请重试删除"
+
+#: src/editor/model.rs:1671
+msgid "Attachment must have a catalogued attachment ID"
+msgstr "附件必须有已登记的附件 ID"
+
+#: src/editor/model.rs:2025
+msgid "Attachment no longer exists"
+msgstr "附件已不存在"
+
+#: src/editor/attachments.rs:423
+msgid "Attachment size overflow"
+msgstr "附件大小溢出"
+
+#: src/editor/attachments.rs:473
+msgid "Attachment source must be a regular file"
+msgstr "附件来源必须是普通文件"
+
+#: src/editor/attachments.rs:425
+msgid "Attachments must be smaller than 512 MB"
+msgstr "附件必须小于 512 MB"
+
+#: src/dictation/transcribe.rs:270
+msgid "Audio path is not valid UTF-8."
+msgstr "音频路径不是有效的 UTF-8。"
+
+#: src/editor/pane.rs:5047
+msgid "Automatic merge is limited to 2000 blocks. Draft and remote revision retained."
+msgstr "自动合并最多支持 2000 个块。草稿和远端版本均已保留。"
+
+#: src/editor/model.rs:1889
+msgid "Block no longer exists"
+msgstr "块已不存在"
+
+msgid "Bullet List"
+msgstr "项目符号列表"
+
+#: src/editor/model.rs:567
+msgid "Cannot insert divider here"
+msgstr "无法在此处插入分隔线"
+
+#: src/editor/pane.rs:5050
+msgid "Cannot merge this document shape"
+msgstr "无法合并此文档结构"
+
+#: src/editor/model.rs:2625
+msgid "Cannot outdent across this container"
+msgstr "无法跨越此容器减少缩进"
+
+#: src/editor/transform.rs:412
+msgid "Cannot partially copy an opaque node"
+msgstr "无法部分复制不透明节点"
+
+#: src/editor/document.rs:663
+msgid "Cannot split an embedded node"
+msgstr "无法拆分嵌入节点"
+
+#: src/dictation/insertion.rs:47
+msgid "Click into a text field, then start dictation again."
+msgstr "请点击一个文本框，然后重新开始听写。"
+
+#: src/editor/clipboard.rs:71
+msgid "Clipboard slice exceeds 16 MiB"
+msgstr "剪贴板内容超过 16 MiB"
+
+msgid "Code"
+msgstr "代码"
+
+#: src/editor/model.rs:1455
+msgid "Code blocks do not accept formatting marks"
+msgstr "代码块不支持格式标记"
+
+#: src/editor/model.rs:3400
+msgid "Code conversion would remove embedded content or future marks; original retained"
+msgstr "转换为代码会移除嵌入内容或新版格式标记；已保留原内容"
+
+#: src/editor/model.rs:1477
+msgid "Code formatting would discard an unknown mark; original retained"
+msgstr "代码格式会丢弃一个未知标记；已保留原内容"
+
+#: src/dictation/insertion/linux.rs:44
+msgid "Communicating with the focused field timed out."
+msgstr "与当前焦点输入框通信超时。"
+
+#: src/editor/model.rs:1302
+msgid "Composition selection is outside its text"
+msgstr "输入法组字范围超出了文本"
+
+#: src/editor/pane.rs:1485
+msgid "Configure the active vault before importing attachments."
+msgstr "导入附件前，请先配置当前使用的资料库。"
+
+#: src/dictation/insertion/linux.rs:215
+msgid "Could not verify the inserted dictation. Review the field or copy the transcript from Settings > Dictation."
+msgstr "无法确认听写内容是否已插入。请检查输入框，或从“设置 > 听写”中复制转录文本。"
+
+#: src/dictation/insertion.rs:46
+msgid "Dictation doesn't type into password fields."
+msgstr "听写不会输入到密码框中。"
+
+#: src/dictation/insertion/linux.rs:136
+msgid "Dictation insertion is unavailable in Qt text fields."
+msgstr "Qt 文本框不支持插入听写内容。"
+
+#: src/dictation/insertion/windows.rs:52
+msgid "Dictation is unavailable in password fields."
+msgstr "密码框中无法使用听写。"
+
+#: src/dictation/mod.rs:1102
+msgid "Dictation is unavailable while Anarlog is recording a meeting."
+msgstr "Anarlog 正在录制会议，暂时无法使用听写。"
+
+#: src/dictation/insertion.rs:15
+msgid "Dictation text contains an unsupported NUL character"
+msgstr "听写文本包含不支持的 NUL 字符"
+
+#: src/dictation/insertion.rs:70
+msgid "Dictation text insertion is not available on this platform yet."
+msgstr "此平台暂不支持插入听写文本。"
+
+#: src/dictation/insertion.rs:20
+msgid "Dictation text is empty or too long"
+msgstr "听写文本为空或过长"
+
+msgid "Divider"
+msgstr "分隔线"
+
+#: src/editor/pane.rs:1552
+msgid "Document changed while importing attachments; insert them at the cursor instead."
+msgstr "导入附件期间文档已更改；请改为在光标处插入。"
+
+#: src/editor/document.rs:286
+msgid "Document exceeds safe nesting or node limits; original retained"
+msgstr "文档超出了安全的嵌套层级或节点数量上限；已保留原内容"
+
+#: src/editor/document.rs:436
+msgid "Document exceeds the 16 MiB limit; original retained"
+msgstr "文档超过 16 MiB 上限；已保留原内容"
+
+#: src/editor/attachments.rs:1153
+msgid "Downloading attachment from cloud…"
+msgstr "正在从云端下载附件…"
+
+#: src/editor/pane.rs:5075
+msgid "Draft changed during merge. Retry merge when typing has stopped."
+msgstr "合并期间草稿已更改。请停止输入后重试合并。"
+
+#: src/editor/model.rs:1685
+msgid "Drop target is no longer a valid block boundary"
+msgstr "放置位置已不是有效的块边界"
+
+#: src/editor/pane.rs:1590
+msgid "Drop target is no longer valid"
+msgstr "放置位置已无效"
+
+#: src/editor/document.rs:457
+msgid "Edited document exceeds the 16 MiB save limit"
+msgstr "编辑后的文档超过 16 MiB 保存上限"
+
+#: src/editor/model.rs:1192
+msgid "Empty clipboard slice"
+msgstr "剪贴板内容为空"
+
+#: src/editor/transform.rs:429
+msgid "Empty selection"
+msgstr "未选择任何内容"
+
+#: src/dictation/mod.rs:1833
+msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
+msgstr "听写前，请在“设置 > 隐私和数据 > 系统权限”中开启麦克风权限。"
+
+#: src/editor/document.rs:442
+msgid "Expected a nonempty ProseMirror document; original retained"
+msgstr "需要非空的 ProseMirror 文档；已保留原内容"
+
+#: src/editor/pane.rs:5021
+msgid "Finish composition and enable editing before merging"
+msgstr "请先完成输入并启用编辑，再进行合并"
+
+#: src/editor/pane/conflict.rs:22
+msgid "Finish composition and enable editing first"
+msgstr "请先完成输入并启用编辑"
+
+#: src/editor/pane.rs:2898
+msgid "Finish composition and loading before flushing the editor"
+msgstr "请先完成输入和加载，再写入编辑器内容"
+
+#: src/editor/model.rs:1155
+msgid "Finish composition before pasting rich content"
+msgstr "请先完成输入，再粘贴富文本内容"
+
+#: src/editor/model.rs:1364
+msgid "Finish composition before redo"
+msgstr "请先完成输入，再重做"
+
+#: src/dictation/insertion/windows.rs:65,78
+msgid "Focus an editable text field before dictating."
+msgstr "听写前，请先将焦点放在可编辑的文本框中。"
+
+#: src/dictation/insertion/linux.rs:18
+msgid "Focus an editable text field in an application with accessibility enabled."
+msgstr "请将焦点放在已启用辅助功能的应用中的可编辑文本框里。"
+
+#: src/editor/model.rs:2020
+msgid "Future attachment container retained unchanged"
+msgstr "新版附件容器已原样保留"
+
+#: src/editor/model.rs:1748
+msgid "Future container cannot accept block attachments; original retained"
+msgstr "新版容器不支持块级附件；已保留原内容"
+
+#: src/editor/model.rs:2764
+msgid "Grapheme exceeds the native navigation window; selection retained"
+msgstr "字符超出了原生导航窗口；已保留选择"
+
+#: src/editor/html.rs:9
+msgid "HTML clipboard exceeds 1 MiB"
+msgstr "剪贴板中的 HTML 超过 1 MiB"
+
+#: src/editor/html.rs:48
+msgid "HTML clipboard exceeds structural limits"
+msgstr "剪贴板中的 HTML 超出结构限制"
+
+#: src/editor/html.rs:235
+msgid "HTML image requires an HTTP(S) source or attachment import"
+msgstr "HTML 图片需要 HTTP(S) 来源或通过附件导入"
+
+#: src/editor/html.rs:108
+msgid "HTML link uses an unsupported scheme"
+msgstr "HTML 链接使用了不支持的协议"
+
+msgid "Heading 1"
+msgstr "标题 1"
+
+msgid "Heading 2"
+msgstr "标题 2"
+
+msgid "Heading 3"
+msgstr "标题 3"
+
+#: src/editor/model.rs:2685
+msgid "Identity and attachment paths cannot be changed through metadata commands"
+msgstr "无法通过元数据命令更改标识和附件路径"
+
+#: src/editor/pane.rs:1704
+msgid "Image moved; resize again"
+msgstr "图片位置已变，请重新调整大小"
+
+#: src/editor/model.rs:2691
+msgid "Image width must be numeric"
+msgstr "图片宽度必须是数字"
+
+#: src/editor/model.rs:1605
+msgid "Inline mentions cannot be inserted in code"
+msgstr "代码中不能插入提及"
+
+#: src/editor/document.rs:659
+msgid "Inline offset is out of range"
+msgstr "行内偏移超出范围"
+
+#: src/chat/mod.rs:671
+msgid "Intelligence is still starting. Try again shortly."
+msgstr "智能助手仍在启动，请稍后再试。"
+
+#: src/editor/attachments.rs:349
+msgid "Invalid filename"
+msgstr "文件名无效"
+
+#: src/editor/model.rs:283
+msgid "Invalid replacement range"
+msgstr "替换范围无效"
+
+#: src/editor/model.rs:1531
+msgid "Links must use HTTP or HTTPS"
+msgstr "链接必须使用 HTTP 或 HTTPS"
+
+#: src/editor/model.rs:2482
+msgid "Lists require a paragraph"
+msgstr "列表需要包含段落"
+
+#: src/editor/document.rs:330
+msgid "Mark type is missing; original retained"
+msgstr "缺少标记类型；已保留原内容"
+
+#: src/chat/mod.rs:614
+msgid "Message exceeds the size limit."
+msgstr "消息超出大小限制。"
+
+msgid "Message in #{channel}"
+msgstr "#{channel} 中的消息"
+
+#: src/editor/model.rs:1690
+msgid "Missing attachment parent"
+msgstr "缺少附件的父节点"
+
+#: src/editor/model.rs:3022
+msgid "Missing table row"
+msgstr "缺少表格行"
+
+#: src/editor/clipboard.rs:194
+msgid "Native range is outside document"
+msgstr "原生范围超出了文档"
+
+#: src/editor/clipboard.rs:143
+msgid "Native text request exceeds the 64K window"
+msgstr "原生文本请求超出 64K 窗口"
+
+#: src/workspace/layout.rs:408
+msgid "New"
+msgstr "新建"
+
+#: src/editor/model.rs:2056
+msgid "No editable block remains"
+msgstr "没有可编辑的块了"
+
+#: src/editor/document.rs:506
+msgid "No editable text at this position"
+msgstr "此位置没有可编辑的文字"
+
+#: src/dictation/mod.rs:1404
+msgid "No speech detected. Please try again."
+msgstr "未检测到语音，请重试。"
+
+#: src/editor/document.rs:320
+msgid "Node attributes must be an object; original retained"
+msgstr "节点属性必须是对象；已保留原内容"
+
+#: src/editor/document.rs:314
+msgid "Node content must be an array"
+msgstr "节点内容必须是数组"
+
+#: src/editor/document.rs:325
+msgid "Node marks must be an array; original retained"
+msgstr "节点标记必须是数组；已保留原内容"
+
+#: src/editor/document.rs:289
+msgid "Node must be a JSON object"
+msgstr "节点必须是 JSON 对象"
+
+#: src/editor/model.rs:2676
+msgid "Node no longer exists"
+msgstr "节点已不存在"
+
+#: src/editor/document.rs:294
+msgid "Node type is missing"
+msgstr "缺少节点类型"
+
+#: src/editor/pane.rs:5111
+msgid "Nonoverlapping changes merged; saving. Undo history reset after merge."
+msgstr "已合并不冲突的更改，正在保存。合并后撤销记录已重置。"
+
+#: src/editor/model.rs:2037
+msgid "Only attachment or divider nodes can be removed here"
+msgstr "此处只能移除附件或分隔线节点"
+
+#: src/editor/model.rs:1896
+msgid "Only image, attachment, or divider blocks can be reordered"
+msgstr "只能调整图片、附件或分隔线块的顺序"
+
+#: src/editor/pane.rs:4912
+msgid "Paste exceeds the 1 MiB transaction limit"
+msgstr "粘贴内容超过 1 MiB 的单次操作上限"
+
+#: src/editor/document.rs:502
+msgid "Position is on a structural boundary"
+msgstr "位置位于结构边界上"
+
+#: src/editor/document.rs:101
+msgid "Position splits a UTF-16 surrogate pair"
+msgstr "位置会拆开 UTF-16 代理对"
+
+#: src/dictation/insertion/windows.rs:14
+msgid "Release the shortcut keys before inserting text. Copy your last dictation from Settings > Dictation."
+msgstr "请先松开快捷键再插入文字。可从“设置 > 听写”中复制最近一次听写。"
+
+#: src/editor/transform.rs:182
+msgid "Replacement would remove the document root"
+msgstr "替换会删除文档根节点"
+
+#: src/editor/model.rs:1554
+msgid "Select link text inside one non-code block"
+msgstr "请在同一个非代码块内选择链接文字"
+
+#: src/editor/pane.rs:4854
+msgid "Selection changed while copying; content was not cut."
+msgstr "复制期间选择内容已更改；内容未被剪切。"
+
+#: src/editor/pane.rs:4939
+msgid "Selection changed while preparing paste. Paste again at the desired position."
+msgstr "准备粘贴期间选择内容已更改。请在目标位置重新粘贴。"
+
+#: src/editor/model.rs:2224
+msgid "Selection is not in a blockquote"
+msgstr "所选内容不在引用块中"
+
+#: src/editor/model.rs:2527
+msgid "Selection is not in a list"
+msgstr "所选内容不在列表中"
+
+#: src/editor/model.rs:2536
+msgid "Selection is not in a list item"
+msgstr "所选内容不在列表项中"
+
+#: src/editor/model.rs:2955
+msgid "Selection is not in a table"
+msgstr "所选内容不在表格中"
+
+#: src/editor/model.rs:3101
+msgid "Selection is not in a task"
+msgstr "所选内容不在待办事项中"
+
+#: src/dictation/mod.rs:1386
+msgid "Speech-to-text is still starting."
+msgstr "语音转文字仍在启动。"
+
+#: src/dictation/mod.rs:1123
+msgid "Speech-to-text is still starting. Try again."
+msgstr "语音转文字仍在启动，请重试。"
+
+#: src/editor/model.rs:2996
+msgid "Table cell has no paragraph"
+msgstr "表格单元格中没有段落"
+
+msgid "Task List"
+msgstr "待办列表"
+
+msgid "Text"
+msgstr "正文"
+
+#: src/editor/document.rs:297
+msgid "Text is missing"
+msgstr "缺少文本"
+
+#: src/editor/document.rs:298
+msgid "Text must be a string"
+msgstr "文本必须是字符串"
+
+#: src/editor/document.rs:71
+msgid "Text offset is outside the document"
+msgstr "文本偏移超出了文档"
+
+#: src/editor/document.rs:107
+msgid "Text position is out of range"
+msgstr "文本位置超出范围"
+
+#: src/dictation/insertion/linux.rs:219
+msgid "The app did not insert the full dictation. Review the field or copy the transcript from Settings > Dictation."
+msgstr "该应用未插入完整的听写内容。请检查输入框，或从“设置 > 听写”中复制转录文本。"
+
+#: src/editor/pane/conflict.rs:75
+msgid "The draft changed meanwhile; choose again."
+msgstr "草稿在此期间已更改，请重新选择。"
+
+#: src/editor/model.rs:2548
+msgid "The first list item has no preceding item to nest under"
+msgstr "第一个列表项前面没有可嵌套的项"
+
+#: src/dictation/mod.rs:1820,
+msgid "The focused field changed. Copy your last dictation from Settings > Dictation."
+msgstr "焦点所在的输入框已更改。可从“设置 > 听写”中复制最近一次听写。"
+
+#: src/dictation/insertion/windows.rs:13
+msgid "The focused text field changed. Copy your last dictation from Settings > Dictation."
+msgstr "焦点所在的文本框已更改。可从“设置 > 听写”中复制最近一次听写。"
+
+#: src/editor/pane.rs:5124
+msgid "The saved base changed during merge. Both drafts retained; retry merge."
+msgstr "合并期间已保存的基础版本发生了变化。两份草稿都已保留，请重试合并。"
+
+#: src/dictation/insertion/linux.rs:210
+msgid "This app could not insert text. Copy your last dictation from Settings > Dictation."
+msgstr "该应用无法插入文字。可从“设置 > 听写”中复制最近一次听写。"
+
+#: src/dictation/insertion/linux.rs:201
+msgid "This app could not replace the selected text. Copy your last dictation from Settings > Dictation."
+msgstr "该应用无法替换所选文字。可从“设置 > 听写”中复制最近一次听写。"
+
+#: src/editor/pane.rs:56
+msgid "This document was removed remotely; local content retained."
+msgstr "此文档已在远端被删除；本地内容已保留。"
+
+#: src/dictation/mod.rs:1817
+msgid "This field can't take dictation right now. Copy your last dictation from Settings > Dictation."
+msgstr "此输入框暂时无法接收听写。可从“设置 > 听写”中复制最近一次听写。"
+
+#: src/dictation/insertion/windows.rs:76
+msgid "This field does not expose whether it is editable. Copy your last dictation from Settings > Dictation."
+msgstr "此输入框未提供是否可编辑的信息。可从“设置 > 听写”中复制最近一次听写。"
+
+#: src/editor/document.rs:498
+msgid "This node is preserved but cannot be edited"
+msgstr "此节点已保留，但无法编辑"
+
+#: src/editor/transcript.rs:720
+msgid "This segment changed elsewhere. Reconcile or discard your draft before saving."
+msgstr "该片段已在别处更改。保存前，请先处理或放弃你的草稿。"
+
+#: src/editor/transcript.rs:833
+msgid "This segment changed elsewhere. Reconcile or reload your draft before splitting."
+msgstr "该片段已在别处更改。拆分前，请先处理或重新加载你的草稿。"
+
+#: src/editor/transform.rs:14
+msgid "This selection contains a future node; original content retained"
+msgstr "所选内容包含新版节点；已保留原内容"
+
+#: src/dictation/insertion/windows.rs:100
+msgid "This text field does not expose an accessibility identity."
+msgstr "此文本框未提供辅助功能标识。"
+
+msgid "Thread in #{channel}"
+msgstr "#{channel} 中的话题"
+
+#: src/editor/pane.rs:4990
+msgid "Unsaved changes: Competing note was removed. Draft retained; retry save to create this note."
+msgstr "有未保存的更改：冲突的笔记已被删除。草稿已保留；重试保存即可创建此笔记。"
+
+#: src/editor/pane.rs:5353
+msgid "Unsaved changes: Draft retained; retry or resolve the external revision."
+msgstr "有未保存的更改：草稿已保留；请重试或处理外部版本。"
+
+msgid "Unsaved changes: {error} Draft retained; retry or resolve the external revision."
+msgstr "有未保存的更改：{error} 草稿已保留；请重试或处理外部版本。"
+
+#: src/editor/model.rs:1657
+msgid "Unsupported block atom"
+msgstr "不支持的块级元素"
+
+#: src/editor/model.rs:1596
+msgid "Unsupported inline atom"
+msgstr "不支持的行内元素"
+
+#: src/editor/model.rs:2678
+msgid "Unsupported metadata command"
+msgstr "不支持的元数据命令"
+
+#: src/editor/pane.rs:5499
+msgid "Unsupported remote format retained; local document unchanged"
+msgstr "已保留不支持的远端格式；本地文档未更改"
+
+#: src/editor/clipboard.rs:75
+msgid "Unsupported rich clipboard format. Use explicit plain-text paste."
+msgstr "不支持的富文本剪贴板格式。请使用纯文本粘贴。"
+
+#: src/editor/model.rs:2496
+msgid "Unsupported wrapping command"
+msgstr "不支持的包裹命令"
+
+#: src/editor/model.rs:1661
+msgid "Use a catalogued attachment ID; local paths must not enter stored documents"
+msgstr "请使用已登记的附件 ID；存储的文档中不能包含本地路径"
+
+#: src/editor/pane.rs:1491
+msgid "Wait for the current attachment import before adding another file."
+msgstr "请等当前附件导入完成后再添加其他文件。"
+
+#: src/editor/pane.rs:4004
+msgid "Wait for the current attachment import before pasting another image."
+msgstr "请等当前附件导入完成后再粘贴其他图片。"
+
+#: src/dictation/insertion/windows.rs:150
+msgid "Windows blocked the dictation. Elevated apps may block text insertion. Copy your last dictation from Settings > Dictation."
+msgstr "Windows 阻止了听写。以管理员权限运行的应用可能会阻止插入文字。可从“设置 > 听写”中复制最近一次听写。"
+
+#: src/dictation/insertion/windows.rs:152
+msgid "Windows could not insert the entire dictation. Check the field before copying your last dictation. Elevated apps may block text insertion."
+msgstr "Windows 未能插入完整的听写内容。请先检查输入框，再复制最近一次听写。以管理员权限运行的应用可能会阻止插入文字。"
+
+#: src/application.rs:2341
+msgid "A chat reply, attachment import or update save did not stop in time; retry quitting."
+msgstr "聊天回复、附件导入或更新保存未能及时停止，请重新尝试退出。"
+
+#: src/product/cloud/sync_view.rs:1058
+msgid "A different recovery key already exists. It was not replaced"
+msgstr "已存在另一个恢复密钥，未将其替换"
+
+#: src/workspace/chat_folders.rs:59
+msgid "A named folder is required"
+msgstr "需要一个已命名的文件夹"
+
+#: src/product/sharing/resource_dialog.rs:556
+msgid "A note in this folder cannot be shared"
+msgstr "此文件夹中有笔记无法分享"
+
+#: src/product/sharing/resource_dialog.rs:556
+msgid "A note in this folder has a path that can't be shared"
+msgstr "此文件夹中有笔记的路径无法分享"
+
+#: src/product/sharing/shared_library.rs:424
+msgid "A note in this shared folder is nested too deeply to import"
+msgstr "此共享文件夹中有笔记的嵌套层级过深，无法导入"
+
+#: src/product/cloud/device_approval_view.rs:448
+msgid "A registered account is required"
+msgstr "需要已注册的账户"
+
+#: src/workspace/templates.rs:72
+msgid "A stored section has an invalid description; stored data is preserved."
+msgstr "某个已存储章节的描述无效；已存储的数据已保留。"
+
+#: src/workspace/templates.rs:65
+msgid "A stored section has an invalid title; stored data is preserved."
+msgstr "某个已存储章节的标题无效；已存储的数据已保留。"
+
+#: crates/listener2-core/src/batch/mod.rs:377
+msgid "Access denied. Your API key may not have permission for this operation."
+msgstr "访问被拒绝。你的 API 密钥可能没有执行此操作的权限。"
+
+#: crates/listener2-core/src/batch/simple/local.rs:225
+msgid "Add this language in System Settings > General > Language & Region to transcribe it with Apple Speech."
+msgstr "请在“系统设置 > 通用 > 语言与地区”中添加此语言，以便使用 Apple Speech 进行转录。"
+
+#: src/meeting/capture.rs:7807
+msgid "An earlier recording's recovery marker is unreadable; recover or discard it before recording again."
+msgstr "之前某次录音的恢复标记无法读取；请先恢复或丢弃该录音，再重新录音。"
+
+#: src/meeting/config.rs:720
+msgid "Anarlog AI requires an active paid plan or trial."
+msgstr "Anarlog AI 需要有效的付费订阅方案或试用。"
+
+#: crates/camera-watermark-core/src/error.rs:7
+msgid "Anarlog Camera isn't available in this build"
+msgstr "此版本不提供 Anarlog Camera"
+
+#: src/product/providers/antigravity.rs:402
+msgid "Anarlog couldn't check Google Antigravity. Try again."
+msgstr "Anarlog 无法检查 Google Antigravity，请重试。"
+
+#: src/product/providers.rs:4461
+msgid "Anarlog couldn't check your current ChatGPT connection, so it didn't sign out of that sign-in."
+msgstr "Anarlog 无法检查你当前的 ChatGPT 连接，因此没有退出那次登录。"
+
+#: crates/listener2-core/src/batch/simple/direct.rs:729
+msgid "Anarlog couldn't compress this recording for transcription."
+msgstr "Anarlog 无法压缩此录音以进行转录。"
+
+#: crates/listener2-core/src/batch/simple/direct.rs:188
+msgid "Anarlog couldn't prepare this large recording for transcription."
+msgstr "Anarlog 无法为转录准备这段较大的录音。"
+
+#: crates/listener2-core/src/batch/upload.rs:120
+msgid "Anarlog couldn't prepare this recording for transcription."
+msgstr "Anarlog 无法为转录准备此录音。"
+
+#: crates/listener2-core/src/batch/upload.rs:147
+msgid "Anarlog couldn't split this recording for transcription."
+msgstr "Anarlog 无法拆分此录音以进行转录。"
+
+#: src/workspace/automation_runner.rs:1022
+msgid "Anarlog quit before this step"
+msgstr "Anarlog 在此步骤开始前已退出"
+
+#: src/workspace/automation_runner.rs:1073
+msgid "Anarlog quit before this step finished"
+msgstr "Anarlog 在此步骤完成前已退出"
+
+#: src/product/providers.rs:4461
+msgid "Anarlog signed out of that ChatGPT sign-in."
+msgstr "Anarlog 已退出那次 ChatGPT 登录。"
+
+#: src/platform/updater.rs:59
+msgid "Another Anarlog update is holding the executable lock"
+msgstr "另一个 Anarlog 更新正占用可执行文件锁"
+
+#: src/product/cloud/sync_view.rs:1058
+msgid "Another device denied this request"
+msgstr "另一台设备拒绝了此请求"
+
+#: src/product/cloud/device_approval_view.rs:448
+msgid "Another device is already reviewing this request."
+msgstr "另一台设备已在审核此请求。"
+
+msgid "Another file already exists at {path}. Move it before installing the Anarlog CLI."
+msgstr "{path} 处已存在其他文件。请先将其移走，再安装 Anarlog CLI。"
+
+msgid "Another file replaced {path} during installation. Move it before installing the Anarlog CLI."
+msgstr "安装过程中，{path} 被另一个文件替换。请先将其移走，再安装 Anarlog CLI。"
+
+msgid "Another file replaced {path} during installation; it was preserved at {backup}."
+msgstr "安装过程中，{path} 被另一个文件替换；该文件已保留在 {backup}。"
+
+#: src/meeting/foundation.rs:66
+msgid "Apple Foundation Models requires macOS and Apple Intelligence."
+msgstr "Apple Foundation Models 需要 macOS 和 Apple Intelligence。"
+
+#: src/product/providers.rs:6511
+msgid "Apple Intelligence is currently unavailable."
+msgstr "Apple Intelligence 当前不可用。"
+
+#: src/product/providers.rs:6511
+msgid "Apple Intelligence model is still downloading."
+msgstr "Apple Intelligence 模型仍在下载中。"
+
+#: src/product/local/view.rs:643
+msgid "Apple Speech asset install timed out."
+msgstr "Apple Speech 资源安装超时。"
+
+#: src/product/local/view.rs:643
+msgid "Apple Speech can only install languages added in System Settings."
+msgstr "Apple Speech 只能安装已在系统设置中添加的语言。"
+
+#: src/product/local/view.rs:643
+msgid "Apple Speech can only transcribe languages added in System Settings; none of yours are supported."
+msgstr "Apple Speech 只能转录已在系统设置中添加的语言；你的语言均不受支持。"
+
+#: src/product/local/view.rs:643
+msgid "Apple Speech does not support this language."
+msgstr "Apple Speech 不支持此语言。"
+
+#: src/product/cloud/sync_view.rs:1058
+msgid "Approval requested. Approve this device on an enrolled device, then retry"
+msgstr "已请求批准。请在已登记的设备上批准此设备，然后重试"
+
+#: src/product/cloud/sync_view.rs:1058
+msgid "Approval was interrupted. Try again to get a new code"
+msgstr "批准流程已中断。请重试以获取新验证码"
+
+#: crates/listener2-core/src/batch/mod.rs:409
+msgid "Audio file not found. The recording may have been moved or deleted."
+msgstr "未找到音频文件。录音可能已被移动或删除。"
+
+#: crates/listener2-core/src/batch/mod.rs:374
+msgid "Authentication failed. Please check your API key in settings."
+msgstr "身份验证失败。请在设置中检查你的 API 密钥。"
+
+#: src/product/providers.rs:4566
+msgid "Authorization was declined. Try connecting again."
+msgstr "授权被拒绝。请尝试重新连接。"
+
+#: src/workspace/automation_runner.rs:171
+msgid "Automation API could not be reached"
+msgstr "无法访问自动化 API"
+
+#: src/workspace/automation_runner.rs:180
+msgid "Automation response exceeds 1 MiB"
+msgstr "自动化响应超过 1 MiB"
+
+#: src/workspace/automation_runner.rs:177
+msgid "Automation response was interrupted"
+msgstr "自动化响应被中断"
+
+#: src/product/sharing/shared_library.rs:424
+msgid "Automations are limited to 100 workflows"
+msgstr "自动化最多只能包含 100 个工作流"
+
+#: src/product/local/view.rs:574
+msgid "Background writes did not finish in time; try again once the transfer completes."
+msgstr "后台写入未能及时完成；请在传输完成后重试。"
+
+msgid "Batch transcription with on-device speaker labels for 25 European languages."
+msgstr "批量转录，支持 25 种欧洲语言的本机说话人标注。"
+
+#: src/workspace/contacts/ops.rs:309
+msgid "Both contacts must exist before they can be merged"
+msgstr "两个联系人都必须存在才能合并"
+
+#: src/workspace/automation_runner.rs:1993
+msgid "Both the old and the new export filename exist; remove one"
+msgstr "新旧导出文件名同时存在；请删除其中一个"
+
+msgid "Broad coverage of languages."
+msgstr "覆盖广泛的语言。"
+
+#: src/product/local/view.rs:643
+msgid "Calendar connection discovery failed"
+msgstr "日历连接发现失败"
+
+#: src/product/local/calendar.rs:778
+msgid "Calendar connection was not completed"
+msgstr "日历连接未完成"
+
+#: src/product/cloud/integration.rs:341
+msgid "Calendar disconnect was not confirmed"
+msgstr "日历断开连接未获确认"
+
+#: src/product/sharing/resource_dialog.rs:556
+msgid "Cannot read this folder"
+msgstr "无法读取此文件夹"
+
+#: src/product/sharing/resource_dialog.rs:556
+msgid "Cannot read this template"
+msgstr "无法读取此模板"
+
+#: src/meeting/capture.rs:7669
+msgid "Capture ended before starting."
+msgstr "采集在开始前就已结束。"
+
+#: src/meeting/capture.rs:7553
+msgid "Capture start timed out; its recovery marker is retained."
+msgstr "采集启动超时；其恢复标记已保留。"
+
+#: src/meeting/capture.rs:6753
+msgid "Capture stop timed out; finalization is still pending."
+msgstr "采集停止超时；收尾处理仍在等待中。"
+
+#: src/meeting/ai.rs:836
+msgid "Chat history exceeds the bounded request context."
+msgstr "聊天记录超出了请求上下文的上限。"
+
+#: src/meeting/ai.rs:1022
+msgid "Chat message exceeds storage limit."
+msgstr "聊天消息超出存储限制。"
+
+#: src/meeting/subscription/chatgpt_plan.rs:636
+msgid "ChatGPT couldn't check your plan right now. Try again in a few minutes."
+msgstr "ChatGPT 暂时无法检查你的订阅方案，请过几分钟再试。"
+
+#: src/meeting/subscription/chatgpt_plan.rs:647
+msgid "ChatGPT didn't allow this request for your plan or region."
+msgstr "ChatGPT 不允许你的订阅方案或所在地区发出此请求。"
+
+#: src/product/providers.rs:4461
+msgid "ChatGPT didn't confirm Anarlog was signed out of that sign-in. You can remove Anarlog in that account's ChatGPT Settings."
+msgstr "ChatGPT 未确认 Anarlog 已退出那次登录。你可以在该账户的 ChatGPT 设置中移除 Anarlog。"
+
+#: src/product/providers.rs:4461
+msgid "ChatGPT didn't confirm Anarlog was signed out of that sign-in. Your current ChatGPT connection is unchanged."
+msgstr "ChatGPT 未确认 Anarlog 已退出那次登录。你当前的 ChatGPT 连接保持不变。"
+
+#: src/product/providers.rs:4461
+msgid "ChatGPT didn't confirm your account. Try connecting again."
+msgstr "ChatGPT 未确认你的账户。请尝试重新连接。"
+
+#: src/product/providers.rs:4461
+msgid "ChatGPT didn't finish registering Anarlog. Try connecting again."
+msgstr "ChatGPT 未完成 Anarlog 的注册。请尝试重新连接。"
+
+#: src/product/providers.rs:4461
+msgid "ChatGPT didn't grant ongoing access. Try connecting again."
+msgstr "ChatGPT 未授予持续访问权限。请尝试重新连接。"
+
+#: src/meeting/subscription/chatgpt_plan.rs:640
+msgid "ChatGPT plan usage doesn't support this request (unsupported input)."
+msgstr "ChatGPT 订阅方案用量不支持此请求（不支持的输入）。"
+
+#: src/meeting/subscription/chatgpt_plan.rs:650
+msgid "ChatGPT plan usage is unavailable right now. Try again in a few minutes."
+msgstr "ChatGPT 订阅方案用量当前不可用，请过几分钟再试。"
+
+msgid "ChatGPT plan use wasn't allowed for Anarlog, so nothing was connected. Connect again and allow Anarlog to use your ChatGPT plan, or add an API key instead. {message}"
+msgstr "Anarlog 未获准使用 ChatGPT 订阅方案，因此未进行任何连接。请重新连接并允许 Anarlog 使用你的 ChatGPT 订阅方案，或改为添加 API 密钥。{message}"
+
+#: src/product/providers.rs:4461
+msgid "ChatGPT returned a different app registration. Try connecting again."
+msgstr "ChatGPT 返回了不同的应用注册信息。请尝试重新连接。"
+
+#: src/product/providers.rs:4461
+msgid "ChatGPT's account confirmation didn't verify. Try connecting again."
+msgstr "ChatGPT 的账户确认未通过验证。请尝试重新连接。"
+
+#: src/product/cloud/device_approval_view.rs:456
+msgid "Check this device's code before approving it"
+msgstr "批准前请核对此设备的验证码"
+
+#: src/product/local/data.rs:924
+msgid "Choose CSV, Markdown, text, SRT, VTT or meeting JSON"
+msgstr "请选择 CSV、Markdown、文本、SRT、VTT 或会议 JSON 文件"
+
+#: src/product/cloud/sync_view.rs:1625
+msgid "Choose a new recovery-key file; existing files are never overwritten"
+msgstr "请选择一个新的恢复密钥文件；现有文件永远不会被覆盖"
+
+#: src/meeting/config.rs:717
+msgid "Choose a provider and model in settings."
+msgstr "请在设置中选择服务商和模型。"
+
+#: src/workspace/automation_runner.rs:805
+msgid "Choose an automation target"
+msgstr "请选择自动化目标"
+
+#: src/workspace/folders.rs:307
+msgid "Choose an existing folder"
+msgstr "请选择一个现有文件夹"
+
+#: src/platform/updater.rs:130
+msgid "Close other Anarlog profiles before installing this update."
+msgstr "请先关闭使用其他配置的 Anarlog，再安装此更新。"
+
+msgid "Cloud API request failed ({status})."
+msgstr "云 API 请求失败（{status}）。"
+
+#: src/product/cloud/transport.rs:31
+msgid "Cloud endpoints require HTTPS (or loopback fixtures)"
+msgstr "云端端点必须使用 HTTPS（或本地回环测试环境）"
+
+#: src/product/cloud/device_approval_view.rs:448
+msgid "Cloud request failed; retry when online"
+msgstr "云端请求失败；请在联网后重试"
+
+#: src/product/cloud/transport.rs:202
+msgid "Cloud response exceeds size limit"
+msgstr "云端响应超出大小限制"
+
+#: src/product/cloud/device_approval_view.rs:448
+msgid "Cloud response interrupted"
+msgstr "云端响应被中断"
+
+msgid "Code Block"
+msgstr "代码块"
+
+#: src/product/sharing/comments.rs:819
+msgid "Comment cannot be empty"
+msgstr "评论不能为空"
+
+#: src/product/sharing/comments.rs:819
+msgid "Comment exceeds 16 KB limit"
+msgstr "评论超过 16 KB 上限"
+
+#: src/meeting/config.rs:721
+msgid "Configure this provider's base URL."
+msgstr "请配置此服务商的基础 URL。"
+
+#: src/product/providers.rs:7035
+msgid "Connected ChatGPT, but Anarlog couldn't check its previous ChatGPT connection, so it may still be signed in there."
+msgstr "已连接 ChatGPT，但 Anarlog 无法检查之前的 ChatGPT 连接，因此可能仍在那里保持登录。"
+
+#: src/product/providers.rs:7035
+msgid "Connected ChatGPT, but Anarlog couldn't confirm it signed out of the previous ChatGPT account. You can remove Anarlog in that account's ChatGPT Settings."
+msgstr "已连接 ChatGPT，但 Anarlog 无法确认已从之前的 ChatGPT 账户退出。你可以在该账户的 ChatGPT 设置中移除 Anarlog。"
+
+#: src/product/providers.rs:7035
+msgid "Connected ChatGPT, but ChatGPT didn't confirm Anarlog was signed out of the previous connection."
+msgstr "已连接 ChatGPT，但 ChatGPT 未确认 Anarlog 已从之前的连接中退出。"
+
+#: src/workspace/automation_runner.rs:347
+msgid "Connection response has no ID"
+msgstr "连接响应中没有 ID"
+
+#: crates/listener2-core/src/batch/mod.rs:384
+msgid "Connection timed out. Please check your internet connection and try again."
+msgstr "连接超时。请检查你的网络连接后重试。"
+
+msgid "Could not allocate a unique backup path next to {path}."
+msgstr "无法在 {path} 旁分配唯一的备份路径。"
+
+#: src/product/cloud/sync_view.rs:1058
+msgid "Could not configure encrypted sync"
+msgstr "无法配置加密同步"
+
+#: crates/listener2-core/src/batch/mod.rs:391
+msgid "Could not connect to the transcription service. Please check your internet connection."
+msgstr "无法连接到转录服务。请检查你的网络连接。"
+
+#: src/product/providers.rs:4461
+msgid "Could not connect your ChatGPT plan."
+msgstr "无法连接你的 ChatGPT 订阅方案。"
+
+msgid "Could not connect {provider} subscription."
+msgstr "无法连接 {provider} 订阅。"
+
+#: src/product/cloud/auth.rs:625
+msgid "Could not continue sign in"
+msgstr "无法继续登录"
+
+msgid "Could not copy the bundled CLI to {path}: {error}"
+msgstr "无法将内置 CLI 复制到 {path}：{error}"
+
+msgid "Could not create desktop shortcut session: {error}"
+msgstr "无法创建桌面快捷键会话：{error}"
+
+msgid "Could not create {path}: {error}"
+msgstr "无法创建 {path}：{error}"
+
+#: src/workspace/open_note/brief.rs:2142
+msgid "Could not format the pre-meeting brief"
+msgstr "无法格式化会前简报"
+
+#: src/workspace/open_note/brief.rs:2139
+msgid "Could not generate a usable pre-meeting brief"
+msgstr "无法生成可用的会前简报"
+
+#: src/product/cloud/transport.rs:151
+msgid "Could not initialize cloud transport"
+msgstr "无法初始化云端传输"
+
+msgid "Could not install the CLI at {path}: {error}"
+msgstr "无法在 {path} 安装 CLI：{error}"
+
+msgid "Could not install the command at {path}: {error}"
+msgstr "无法在 {path} 安装该命令：{error}"
+
+msgid "Could not install the managed CLI at {path}: {error}"
+msgstr "无法在 {path} 安装托管 CLI：{error}"
+
+msgid "Could not listen for global shortcuts: {error}"
+msgstr "无法监听全局快捷键：{error}"
+
+msgid "Could not load the whisper.cpp model: {error}"
+msgstr "无法加载 whisper.cpp 模型：{error}"
+
+msgid "Could not make the CLI executable at {path}: {error}"
+msgstr "无法将 {path} 处的 CLI 设为可执行：{error}"
+
+msgid "Could not move the existing CLI aside to {path}: {error}"
+msgstr "无法将现有 CLI 移至 {path}：{error}"
+
+msgid "Could not open the user environment: {error}"
+msgstr "无法打开用户环境：{error}"
+
+#: src/product/cloud/sync_view.rs:1625
+msgid "Could not persist recovery-key file"
+msgstr "无法保存恢复密钥文件"
+
+#: src/product/cloud/sync_view.rs:1058
+msgid "Could not persist workspace membership"
+msgstr "无法保存工作区成员身份"
+
+msgid "Could not prepare the CLI update at {path}: {error}"
+msgstr "无法在 {path} 准备 CLI 更新：{error}"
+
+msgid "Could not prepare the command at {path}: {error}"
+msgstr "无法在 {path} 准备该命令：{error}"
+
+#: src/product/cloud/sync_view.rs:1625
+msgid "Could not protect this account. Try again."
+msgstr "无法保护此账户。请重试。"
+
+#: src/workspace/open_note/brief.rs:2121
+msgid "Could not reach CRM for pre-meeting brief"
+msgstr "无法连接 CRM 以获取会前简报"
+
+msgid "Could not read PATH: {error}"
+msgstr "无法读取 PATH：{error}"
+
+#: src/product/cloud/sync.rs:883
+msgid "Could not read the sync preference"
+msgstr "无法读取同步偏好设置"
+
+msgid "Could not record CLI ownership at {path}: {error}"
+msgstr "无法在 {path} 记录 CLI 归属信息：{error}"
+
+msgid "Could not register dictation shortcut. It may be used by another app: {error}"
+msgstr "无法注册听写快捷键，它可能已被其他应用占用：{error}"
+
+msgid "Could not register recording shortcut. It may be used by another app: {error}"
+msgstr "无法注册录音快捷键，它可能已被其他应用占用：{error}"
+
+msgid "Could not remove {provider} credentials from the keyring ({keyring_error}), and could not restore settings ({restore_error})."
+msgstr "无法从钥匙串中移除 {provider} 凭据（{keyring_error}），也无法恢复设置（{restore_error}）。"
+
+msgid "Could not restore previous {provider} settings ({error})."
+msgstr "无法恢复之前的 {provider} 设置（{error}）。"
+
+#: src/product/cloud/sync.rs:934
+msgid "Could not save the sync preference"
+msgstr "无法保存同步偏好设置"
+
+msgid "Could not save {provider} credentials to secure storage ({keyring_error}), and could not restore previous settings ({rollback_error})."
+msgstr "无法将 {provider} 凭据保存到安全存储（{keyring_error}），也无法恢复之前的设置（{rollback_error}）。"
+
+#: crates/listener2-core/src/batch/simple/direct.rs:342
+msgid "Could not split the recording into channels."
+msgstr "无法将录音拆分为声道。"
+
+#: src/product/cloud/sync_view.rs:1058
+msgid "Could not stage workspace changes; local data was retained"
+msgstr "无法暂存工作区更改；本地数据已保留"
+
+#: src/product/providers.rs:4362
+msgid "Could not start GitHub Copilot login."
+msgstr "无法启动 GitHub Copilot 登录。"
+
+#: src/product/providers.rs:4362
+msgid "Could not start Grok login."
+msgstr "无法启动 Grok 登录。"
+
+#: src/product/cloud/auth.rs:547
+msgid "Could not start sign in"
+msgstr "无法开始登录"
+
+msgid "Could not update the user PATH: {error}"
+msgstr "无法更新用户 PATH：{error}"
+
+msgid "Could not watch desktop shortcut session: {error}"
+msgstr "无法监听桌面快捷键会话：{error}"
+
+#: src/product/cloud/sync_view.rs:1625
+msgid "Could not write recovery-key file"
+msgstr "无法写入恢复密钥文件"
+
+msgid "Could not write the CLI manifest at {path}: {error}"
+msgstr "无法在 {path} 写入 CLI 清单：{error}"
+
+msgid "Could not write {path}: {error}"
+msgstr "无法写入 {path}：{error}"
+
+msgid "Couldn't download Google Antigravity: {error}"
+msgstr "无法下载 Google Antigravity：{error}"
+
+#: src/product/local/view.rs:643
+msgid "Couldn't download this on-device model. Check your internet connection and try again."
+msgstr "无法下载此本机模型。请检查网络连接，然后重试。"
+
+#: src/meeting/litellm.rs:9
+msgid "Couldn't reach the LiteLLM gateway. Check that it's running and that its URL in Settings → Intelligence is right."
+msgstr "无法连接 LiteLLM 网关。请检查它是否正在运行，以及“设置 → 智能助手”中的 URL 是否正确。"
+
+#: src/product/providers.rs:7035
+msgid "Couldn't read the system keyring. Nothing was changed."
+msgstr "无法读取系统钥匙串。未做任何更改。"
+
+msgid "Couldn't remove Google Antigravity: {error}"
+msgstr "无法移除 Google Antigravity：{error}"
+
+#: src/product/providers.rs:7035
+msgid "Couldn't remove the API key from the system keyring, so Anarlog can still use it. Press Remove key to try again."
+msgstr "无法从系统钥匙串中移除 API 密钥，因此 Anarlog 仍可使用它。请点按“移除密钥”重试。"
+
+msgid "Couldn't remove the Google sign-in: {error}"
+msgstr "无法移除 Google 登录信息：{error}"
+
+#: src/product/providers.rs:7035
+msgid "Couldn't save the API key to the system keyring. Nothing was changed."
+msgstr "无法将 API 密钥保存到系统钥匙串。未做任何更改。"
+
+msgid "Couldn't save the model list: {error}"
+msgstr "无法保存模型列表：{error}"
+
+#: src/product/providers.rs:3149
+msgid "Couldn't start ChatGPT sign-in on this computer: {error}"
+msgstr "无法在此电脑上启动 ChatGPT 登录：{error}"
+
+#: src/workspace/proposals.rs:330
+msgid "Couldn't undo this change. The summary has newer edits; its version history keeps earlier versions."
+msgstr "无法撤销此更改。摘要已有更新的编辑；其版本历史中保留了早期版本。"
+
+#: src/product/cloud/device_approval_view.rs:448
+msgid "Couldn't verify this device"
+msgstr "无法验证此设备"
+
+#: apps/desktop/runtime/src/library.rs:654
+msgid "Document exceeds the 16 MiB save limit; original preserved."
+msgstr "文档超过 16 MiB 的保存上限；原始内容已保留。"
+
+#: src/meeting/context.rs:520
+msgid "Document format cannot be used as AI context."
+msgstr "该文档格式无法用作 AI 上下文。"
+
+#: apps/desktop/runtime/src/library.rs:659;
+msgid "Document format is read-only."
+msgstr "该文档格式为只读。"
+
+#: src/meeting/capture.rs:8537
+msgid "Don’t save audio is still waiting for transcription; it is kept for recovery."
+msgstr "设为“不保存”的音频仍在等待转录，已保留以便恢复。"
+
+#: src/product/local/models.rs:26
+msgid "Download the model with Add model before starting it"
+msgstr "请先通过“添加模型”下载模型，再启动它"
+
+#: src/meeting/foundation.rs:124
+msgid "Enable Apple Intelligence and download its model before generating."
+msgstr "请先启用 Apple Intelligence 并下载其模型，然后再生成。"
+
+#: src/product/providers.rs:6511
+msgid "Enable Apple Intelligence in System Settings."
+msgstr "请在系统设置中启用 Apple Intelligence。"
+
+msgid "English and European languages."
+msgstr "英语和欧洲语言。"
+
+msgid "English only. Works best for English."
+msgstr "仅限英语。英语效果最佳。"
+
+#: src/meeting/store.rs:453
+msgid "Enter a name up to 512 bytes."
+msgstr "请输入不超过 512 字节的名称。"
+
+#: src/product/providers.rs:7035
+msgid "Enter a provider ID and model name."
+msgstr "请输入服务商 ID 和模型名称。"
+
+#: src/product/cloud/sync_view.rs:1058
+msgid "Existing recovery key is damaged; export a backup before replacing"
+msgstr "现有恢复密钥已损坏；请先导出备份，再进行替换"
+
+#: apps/desktop/runtime/src/library.rs:663
+msgid "Expected a ProseMirror doc root."
+msgstr "应为 ProseMirror doc 根节点。"
+
+#: src/product/local/data.rs:627
+msgid "Export contains unknown database columns; update the app before importing"
+msgstr "导出内容包含未知的数据库列；请先更新应用，再进行导入"
+
+#: src/workspace/automation_runner.rs:2002
+msgid "Export filename belongs to another file"
+msgstr "导出文件名已属于另一个文件"
+
+#: src/meeting/tools.rs:769
+msgid "Failed to apply the memo edit."
+msgstr "无法应用备忘录编辑。"
+
+#: src/meeting/tools.rs:769
+msgid "Failed to apply the summary edit."
+msgstr "无法应用摘要编辑。"
+
+#: src/product/local/developers.rs:1403
+msgid "Failed to inspect the installed command at {path}: {error}"
+msgstr "无法检查 {path} 处已安装的命令：{error}"
+
+#: src/product/local/developers.rs:526
+msgid "Failed to inspect {path}: {error}"
+msgstr "无法检查 {path}：{error}"
+
+#: src/product/crm.rs:226
+msgid "Failed to look up contacts in {provider}"
+msgstr "无法在 {provider} 中查找联系人"
+
+#: src/product/local/developers.rs:398
+msgid "Failed to read {path}: {error}"
+msgstr "无法读取 {path}：{error}"
+
+#: src/product/local/developers.rs:1424
+msgid "Failed to resolve the managed CLI at {path}: {error}"
+msgstr "无法解析 {path} 处的托管 CLI：{error}"
+
+#: src/meeting/tools.rs:720
+msgid "Failed to save the proposed memo edit."
+msgstr "无法保存建议的备忘录编辑。"
+
+#: src/meeting/tools.rs:720
+msgid "Failed to save the proposed summary edit."
+msgstr "无法保存建议的摘要编辑。"
+
+#: crates/listener2-core/src/error.rs:9
+msgid "Failed to start transcription (internal task error)."
+msgstr "无法启动转录（内部任务错误）。"
+
+#: src/meeting/store.rs:386
+msgid "Finish or discard the pending recording before clearing its transcript."
+msgstr "请先完成或丢弃待处理的录音，再清除其转录文本。"
+
+#: src/product/local/models.rs:297
+msgid "Finish the active recording before changing or resetting this model"
+msgstr "请先结束当前录音，再更改或重置此模型"
+
+#: src/product/local/models.rs:323
+msgid "Finish the active recording before deleting this model"
+msgstr "请先结束当前录音，再删除此模型"
+
+#: src/product/local/view.rs:574
+msgid "Finish the recording before changing models"
+msgstr "请先结束录音，再更换模型"
+
+#: src/meeting/foundation.rs:170
+msgid "Foundation Model generation failed."
+msgstr "Foundation Model 生成失败。"
+
+#: src/meeting/foundation.rs:180
+msgid "Foundation Model generation timed out."
+msgstr "Foundation Model 生成超时。"
+
+#: src/meeting/foundation.rs:164
+msgid "Foundation Model input exceeds context limit."
+msgstr "Foundation Model 输入超出上下文上限。"
+
+#: crates/owhisper-client/src/adapter/google_generative_ai/batch.rs:87
+msgid "Gemini did not complete this transcription. Please retry the recording."
+msgstr "Gemini 未完成此转录。请重试此录音。"
+
+#: src/product/providers.rs:4566
+msgid "GitHub Copilot authorization failed."
+msgstr "GitHub Copilot 授权失败。"
+
+#: src/product/providers.rs:4566
+msgid "GitHub did not grant Copilot access. Check your subscription and sign in again."
+msgstr "GitHub 未授予 Copilot 访问权限。请检查你的订阅，然后重新登录。"
+
+#: apps/desktop/antigravity/src/lib.rs:393
+msgid "Google Antigravity declined to answer this request."
+msgstr "Google Antigravity 拒绝回答此请求。"
+
+#: apps/desktop/antigravity/src/lib.rs:364
+msgid "Google Antigravity didn't answer in time."
+msgstr "Google Antigravity 未能及时回答。"
+
+#: apps/desktop/antigravity/src/lib.rs:461
+msgid "Google Antigravity didn't respond in time."
+msgstr "Google Antigravity 未能及时响应。"
+
+#: apps/desktop/antigravity/src/lib.rs:495
+msgid "Google Antigravity didn't start a session."
+msgstr "Google Antigravity 未启动会话。"
+
+#: antigravity/src/runtime.rs:119
+msgid "Google Antigravity didn't start in time."
+msgstr "Google Antigravity 未能及时启动。"
+
+#: apps/desktop/antigravity/src/lib.rs:399
+msgid "Google Antigravity ended the reply without finishing it (no reason given)."
+msgstr "Google Antigravity 未完成回复就结束了（未提供原因）。"
+
+#: src/meeting/antigravity.rs:46
+msgid "Google Antigravity isn't available in this window."
+msgstr "Google Antigravity 在此窗口中不可用。"
+
+msgid "Google Antigravity reported a version Anarlog doesn't recognize: \"{version}\". Version 1.5.1 or later is needed."
+msgstr "Google Antigravity 报告了 Anarlog 无法识别的版本：“{version}”。需要 1.5.1 或更高版本。"
+
+#: antigravity/src/agent.rs:276
+msgid "Google Antigravity returned an invalid Google sign-in link."
+msgstr "Google Antigravity 返回了无效的 Google 登录链接。"
+
+#: apps/desktop/antigravity/src/agent.rs:332
+msgid "Google Antigravity sent a message that is too large."
+msgstr "Google Antigravity 发送的消息过大。"
+
+#: apps/desktop/antigravity/src/agent.rs:25
+msgid "Google Antigravity stopped unexpectedly."
+msgstr "Google Antigravity 意外停止。"
+
+#: apps/desktop/antigravity/src/lib.rs:468
+msgid "Google Antigravity tried to use a tool, which Anarlog doesn't allow, so the reply was stopped."
+msgstr "Google Antigravity 尝试使用工具，而 Anarlog 不允许这样做，因此回复已停止。"
+
+#: antigravity/src/runtime.rs:309
+msgid "Google Antigravity wasn't installed."
+msgstr "Google Antigravity 未安装。"
+
+msgid "Google Antigravity {version} is too old. Version 1.5.1 or later is needed."
+msgstr "Google Antigravity {version} 版本过旧。需要 1.5.1 或更高版本。"
+
+#: apps/desktop/antigravity/src/lib.rs:396
+msgid "Google Antigravity's reply was cut off before it finished."
+msgstr "Google Antigravity 的回复在完成前被截断。"
+
+#: apps/desktop/antigravity/src/lib.rs:447
+msgid "Google Antigravity's reply was too long."
+msgstr "Google Antigravity 的回复过长。"
+
+#: src/workspace/automation_runner.rs:1143
+msgid "Google Drive export is not available in this app yet"
+msgstr "此应用暂不支持导出到 Google 云端硬盘"
+
+#: src/product/providers/antigravity.rs:402;
+msgid "Google doesn't publish Google Antigravity for this computer."
+msgstr "Google 未提供适用于此电脑的 Google Antigravity。"
+
+msgid "Google sign-in didn't finish: {detail}"
+msgstr "Google 登录未完成：{detail}"
+
+#: antigravity/src/lib.rs:251
+msgid "Google sign-in timed out. Try again."
+msgstr "Google 登录超时。请重试。"
+
+msgid "Google's archive is missing {name}. Try again later."
+msgstr "Google 的压缩包中缺少 {name}。请稍后重试。"
+
+#: src/product/providers.rs:4566
+msgid "Grok authorization failed."
+msgstr "Grok 授权失败。"
+
+#: src/product/local/data.rs:193
+msgid "Import exceeds 20 MB per file or 100 MB total"
+msgstr "导入超出限制：每个文件 20 MB 或总计 100 MB"
+
+#: src/product/local/data.rs:498
+msgid "Import exceeds transaction limit"
+msgstr "导入超出事务限制"
+
+#: src/product/local/data.rs:234
+msgid "Import needs between 1 and 20,000 meetings"
+msgstr "导入的会议数量需在 1 到 20,000 之间"
+
+#: src/meeting/provider.rs:730
+msgid "Incomplete provider tool call."
+msgstr "服务商工具调用不完整。"
+
+#: src/product/providers.rs:7035
+msgid "Intelligence saved an OpenRouter key meanwhile, so nothing was changed. Press Save again to keep a separate key for Voice."
+msgstr "“智能助手”在此期间已保存了一个 OpenRouter 密钥，因此未做任何更改。再次点按“保存”可为“语音”单独保留一个密钥。"
+
+#: src/meeting/foundation.rs:176
+msgid "Invalid Foundation Model output."
+msgstr "Foundation Model 输出无效。"
+
+#: src/meeting/provider.rs:567
+msgid "Invalid UTF-8 provider event."
+msgstr "服务商事件不是有效的 UTF-8。"
+
+#: src/product/cloud/auth.rs:692
+msgid "Invalid account claims"
+msgstr "账户声明无效"
+
+#: src/product/cloud/auth.rs:481
+msgid "Invalid auth route"
+msgstr "身份验证路由无效"
+
+#: src/product/cloud/transport.rs:173
+msgid "Invalid authorization credential"
+msgstr "授权凭据无效"
+
+#: src/product/cloud/transport.rs:42
+msgid "Invalid cloud configuration"
+msgstr "云配置无效"
+
+#: src/application.rs:915
+msgid "Invalid deep link"
+msgstr "深层链接无效"
+
+msgid "Invalid dictation shortcut: {error}"
+msgstr "听写快捷键无效：{error}"
+
+#: src/workspace/calendar.rs:1060
+msgid "Invalid event participants"
+msgstr "日程参与者无效"
+
+#: src/product/cloud/transport.rs:292
+msgid "Invalid identifier"
+msgstr "标识符无效"
+
+#: src/meeting/model.rs:321
+msgid "Invalid live transcript word."
+msgstr "实时转录文本中的词无效。"
+
+msgid "Invalid local transcription model: Model file is unavailable: {error}"
+msgstr "本机转录模型无效：模型文件不可用：{error}"
+
+#: apps/desktop/runtime/src/deeplink.rs:145
+msgid "Invalid or unsupported deep link"
+msgstr "深层链接无效或不受支持"
+
+#: src/product/providers.rs:7035
+msgid "Invalid provider URL"
+msgstr "服务商 URL 无效"
+
+#: src/meeting/config.rs:437
+msgid "Invalid provider URL."
+msgstr "服务商 URL 无效。"
+
+msgid "Invalid recording shortcut: {error}"
+msgstr "录音快捷键无效：{error}"
+
+#: src/product/cloud/sync_view.rs:1625
+msgid "Invalid recovery key"
+msgstr "恢复密钥无效"
+
+#: src/product/cloud/auth.rs:492
+msgid "Invalid refreshed session"
+msgstr "刷新后的会话无效"
+
+#: src/product/cloud/auth.rs:595
+msgid "Invalid sign-in callback"
+msgstr "登录回调无效"
+
+#: src/product/providers.rs:4362
+msgid "Invalid subscription response."
+msgstr "订阅响应无效。"
+
+#: src/meeting/provider.rs:740
+msgid "Invalid tool arguments."
+msgstr "工具参数无效。"
+
+#: src/meeting/model.rs:66
+msgid "Invalid transcript word; original data preserved."
+msgstr "转录文本中的词无效；原始数据已保留。"
+
+#: src/product/cloud/sync_view.rs:1058
+msgid "Library belongs to another account. Connect this local library explicitly"
+msgstr "资料库属于另一个账户。请明确连接此本地资料库"
+
+#: crates/owhisper-client/src/adapter/litellm.rs:96
+msgid "LiteLLM answered with a redirect. Enter the gateway's final URL."
+msgstr "LiteLLM 返回了重定向。请输入网关的最终 URL。"
+
+#: src/meeting/litellm.rs:55
+msgid "LiteLLM couldn't find this route or model. Check the gateway URL, including any path prefix, and the model name."
+msgstr "LiteLLM 找不到此路由或模型。请检查网关 URL（包括任何路径前缀）和模型名称。"
+
+#: crates/owhisper-client/src/adapter/litellm.rs:94
+msgid "LiteLLM couldn't find this route or transcription model."
+msgstr "LiteLLM 找不到此路由或转录模型。"
+
+#: src/meeting/litellm.rs:53
+msgid "LiteLLM didn't accept the virtual key. Check it in Settings → Intelligence."
+msgstr "LiteLLM 未接受该虚拟密钥。请在“设置 → 智能助手”中检查。"
+
+#: src/meeting/litellm.rs:56
+msgid "LiteLLM is rate limiting this key. Try again in a moment."
+msgstr "LiteLLM 正在限制此密钥的请求频率。请稍后重试。"
+
+#: src/meeting/litellm.rs:52
+msgid "LiteLLM rejected the request for this model (HTTP 400). Ask your gateway admin to check the model's setup, including its mode if it only supports the Responses API."
+msgstr "LiteLLM 拒绝了针对此模型的请求（HTTP 400）。请让你的网关管理员检查该模型的设置，包括其模式（如果它仅支持 Responses API）。"
+
+#: crates/owhisper-client/src/adapter/litellm.rs:98
+msgid "LiteLLM rejected the transcription request."
+msgstr "LiteLLM 拒绝了转录请求。"
+
+msgid "Local transcription supports at most {max} audio channels; the recording declares {count}."
+msgstr "本机转录最多支持 {max} 个音频声道；该录音声明了 {count} 个。"
+
+#: src/product/cloud/transport.rs:77
+msgid "Malformed cloud response"
+msgstr "云端响应格式错误"
+
+#: src/meeting/provider.rs:582
+msgid "Malformed provider event."
+msgstr "服务商事件格式错误。"
+
+#: src/meeting/model.rs:127
+msgid "Malformed segment speaker assignment."
+msgstr "片段的说话人分配格式错误。"
+
+#: src/meeting/model.rs:212
+msgid "Malformed speaker assignment; original data preserved."
+msgstr "说话人分配格式错误；原始数据已保留。"
+
+#: src/meeting/model.rs:297
+msgid "Malformed speaker hint; original data preserved."
+msgstr "说话人提示格式错误；原始数据已保留。"
+
+#: src/meeting/ai.rs:913
+msgid "Malformed tool input."
+msgstr "工具输入格式错误。"
+
+#: src/meeting/context.rs:364
+msgid "Meeting contains too many documents for AI context."
+msgstr "会议包含的文档过多，超出 AI 上下文容量。"
+
+#: src/chat/mod.rs:1255
+msgid "Meeting context exceeds the provider input limit."
+msgstr "会议上下文超出服务商的输入限制。"
+
+#: src/meeting/context.rs:453
+msgid "Meeting document exceeds context limit."
+msgstr "会议文档超出上下文限制。"
+
+#: src/meeting/upload.rs:1301
+msgid "Meetings are still starting. Try again in a moment."
+msgstr "会议服务仍在启动。请稍后重试。"
+
+#: src/meeting/provider.rs:603
+msgid "Missing tool call index."
+msgstr "缺少工具调用索引。"
+
+#: src/product/providers.rs:7035
+msgid "Model filename is not valid UTF-8"
+msgstr "模型文件名不是有效的 UTF-8"
+
+#: src/product/providers.rs:7035
+msgid "Model path is not valid UTF-8"
+msgstr "模型路径不是有效的 UTF-8"
+
+#: src/product/providers.rs:7035
+msgid "Model path must be absolute"
+msgstr "模型路径必须是绝对路径"
+
+#: src/product/providers.rs:7035
+msgid "Model path must point to a file"
+msgstr "模型路径必须指向文件"
+
+msgid "Multilingual batch transcription."
+msgstr "多语言批量转录。"
+
+#: src/meeting/config.rs:723
+msgid "NVIDIA Speech NIM live transcription supports at most one spoken language."
+msgstr "NVIDIA Speech NIM 实时转录最多仅支持一种口语语言。"
+
+#: crates/owhisper-client/src/adapter/amazon_bedrock.rs:40
+msgid "Native Bedrock endpoints require AWS bidirectional streaming. Enter an OpenAI-compatible transcription gateway URL."
+msgstr "原生 Bedrock 端点需要 AWS 双向流式传输。请输入兼容 OpenAI 的转录网关 URL。"
+
+#: src/workspace/automation_runner.rs:819
+msgid "No meeting summary is available yet"
+msgstr "尚无会议摘要"
+
+#: src/workspace/automation_runner.rs:1947
+msgid "No selected content to export"
+msgstr "没有可导出的所选内容"
+
+#: src/product/cloud/auth.rs:585
+msgid "No sign-in request is pending"
+msgstr "没有待处理的登录请求"
+
+#: src/workspace/open_note/summary.rs:160
+msgid "No transcript recorded"
+msgstr "未记录到转录文本"
+
+#: src/product/local/data.rs:918
+msgid "No valid caption segments found"
+msgstr "未找到有效的字幕片段"
+
+#: src/workspace/open_note/summary.rs:162
+msgid "Not enough transcript recorded to summarize."
+msgstr "已记录的转录文本不足，无法生成摘要。"
+
+msgid "Note folder is unavailable: {error}"
+msgstr "笔记文件夹不可用：{error}"
+
+msgid "Numbered List"
+msgstr "编号列表"
+
+msgid "On-device Whisper can't run on this computer: {message}"
+msgstr "本机 Whisper 无法在这台电脑上运行：{message}"
+
+msgid "On-device Whisper can't run on this computer: {message} Choose a cloud transcription provider instead"
+msgstr "本机 Whisper 无法在这台电脑上运行：{message} 请改为选择云端转录服务商"
+
+#: src/chat/tools_view.rs:1344
+msgid "Open this summary to undo this change."
+msgstr "打开此摘要以撤销此更改。"
+
+#: src/platform/permissions.rs:133
+msgid "Open your desktop's Sound settings and allow the microphone and PipeWire portal capture for Anarlog."
+msgstr "请打开桌面环境的“声音”设置，允许 Anarlog 使用麦克风和 PipeWire 门户捕获。"
+
+#: crates/owhisper-client/src/adapter/openrouter/mod.rs:60
+msgid "OpenRouter blocked this request. Your key's guardrails may not allow this model, provider or region, or a content filter flagged it. Pick a model listed for your key, or ask your OpenRouter admin."
+msgstr "OpenRouter 拦截了此请求。你的密钥的防护规则可能不允许此模型、服务商或地区，或者内容过滤器标记了该请求。请选择你的密钥可用的模型，或联系你的 OpenRouter 管理员。"
+
+#: crates/owhisper-client/src/adapter/openrouter/mod.rs:71
+msgid "OpenRouter couldn't complete the request. Try again."
+msgstr "OpenRouter 无法完成该请求。请重试。"
+
+#: crates/owhisper-client/src/adapter/openrouter/mod.rs:55
+msgid "OpenRouter didn't accept the API key. Check the OpenRouter key in Settings."
+msgstr "OpenRouter 未接受该 API 密钥。请在设置中检查 OpenRouter 密钥。"
+
+#: crates/owhisper-client/src/adapter/openrouter/mod.rs:63
+msgid "OpenRouter has no provider for this model that fits your privacy, provider and region settings. Pick a model listed for your key, or review your OpenRouter privacy settings."
+msgstr "OpenRouter 没有符合你的隐私、服务商和地区设置的此模型服务商。请选择你的密钥可用的模型，或检查你的 OpenRouter 隐私设置。"
+
+#: crates/owhisper-client/src/adapter/openrouter/mod.rs:67
+msgid "OpenRouter is rate limiting this key or model. Try again in a moment."
+msgstr "OpenRouter 正在对此密钥或模型限流。请稍后重试。"
+
+#: crates/owhisper-client/src/adapter/openrouter/mod.rs:53
+msgid "OpenRouter rejected the request for this model. Pick another model, or check that it supports this kind of request."
+msgstr "OpenRouter 拒绝了对此模型的请求。请选择其他模型，或确认该模型支持此类请求。"
+
+#: crates/owhisper-client/src/adapter/openrouter/mod.rs:65
+msgid "OpenRouter timed out waiting for the model. Try again."
+msgstr "OpenRouter 等待模型响应超时。请重试。"
+
+#: src/meeting/store.rs:2140
+msgid "Oversized live journal entry."
+msgstr "实时日志条目过大。"
+
+#: src/product/providers.rs:4362
+msgid "Oversized subscription response."
+msgstr "订阅响应过大。"
+
+#: src/product/providers.rs:4461
+msgid "Paste a valid authorization code to continue."
+msgstr "请粘贴有效的授权码以继续。"
+
+#: src/product/providers.rs:4461
+msgid "Paste the authorization code to continue."
+msgstr "请粘贴授权码以继续。"
+
+#: src/workspace/pins.rs:51
+msgid "Pinned tabs exceed the 64 KiB limit."
+msgstr "已固定的标签页超出 64 KiB 限制。"
+
+#: src/workspace/pins.rs:25
+msgid "Pinned tabs exceed the read limit; stored data retained."
+msgstr "已固定的标签页超出读取限制；已保留存储的数据。"
+
+#: src/workspace/open_note/brief.rs:1582
+msgid "Pre-meeting brief timed out."
+msgstr "会前简报超时。"
+
+#: src/product/settings.rs:407
+msgid "Preference exceeds 512 KiB"
+msgstr "偏好设置超过 512 KiB"
+
+msgid "Prepared pre-meeting brief"
+msgstr "已准备会前简报"
+
+msgid "Profile is already open in another process: {path}"
+msgstr "该配置已在另一个进程中打开：{path}"
+
+#: src/meeting/ai.rs:621
+msgid "Prompt exceeds the bounded provider input."
+msgstr "提示词超出服务商输入限制。"
+
+#: src/workspace/proposals.rs:194
+msgid "Proposal not found"
+msgstr "未找到建议的修改"
+
+#: src/meeting/tools.rs:631
+msgid "Proposed edit exceeds review limit."
+msgstr "建议的修改超出审阅限制。"
+
+#: src/workspace/chat_folders.rs:74
+msgid "Provide between 1 and 200 meeting ids"
+msgstr "请提供 1 到 200 个会议 ID"
+
+#: src/meeting/config.rs:445
+msgid "Provider URL must use HTTPS, or HTTP on a local network, without embedded credentials."
+msgstr "服务商 URL 必须使用 HTTPS（本地网络中可使用 HTTP），且不得包含嵌入的凭据。"
+
+#: src/meeting/provider.rs:407
+msgid "Provider connection failed."
+msgstr "服务商连接失败。"
+
+#: src/meeting/provider.rs:386
+msgid "Provider connection timed out."
+msgstr "服务商连接超时。"
+
+#: src/meeting/provider.rs:681
+msgid "Provider did not complete its response."
+msgstr "服务商未完成响应。"
+
+#: src/meeting/provider.rs:548
+msgid "Provider event exceeds stream limit."
+msgstr "服务商事件超出流限制。"
+
+#: src/meeting/ai.rs:889
+msgid "Provider exceeded the five-step tool limit."
+msgstr "服务商超出了五步工具调用限制。"
+
+#: src/meeting/provider.rs:376
+msgid "Provider input exceeds context limit."
+msgstr "服务商输入超出上下文限制。"
+
+#: src/meeting/ai.rs:1105
+msgid "Provider output exceeds safe stream bounds."
+msgstr "服务商输出超出安全的流限制。"
+
+#: src/meeting/provider.rs:585
+msgid "Provider reported a stream error."
+msgstr "服务商报告了流错误。"
+
+#: src/meeting/provider.rs:382
+msgid "Provider request can't be repeated."
+msgstr "无法重复发送服务商请求。"
+
+#: src/meeting/provider.rs:704
+msgid "Provider response was blocked or truncated."
+msgstr "服务商响应被拦截或截断。"
+
+#: src/meeting/ai.rs:677
+msgid "Provider returned an unexpected tool call."
+msgstr "服务商返回了意外的工具调用。"
+
+#: src/meeting/provider.rs:612
+msgid "Provider stopped before completing its response."
+msgstr "服务商在完成响应前停止。"
+
+#: src/meeting/provider.rs:487
+msgid "Provider stream ended before completion."
+msgstr "服务商的流在完成前结束。"
+
+#: src/meeting/provider.rs:458
+msgid "Provider stream interrupted."
+msgstr "服务商的流已中断。"
+
+#: src/meeting/provider.rs:481
+msgid "Provider stream stalled."
+msgstr "服务商的流停滞。"
+
+#: src/meeting/provider.rs:721
+msgid "Provider tool calls exceed stream limits."
+msgstr "服务商的工具调用超出流限制。"
+
+#: crates/listener2-core/src/batch/mod.rs:381
+msgid "Rate limit exceeded. Wait a few minutes or check your provider plan's quota, then try again."
+msgstr "已超出速率限制。请等待几分钟或检查你的服务商订阅方案配额，然后重试。"
+
+msgid "Realtime transcription built into macOS 26."
+msgstr "macOS 26 内置的实时转录。"
+
+msgid "Realtime transcription for 25 European languages."
+msgstr "支持 25 种欧洲语言的实时转录。"
+
+#: src/product/local/imports_view.rs:417
+msgid "Reconnect {provider} to keep importing"
+msgstr "请重新连接 {provider} 以继续导入"
+
+#: src/meeting/capture.rs:8493
+msgid "Recording stopped before its audio was saved; it is kept for recovery."
+msgstr "录音在音频保存前停止；已保留以供恢复。"
+
+#: src/meeting/capture.rs:8488
+msgid "Recording stopped with an incomplete transcript; its audio is kept for recovery."
+msgstr "录音停止时转录文本不完整；其音频已保留以供恢复。"
+
+msgid "Requires macOS 26 with Apple Intelligence."
+msgstr "需要 macOS 26 及 Apple Intelligence。"
+
+#: apps/desktop/runtime/src/watch.rs:448
+msgid "Result exceeds 16 MiB"
+msgstr "结果超过 16 MiB"
+
+#: apps/desktop/runtime/src/lib.rs:666
+msgid "Runtime operation panicked"
+msgstr "运行时操作异常崩溃"
+
+#: src/meeting/upload.rs:40
+msgid "STT connection is not available. Please configure your speech-to-text provider."
+msgstr "STT 连接不可用。请配置你的语音转文字服务商。"
+
+#: src/application.rs:2408
+msgid "Save or restore the title and finish pending work before quitting."
+msgstr "退出前，请保存或还原标题，并完成待处理的工作。"
+
+#: src/meeting/config.rs:722
+msgid "Save this provider's API key in secure settings."
+msgstr "请在安全设置中保存此服务商的 API 密钥。"
+
+#: src/meeting/context.rs:498
+msgid "Saved chat message exceeds context limit."
+msgstr "已保存的聊天消息超出上下文限制。"
+
+#: src/workspace/templates.rs:53
+msgid "Sections must be an array; stored data is preserved."
+msgstr "章节必须为数组；已保留存储的数据。"
+
+#: src/product/cloud/auth.rs:90
+msgid "Secure credential storage is locked or unavailable. Unlock it and retry"
+msgstr "凭据安全存储已锁定或不可用。请解锁后重试"
+
+#: src/product/cloud/device_approval_view.rs:456
+msgid "Secure credential storage is unavailable"
+msgstr "凭据安全存储不可用"
+
+#: src/product/providers.rs:7035
+msgid "Select a whisper.cpp .bin or transcribe.cpp .gguf model"
+msgstr "请选择 whisper.cpp .bin 或 transcribe.cpp .gguf 模型"
+
+#: src/product/local/data.rs:174
+msgid "Select between 1 and 1,000 files"
+msgstr "请选择 1 到 1,000 个文件"
+
+#: src/workspace/notes.rs:60
+msgid "Select between 1 and 100 notes"
+msgstr "请选择 1 到 100 条笔记"
+
+#: src/product/cloud/device_approval_view.rs:448
+msgid "Session expired"
+msgstr "会话已过期"
+
+#: src/product/cloud/auth.rs:421
+msgid "Session has no user"
+msgstr "会话中没有用户"
+
+#: src/application_services.rs:465
+msgid "Set VITE_SUPABASE_ANON_KEY for native cloud sign-in, then restart"
+msgstr "请设置 VITE_SUPABASE_ANON_KEY 以启用原生云端登录，然后重新启动"
+
+#: src/application_services.rs:457
+msgid "Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY for native cloud sign-in, then restart"
+msgstr "请设置 VITE_SUPABASE_URL 和 VITE_SUPABASE_ANON_KEY 以启用原生云端登录，然后重新启动"
+
+#: apps/desktop/antigravity/src/lib.rs:43
+msgid "Set up Google Antigravity in Settings → Intelligence."
+msgstr "请在“设置 → 智能助手”中设置 Google Antigravity。"
+
+#: src/product/cloud/device_approval_view.rs:456
+msgid "Set up encryption, import your recovery key, or approve this device"
+msgstr "请设置加密、导入你的恢复密钥，或批准此设备"
+
+#: src/product/providers.rs:7035
+msgid "Settings couldn't be updated, and another API key was saved meanwhile. That key was kept; press Save to replace it."
+msgstr "无法更新设置，且在此期间已保存了另一个 API 密钥。该密钥已保留；点击“保存”可将其替换。"
+
+#: src/product/providers.rs:7035
+msgid "Settings couldn't be updated, and the API key is no longer in the system keyring. Press Save to try again."
+msgstr "无法更新设置，且该 API 密钥已不在系统钥匙串中。请点击“保存”重试。"
+
+#: src/product/providers.rs:7035
+msgid "Settings couldn't be updated, and the system keyring couldn't be checked, so it may still hold the new API key. Press Save to try again."
+msgstr "无法更新设置，且无法检查系统钥匙串，因此其中可能仍保存着新的 API 密钥。请点击“保存”重试。"
+
+#: src/product/providers.rs:7035
+msgid "Settings couldn't be updated, so the API key was not removed. Press Remove key to try again."
+msgstr "无法更新设置，因此未移除 API 密钥。请点击“移除密钥”重试。"
+
+#: src/product/providers.rs:7035
+msgid "Settings couldn't be updated, so the API key was not saved and the previous key was kept. Press Save to try again."
+msgstr "无法更新设置，因此未保存该 API 密钥，已保留之前的密钥。请点击“保存”重试。"
+
+#: src/product/cloud/device_approval_view.rs:448
+msgid "Sign in again to renew this session"
+msgstr "请重新登录以续期此会话"
+
+#: apps/desktop/antigravity/src/lib.rs:40
+msgid "Sign in to Google Antigravity again in Settings → Intelligence."
+msgstr "请在“设置 → 智能助手”中重新登录 Google Antigravity。"
+
+#: src/product/local/view.rs:643
+msgid "Sign in to connect a calendar"
+msgstr "登录后即可连接日历"
+
+#: src/product/local/developers_view.rs:1105
+msgid "Sign in to manage Cloud API & Connectors."
+msgstr "登录后即可管理“云 API 和连接器”。"
+
+#: src/workspace/automation_runner.rs:444
+msgid "Sign in to run this automation"
+msgstr "登录后即可运行此自动化"
+
+#: src/meeting/config.rs:34
+msgid "Sign in to use Anarlog AI"
+msgstr "登录后即可使用 Anarlog AI"
+
+#: src/meeting/config.rs:719
+msgid "Sign in to use Anarlog AI."
+msgstr "登录后即可使用 Anarlog AI。"
+
+msgid "Sign-in callback listener failed: {error}"
+msgstr "登录回调监听器失败：{error}"
+
+#: src/product/cloud/auth.rs:616
+msgid "Sign-in code expired or was already used. Start sign-in again"
+msgstr "登录码已过期或已被使用。请重新开始登录"
+
+#: src/product/cloud/auth.rs:601
+msgid "Sign-in request expired or belongs to another device"
+msgstr "登录请求已过期或属于其他设备"
+
+#: src/product/cloud/auth.rs:587
+msgid "Sign-in request is no longer valid. Start sign-in again"
+msgstr "登录请求已失效。请重新开始登录"
+
+#: src/product/providers.rs:4461
+msgid "Sign-in timed out. Try connecting again."
+msgstr "登录超时。请重新连接。"
+
+#: src/product/providers.rs:4461
+msgid "Sign-in was declined or failed."
+msgstr "登录被拒绝或失败。"
+
+msgid "Skipped: note already has content"
+msgstr "已跳过：笔记已有内容"
+
+#: src/product/cloud/device_approval_view.rs:456
+msgid "Stored recovery key is invalid"
+msgstr "存储的恢复密钥无效"
+
+#: src/product/local/view.rs:643;
+msgid "Stored session is invalid. Sign out to clear it"
+msgstr "存储的会话无效。请退出登录以清除它"
+
+#: src/meeting/subscription.rs:1711
+msgid "Subscription refresh did not return access."
+msgstr "刷新订阅后未获得访问权限。"
+
+#: src/meeting/ai.rs:483
+msgid "Summary context exceeds the bounded provider input."
+msgstr "摘要上下文超出服务商输入限制。"
+
+#: src/workspace/open_note/summary.rs:1212
+msgid "Summary generation is not ready yet."
+msgstr "摘要生成尚未就绪。"
+
+#: src/workspace/proposals.rs:232
+msgid "Summary not found"
+msgstr "未找到摘要"
+
+#: src/meeting/ai.rs:528
+msgid "Summary provider returned an unexpected tool call."
+msgstr "摘要服务商返回了意外的工具调用。"
+
+#: src/meeting/ai.rs:533
+msgid "Summary provider returned no content; existing summary preserved."
+msgstr "摘要服务商未返回任何内容；已保留现有摘要。"
+
+#: src/product/onboarding/view/sections.rs:494
+msgid "System Audio"
+msgstr "系统音频"
+
+#: crates/owhisper-client/src/adapter/litellm.rs:97
+msgid "The LiteLLM gateway or its upstream provider failed."
+msgstr "LiteLLM 网关或其上游服务商出错。"
+
+#: src/application_services.rs:516
+msgid "The application data directory is unavailable"
+msgstr "应用数据目录不可用"
+
+#: crates/listener2-core/src/batch/mod.rs:406
+msgid "The audio file format is not supported. Please try a different file."
+msgstr "不支持此音频文件格式。请换一个文件。"
+
+#: antigravity/src/runtime.rs:360
+msgid "The download doesn't match the size and checksum Google published, so it wasn't used."
+msgstr "下载的文件与 Google 公布的大小和校验和不符，因此未被使用。"
+
+#: src/meeting/config.rs:326
+msgid "The local model did not return a ready endpoint."
+msgstr "本机模型未返回就绪的端点。"
+
+#: crates/owhisper-client/src/adapter/openrouter/mod.rs:69
+msgid "The model's providers on OpenRouter are unavailable right now. Try again, or pick another model."
+msgstr "OpenRouter 上该模型的服务商当前不可用。请重试，或选择其他模型。"
+
+#: src/product/providers.rs:7035
+msgid "The new API key is in the system keyring, but settings did not update. Press Save to finish."
+msgstr "新的 API 密钥已存入系统钥匙串，但设置未更新。请点击“保存”完成操作。"
+
+#: src/platform/updater.rs:599
+msgid "The new app was not moved into place"
+msgstr "新版应用未能移动到位"
+
+#: src/product/providers.rs:4362
+msgid "The provider returned an invalid sign-in URL."
+msgstr "服务商返回了无效的登录 URL。"
+
+#: src/platform/updater.rs:532
+msgid "The running app has no code signature to match"
+msgstr "正在运行的应用没有可供比对的代码签名"
+
+#: src/meeting/litellm.rs:8
+msgid "The saved LiteLLM key belongs to a different gateway. Enter this gateway's virtual key in Settings → Intelligence."
+msgstr "已保存的 LiteLLM 密钥属于其他网关。请在“设置 → 智能助手”中输入此网关的虚拟密钥。"
+
+#: src/product/providers.rs:7035
+msgid "The selected file is not a valid GGUF model"
+msgstr "所选文件不是有效的 GGUF 模型"
+
+#: src/meeting/ai/condense.rs:91
+msgid "The selected model returned no notes for part of this meeting."
+msgstr "所选模型未针对本次会议的部分内容返回笔记。"
+
+#: src/product/local/developers_view.rs:1105
+msgid "The signed-in account changed during the request."
+msgstr "请求期间已登录的账户发生了变化。"
+
+msgid "The update failed to install: authentication was cancelled"
+msgstr "更新安装失败：身份验证已取消"
+
+msgid "The update failed to install: no graphical authentication agent (polkit, zenity, or kdialog) or passwordless sudo is available; install a graphical authentication agent or update Anarlog using `apt`"
+msgstr "更新安装失败：没有可用的图形身份验证代理（polkit、zenity 或 kdialog），也无法使用免密码 sudo；请安装图形身份验证代理，或使用 `apt` 更新 Anarlog"
+
+msgid "The update failed to install: sudo policy does not permit running apt noninteractively; update Anarlog using `apt`"
+msgstr "更新安装失败：sudo 策略不允许以非交互方式运行 apt；请使用 `apt` 更新 Anarlog"
+
+msgid "The update failed to install: {reason}"
+msgstr "更新安装失败：{reason}"
+
+msgid "The update failed to install: {reason} Run `sudo apt update`, then try the update again."
+msgstr "更新安装失败：{reason} 请运行 `sudo apt update`，然后重试更新。"
+
+#: src/application/lifecycle.rs:1061
+msgid "The update feed didn't answer in time."
+msgstr "更新源未能及时响应。"
+
+#: src/platform/updater.rs:547
+msgid "The update isn't signed as this app; it was not installed"
+msgstr "更新的签名与此应用不符，未安装"
+
+msgid "The update needs system packages apt can't install, so Anarlog stays on its current version ({reason}). Run `sudo apt update`, then try the update again."
+msgstr "更新需要 apt 无法安装的系统软件包，因此 Anarlog 仍保持当前版本（{reason}）。请运行 `sudo apt update`，然后重试更新。"
+
+msgid "The {code} key is not supported for Wayland global shortcuts. Choose another key."
+msgstr "Wayland 全局快捷键不支持 {code} 键。请选择其他按键。"
+
+#: src/meeting/litellm.rs:54
+msgid "This LiteLLM key can't use the selected model. Pick a model listed for the key, or ask your gateway admin for access."
+msgstr "此 LiteLLM 密钥无法使用所选模型。请选择该密钥可用的模型，或请网关管理员开通权限。"
+
+#: crates/owhisper-client/src/adapter/litellm.rs:91
+msgid "This LiteLLM key has used its budget."
+msgstr "此 LiteLLM 密钥的预算已用完。"
+
+#: src/meeting/litellm.rs:50
+msgid "This LiteLLM key has used its budget. Ask your gateway admin to raise it."
+msgstr "此 LiteLLM 密钥的预算已用完。请网关管理员提高预算。"
+
+#: src/product/providers.rs:6511
+msgid "This Mac does not support Apple Intelligence."
+msgstr "此 Mac 不支持 Apple Intelligence。"
+
+#: src/product/cloud/sync_view.rs:1625
+msgid "This account already uses another recovery key. Use the key from your first device."
+msgstr "此账户已在使用另一个恢复密钥。请使用你第一台设备上的密钥。"
+
+#: src/product/cloud/device_approval_view.rs:448
+msgid "This account does not have permission"
+msgstr "此账户没有权限"
+
+#: src/platform/updater.rs:405
+msgid "This app isn't running from its AppImage"
+msgstr "此应用未从其 AppImage 运行"
+
+#: src/platform/updater.rs:402
+msgid "This app isn't running from its app bundle"
+msgstr "此应用未从其应用包运行"
+
+#: src/workspace/automation_runner.rs:563
+msgid "This automation already ran for the note"
+msgstr "此自动化已为该笔记运行过"
+
+#: src/product/sharing/resource_dialog.rs:556
+msgid "This automation no longer exists"
+msgstr "此自动化已不存在"
+
+#: src/platform/updater.rs:244
+msgid "This build can't update itself. Install the new version instead."
+msgstr "此版本无法自行更新。请改为安装新版本。"
+
+#: src/platform/updater.rs:268
+msgid "This build doesn't update itself."
+msgstr "此版本不会自行更新。"
+
+#: src/product/settings.rs:397
+msgid "This device preference also has a synced row. Resolve its ownership before saving."
+msgstr "此设备偏好设置还有一条已同步的记录。请先确定其归属，再保存。"
+
+#: src/workspace/edit_review.rs:51
+msgid "This edit is already being applied."
+msgstr "此编辑正在应用中。"
+
+#: src/product/sharing/resource_dialog.rs:556
+msgid "This item is too large to share"
+msgstr "此项目太大，无法分享"
+
+#: src/meeting/ai/condense.rs:47
+msgid "This meeting is too long for the selected model to summarize. Choose a model with a larger context in Settings → Intelligence."
+msgstr "此会议过长，所选模型无法生成摘要。请在“设置 → 智能助手”中选择上下文更大的模型。"
+
+#: src/product/providers.rs:7035
+msgid "This model requires Apple Silicon; choose a cloud transcription provider on this platform"
+msgstr "此模型需要 Apple 芯片；请在此平台上选择云端转录服务商"
+
+#: src/meeting/recovery.rs:1965
+msgid "This note is recording; stop it before discarding the interrupted audio."
+msgstr "此笔记正在录音；请先停止录音，再丢弃中断的音频。"
+
+#: src/chat/tools_view.rs:1345
+msgid "This note is shared, so this change can't be undone from chat. Its version history keeps earlier versions."
+msgstr "此笔记已共享，因此无法在聊天中撤销此更改。它的版本历史中保留了早期版本。"
+
+#: src/workspace/open_note/meeting_info.rs:2023
+msgid "This note is unavailable"
+msgstr "此笔记不可用"
+
+#: src/meeting/store.rs:375
+msgid "This note is unavailable."
+msgstr "此笔记不可用。"
+
+#: antigravity/src/runtime.rs:132
+msgid "This program isn't Google's antigravity-acp agent."
+msgstr "此程序不是 Google 的 antigravity-acp 代理程序。"
+
+#: src/workspace/proposals.rs:379
+msgid "This proposal is stale. The meeting changed after it was created."
+msgstr "此建议的修改已过时。创建后会议内容已发生变化。"
+
+#: src/meeting/config.rs:725
+msgid "This provider needs saved audio for batch transcription. Choose a live provider for Don’t save."
+msgstr "此服务商需要已保存的音频才能进行批量转录。如选择“不保存”，请使用实时服务商。"
+
+#: crates/listener2-core/src/batch/upload.rs:154
+msgid "This recording has no audio to transcribe."
+msgstr "此录音没有可转录的音频。"
+
+#: crates/listener2-core/src/batch/simple/direct.rs:173
+msgid "This recording is too large for cloud transcription. Convert it to MP3 and try again."
+msgstr "此录音太大，无法进行云端转录。请将其转换为 MP3 后重试。"
+
+#: crates/listener2-core/src/batch/simple/direct.rs:228
+msgid "This recording is too large for cloud transcription. Split it into smaller files and try again."
+msgstr "此录音太大，无法进行云端转录。请将其拆分为较小的文件后重试。"
+
+#: crates/listener2-core/src/batch/mod.rs:400
+msgid "This recording is too large for the selected transcription provider. Try another provider or split the recording."
+msgstr "此录音对所选转录服务商来说太大。请换一个服务商，或拆分录音。"
+
+#: src/meeting/recovery.rs:1973
+msgid "This recording's recovery state changed; its audio was left untouched."
+msgstr "此录音的恢复状态已改变；其音频未被改动。"
+
+#: crates/owhisper-client/src/adapter/openrouter/mod.rs:66
+msgid "This request is too large for the selected OpenRouter model."
+msgstr "此请求对所选 OpenRouter 模型来说太大。"
+
+#: src/meeting/context.rs:549
+msgid "This saved chat contains a part the native assistant cannot read; the original is preserved."
+msgstr "此已保存的聊天包含原生助手无法读取的部分；原始内容已保留。"
+
+#: src/product/sharing/shared_library.rs:424
+msgid "This shared folder has a path that can't be imported"
+msgstr "此共享文件夹的路径无法导入"
+
+#: src/product/sharing/resource_dialog.rs:556
+msgid "This shared folder is invalid"
+msgstr "此共享文件夹无效"
+
+#: src/product/sharing/shared_library.rs:424
+msgid "This shared template is invalid"
+msgstr "此共享模板无效"
+
+#: src/product/providers.rs:4566
+msgid "This sign-in code expired. Start connecting again."
+msgstr "此登录码已过期。请重新开始连接。"
+
+#: src/product/providers.rs:4461
+msgid "This sign-in expired. Try connecting again."
+msgstr "此次登录已过期。请重新连接。"
+
+#: src/product/sharing/resource_dialog.rs:556
+msgid "This template no longer exists"
+msgstr "此模板已不存在"
+
+#: src/application/lifecycle.rs:1110
+msgid "This update is no longer available."
+msgstr "此更新已不再可用。"
+
+#: src/product/cloud/sync_view.rs:1058
+msgid "This version can no longer sync"
+msgstr "此版本已无法同步"
+
+#: antigravity/src/lib.rs:232
+msgid "This version of Google Antigravity doesn't offer Google sign-in."
+msgstr "此版本的 Google Antigravity 不提供 Google 登录。"
+
+#: src/product/local/view.rs:574
+msgid "Title save failed."
+msgstr "标题保存失败。"
+
+#: src/product/cloud/device_approval_view.rs:448
+msgid "Too many requests. Please try again later"
+msgstr "请求过多。请稍后重试"
+
+#: src/meeting/ai.rs:861
+msgid "Tool history exceeds the bounded provider input."
+msgstr "工具历史超出了服务商输入的上限。"
+
+#: src/meeting/ai.rs:955
+msgid "Tool output exceeds context limit."
+msgstr "工具输出超出上下文限制。"
+
+#: src/meeting/model.rs:313
+msgid "Transcript backlog exceeded its safe memory bounds."
+msgstr "转录积压超出了安全内存上限。"
+
+#: src/meeting/store.rs:2111
+msgid "Transcript exceeds the bounded snapshot limit; original preserved."
+msgstr "转录文本超出快照大小上限；原始内容已保留。"
+
+#: src/meeting/capture.rs:8696
+msgid "Transcript is incomplete and this provider has no batch recovery adapter."
+msgstr "转录文本不完整，且此服务商没有批量恢复适配器。"
+
+#: src/product/local/data.rs:851
+msgid "Transcript must be text or segments; original file is unchanged"
+msgstr "转录文本必须是文本或片段；原始文件未更改"
+
+#: src/product/local/data.rs:856
+msgid "Transcript segment lacks text"
+msgstr "转录片段缺少文本"
+
+#: crates/listener2-core/src/batch/progressive/actor.rs:24
+msgid "Transcription failed (internal task error)."
+msgstr "转录失败（内部任务错误）。"
+
+#: src/product/cloud/auth.rs:575
+msgid "Unexpected sign-in callback"
+msgstr "意外的登录回调"
+
+#: src/product/local/data.rs:249
+msgid "Unknown canonical export version"
+msgstr "未知的规范导出版本"
+
+#: src/product/local/models.rs:170
+msgid "Unknown or unsupported model"
+msgstr "未知或不支持的模型"
+
+#: src/meeting/subscription.rs:1668
+msgid "Unknown subscription provider."
+msgstr "未知的订阅服务商。"
+
+#: src/meeting/store.rs:371
+msgid "Unlock this note before clearing its transcript."
+msgstr "请先解锁此笔记，再清除其转录文本。"
+
+#: runtime/src/updater.rs:115
+msgid "Update deferred until the meeting ends"
+msgstr "更新已推迟到会议结束后"
+
+#: src/product/providers.rs:7035
+msgid "Use HTTPS, or HTTP on a local network, without embedded credentials."
+msgstr "请使用 HTTPS，或在本地网络中使用 HTTP，且不要包含嵌入的凭据。"
+
+#: src/workspace/chat_folders.rs:10
+msgid "Use a relative folder path without empty, . or .. segments"
+msgstr "请使用相对文件夹路径，且不要包含空段、. 或 .. 段"
+
+#: src/product/providers.rs:7035;
+msgid "Use the HTTPS endpoint at api.scaleway.ai."
+msgstr "请使用 api.scaleway.ai 的 HTTPS 端点。"
+
+#: src/product/cloud/sync_view.rs:1058
+msgid "Waiting for workspace encryption approval"
+msgstr "正在等待工作区加密批准"
+
+#: apps/desktop/runtime/src/watch.rs:123/335/484;
+msgid "Watch exceeds 1000 rows or 16 MiB; paginate the query"
+msgstr "列表超过 1000 项或 16 MiB，过大无法显示"
+
+msgid "Wayland global shortcut setup failed: {error}"
+msgstr "Wayland 全局快捷键设置失败：{error}"
+
+#: src/meeting/tool_search.rs:745
+msgid "Web search could not be reached."
+msgstr "无法连接网页搜索。"
+
+#: src/meeting/tool_search.rs:755
+msgid "Web search returned an invalid response."
+msgstr "网页搜索返回了无效响应。"
+
+#: src/product/cloud/teams_view.rs:1640
+msgid "Workspace request failed"
+msgstr "工作区请求失败"
+
+msgid "You signed in with a different ChatGPT account than the one you picked, so nothing changed. Choose Use another account to add it. {message}"
+msgstr "你登录的 ChatGPT 账户与所选账户不同，因此未做任何更改。如需添加该账户，请选择使用其他账户登录。{message}"
+
+#: src/meeting/subscription/chatgpt_plan.rs:630
+msgid "Your ChatGPT plan can't be used in Anarlog for this account or workspace."
+msgstr "你的 ChatGPT 订阅方案无法在 Anarlog 中用于此账户或工作区。"
+
+#: crates/owhisper-client/src/adapter/openrouter/mod.rs:57
+msgid "Your OpenRouter credits or this key's spending limit ran out. Add credits or raise the key's limit on openrouter.ai."
+msgstr "你的 OpenRouter 额度或此密钥的消费上限已用完。请在 openrouter.ai 上充值额度或提高该密钥的上限。"
+
+#: src/product/providers.rs:4461
+msgid "Your current ChatGPT connection is unchanged."
+msgstr "你当前的 ChatGPT 连接未更改。"
+
+#: src/product/cloud/sync_view.rs:1058
+msgid "Your plan's sync device limit is reached. Replace or remove another device to sync here."
+msgstr "已达到你的订阅方案的同步设备上限。请替换或移除另一台设备，以便在此设备上同步。"
+
+#: src/product/cloud/device_approval_view.rs:448
+msgid "Your session has expired. Sign in again"
+msgstr "你的会话已过期。请重新登录"
+
+msgid "at most {max} webhook endpoints can be configured"
+msgstr "最多可配置 {max} 个 webhook 端点"
+
+#: src/product/cloud/device_approval_view.rs:456
+msgid "macOS could not access your recovery key"
+msgstr "macOS 无法访问你的恢复密钥"
+
+#: src/platform/system_settings.rs:705
+msgid "macOS did not change the Dock visibility."
+msgstr "macOS 未更改程序坞的显示状态。"
+
+msgid "microphone capture failed: {error}"
+msgstr "麦克风采集失败：{error}"
+
+msgid "native services did not start within {seconds} seconds"
+msgstr "原生服务未在 {seconds} 秒内启动"
+
+msgid "no action items found for this meeting"
+msgstr "未找到此会议的待办事项"
+
+#: src/product/providers.rs:7035
+msgid "transcribe.cpp GGUF models are not supported yet. Select a whisper.cpp .bin model instead"
+msgstr "暂不支持 transcribe.cpp GGUF 模型。请改选 whisper.cpp .bin 模型"
+
+msgid "voice recording failed: {error}"
+msgstr "语音录制失败：{error}"
+
+msgid "webhook '{id}' not found"
+msgstr "未找到 webhook“{id}”"
+
+msgid "{agent} was not found on this machine."
+msgstr "在此电脑上未找到 {agent}。"
+
+msgid "{message} Anarlog couldn't check your current ChatGPT connection, so it didn't sign out of that sign-in."
+msgstr "{message} Anarlog 无法检查你当前的 ChatGPT 连接，因此没有退出那次登录。"
+
+msgid "{message} Anarlog signed out of that ChatGPT sign-in."
+msgstr "{message} Anarlog 已退出那次 ChatGPT 登录。"
+
+msgid "{message} ChatGPT didn't confirm Anarlog was signed out of that sign-in. You can remove Anarlog in that account's ChatGPT Settings."
+msgstr "{message} ChatGPT 未确认 Anarlog 已退出那次登录。你可以在该账户的 ChatGPT 设置中移除 Anarlog。"
+
+msgid "{message} ChatGPT didn't confirm Anarlog was signed out of that sign-in. Your current ChatGPT connection is unchanged."
+msgstr "{message} ChatGPT 未确认 Anarlog 已退出那次登录。你当前的 ChatGPT 连接未更改。"
+
+msgid "{message} Your current ChatGPT connection is unchanged."
+msgstr "{message} 你当前的 ChatGPT 连接未更改。"
+
+msgid "{name} sign-in timed out. Try again."
+msgstr "{name} 登录超时。请重试。"
+
+msgid "{provider} sign-in was cancelled, but previous settings could not be restored ({error})."
+msgstr "{provider} 登录已取消，但无法恢复之前的设置（{error}）。"
+
+msgid "{provider} transcription timed out after {seconds} seconds."
+msgstr "转录在 {seconds} 秒后超时（服务商：{provider}）。"
+
+#: src/platform/permissions.rs:297
+msgid "Device Control and Data Access"
+msgstr "设备控制和数据访问"
+
+#: src/platform/permissions.rs:297
+msgid "System & App Protection Override"
+msgstr "系统与 App 保护覆盖"
