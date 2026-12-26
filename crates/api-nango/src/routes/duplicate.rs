@@ -12,6 +12,14 @@ use crate::integrations::{GoogleCalendar, NangoIntegrationId, Outlook};
 use crate::state::AppState;
 
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(4);
+const TRANSFER_TIMEOUT: Duration = Duration::from_secs(4);
+const CLEANUP_TIMEOUT: Duration = Duration::from_secs(3);
+
+enum Lookup {
+    Existing(Box<ConnectionListItem>, String),
+    NotConnected,
+    ConnectionRemoved,
+}
 
 pub(crate) async fn merge_into_existing_connection(
     state: &AppState,
@@ -34,8 +42,12 @@ pub(crate) async fn merge_into_existing_connection(
     )
     .await;
     let (existing, account_identity) = match lookup {
-        Ok(Ok(Some(found))) => found,
-        Ok(Ok(None)) => return Ok(false),
+        Ok(Ok(Lookup::Existing(existing, account_identity))) => (*existing, account_identity),
+        Ok(Ok(Lookup::NotConnected)) => return Ok(false),
+        Ok(Ok(Lookup::ConnectionRemoved)) => {
+            tracing::info!("nango connection no longer exists, skipping it");
+            return Ok(true);
+        }
         Ok(Err(_)) | Err(_) => {
             tracing::warn!("failed to check whether the account is already connected");
             return Ok(false);
@@ -43,17 +55,25 @@ pub(crate) async fn merge_into_existing_connection(
     };
     let existing_connection_id = existing.connection_id.clone();
 
-    if !move_credentials(
-        &state.nango,
-        end_user_id,
-        integration_id,
-        &payload.connection_id,
-        existing,
-        account_identity,
+    let transfer = tokio::time::timeout(
+        TRANSFER_TIMEOUT,
+        move_credentials(
+            &state.nango,
+            end_user_id,
+            integration_id,
+            &payload.connection_id,
+            existing,
+            account_identity,
+        ),
     )
-    .await
-    {
-        return Ok(false);
+    .await;
+    match transfer {
+        Ok(true) => {}
+        Ok(false) => return Ok(false),
+        Err(_) => {
+            tracing::warn!("timed out moving credentials, keeping both connections");
+            return Ok(false);
+        }
     }
 
     state
@@ -70,12 +90,14 @@ pub(crate) async fn merge_into_existing_connection(
             NangoError::Internal("failed to store connection".to_string())
         })?;
 
-    if state
-        .nango
-        .delete_connection(&payload.connection_id, integration_id)
-        .await
-        .is_err()
-    {
+    let cleanup = tokio::time::timeout(
+        CLEANUP_TIMEOUT,
+        state
+            .nango
+            .delete_connection(&payload.connection_id, integration_id),
+    )
+    .await;
+    if !matches!(cleanup, Ok(Ok(()))) {
         tracing::error!("failed_to_delete_duplicate_nango_connection");
     }
 
@@ -89,7 +111,7 @@ async fn find_existing_connection(
     end_user_id: &str,
     integration_id: &str,
     connection_id: &str,
-) -> std::result::Result<Option<(ConnectionListItem, String)>, String> {
+) -> std::result::Result<Lookup, String> {
     let mut connections = nango
         .list_connections(ListConnectionsParams {
             end_user_id: Some(end_user_id.to_string()),
@@ -104,16 +126,19 @@ async fn find_existing_connection(
         .find(|connection| connection.connection_id == connection_id)
         .map(|connection| connection.id)
     else {
-        return Ok(None);
+        return match nango.get_connection(connection_id, integration_id).await {
+            Err(anlg_nango::Error::Api(404 | 410, _)) => Ok(Lookup::ConnectionRemoved),
+            _ => Ok(Lookup::NotConnected),
+        };
     };
     connections.retain(|connection| connection.id < created);
     connections.sort_by_key(|connection| connection.id);
     if connections.is_empty() {
-        return Ok(None);
+        return Ok(Lookup::NotConnected);
     }
 
     let (Some(identity), _) = fetch_identity(nango, integration_id, connection_id).await? else {
-        return Ok(None);
+        return Ok(Lookup::NotConnected);
     };
 
     for connection in connections {
@@ -132,10 +157,10 @@ async fn find_existing_connection(
         {
             continue;
         }
-        return Ok(Some((connection, identity)));
+        return Ok(Lookup::Existing(Box::new(connection), identity));
     }
 
-    Ok(None)
+    Ok(Lookup::NotConnected)
 }
 
 async fn is_same_microsoft_user(nango: &NangoClient, first: &str, second: &str) -> bool {
@@ -275,7 +300,36 @@ mod tests {
             .await;
     }
 
-    async fn connect_again(integration_id: &str, merged: bool, mounts: &[(&str, &str, Value)]) {
+    fn creation_webhook(integration_id: &str) -> NangoAuthWebhook {
+        NangoAuthWebhook {
+            r#type: WebhookType::Auth,
+            operation: AuthOperation::Creation,
+            connection_id: "conn-new".to_string(),
+            auth_mode: "OAUTH2".to_string(),
+            provider_config_key: integration_id.to_string(),
+            provider: integration_id.to_string(),
+            environment: "DEV".to_string(),
+            success: true,
+            tags: None,
+            end_user: Some(NangoWebhookEndUser {
+                end_user_id: "user-abc".to_string(),
+                end_user_email: None,
+                tags: None,
+            }),
+            error: None,
+        }
+    }
+
+    fn delay(stalled: bool) -> Duration {
+        Duration::from_secs(if stalled { 60 } else { 0 })
+    }
+
+    async fn connect_again(
+        integration_id: &str,
+        merged: bool,
+        stalled: Option<&str>,
+        mounts: &[(&str, &str, Value)],
+    ) {
         let nango = MockServer::start().await;
         let supabase = MockServer::start().await;
         let state = AppState::new(NangoConfig::for_test(&nango.uri(), &supabase.uri()));
@@ -325,18 +379,17 @@ mod tests {
                 "connection_config": {"oauth_scopes_override": "conn-new"},
                 "end_user": {"id": "user-abc"}
             })))
-            .respond_with(ResponseTemplate::new(201).set_body_json(connection(
-                1,
-                "conn-old",
-                integration_id,
-                json!({}),
-            )))
-            .expect(times)
+            .respond_with(
+                ResponseTemplate::new(201)
+                    .set_body_json(connection(1, "conn-old", integration_id, json!({})))
+                    .set_delay(delay(stalled == Some("import"))),
+            )
+            .expect(u64::from(merged || stalled == Some("import")))
             .mount(&nango)
             .await;
         Mock::given(method("DELETE"))
             .and(path("/connections/conn-new"))
-            .respond_with(ResponseTemplate::new(200))
+            .respond_with(ResponseTemplate::new(200).set_delay(delay(stalled == Some("delete"))))
             .expect(times)
             .mount(&nango)
             .await;
@@ -349,28 +402,9 @@ mod tests {
         expect_saved_row(&supabase, "conn-old", times).await;
         expect_saved_row(&supabase, "conn-new", 1 - times).await;
 
-        handle_auth_webhook(
-            &state,
-            NangoAuthWebhook {
-                r#type: WebhookType::Auth,
-                operation: AuthOperation::Creation,
-                connection_id: "conn-new".to_string(),
-                auth_mode: "OAUTH2".to_string(),
-                provider_config_key: integration_id.to_string(),
-                provider: integration_id.to_string(),
-                environment: "DEV".to_string(),
-                success: true,
-                tags: None,
-                end_user: Some(NangoWebhookEndUser {
-                    end_user_id: "user-abc".to_string(),
-                    end_user_email: None,
-                    tags: None,
-                }),
-                error: None,
-            },
-        )
-        .await
-        .unwrap();
+        handle_auth_webhook(&state, creation_webhook(integration_id))
+            .await
+            .unwrap();
 
         nango.verify().await;
         supabase.verify().await;
@@ -383,6 +417,7 @@ mod tests {
             connect_again(
                 "google-calendar",
                 merged,
+                None,
                 &[("conn-new", primary, json!({"id": account}))],
             )
             .await;
@@ -397,6 +432,7 @@ mod tests {
             connect_again(
                 "outlook",
                 merged,
+                None,
                 &[
                     ("conn-new", me, account("microsoft-1")),
                     ("conn-old", me, account(existing_id)),
@@ -404,5 +440,51 @@ mod tests {
             )
             .await;
         }
+    }
+
+    #[tokio::test]
+    async fn stalled_nango_requests_do_not_lose_the_connection() {
+        let mounts = [(
+            "conn-new",
+            "/proxy/calendar/v3/calendars/primary",
+            json!({"id": "person@example.com"}),
+        )];
+        futures_util::future::join(
+            connect_again("google-calendar", false, Some("import"), &mounts),
+            connect_again("google-calendar", true, Some("delete"), &mounts),
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn repeated_creation_does_not_restore_a_merged_connection() {
+        let nango = MockServer::start().await;
+        let supabase = MockServer::start().await;
+        let state = AppState::new(NangoConfig::for_test(&nango.uri(), &supabase.uri()));
+        Mock::given(method("GET"))
+            .and(path("/connections"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"connections": [
+                    connection(1, "conn-old", "google-calendar", json!({})),
+                ]})),
+            )
+            .mount(&nango)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/connections/conn-new"))
+            .respond_with(
+                ResponseTemplate::new(404).set_body_json(json!({"error": {"code": "not_found"}})),
+            )
+            .expect(1)
+            .mount(&nango)
+            .await;
+        expect_saved_row(&supabase, "conn-new", 0).await;
+
+        handle_auth_webhook(&state, creation_webhook("google-calendar"))
+            .await
+            .unwrap();
+
+        nango.verify().await;
+        supabase.verify().await;
     }
 }
