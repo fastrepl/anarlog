@@ -664,6 +664,15 @@ fn patterns(stats: &Stats, colors: &Theme, cx: &gpui::App) -> gpui::Div {
         )))
 }
 
+fn more_activity(locale: &str) -> &'static str {
+    let quantity = i18n::t_resolved_for(locale, "More activity");
+    if quantity.locale == i18n::resolve_display_locale(locale) {
+        quantity.text
+    } else {
+        i18n::t_static(locale, "More")
+    }
+}
+
 fn heatmap(stats: &Stats, monday: bool, colors: &Theme) -> gpui::Div {
     let shades: [Hsla; 5] = [
         colors.muted,
@@ -1136,7 +1145,7 @@ impl Render for InsightsView {
                                         colors.foreground.opacity(alpha)
                                     })
                                 }))
-                                .child(i18n::t("More", cx)),
+                                .child(more_activity(i18n::current_locale(cx))),
                         ),
                 ),
         )
@@ -1163,6 +1172,16 @@ mod tests {
         let date: NaiveDate = day.parse().unwrap();
         Utc.from_utc_datetime(&date.and_hms_opt(hour, 0, 0).unwrap())
             .timestamp_millis()
+    }
+
+    #[test]
+    fn the_activity_legend_names_a_quantity_without_losing_translations() {
+        for (locale, quantity) in [("en", "More"), ("ko", "많음"), ("ja", "多い")] {
+            assert_eq!(more_activity(locale), quantity);
+        }
+        for locale in ["ru", "zh"] {
+            assert_ne!(more_activity(locale), "More");
+        }
     }
 
     #[test]
