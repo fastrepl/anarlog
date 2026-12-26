@@ -37,6 +37,10 @@ msgstr "Não foi possível salvar o rótulo."
 msgid "Edit label"
 msgstr "Editar rótulo"
 
+#: src/product/pages.rs
+msgid "Full width"
+msgstr "Largura total"
+
 #: src/workspace/calendar_sidebar.rs
 msgid "Label"
 msgstr "Rótulo"
@@ -124,6 +128,18 @@ msgstr "Compartilhar esta pasta"
 #: src/product/providers.rs
 msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
 msgstr "Entre com um plano que você já paga. As chamadas contam para os limites desse plano."
+
+#: src/meeting/upload.rs
+msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
+msgstr "Parte do áudio pode já ter sido enviada ao seu provedor de transcrição, então o Anarlog não a enviará novamente, a menos que você tente de novo."
+
+#: src/meeting/upload.rs
+msgid "Transcription stopped"
+msgstr "A transcrição parou"
+
+#: src/product/pages.rs
+msgid "Stretch note content across the window instead of matching the Ask anything bar."
+msgstr "Expande o conteúdo das notas por toda a largura da janela em vez de ajustá-lo à largura da barra \"Pergunte qualquer coisa\"."
 
 #: src/product/providers.rs
 msgid "Subscription"
@@ -277,6 +293,10 @@ msgstr "1 registro está aguardando uma atualização do app"
 #: src/settings/general/audio-settings.tsx
 msgid "1 week"
 msgstr "1 semana"
+
+#: src/workspace/library.rs
+msgid "1:1"
+msgstr "Reunião individual"
 
 #: src/settings/general/audio-settings.tsx
 msgid "3 days"
@@ -663,8 +683,8 @@ msgid "Always on Top"
 msgstr "Sempre visível"
 
 #: src/product/pages.rs
-msgid "An hour before a meeting, writes a short brief from related earlier notes, such as past meetings with the same people or the same recurring series. Your AI model receives the meeting's details and those notes."
-msgstr "Uma hora antes de uma reunião, escreve um briefing curto a partir de notas anteriores relacionadas, como reuniões passadas com as mesmas pessoas ou da mesma série recorrente. Seu modelo de IA recebe os detalhes da reunião e essas notas."
+msgid "When you open an upcoming meeting, or an hour before it starts, writes a short brief from related earlier notes, such as past meetings with the same people or the same recurring series. Your AI model receives the meeting's details and those notes."
+msgstr "Quando você abre uma próxima reunião, ou uma hora antes de ela começar, o Anarlog escreve um briefing curto a partir de notas anteriores relacionadas, como reuniões passadas com as mesmas pessoas ou da mesma série recorrente. Seu modelo de IA recebe os detalhes da reunião e essas notas."
 
 #: src/settings/appearance/app-icon.tsx
 msgid "Anagram"
@@ -733,6 +753,10 @@ msgstr "O Anarlog está bloqueado"
 msgid "Anarlog left {app}'s blur or background on because it couldn't confirm Anarlog Camera hides your room yet."
 msgstr "O Anarlog deixou o desfoque ou o plano de fundo do {app} ativado porque ainda não conseguiu confirmar que a Anarlog Camera oculta seu ambiente."
 
+#: src/application.rs
+msgid "Anarlog locked before recording started. Press Record again."
+msgstr "O bloqueio do Anarlog foi ativado antes do início da gravação. Clique novamente em Gravar."
+
 #: src/session-sharing/access-management.tsx
 msgid "Anarlog member"
 msgstr "Membro do Anarlog"
@@ -765,7 +789,7 @@ msgstr "Animais e natureza"
 
 #: src/session-sharing/general-access.tsx
 msgid "Anyone with the link"
-msgstr "Qualquer pessoa com o link"
+msgstr "Qualquer um com o link"
 
 #: src/settings/ai/shared/index.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -1259,7 +1283,7 @@ msgstr "Escolher pasta do Google Drive"
 
 #: src/templates/auto-form.tsx
 msgid "Choose how Auto structures and styles your summaries."
-msgstr "Escolha como o modo Automático estrutura e estiliza seus resumos."
+msgstr "Escolha a estrutura e o estilo dos resumos do template Automático."
 
 #: src/sidebar/settings-nav-groups.ts
 msgid "Choose how long recordings stay on this device."
@@ -1403,6 +1427,10 @@ msgstr "comentário"
 #: src/session-sharing/comments.tsx
 msgid "Comment"
 msgstr "Comentar"
+
+#: src/product/cloud/panels.rs
+msgid "Comment entry"
+msgstr "Comentário"
 
 #: src/task/resource-view.tsx
 msgid "comments"
@@ -1869,6 +1897,10 @@ msgstr "Padrão atual"
 msgid "Current domain"
 msgstr "Domínio atual"
 
+#: src/workspace/library.rs
+msgid "Customer call"
+msgstr "Ligação com cliente"
+
 #: src/templates/template-sidebar.tsx
 msgid "Customized"
 msgstr "Personalizado"
@@ -1983,6 +2015,14 @@ msgstr "Excluir este evento"
 msgid "Delete workspace"
 msgstr "Excluir espaço de trabalho"
 
+#: src/workspace/undo_delete.rs
+msgid "Deleted {0} notes"
+msgstr "{0} notas excluídas"
+
+#: src/workspace/undo_delete.rs
+msgid "Deleted 1 note"
+msgstr "1 nota excluída"
+
 #: src/settings/team/index.tsx
 msgid "Deleting removes the workspace for everyone. Transfer ownership first if you only want to leave."
 msgstr "Excluir remove o espaço de trabalho para todos. Se você só quer sair, transfira a propriedade primeiro."
@@ -1994,6 +2034,10 @@ msgstr "Negar"
 #: src/templates/template-form.tsx
 msgid "Describe the template purpose..."
 msgstr "Descreva a finalidade do template..."
+
+#: src/workspace/library.rs
+msgid "Design review"
+msgstr "Revisão de design"
 
 #: src/settings/general/notification.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -2170,7 +2214,7 @@ msgstr "Editar"
 
 #: src/workspace/navigation.rs
 msgid "Edit page title"
-msgstr "Editar"
+msgstr "Edição"
 
 #: src/session/components/outer-header/metadata/date.tsx
 msgid "Edit date"
@@ -2798,6 +2842,10 @@ msgstr ""
 msgid "Intelligence"
 msgstr "Inteligência"
 
+#: src/workspace/library.rs
+msgid "Interview"
+msgstr "Entrevista"
+
 #: src/session-sharing/access-management.tsx
 #: src/settings/team/index.tsx
 msgid "Invitation pending"
@@ -3348,6 +3396,10 @@ msgstr "Mensal · ${monthlyPrice}/mês"
 msgid "More"
 msgstr "Mais"
 
+#: src/product/insights.rs
+msgid "More activity"
+msgstr "Mais"
+
 #: src/imports/screen.tsx
 #: src/session-sharing/delivery-panel.tsx
 #: src/settings/crm/index.tsx
@@ -3696,7 +3748,7 @@ msgstr "Lista de notas"
 #: src/folders/folder-editor.tsx
 #: src/sidebar/folder-materials.tsx
 msgid "Notes stay in All notes. Materials in this folder will be deleted."
-msgstr "As notas continuam em Todas as notas. Esta pasta, as pastas dentro dela e todos os materiais delas serão excluídos."
+msgstr "As notas continuam em Todas as notas. Esta pasta, as subpastas dela e todos os materiais contidos nelas serão excluídos."
 
 #: src/settings/general/index.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -3749,7 +3801,7 @@ msgstr "Somente eu"
 
 #: src/session-sharing/general-access.tsx
 msgid "Only people invited"
-msgstr "Somente pessoas convidadas"
+msgstr "Somente convidados"
 
 #: src/settings/todo/github.tsx
 msgid "Only public repositories are supported."
@@ -3988,6 +4040,10 @@ msgstr "Plano e cobrança"
 msgid "Plan limits"
 msgstr "Limites do plano"
 
+#: src/workspace/library.rs
+msgid "Planning"
+msgstr "Planejamento"
+
 #: src/settings/general/billing.tsx
 msgid "Plans"
 msgstr "Planos"
@@ -4032,6 +4088,10 @@ msgstr "Preparar um briefing antes das reuniões"
 #: src/workspace/open_note/brief.rs
 msgid "Preparing a brief…"
 msgstr "Preparando um briefing…"
+
+#: src/workspace/open_note/summary.rs
+msgid "Preparing summary..."
+msgstr "Preparando o resumo..."
 
 #: src/settings/dictation-shortcut.tsx
 msgid "Press shortcut…"
@@ -4208,6 +4268,10 @@ msgstr "Gravar reuniões agendadas automaticamente"
 msgid "Recording"
 msgstr "Gravação"
 
+#: src/workspace/shell.rs
+msgid "Recording didn't start. The new note wasn't ready yet."
+msgstr "A gravação não começou. A nova nota ainda não estava pronta."
+
 #: src/session/components/note-input/transcript/actions.ts
 #: src/session/components/outer-header/overflow/index.tsx
 msgid "Recording not found. It may have been deleted."
@@ -4361,11 +4425,11 @@ msgstr "Solicitar"
 
 #: src/settings/team/index.tsx
 msgid "Request ownership transfer?"
-msgstr "Solicitar transferência de propriedade?"
+msgstr "Propor transferência de propriedade?"
 
 #: src/settings/team/index.tsx
 msgid "Request transfer"
-msgstr "Solicitar transferência"
+msgstr "Propor transferência"
 
 #. placeholder {0}: capabilityLabels[entry.capability].toLowerCase()
 #: src/session-sharing/access-management.tsx
@@ -4422,6 +4486,10 @@ msgstr "Reiniciar"
 #: src/session/components/version-history-dialog.tsx
 msgid "Restore"
 msgstr "Restaurar"
+
+#: src/application/chrome.rs
+msgid "Restore window"
+msgstr "Restaurar janela"
 
 #: src/settings/general/billing.tsx
 msgid "Resume"
@@ -4701,7 +4769,7 @@ msgstr "Enviar mensagem"
 
 #: src/sidebar/settings-nav-groups.ts
 msgid "Send sanitized crash and error reports to help improve Anarlog."
-msgstr "Envie relatórios de falhas e erros sem dados sensíveis para ajudar a melhorar o Anarlog."
+msgstr "Envie relatórios de falhas e erros, com filtragem de campos sensíveis, para ajudar a melhorar o Anarlog."
 
 #: src/automations/starters.tsx
 msgid "Send the recap to the selected Slack channel."
@@ -5421,6 +5489,10 @@ msgstr "Biblioteca da equipe"
 msgid "Team seats"
 msgstr "Licenças da equipe"
 
+#: src/workspace/library.rs
+msgid "Team sync"
+msgstr "Reunião de status da equipe"
+
 #: src/settings/team/index.tsx
 msgid "teammate@company.com"
 msgstr "colega@empresa.com"
@@ -5923,7 +5995,7 @@ msgstr "Visualizar"
 
 #: src/editor/app_link.rs
 msgid "Saved view"
-msgstr "Visualizar"
+msgstr "Visualização"
 
 #: src/lock/gate.tsx
 msgid "View Anarlog"
@@ -7407,6 +7479,35 @@ msgstr "{0} minutos antes do início"
 msgid "{0} The audio is saved, so you can transcribe it after the meeting."
 msgstr "{0} O áudio fica salvo, então você pode transcrevê-lo depois da reunião."
 
+#: src/product/services.rs
+msgid "Export meeting"
+msgstr "Exportar reunião"
+
+#: src/meeting/schedule/capture.rs
+msgid "Meeting chat capture needs the desktop accessibility bus"
+msgstr "A captura do chat da reunião precisa do barramento de acessibilidade do ambiente de desktop"
+
+#: src/product/services.rs
+msgid "Share meeting"
+msgstr "Compartilhar reunião"
+
+#: runtime/src/lib.rs
+msgid "Runtime operation panicked"
+msgstr "Uma operação interna falhou de forma inesperada"
+
+#: runtime/src/library.rs
+msgid "Expected a ProseMirror doc root."
+msgstr "Era esperada uma raiz de documento ProseMirror."
+
+#: runtime/src/library.rs
+#: src/workspace/proposals.rs
+msgid "Document exceeds the 16 MiB save limit; original preserved."
+msgstr "O documento excede o limite de 16 MiB para salvar; o original foi preservado."
+
+#: runtime/src/types.rs
+msgid "Profile is already open in another process: {path}"
+msgstr "O perfil já está aberto em outro processo: {path}"
+
 #: runtime/src/types.rs
 msgid "Request cancelled."
 msgstr "Solicitação cancelada."
@@ -7424,8 +7525,218 @@ msgid "The runtime is starting or its work queue is full. Wait for readiness or 
 msgstr "O ambiente de execução está iniciando ou sua fila de trabalho está cheia. Aguarde ele ficar pronto ou o trabalho pendente terminar."
 
 #: runtime/src/types.rs
+#: src/editor/mod.rs
 msgid "Unsupported: {reason}"
 msgstr "Sem suporte: {reason}"
+
+#: runtime/src/updater.rs
+msgid "Update deferred until the meeting ends"
+msgstr "Atualização adiada até o fim da reunião"
+
+#: src/adapter/amazon_bedrock.rs
+msgid "Native Bedrock endpoints require AWS bidirectional streaming. Enter an OpenAI-compatible transcription gateway URL."
+msgstr "Os endpoints nativos do Bedrock exigem streaming bidirecional da AWS. Digite a URL de um gateway de transcrição compatível com a OpenAI."
+
+#: src/adapter/google_generative_ai/batch.rs
+msgid "Gemini did not complete this transcription. Please retry the recording."
+msgstr "O Gemini não concluiu esta transcrição. Tente transcrever a gravação de novo."
+
+#: src/adapter/litellm.rs
+msgid "LiteLLM answered with a redirect. Enter the gateway's final URL."
+msgstr "O LiteLLM respondeu com um redirecionamento. Digite a URL final do gateway."
+
+#: src/adapter/openrouter/mod.rs
+msgid "OpenRouter blocked this request. Your key's guardrails may not allow this model, provider or region, or a content filter flagged it. Pick a model listed for your key, or ask your OpenRouter admin."
+msgstr "O OpenRouter bloqueou esta solicitação. As proteções da sua chave podem não permitir este modelo, provedor ou região, ou um filtro de conteúdo sinalizou a solicitação. Escolha um modelo listado para a sua chave ou fale com o administrador do OpenRouter."
+
+#: src/adapter/openrouter/mod.rs
+msgid "OpenRouter couldn't complete the request. Try again."
+msgstr "O OpenRouter não conseguiu concluir a solicitação. Tente de novo."
+
+#: src/adapter/openrouter/mod.rs
+msgid "OpenRouter didn't accept the API key. Check the OpenRouter key in Settings."
+msgstr "O OpenRouter não aceitou a chave de API. Verifique a chave do OpenRouter em Configurações."
+
+#: src/adapter/openrouter/mod.rs
+msgid "OpenRouter has no provider for this model that fits your privacy, provider and region settings. Pick a model listed for your key, or review your OpenRouter privacy settings."
+msgstr "O OpenRouter não tem um provedor para este modelo que atenda às suas configurações de privacidade, provedor e região. Escolha um modelo listado para a sua chave ou revise suas configurações de privacidade do OpenRouter."
+
+#: src/adapter/openrouter/mod.rs
+msgid "OpenRouter is rate limiting this key or model. Try again in a moment."
+msgstr "O OpenRouter está limitando as solicitações desta chave ou deste modelo. Tente de novo em instantes."
+
+#: src/adapter/openrouter/mod.rs
+msgid "OpenRouter rejected the request for this model. Pick another model, or check that it supports this kind of request."
+msgstr "O OpenRouter recusou a solicitação para este modelo. Escolha outro modelo ou verifique se ele aceita este tipo de solicitação."
+
+#: src/adapter/openrouter/mod.rs
+msgid "OpenRouter timed out waiting for the model. Try again."
+msgstr "O OpenRouter excedeu o tempo limite esperando o modelo. Tente de novo."
+
+#: src/adapter/openrouter/mod.rs
+msgid "The model's providers on OpenRouter are unavailable right now. Try again, or pick another model."
+msgstr "Os provedores deste modelo no OpenRouter estão indisponíveis no momento. Tente de novo ou escolha outro modelo."
+
+#: src/adapter/openrouter/mod.rs
+msgid "This request is too large for the selected OpenRouter model."
+msgstr "Esta solicitação é grande demais para o modelo do OpenRouter selecionado."
+
+#: src/adapter/openrouter/mod.rs
+msgid "Your OpenRouter credits or this key's spending limit ran out. Add credits or raise the key's limit on openrouter.ai."
+msgstr "Seus créditos do OpenRouter ou o limite de gastos desta chave acabaram. Adicione créditos ou aumente o limite da chave em openrouter.ai."
+
+#: src/agent.rs
+msgid "Google Antigravity returned an invalid Google sign-in link."
+msgstr "O Google Antigravity retornou um link de login do Google inválido."
+
+#: src/agent.rs
+msgid "Google Antigravity sent a message that is too large."
+msgstr "O Google Antigravity enviou uma mensagem grande demais."
+
+#: src/app_messages.rs
+msgid "Another file already exists at {path}. Move it before installing the Anarlog CLI."
+msgstr "Já existe outro arquivo em {path}. Mova-o antes de instalar a CLI do Anarlog."
+
+#: src/app_messages.rs
+msgid "Another file replaced {path} during installation. Move it before installing the Anarlog CLI."
+msgstr "Outro arquivo substituiu {path} durante a instalação. Mova-o antes de instalar a CLI do Anarlog."
+
+#: src/app_messages.rs
+msgid "Another file replaced {path} during installation; it was preserved at {backup}."
+msgstr "Outro arquivo substituiu {path} durante a instalação; ele foi preservado em {backup}."
+
+#: src/app_messages.rs
+msgid "Cloud API request failed ({status})."
+msgstr "Falha na solicitação à Cloud API ({status})."
+
+#: src/app_messages.rs
+msgid "Could not allocate a unique backup path next to {path}."
+msgstr "Não foi possível reservar um caminho de backup exclusivo ao lado de {path}."
+
+#: src/app_messages.rs
+msgid "Could not copy the bundled CLI to {path}: {error}"
+msgstr "Não foi possível copiar para {path} a CLI incluída no app: {error}"
+
+#: src/app_messages.rs
+msgid "Could not install the CLI at {path}: {error}"
+msgstr "Não foi possível instalar a CLI em {path}: {error}"
+
+#: src/app_messages.rs
+msgid "Could not install the command at {path}: {error}"
+msgstr "Não foi possível instalar o comando em {path}: {error}"
+
+#: src/app_messages.rs
+msgid "Could not install the managed CLI at {path}: {error}"
+msgstr "Não foi possível instalar a CLI gerenciada em {path}: {error}"
+
+#: src/app_messages.rs
+msgid "Could not make the CLI executable at {path}: {error}"
+msgstr "Não foi possível tornar executável a CLI em {path}: {error}"
+
+#: src/app_messages.rs
+msgid "Could not move the existing CLI aside to {path}: {error}"
+msgstr "Não foi possível mover a CLI existente para {path}: {error}"
+
+#: src/app_messages.rs
+msgid "Could not open the user environment: {error}"
+msgstr "Não foi possível abrir as variáveis de ambiente do usuário: {error}"
+
+#: src/app_messages.rs
+msgid "Could not prepare the CLI update at {path}: {error}"
+msgstr "Não foi possível preparar a atualização da CLI em {path}: {error}"
+
+#: src/app_messages.rs
+msgid "Could not prepare the command at {path}: {error}"
+msgstr "Não foi possível preparar o comando em {path}: {error}"
+
+#: src/app_messages.rs
+msgid "Could not read PATH: {error}"
+msgstr "Não foi possível ler o PATH: {error}"
+
+#: src/app_messages.rs
+msgid "Could not record CLI ownership at {path}: {error}"
+msgstr "Não foi possível registrar em {path} que a CLI pertence ao Anarlog: {error}"
+
+#: src/app_messages.rs
+msgid "Could not update the user PATH: {error}"
+msgstr "Não foi possível atualizar o PATH do usuário: {error}"
+
+#: src/app_messages.rs
+msgid "Could not write the CLI manifest at {path}: {error}"
+msgstr "Não foi possível gravar o manifesto da CLI em {path}: {error}"
+
+#: src/app_messages.rs
+msgid "Couldn't download Google Antigravity: {error}"
+msgstr "Não foi possível baixar o Google Antigravity: {error}"
+
+#: src/app_messages.rs
+msgid "Couldn't remove Google Antigravity: {error}"
+msgstr "Não foi possível remover o Google Antigravity: {error}"
+
+#: src/app_messages.rs
+msgid "Google Antigravity ended the reply without finishing it (no reason given)."
+msgstr "O Google Antigravity encerrou a resposta sem concluí-la (nenhum motivo informado)."
+
+#: src/app_messages.rs
+msgid "Google Antigravity reported a version Anarlog doesn't recognize: \"{version}\". Version 1.5.1 or later is needed."
+msgstr "O Google Antigravity informou uma versão que o Anarlog não reconhece: \"{version}\". É necessária a versão 1.5.1 ou posterior."
+
+#: src/app_messages.rs
+msgid "Google Antigravity {version} is too old. Version 1.5.1 or later is needed."
+msgstr "O Google Antigravity {version} é antigo demais. É necessária a versão 1.5.1 ou posterior."
+
+#: src/app_messages.rs
+msgid "Google sign-in didn't finish: {detail}"
+msgstr "O login do Google não foi concluído: {detail}"
+
+#: src/app_messages.rs
+msgid "Google's archive is missing {name}. Try again later."
+msgstr "Falta {name} no arquivo compactado do Google. Tente de novo mais tarde."
+
+#: src/app_messages.rs
+msgid "Invalid dictation shortcut: {error}"
+msgstr "Atalho de ditado inválido: {error}"
+
+#: src/app_messages.rs
+msgid "Note folder is unavailable: {error}"
+msgstr "A pasta da nota está indisponível: {error}"
+
+#: src/app_messages.rs
+msgid "The {code} key is not supported for Wayland global shortcuts. Choose another key."
+msgstr "A tecla {code} não é compatível com os atalhos globais no Wayland. Escolha outra tecla."
+
+#: src/app_messages.rs
+msgid "at most {max} webhook endpoints can be configured"
+msgstr "é possível configurar no máximo {max} endpoints de webhook"
+
+#: src/app_messages.rs
+msgid "microphone capture failed: {error}"
+msgstr "falha na captura do microfone: {error}"
+
+#: src/app_messages.rs
+msgid "voice recording failed: {error}"
+msgstr "falha na gravação de voz: {error}"
+
+#: src/app_messages.rs
+msgid "webhook '{id}' not found"
+msgstr "webhook '{id}' não encontrado"
+
+#: src/app_messages.rs
+msgid "{agent} was not found on this machine."
+msgstr "{agent} não foi encontrado neste computador."
+
+#: src/app_messages.rs
+msgid "{name} sign-in timed out. Try again."
+msgstr "O login do {name} excedeu o tempo limite. Tente de novo."
+
+#: src/app_messages.rs
+#: src/meeting/litellm.rs
+msgid "The LiteLLM gateway or its upstream provider failed."
+msgstr "Falha no gateway LiteLLM ou no provedor que ele usa."
+
+#: src/application.rs
+msgid "A chat reply, attachment import or update save did not stop in time; retry quitting."
+msgstr "Uma resposta do chat, a importação de um anexo ou o salvamento da atualização não parou a tempo; tente sair de novo."
 
 #: src/application.rs
 msgid "Account updated."
@@ -7439,6 +7750,11 @@ msgstr "O Anarlog tenta de novo depois de uma atualização, ou você pode desca
 msgid "Anarlog retries at the next launch, or you can discard its unrecovered audio."
 msgstr "O Anarlog tenta de novo na próxima vez que for aberto, ou você pode descartar o áudio não recuperado."
 
+#: src/meeting/schedule/auto_stop.rs
+#: src/platform/notifications.rs
+msgid "Anarlog will stop listening in {seconds} seconds."
+msgstr "O Anarlog vai parar de ouvir em {seconds} s."
+
 #: src/application.rs
 msgid "Close a note window or finish pending work before opening another."
 msgstr "Feche uma janela de nota ou conclua o trabalho pendente antes de abrir outra."
@@ -7450,6 +7766,14 @@ msgstr "Configure o login na nuvem antes de abrir este link."
 #: src/application.rs
 msgid "Integration refreshed."
 msgstr "Integração atualizada."
+
+#: src/application.rs
+msgid "Invalid deep link"
+msgstr "Deep link inválido"
+
+#: src/application.rs
+msgid "Invalid or unsupported deep link"
+msgstr "Deep link inválido ou sem suporte"
 
 #: src/application.rs
 msgid "Meeting services are still starting. Try again shortly."
@@ -7489,7 +7813,11 @@ msgstr "Saída pausada: {error}"
 
 #: src/application.rs
 msgid "Save or restore product edits before quitting."
-msgstr "Salve ou restaure as edições antes de sair."
+msgstr "Salve ou descarte as edições antes de sair."
+
+#: src/application.rs
+msgid "Save or restore the title and finish pending work before quitting."
+msgstr "Salve ou descarte a edição do título e conclua o trabalho pendente antes de sair."
 
 #: src/application.rs
 msgid "Save the note before opening a shared note."
@@ -7512,6 +7840,16 @@ msgstr "Não foi possível recuperar a gravação interrompida em “{title}”"
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Uma nota que você deixou não foi salva; abra-a de novo para tentar outra vez."
 
+#: src/application.rs
+#: src/workspace/pins.rs
+msgid "Pinned tabs exceed the 64 KiB limit."
+msgstr "As abas fixadas excedem o limite de 64 KiB."
+
+#: src/application.rs
+#: src/workspace/pins.rs
+msgid "Pinned tabs exceed the read limit; stored data retained."
+msgstr "As abas fixadas excedem o limite de leitura; os dados armazenados foram mantidos."
+
 #: src/application/account_refresh.rs
 msgid "Account refresh: {error}"
 msgstr "Atualização da conta: {error}"
@@ -7520,6 +7858,11 @@ msgstr "Atualização da conta: {error}"
 #: src/application/lifecycle.rs
 msgid "Finish pending work before starting capture."
 msgstr "Conclua o trabalho pendente antes de iniciar a captura."
+
+#: src/application/instruction.rs
+#: src/application/notifications.rs
+msgid "Sign in to Google Antigravity again in Settings → Intelligence."
+msgstr "Entre de novo no Google Antigravity em Configurações → Inteligência."
 
 #: src/application/lifecycle.rs
 msgid "App Name: {name}"
@@ -7542,8 +7885,16 @@ msgid "Failed to install update: {error}"
 msgstr "Falha ao instalar a atualização: {error}"
 
 #: src/application/lifecycle.rs
+msgid "The update feed didn't answer in time."
+msgstr "O servidor de atualizações não respondeu a tempo."
+
+#: src/application/lifecycle.rs
 msgid "There are currently no updates available."
 msgstr "Não há atualizações disponíveis no momento."
+
+#: src/application/lifecycle.rs
+msgid "This update is no longer available."
+msgstr "Esta atualização não está mais disponível."
 
 #: src/application/lifecycle.rs
 msgid "Update Available"
@@ -7629,7 +7980,7 @@ msgstr "Pasta anterior"
 
 #: src/application/startup.rs
 msgid "Some notes and recordings are still in {from}, a storage folder from an earlier version of Anarlog, and haven't finished moving into {to}. This version doesn't move files, so both folders were left unchanged. Contact support for help finishing the move."
-msgstr "Algumas notas e gravações ainda estão em {from}, uma pasta de armazenamento de uma versão anterior do Anarlog, e não terminaram de ser movidas para {to}. Esta versão não move arquivos, então as duas pastas não foram alteradas. Fale com o suporte para receber ajuda e concluir a mudança."
+msgstr "Algumas notas e gravações ainda estão em {from}, uma pasta de armazenamento de uma versão anterior do Anarlog, e não terminaram de ser movidas para {to}. Esta versão não move arquivos, então as duas pastas não foram alteradas. Fale com o suporte para receber ajuda para concluir a transferência."
 
 #: src/application/startup.rs
 msgid "Support:"
@@ -7637,12 +7988,108 @@ msgstr "Suporte:"
 
 #: src/application/startup.rs
 msgid "Your data was updated by a newer version of Anarlog, such as Anarlog Nightly, and this version cannot open it yet. Your existing data was left unchanged. Install the latest version of Anarlog, or keep using the newer app until this version catches up."
-msgstr "Seus dados foram atualizados por uma versão mais recente do Anarlog, como o Anarlog Nightly, e esta versão ainda não consegue abri-los. Seus dados existentes não foram alterados. Instale a versão mais recente do Anarlog ou continue usando o app mais novo até que esta versão o alcance."
+msgstr "Seus dados foram atualizados por uma versão mais recente do Anarlog, como o Anarlog Nightly, e esta versão ainda não consegue abri-los. Seus dados existentes não foram alterados. Instale a versão mais recente do Anarlog ou continue usando o app mais novo até que esta versão também consiga abri-los."
 
 #: src/application/startup.rs
 #: src/main.rs
 msgid "Anarlog can't open your notes yet"
 msgstr "O Anarlog ainda não consegue abrir suas notas"
+
+#: src/application_services.rs
+msgid "Google Antigravity didn't answer in time."
+msgstr "O Google Antigravity não respondeu a tempo."
+
+#: src/application_services.rs
+msgid "Google Antigravity didn't respond in time."
+msgstr "O Google Antigravity não respondeu a tempo."
+
+#: src/application_services.rs
+msgid "Google Antigravity didn't start a session."
+msgstr "O Google Antigravity não iniciou uma sessão."
+
+#: src/application_services.rs
+msgid "Google Antigravity didn't start in time."
+msgstr "O Google Antigravity não iniciou a tempo."
+
+#: src/application_services.rs
+msgid "Set VITE_SUPABASE_ANON_KEY for native cloud sign-in, then restart"
+msgstr "Defina VITE_SUPABASE_ANON_KEY para o login nativo na nuvem e reinicie"
+
+#: src/application_services.rs
+msgid "Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY for native cloud sign-in, then restart"
+msgstr "Defina VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY para o login nativo na nuvem e reinicie"
+
+#: src/application_services.rs
+msgid "The application data directory is unavailable"
+msgstr "O diretório de dados do aplicativo não está disponível"
+
+#: src/batch/mod.rs
+msgid "Access denied. Your API key may not have permission for this operation."
+msgstr "Acesso negado. Sua chave de API pode não ter permissão para esta operação."
+
+#: src/batch/mod.rs
+msgid "Audio file not found. The recording may have been moved or deleted."
+msgstr "Arquivo de áudio não encontrado. A gravação pode ter sido movida ou excluída."
+
+#: src/batch/mod.rs
+msgid "Authentication failed. Please check your API key in settings."
+msgstr "Falha na autenticação. Verifique sua chave de API em Configurações."
+
+#: src/batch/mod.rs
+msgid "Connection timed out. Please check your internet connection and try again."
+msgstr "A conexão excedeu o tempo limite. Verifique sua conexão com a internet e tente de novo."
+
+#: src/batch/mod.rs
+msgid "Rate limit exceeded. Wait a few minutes or check your provider plan's quota, then try again."
+msgstr "Limite de solicitações excedido. Espere alguns minutos ou verifique a cota do plano do seu provedor e tente de novo."
+
+#: src/batch/mod.rs
+msgid "The audio file format is not supported. Please try a different file."
+msgstr "O formato do arquivo de áudio não é compatível. Tente outro arquivo."
+
+#: src/batch/mod.rs
+msgid "This recording is too large for the selected transcription provider. Try another provider or split the recording."
+msgstr "Esta gravação é grande demais para o provedor de transcrição selecionado. Tente outro provedor ou divida a gravação."
+
+#: src/batch/progressive/actor.rs
+msgid "Transcription failed (internal task error)."
+msgstr "Falha na transcrição (erro interno de tarefa)."
+
+#: src/batch/simple/direct.rs
+msgid "Anarlog couldn't compress this recording for transcription."
+msgstr "O Anarlog não conseguiu compactar esta gravação para a transcrição."
+
+#: src/batch/simple/direct.rs
+msgid "Anarlog couldn't prepare this large recording for transcription."
+msgstr "O Anarlog não conseguiu preparar esta gravação grande para a transcrição."
+
+#: src/batch/simple/direct.rs
+msgid "Could not split the recording into channels."
+msgstr "Não foi possível separar os canais da gravação."
+
+#: src/batch/simple/direct.rs
+msgid "This recording is too large for cloud transcription. Convert it to MP3 and try again."
+msgstr "Esta gravação é grande demais para a transcrição na nuvem. Converta-a em MP3 e tente de novo."
+
+#: src/batch/simple/direct.rs
+msgid "This recording is too large for cloud transcription. Split it into smaller files and try again."
+msgstr "Esta gravação é grande demais para a transcrição na nuvem. Divida-a em arquivos menores e tente de novo."
+
+#: src/batch/simple/local.rs
+msgid "Add this language in System Settings > General > Language & Region to transcribe it with Apple Speech."
+msgstr "Adicione este idioma em Ajustes do Sistema > Geral > Idioma e Região para transcrevê-lo com o Apple Speech."
+
+#: src/batch/upload.rs
+msgid "Anarlog couldn't prepare this recording for transcription."
+msgstr "O Anarlog não conseguiu preparar esta gravação para a transcrição."
+
+#: src/batch/upload.rs
+msgid "Anarlog couldn't split this recording for transcription."
+msgstr "O Anarlog não conseguiu dividir esta gravação para a transcrição."
+
+#: src/batch/upload.rs
+msgid "This recording has no audio to transcribe."
+msgstr "Esta gravação não tem áudio para transcrever."
 
 #: src/chat/composer.rs
 msgid "Chat draft"
@@ -7661,9 +8108,20 @@ msgstr "Menções"
 msgid "Open fullscreen"
 msgstr "Abrir em tela cheia"
 
-#: src/chat/tools_view.rs
-msgid "Date: recent {days} day(s), including today"
-msgstr "Data: últimos dias ({days}), incluindo hoje"
+#: src/chat/mod.rs
+#: src/chat/mod.rs:614;
+msgid "Message exceeds the size limit."
+msgstr "A mensagem excede o limite de tamanho."
+
+#: src/chat/mod.rs
+#: src/chat/mod.rs:671;
+msgid "Intelligence is still starting. Try again shortly."
+msgstr "Inteligência ainda está iniciando. Tente de novo em instantes."
+
+#: src/chat/mod.rs
+#: src/meeting/context.rs
+msgid "Meeting context exceeds the provider input limit."
+msgstr "O contexto da reunião excede o limite de entrada do provedor."
 
 #: src/chat/tools_view.rs
 msgid "Date: {range}"
@@ -7712,6 +8170,10 @@ msgstr "Nenhum trecho disponível"
 #: src/chat/tools_view.rs
 msgid "No results found"
 msgstr "Nenhum resultado encontrado"
+
+#: src/chat/tools_view.rs
+msgid "Open this summary to undo this change."
+msgstr "Abra este resumo para desfazer esta alteração."
 
 #: src/chat/tools_view.rs
 msgid "Preparing search..."
@@ -7774,6 +8236,10 @@ msgid "Summary updated"
 msgstr "Resumo atualizado"
 
 #: src/chat/tools_view.rs
+msgid "This note is shared, so this change can't be undone from chat. Its version history keeps earlier versions."
+msgstr "Esta nota é compartilhada, então não é possível desfazer esta alteração pelo chat. As versões anteriores ficam no histórico de versões."
+
+#: src/chat/tools_view.rs
 msgid "{name} failed"
 msgstr "Falha: {name}"
 
@@ -7793,6 +8259,114 @@ msgstr "Remover mensagem da fila: {text}"
 #: src/editor/app_link.rs
 msgid "Table"
 msgstr "Tabela"
+
+#: src/dictation/insertion.rs
+msgid "Click into a text field, then start dictation again."
+msgstr "Clique em um campo de texto e inicie o ditado de novo."
+
+#: src/dictation/insertion.rs
+msgid "Dictation doesn't type into password fields."
+msgstr "O ditado não digita em campos de senha."
+
+#: src/dictation/insertion.rs
+msgid "Dictation text contains an unsupported NUL character"
+msgstr "O texto do ditado contém um caractere NUL sem suporte"
+
+#: src/dictation/insertion.rs
+msgid "Dictation text insertion is not available on this platform yet."
+msgstr "A inserção de texto do ditado ainda não está disponível nesta plataforma."
+
+#: src/dictation/insertion.rs
+msgid "Dictation text is empty or too long"
+msgstr "O texto do ditado está vazio ou é longo demais"
+
+#: src/dictation/insertion/linux.rs
+msgid "Communicating with the focused field timed out."
+msgstr "A comunicação com o campo em foco excedeu o tempo limite."
+
+#: src/dictation/insertion/linux.rs
+msgid "Could not verify the inserted dictation. Review the field or copy the transcript from Settings > Dictation."
+msgstr "Não foi possível verificar o ditado inserido. Revise o campo ou copie a transcrição em Configurações > Ditado."
+
+#: src/dictation/insertion/linux.rs
+msgid "Dictation insertion is unavailable in Qt text fields."
+msgstr "A inserção do ditado não está disponível em campos de texto Qt."
+
+#: src/dictation/insertion/linux.rs
+msgid "Focus an editable text field in an application with accessibility enabled."
+msgstr "Coloque o cursor em um campo de texto editável de um app com a acessibilidade ativada."
+
+#: src/dictation/insertion/linux.rs
+msgid "The app did not insert the full dictation. Review the field or copy the transcript from Settings > Dictation."
+msgstr "O app não inseriu o ditado completo. Revise o campo ou copie a transcrição em Configurações > Ditado."
+
+#: src/dictation/insertion/linux.rs
+msgid "This app could not insert text. Copy your last dictation from Settings > Dictation."
+msgstr "Não foi possível inserir texto neste app. Copie seu último ditado em Configurações > Ditado."
+
+#: src/dictation/insertion/linux.rs
+msgid "This app could not replace the selected text. Copy your last dictation from Settings > Dictation."
+msgstr "Não foi possível substituir o texto selecionado neste app. Copie seu último ditado em Configurações > Ditado."
+
+#: src/dictation/insertion/windows.rs
+msgid "Dictation is unavailable in password fields."
+msgstr "O ditado não está disponível em campos de senha."
+
+#: src/dictation/insertion/windows.rs
+msgid "Focus an editable text field before dictating."
+msgstr "Coloque o cursor em um campo de texto editável antes de ditar."
+
+#: src/dictation/insertion/windows.rs
+msgid "Release the shortcut keys before inserting text. Copy your last dictation from Settings > Dictation."
+msgstr "Solte as teclas do atalho antes de inserir texto. Copie seu último ditado em Configurações > Ditado."
+
+#: src/dictation/insertion/windows.rs
+msgid "The focused text field changed. Copy your last dictation from Settings > Dictation."
+msgstr "O campo de texto em foco mudou. Copie seu último ditado em Configurações > Ditado."
+
+#: src/dictation/insertion/windows.rs
+msgid "This field does not expose whether it is editable. Copy your last dictation from Settings > Dictation."
+msgstr "Este campo não informa se é editável. Copie seu último ditado em Configurações > Ditado."
+
+#: src/dictation/insertion/windows.rs
+msgid "This text field does not expose an accessibility identity."
+msgstr "Este campo de texto não informa uma identidade de acessibilidade."
+
+#: src/dictation/insertion/windows.rs
+msgid "Windows blocked the dictation. Elevated apps may block text insertion. Copy your last dictation from Settings > Dictation."
+msgstr "O Windows bloqueou o ditado. Copie seu último ditado em Configurações > Ditado. Apps executados como administrador podem impedir a inserção."
+
+#: src/dictation/insertion/windows.rs
+msgid "Windows could not insert the entire dictation. Check the field before copying your last dictation. Elevated apps may block text insertion."
+msgstr "O Windows não inseriu o ditado inteiro. Confira o campo antes de copiar seu último ditado. Apps executados como administrador podem impedir a inserção."
+
+#: src/dictation/mod.rs
+msgid "Dictation is unavailable while Anarlog is recording a meeting."
+msgstr "O ditado não está disponível enquanto o Anarlog grava uma reunião."
+
+#: src/dictation/mod.rs
+msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
+msgstr "Ative a permissão do microfone em Configurações > Privacidade e dados > Permissões do sistema antes de ditar."
+
+#: src/dictation/mod.rs
+msgid "No speech detected. Please try again."
+msgstr "Nenhuma fala detectada. Tente de novo."
+
+#: src/dictation/mod.rs
+msgid "Speech-to-text is still starting."
+msgstr "A transcrição de fala ainda está iniciando."
+
+#: src/dictation/mod.rs
+msgid "Speech-to-text is still starting. Try again."
+msgstr "A transcrição de fala ainda está iniciando. Tente de novo."
+
+#: src/dictation/mod.rs
+msgid "The focused field changed. Copy your last dictation from Settings > Dictation."
+msgstr "O campo em foco mudou. Copie seu último ditado em Configurações > Ditado."
+
+#: src/dictation/mod.rs
+msgid "This field can't take dictation right now. Copy your last dictation from Settings > Dictation."
+msgstr "Este campo não pode receber ditado agora. Copie seu último ditado em Configurações > Ditado."
 
 #: src/dictation/mod.rs
 #: src/recording_shortcut.rs
@@ -7829,6 +8403,18 @@ msgid "Go to bottom"
 msgstr "Ir para o fim"
 
 #: src/dictation/shortcut.rs
+msgid "Could not register dictation shortcut. It may be used by another app: {error}"
+msgstr "Não foi possível registrar o atalho de ditado. Talvez outro app já o use: {error}"
+
+#: src/dictation/shortcut.rs
+msgid "Could not register recording shortcut. It may be used by another app: {error}"
+msgstr "Não foi possível registrar o atalho de gravação. Talvez outro app já o use: {error}"
+
+#: src/dictation/shortcut.rs
+msgid "Invalid recording shortcut: {error}"
+msgstr "Atalho de gravação inválido: {error}"
+
+#: src/dictation/shortcut.rs
 #: src/recording_shortcut.rs
 msgid "Choose a shortcut with Control, Alt, Shift, or Command."
 msgstr "Escolha um atalho com Control, Alt, Shift ou Command."
@@ -7837,6 +8423,10 @@ msgstr "Escolha um atalho com Control, Alt, Shift ou Command."
 #: src/recording_shortcut.rs
 msgid "Global shortcuts are unavailable in this desktop session."
 msgstr "Os atalhos globais não estão disponíveis nesta sessão de desktop."
+
+#: src/dictation/transcribe.rs
+msgid "Audio path is not valid UTF-8."
+msgstr "O caminho do áudio não é UTF-8 válido."
 
 #: src/dictation/transcribe.rs
 msgid "{model} is not available for batch transcription. Using Pro cloud transcription instead."
@@ -7849,6 +8439,10 @@ msgstr "{model} não está disponível para transcrição em lote. A transcriç�
 #: src/dictation/transcribe.rs
 msgid "{model} is not available for batch transcription. Using on-device transcription instead."
 msgstr "{model} não está disponível para transcrição em lote. A transcrição no dispositivo será usada."
+
+#: src/dictation/transcribe.rs
+msgid "{provider} transcription timed out after {seconds} seconds."
+msgstr "A transcrição com o provedor {provider} excedeu o tempo limite de {seconds} segundos."
 
 #: src/editor/accessibility.rs
 msgid "Bullet list"
@@ -7964,10 +8558,6 @@ msgid "Message"
 msgstr "Mensagem"
 
 #: src/editor/app_link.rs
-msgid "Message in #{channel}"
-msgstr "Mensagem em #{channel}"
-
-#: src/editor/app_link.rs
 msgid "PR #{number}"
 msgstr "PR #{number}"
 
@@ -8016,10 +8606,6 @@ msgid "Spreadsheet"
 msgstr "Planilha"
 
 #: src/editor/app_link.rs
-msgid "Thread in #{channel}"
-msgstr "Conversa em #{channel}"
-
-#: src/editor/app_link.rs
 msgid "Video"
 msgstr "Vídeo"
 
@@ -8027,17 +8613,145 @@ msgstr "Vídeo"
 msgid "Workflow {name}"
 msgstr "Workflow {name}"
 
-#: src/editor/app_link.rs
-msgid "{label} {id}"
-msgstr "{label} {id}"
+#: src/editor/attachments.rs
+msgid "Attachment has no valid local reference"
+msgstr "O anexo não tem uma referência local válida"
 
-#: src/editor/app_link.rs
-msgid "{label}: {title}"
-msgstr "{label}: {title}"
+#: src/editor/attachments.rs
+msgid "Attachment is not available locally"
+msgstr "O anexo não está disponível localmente"
+
+#: src/editor/attachments.rs
+msgid "Attachment is not catalogued in this session"
+msgstr "O anexo não está registrado nesta nota"
+
+#: src/editor/attachments.rs
+msgid "Attachment is stored in the cloud and queued for download"
+msgstr "O anexo está armazenado na nuvem e aguarda na fila para ser baixado"
+
+#: src/editor/attachments.rs
+msgid "Attachment size overflow"
+msgstr "O tamanho do anexo excede o limite aceito"
+
+#: src/editor/attachments.rs
+msgid "Attachment source must be a regular file"
+msgstr "A origem do anexo precisa ser um arquivo comum"
+
+#: src/editor/attachments.rs
+msgid "Attachments must be smaller than 512 MB"
+msgstr "Os anexos devem ter menos de 512 MB"
+
+#: src/editor/attachments.rs
+msgid "Downloading attachment from cloud…"
+msgstr "Baixando anexo da nuvem…"
+
+#: src/editor/attachments.rs
+msgid "Invalid filename"
+msgstr "Nome de arquivo inválido"
+
+#: src/editor/clipboard.rs
+msgid "Clipboard slice exceeds 16 MiB"
+msgstr "O trecho da área de transferência passa de 16 MiB"
+
+#: src/editor/clipboard.rs
+msgid "Native range is outside document"
+msgstr "O intervalo nativo está fora do documento"
+
+#: src/editor/clipboard.rs
+msgid "Native text request exceeds the 64K window"
+msgstr "A solicitação de texto nativa excede a janela de 64K"
+
+#: src/editor/clipboard.rs
+msgid "Unsupported rich clipboard format. Use explicit plain-text paste."
+msgstr "Formato avançado da área de transferência sem suporte. Cole como texto sem formatação."
+
+#: src/editor/document.rs
+msgid "A local attachment has no catalogued attachmentId. Draft retained; catalog the attachment before saving."
+msgstr "Um anexo local não tem um attachmentId registrado. Rascunho mantido; registre o anexo antes de salvar."
+
+#: src/editor/document.rs
+msgid "Cannot split an embedded node"
+msgstr "Não é possível dividir um nó incorporado"
+
+#: src/editor/document.rs
+msgid "Document exceeds safe nesting or node limits; original retained"
+msgstr "O documento excede os limites seguros de aninhamento ou de nós; original mantido"
+
+#: src/editor/document.rs
+msgid "Document exceeds the 16 MiB limit; original retained"
+msgstr "O documento excede o limite de 16 MiB; original mantido"
+
+#: src/editor/document.rs
+msgid "Edited document exceeds the 16 MiB save limit"
+msgstr "O documento editado excede o limite de 16 MiB para salvar"
+
+#: src/editor/document.rs
+msgid "Expected a nonempty ProseMirror document; original retained"
+msgstr "Era esperado um documento ProseMirror não vazio; original mantido"
 
 #: src/editor/document.rs
 msgid "Image"
 msgstr "Imagem"
+
+#: src/editor/document.rs
+msgid "Inline offset is out of range"
+msgstr "A posição no texto da linha está fora do intervalo"
+
+#: src/editor/document.rs
+msgid "Mark type is missing; original retained"
+msgstr "Falta o tipo da marca; original mantido"
+
+#: src/editor/document.rs
+msgid "No editable text at this position"
+msgstr "Não há texto editável nesta posição"
+
+#: src/editor/document.rs
+msgid "Node attributes must be an object; original retained"
+msgstr "Os atributos do nó precisam ser um objeto; original mantido"
+
+#: src/editor/document.rs
+msgid "Node content must be an array"
+msgstr "O conteúdo do nó precisa ser uma matriz"
+
+#: src/editor/document.rs
+msgid "Node marks must be an array; original retained"
+msgstr "As marcas do nó precisam ser uma matriz; original mantido"
+
+#: src/editor/document.rs
+msgid "Node must be a JSON object"
+msgstr "O nó precisa ser um objeto JSON"
+
+#: src/editor/document.rs
+msgid "Node type is missing"
+msgstr "Falta o tipo do nó"
+
+#: src/editor/document.rs
+msgid "Position is on a structural boundary"
+msgstr "A posição está em um limite da estrutura"
+
+#: src/editor/document.rs
+msgid "Position splits a UTF-16 surrogate pair"
+msgstr "A posição divide um par substituto UTF-16"
+
+#: src/editor/document.rs
+msgid "Text is missing"
+msgstr "Falta o texto"
+
+#: src/editor/document.rs
+msgid "Text must be a string"
+msgstr "O texto precisa ser uma string"
+
+#: src/editor/document.rs
+msgid "Text offset is outside the document"
+msgstr "A posição do texto está fora do documento"
+
+#: src/editor/document.rs
+msgid "Text position is out of range"
+msgstr "A posição do texto está fora do intervalo"
+
+#: src/editor/document.rs
+msgid "This node is preserved but cannot be edited"
+msgstr "Este nó foi preservado, mas não pode ser editado"
 
 #: src/editor/find.rs
 msgid "Toggle replace"
@@ -8046,6 +8760,239 @@ msgstr "Mostrar ou ocultar substituição"
 #: src/editor/find.rs
 msgid "Whole word"
 msgstr "Palavra inteira"
+
+#: src/editor/html.rs
+msgid "HTML clipboard exceeds 1 MiB"
+msgstr "O HTML da área de transferência passa de 1 MiB"
+
+#: src/editor/html.rs
+msgid "HTML clipboard exceeds structural limits"
+msgstr "O HTML da área de transferência excede os limites de estrutura"
+
+#: src/editor/html.rs
+msgid "HTML image requires an HTTP(S) source or attachment import"
+msgstr "A imagem HTML precisa ter uma origem HTTP(S) ou ser importada como anexo"
+
+#: src/editor/html.rs
+msgid "HTML link uses an unsupported scheme"
+msgstr "O link HTML usa um esquema sem suporte"
+
+#: src/editor/menu.rs
+msgid "Bullet List"
+msgstr "Lista com marcadores"
+
+#: src/editor/menu.rs
+msgid "Code Block"
+msgstr "Bloco de código"
+
+#: src/editor/menu.rs
+msgid "Divider"
+msgstr "Divisor"
+
+#: src/editor/menu.rs
+msgid "Heading 1"
+msgstr "Título 1"
+
+#: src/editor/menu.rs
+msgid "Heading 2"
+msgstr "Título 2"
+
+#: src/editor/menu.rs
+msgid "Heading 3"
+msgstr "Título 3"
+
+#: src/editor/menu.rs
+msgid "Numbered List"
+msgstr "Lista numerada"
+
+#: src/editor/menu.rs
+msgid "Task List"
+msgstr "Lista de tarefas"
+
+#: src/editor/menu.rs
+msgid "Text"
+msgstr "Texto"
+
+#: src/editor/mod.rs
+msgid "Document format is read-only."
+msgstr "O formato do documento é somente leitura."
+
+#: src/editor/model.rs
+msgid "Attachment moved; retry removal"
+msgstr "O anexo mudou de lugar; tente remover de novo"
+
+#: src/editor/model.rs
+msgid "Attachment must have a catalogued attachment ID"
+msgstr "O anexo precisa ter um ID de anexo registrado"
+
+#: src/editor/model.rs
+msgid "Attachment no longer exists"
+msgstr "O anexo não existe mais"
+
+#: src/editor/model.rs
+msgid "Block no longer exists"
+msgstr "O bloco não existe mais"
+
+#: src/editor/model.rs
+msgid "Cannot insert divider here"
+msgstr "Não é possível inserir um divisor aqui"
+
+#: src/editor/model.rs
+msgid "Cannot outdent across this container"
+msgstr "Não é possível diminuir o recuo para fora deste contêiner"
+
+#: src/editor/model.rs
+msgid "Code blocks do not accept formatting marks"
+msgstr "Blocos de código não aceitam marcas de formatação"
+
+#: src/editor/model.rs
+msgid "Code conversion would remove embedded content or future marks; original retained"
+msgstr "A conversão em código removeria conteúdo incorporado ou marcas de versões futuras; original mantido"
+
+#: src/editor/model.rs
+msgid "Code formatting would discard an unknown mark; original retained"
+msgstr "A formatação como código descartaria uma marca desconhecida; original mantido"
+
+#: src/editor/model.rs
+msgid "Composition selection is outside its text"
+msgstr "A seleção da composição está fora do texto dela"
+
+#: src/editor/model.rs
+msgid "Drop target is no longer a valid block boundary"
+msgstr "O destino não é mais um limite de bloco válido"
+
+#: src/editor/model.rs
+msgid "Empty clipboard slice"
+msgstr "Trecho vazio na área de transferência"
+
+#: src/editor/model.rs
+msgid "Finish composition before pasting rich content"
+msgstr "Conclua a composição do texto antes de colar conteúdo formatado"
+
+#: src/editor/model.rs
+msgid "Finish composition before redo"
+msgstr "Conclua a composição do texto antes de refazer"
+
+#: src/editor/model.rs
+msgid "Future attachment container retained unchanged"
+msgstr "O contêiner de anexo de uma versão futura foi mantido sem alterações"
+
+#: src/editor/model.rs
+msgid "Future container cannot accept block attachments; original retained"
+msgstr "Um contêiner de uma versão futura não aceita anexos em bloco; original mantido"
+
+#: src/editor/model.rs
+msgid "Grapheme exceeds the native navigation window; selection retained"
+msgstr "O grafema excede a janela de navegação nativa; seleção mantida"
+
+#: src/editor/model.rs
+msgid "Identity and attachment paths cannot be changed through metadata commands"
+msgstr "A identidade e os caminhos de anexos não podem ser alterados por comandos de metadados"
+
+#: src/editor/model.rs
+msgid "Image width must be numeric"
+msgstr "A largura da imagem precisa ser um número"
+
+#: src/editor/model.rs
+msgid "Inline mentions cannot be inserted in code"
+msgstr "Não é possível inserir menções em código"
+
+#: src/editor/model.rs
+msgid "Invalid replacement range"
+msgstr "Intervalo de substituição inválido"
+
+#: src/editor/model.rs
+msgid "Links must use HTTP or HTTPS"
+msgstr "Os links precisam usar HTTP ou HTTPS"
+
+#: src/editor/model.rs
+msgid "Lists require a paragraph"
+msgstr "As listas exigem um parágrafo"
+
+#: src/editor/model.rs
+msgid "Missing attachment parent"
+msgstr "Falta o elemento pai do anexo"
+
+#: src/editor/model.rs
+msgid "Missing table row"
+msgstr "Falta a linha da tabela"
+
+#: src/editor/model.rs
+msgid "No editable block remains"
+msgstr "Não resta nenhum bloco editável"
+
+#: src/editor/model.rs
+msgid "Node no longer exists"
+msgstr "O nó não existe mais"
+
+#: src/editor/model.rs
+msgid "Only attachment or divider nodes can be removed here"
+msgstr "Somente nós de anexo ou divisor podem ser removidos aqui"
+
+#: src/editor/model.rs
+msgid "Only image, attachment, or divider blocks can be reordered"
+msgstr "Somente blocos de imagem, anexo ou divisor podem ser reordenados"
+
+#: src/editor/model.rs
+msgid "Select link text inside one non-code block"
+msgstr "Selecione o texto do link em um único bloco que não seja de código"
+
+#: src/editor/model.rs
+msgid "Selection is not in a blockquote"
+msgstr "A seleção não está em uma citação"
+
+#: src/editor/model.rs
+msgid "Selection is not in a list"
+msgstr "A seleção não está em uma lista"
+
+#: src/editor/model.rs
+msgid "Selection is not in a list item"
+msgstr "A seleção não está em um item de lista"
+
+#: src/editor/model.rs
+msgid "Selection is not in a table"
+msgstr "A seleção não está em uma tabela"
+
+#: src/editor/model.rs
+msgid "Selection is not in a task"
+msgstr "A seleção não está em uma tarefa"
+
+#: src/editor/model.rs
+msgid "Table cell has no paragraph"
+msgstr "A célula da tabela não tem parágrafo"
+
+#: src/editor/model.rs
+msgid "The first list item has no preceding item to nest under"
+msgstr "O primeiro item da lista não tem um item anterior ao qual possa ser subordinado"
+
+#: src/editor/model.rs
+msgid "Unsupported block atom"
+msgstr "Elemento de bloco sem suporte"
+
+#: src/editor/model.rs
+msgid "Unsupported inline atom"
+msgstr "Elemento de linha sem suporte"
+
+#: src/editor/model.rs
+msgid "Unsupported metadata command"
+msgstr "Comando de metadados sem suporte"
+
+#: src/editor/model.rs
+msgid "Unsupported wrapping command"
+msgstr "Comando de agrupamento sem suporte"
+
+#: src/editor/model.rs
+msgid "Use a catalogued attachment ID; local paths must not enter stored documents"
+msgstr "Use um ID de anexo registrado; caminhos locais não podem entrar em documentos armazenados"
+
+#: src/editor/model.rs
+#: src/editor/pane.rs
+msgid "Paste exceeds the 1 MiB transaction limit"
+msgstr "O conteúdo colado excede o limite de 1 MiB por operação"
+
+#: src/editor/pane.rs
+msgid "A remote revision is available. Your draft and composition are retained; resolve before saving."
+msgstr "Há uma revisão remota disponível. Seu rascunho e o texto em composição foram mantidos; resolva o conflito antes de salvar."
 
 #: src/editor/pane.rs
 msgid "Add to Dictionary"
@@ -8056,8 +9003,48 @@ msgid "Apply"
 msgstr "Aplicar"
 
 #: src/editor/pane.rs
+msgid "Attachment is unavailable"
+msgstr "O anexo está indisponível"
+
+#: src/editor/pane.rs
+msgid "Automatic merge is limited to 2000 blocks. Draft and remote revision retained."
+msgstr "A mesclagem automática é limitada a 2000 blocos. O rascunho e a revisão remota foram mantidos."
+
+#: src/editor/pane.rs
+msgid "Cannot merge this document shape"
+msgstr "Não é possível mesclar um documento com esta estrutura"
+
+#: src/editor/pane.rs
+msgid "Code"
+msgstr "Código"
+
+#: src/editor/pane.rs
 msgid "Commands"
 msgstr "Comandos"
+
+#: src/editor/pane.rs
+msgid "Configure the active vault before importing attachments."
+msgstr "Configure o local de armazenamento ativo antes de importar anexos."
+
+#: src/editor/pane.rs
+msgid "Document changed while importing attachments; insert them at the cursor instead."
+msgstr "O documento mudou durante a importação dos anexos; insira-os na posição do cursor."
+
+#: src/editor/pane.rs
+msgid "Draft changed during merge. Retry merge when typing has stopped."
+msgstr "O rascunho mudou durante a mesclagem. Tente mesclar de novo quando parar de digitar."
+
+#: src/editor/pane.rs
+msgid "Drop target is no longer valid"
+msgstr "O destino não é mais válido"
+
+#: src/editor/pane.rs
+msgid "Finish composition and enable editing before merging"
+msgstr "Conclua a composição do texto e ative a edição antes de mesclar"
+
+#: src/editor/pane.rs
+msgid "Finish composition and loading before flushing the editor"
+msgstr "Conclua a composição do texto e o carregamento antes de salvar o conteúdo do editor"
 
 #: src/editor/pane.rs
 msgid "Format selection"
@@ -8068,12 +9055,8 @@ msgid "Ignore Spelling"
 msgstr "Ignorar ortografia"
 
 #: src/editor/pane.rs
-msgid "Insert uploaded attachment at cursor"
-msgstr "Inserir o anexo enviado na posição do cursor"
-
-#: src/editor/pane.rs
-msgid "Insert uploaded attachments at cursor"
-msgstr "Inserir os anexos enviados na posição do cursor"
+msgid "Image moved; resize again"
+msgstr "A imagem mudou de lugar; redimensione de novo"
 
 #: src/editor/pane.rs
 msgid "Link URL"
@@ -8088,6 +9071,10 @@ msgid "No suggestions"
 msgstr "Nenhuma sugestão"
 
 #: src/editor/pane.rs
+msgid "Nonoverlapping changes merged; saving. Undo history reset after merge."
+msgstr "Alterações sem sobreposição mescladas; salvando. O histórico de desfazer foi apagado após a mesclagem."
+
+#: src/editor/pane.rs
 msgid "Remove attachment"
 msgstr "Remover anexo"
 
@@ -8100,12 +9087,48 @@ msgid "Resize image from right"
 msgstr "Redimensionar imagem pela direita"
 
 #: src/editor/pane.rs
+msgid "Selection changed while copying; content was not cut."
+msgstr "A seleção mudou durante a cópia; o conteúdo não foi recortado."
+
+#: src/editor/pane.rs
+msgid "Selection changed while preparing paste. Paste again at the desired position."
+msgstr "A seleção mudou enquanto o conteúdo era preparado para colar. Cole de novo na posição desejada."
+
+#: src/editor/pane.rs
 msgid "Spelling"
 msgstr "Ortografia"
 
 #: src/editor/pane.rs
+msgid "The saved base changed during merge. Both drafts retained; retry merge."
+msgstr "A versão salva usada como base mudou durante a mesclagem. Os dois rascunhos foram mantidos; tente mesclar de novo."
+
+#: src/editor/pane.rs
+msgid "This document was removed remotely; local content retained."
+msgstr "Este documento foi removido remotamente; o conteúdo local foi mantido."
+
+#: src/editor/pane.rs
+msgid "Unsaved changes: Competing note was removed. Draft retained; retry save to create this note."
+msgstr "Alterações não salvas: a nota em conflito foi removida. Rascunho mantido; tente salvar de novo para criar esta nota."
+
+#: src/editor/pane.rs
+msgid "Unsaved changes: Draft retained; retry or resolve the external revision."
+msgstr "Alterações não salvas: rascunho mantido; tente de novo ou resolva o conflito com a revisão externa."
+
+#: src/editor/pane.rs
 msgid "Unsaved · Retry save"
 msgstr "Não salvo · Tentar salvar de novo"
+
+#: src/editor/pane.rs
+msgid "Unsupported remote format retained; local document unchanged"
+msgstr "A versão remota está em um formato sem suporte e foi mantida; o documento local não foi alterado"
+
+#: src/editor/pane.rs
+msgid "Wait for the current attachment import before adding another file."
+msgstr "Espere a importação do anexo atual terminar antes de adicionar outro arquivo."
+
+#: src/editor/pane.rs
+msgid "Wait for the current attachment import before pasting another image."
+msgstr "Espere a importação do anexo atual terminar antes de colar outra imagem."
 
 #: src/editor/pane.rs
 msgid "{name}, {size} KB"
@@ -8114,6 +9137,18 @@ msgstr "{name}, {size} KB"
 #: src/editor/pane.rs
 msgid "{size} KB"
 msgstr "{size} KB"
+
+#: src/editor/pane/conflict.rs
+msgid "A newer remote revision arrived; choose again."
+msgstr "Chegou uma revisão remota mais recente; escolha de novo."
+
+#: src/editor/pane/conflict.rs
+msgid "Finish composition and enable editing first"
+msgstr "Primeiro, conclua a composição do texto e ative a edição"
+
+#: src/editor/pane/conflict.rs
+msgid "The draft changed meanwhile; choose again."
+msgstr "O rascunho mudou nesse meio-tempo; escolha de novo."
 
 #: src/editor/surface.rs
 msgid "[Unsupported {kind} — preserved read-only]"
@@ -8152,6 +9187,14 @@ msgid "Speaker: {name}"
 msgstr "Falante: {name}"
 
 #: src/editor/transcript.rs
+msgid "This segment changed elsewhere. Reconcile or discard your draft before saving."
+msgstr "Este segmento mudou em outro lugar. Concilie ou descarte seu rascunho antes de salvar."
+
+#: src/editor/transcript.rs
+msgid "This segment changed elsewhere. Reconcile or reload your draft before splitting."
+msgstr "Este segmento mudou em outro lugar. Concilie seu rascunho ou recarregue a versão mais recente antes de dividir."
+
+#: src/editor/transcript.rs
 msgid "Transcript cleared"
 msgstr "Transcrição apagada"
 
@@ -8183,6 +9226,142 @@ msgstr "Usar a mais recente"
 #: src/meeting/floating.rs
 msgid "Speaker {number}"
 msgstr "Falante {number}"
+
+#: src/editor/transform.rs
+msgid "Cannot partially copy an opaque node"
+msgstr "Não é possível copiar parcialmente um nó opaco"
+
+#: src/editor/transform.rs
+msgid "Empty selection"
+msgstr "Seleção vazia"
+
+#: src/editor/transform.rs
+msgid "Replacement would remove the document root"
+msgstr "A substituição removeria a raiz do documento"
+
+#: src/editor/transform.rs
+msgid "This selection contains a future node; original content retained"
+msgstr "Esta seleção contém um nó de uma versão futura; conteúdo original mantido"
+
+#: src/error.rs
+msgid "Anarlog Camera isn't available in this build"
+msgstr "A Anarlog Camera não está disponível nesta compilação"
+
+#: src/error.rs
+msgid "Failed to start transcription (internal task error)."
+msgstr "Falha ao iniciar a transcrição (erro interno de tarefa)."
+
+#: src/i18n.rs
+msgid "{message} Anarlog couldn't check your current ChatGPT connection, so it didn't sign out of that sign-in."
+msgstr "{message} O Anarlog não conseguiu verificar sua conexão atual com o ChatGPT, então não encerrou a sessão desse login."
+
+#: src/i18n.rs
+msgid "{message} Anarlog signed out of that ChatGPT sign-in."
+msgstr "{message} O Anarlog encerrou a sessão desse login do ChatGPT."
+
+#: src/i18n.rs
+msgid "{message} ChatGPT didn't confirm Anarlog was signed out of that sign-in. You can remove Anarlog in that account's ChatGPT Settings."
+msgstr "{message} O ChatGPT não confirmou o encerramento da sessão desse login do Anarlog. Você pode remover o Anarlog nas configurações do ChatGPT dessa conta."
+
+#: src/i18n.rs
+msgid "{message} ChatGPT didn't confirm Anarlog was signed out of that sign-in. Your current ChatGPT connection is unchanged."
+msgstr "{message} O ChatGPT não confirmou o encerramento da sessão desse login do Anarlog. Sua conexão atual com o ChatGPT não mudou."
+
+#: src/i18n.rs
+msgid "{message} Your current ChatGPT connection is unchanged."
+msgstr "{message} Sua conexão atual com o ChatGPT não mudou."
+
+#: src/lib.rs
+msgid "Google Antigravity declined to answer this request."
+msgstr "O Google Antigravity se recusou a responder a esta solicitação."
+
+#: src/lib.rs
+msgid "Google Antigravity tried to use a tool, which Anarlog doesn't allow, so the reply was stopped."
+msgstr "O Google Antigravity tentou usar uma ferramenta, o que o Anarlog não permite, então a resposta foi interrompida."
+
+#: src/lib.rs
+msgid "Google Antigravity's reply was cut off before it finished."
+msgstr "A resposta do Google Antigravity foi cortada antes do fim."
+
+#: src/lib.rs
+msgid "Google Antigravity's reply was too long."
+msgstr "A resposta do Google Antigravity era longa demais."
+
+#: src/lib.rs
+msgid "Google sign-in timed out. Try again."
+msgstr "O login do Google excedeu o tempo limite. Tente de novo."
+
+#: src/lib.rs
+msgid "Set up Google Antigravity in Settings → Intelligence."
+msgstr "Configure o Google Antigravity em Configurações → Inteligência."
+
+#: src/lib.rs
+msgid "This version of Google Antigravity doesn't offer Google sign-in."
+msgstr "Esta versão do Google Antigravity não oferece login do Google."
+
+#: src/meeting/ai.rs
+msgid "Chat history exceeds the bounded request context."
+msgstr "O histórico do chat excede o limite de contexto da solicitação."
+
+#: src/meeting/ai.rs
+msgid "Chat message exceeds storage limit."
+msgstr "A mensagem do chat excede o limite de armazenamento."
+
+#: src/meeting/ai.rs
+msgid "Malformed tool input."
+msgstr "Entrada da ferramenta malformada."
+
+#: src/meeting/ai.rs
+msgid "Prompt exceeds the bounded provider input."
+msgstr "O prompt excede o limite de entrada do provedor."
+
+#: src/meeting/ai.rs
+msgid "Provider exceeded the five-step tool limit."
+msgstr "O provedor excedeu o limite de cinco etapas com ferramentas."
+
+#: src/meeting/ai.rs
+msgid "Provider output exceeds safe stream bounds."
+msgstr "A saída do provedor excede os limites seguros da transmissão."
+
+#: src/meeting/ai.rs
+msgid "Provider returned an unexpected tool call."
+msgstr "O provedor retornou uma chamada de ferramenta inesperada."
+
+#: src/meeting/ai.rs
+msgid "Summary context exceeds the bounded provider input."
+msgstr "O contexto do resumo excede o limite de entrada do provedor."
+
+#: src/meeting/ai.rs
+msgid "Summary provider returned an unexpected tool call."
+msgstr "O provedor do resumo retornou uma chamada de ferramenta inesperada."
+
+#: src/meeting/ai.rs
+msgid "Summary provider returned no content; existing summary preserved."
+msgstr "O provedor do resumo não retornou conteúdo; o resumo existente foi preservado."
+
+#: src/meeting/ai.rs
+msgid "Tool history exceeds the bounded provider input."
+msgstr "O histórico de ferramentas excede o limite de entrada do provedor."
+
+#: src/meeting/ai.rs
+msgid "Tool output exceeds context limit."
+msgstr "A saída da ferramenta excede o limite de contexto."
+
+#: src/meeting/ai/condense.rs
+msgid "The selected model returned no notes for part of this meeting."
+msgstr "O modelo selecionado não retornou notas para uma parte desta reunião."
+
+#: src/meeting/ai/condense.rs
+msgid "This meeting is too long for the selected model to summarize. Choose a model with a larger context in Settings → Intelligence."
+msgstr "Esta reunião é longa demais para o modelo selecionado resumir. Escolha um modelo com um contexto maior em Configurações → Inteligência."
+
+#: src/meeting/antigravity.rs
+msgid "Google Antigravity isn't available in this window."
+msgstr "O Google Antigravity não está disponível nesta janela."
+
+#: src/meeting/antigravity.rs
+msgid "Google Antigravity stopped unexpectedly."
+msgstr "O Google Antigravity parou de forma inesperada."
 
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
@@ -8244,6 +9423,111 @@ msgstr "Sim"
 msgid "Your Anarlog data is ready on this device."
 msgstr "Seus dados do Anarlog estão prontos neste dispositivo."
 
+#: src/meeting/capture.rs
+msgid "An earlier recording's recovery marker is unreadable; recover or discard it before recording again."
+msgstr "O marcador de recuperação de uma gravação anterior está ilegível; recupere-a ou descarte-a antes de gravar de novo."
+
+#: src/meeting/capture.rs
+msgid "Capture ended before starting."
+msgstr "A captura terminou antes de começar."
+
+#: src/meeting/capture.rs
+msgid "Capture start timed out; its recovery marker is retained."
+msgstr "O início da captura excedeu o tempo limite; o marcador de recuperação foi mantido."
+
+#: src/meeting/capture.rs
+msgid "Capture stop timed out; finalization is still pending."
+msgstr "A parada da captura excedeu o tempo limite; a finalização ainda está pendente."
+
+#: src/meeting/capture.rs
+msgid "Don’t save audio is still waiting for transcription; it is kept for recovery."
+msgstr "O áudio de uma gravação com “Não salvar” ainda aguarda a transcrição; ele foi mantido para recuperação."
+
+#: src/meeting/capture.rs
+msgid "Local transcription supports at most {max} audio channels; the recording declares {count}."
+msgstr "A transcrição local aceita no máximo {max} canais de áudio; a gravação declara {count}."
+
+#: src/meeting/capture.rs
+msgid "Recording stopped before its audio was saved; it is kept for recovery."
+msgstr "A gravação parou antes de o áudio ser salvo; ela foi mantida para recuperação."
+
+#: src/meeting/capture.rs
+msgid "Recording stopped with an incomplete transcript; its audio is kept for recovery."
+msgstr "A gravação parou com uma transcrição incompleta; o áudio foi mantido para recuperação."
+
+#: src/meeting/capture.rs
+msgid "Transcript is incomplete and this provider has no batch recovery adapter."
+msgstr "A transcrição está incompleta, e este provedor não permite recuperá-la em lote."
+
+#: src/meeting/config.rs
+msgid "Anarlog AI requires an active paid plan or trial."
+msgstr "A Anarlog AI exige um plano pago ativo ou um período de teste."
+
+#: src/meeting/config.rs
+msgid "Choose a provider and model in settings."
+msgstr "Escolha um provedor e um modelo em Configurações."
+
+#: src/meeting/config.rs
+msgid "Configure this provider's base URL."
+msgstr "Configure a URL base deste provedor."
+
+#: src/meeting/config.rs
+msgid "Invalid provider URL."
+msgstr "URL do provedor inválida."
+
+#: src/meeting/config.rs
+msgid "NVIDIA Speech NIM live transcription supports at most one spoken language."
+msgstr "A transcrição ao vivo do NVIDIA Speech NIM aceita no máximo um idioma falado."
+
+#: src/meeting/config.rs
+msgid "Provider URL must use HTTPS, or HTTP on a local network, without embedded credentials."
+msgstr "A URL do provedor precisa usar HTTPS, ou HTTP em uma rede local, sem credenciais incorporadas."
+
+#: src/meeting/config.rs
+msgid "Save this provider's API key in secure settings."
+msgstr "Salve a chave de API deste provedor nas configurações seguras."
+
+#: src/meeting/config.rs
+msgid "Sign in to use Anarlog AI"
+msgstr "Entre para usar a Anarlog AI"
+
+#: src/meeting/config.rs
+msgid "Sign in to use Anarlog AI."
+msgstr "Entre para usar a Anarlog AI."
+
+#: src/meeting/config.rs
+msgid "The local model did not return a ready endpoint."
+msgstr "O modelo local não retornou um endpoint pronto."
+
+#: src/meeting/config.rs
+msgid "This provider needs saved audio for batch transcription. Choose a live provider for Don’t save."
+msgstr "Este provedor precisa do áudio salvo para a transcrição em lote. Para usar “Não salvar”, escolha um provedor com transcrição ao vivo."
+
+#: src/meeting/config.rs
+#: src/product/providers.rs:7035;
+msgid "Use the HTTPS endpoint at api.scaleway.ai."
+msgstr "Use o endpoint HTTPS em api.scaleway.ai."
+
+#: src/meeting/context.rs
+msgid "Document format cannot be used as AI context."
+msgstr "O formato do documento não pode ser usado como contexto para a IA."
+
+#: src/meeting/context.rs
+msgid "Meeting contains too many documents for AI context."
+msgstr "A reunião contém documentos demais para o contexto da IA."
+
+#: src/meeting/context.rs
+msgid "Meeting document exceeds context limit."
+msgstr "O documento da reunião excede o limite de contexto."
+
+#: src/meeting/context.rs
+msgid "Saved chat message exceeds context limit."
+msgstr "A mensagem de chat salva excede o limite de contexto."
+
+#: src/meeting/context.rs
+msgid "This saved chat contains a part the native assistant cannot read; the original is preserved."
+msgstr "Este chat salvo contém uma parte que o assistente nativo não consegue ler; o original foi preservado."
+
 #: src/meeting/floating.rs
 msgid "Collapse"
 msgstr "Recolher"
@@ -8252,9 +9536,108 @@ msgstr "Recolher"
 msgid "Expand"
 msgstr "Expandir"
 
+#: src/meeting/foundation.rs
+msgid "Enable Apple Intelligence and download its model before generating."
+msgstr "Ative a Apple Intelligence e baixe o modelo dela antes de gerar."
+
+#: src/meeting/foundation.rs
+msgid "Foundation Model generation failed."
+msgstr "Falha na geração com o Foundation Model."
+
+#: src/meeting/foundation.rs
+msgid "Foundation Model generation timed out."
+msgstr "A geração com o Foundation Model excedeu o tempo limite."
+
+#: src/meeting/foundation.rs
+msgid "Foundation Model input exceeds context limit."
+msgstr "A entrada do Foundation Model excede o limite de contexto."
+
+#: src/meeting/foundation.rs
+msgid "Invalid Foundation Model output."
+msgstr "Saída inválida do Foundation Model."
+
+#: src/meeting/foundation.rs
+#: src/product/providers.rs
+msgid "Apple Foundation Models requires macOS and Apple Intelligence."
+msgstr "O Apple Foundation Models requer macOS e Apple Intelligence."
+
+#: src/meeting/foundation.rs
+#: src/product/providers.rs
+msgid "Requires macOS 26 with Apple Intelligence."
+msgstr "Requer o macOS 26 com Apple Intelligence."
+
 #: src/meeting/litellm.rs
 msgid "Add your LiteLLM gateway in Settings → Intelligence."
 msgstr "Adicione seu gateway LiteLLM em Configurações → Inteligência."
+
+#: src/meeting/litellm.rs
+msgid "Couldn't reach the LiteLLM gateway. Check that it's running and that its URL in Settings → Intelligence is right."
+msgstr "Não foi possível acessar o gateway LiteLLM. Verifique se ele está em execução e se a URL dele em Configurações → Inteligência está correta."
+
+#: src/meeting/litellm.rs
+msgid "LiteLLM couldn't find this route or model. Check the gateway URL, including any path prefix, and the model name."
+msgstr "O LiteLLM não encontrou esta rota ou este modelo. Verifique a URL do gateway, incluindo o prefixo do caminho, se houver, e o nome do modelo."
+
+#: src/meeting/litellm.rs
+msgid "LiteLLM couldn't find this route or transcription model."
+msgstr "O LiteLLM não encontrou esta rota ou este modelo de transcrição."
+
+#: src/meeting/litellm.rs
+msgid "LiteLLM didn't accept the virtual key. Check it in Settings → Intelligence."
+msgstr "O LiteLLM não aceitou a chave virtual. Verifique-a em Configurações → Inteligência."
+
+#: src/meeting/litellm.rs
+msgid "LiteLLM is rate limiting this key. Try again in a moment."
+msgstr "O LiteLLM está limitando as solicitações desta chave. Tente de novo em instantes."
+
+#: src/meeting/litellm.rs
+msgid "LiteLLM rejected the request for this model (HTTP 400). Ask your gateway admin to check the model's setup, including its mode if it only supports the Responses API."
+msgstr "O LiteLLM recusou a solicitação para este modelo (HTTP 400). Peça ao administrador do gateway que verifique a configuração do modelo, incluindo o modo dele, caso só aceite a Responses API."
+
+#: src/meeting/litellm.rs
+msgid "LiteLLM rejected the transcription request."
+msgstr "O LiteLLM recusou a solicitação de transcrição."
+
+#: src/meeting/litellm.rs
+msgid "The saved LiteLLM key belongs to a different gateway. Enter this gateway's virtual key in Settings → Intelligence."
+msgstr "A chave do LiteLLM salva pertence a outro gateway. Digite a chave virtual deste gateway em Configurações → Inteligência."
+
+#: src/meeting/litellm.rs
+msgid "This LiteLLM key can't use the selected model. Pick a model listed for the key, or ask your gateway admin for access."
+msgstr "Esta chave do LiteLLM não pode usar o modelo selecionado. Escolha um modelo listado para a chave ou peça acesso ao administrador do gateway."
+
+#: src/meeting/litellm.rs
+msgid "This LiteLLM key has used its budget."
+msgstr "Esta chave do LiteLLM já usou todo o orçamento dela."
+
+#: src/meeting/litellm.rs
+msgid "This LiteLLM key has used its budget. Ask your gateway admin to raise it."
+msgstr "Esta chave do LiteLLM já usou todo o orçamento dela. Peça ao administrador do gateway que o aumente."
+
+#: src/meeting/model.rs
+msgid "Invalid live transcript word."
+msgstr "Palavra inválida na transcrição ao vivo."
+
+#: src/meeting/model.rs
+msgid "Invalid transcript word; original data preserved."
+msgstr "Palavra inválida na transcrição; os dados originais foram preservados."
+
+#: src/meeting/model.rs
+msgid "Malformed segment speaker assignment."
+msgstr "Atribuição de falante malformada no segmento."
+
+#: src/meeting/model.rs
+msgid "Malformed speaker hint; original data preserved."
+msgstr "Indicação de falante malformada; os dados originais foram preservados."
+
+#: src/meeting/model.rs
+msgid "Transcript backlog exceeded its safe memory bounds."
+msgstr "A fila da transcrição excedeu os limites seguros de memória."
+
+#: src/meeting/model.rs
+#: src/meeting/store.rs
+msgid "Malformed speaker assignment; original data preserved."
+msgstr "Atribuição de falante malformada; os dados originais foram preservados."
 
 #: src/meeting/openrouter.rs
 msgid "Voice shares the Intelligence OpenRouter key only with openrouter.ai, eu.openrouter.ai or us.openrouter.ai. Enter a separate key for Voice in Settings → Voice."
@@ -8276,9 +9659,85 @@ msgstr "Velocidade de reprodução"
 msgid "Playback speed, {rate}"
 msgstr "Velocidade de reprodução, {rate}"
 
-#: src/meeting/schedule/auto_stop.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "O Anarlog vai parar de ouvir em {seconds} segundos."
+#: src/meeting/provider.rs
+msgid "Incomplete provider tool call."
+msgstr "Chamada de ferramenta incompleta do provedor."
+
+#: src/meeting/provider.rs
+msgid "Invalid UTF-8 provider event."
+msgstr "Evento do provedor com UTF-8 inválido."
+
+#: src/meeting/provider.rs
+msgid "Invalid tool arguments."
+msgstr "Argumentos de ferramenta inválidos."
+
+#: src/meeting/provider.rs
+msgid "Malformed provider event."
+msgstr "Evento malformado do provedor."
+
+#: src/meeting/provider.rs
+msgid "Missing tool call index."
+msgstr "Falta o índice da chamada de ferramenta."
+
+#: src/meeting/provider.rs
+msgid "Provider connection failed."
+msgstr "Falha na conexão com o provedor."
+
+#: src/meeting/provider.rs
+msgid "Provider connection timed out."
+msgstr "A conexão com o provedor excedeu o tempo limite."
+
+#: src/meeting/provider.rs
+msgid "Provider did not complete its response."
+msgstr "O provedor não concluiu a resposta."
+
+#: src/meeting/provider.rs
+msgid "Provider event exceeds stream limit."
+msgstr "Um evento do provedor excede o limite da transmissão."
+
+#: src/meeting/provider.rs
+msgid "Provider input exceeds context limit."
+msgstr "A entrada para o provedor excede o limite de contexto."
+
+#: src/meeting/provider.rs
+msgid "Provider reported a stream error."
+msgstr "O provedor informou um erro na transmissão."
+
+#: src/meeting/provider.rs
+msgid "Provider request can't be repeated."
+msgstr "Não é possível repetir a solicitação ao provedor."
+
+#: src/meeting/provider.rs
+msgid "Provider response was blocked or truncated."
+msgstr "A resposta do provedor foi bloqueada ou cortada."
+
+#: src/meeting/provider.rs
+msgid "Provider stopped before completing its response."
+msgstr "O provedor parou antes de concluir a resposta."
+
+#: src/meeting/provider.rs
+msgid "Provider stream ended before completion."
+msgstr "A transmissão do provedor terminou antes da conclusão."
+
+#: src/meeting/provider.rs
+msgid "Provider stream interrupted."
+msgstr "A transmissão do provedor foi interrompida."
+
+#: src/meeting/provider.rs
+msgid "Provider stream stalled."
+msgstr "A transmissão do provedor travou."
+
+#: src/meeting/provider.rs
+msgid "Provider tool calls exceed stream limits."
+msgstr "As chamadas de ferramentas do provedor excedem os limites da transmissão."
+
+#: src/meeting/recovery.rs
+msgid "This note is recording; stop it before discarding the interrupted audio."
+msgstr "Esta nota está sendo gravada; pare a gravação antes de descartar o áudio interrompido."
+
+#: src/meeting/recovery.rs
+msgid "This recording's recovery state changed; its audio was left untouched."
+msgstr "O estado de recuperação desta gravação mudou; o áudio não foi alterado."
 
 #: src/meeting/schedule/auto_stop.rs
 msgid "Did your meeting end?"
@@ -8288,13 +9747,144 @@ msgstr "Sua reunião terminou?"
 msgid "Meeting chat capture needs Accessibility permission in Settings"
 msgstr "A captura do chat da reunião precisa da permissão de Acessibilidade em Configurações"
 
-#: src/meeting/schedule/capture.rs
-msgid "Meeting chat capture needs the desktop accessibility bus"
-msgstr "A captura do chat da reunião precisa do barramento de acessibilidade do ambiente de desktop"
+#: src/meeting/store.rs
+msgid "Enter a name up to 512 bytes."
+msgstr "Digite um nome de até 512 bytes."
+
+#: src/meeting/store.rs
+msgid "Finish or discard the pending recording before clearing its transcript."
+msgstr "Conclua ou descarte a gravação pendente antes de limpar a transcrição dela."
+
+#: src/meeting/store.rs
+msgid "Oversized live journal entry."
+msgstr "Uma entrada do registro da transcrição ao vivo é grande demais."
+
+#: src/meeting/store.rs
+msgid "Transcript exceeds the bounded snapshot limit; original preserved."
+msgstr "A transcrição excede o limite de tamanho do instantâneo; o original foi preservado."
+
+#: src/meeting/store.rs
+msgid "Unlock this note before clearing its transcript."
+msgstr "Desbloqueie esta nota antes de limpar a transcrição."
+
+#: src/meeting/store.rs
+#: src/workspace/notes.rs
+msgid "This note is unavailable."
+msgstr "Esta nota não está disponível."
+
+#: src/meeting/subscription.rs
+msgid "Could not connect to the transcription service. Please check your internet connection."
+msgstr "Não foi possível conectar ao serviço de transcrição. Verifique sua conexão com a internet."
+
+#: src/meeting/subscription.rs
+msgid "Could not connect {provider} subscription."
+msgstr "Não foi possível conectar a assinatura do {provider}."
+
+#: src/meeting/subscription.rs
+msgid "Could not remove {provider} credentials from the keyring ({keyring_error}), and could not restore settings ({restore_error})."
+msgstr "Não foi possível remover do chaveiro as credenciais do {provider} ({keyring_error}) nem restaurar as configurações ({restore_error})."
+
+#: src/meeting/subscription.rs
+msgid "Could not restore previous {provider} settings ({error})."
+msgstr "Não foi possível restaurar as configurações anteriores do {provider} ({error})."
+
+#: src/meeting/subscription.rs
+msgid "Could not save {provider} credentials to secure storage ({keyring_error}), and could not restore previous settings ({rollback_error})."
+msgstr "Não foi possível salvar as credenciais do {provider} no armazenamento seguro ({keyring_error}) nem restaurar as configurações anteriores ({rollback_error})."
+
+#: src/meeting/subscription.rs
+msgid "Subscription refresh did not return access."
+msgstr "A atualização da assinatura não concedeu acesso."
+
+#: src/meeting/subscription.rs
+msgid "Unknown subscription provider."
+msgstr "Provedor de assinatura desconhecido."
+
+#: src/meeting/subscription.rs
+msgid "{provider} sign-in was cancelled, but previous settings could not be restored ({error})."
+msgstr "O login do {provider} foi cancelado, mas não foi possível restaurar as configurações anteriores ({error})."
+
+#: src/meeting/subscription.rs
+#: src/product/providers.rs
+msgid "Invalid subscription response."
+msgstr "Resposta de assinatura inválida."
+
+#: src/meeting/subscription.rs
+#: src/product/providers.rs
+msgid "Oversized subscription response."
+msgstr "A resposta da assinatura é grande demais."
+
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "ChatGPT couldn't check your plan right now. Try again in a few minutes."
+msgstr "O ChatGPT não conseguiu verificar seu plano agora. Tente de novo em alguns minutos."
+
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "ChatGPT didn't allow this request for your plan or region."
+msgstr "O ChatGPT não permitiu esta solicitação para o seu plano ou sua região."
+
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "ChatGPT plan usage doesn't support this request (unsupported input)."
+msgstr "O uso do plano do ChatGPT não aceita esta solicitação (entrada sem suporte)."
+
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "ChatGPT plan usage is unavailable right now. Try again in a few minutes."
+msgstr "O uso do plano do ChatGPT não está disponível agora. Tente de novo em alguns minutos."
+
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "ChatGPT plan use wasn't allowed for Anarlog, so nothing was connected. Connect again and allow Anarlog to use your ChatGPT plan, or add an API key instead. {message}"
+msgstr "O uso do plano do ChatGPT não foi permitido para o Anarlog, então nada foi conectado. Conecte de novo e permita que o Anarlog use seu plano do ChatGPT ou adicione uma chave de API. {message}"
+
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "You signed in with a different ChatGPT account than the one you picked, so nothing changed. Choose Use another account to add it. {message}"
+msgstr "Você entrou com uma conta do ChatGPT diferente da que escolheu, então nada mudou. Escolha Usar outra conta para adicioná-la. {message}"
+
+#: src/meeting/subscription/chatgpt_plan.rs
+msgid "Your ChatGPT plan can't be used in Anarlog for this account or workspace."
+msgstr "Seu plano do ChatGPT não pode ser usado no Anarlog com esta conta ou este espaço de trabalho."
+
+#: src/meeting/subscription/loopback.rs
+msgid "Sign-in callback listener failed: {error}"
+msgstr "Falha no recebimento do retorno de login: {error}"
+
+#: src/meeting/tool_search.rs
+msgid "Web search could not be reached."
+msgstr "Não foi possível acessar a pesquisa na web."
+
+#: src/meeting/tool_search.rs
+msgid "Web search returned an invalid response."
+msgstr "A pesquisa na web retornou uma resposta inválida."
+
+#: src/meeting/tools.rs
+msgid "Failed to apply the memo edit."
+msgstr "Falha ao aplicar a edição das anotações."
+
+#: src/meeting/tools.rs
+msgid "Failed to apply the summary edit."
+msgstr "Falha ao aplicar a edição do resumo."
+
+#: src/meeting/tools.rs
+msgid "Failed to save the proposed memo edit."
+msgstr "Falha ao salvar a edição proposta para as anotações."
+
+#: src/meeting/tools.rs
+msgid "Failed to save the proposed summary edit."
+msgstr "Falha ao salvar a edição proposta para o resumo."
+
+#: src/meeting/tools.rs
+msgid "Proposed edit exceeds review limit."
+msgstr "A edição proposta excede o limite de revisão."
 
 #: src/meeting/upload.rs
 msgid "Drop to upload and transcribe audio"
 msgstr "Solte para enviar e transcrever o áudio"
+
+#: src/meeting/upload.rs
+msgid "Meetings are still starting. Try again in a moment."
+msgstr "Os serviços de reunião ainda estão iniciando. Tente de novo em instantes."
+
+#: src/meeting/upload.rs
+msgid "STT connection is not available. Please configure your speech-to-text provider."
+msgstr "A conexão com o serviço de transcrição não está disponível. Configure seu provedor de transcrição."
 
 #: src/meeting/upload.rs
 msgid "Upload Audio"
@@ -8340,6 +9930,14 @@ msgstr "alterar as configurações de bloqueio"
 msgid "Anarlog did not release the library before relaunch"
 msgstr "O Anarlog não liberou a biblioteca antes de reiniciar"
 
+#: src/platform/notifications.rs
+msgid "Started"
+msgstr "Já começou"
+
+#: src/platform/notifications.rs
+msgid "Starting soon"
+msgstr "Começa em breve"
+
 #: src/platform/permissions.rs
 msgid "Allow calendar access in System Settings"
 msgstr "Permita o acesso ao calendário nos Ajustes do Sistema"
@@ -8347,6 +9945,10 @@ msgstr "Permita o acesso ao calendário nos Ajustes do Sistema"
 #: src/platform/permissions.rs
 msgid "Audio media type unavailable"
 msgstr "Tipo de mídia de áudio indisponível"
+
+#: src/platform/permissions.rs
+msgid "Open your desktop's Sound settings and allow the microphone and PipeWire portal capture for Anarlog."
+msgstr "Abra as configurações de som do seu ambiente de desktop e permita que o Anarlog use o microfone e a captura pelo portal do PipeWire."
 
 #: src/platform/permissions.rs
 msgid "System audio recording denied in System Settings"
@@ -8365,12 +9967,12 @@ msgstr "Acesso ao microfone negado nos Ajustes do Sistema"
 #: src/platform/permissions.rs
 #: src/product/onboarding/view/sections.rs
 msgid "Device Control and Data Access"
-msgstr "Controle do Dispositivo e Acesso aos Dados"
+msgstr "Controle de Dispositivos e Acesso a Dados"
 
 #: src/platform/permissions.rs
 #: src/product/onboarding/view/sections.rs
 msgid "System & App Protection Override"
-msgstr "Exceção de Proteção do Sistema e de Apps"
+msgstr "Ignorar Proteção do Sistema e dos Apps"
 
 #: src/platform/shortcuts.rs
 msgid "Anarlog global shortcut"
@@ -8379,6 +9981,18 @@ msgstr "Atalho global do Anarlog"
 #: src/platform/shortcuts.rs
 msgid "Cancel Anarlog dictation"
 msgstr "Cancelar ditado do Anarlog"
+
+#: src/platform/shortcuts.rs
+msgid "Could not create desktop shortcut session: {error}"
+msgstr "Não foi possível criar a sessão de atalhos do ambiente de desktop: {error}"
+
+#: src/platform/shortcuts.rs
+msgid "Could not listen for global shortcuts: {error}"
+msgstr "Não foi possível monitorar os atalhos globais: {error}"
+
+#: src/platform/shortcuts.rs
+msgid "Could not watch desktop shortcut session: {error}"
+msgstr "Não foi possível acompanhar a sessão de atalhos do ambiente de desktop: {error}"
 
 #: src/platform/shortcuts.rs
 msgid "Dictate with Anarlog"
@@ -8409,6 +10023,10 @@ msgid "Timed out subscribing to desktop shortcut session closure."
 msgstr "O tempo para se inscrever no aviso de encerramento da sessão de atalhos do ambiente de desktop se esgotou."
 
 #: src/platform/shortcuts.rs
+msgid "Wayland global shortcut setup failed: {error}"
+msgstr "Falha ao configurar os atalhos globais no Wayland: {error}"
+
+#: src/platform/shortcuts.rs
 msgid "Your desktop did not keep the dictation shortcut active. Retry setup and approve all shortcuts in the system prompt."
 msgstr "Seu ambiente de desktop não manteve o atalho de ditado ativo. Tente configurar de novo e aprove todos os atalhos na solicitação do sistema."
 
@@ -8419,6 +10037,10 @@ msgstr "Seu ambiente de desktop não manteve o atalho de gravação de reuniões
 #: src/platform/shortcuts.rs
 msgid "Your desktop did not keep your active global shortcuts bound. Retry setup and approve all shortcuts in the system prompt."
 msgstr "Seu ambiente de desktop não manteve seus atalhos globais ativos. Tente configurar de novo e aprove todos os atalhos na solicitação do sistema."
+
+#: src/platform/system_settings.rs
+msgid "macOS did not change the Dock visibility."
+msgstr "O macOS não alterou a visibilidade no Dock."
 
 #: src/platform/tray/schedule.rs
 msgid "in {duration}"
@@ -8444,6 +10066,42 @@ msgstr "{minutes} min"
 msgid "{seconds}s"
 msgstr "{seconds} s"
 
+#: src/platform/updater.rs
+msgid "Another Anarlog update is holding the executable lock"
+msgstr "Outra atualização do Anarlog está bloqueando o executável"
+
+#: src/platform/updater.rs
+msgid "Close other Anarlog profiles before installing this update."
+msgstr "Feche os outros perfis do Anarlog antes de instalar esta atualização."
+
+#: src/platform/updater.rs
+msgid "The new app was not moved into place"
+msgstr "O novo app não foi movido para o local de instalação"
+
+#: src/platform/updater.rs
+msgid "The running app has no code signature to match"
+msgstr "O app em execução não tem uma assinatura de código para comparar"
+
+#: src/platform/updater.rs
+msgid "The update isn't signed as this app; it was not installed"
+msgstr "A assinatura da atualização não corresponde à deste app; ela não foi instalada"
+
+#: src/platform/updater.rs
+msgid "This app isn't running from its AppImage"
+msgstr "Este app não está sendo executado a partir do AppImage dele"
+
+#: src/platform/updater.rs
+msgid "This app isn't running from its app bundle"
+msgstr "Este app não está sendo executado a partir do pacote dele"
+
+#: src/platform/updater.rs
+msgid "This build can't update itself. Install the new version instead."
+msgstr "Esta compilação não consegue se atualizar. Instale a nova versão manualmente."
+
+#: src/platform/updater.rs
+msgid "This build doesn't update itself."
+msgstr "Esta compilação não se atualiza sozinha."
+
 #: src/platform/updater/deb.rs
 msgid "Authentication Required"
 msgstr "Autenticação necessária"
@@ -8452,13 +10110,29 @@ msgstr "Autenticação necessária"
 msgid "Enter your password to install the update:"
 msgstr "Digite sua senha para instalar a atualização:"
 
-#: src/product/account_view.rs
-msgid "/month"
-msgstr "/mês"
+#: src/platform/updater/deb.rs
+msgid "The update failed to install: authentication was cancelled"
+msgstr "Falha ao instalar a atualização: a autenticação foi cancelada"
 
-#: src/product/account_view.rs
-msgid "/person/month"
-msgstr "/pessoa/mês"
+#: src/platform/updater/deb.rs
+msgid "The update failed to install: no graphical authentication agent (polkit, zenity, or kdialog) or passwordless sudo is available; install a graphical authentication agent or update Anarlog using `apt`"
+msgstr "Falha ao instalar a atualização: não há um agente de autenticação gráfico (polkit, zenity ou kdialog) nem sudo sem senha disponível; instale um agente de autenticação gráfico ou atualize o Anarlog com `apt`"
+
+#: src/platform/updater/deb.rs
+msgid "The update failed to install: sudo policy does not permit running apt noninteractively; update Anarlog using `apt`"
+msgstr "Falha ao instalar a atualização: a política do sudo não permite executar o apt sem interação; atualize o Anarlog com `apt`"
+
+#: src/platform/updater/deb.rs
+msgid "The update failed to install: {reason}"
+msgstr "Falha ao instalar a atualização: {reason}"
+
+#: src/platform/updater/deb.rs
+msgid "The update failed to install: {reason} Run `sudo apt update`, then try the update again."
+msgstr "Falha ao instalar a atualização: {reason} Execute `sudo apt update` e tente atualizar de novo."
+
+#: src/platform/updater/deb.rs
+msgid "The update needs system packages apt can't install, so Anarlog stays on its current version ({reason}). Run `sudo apt update`, then try the update again."
+msgstr "A atualização precisa de pacotes do sistema que o apt não consegue instalar, então o Anarlog continua na versão atual ({reason}). Execute `sudo apt update` e tente atualizar de novo."
 
 #: src/product/account_view.rs
 msgid "Advanced AI context and web research"
@@ -8624,13 +10298,81 @@ msgstr "Transcrição ilimitada no dispositivo"
 msgid "Usage and audit visibility"
 msgstr "Visibilidade de uso e auditoria"
 
-#: src/product/account_view.rs
-msgid "or $140/person/year"
-msgstr "ou $140/pessoa/ano"
+#: src/product/cloud/auth.rs
+msgid "Could not continue sign in"
+msgstr "Não foi possível continuar o login"
+
+#: src/product/cloud/auth.rs
+msgid "Could not start sign in"
+msgstr "Não foi possível iniciar o login"
+
+#: src/product/cloud/auth.rs
+msgid "Invalid account claims"
+msgstr "Dados da conta inválidos"
+
+#: src/product/cloud/auth.rs
+msgid "Invalid auth route"
+msgstr "Rota de autenticação inválida"
+
+#: src/product/cloud/auth.rs
+msgid "Invalid refreshed session"
+msgstr "A sessão renovada é inválida"
+
+#: src/product/cloud/auth.rs
+msgid "Invalid sign-in callback"
+msgstr "Retorno de login inválido"
+
+#: src/product/cloud/auth.rs
+msgid "No sign-in request is pending"
+msgstr "Nenhuma solicitação de login pendente"
+
+#: src/product/cloud/auth.rs
+msgid "Secure credential storage is locked or unavailable. Unlock it and retry"
+msgstr "O armazenamento seguro de credenciais está bloqueado ou indisponível. Desbloqueie-o e tente de novo"
+
+#: src/product/cloud/auth.rs
+msgid "Session has no user"
+msgstr "A sessão não tem um usuário"
+
+#: src/product/cloud/auth.rs
+msgid "Sign-in code expired or was already used. Start sign-in again"
+msgstr "O código de login expirou ou já foi usado. Inicie o login de novo"
+
+#: src/product/cloud/auth.rs
+msgid "Sign-in request expired or belongs to another device"
+msgstr "A solicitação de login expirou ou pertence a outro dispositivo"
+
+#: src/product/cloud/auth.rs
+msgid "Sign-in request is no longer valid. Start sign-in again"
+msgstr "A solicitação de login não é mais válida. Inicie o login de novo"
+
+#: src/product/cloud/auth.rs
+msgid "Unexpected sign-in callback"
+msgstr "Retorno de login inesperado"
+
+#: src/product/cloud/auth.rs
+#: src/product/cloud/device_approval_view.rs
+msgid "A registered account is required"
+msgstr "É necessária uma conta registrada"
+
+#: src/product/cloud/auth.rs
+#: src/product/cloud/device_approval_view.rs
+msgid "Session expired"
+msgstr "A sessão expirou"
+
+#: src/product/cloud/auth.rs
+#: src/product/cloud/device_approval_view.rs
+msgid "Sign in again to renew this session"
+msgstr "Entre de novo para renovar esta sessão"
+
+#: src/product/cloud/auth.rs
+#: src/product/local/view.rs:643;
+msgid "Stored session is invalid. Sign out to clear it"
+msgstr "A sessão armazenada é inválida. Saia da conta para limpá-la"
 
 #: src/product/cloud/device_approval_view.rs
-msgid "A new device"
-msgstr "Um novo dispositivo"
+msgid "Another device is already reviewing this request."
+msgstr "Outro dispositivo já está analisando esta solicitação."
 
 #: src/product/cloud/device_approval_view.rs
 msgid "Approve new device?"
@@ -8639,6 +10381,14 @@ msgstr "Aprovar novo dispositivo?"
 #: src/product/cloud/device_approval_view.rs
 msgid "Check that {name} shows this code"
 msgstr "Verifique se {name} mostra este código"
+
+#: src/product/cloud/device_approval_view.rs
+msgid "Check this device's code before approving it"
+msgstr "Verifique o código deste dispositivo antes de aprová-lo"
+
+#: src/product/cloud/device_approval_view.rs
+msgid "Couldn't verify this device"
+msgstr "Não foi possível verificar este dispositivo"
 
 #: src/product/cloud/device_approval_view.rs
 msgid "New device approved"
@@ -8662,7 +10412,7 @@ msgstr "Aguardando {name} mostrar um código…"
 
 #: src/product/cloud/device_approval_view.rs
 msgid "{name} ({platform}) asked to sync at {time}."
-msgstr "{name} ({platform}) pediu para sincronizar às {time}."
+msgstr "{name} ({platform}) pediu para sincronizar (horário: {time})."
 
 #: src/product/cloud/device_approval_view.rs
 msgid "{name} ({platform}) asked to sync."
@@ -8670,11 +10420,60 @@ msgstr "{name} ({platform}) pediu para sincronizar."
 
 #: src/product/cloud/device_approval_view.rs
 msgid "{name} asked to sync at {time}."
-msgstr "{name} pediu para sincronizar às {time}."
+msgstr "{name} pediu para sincronizar (horário: {time})."
 
 #: src/product/cloud/device_approval_view.rs
 msgid "{name} asked to sync."
 msgstr "{name} pediu para sincronizar."
+
+#: src/product/cloud/device_approval_view.rs
+#: src/product/cloud/sync_view.rs
+msgid "Cloud request failed; retry when online"
+msgstr "Falha na solicitação à nuvem; tente de novo quando estiver on-line"
+
+#: src/product/cloud/device_approval_view.rs
+#: src/product/cloud/sync_view.rs
+msgid "Cloud response interrupted"
+msgstr "A resposta da nuvem foi interrompida"
+
+#: src/product/cloud/device_approval_view.rs
+#: src/product/cloud/sync_view.rs
+msgid "Secure credential storage is unavailable"
+msgstr "O armazenamento seguro de credenciais não está disponível"
+
+#: src/product/cloud/device_approval_view.rs
+#: src/product/cloud/sync_view.rs
+msgid "Set up encryption, import your recovery key, or approve this device"
+msgstr "Configure a criptografia, importe sua chave de recuperação ou aprove este dispositivo"
+
+#: src/product/cloud/device_approval_view.rs
+#: src/product/cloud/sync_view.rs
+msgid "Stored recovery key is invalid"
+msgstr "A chave de recuperação armazenada é inválida"
+
+#: src/product/cloud/device_approval_view.rs
+#: src/product/cloud/sync_view.rs
+msgid "This account does not have permission"
+msgstr "Esta conta não tem permissão"
+
+#: src/product/cloud/device_approval_view.rs
+#: src/product/cloud/sync_view.rs
+msgid "Too many requests. Please try again later"
+msgstr "Solicitações demais. Tente de novo mais tarde"
+
+#: src/product/cloud/device_approval_view.rs
+#: src/product/cloud/sync_view.rs
+msgid "Your session has expired. Sign in again"
+msgstr "Sua sessão expirou. Entre de novo"
+
+#: src/product/cloud/device_approval_view.rs
+#: src/product/cloud/sync_view.rs
+msgid "macOS could not access your recovery key"
+msgstr "O macOS não conseguiu acessar sua chave de recuperação"
+
+#: src/product/cloud/host.rs
+msgid "Could not write {path}: {error}"
+msgstr "Não foi possível gravar {path}: {error}"
 
 #: src/product/cloud/host.rs
 msgid "Import Anarlog recovery key"
@@ -8688,6 +10487,10 @@ msgstr "Salve sua chave de recuperação do Anarlog com segurança"
 msgid "Text files"
 msgstr "Arquivos de texto"
 
+#: src/product/cloud/integration.rs
+msgid "Calendar disconnect was not confirmed"
+msgstr "A desconexão do calendário não foi confirmada"
+
 #: src/product/cloud/panels.rs
 msgid "Accept invitation"
 msgstr "Aceitar convite"
@@ -8699,6 +10502,10 @@ msgstr "Solicitação de acesso"
 #: src/product/cloud/panels.rs
 msgid "Access request decision"
 msgstr "Decisão sobre a solicitação de acesso"
+
+#: src/product/cloud/panels.rs
+msgid "Add a comment"
+msgstr "Adicione um comentário"
 
 #: src/product/cloud/panels.rs
 msgid "Add a payment method"
@@ -8933,10 +10740,6 @@ msgid "Set up encryption"
 msgstr "Configurar criptografia"
 
 #: src/product/cloud/panels.rs
-msgid "Share meeting"
-msgstr "Compartilhar reunião"
-
-#: src/product/cloud/panels.rs
 msgid "Sharing URL slug"
 msgstr "Identificador da URL de compartilhamento"
 
@@ -8988,11 +10791,6 @@ msgstr "{label}? Isto altera o acesso ou o estado da conta. Os documentos locais
 msgid "{status} · {start}–{end} of {total}"
 msgstr "{status} · {start}–{end} de {total}"
 
-#: src/product/cloud/panels.rs
-#: src/product/sharing/comments.rs
-msgid "Add a comment"
-msgstr "Adicione um comentário"
-
 #: src/product/cloud/review.rs
 msgid "Original desktop summary is no longer available."
 msgstr "O resumo original do computador não está mais disponível."
@@ -9001,6 +10799,118 @@ msgstr "O resumo original do computador não está mais disponível."
 #: src/product/cloud/teams.rs
 msgid "Email unavailable. Invitation link copied instead"
 msgstr "E-mail indisponível. O link do convite foi copiado"
+
+#: src/product/cloud/sync.rs
+msgid "Could not read the sync preference"
+msgstr "Não foi possível ler a preferência de sincronização"
+
+#: src/product/cloud/sync.rs
+msgid "Could not save the sync preference"
+msgstr "Não foi possível salvar a preferência de sincronização"
+
+#: src/product/cloud/sync_view.rs
+msgid "A different recovery key already exists. It was not replaced"
+msgstr "Já existe uma chave de recuperação diferente. Ela não foi substituída"
+
+#: src/product/cloud/sync_view.rs
+msgid "Another device denied this request"
+msgstr "Outro dispositivo recusou esta solicitação"
+
+#: src/product/cloud/sync_view.rs
+msgid "Approval requested. Approve this device on an enrolled device, then retry"
+msgstr "Aprovação solicitada. Aprove este dispositivo em um dispositivo já registrado e tente de novo"
+
+#: src/product/cloud/sync_view.rs
+msgid "Approval was interrupted. Try again to get a new code"
+msgstr "A aprovação foi interrompida. Tente de novo para receber um novo código"
+
+#: src/product/cloud/sync_view.rs
+msgid "Choose a new recovery-key file; existing files are never overwritten"
+msgstr "Escolha um novo arquivo para a chave de recuperação; arquivos existentes nunca são sobrescritos"
+
+#: src/product/cloud/sync_view.rs
+msgid "Could not configure encrypted sync"
+msgstr "Não foi possível configurar a sincronização criptografada"
+
+#: src/product/cloud/sync_view.rs
+msgid "Could not persist recovery-key file"
+msgstr "Não foi possível gravar o arquivo da chave de recuperação de forma permanente"
+
+#: src/product/cloud/sync_view.rs
+msgid "Could not persist workspace membership"
+msgstr "Não foi possível salvar a participação no espaço de trabalho"
+
+#: src/product/cloud/sync_view.rs
+msgid "Could not protect this account. Try again."
+msgstr "Não foi possível proteger esta conta. Tente de novo."
+
+#: src/product/cloud/sync_view.rs
+msgid "Could not stage workspace changes; local data was retained"
+msgstr "Não foi possível preparar as alterações do espaço de trabalho; os dados locais foram mantidos"
+
+#: src/product/cloud/sync_view.rs
+msgid "Could not write recovery-key file"
+msgstr "Não foi possível gravar o arquivo da chave de recuperação"
+
+#: src/product/cloud/sync_view.rs
+msgid "Existing recovery key is damaged; export a backup before replacing"
+msgstr "A chave de recuperação existente está danificada; exporte um backup antes de substituí-la"
+
+#: src/product/cloud/sync_view.rs
+msgid "Invalid recovery key"
+msgstr "Chave de recuperação inválida"
+
+#: src/product/cloud/sync_view.rs
+msgid "Library belongs to another account. Connect this local library explicitly"
+msgstr "A biblioteca pertence a outra conta. Conecte esta biblioteca local explicitamente"
+
+#: src/product/cloud/sync_view.rs
+msgid "This account already uses another recovery key. Use the key from your first device."
+msgstr "Esta conta já usa outra chave de recuperação. Use a chave do seu primeiro dispositivo."
+
+#: src/product/cloud/sync_view.rs
+msgid "This version can no longer sync"
+msgstr "Esta versão não consegue mais sincronizar"
+
+#: src/product/cloud/sync_view.rs
+msgid "Waiting for workspace encryption approval"
+msgstr "Aguardando a aprovação da criptografia do espaço de trabalho"
+
+#: src/product/cloud/sync_view.rs
+msgid "Your plan's sync device limit is reached. Replace or remove another device to sync here."
+msgstr "Você atingiu o limite de dispositivos sincronizados do seu plano. Substitua ou remova outro dispositivo para sincronizar aqui."
+
+#: src/product/cloud/teams_view.rs
+msgid "Workspace request failed"
+msgstr "Falha na solicitação do espaço de trabalho"
+
+#: src/product/cloud/transport.rs
+msgid "Cloud endpoints require HTTPS (or loopback fixtures)"
+msgstr "Os endpoints da nuvem exigem HTTPS (ou endereços de loopback para testes)"
+
+#: src/product/cloud/transport.rs
+msgid "Cloud response exceeds size limit"
+msgstr "A resposta da nuvem excede o limite de tamanho"
+
+#: src/product/cloud/transport.rs
+msgid "Could not initialize cloud transport"
+msgstr "Não foi possível iniciar a comunicação com a nuvem"
+
+#: src/product/cloud/transport.rs
+msgid "Invalid authorization credential"
+msgstr "Credencial de autorização inválida"
+
+#: src/product/cloud/transport.rs
+msgid "Invalid cloud configuration"
+msgstr "Configuração da nuvem inválida"
+
+#: src/product/cloud/transport.rs
+msgid "Invalid identifier"
+msgstr "Identificador inválido"
+
+#: src/product/cloud/transport.rs
+msgid "Malformed cloud response"
+msgstr "Resposta da nuvem malformada"
 
 #: src/product/cloud/view.rs
 msgid "Both original documents remain intact. Publishing local changes replaces the reviewed web revision; newer edits produce another conflict."
@@ -9050,6 +10960,56 @@ msgstr "Salve ou cancele o formulário atual antes de mudar a seleção"
 msgid "{label}? Confirm this access or workspace change."
 msgstr "{label}? Confirme esta alteração de acesso ou do espaço de trabalho."
 
+#: src/product/crm.rs
+msgid "Failed to look up contacts in {provider}"
+msgstr "Falha ao procurar contatos no {provider}"
+
+#: src/product/local/calendar.rs
+msgid "Calendar connection was not completed"
+msgstr "A conexão do calendário não foi concluída"
+
+#: src/product/local/data.rs
+msgid "Choose CSV, Markdown, text, SRT, VTT or meeting JSON"
+msgstr "Escolha CSV, Markdown, texto, SRT, VTT ou JSON de reunião"
+
+#: src/product/local/data.rs
+msgid "Export contains unknown database columns; update the app before importing"
+msgstr "A exportação contém colunas de banco de dados desconhecidas; atualize o app antes de importar"
+
+#: src/product/local/data.rs
+msgid "Import exceeds transaction limit"
+msgstr "A importação excede o limite por operação"
+
+#: src/product/local/data.rs
+msgid "Import needs between 1 and 20,000 meetings"
+msgstr "A importação precisa ter entre 1 e 20.000 reuniões"
+
+#: src/product/local/data.rs
+msgid "No valid caption segments found"
+msgstr "Nenhum segmento de legenda válido encontrado"
+
+#: src/product/local/data.rs
+msgid "Transcript must be text or segments; original file is unchanged"
+msgstr "A transcrição precisa ser texto ou segmentos; o arquivo original não foi alterado"
+
+#: src/product/local/data.rs
+msgid "Transcript segment lacks text"
+msgstr "Um segmento da transcrição não tem texto"
+
+#: src/product/local/data.rs
+msgid "Unknown canonical export version"
+msgstr "Versão desconhecida da exportação canônica"
+
+#: src/product/local/data.rs
+#: src/product/local/imports.rs
+msgid "Import exceeds 20 MB per file or 100 MB total"
+msgstr "A importação passa de 20 MB por arquivo ou de 100 MB no total"
+
+#: src/product/local/data.rs
+#: src/product/local/imports.rs
+msgid "Select between 1 and 1,000 files"
+msgstr "Selecione entre 1 e 1.000 arquivos"
+
 #: src/product/local/developers.rs
 msgid "An existing file at {path} is not managed by this Anarlog build (for example, an older CLI install). Replace it to upgrade while keeping the existing file as a backup."
 msgstr "Um arquivo existente em {path} não é gerenciado por esta compilação do Anarlog (por exemplo, uma instalação antiga da CLI). Substitua-o para atualizar e manter o arquivo existente como backup."
@@ -9065,6 +11025,22 @@ msgstr "Outro {exe_name} em {shadow} aparece antes de {path} no PATH. Remova-o o
 #: src/product/local/developers.rs
 msgid "Bundled CLI installation is not yet available on this platform."
 msgstr "A instalação da CLI incluída ainda não está disponível nesta plataforma."
+
+#: src/product/local/developers.rs
+msgid "Failed to inspect the installed command at {path}: {error}"
+msgstr "Falha ao inspecionar o comando instalado em {path}: {error}"
+
+#: src/product/local/developers.rs
+msgid "Failed to inspect {path}: {error}"
+msgstr "Falha ao inspecionar {path}: {error}"
+
+#: src/product/local/developers.rs
+msgid "Failed to read {path}: {error}"
+msgstr "Falha ao ler {path}: {error}"
+
+#: src/product/local/developers.rs
+msgid "Failed to resolve the managed CLI at {path}: {error}"
+msgstr "Falha ao localizar a CLI gerenciada em {path}: {error}"
 
 #: src/product/local/developers.rs
 msgid "Install the command at {path} and add it to your user PATH."
@@ -9087,12 +11063,24 @@ msgid "The CLI is not included in this build of Anarlog."
 msgstr "A CLI não está incluída nesta compilação do Anarlog."
 
 #: src/product/local/developers_view.rs
+msgid "Sign in to manage Cloud API & Connectors."
+msgstr "Entre para gerenciar a Cloud API e os conectores."
+
+#: src/product/local/developers_view.rs
+msgid "The signed-in account changed during the request."
+msgstr "A conta conectada mudou durante a solicitação."
+
+#: src/product/local/developers_view.rs
 msgid "{command} replaced; previous file kept at {path}"
 msgstr "{command} foi substituído; o arquivo anterior foi mantido em {path}"
 
 #: src/product/local/developers_view.rs
 msgid "{message} Previous file kept at {path}."
 msgstr "{message} O arquivo anterior foi mantido em {path}."
+
+#: src/product/local/imports_view.rs
+msgid "Reconnect {provider} to keep importing"
+msgstr "Reconecte {provider} para continuar importando"
 
 #: src/product/local/imports_view.rs
 msgid "{provider} connections aren't available in this version of Anarlog yet. Use files instead."
@@ -9105,6 +11093,14 @@ msgstr "Ativo"
 #: src/product/local/mod.rs
 msgid "Allow access"
 msgstr "Permitir acesso"
+
+#: src/product/local/mod.rs
+msgid "Batch transcription with on-device speaker labels for 25 European languages."
+msgstr "Transcrição em lote com identificação de falantes no dispositivo para 25 idiomas europeus."
+
+#: src/product/local/mod.rs
+msgid "Broad coverage of languages."
+msgstr "Ampla cobertura de idiomas."
 
 #: src/product/local/mod.rs
 msgid "Calendar account"
@@ -9147,8 +11143,12 @@ msgid "Disconnect account"
 msgstr "Desconectar conta"
 
 #: src/product/local/mod.rs
-msgid "Export meeting"
-msgstr "Exportar reunião"
+msgid "English and European languages."
+msgstr "Inglês e idiomas europeus."
+
+#: src/product/local/mod.rs
+msgid "English only. Works best for English."
+msgstr "Somente inglês. Funciona melhor em inglês."
 
 #: src/product/local/mod.rs
 msgid "Export your summary, memo and transcript. Canonical JSON preserves unknown document nodes and original transcript data."
@@ -9175,8 +11175,20 @@ msgid "In use"
 msgstr "Em uso"
 
 #: src/product/local/mod.rs
+msgid "Multilingual batch transcription."
+msgstr "Transcrição multilíngue em lote."
+
+#: src/product/local/mod.rs
 msgid "Not downloaded"
 msgstr "Não baixado"
+
+#: src/product/local/mod.rs
+msgid "Realtime transcription built into macOS 26."
+msgstr "Transcrição em tempo real integrada ao macOS 26."
+
+#: src/product/local/mod.rs
+msgid "Realtime transcription for 25 European languages."
+msgstr "Transcrição em tempo real para 25 idiomas europeus."
 
 #: src/product/local/mod.rs
 msgid "Running"
@@ -9236,25 +11248,92 @@ msgid "Downloaded"
 msgstr "Baixado"
 
 #: src/product/local/models.rs
+msgid "Download the model with Add model before starting it"
+msgstr "Baixe o modelo com Adicionar modelo antes de iniciá-lo"
+
+#: src/product/local/models.rs
+msgid "Finish the active recording before changing or resetting this model"
+msgstr "Conclua a gravação ativa antes de trocar ou redefinir este modelo"
+
+#: src/product/local/models.rs
+msgid "Finish the active recording before deleting this model"
+msgstr "Conclua a gravação ativa antes de excluir este modelo"
+
+#: src/product/local/models.rs
 msgid "Not available in this build"
 msgstr "Não disponível nesta compilação"
 
 #: src/product/local/models.rs
+msgid "On-device Whisper can't run on this computer: {message}"
+msgstr "O Whisper no dispositivo não pode ser executado neste computador: {message}"
+
+#: src/product/local/models.rs
+msgid "On-device Whisper can't run on this computer: {message} Choose a cloud transcription provider instead"
+msgstr "O Whisper no dispositivo não pode ser executado neste computador: {message} Escolha um provedor de transcrição na nuvem"
+
+#: src/product/local/models.rs
 msgid "Unavailable on this platform"
 msgstr "Indisponível nesta plataforma"
+
+#: src/product/local/models.rs
+msgid "Unknown or unsupported model"
+msgstr "Modelo desconhecido ou sem suporte"
 
 #: src/product/local/view.rs
 msgid "AUDIO"
 msgstr "ÁUDIO"
 
 #: src/product/local/view.rs
+msgid "Apple Speech asset install timed out."
+msgstr "A instalação dos recursos do Apple Speech excedeu o tempo limite."
+
+#: src/product/local/view.rs
+msgid "Apple Speech can only install languages added in System Settings."
+msgstr "O Apple Speech só pode instalar idiomas adicionados nos Ajustes do Sistema."
+
+#: src/product/local/view.rs
+msgid "Apple Speech can only transcribe languages added in System Settings; none of yours are supported."
+msgstr "O Apple Speech só pode transcrever idiomas adicionados nos Ajustes do Sistema; nenhum dos seus é compatível."
+
+#: src/product/local/view.rs
+msgid "Apple Speech does not support this language."
+msgstr "O Apple Speech não é compatível com este idioma."
+
+#: src/product/local/view.rs
+msgid "Background writes did not finish in time; try again once the transfer completes."
+msgstr "As gravações de dados em segundo plano não terminaram a tempo; tente de novo quando a transferência terminar."
+
+#: src/product/local/view.rs
+msgid "Calendar connection discovery failed"
+msgstr "Falha ao procurar as conexões de calendário"
+
+#: src/product/local/view.rs
+msgid "Couldn't download this on-device model. Check your internet connection and try again."
+msgstr "Não foi possível baixar este modelo no dispositivo. Verifique sua conexão com a internet e tente de novo."
+
+#: src/product/local/view.rs
+msgid "Finish the recording before changing models"
+msgstr "Conclua a gravação antes de trocar de modelo"
+
+#: src/product/local/view.rs
 msgid "OTHERS"
 msgstr "OUTRAS"
 
 #: src/product/local/view.rs
-#: src/product/service_view.rs
-msgid "Loading…"
-msgstr "Carregando…"
+msgid "Sign in to connect a calendar"
+msgstr "Entre para conectar um calendário"
+
+#: src/product/local/view.rs
+msgid "Title save failed."
+msgstr "Falha ao salvar o título."
+
+#: src/product/local/whisper.rs
+msgid "Could not load the whisper.cpp model: {error}"
+msgstr "Não foi possível carregar o modelo do whisper.cpp: {error}"
+
+#: src/product/local/whisper.rs
+msgid "Invalid local transcription model: Model file is unavailable: {error}"
+msgstr "Modelo de transcrição local inválido: o arquivo do modelo está indisponível: {error}"
 
 #: src/product/local/whisper.rs
 msgid "Requires a processor with AVX2."
@@ -9512,15 +11591,15 @@ msgstr "Vietnamita"
 
 #: src/product/mod.rs
 msgid "Finish the current operation or restore form edits before changing pages."
-msgstr "Conclua a operação atual ou restaure as edições do formulário antes de mudar de página."
+msgstr "Conclua a operação atual ou descarte as edições do formulário antes de mudar de página."
 
 #: src/product/mod.rs
 msgid "Save or restore provider edits before changing pages."
-msgstr "Salve ou restaure as edições do provedor antes de mudar de página."
+msgstr "Salve ou descarte as edições do provedor antes de mudar de página."
 
 #: src/product/mod.rs
 msgid "Save or restore your edits and wait for pending work before leaving."
-msgstr "Salve ou restaure suas edições e espere o trabalho pendente terminar antes de sair."
+msgstr "Salve ou descarte suas edições e espere o trabalho pendente terminar antes de sair."
 
 #: src/product/mod.rs
 msgid "Search settings"
@@ -9580,6 +11659,14 @@ msgid "API key removed."
 msgstr "Chave de API removida."
 
 #: src/product/providers.rs
+msgid "Anarlog couldn't check your current ChatGPT connection, so it didn't sign out of that sign-in."
+msgstr "O Anarlog não conseguiu verificar sua conexão atual com o ChatGPT, então não encerrou a sessão desse login."
+
+#: src/product/providers.rs
+msgid "Anarlog signed out of that ChatGPT sign-in."
+msgstr "O Anarlog encerrou a sessão desse login do ChatGPT."
+
+#: src/product/providers.rs
 msgid "Anarlog uses your API key to list models at {host}. During and after recording, {provider} receives audio, language and hints such as the meeting title, participant names and dictionary terms."
 msgstr "O Anarlog usa sua chave de API para listar modelos em {host}. Durante e após a gravação, {provider} recebe o áudio, o idioma e informações de contexto, como o título da reunião, os nomes dos participantes e os termos do dicionário."
 
@@ -9588,8 +11675,48 @@ msgid "Anarlog uses your API key to list models at {host}. {provider} receives c
 msgstr "O Anarlog usa sua chave de API para listar modelos em {host}. {provider} recebe o contexto do chat ou dos resumos, incluindo mensagens, notas, transcrições, participantes e termos do dicionário. As ferramentas do chat também podem enviar outras reuniões, contatos e eventos do calendário."
 
 #: src/product/providers.rs
+msgid "Apple Intelligence is currently unavailable."
+msgstr "A Apple Intelligence está indisponível no momento."
+
+#: src/product/providers.rs
+msgid "Apple Intelligence model is still downloading."
+msgstr "O modelo da Apple Intelligence ainda está sendo baixado."
+
+#: src/product/providers.rs
+msgid "Authorization was declined. Try connecting again."
+msgstr "A autorização foi recusada. Tente conectar de novo."
+
+#: src/product/providers.rs
+msgid "ChatGPT didn't confirm Anarlog was signed out of that sign-in. You can remove Anarlog in that account's ChatGPT Settings."
+msgstr "O ChatGPT não confirmou o encerramento da sessão desse login do Anarlog. Você pode remover o Anarlog nas configurações do ChatGPT dessa conta."
+
+#: src/product/providers.rs
+msgid "ChatGPT didn't confirm Anarlog was signed out of that sign-in. Your current ChatGPT connection is unchanged."
+msgstr "O ChatGPT não confirmou o encerramento da sessão desse login do Anarlog. Sua conexão atual com o ChatGPT não mudou."
+
+#: src/product/providers.rs
+msgid "ChatGPT didn't confirm your account. Try connecting again."
+msgstr "O ChatGPT não confirmou sua conta. Tente conectar de novo."
+
+#: src/product/providers.rs
+msgid "ChatGPT didn't finish registering Anarlog. Try connecting again."
+msgstr "O ChatGPT não concluiu o registro do Anarlog. Tente conectar de novo."
+
+#: src/product/providers.rs
+msgid "ChatGPT didn't grant ongoing access. Try connecting again."
+msgstr "O ChatGPT não concedeu acesso contínuo. Tente conectar de novo."
+
+#: src/product/providers.rs
+msgid "ChatGPT returned a different app registration. Try connecting again."
+msgstr "O ChatGPT retornou o registro de outro app. Tente conectar de novo."
+
+#: src/product/providers.rs
 msgid "ChatGPT sign-in cancelled. {outcome}"
 msgstr "Login do ChatGPT cancelado. {outcome}"
+
+#: src/product/providers.rs
+msgid "ChatGPT's account confirmation didn't verify. Try connecting again."
+msgstr "Não foi possível verificar a confirmação de conta do ChatGPT. Tente conectar de novo."
 
 #: src/product/providers.rs
 msgid "Checking Apple Intelligence availability…"
@@ -9612,12 +11739,20 @@ msgid "Clear saved credential"
 msgstr "Remover credencial salva"
 
 #: src/product/providers.rs
-msgid "Connect {name}"
-msgstr "Conectar {name}"
-
-#: src/product/providers.rs
 msgid "Connect {name} below to use this subscription."
 msgstr "Conecte {name} abaixo para usar esta assinatura."
+
+#: src/product/providers.rs
+msgid "Connected ChatGPT, but Anarlog couldn't check its previous ChatGPT connection, so it may still be signed in there."
+msgstr "O ChatGPT foi conectado, mas o Anarlog não conseguiu verificar a conexão anterior com o ChatGPT e pode ainda estar conectado a ela."
+
+#: src/product/providers.rs
+msgid "Connected ChatGPT, but Anarlog couldn't confirm it signed out of the previous ChatGPT account. You can remove Anarlog in that account's ChatGPT Settings."
+msgstr "O ChatGPT foi conectado, mas o Anarlog não conseguiu confirmar que saiu da conta anterior do ChatGPT. Você pode remover o Anarlog nas configurações do ChatGPT dessa conta."
+
+#: src/product/providers.rs
+msgid "Connected ChatGPT, but ChatGPT didn't confirm Anarlog was signed out of the previous connection."
+msgstr "O ChatGPT foi conectado, mas não confirmou que o Anarlog saiu da conexão anterior."
 
 #: src/product/providers.rs
 msgid "Connected as {label}."
@@ -9636,10 +11771,6 @@ msgid "Connected {name} subscription."
 msgstr "Assinatura do {name} conectada."
 
 #: src/product/providers.rs
-msgid "Connecting…"
-msgstr "Conectando…"
-
-#: src/product/providers.rs
 msgid "Continue as {label}"
 msgstr "Continuar como {label}"
 
@@ -9648,12 +11779,48 @@ msgid "Continue with {name}"
 msgstr "Continuar com {name}"
 
 #: src/product/providers.rs
+msgid "Could not connect your ChatGPT plan."
+msgstr "Não foi possível conectar seu plano do ChatGPT."
+
+#: src/product/providers.rs
+msgid "Could not start GitHub Copilot login."
+msgstr "Não foi possível iniciar o login do GitHub Copilot."
+
+#: src/product/providers.rs
+msgid "Could not start Grok login."
+msgstr "Não foi possível iniciar o login do Grok."
+
+#: src/product/providers.rs
 msgid "Could not use the selected model: {error}"
 msgstr "Não foi possível usar o modelo selecionado: {error}"
 
 #: src/product/providers.rs
 msgid "Couldn't download {label}: {error}"
 msgstr "Não foi possível baixar {label}: {error}"
+
+#: src/product/providers.rs
+msgid "Couldn't read the system keyring. Nothing was changed."
+msgstr "Não foi possível ler o chaveiro do sistema. Nada foi alterado."
+
+#: src/product/providers.rs
+msgid "Couldn't remove the API key from the system keyring, so Anarlog can still use it. Press Remove key to try again."
+msgstr "Não foi possível remover a chave de API do chaveiro do sistema, então o Anarlog ainda pode usá-la. Pressione Remover chave para tentar de novo."
+
+#: src/product/providers.rs
+msgid "Couldn't remove the Google sign-in: {error}"
+msgstr "Não foi possível remover o login do Google: {error}"
+
+#: src/product/providers.rs
+msgid "Couldn't save the API key to the system keyring. Nothing was changed."
+msgstr "Não foi possível salvar a chave de API no chaveiro do sistema. Nada foi alterado."
+
+#: src/product/providers.rs
+msgid "Couldn't save the model list: {error}"
+msgstr "Não foi possível salvar a lista de modelos: {error}"
+
+#: src/product/providers.rs
+msgid "Couldn't start ChatGPT sign-in on this computer: {error}"
+msgstr "Não foi possível iniciar o login do ChatGPT neste computador: {error}"
 
 #: src/product/providers.rs
 msgid "Disconnected {name} in Anarlog, but {name} didn't confirm the sign-out. You can remove Anarlog in {name} Settings."
@@ -9668,12 +11835,20 @@ msgid "Download this model before selecting it."
 msgstr "Baixe este modelo antes de selecioná-lo."
 
 #: src/product/providers.rs
+msgid "Enable Apple Intelligence in System Settings."
+msgstr "Ative a Apple Intelligence nos Ajustes do Sistema."
+
+#: src/product/providers.rs
 msgid "Enter a base URL."
 msgstr "Digite uma URL base."
 
 #: src/product/providers.rs
 msgid "Enter a model and press Return to use this provider."
 msgstr "Digite um modelo e pressione Return para usar este provedor."
+
+#: src/product/providers.rs
+msgid "Enter a provider ID and model name."
+msgstr "Digite um ID de provedor e um nome de modelo."
 
 #: src/product/providers.rs
 msgid "Enter an API key."
@@ -9696,6 +11871,26 @@ msgid "Gateway saved. Enter its virtual key if it needs one; a key saved for ano
 msgstr "Gateway salvo. Digite a chave virtual dele se for necessária; uma chave salva para outro gateway nunca é enviada para cá."
 
 #: src/product/providers.rs
+msgid "GitHub Copilot authorization failed."
+msgstr "Falha na autorização do GitHub Copilot."
+
+#: src/product/providers.rs
+msgid "GitHub did not grant Copilot access. Check your subscription and sign in again."
+msgstr "O GitHub não concedeu acesso ao Copilot. Verifique sua assinatura e entre de novo."
+
+#: src/product/providers.rs
+msgid "Grok authorization failed."
+msgstr "Falha na autorização do Grok."
+
+#: src/product/providers.rs
+msgid "Intelligence saved an OpenRouter key meanwhile, so nothing was changed. Press Save again to keep a separate key for Voice."
+msgstr "Nesse meio-tempo, uma chave do OpenRouter foi salva em Inteligência, então nada foi alterado. Pressione Salvar de novo para manter uma chave separada para Voz."
+
+#: src/product/providers.rs
+msgid "Invalid provider URL"
+msgstr "URL do provedor inválida"
+
+#: src/product/providers.rs
 msgid "Key saved. Voice also uses this key and region."
 msgstr "Chave salva. Voz também usa esta chave e esta região."
 
@@ -9706,6 +11901,22 @@ msgstr "Lista"
 #: src/product/providers.rs
 msgid "Model file saved. Meetings are transcribed on this device after recording."
 msgstr "Arquivo do modelo salvo. As reuniões são transcritas neste dispositivo após a gravação."
+
+#: src/product/providers.rs
+msgid "Model filename is not valid UTF-8"
+msgstr "O nome do arquivo do modelo não é UTF-8 válido"
+
+#: src/product/providers.rs
+msgid "Model path is not valid UTF-8"
+msgstr "O caminho do modelo não é UTF-8 válido"
+
+#: src/product/providers.rs
+msgid "Model path must be absolute"
+msgstr "O caminho do modelo precisa ser absoluto"
+
+#: src/product/providers.rs
+msgid "Model path must point to a file"
+msgstr "O caminho do modelo precisa apontar para um arquivo"
 
 #: src/product/providers.rs
 msgid "Model providers"
@@ -9724,8 +11935,16 @@ msgid "Paste a valid Kimi Code API key."
 msgstr "Cole uma chave de API válida do Kimi Code."
 
 #: src/product/providers.rs
+msgid "Paste a valid authorization code to continue."
+msgstr "Cole um código de autorização válido para continuar."
+
+#: src/product/providers.rs
 msgid "Paste the 127.0.0.1 redirect URL"
 msgstr "Cole a URL de redirecionamento 127.0.0.1"
+
+#: src/product/providers.rs
+msgid "Paste the authorization code to continue."
+msgstr "Cole o código de autorização para continuar."
 
 #: src/product/providers.rs
 msgid "Paste the coding API key from your Kimi Code membership."
@@ -9754,10 +11973,6 @@ msgstr "Provedor salvo. As chaves de API ficam armazenadas no chaveiro do sistem
 #: src/product/providers.rs
 msgid "Reasoning effort saved."
 msgstr "Nível de raciocínio salvo."
-
-#: src/product/providers.rs
-msgid "Reconnect {name}"
-msgstr "Reconectar {name}"
 
 #: src/product/providers.rs
 msgid "Reconnect {name} to resume summaries and chat."
@@ -9800,12 +12015,36 @@ msgid "Saving {name} credentials…"
 msgstr "Salvando as credenciais do {name}…"
 
 #: src/product/providers.rs
+msgid "Select a whisper.cpp .bin or transcribe.cpp .gguf model"
+msgstr "Selecione um modelo .bin do whisper.cpp ou .gguf do transcribe.cpp"
+
+#: src/product/providers.rs
 msgid "Session expired ({reason}). Reconnect {name} to keep using it."
 msgstr "A sessão expirou ({reason}). Reconecte {name} para continuar usando."
 
 #: src/product/providers.rs
 msgid "Session expired. Reconnect {name} below."
 msgstr "A sessão expirou. Reconecte {name} abaixo."
+
+#: src/product/providers.rs
+msgid "Settings couldn't be updated, and another API key was saved meanwhile. That key was kept; press Save to replace it."
+msgstr "Não foi possível atualizar as configurações e, enquanto isso, outra chave de API foi salva. Essa chave foi mantida; pressione Salvar para substituí-la."
+
+#: src/product/providers.rs
+msgid "Settings couldn't be updated, and the API key is no longer in the system keyring. Press Save to try again."
+msgstr "Não foi possível atualizar as configurações, e a chave de API não está mais no chaveiro do sistema. Pressione Salvar para tentar de novo."
+
+#: src/product/providers.rs
+msgid "Settings couldn't be updated, and the system keyring couldn't be checked, so it may still hold the new API key. Press Save to try again."
+msgstr "Não foi possível atualizar as configurações nem verificar o chaveiro do sistema, então ele ainda pode conter a nova chave de API. Pressione Salvar para tentar de novo."
+
+#: src/product/providers.rs
+msgid "Settings couldn't be updated, so the API key was not removed. Press Remove key to try again."
+msgstr "Não foi possível atualizar as configurações, então a chave de API não foi removida. Pressione Remover chave para tentar de novo."
+
+#: src/product/providers.rs
+msgid "Settings couldn't be updated, so the API key was not saved and the previous key was kept. Press Save to try again."
+msgstr "Não foi possível atualizar as configurações, então a chave de API não foi salva e a chave anterior foi mantida. Pressione Salvar para tentar de novo."
 
 #: src/product/providers.rs
 msgid "Sign in with ChatGPT Plus or Pro in your browser, then paste the localhost redirect URL below."
@@ -9828,8 +12067,48 @@ msgid "Sign in with your Claude account in your browser. After you authorize, co
 msgstr "Entre com sua conta do Claude no navegador. Depois de autorizar, copie o código e cole abaixo."
 
 #: src/product/providers.rs
+msgid "Sign-in timed out. Try connecting again."
+msgstr "O login excedeu o tempo limite. Tente conectar de novo."
+
+#: src/product/providers.rs
+msgid "Sign-in was declined or failed."
+msgstr "O login foi recusado ou falhou."
+
+#: src/product/providers.rs
 msgid "The model list shows what your key's guardrails, privacy and region settings allow. For a regional workspace, set {eu_url} or {us_url} as the base URL under ⋯ before entering your key. {provider} and the model's provider receive chat or summary context, including messages, notes, transcripts, participants and dictionary terms."
 msgstr "A lista de modelos mostra o que as proteções e as configurações de privacidade e região da sua chave permitem. Para um espaço de trabalho regional, defina {eu_url} ou {us_url} como URL base em ⋯ antes de digitar sua chave. {provider} e o provedor do modelo recebem o contexto do chat ou dos resumos, incluindo mensagens, notas, transcrições, participantes e termos do dicionário."
+
+#: src/product/providers.rs
+msgid "The new API key is in the system keyring, but settings did not update. Press Save to finish."
+msgstr "A nova chave de API está no chaveiro do sistema, mas as configurações não foram atualizadas. Pressione Salvar para concluir."
+
+#: src/product/providers.rs
+msgid "The provider returned an invalid sign-in URL."
+msgstr "O provedor retornou uma URL de login inválida."
+
+#: src/product/providers.rs
+msgid "The selected file is not a valid GGUF model"
+msgstr "O arquivo selecionado não é um modelo GGUF válido"
+
+#: src/product/providers.rs
+msgid "This Mac does not support Apple Intelligence."
+msgstr "Este Mac não é compatível com a Apple Intelligence."
+
+#: src/product/providers.rs
+msgid "This model requires Apple Silicon; choose a cloud transcription provider on this platform"
+msgstr "Este modelo requer Apple Silicon; escolha um provedor de transcrição na nuvem nesta plataforma"
+
+#: src/product/providers.rs
+msgid "This sign-in code expired. Start connecting again."
+msgstr "Este código de login expirou. Inicie a conexão de novo."
+
+#: src/product/providers.rs
+msgid "This sign-in expired. Try connecting again."
+msgstr "Este login expirou. Tente conectar de novo."
+
+#: src/product/providers.rs
+msgid "Use HTTPS, or HTTP on a local network, without embedded credentials."
+msgstr "Use HTTPS, ou HTTP em uma rede local, sem credenciais incorporadas."
 
 #: src/product/providers.rs
 msgid "Use another account"
@@ -9892,8 +12171,16 @@ msgid "Wait for the current change to finish, then choose the model again."
 msgstr "Espere a alteração atual terminar e escolha o modelo de novo."
 
 #: src/product/providers.rs
+msgid "Your current ChatGPT connection is unchanged."
+msgstr "Sua conexão atual com o ChatGPT não mudou."
+
+#: src/product/providers.rs
+msgid "transcribe.cpp GGUF models are not supported yet. Select a whisper.cpp .bin model instead"
+msgstr "Os modelos GGUF do transcribe.cpp ainda não têm suporte. Selecione um modelo .bin do whisper.cpp"
+
+#: src/product/providers.rs
 msgid "{error}. Draft retained; reload to resolve a concurrent change."
-msgstr "{error}. Rascunho mantido; recarregue para resolver uma alteração simultânea."
+msgstr "Rascunho mantido; recarregue para resolver uma alteração simultânea ({error})."
 
 #: src/product/providers.rs
 msgid "{label} didn't start downloading. Try again."
@@ -9921,12 +12208,11 @@ msgstr "Chave de API do {provider}"
 
 #: src/product/providers.rs
 msgid "{reason}. Reconnect {name} to resume summaries and chat."
-msgstr "{reason}. Reconecte {name} para retomar os resumos e o chat."
+msgstr "Reconecte {name} para retomar os resumos e o chat ({reason})."
 
-#: src/product/providers.rs
-#: src/product/sharing/shared_note.rs
-msgid "Saving…"
-msgstr "Salvando…"
+#: src/product/providers/antigravity.rs
+msgid "Anarlog couldn't check Google Antigravity. Try again."
+msgstr "O Anarlog não conseguiu verificar o Google Antigravity. Tente de novo."
 
 #: src/product/providers/antigravity.rs
 msgid "Anarlog downloads Google's agent, version {version}, from dl.google.com: {size} MB, {unpacked} MB once unpacked. An antigravity-acp on your PATH is used instead when there is one."
@@ -9977,10 +12263,6 @@ msgid "Signed in. Models from your plan: {names}."
 msgstr "Login concluído. Modelos do seu plano: {names}."
 
 #: src/product/providers/antigravity.rs
-msgid "Signing out…"
-msgstr "Saindo da conta…"
-
-#: src/product/providers/antigravity.rs
 msgid "Uses Google's agent that Anarlog downloaded."
 msgstr "Usa o agente do Google que o Anarlog baixou."
 
@@ -9991,6 +12273,10 @@ msgstr "Usa os modelos Gemini do seu plano Google AI por meio do agente Antigrav
 #: src/product/providers/antigravity.rs
 msgid "Uses the antigravity-acp on your PATH."
 msgstr "Usa o antigravity-acp do seu PATH."
+
+#: src/product/providers/antigravity.rs:402;
+msgid "Google doesn't publish Google Antigravity for this computer."
+msgstr "O Google não oferece o Google Antigravity para este computador."
 
 #: src/product/service_view.rs
 msgid "Cancel operation"
@@ -10020,6 +12306,14 @@ msgstr "O serviço alterou este formulário. Suas edições foram mantidas; desc
 msgid "{operation}…"
 msgstr "{operation}…"
 
+#: src/product/settings.rs
+msgid "Preference exceeds 512 KiB"
+msgstr "A preferência passa de 512 KiB"
+
+#: src/product/settings.rs
+msgid "This device preference also has a synced row. Resolve its ownership before saving."
+msgstr "Esta preferência do dispositivo também tem um registro sincronizado. Resolva qual dos dois vale antes de salvar."
+
 #: src/product/sharing/comments.rs
 msgid "Add a comment…"
 msgstr "Adicione um comentário…"
@@ -10027,6 +12321,14 @@ msgstr "Adicione um comentário…"
 #: src/product/sharing/comments.rs
 msgid "Close comments"
 msgstr "Fechar comentários"
+
+#: src/product/sharing/comments.rs
+msgid "Comment cannot be empty"
+msgstr "O comentário não pode ficar vazio"
+
+#: src/product/sharing/comments.rs
+msgid "Comment exceeds 16 KB limit"
+msgstr "O comentário excede o limite de 16 KB"
 
 #: src/product/sharing/comments.rs
 msgid "Comments must be 16 KB or shorter."
@@ -10068,9 +12370,53 @@ msgstr "Escreva um comentário antes de publicar."
 msgid "You · {time}"
 msgstr "Você · {time}"
 
+#: src/product/sharing/popover.rs
+msgid "Could not create {path}: {error}"
+msgstr "Não foi possível criar {path}: {error}"
+
+#: src/product/sharing/resource_dialog.rs
+msgid "A note in this folder cannot be shared"
+msgstr "Uma nota nesta pasta não pode ser compartilhada"
+
+#: src/product/sharing/resource_dialog.rs
+msgid "A note in this folder has a path that can't be shared"
+msgstr "Uma nota nesta pasta tem um caminho que não pode ser compartilhado"
+
+#: src/product/sharing/resource_dialog.rs
+msgid "Cannot read this folder"
+msgstr "Não foi possível ler esta pasta"
+
+#: src/product/sharing/resource_dialog.rs
+msgid "Cannot read this template"
+msgstr "Não foi possível ler este template"
+
 #: src/product/sharing/resource_dialog.rs
 msgid "Shared resource request failed"
 msgstr "Falha na solicitação do recurso compartilhado"
+
+#: src/product/sharing/resource_dialog.rs
+msgid "This automation no longer exists"
+msgstr "Esta automação não existe mais"
+
+#: src/product/sharing/resource_dialog.rs
+msgid "This item is too large to share"
+msgstr "Este item é grande demais para ser compartilhado"
+
+#: src/product/sharing/resource_dialog.rs
+msgid "This shared folder is invalid"
+msgstr "Esta pasta compartilhada é inválida"
+
+#: src/product/sharing/resource_dialog.rs
+msgid "This template no longer exists"
+msgstr "Este template não existe mais"
+
+#: src/product/sharing/shared_library.rs
+msgid "A note in this shared folder is nested too deeply to import"
+msgstr "Uma nota nesta pasta compartilhada está em um nível de subpastas profundo demais para ser importada"
+
+#: src/product/sharing/shared_library.rs
+msgid "Automations are limited to 100 workflows"
+msgstr "As automações são limitadas a 100 fluxos de trabalho"
 
 #: src/product/sharing/shared_library.rs
 msgid "SHARED WITH ME"
@@ -10079,6 +12425,14 @@ msgstr "COMPARTILHADO COMIGO"
 #: src/product/sharing/shared_library.rs
 msgid "Shared by {owner}"
 msgstr "Compartilhado por {owner}"
+
+#: src/product/sharing/shared_library.rs
+msgid "This shared folder has a path that can't be imported"
+msgstr "Esta pasta compartilhada tem um caminho que não pode ser importado"
+
+#: src/product/sharing/shared_library.rs
+msgid "This shared template is invalid"
+msgstr "Este template compartilhado é inválido"
 
 #: src/product/sharing/shared_note.rs
 msgid "Attachment is downloading again."
@@ -10099,10 +12453,6 @@ msgstr "Conflito"
 #: src/product/sharing/shared_note.rs
 msgid "Could not save edit: {error}"
 msgstr "Não foi possível salvar a edição: {error}"
-
-#: src/product/sharing/shared_note.rs
-msgid "Downloading…"
-msgstr "Baixando…"
 
 #: src/product/sharing/shared_note.rs
 msgid "Pending download"
@@ -10126,15 +12476,95 @@ msgstr "O ambiente de desktop encerrou a sessão de atalhos globais."
 
 #: src/recording_shortcut.rs
 msgid "Escape cannot be used as a recording shortcut. Choose another key."
-msgstr "Escape não pode ser usada como atalho de gravação. Escolha outra tecla."
+msgstr "A tecla Escape não pode ser usada como atalho de gravação. Escolha outra tecla."
 
 #: src/recording_shortcut.rs
 msgid "Your desktop did not assign a key for the recording shortcut. Retry setup and approve it in the system prompt."
 msgstr "Seu ambiente de desktop não definiu uma tecla para o atalho de gravação. Tente configurar de novo e aprove o atalho na solicitação do sistema."
 
+#: src/runtime.rs
+msgid "Google Antigravity wasn't installed."
+msgstr "O Google Antigravity não foi instalado."
+
+#: src/runtime.rs
+msgid "The download doesn't match the size and checksum Google published, so it wasn't used."
+msgstr "O download não corresponde ao tamanho e à soma de verificação publicados pelo Google, por isso não foi usado."
+
+#: src/runtime.rs
+msgid "This program isn't Google's antigravity-acp agent."
+msgstr "Este programa não é o agente antigravity-acp do Google."
+
 #: src/runtime_bridge.rs
 msgid "Shutdown is still draining after 12 seconds; Anarlog quits once accepted writes finish."
 msgstr "O encerramento ainda não terminou após 12 segundos; o Anarlog será fechado quando as gravações de dados já aceitas forem concluídas."
+
+#: src/workspace/automation_runner.rs
+msgid "Anarlog quit before this step"
+msgstr "O Anarlog foi fechado antes desta etapa"
+
+#: src/workspace/automation_runner.rs
+msgid "Anarlog quit before this step finished"
+msgstr "O Anarlog foi fechado antes de esta etapa terminar"
+
+#: src/workspace/automation_runner.rs
+msgid "Automation API could not be reached"
+msgstr "Não foi possível acessar a API de automação"
+
+#: src/workspace/automation_runner.rs
+msgid "Automation response exceeds 1 MiB"
+msgstr "A resposta da automação passa de 1 MiB"
+
+#: src/workspace/automation_runner.rs
+msgid "Automation response was interrupted"
+msgstr "A resposta da automação foi interrompida"
+
+#: src/workspace/automation_runner.rs
+msgid "Both the old and the new export filename exist; remove one"
+msgstr "Existem dois arquivos de exportação, com o nome antigo e com o novo; remova um deles"
+
+#: src/workspace/automation_runner.rs
+msgid "Choose an automation target"
+msgstr "Escolha um destino para a automação"
+
+#: src/workspace/automation_runner.rs
+msgid "Connection response has no ID"
+msgstr "A resposta da conexão não tem ID"
+
+#: src/workspace/automation_runner.rs
+msgid "Export filename belongs to another file"
+msgstr "O nome do arquivo de exportação pertence a outro arquivo"
+
+#: src/workspace/automation_runner.rs
+msgid "Google Drive export is not available in this app yet"
+msgstr "A exportação para o Google Drive ainda não está disponível neste app"
+
+#: src/workspace/automation_runner.rs
+msgid "No meeting summary is available yet"
+msgstr "Ainda não há um resumo da reunião disponível"
+
+#: src/workspace/automation_runner.rs
+msgid "No selected content to export"
+msgstr "Nenhum conteúdo selecionado para exportar"
+
+#: src/workspace/automation_runner.rs
+msgid "Prepared pre-meeting brief"
+msgstr "Briefing pré-reunião preparado"
+
+#: src/workspace/automation_runner.rs
+msgid "Sign in to run this automation"
+msgstr "Entre para executar esta automação"
+
+#: src/workspace/automation_runner.rs
+msgid "Skipped: note already has content"
+msgstr "Etapa pulada: a nota já tem conteúdo"
+
+#: src/workspace/automation_runner.rs
+msgid "This automation already ran for the note"
+msgstr "Esta automação já foi executada para a nota"
+
+#: src/workspace/automation_runner.rs
+msgid "no action items found for this meeting"
+msgstr "nenhum item de ação encontrado para esta reunião"
 
 #: src/workspace/automations/view.rs
 msgid "Choosing a Google Drive folder is not available in this app yet"
@@ -10151,6 +12581,10 @@ msgstr "Depois {number}"
 #: src/workspace/calendar.rs
 msgid "+{count} more"
 msgstr "Mais {count}"
+
+#: src/workspace/calendar.rs
+msgid "Invalid event participants"
+msgstr "Participantes do evento inválidos"
 
 #: src/workspace/calendar.rs
 msgid "Next"
@@ -10181,6 +12615,18 @@ msgstr "Entrar"
 #: src/workspace/open_note/meeting_info.rs
 msgid "Meeting link"
 msgstr "Link da reunião"
+
+#: src/workspace/chat_folders.rs
+msgid "A named folder is required"
+msgstr "É necessária uma pasta com nome"
+
+#: src/workspace/chat_folders.rs
+msgid "Provide between 1 and 200 meeting ids"
+msgstr "Informe entre 1 e 200 IDs de reunião"
+
+#: src/workspace/chat_folders.rs
+msgid "Use a relative folder path without empty, . or .. segments"
+msgstr "Use um caminho de pasta relativo, sem segmentos vazios, . ou .."
 
 #: src/workspace/contacts/list.rs
 msgid "Add contact"
@@ -10234,6 +12680,10 @@ msgstr "Desafixar organização"
 msgid "Could not save the contact: {error}"
 msgstr "Não foi possível salvar o contato: {error}"
 
+#: src/workspace/contacts/ops.rs
+msgid "Both contacts must exist before they can be merged"
+msgstr "Os dois contatos precisam existir para serem mesclados"
+
 #: src/workspace/contacts/organization.rs
 msgid "Email {name}"
 msgstr "Enviar e-mail para {name}"
@@ -10286,6 +12736,23 @@ msgstr "Existem {count} contatos com o mesmo nome ou e-mail. Mescle-os para reun
 msgid "No newline at end of file"
 msgstr "Sem quebra de linha no fim do arquivo"
 
+#: src/workspace/edit_review.rs
+msgid "This edit is already being applied."
+msgstr "Esta edição já está sendo aplicada."
+
+#: src/workspace/folders.rs
+msgid "Choose an existing folder"
+msgstr "Escolha uma pasta existente"
+
+#: src/workspace/folders_view.rs
+msgid "Watch exceeds 1000 rows or 16 MiB; paginate the query"
+msgstr "A lista é grande demais para ser mostrada (mais de 1000 itens ou de 16 MiB)"
+
+#: src/workspace/folders_view.rs
+#: src/workspace/folders_view.rs:285;
+msgid "Result exceeds 16 MiB"
+msgstr "O resultado passa de 16 MiB"
+
 #: src/workspace/icon_picker.rs
 msgid "HEX"
 msgstr "HEX"
@@ -10310,6 +12777,10 @@ msgstr "O conteúdo de {page} não foi conectado ao espaço de trabalho."
 msgid "Timeline"
 msgstr "Linha do tempo"
 
+#: src/workspace/notes.rs
+msgid "Select between 1 and 100 notes"
+msgstr "Selecione entre 1 e 100 notas"
+
 #: src/workspace/open_note.rs
 msgid "Comments"
 msgstr "Comentários"
@@ -10333,6 +12804,22 @@ msgstr "Começar a gravar"
 #: src/workspace/open_note.rs
 msgid "{title} copied to clipboard"
 msgstr "Copiado para a área de transferência: {title}"
+
+#: src/workspace/open_note/brief.rs
+msgid "Could not format the pre-meeting brief"
+msgstr "Não foi possível formatar o briefing pré-reunião"
+
+#: src/workspace/open_note/brief.rs
+msgid "Could not generate a usable pre-meeting brief"
+msgstr "Não foi possível gerar um briefing pré-reunião utilizável"
+
+#: src/workspace/open_note/brief.rs
+msgid "Could not reach CRM for pre-meeting brief"
+msgstr "Não foi possível acessar o CRM para o briefing pré-reunião"
+
+#: src/workspace/open_note/brief.rs
+msgid "Pre-meeting brief timed out."
+msgstr "O briefing pré-reunião excedeu o tempo limite."
 
 #: src/workspace/open_note/header.rs
 msgid "with <0>{name}</0>"
@@ -10363,6 +12850,10 @@ msgid "Could not update default template: {error}"
 msgstr "Não foi possível atualizar o template padrão: {error}"
 
 #: src/workspace/open_note/meeting_info.rs
+msgid "This note is unavailable"
+msgstr "Esta nota não está disponível"
+
+#: src/workspace/open_note/meeting_info.rs
 msgid "Untitled Event"
 msgstr "Evento sem título"
 
@@ -10373,6 +12864,18 @@ msgstr "Criar novo template"
 #: src/workspace/open_note/summary.rs
 msgid "Create new template {title}"
 msgstr "Criar novo template {title}"
+
+#: src/workspace/open_note/summary.rs
+msgid "No transcript recorded"
+msgstr "Nenhuma transcrição gravada"
+
+#: src/workspace/open_note/summary.rs
+msgid "Not enough transcript recorded to summarize."
+msgstr "A transcrição gravada é insuficiente para um resumo."
+
+#: src/workspace/open_note/summary.rs
+msgid "Summary generation is not ready yet."
+msgstr "A geração de resumos ainda não está pronta."
 
 #: src/workspace/open_note/versions.rs
 msgid "Versions"
@@ -10385,6 +12888,22 @@ msgstr "Notas e páginas"
 #: src/workspace/picker.rs
 msgid "Search notes and pages"
 msgstr "Pesquisar notas e páginas"
+
+#: src/workspace/proposals.rs
+msgid "Couldn't undo this change. The summary has newer edits; its version history keeps earlier versions."
+msgstr "Não foi possível desfazer esta alteração. O resumo tem edições mais recentes; as versões anteriores ficam no histórico de versões."
+
+#: src/workspace/proposals.rs
+msgid "Proposal not found"
+msgstr "Proposta não encontrada"
+
+#: src/workspace/proposals.rs
+msgid "Summary not found"
+msgstr "Resumo não encontrado"
+
+#: src/workspace/proposals.rs
+msgid "This proposal is stale. The meeting changed after it was created."
+msgstr "Esta proposta está desatualizada. A reunião mudou depois que ela foi criada."
 
 #: src/workspace/shell.rs
 msgid "Calendar events failed: {error}"
@@ -10424,7 +12943,7 @@ msgstr "Conclua a resolução ou a restauração desta nota antes de excluí-la.
 
 #: src/workspace/shell.rs
 msgid "Library refresh failed: {error}. Previous notes retained."
-msgstr "Falha ao atualizar a biblioteca: {error}. As notas anteriores foram mantidas."
+msgstr "Falha ao atualizar a biblioteca ({error}). As notas anteriores foram mantidas."
 
 #: src/workspace/shell.rs
 msgid "Library watch failed: {error}"
@@ -10432,7 +12951,7 @@ msgstr "Falha ao monitorar a biblioteca: {error}"
 
 #: src/workspace/shell.rs
 msgid "Save or restore unsaved edits before closing or changing tabs."
-msgstr "Salve ou restaure as edições não salvas antes de fechar ou trocar de aba."
+msgstr "Salve ou descarte as edições não salvas antes de fechar ou trocar de aba."
 
 #: src/workspace/shell.rs
 msgid "Stop recording and finish saving before closing the window."
@@ -10454,9 +12973,25 @@ msgstr "A prévia nativa não é compatível com este tipo de link."
 msgid "Wait for the recording to finish saving before moving this note."
 msgstr "Espere a gravação terminar de ser salva antes de mover esta nota."
 
+#: src/workspace/shell.rs
+msgid "native services did not start within {seconds} seconds"
+msgstr "os serviços nativos não iniciaram em {seconds} segundos"
+
 #: src/workspace/task.rs
 msgid "commented on {date}"
 msgstr "comentou em {date}"
+
+#: src/workspace/templates.rs
+msgid "A stored section has an invalid description; stored data is preserved."
+msgstr "Uma seção armazenada tem uma descrição inválida; os dados armazenados foram preservados."
+
+#: src/workspace/templates.rs
+msgid "A stored section has an invalid title; stored data is preserved."
+msgstr "Uma seção armazenada tem um título inválido; os dados armazenados foram preservados."
+
+#: src/workspace/templates.rs
+msgid "Sections must be an array; stored data is preserved."
+msgstr "As seções precisam ser uma matriz; os dados armazenados foram preservados."
 
 #: src/workspace/templates_view.rs
 msgid "Add Section"
