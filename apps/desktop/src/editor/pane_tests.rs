@@ -4956,3 +4956,40 @@ fn show_changes_matches_an_image_summary_and_clears_for_good_after_an_edit_is_un
     });
     frame(cx);
 }
+
+#[gpui::test]
+fn moving_the_caret_repositions_the_input_method_once(cx: &mut TestAppContext) {
+    let content = vec![
+        paragraph("Synthetic first line"),
+        json!({"type": "taskList", "content": [{"type": "taskItem",
+            "attrs": {"checked": false, "status": "todo", "taskId": "t1", "taskItemId": "i1"},
+            "content": [paragraph("합성 할 일")]}]}),
+        json!({"type": "table", "content": [{"type": "tableRow", "content": [
+            {"type": "tableCell", "content": [paragraph("셀 하나")]},
+            {"type": "tableCell", "content": [paragraph("セル")]}]}]}),
+        paragraph("last"),
+    ];
+    let (fixture, cx) = fixture(cx, content);
+    let editor = fixture.editor.clone();
+    let reports = |cx: &mut VisualTestContext| {
+        frame(cx);
+        cx.update(|window, cx| window.simulate_next_frame(cx))
+    };
+    editor.update_in(cx, |editor, window, cx| {
+        editor.focus.clone().focus(window, cx);
+        editor
+            .model
+            .as_mut()
+            .unwrap()
+            .move_document_boundary(false, false);
+        cx.notify();
+    });
+    frame(cx);
+    reports(cx);
+    assert_eq!(reports(cx), 0);
+    for key in ["right", "down", "right", "down", "right", "tab", "down"] {
+        cx.simulate_keystrokes(key);
+        assert_eq!(reports(cx), 1, "{key}");
+        assert_eq!(reports(cx), 0, "{key}");
+    }
+}

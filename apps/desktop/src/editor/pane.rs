@@ -269,6 +269,7 @@ pub struct EditorPane {
     full_width: bool,
     pub(super) wrap_end: bool,
     pub(super) preferred_x: Option<Pixels>,
+    ime_caret: Option<(gpui::Bounds<Pixels>, f32)>,
     pub(super) viewport: Option<gpui::Bounds<Pixels>>,
     pending_reveal: Option<usize>,
     clipboard_generation: u64,
@@ -577,6 +578,7 @@ impl EditorPane {
             full_width: true,
             wrap_end: false,
             preferred_x: None,
+            ime_caret: None,
             viewport: None,
             pending_reveal: None,
             clipboard_generation: 0,
@@ -942,6 +944,7 @@ impl EditorPane {
             full_width: true,
             wrap_end: false,
             preferred_x: None,
+            ime_caret: None,
             viewport: None,
             pending_reveal: None,
             clipboard_generation: 0,
@@ -7382,9 +7385,33 @@ impl Render for EditorPane {
                         let focus = handler.read(cx).focus.clone();
                         window.handle_input(
                             &focus,
-                            crate::zoom::ZoomedInput(ElementInputHandler::new(bounds, handler)),
+                            crate::zoom::ZoomedInput(ElementInputHandler::new(
+                                bounds,
+                                handler.clone(),
+                            )),
                             cx,
                         );
+                        let focused = focus.is_focused(window);
+                        let scale = window.scale_factor();
+                        handler.update(cx, |this, _| {
+                            let caret = this
+                                .model
+                                .as_ref()
+                                .filter(|_| focused)
+                                .map(|model| model.selection.head)
+                                .and_then(|head| {
+                                    this.layouts
+                                        .values()
+                                        .find_map(|layout| layout.bounds_for(head..head))
+                                })
+                                .map(|bounds| (bounds, scale));
+                            if this.ime_caret != caret {
+                                this.ime_caret = caret;
+                                if caret.is_some() {
+                                    window.invalidate_character_coordinates();
+                                }
+                            }
+                        });
                     },
                 )
                 .absolute()
