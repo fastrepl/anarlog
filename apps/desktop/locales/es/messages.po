@@ -1109,7 +1109,7 @@ msgstr "Captura 50 conversaciones. Una colección cada vez mayor de ideas y deci
 
 #: src/settings/stats/insights.tsx
 msgid "Capture at least 5 conversations in this period to see patterns."
-msgstr "Captura al menos 5 conversaciones en este periodo para ver patrones."
+msgstr "Captura al menos 5 conversaciones en este periodo."
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Capture conversations in 12 different weeks. A little at a time, at your own pace."
@@ -1255,7 +1255,7 @@ msgstr "Elegir carpeta de Google Drive"
 
 #: src/templates/auto-form.tsx
 msgid "Choose how Auto structures and styles your summaries."
-msgstr "Elige cómo la plantilla Automática estructura y da estilo a tus resúmenes."
+msgstr "Estructura y estilo de la plantilla automática."
 
 #: src/sidebar/settings-nav-groups.ts
 msgid "Choose how long recordings stay on this device."
@@ -3448,7 +3448,7 @@ msgstr "Crear nota y empezar a grabar"
 
 #: src/settings/referrals.tsx
 msgid "New referral invites are available with an active personal Pro trial or paid subscription. Team-only subscriptions aren't eligible."
-msgstr "Las nuevas invitaciones de referidos están disponibles con una prueba de Pro personal activa o una suscripción de pago. Las suscripciones solo de equipo no son aptas."
+msgstr "Las nuevas invitaciones de referidos están disponibles con una prueba de Pro personal activa o una suscripción de pago. Las suscripciones solo de equipo no cumplen los requisitos."
 
 #: src/session/components/note-input/raw.tsx
 msgid "New template"
@@ -11348,7 +11348,7 @@ msgstr "Error en la solicitud del espacio de trabajo"
 
 #: src/meeting/subscription/chatgpt_plan.rs
 msgid "You signed in with a different ChatGPT account than the one you picked, so nothing changed. Choose Use another account to add it. {message}"
-msgstr "Iniciaste sesión con una cuenta de ChatGPT distinta de la que elegiste, así que no cambió nada. Elige Usar otra cuenta para añadirla. {message}"
+msgstr "Iniciaste sesión con una cuenta de ChatGPT distinta de la que elegiste, así que no cambió nada. Elige la opción de usar otra cuenta para añadirla. {message}"
 
 #: src/meeting/subscription/chatgpt_plan.rs
 msgid "Your ChatGPT plan can't be used in Anarlog for this account or workspace."

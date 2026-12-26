@@ -1101,7 +1101,7 @@ msgstr "Capturez 50 conversations. Une collection grandissante d'idées et de d�
 
 #: src/settings/stats/insights.tsx
 msgid "Capture at least 5 conversations in this period to see patterns."
-msgstr "Capturez au moins 5 conversations sur cette période pour voir des tendances."
+msgstr "Capturez au moins 5 conversations sur cette période."
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Capture conversations in 12 different weeks. A little at a time, at your own pace."
@@ -1200,7 +1200,7 @@ msgstr "Choisir les fichiers exportés de {0}"
 
 #: src/settings/ai/stt/local-file-model.tsx
 msgid "Choose a .bin model"
-msgstr "Choisir un modèle .bin"
+msgstr "Choisissez un modèle .bin"
 
 #: src/session-sharing/delivery-panel.tsx
 #: src/settings/automations/starter-config.tsx
@@ -1247,7 +1247,7 @@ msgstr "Choisir un dossier Google Drive"
 
 #: src/templates/auto-form.tsx
 msgid "Choose how Auto structures and styles your summaries."
-msgstr "Structure et style des résumés du modèle de note Automatique."
+msgstr "Structure et style du modèle de note automatique."
 
 #: src/sidebar/settings-nav-groups.ts
 msgid "Choose how long recordings stay on this device."
@@ -2852,7 +2852,7 @@ msgstr "Invitation de {0}"
 
 #: src/settings/team/index.tsx
 msgid "Invited to join"
-msgstr "Invitation à rejoindre"
+msgstr "Invitation reçue"
 
 #: src/settings/referrals.tsx
 msgid "Invites remaining"
@@ -6662,7 +6662,7 @@ msgstr "Valeur"
 
 #: src/product/cloud/teams_view.rs
 msgid "Paused: no one joins automatically until you verify a domain."
-msgstr "En pause : personne ne rejoint automatiquement tant que vous n'avez pas vérifié de domaine."
+msgstr "En pause : personne ne rejoint l'équipe automatiquement tant que vous n'avez pas vérifié de domaine."
 
 #: src/product/cloud/teams_view.rs
 msgid "People with a confirmed email on a verified domain join this team when they sign in. Billing starts when they join and is prorated for the remaining billing period."
@@ -7525,7 +7525,7 @@ msgstr "Échec des événements du calendrier : {error}"
 
 #: src/workspace/automations/view.rs
 msgid "Choosing a Google Drive folder is not available in this app yet"
-msgstr "Le choix d'un dossier Google Drive n'est pas encore disponible dans cette app"
+msgstr "Le choix d'un dossier Google Drive n'est pas encore disponible dans cette application"
 
 #: src/application.rs
 msgid "Close a note window or finish pending work before opening another."
@@ -7866,11 +7866,11 @@ msgstr "Vos données Anarlog sont prêtes sur cet appareil."
 
 #: src/product/local/developers_view.rs
 msgid "{command} replaced; previous file kept at {path}"
-msgstr "{command} remplacé ; fichier précédent conservé dans {path}"
+msgstr "{command} remplacé ; fichier précédent conservé à l'emplacement {path}"
 
 #: src/product/local/developers_view.rs
 msgid "{message} Previous file kept at {path}."
-msgstr "{message} Fichier précédent conservé dans {path}."
+msgstr "{message} Fichier précédent conservé à l'emplacement {path}."
 
 #: src/dictation/transcribe.rs
 msgid "{model} is not available for batch transcription. Using Pro cloud transcription instead."
@@ -9914,7 +9914,7 @@ msgstr "Impossible d'enregistrer le raccourci d'enregistrement. Il est peut-êtr
 
 #: src/meeting/subscription.rs
 msgid "Could not remove {provider} credentials from the keyring ({keyring_error}), and could not restore settings ({restore_error})."
-msgstr "Impossible de retirer les identifiants {provider} du trousseau ({keyring_error}) et de restaurer les réglages ({restore_error})."
+msgstr "Impossible de retirer les identifiants {provider} du trousseau ({keyring_error}) ni de restaurer les réglages ({restore_error})."
 
 #: src/meeting/subscription.rs
 msgid "Could not restore previous {provider} settings ({error})."
@@ -9926,7 +9926,7 @@ msgstr "Impossible d'enregistrer la préférence de synchronisation"
 
 #: src/meeting/subscription.rs
 msgid "Could not save {provider} credentials to secure storage ({keyring_error}), and could not restore previous settings ({rollback_error})."
-msgstr "Impossible d'enregistrer les identifiants {provider} dans le stockage sécurisé ({keyring_error}) et de restaurer les réglages précédents ({rollback_error})."
+msgstr "Impossible d'enregistrer les identifiants {provider} dans le stockage sécurisé ({keyring_error}) ni de restaurer les réglages précédents ({rollback_error})."
 
 #: src/batch/simple/direct.rs
 msgid "Could not split the recording into channels."
@@ -11340,7 +11340,7 @@ msgstr "Échec de la requête à l'espace de travail"
 
 #: src/meeting/subscription/chatgpt_plan.rs
 msgid "You signed in with a different ChatGPT account than the one you picked, so nothing changed. Choose Use another account to add it. {message}"
-msgstr "Le compte ChatGPT utilisé pour la connexion n'est pas celui que vous avez choisi ; rien n'a donc été modifié. Choisissez Utiliser un autre compte pour l'ajouter. {message}"
+msgstr "Le compte ChatGPT utilisé pour la connexion n'est pas celui que vous avez choisi ; rien n'a donc été modifié. Choisissez l'option permettant d'utiliser un autre compte pour l'ajouter. {message}"
 
 #: src/meeting/subscription/chatgpt_plan.rs
 msgid "Your ChatGPT plan can't be used in Anarlog for this account or workspace."
