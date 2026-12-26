@@ -1935,39 +1935,39 @@ impl ChatView {
             .child(crate::application::toasts::keep_clear())
             .child(icon("chat/SquareIcon.svg", 14., colors.foreground));
         let voice = !matches!(self.voice, VoicePhase::Idle);
-        let editable = self.summary_edit_target(cx).is_some();
-        let edit_summary = (has_content && !busy && !voice && editable).then(|| {
-            let narrow = self.narrow(window);
-            let label = crate::i18n::t_resolved("Edit summary", cx);
-            crate::i18n::locale_scope(
-                "chat-edit-summary-locale",
-                label.locale,
-                div()
-                    .id("chat-edit-summary")
-                    .a11y_button(label.text)
-                    .h(px(28.))
-                    .when(narrow, |view| view.w(px(28.)).justify_center())
-                    .when(!narrow, |view| view.pl(px(8.)).pr(px(10.)))
-                    .rounded(radius::FULL)
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(5.))
-                    .border_1()
-                    .border_color(colors.border)
-                    .text_xs()
-                    .line_height(px(16.))
-                    .text_color(colors.foreground)
-                    .cursor_pointer()
-                    .hover(|style| style.bg(colors.muted))
-                    .active(|style| style.bg(colors.muted.opacity(0.8)))
-                    .on_click(cx.listener(|this, _, _, cx| this.submit_summary_edit(cx)))
-                    .child(icon("chat/PencilIcon.svg", 14., colors.muted_foreground))
-                    .when(!narrow, |view| view.child(label.text)),
-            )
-            .into_any_element()
-        });
-        let edit_room = match editable {
+        let edit_summary =
+            (has_content && !busy && !voice && self.summary_edit_target(cx).is_some()).then(|| {
+                let narrow = self.narrow(window);
+                let label = crate::i18n::t_resolved("Edit summary", cx);
+                crate::i18n::locale_scope(
+                    "chat-edit-summary-locale",
+                    label.locale,
+                    div()
+                        .id("chat-edit-summary")
+                        .a11y_button(label.text)
+                        .h(px(28.))
+                        .when(narrow, |view| view.w(px(28.)).justify_center())
+                        .when(!narrow, |view| view.pl(px(8.)).pr(px(10.)))
+                        .rounded(radius::FULL)
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(5.))
+                        .border_1()
+                        .border_color(colors.border)
+                        .text_xs()
+                        .line_height(px(16.))
+                        .text_color(colors.foreground)
+                        .cursor_pointer()
+                        .hover(|style| style.bg(colors.muted))
+                        .active(|style| style.bg(colors.muted.opacity(0.8)))
+                        .on_click(cx.listener(|this, _, _, cx| this.submit_summary_edit(cx)))
+                        .child(icon("chat/PencilIcon.svg", 14., colors.muted_foreground))
+                        .when(!narrow, |view| view.child(label.text)),
+                )
+                .into_any_element()
+            });
+        let edit_room = match self.summary_edit_target(cx).is_some() {
             true if self.narrow(window) => px(32.),
             true => {
                 px(43.)
@@ -1990,13 +1990,13 @@ impl ChatView {
             self.voice_status(stop, send, show_send && !busy, &colors, cx)
         } else {
             div()
-                .relative()
-                .min_w(px(60.) + edit_room)
                 .flex()
                 .flex_none()
-                .justify_end()
                 .items_center()
                 .gap_1()
+                .relative()
+                .min_w(px(60.) + edit_room)
+                .justify_end()
                 .child(crate::application::toasts::keep_clear())
                 .when(!busy, |view| view.child(mic))
                 .when(busy, |view| view.child(stop))

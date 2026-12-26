@@ -8,11 +8,11 @@ use std::{
 
 use gpui::{
     Animation, AnimationExt, AnyElement, AnyWindowHandle, App, AppContext, Background, Bounds,
-    BoxShadow, Context, ElementId, Entity, FontWeight, Global, HoverListenerMode, Hsla,
-    InteractiveElement, IntoElement, ParentElement, Pixels, Render, SharedString, Size,
-    StatefulInteractiveElement, Styled, Task, TextRun, WeakEntity, Window, WindowId, canvas, div,
-    ease_out_quint, linear_color_stop, linear_gradient, point, prelude::FluentBuilder, px,
-    relative, rgb, size, svg,
+    BoxShadow, Context, DispatchPhase, ElementId, Entity, FontWeight, Global, HoverListenerMode,
+    Hsla, InteractiveElement, IntoElement, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels,
+    Point, Render, SharedString, Size, StatefulInteractiveElement, Styled, Task, TextRun,
+    WeakEntity, Window, WindowId, canvas, div, ease_out_quint, linear_color_stop, linear_gradient,
+    point, prelude::FluentBuilder, px, relative, rgb, size, svg,
 };
 
 use crate::ui::a11y::Accessible;
@@ -307,6 +307,7 @@ pub struct Toasts {
     right: Cell<Option<Pixels>>,
     moved: Cell<Option<Instant>>,
     early: Cell<bool>,
+    pointer: Cell<Option<Point<Pixels>>>,
 }
 
 struct ToastStore(Entity<Toasts>);
@@ -412,6 +413,7 @@ pub fn stack(cx: &mut App) -> Entity<Toasts> {
         right: Cell::new(None),
         moved: Cell::new(None),
         early: Cell::new(false),
+        pointer: Cell::new(None),
     })
 }
 
@@ -1607,11 +1609,17 @@ impl Render for Toasts {
                         .when(!stacked, |stack| stack.gap(GAP))
                         .when(stacked, |stack| stack.pt(px(peek)))
                         .occlude()
-                        .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
-                            let now = cx.background_executor().now();
-                            this.early
-                                .set(this.moved.get().is_some_and(|moved| now < moved + SETTLE));
-                        }))
+                        .capture_any_mouse_down(cx.listener(
+                            |this, press: &MouseDownEvent, _, cx| {
+                                let now = cx.background_executor().now();
+                                let pointed = this.pointer.get().is_some_and(|pointer| {
+                                    (pointer - press.position).magnitude() < f64::from(GAP)
+                                });
+                                let settling =
+                                    this.moved.get().is_some_and(|moved| now < moved + SETTLE);
+                                this.early.set(pointed && settling);
+                            },
+                        ))
                         .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
                         .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                             if this.hovered != *hovered {
@@ -1625,6 +1633,7 @@ impl Render for Toasts {
                 .into_any_element()
         });
         let toasts = cx.entity();
+        let watched = toasts.clone();
         canvas(
             move |bounds, window, cx| {
                 let window_id = window.window_handle().window_id();
@@ -1682,7 +1691,12 @@ impl Render for Toasts {
                     stack
                 })
             },
-            |_, stack, window, cx| {
+            move |_, stack, window, cx| {
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture {
+                        watched.read(cx).pointer.set(Some(event.position));
+                    }
+                });
                 if let Some(mut stack) = stack {
                     stack.paint(window, cx);
                 }
@@ -1796,6 +1810,7 @@ mod tests {
             right: Cell::new(None),
             moved: Cell::new(None),
             early: Cell::new(false),
+            pointer: Cell::new(None),
         }
     }
 
