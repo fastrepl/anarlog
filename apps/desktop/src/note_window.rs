@@ -9,6 +9,7 @@ use gpui::{
     WeakEntity, Window, div, prelude::*, px,
 };
 
+use crate::ui::direction::Directional;
 use crate::{
     chat::{
         ChatView,
@@ -536,7 +537,7 @@ impl Render for NoteWindow {
                         .flex_1()
                         .min_w_0()
                         .h_full()
-                        .flex()
+                        .row()
                         .when(input_blocked, |view| {
                             view.role(gpui::Role::Group)
                                 .a11y_synthetic_children(|builder| {
@@ -566,7 +567,7 @@ impl Render for NoteWindow {
                                 .when(!cfg!(target_os = "macos"), |card| {
                                     card.border_1()
                                         .border_t_0()
-                                        .when(chat_panel.is_some(), |card| card.border_r_0())
+                                        .when(chat_panel.is_some(), |card| card.border_e(px(0.)))
                                         .border_color(colors.border)
                                 })
                                 .child(div().flex_1().min_h_0().child(self.note.clone()))
@@ -886,6 +887,36 @@ mod tests {
 
         assert_eq!(*opened.borrow(), [Route::settings("ai")]);
         drop((note, note_window));
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_right_to_left_note_window_docks_and_resizes_chat_on_the_left(cx: &mut TestAppContext) {
+        let (_directory, runtime, note_window, cx) = standalone(cx);
+        cx.simulate_resize(gpui::size(px(1200.), px(600.)));
+        note_window.update_in(cx, |win, window, cx| {
+            crate::i18n::set_locale("ar", cx);
+            win.chat.update(cx, |chat, cx| {
+                chat.event(ChatEvent::OpenRightPanel, window, cx)
+            });
+        });
+        let panel = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+            cx.debug_bounds("chat-right-panel").unwrap()
+        };
+        let docked = panel(cx);
+        assert_eq!(docked.left(), px(0.));
+        let at = |x| gpui::point(x, px(300.));
+        let none = gpui::Modifiers::none();
+        cx.simulate_mouse_down(at(docked.right() - px(2.)), gpui::MouseButton::Left, none);
+        for x in [420., 480.] {
+            cx.simulate_mouse_move(at(px(x)), gpui::MouseButton::Left, none);
+        }
+        cx.simulate_mouse_up(at(px(480.)), gpui::MouseButton::Left, none);
+        assert_eq!(panel(cx).right(), px(480.));
+        cx.update(|_, cx| crate::i18n::set_locale("en", cx));
+        drop(note_window);
         block_on(runtime.shutdown()).unwrap();
     }
 

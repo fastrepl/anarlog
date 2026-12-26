@@ -36,6 +36,7 @@ use gpui::{
     Subscription, Window, WindowAppearance, div, prelude::*, px,
 };
 
+use crate::ui::direction::{Directional, along_reading};
 use crate::{
     contracts::{LaneContext, ProductEvent, ProductRoute},
     ui::{
@@ -731,7 +732,7 @@ fn nav_item(
         .h(px(34.))
         .flex_shrink_0()
         .px_2()
-        .flex()
+        .row()
         .items_center()
         .gap_2()
         .rounded(radius::FULL)
@@ -793,8 +794,8 @@ impl ProductPane {
             .h(inset + px(31.))
             .flex_shrink_0()
             .pt(inset)
-            .pl(crate::zoom::window_controls_gutter(cx) - px(8.))
-            .flex()
+            .ps(crate::zoom::leading_gutter(cx) - px(8.))
+            .row()
             .items_start()
             .child(
                 div()
@@ -804,7 +805,7 @@ impl ProductPane {
                     .a11y_language(go_home.locale)
                     .group("settings-back")
                     .size(px(28.))
-                    .flex()
+                    .row()
                     .items_center()
                     .justify_center()
                     .rounded(radius::FULL)
@@ -817,6 +818,7 @@ impl ProductPane {
                     }))
                     .child(
                         controls::icon("workspace/ArrowLeft02Icon.svg", 16., muted)
+                            .map(along_reading)
                             .group_hover("settings-back", |style| {
                                 style.text_color(colors.foreground)
                             }),
@@ -1005,7 +1007,7 @@ impl ProductPane {
             .a11y_row(label, active)
             .px_2()
             .py(px(6.))
-            .flex()
+            .row()
             .flex_shrink_0()
             .items_center()
             .gap(px(10.))
@@ -1097,16 +1099,17 @@ impl ProductPane {
         let inset = crate::zoom::window_controls_top(cx);
         let header = div()
             .flex_shrink_0()
-            .flex()
+            .row()
             .flex_wrap()
+            .pe(crate::zoom::trailing_gutter(cx) - px(8.))
             .child(
                 crate::platform::windows::title_area()
                     .flex_auto()
                     .h(px(48.))
                     .pt(inset)
-                    .pl_5()
+                    .ps(gpui::rems(1.25))
                     .child(
-                        div().h(px(28.)).flex().items_center().child(
+                        div().h(px(28.)).row().items_center().child(
                             controls::page_title(title.text)
                                 .debug_selector(|| "settings-title".into())
                                 .a11y_language(title.locale),
@@ -1115,12 +1118,12 @@ impl ProductPane {
             )
             .children(action.map(|action| {
                 div()
-                    .ml_auto()
+                    .ms(gpui::auto())
                     .h(px(48.))
                     .pt((inset - px(2.)).max(px(0.)))
-                    .pl_3()
-                    .pr_5()
-                    .child(div().h(BUTTON_HEIGHT).flex().items_center().child(action))
+                    .ps(gpui::rems(0.75))
+                    .pe(gpui::rems(1.25))
+                    .child(div().h(BUTTON_HEIGHT).row().items_center().child(action))
             }));
         div()
             .flex_shrink_0()
@@ -1167,7 +1170,7 @@ impl ProductPane {
             .a11y_language(label.locale)
             .track_focus(&self.shortcut_search_button.clone().tab_stop(!expanded))
             .size(px(28.))
-            .flex()
+            .row()
             .flex_shrink_0()
             .items_center()
             .justify_center()
@@ -1198,7 +1201,7 @@ impl ProductPane {
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.cancel_shortcut_capture(cx)))
             .h(px(32.))
             .min_w_0()
-            .flex()
+            .row()
             .items_center()
             .gap_1()
             .text_sm()
@@ -1216,7 +1219,7 @@ impl ProductPane {
                     .min_w_0()
                     .h(px(20.))
                     .line_height(px(20.))
-                    .flex()
+                    .row()
                     .items_center()
                     .overflow_hidden()
                     .child(self.shortcut_search.clone()),
@@ -1229,7 +1232,7 @@ impl ProductPane {
                         .a11y_language(clear.locale)
                         .group("clear-shortcut-search")
                         .size(px(20.))
-                        .flex()
+                        .row()
                         .flex_shrink_0()
                         .items_center()
                         .justify_center()
@@ -1251,8 +1254,8 @@ impl ProductPane {
         if stacked {
             let field = field
                 .w_full()
-                .pl_3()
-                .pr_1()
+                .ps(gpui::rems(0.75))
+                .pe(gpui::rems(0.25))
                 .rounded(radius::FULL)
                 .when(focused, |field| field.bg(colors.muted));
             return (button.into_any_element(), Some(field.into_any_element()));
@@ -1260,13 +1263,13 @@ impl ProductPane {
         let field = div()
             .w(px(192.))
             .h(px(32.))
-            .flex()
+            .row()
             .items_center()
             .rounded(radius::FULL)
             .border_1()
             .border_color(if focused { colors.ring } else { colors.input })
             .child(button)
-            .child(field.flex_1().pr_1());
+            .child(field.flex_1().pe(gpui::rems(0.25)));
         (field.into_any_element(), None)
     }
 
@@ -1392,7 +1395,7 @@ impl ProductPane {
                 .a11y_button(name.clone())
                 .h(px(32.))
                 .px_2()
-                .flex()
+                .row()
                 .flex_shrink_0()
                 .items_center()
                 .gap_2()
@@ -1457,7 +1460,7 @@ impl ProductPane {
                     .children(model_group)
                     .children(model_entries),
             )
-            .child(div().flex().justify_end().child(
+            .child(div().row().justify_trailing().child(
                 workspace_list::dialog_button("dialog-cancel", "Cancel", false, *colors).on_click(
                     cx.listener(|this, _, _, cx| {
                         this.add_model = false;
@@ -1493,7 +1496,8 @@ impl Render for ProductPane {
         div()
             .relative()
             .size_full()
-            .flex()
+            .row()
+            .text_leading()
             .bg(colors.background)
             .text_color(colors.foreground)
             .font_family(system_font(cx))
@@ -1518,7 +1522,7 @@ impl Render for ProductPane {
                     .flex()
                     .flex_col()
                     .bg(surface)
-                    .border_l(DIVIDER_WIDTH)
+                    .border_s(DIVIDER_WIDTH)
                     .border_color(colors.border)
                     .child(header)
                     .child(

@@ -2,6 +2,7 @@ use std::{cell::RefCell, collections::HashSet, rc::Rc, sync::Arc};
 
 use crate::ui::a11y::Accessible;
 use crate::ui::components::{Button, ButtonVariant};
+use crate::ui::direction::{Directional, top_leading};
 use chrono::{Datelike, Utc};
 use chrono_tz::Tz;
 use desktop_runtime::{LibraryPage, MeetingKind, SessionId};
@@ -45,7 +46,7 @@ pub struct LibraryView {
     opening: Option<Arc<str>>,
     scroll: ListState,
     focus: FocusHandle,
-    title_row: Option<(Pixels, Pixels)>,
+    title_row: Option<(Pixels, (Pixels, Pixels))>,
     banner: Option<gpui::AnyElement>,
     top_focus: FocusHandle,
     calendar_focus: FocusHandle,
@@ -279,7 +280,11 @@ impl LibraryView {
         }
     }
 
-    pub fn set_title_row(&mut self, title_row: Option<(Pixels, Pixels)>, cx: &mut Context<Self>) {
+    pub fn set_title_row(
+        &mut self,
+        title_row: Option<(Pixels, (Pixels, Pixels))>,
+        cx: &mut Context<Self>,
+    ) {
         if self.title_row != title_row {
             self.title_row = title_row;
             cx.notify();
@@ -683,7 +688,7 @@ impl LibraryView {
             div()
                 .id(("upcoming-day", index))
                 .a11y_group(gpui::Role::Group, name)
-                .flex()
+                .row()
                 .gap_2()
                 .p_2()
                 .when(index > 0, |row| {
@@ -694,15 +699,15 @@ impl LibraryView {
                         .w(px(76.))
                         .h(px(44.))
                         .flex_shrink_0()
-                        .flex()
+                        .row()
                         .items_center()
                         .gap(px(6.))
-                        .pl(px(1.))
+                        .ps(px(1.))
                         .child(
                             div()
                                 .size(px(40.))
                                 .flex_shrink_0()
-                                .flex()
+                                .row()
                                 .items_center()
                                 .justify_center()
                                 .text_2xl()
@@ -842,7 +847,7 @@ impl LibraryView {
             .a11y_row(label, selected)
             .when(cursor, |view| view.aria_active_descendant())
             .h(px(44.))
-            .flex()
+            .row()
             .items_center()
             .gap_2()
             .px_2()
@@ -909,7 +914,7 @@ impl LibraryView {
                         .size_5()
                         .flex_shrink_0()
                         .rounded(radius::FULL)
-                        .flex()
+                        .row()
                         .items_center()
                         .justify_center()
                         .hover(|style| style.bg(colors.destructive.opacity(0.15)))
@@ -1184,7 +1189,7 @@ impl LibraryView {
             .when(!folder.is_empty(), |view| {
                 view.child(
                     div()
-                        .flex()
+                        .row()
                         .items_center()
                         .min_w_0()
                         .flex_shrink_0()
@@ -1255,13 +1260,13 @@ impl LibraryView {
             .w_full()
             .min_w_0()
             .h(px(NOTE_ROW_HEIGHT + 18. * extra_rows as f32))
-            .flex()
+            .row()
             .gap(px(ICON_GAP))
             .px_3()
             .py_2()
             .when(!folder.is_empty(), |view| view.pt_1())
-            .when(live, |view| view.pr_10())
-            .when(lock_glyph.is_some(), |view| view.pr(px(lock_right + 22.)))
+            .when(live, |view| view.pe(gpui::rems(2.5)))
+            .when(lock_glyph.is_some(), |view| view.pe(px(lock_right + 22.)))
             .cursor_pointer()
             .rounded(radius::LG)
             .overflow_hidden()
@@ -1290,8 +1295,8 @@ impl LibraryView {
                         .absolute()
                         .top_0()
                         .bottom_0()
-                        .right(px(lock_right))
-                        .flex()
+                        .end(px(lock_right))
+                        .row()
                         .items_center()
                         .child(glyph),
                 )
@@ -1302,8 +1307,8 @@ impl LibraryView {
                         .absolute()
                         .top_0()
                         .bottom_0()
-                        .right_3()
-                        .flex()
+                        .end(gpui::rems(0.75))
+                        .row()
                         .items_center()
                         .child(spinner_icon(
                             "sidebar-finalizing",
@@ -1320,8 +1325,8 @@ impl LibraryView {
                         .absolute()
                         .top_0()
                         .bottom_0()
-                        .right_3()
-                        .flex()
+                        .end(gpui::rems(0.75))
+                        .row()
                         .items_center()
                         .child(
                             div()
@@ -1330,7 +1335,7 @@ impl LibraryView {
                                 .a11y_language(stop_listening.locale)
                                 .size_5()
                                 .rounded(radius::FULL)
-                                .flex()
+                                .row()
                                 .items_center()
                                 .justify_center()
                                 .text_color(white.opacity(0.8))
@@ -1484,15 +1489,22 @@ impl LibraryView {
             .relative()
             .h(height)
             .flex_shrink_0()
-            .pr_2()
-            .flex()
+            .pe(gpui::rems(0.5))
+            .row()
             .items_center()
             .block_mouse_except_scroll()
-            .when_some(self.title_row, |row, (_, inset)| {
-                row.pl(inset)
+            .when_some(self.title_row, |row, (_, (leading, trailing))| {
+                row.ps(leading)
+                    .pe(gpui::rems(0.5).to_pixels(window.rem_size()) + trailing)
                     .child(crate::platform::windows::title_area().absolute().inset_0())
             })
-            .child(div().flex_1().min_w_0().children(self.title_label(colors)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_leading()
+                    .children(self.title_label(colors)),
+            )
             .child(button)
     }
 
@@ -1548,7 +1560,7 @@ fn label_row(label: Arc<str>, colors: Theme) -> gpui::Div {
 
 fn section_label(label: Arc<str>, colors: Theme) -> gpui::Div {
     div()
-        .pl_3()
+        .ps(gpui::rems(0.75))
         .truncate()
         .text_xs()
         .line_height(px(LABEL_HEIGHT))
@@ -1600,6 +1612,7 @@ impl Render for LibraryView {
             .id("timeline")
             .a11y_group(gpui::Role::List, "Timeline")
             .w_full()
+            .text_leading()
             .flex_1()
             .min_h_0()
             .relative()
@@ -1725,6 +1738,7 @@ impl Render for LibraryView {
                 view.child(gpui::deferred(
                     gpui::anchored()
                         .position(menu.position)
+                        .anchor(top_leading())
                         .snap_to_window()
                         .child(
                             div()
@@ -1752,7 +1766,7 @@ impl Render for LibraryView {
                                             .h(px(30.))
                                             .px_3()
                                             .rounded(radius::FULL)
-                                            .flex()
+                                            .row()
                                             .items_center()
                                             .text_sm()
                                             .cursor_pointer()

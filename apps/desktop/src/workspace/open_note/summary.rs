@@ -13,6 +13,7 @@ use tokio_util::sync::DropGuard;
 use super::{NoteEvent, NoteView, icon, neutral};
 use crate::ui::a11y::Accessible;
 use crate::ui::components::{Button, ButtonVariant, floating};
+use crate::ui::direction::{Directional, along_reading};
 use crate::{
     chat::note_width,
     contracts::{ProductRoute, WorkspaceEvent},
@@ -1700,7 +1701,7 @@ impl NoteView {
             let empty = crate::i18n::t_resolved("No transcript available", cx);
             return Some(
                 centered()
-                    .flex()
+                    .row()
                     .items_center()
                     .justify_center()
                     .px_6()
@@ -1851,7 +1852,7 @@ impl NoteView {
             )
             .child(
                 div()
-                    .flex()
+                    .row()
                     .items_center()
                     .gap_2()
                     .child(
@@ -1927,7 +1928,7 @@ impl NoteView {
             )
             .child(
                 div()
-                    .flex()
+                    .row()
                     .items_center()
                     .gap_2()
                     .when_some(reconnect, |row, reconnect| {
@@ -1950,7 +1951,7 @@ impl NoteView {
                                 16.,
                                 colors.primary_foreground,
                             ))
-                            .flex_row_reverse()
+                            .row_reverse()
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if this.is_writers_paused_or_closing()
                                     || SummaryJobs::global(cx).read(cx).is_paused()
@@ -2000,10 +2001,10 @@ impl NoteView {
             .when_some(detail, |frame, detail| {
                 frame.child(
                     div()
-                        .flex()
+                        .row()
                         .items_start()
                         .gap(px(6.))
-                        .pl_4()
+                        .ps(gpui::rems(1.))
                         .text_xs()
                         .line_height(px(20.))
                         .child(
@@ -2012,7 +2013,7 @@ impl NoteView {
                                 .size_2()
                                 .flex_shrink_0()
                                 .border_b_1()
-                                .border_l_1()
+                                .border_s(px(1.))
                                 .border_color(colors.muted_foreground.opacity(0.6)),
                         )
                         .child(
@@ -2123,7 +2124,7 @@ impl NoteView {
                 .w_full()
                 .px_3()
                 .rounded(floating::inner_radius(inset::MENU))
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(6.))
                 .cursor_pointer()
@@ -2153,7 +2154,7 @@ impl NoteView {
                             .a11y_button(regenerate.text)
                             .a11y_disabled(generating)
                             .flex_shrink_0()
-                            .flex()
+                            .row()
                             .items_center()
                             .gap_1()
                             .px_2()
@@ -2189,7 +2190,7 @@ impl NoteView {
         let mono = crate::ui::theme::monospace_font(cx);
         let section_header = |label: &'static str| {
             div()
-                .flex()
+                .row()
                 .items_center()
                 .gap_2()
                 .px_2()
@@ -2217,7 +2218,7 @@ impl NoteView {
                     .w_full()
                     .px_3()
                     .rounded(floating::inner_radius(inset::MENU))
-                    .flex()
+                    .row()
                     .items_center()
                     .gap(px(6.))
                     .cursor_pointer()
@@ -2291,7 +2292,7 @@ impl NoteView {
                             div().border_b_1().border_color(colors.border).py_1().child(
                                 div()
                                     .h_8()
-                                    .flex()
+                                    .row()
                                     .items_center()
                                     .gap_2()
                                     .px(px(10.))
@@ -2350,7 +2351,7 @@ impl NoteView {
                         .a11y_button(see_all.text)
                         .a11y_language(see_all.locale)
                         .w_full()
-                        .flex()
+                        .row()
                         .items_center()
                         .justify_center()
                         .gap_1()
@@ -2368,11 +2369,11 @@ impl NoteView {
                             cx.emit(NoteEvent::OpenTemplates);
                         }))
                         .child(see_all.text)
-                        .child(icon(
+                        .child(along_reading(icon(
                             "editor/ArrowRight01Icon.svg",
                             14.,
                             colors.muted_foreground,
-                        )),
+                        ))),
                 )
                 .into_any_element(),
         )
