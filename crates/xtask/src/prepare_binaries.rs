@@ -4,7 +4,7 @@ use xshell::{Shell, cmd};
 
 pub(crate) fn prepare_binaries() -> Result<()> {
     let root_dir = crate::repo_root();
-    let packaging_dir = root_dir.join("apps/desktop-gpui/packaging");
+    let packaging_dir = root_dir.join("apps/desktop/packaging");
     let binaries_dir = packaging_dir.join("binaries");
     let embedded_cli_dir = packaging_dir.join("resources").join("cli");
     let target_dir = env::var_os("CARGO_TARGET_DIR")

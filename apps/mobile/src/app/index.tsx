@@ -1,7 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { useNavigation, useRouter } from "expo-router";
 import { useRef, useState } from "react";
-import { RefreshControl, Text, View } from "react-native";
+import { Platform, RefreshControl, Text, View } from "react-native";
 import Animated, {
   Easing,
   ReduceMotion,
@@ -22,12 +22,17 @@ import { scheduleOnRN } from "react-native-worklets";
 import { useAuth } from "@/auth/context";
 import { ActionButtonCard } from "@/components/action-button-card";
 import { SearchPalette } from "@/components/search-palette";
-import { SessionCard } from "@/components/session-card";
+import {
+  SessionActionSheets,
+  type SessionSheet,
+} from "@/components/session-action-sheets";
+import { SessionCard, type SessionActions } from "@/components/session-card";
 import { StartListeningButton } from "@/components/start-listening-button";
 import { Button } from "@/components/ui/button";
-import { IconButton } from "@/components/ui/icon-button";
+import { GlassIconButtons } from "@/components/ui/icon-button";
 import { UserAvatarButton } from "@/components/user-avatar";
 import {
+  ControlSize,
   LISTENING_CONTROL_HEIGHT,
   Spacing,
   Typography,
@@ -48,6 +53,9 @@ import { requestAiDataSharingConsent } from "@/settings/ai-consent";
 import { createStyleHook, useColors } from "@/settings/theme-provider";
 import { syncMobileNow } from "@/sync/mobile-sync";
 
+const MODAL_SETTLE_MS = 700;
+const HEADER_HEIGHT = ControlSize.default + Spacing.sm + Spacing.md;
+
 export default function HomeScreen() {
   const styles = useStyles();
   const Colors = useColors();
@@ -60,6 +68,7 @@ export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const reducedMotion = useReducedMotion();
   const [searching, setSearching] = useState(false);
+  const [sessionSheet, setSessionSheet] = useState<SessionSheet>(null);
   const refresh = useMutation({ mutationFn: syncMobileNow });
   const actionButtonSetup = useActionButtonSetup();
   const showActionButtonCard =
@@ -74,20 +83,25 @@ export default function HomeScreen() {
   const contentHeight = useSharedValue(0);
   const viewportHeight = useSharedValue(0);
   const buttonProgress = useSharedValue(0);
+  const listTop = insets.top + HEADER_HEIGHT;
+  const insetList = Platform.OS === "ios";
   const onScroll = useAnimatedScrollHandler((event) => {
     const previous = scrollState.get();
+    const inset = event.contentInset.top;
     const next = scrollVisibility(
       previous,
-      event.contentOffset.y,
-      event.contentSize.height - event.layoutMeasurement.height,
+      event.contentOffset.y + inset,
+      event.contentSize.height - event.layoutMeasurement.height + inset,
     );
     scrollState.set(next);
   });
   useAnimatedReaction(
-    () => contentHeight.get() - viewportHeight.get(),
+    () =>
+      contentHeight.get() + (insetList ? listTop : 0) - viewportHeight.get(),
     (maxOffset) => {
       if (maxOffset <= 0) scrollState.set({ anchor: 0, hidden: false });
     },
+    [insetList, listTop],
   );
   useAnimatedReaction(
     () => scrollState.get().hidden,
@@ -121,20 +135,43 @@ export default function HomeScreen() {
     ],
   }));
   const busyRef = useRef(false);
+  const modalAtRef = useRef(0);
+  const fadeStop = (y: number) => `${Math.round((y / listTop) * 100)}%`;
+  const headerFade = `linear-gradient(to bottom, ${Colors.background} ${fadeStop(insets.top)}, ${Colors.background}E6 ${fadeStop(insets.top + Spacing.sm + ControlSize.default / 2)}, ${Colors.background}00 100%)`;
+
+  const markModal = () => {
+    modalAtRef.current = Date.now();
+  };
+
+  const runSessionAction = (
+    session: TimelineSession,
+    action: keyof SessionActions,
+  ) => {
+    if (Date.now() - modalAtRef.current < MODAL_SETTLE_MS) return;
+    markModal();
+    if (action === "delete") void handleDelete(session);
+    else
+      setSessionSheet({
+        kind: action === "rename" ? "rename" : "folder",
+        session,
+      });
+  };
 
   const handleDelete = async (session: TimelineSession) => {
-    const confirmed = await confirmDestructive(
-      `Delete "${session.title || "Untitled"}"?`,
-      "Delete",
-    );
-    if (!confirmed) return;
     try {
+      const confirmed = await confirmDestructive(
+        `Delete "${session.title || "Untitled"}"?`,
+        "Delete",
+      );
+      if (!confirmed) return;
       await deleteSession(session.id);
     } catch (error) {
       captureOperationalError(error, {
         operation: "session_delete",
         tags: { entry_point: "mobile_home" },
       });
+    } finally {
+      markModal();
     }
   };
 
@@ -177,34 +214,7 @@ export default function HomeScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.safeArea}>
-      <View style={styles.header}>
-        <UserAvatarButton
-          accessibilityLabel="Open settings"
-          onPress={() => {
-            if (navigation.isFocused()) router.push("/settings");
-          }}
-          testID="open-settings"
-          user={auth.session?.user ?? null}
-        />
-        <View style={styles.headerActions}>
-          <IconButton
-            accessibilityLabel="Create new note"
-            icon="new-note"
-            onPress={() => void createAndOpen()}
-            testID="new-note"
-            variant="glass"
-          />
-          <IconButton
-            accessibilityLabel="Search meetings"
-            icon="search"
-            onPress={() => setSearching(true)}
-            testID="search-notes"
-            variant="glass"
-          />
-        </View>
-      </View>
-
+    <SafeAreaView edges={["left", "right", "bottom"]} style={styles.safeArea}>
       <View style={styles.timeline}>
         <Animated.FlatList
           testID="note-list"
@@ -216,9 +226,15 @@ export default function HomeScreen() {
           onEndReached={loadMore}
           onEndReachedThreshold={0.5}
           style={styles.list}
+          contentInset={insetList ? { top: listTop } : undefined}
+          contentOffset={insetList ? { x: 0, y: -listTop } : undefined}
+          scrollIndicatorInsets={{ top: listTop }}
           contentContainerStyle={[
             styles.listContent,
-            { paddingBottom: buttonHeight + Spacing.lg },
+            {
+              paddingTop: insetList ? 0 : listTop,
+              paddingBottom: buttonHeight + Spacing.lg,
+            },
           ]}
           keyboardShouldPersistTaps="handled"
           onContentSizeChange={(_width, height) => contentHeight.set(height)}
@@ -236,6 +252,7 @@ export default function HomeScreen() {
               tintColor={Colors.muted}
               colors={[Colors.muted]}
               progressBackgroundColor={Colors.background}
+              progressViewOffset={listTop}
             />
           }
           ListHeaderComponent={
@@ -247,7 +264,10 @@ export default function HomeScreen() {
             ) : null
           }
           ListEmptyComponent={
-            <View style={styles.empty} testID="note-list-empty">
+            <View
+              style={[styles.empty, insetList && { paddingBottom: listTop }]}
+              testID="note-list-empty"
+            >
               <Text style={styles.emptyTitle}>
                 {isLoading
                   ? "Loading meetings…"
@@ -288,11 +308,51 @@ export default function HomeScreen() {
                 showFolder={sidebarPreferences.showFolder}
                 showTags={sidebarPreferences.showTags}
                 onPress={() => router.push(`/note/${item.session.id}`)}
-                onDelete={() => void handleDelete(item.session)}
+                actions={{
+                  rename: () => runSessionAction(item.session, "rename"),
+                  moveToFolder: () =>
+                    runSessionAction(item.session, "moveToFolder"),
+                  delete: () => runSessionAction(item.session, "delete"),
+                }}
               />
             );
           }}
         />
+
+        <View style={[styles.header, { paddingTop: insets.top + Spacing.sm }]}>
+          <View
+            pointerEvents="none"
+            style={[
+              styles.headerFade,
+              { experimental_backgroundImage: headerFade },
+            ]}
+          />
+          <UserAvatarButton
+            accessibilityLabel="Open settings"
+            onPress={() => {
+              if (navigation.isFocused()) router.push("/settings");
+            }}
+            testID="open-settings"
+            user={auth.session?.user ?? null}
+            variant="glass"
+          />
+          <GlassIconButtons
+            buttons={[
+              {
+                accessibilityLabel: "Create new note",
+                icon: "new-note",
+                onPress: () => void createAndOpen(),
+                testID: "new-note",
+              },
+              {
+                accessibilityLabel: "Search meetings",
+                icon: "search",
+                onPress: () => setSearching(true),
+                testID: "search-notes",
+              },
+            ]}
+          />
+        </View>
 
         <Animated.View
           style={[styles.listeningButton, buttonStyle]}
@@ -306,6 +366,15 @@ export default function HomeScreen() {
           <StartListeningButton onPress={() => void createAndOpen(true)} />
         </Animated.View>
       </View>
+      <SessionActionSheets
+        sheet={sessionSheet}
+        onClose={(kind) => {
+          markModal();
+          setSessionSheet((current) =>
+            current?.kind === kind ? null : current,
+          );
+        }}
+      />
       {searching && (
         <SearchPalette
           onClose={() => setSearching(false)}
@@ -313,10 +382,14 @@ export default function HomeScreen() {
             setSearching(false);
             router.push(`/note/${session.id}`);
           }}
-          onDeleteSession={(session) => {
+          onOpenSettings={() => {
+            setSearching(false);
+            router.push("/settings");
+          }}
+          onSessionAction={(session, action) => {
             setSearching(false);
             requestAnimationFrame(() => {
-              void handleDelete(session);
+              runSessionAction(session, action);
             });
           }}
         />
@@ -331,16 +404,22 @@ const useStyles = createStyleHook((Colors) => ({
     backgroundColor: Colors.background,
   },
   header: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     paddingHorizontal: Spacing.md,
-    paddingTop: Spacing.sm,
     paddingBottom: Spacing.md,
   },
-  headerActions: {
-    flexDirection: "row",
-    gap: Spacing.xs,
+  headerFade: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
   },
   list: {
     flex: 1,

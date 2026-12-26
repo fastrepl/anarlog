@@ -1,0 +1,2598 @@
+use std::sync::Arc;
+
+use desktop_runtime::{CancellationToken, Reply, RuntimeHandle};
+use gpui::{
+    Anchor, AnyElement, AnyView, App, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    KeyDownEvent, MouseButton, PathPromptOptions, Pixels, Point, Render, SharedString,
+    Subscription, Window, div, prelude::*, px, svg,
+};
+
+use super::{
+    folders::{self, FolderNotes, Library, Material, MaterialCommand, OutlineRow, Update},
+    icon_picker::{IconPicker, IconPickerEvent},
+    navigation::Route,
+    resource_list::{self as list, Glyph, MenuOwner, dropdown, ghost_icon_button, icon, menu_item},
+};
+use crate::ui::a11y::Accessible;
+use crate::{
+    meeting::capture::CaptureService,
+    product::{
+        cloud::resources::ResourceKind,
+        sharing::{
+            resource_dialog::{ResourceDialogEvent, ResourceShareDialog},
+            shared_library::SharedLibrary,
+        },
+    },
+    ui::{
+        components::floating,
+        input::{InputEvent, TextInput},
+        theme::{Theme, radius, theme},
+    },
+};
+
+pub enum FoldersEvent {
+    Back,
+    SignIn,
+    Navigate(crate::workspace::navigation::Route),
+    OpenNote(desktop_runtime::SessionId),
+    NewNote(Arc<str>),
+}
+
+impl EventEmitter<FoldersEvent> for FoldersView {}
+
+fn capture(cx: &App) -> Option<CaptureService> {
+    cx.try_global::<crate::meeting::MeetingServices>()
+        .map(|services| services.capture.clone())
+}
+
+enum Dialog {
+    Create {
+        input: Entity<TextInput>,
+        error: Option<&'static str>,
+    },
+    Delete(Arc<str>),
+}
+
+struct Editor {
+    path: Arc<str>,
+    generation: u64,
+    id: Option<Arc<str>>,
+    name: Entity<TextInput>,
+    instructions: Entity<TextInput>,
+    saved_instructions: Arc<str>,
+    materials: Vec<Material>,
+    _subscriptions: Vec<Subscription>,
+}
+
+pub struct FoldersView {
+    runtime: RuntimeHandle,
+    library: Arc<Library>,
+    notes: std::collections::HashMap<Arc<str>, FolderNotes>,
+    note_limits: std::collections::HashMap<Arc<str>, usize>,
+    stale_notes: std::collections::HashSet<Arc<str>>,
+    reading_notes: bool,
+    expanded: std::collections::HashSet<Arc<str>>,
+    folder_menu: Option<(Point<Pixels>, Arc<str>)>,
+    selected: Option<Arc<str>>,
+    route: Option<Arc<str>>,
+    title_bar: Option<AnyView>,
+    search: Entity<TextInput>,
+    editor: Option<Editor>,
+    editor_generation: u64,
+    dialog: Option<Dialog>,
+    picker: Option<(Entity<IconPicker>, Subscription)>,
+    icon_overrides: std::collections::HashMap<Arc<str>, Glyph>,
+    actions_open: bool,
+    signed_in: bool,
+    sharing: Option<(Entity<ResourceShareDialog>, Subscription)>,
+    shared_library: Entity<SharedLibrary>,
+    busy: bool,
+    message: String,
+    cancel: CancellationToken,
+    focus: FocusHandle,
+    dialog_focus: FocusHandle,
+    _subscriptions: Vec<Subscription>,
+    _locale_subscription: Subscription,
+}
+
+impl FoldersView {
+    pub fn new(runtime: RuntimeHandle, cx: &mut Context<Self>) -> Self {
+        let placeholder = crate::i18n::t("Search folders...", cx);
+        let search = cx.new(|cx| list::sidebar_input(placeholder, cx));
+        let subscription = cx.subscribe(&search, |_, _, event, cx| {
+            if matches!(event, InputEvent::Changed) {
+                cx.notify();
+            }
+        });
+        let locale_subscription = cx.observe_global::<crate::i18n::LocaleState>(|this, cx| {
+            let search_placeholder = crate::i18n::t("Search folders...", cx);
+            this.search.update(cx, |input, cx| {
+                input.set_placeholder(search_placeholder);
+                cx.notify();
+            });
+            if let Some(editor) = &this.editor {
+                let name_placeholder = crate::i18n::t("Folder name", cx);
+                let instructions_placeholder = crate::i18n::t("Add context for this folder", cx);
+                editor.name.update(cx, |input, cx| {
+                    input.set_placeholder(name_placeholder);
+                    cx.notify();
+                });
+                editor.instructions.update(cx, |input, cx| {
+                    input.set_placeholder(instructions_placeholder);
+                    cx.notify();
+                });
+            }
+            cx.notify();
+        });
+        let shared_library = cx.new(|cx| {
+            SharedLibrary::new(runtime.clone(), ResourceKind::Folder, search.clone(), cx)
+        });
+        Self {
+            runtime,
+            library: Arc::default(),
+            notes: Default::default(),
+            note_limits: Default::default(),
+            stale_notes: Default::default(),
+            reading_notes: false,
+            expanded: std::collections::HashSet::new(),
+            folder_menu: None,
+            selected: None,
+            route: None,
+            title_bar: None,
+            search,
+            editor: None,
+            editor_generation: 0,
+            dialog: None,
+            picker: None,
+            icon_overrides: std::collections::HashMap::new(),
+            actions_open: false,
+            signed_in: false,
+            sharing: None,
+            shared_library,
+            busy: false,
+            message: String::new(),
+            cancel: CancellationToken::new(),
+            focus: cx.focus_handle(),
+            dialog_focus: cx.focus_handle(),
+            _subscriptions: vec![subscription],
+            _locale_subscription: locale_subscription,
+        }
+    }
+
+    fn share(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.editor.as_ref().map(|editor| editor.path.clone()) else {
+            return;
+        };
+        let title = folders::display_name(&path).into();
+        let runtime = self.runtime.clone();
+        let dialog =
+            cx.new(|cx| ResourceShareDialog::new(runtime, ResourceKind::Folder, path, title, cx));
+        let subscription = cx.subscribe(&dialog, |this, _, event, cx| {
+            this.sharing = None;
+            if let ResourceDialogEvent::Navigate(route) = event {
+                cx.emit(FoldersEvent::Navigate(route.clone()));
+            }
+            cx.notify();
+        });
+        self.sharing = Some((dialog, subscription));
+        cx.notify();
+    }
+
+    pub(super) fn set_title_bar(&mut self, leading: AnyView) {
+        self.title_bar = Some(leading);
+    }
+
+    pub(super) fn in_title_bar(&self) -> bool {
+        self.title_bar.is_some() && self.route.is_some()
+    }
+
+    pub fn set_signed_in(&mut self, signed_in: bool, cx: &mut Context<Self>) {
+        self.signed_in = signed_in;
+        cx.notify();
+    }
+
+    pub fn watch(&mut self, cx: &mut Context<Self>) {
+        list::watch(
+            &self.runtime,
+            folders::LIBRARY_SQL,
+            self.cancel.clone(),
+            cx,
+            |this, rows, cx| {
+                match rows {
+                    Ok(rows) => {
+                        this.message.clear();
+                        this.apply_library(folders::decode_library(&rows), cx);
+                    }
+                    Err(error) => this.message = format!("Could not load folders: {error}"),
+                }
+                cx.notify();
+            },
+        );
+        list::watch_changes(
+            &self.runtime,
+            folders::NOTES_CHANGES_SQL,
+            self.cancel.clone(),
+            cx,
+            |this, changed, cx| {
+                if let Err(error) = changed {
+                    this.message = format!("Could not load folders: {error}");
+                    cx.notify();
+                    return;
+                }
+                let open = this.note_limits.keys().cloned().collect::<Vec<_>>();
+                this.refresh_notes(open, cx);
+            },
+        );
+    }
+
+    fn refresh_notes(&mut self, paths: impl IntoIterator<Item = Arc<str>>, cx: &mut Context<Self>) {
+        const READ_RETRY: std::time::Duration = std::time::Duration::from_millis(500);
+        const READ_RETRY_MAX: std::time::Duration = std::time::Duration::from_secs(30);
+
+        self.stale_notes.extend(paths);
+        if self.reading_notes || self.stale_notes.is_empty() {
+            return;
+        }
+        self.reading_notes = true;
+        let runtime = self.runtime.clone();
+        cx.spawn(async move |this, cx| {
+            let mut retry: Option<std::time::Duration> = None;
+            loop {
+                let Ok(Some((path, limit))) = this.update(cx, |this, _| {
+                    this.stale_notes
+                        .retain(|path| this.note_limits.contains_key(path));
+                    let next = this.stale_notes.iter().next().cloned();
+                    match next {
+                        Some(path) => {
+                            this.stale_notes.remove(&path);
+                            let limit = this.note_limits[&path];
+                            Some((path, limit))
+                        }
+                        None => {
+                            this.reading_notes = false;
+                            None
+                        }
+                    }
+                }) else {
+                    break;
+                };
+                let rows = async {
+                    runtime
+                        .read_rows(
+                            folders::FOLDER_NOTES_SQL.into(),
+                            vec![path.to_string().into(), (limit + 1).into()],
+                        )?
+                        .receive()
+                        .await
+                }
+                .await;
+                let failed = this.update(cx, |this, cx| match rows {
+                    Ok(rows) => {
+                        if this.note_limits.get(&path) == Some(&limit) {
+                            this.notes.insert(path, folders::decode_notes(&rows, limit));
+                            cx.notify();
+                        }
+                        None
+                    }
+                    Err(desktop_runtime::ServiceError::Busy) => {
+                        this.stale_notes.insert(path);
+                        Some(desktop_runtime::ServiceError::Busy)
+                    }
+                    Err(desktop_runtime::ServiceError::Closed) => {
+                        Some(desktop_runtime::ServiceError::Closed)
+                    }
+                    Err(error) => {
+                        this.message = format!("Could not load folders: {error}");
+                        cx.notify();
+                        None
+                    }
+                });
+                match failed {
+                    Ok(None) => retry = None,
+                    Ok(Some(desktop_runtime::ServiceError::Closed)) | Err(_) => break,
+                    Ok(Some(error)) => {
+                        let delay =
+                            retry.map_or(READ_RETRY, |delay| (delay * 2).min(READ_RETRY_MAX));
+                        retry = Some(delay);
+                        tracing::warn!(%error, ?delay, "folder notes could not be read");
+                        cx.background_executor().timer(delay).await;
+                    }
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn sync_note_watches(&mut self, cx: &mut Context<Self>) {
+        let open = self
+            .expanded
+            .iter()
+            .filter(|path| self.library.paths.contains(*path))
+            .cloned()
+            .collect::<std::collections::HashSet<_>>();
+        self.note_limits.retain(|path, _| open.contains(path));
+        self.notes.retain(|path, _| open.contains(path));
+        let opened = open
+            .into_iter()
+            .filter(|path| !self.note_limits.contains_key(path))
+            .collect::<Vec<_>>();
+        for path in &opened {
+            self.note_limits.insert(path.clone(), folders::NOTE_PAGE);
+        }
+        self.refresh_notes(opened, cx);
+    }
+
+    fn show_more_notes(&mut self, path: Arc<str>, cx: &mut Context<Self>) {
+        if let Some(limit) = self.note_limits.get_mut(&path) {
+            *limit += folders::NOTE_PAGE;
+            self.refresh_notes([path], cx);
+        }
+    }
+
+    fn apply_library(&mut self, library: Library, cx: &mut Context<Self>) {
+        self.icon_overrides
+            .retain(|path, icon| library.icon(path) != *icon);
+        self.library = Arc::new(library);
+        if let Some(editor) = self.editor.as_mut().filter(|editor| editor.id.is_none()) {
+            editor.id = self.library.ids.get(&editor.path).cloned();
+        }
+        self.sync_note_watches(cx);
+        self.follow_route(cx);
+        if self.editor.as_ref().is_some_and(|editor| {
+            !self.library.paths.contains(&editor.path)
+                || editor
+                    .id
+                    .as_ref()
+                    .is_some_and(|id| self.library.ids.get(&editor.path) != Some(id))
+        }) {
+            if self
+                .editor
+                .as_ref()
+                .is_some_and(|editor| editor.id.is_some())
+            {
+                self.commit_instructions(cx);
+            }
+            self.editor = None;
+        }
+        self.sync_editor(cx);
+    }
+
+    pub fn suspend(&mut self, cx: &mut Context<Self>) {
+        self.actions_open = false;
+        self.folder_menu = None;
+        self.commit_instructions(cx);
+    }
+
+    pub fn set_route(&mut self, id: Option<Arc<str>>, cx: &mut Context<Self>) {
+        self.route = id.clone();
+        let Some(id) = id else { return };
+        let shown = id.clone();
+        let reply = self
+            .runtime
+            .read(CancellationToken::new(), move |services| async move {
+                let rows = services
+                    .executor
+                    .execute(
+                        "SELECT path FROM folders WHERE id=? AND deleted_at IS NULL".into(),
+                        vec![serde_json::json!(id)],
+                    )
+                    .await
+                    .map_err(super::mutations::failure)?;
+                Ok(rows
+                    .first()
+                    .and_then(|row| row["path"].as_str())
+                    .map(Arc::<str>::from))
+            });
+        self.run(
+            reply,
+            move |this, path, cx| {
+                if this.route.as_ref() != Some(&shown) {
+                    return;
+                }
+                match path {
+                    Some(_) if this.library.ids.values().any(|id| *id == shown) => {
+                        this.follow_route(cx);
+                        this.sync_editor(cx);
+                    }
+                    Some(path) => this.select(path, cx),
+                    None => this.leave_route(cx),
+                }
+            },
+            cx,
+        );
+    }
+
+    fn follow_route(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = &self.route else { return };
+        let Some(path) = self
+            .library
+            .ids
+            .iter()
+            .find(|(_, folder)| *folder == id)
+            .map(|(path, _)| path.clone())
+        else {
+            self.leave_route(cx);
+            return;
+        };
+        self.selected = Some(path.clone());
+        let Some(editor) = self
+            .editor
+            .as_mut()
+            .filter(|editor| editor.id.as_ref() == Some(id) && editor.path != path)
+        else {
+            return;
+        };
+        self.editor_generation += 1;
+        let generation = self.editor_generation;
+        editor.generation = generation;
+        editor.path = path.clone();
+        editor.name.update(cx, |input, cx| {
+            input.set_text(folders::display_name(&path).into(), cx)
+        });
+        self.load_instructions(path.clone(), generation, cx);
+        self.refresh_materials(path, generation, cx);
+    }
+
+    fn leave_route(&mut self, cx: &mut Context<Self>) {
+        self.route = None;
+        cx.emit(FoldersEvent::Navigate(
+            crate::workspace::navigation::Route::Folders,
+        ));
+    }
+
+    pub(super) fn library(&self) -> &Library {
+        &self.library
+    }
+
+    pub(super) fn icon(&self, path: &str) -> Glyph {
+        self.icon_overrides
+            .get(path)
+            .cloned()
+            .unwrap_or_else(|| self.library.icon(path))
+    }
+
+    fn open_picker(&mut self, cx: &mut Context<Self>) {
+        let Some(editor) = &self.editor else { return };
+        if self.picker.take().is_some() {
+            cx.notify();
+            return;
+        }
+        let path = editor.path.clone();
+        let generation = editor.generation;
+        let picker = cx.new(|cx| IconPicker::new(self.icon(&path), cx));
+        let subscription = cx.subscribe(&picker, move |this, _, event, cx| match event {
+            IconPickerEvent::Changed { icon, close } => {
+                if this.editor_at(generation).is_none() {
+                    this.picker = None;
+                    cx.notify();
+                    return;
+                }
+                this.icon_overrides.insert(path.clone(), icon.clone());
+                let reply =
+                    folders::update(&this.runtime, path.clone(), Update::Icon(icon.clone()));
+                this.run(reply, |_, (), _| {}, cx);
+                if *close {
+                    this.picker = None;
+                }
+                cx.notify();
+            }
+        });
+        self.picker = Some((picker, subscription));
+        cx.notify();
+    }
+
+    fn active(&self) -> Option<Arc<str>> {
+        self.selected
+            .clone()
+            .filter(|path| self.library.paths.contains(path))
+    }
+
+    pub(super) fn select(&mut self, path: Arc<str>, cx: &mut Context<Self>) {
+        self.selected = Some(path);
+        self.actions_open = false;
+        self.sync_editor(cx);
+        cx.notify();
+    }
+
+    fn sync_editor(&mut self, cx: &mut Context<Self>) {
+        let active = self.active();
+        if self.editor.as_ref().map(|editor| &editor.path) == active.as_ref() {
+            return;
+        }
+        self.commit_instructions(cx);
+        self.editor = active.map(|path| self.build_editor(path, cx));
+    }
+
+    fn build_editor(&mut self, path: Arc<str>, cx: &mut Context<Self>) -> Editor {
+        let name_placeholder = crate::i18n::t("Folder name", cx);
+        let name = cx.new(|cx| {
+            let mut input = TextInput::new(name_placeholder, cx).inline();
+            input.set_text(folders::display_name(&path).into(), cx);
+            input
+        });
+        let instructions_placeholder = crate::i18n::t("Add context for this folder", cx);
+        let instructions = cx.new(|cx| {
+            TextInput::new(instructions_placeholder, cx)
+                .inline()
+                .multiline()
+                .rows(4, Some(4))
+        });
+        let subscriptions = vec![cx.subscribe(&name, |this, _, event, cx| {
+            if matches!(event, InputEvent::Submitted) {
+                this.commit_name(cx);
+            }
+        })];
+        self.editor_generation += 1;
+        let generation = self.editor_generation;
+        let editor = Editor {
+            path: path.clone(),
+            generation,
+            id: self.library.ids.get(&path).cloned(),
+            name,
+            instructions,
+            saved_instructions: "".into(),
+            materials: Vec::new(),
+            _subscriptions: subscriptions,
+        };
+        self.load_instructions(path.clone(), generation, cx);
+        self.refresh_materials(path, generation, cx);
+        editor
+    }
+
+    fn editor_at(&mut self, generation: u64) -> Option<&mut Editor> {
+        self.editor
+            .as_mut()
+            .filter(|editor| editor.generation == generation)
+    }
+
+    fn load_instructions(&mut self, path: Arc<str>, generation: u64, cx: &mut Context<Self>) {
+        let reply = folders::instructions(&self.runtime, path);
+        self.run(
+            reply,
+            move |this, text, cx| {
+                if let Some(editor) = this.editor_at(generation) {
+                    let typed = editor.instructions.read(cx).buffer.text.as_str();
+                    if typed.is_empty() && editor.saved_instructions.is_empty() {
+                        editor.saved_instructions = text.clone();
+                        editor
+                            .instructions
+                            .update(cx, |input, cx| input.set_text(text.to_string(), cx));
+                    } else if typed != editor.saved_instructions.as_ref() {
+                        editor.saved_instructions = text;
+                    }
+                }
+            },
+            cx,
+        );
+    }
+
+    fn refresh_materials(&mut self, path: Arc<str>, generation: u64, cx: &mut Context<Self>) {
+        let reply = folders::materials(&self.runtime, path);
+        self.run(
+            reply,
+            move |this, materials, _| {
+                if let Some(editor) = this.editor_at(generation) {
+                    editor.materials = materials;
+                }
+            },
+            cx,
+        );
+    }
+
+    fn run<T: 'static>(
+        &mut self,
+        reply: desktop_runtime::Result<Reply<T>>,
+        then: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            let result = async { reply?.receive().await }.await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(value) => then(this, value, cx),
+                    Err(error) => this.message = error.to_string(),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn commit_name(&mut self, cx: &mut Context<Self>) {
+        let Some(editor) = &self.editor else { return };
+        let path = editor.path.clone();
+        let generation = editor.generation;
+        let current = folders::display_name(&path).to_owned();
+        let draft = editor.name.read(cx).buffer.text.trim().to_owned();
+        let parent = path.rsplit_once('/').map(|(parent, _)| parent);
+        let renamed = match parent {
+            Some(parent) => format!("{parent}/{draft}"),
+            None => draft.clone(),
+        };
+        if draft.is_empty()
+            || draft.contains('/')
+            || draft == "."
+            || draft == ".."
+            || renamed == *path
+        {
+            let name = editor.name.clone();
+            name.update(cx, |input, cx| input.set_text(current, cx));
+            return;
+        }
+        self.commit_instructions(cx);
+        self.busy = true;
+        let reply = folders::rename(&self.runtime, path.clone(), renamed.into(), capture(cx));
+        cx.spawn(async move |this, cx| {
+            let result = async { reply?.receive().await }.await;
+            let _ = this.update(cx, |this, cx| {
+                this.busy = false;
+                match result {
+                    Ok(renamed) => {
+                        let moved = this
+                            .expanded
+                            .iter()
+                            .filter(|open| folders::is_in_folder(open, &path))
+                            .cloned()
+                            .collect::<Vec<_>>();
+                        for open in moved {
+                            this.expanded.remove(&open);
+                            this.expanded
+                                .insert(format!("{renamed}{}", &open[path.len()..]).into());
+                        }
+                        this.sync_note_watches(cx);
+                        let path = renamed;
+                        if this.editor_at(generation).is_some() {
+                            this.editor = None;
+                            this.select(path, cx);
+                        }
+                    }
+                    Err(error) => {
+                        this.message = error.to_string();
+                        if let Some(editor) = this.editor_at(generation) {
+                            editor
+                                .name
+                                .update(cx, |input, cx| input.set_text(current, cx));
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn commit_instructions(&mut self, cx: &mut Context<Self>) {
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+        let text: Arc<str> = editor.instructions.read(cx).buffer.text.as_str().into();
+        if text == editor.saved_instructions {
+            return;
+        }
+        editor.saved_instructions = text.clone();
+        let reply = match editor.id.clone() {
+            Some(id) => folders::save_instructions(&self.runtime, id, text),
+            None => folders::update(
+                &self.runtime,
+                editor.path.clone(),
+                Update::Instructions(text),
+            ),
+        };
+        self.run(reply, |_, (), _| {}, cx);
+    }
+
+    fn add_material(&mut self, cx: &mut Context<Self>) {
+        let Some(editor) = &self.editor else { return };
+        if self.busy {
+            return;
+        }
+        let path = editor.path.clone();
+        let generation = editor.generation;
+        let picker = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(crate::i18n::t_shared("Add file", cx)),
+        });
+        let runtime = self.runtime.clone();
+        self.busy = true;
+        cx.spawn(async move |this, cx| {
+            let result = async {
+                let paths = picker
+                    .await
+                    .map_err(super::mutations::failure)?
+                    .map_err(super::mutations::failure)?;
+                let Some(file) = paths.and_then(|paths| paths.into_iter().next()) else {
+                    return Ok(());
+                };
+                folders::material_command(&runtime, path.clone(), MaterialCommand::Import(file))?
+                    .receive()
+                    .await
+            }
+            .await;
+            let _ = this.update(cx, |this, cx| {
+                this.busy = false;
+                if let Err(error) = result {
+                    this.message = error.to_string();
+                }
+                if this.editor_at(generation).is_some() {
+                    this.refresh_materials(path, generation, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn remove_material(&mut self, id: Arc<str>, cx: &mut Context<Self>) {
+        let Some(editor) = &self.editor else { return };
+        if self.busy {
+            return;
+        }
+        let path = editor.path.clone();
+        let generation = editor.generation;
+        self.busy = true;
+        let reply =
+            folders::material_command(&self.runtime, path.clone(), MaterialCommand::Remove(id));
+        self.run(
+            reply,
+            move |this, (), cx| {
+                this.busy = false;
+                if this.editor_at(generation).is_some() {
+                    this.refresh_materials(path, generation, cx);
+                }
+            },
+            cx,
+        );
+    }
+
+    fn open_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let input = cx.new(|cx| TextInput::new("", cx).inline());
+        let subscription = cx.subscribe(&input, |this, _, event, cx| match event {
+            InputEvent::Submitted => this.submit_create(cx),
+            InputEvent::Changed => {
+                if let Some(Dialog::Create { error, .. }) = &mut this.dialog {
+                    *error = None;
+                }
+                cx.notify();
+            }
+            InputEvent::Rejected => {}
+        });
+        input.focus_handle(cx).focus(window, cx);
+        self._subscriptions.truncate(1);
+        self._subscriptions.push(subscription);
+        self.dialog = Some(Dialog::Create { input, error: None });
+        cx.notify();
+    }
+
+    fn submit_create(&mut self, cx: &mut Context<Self>) {
+        let Some(Dialog::Create { input, error }) = &mut self.dialog else {
+            return;
+        };
+        if self.busy {
+            return;
+        }
+        let name = input.read(cx).buffer.text.trim().to_owned();
+        if name.is_empty() || name.contains('/') || matches!(name.as_str(), "." | "..") {
+            *error = Some("Enter a valid folder name.");
+            cx.notify();
+            return;
+        }
+        self.busy = true;
+        let reply = folders::create(&self.runtime, name.into());
+        cx.spawn(async move |this, cx| {
+            let result = async { reply?.receive().await }.await;
+            let _ = this.update(cx, |this, cx| {
+                this.busy = false;
+                match result {
+                    Ok(path) => {
+                        this.dialog = None;
+                        this.select(path, cx);
+                    }
+                    Err(_) => {
+                        if let Some(Dialog::Create { error, .. }) = &mut this.dialog {
+                            *error = Some("Could not save the folder.");
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn confirm_delete(&mut self, cx: &mut Context<Self>) {
+        let Some(Dialog::Delete(path)) = &self.dialog else {
+            return;
+        };
+        if self.busy {
+            return;
+        }
+        let path = path.clone();
+        let generation = self
+            .editor
+            .as_ref()
+            .filter(|editor| editor.path == path)
+            .map(|editor| editor.generation);
+        self.busy = true;
+        let reply = folders::delete(&self.runtime, path.clone(), capture(cx));
+        cx.spawn(async move |this, cx| {
+            let result = async { reply?.receive().await }.await;
+            let _ = this.update(cx, |this, cx| {
+                this.busy = false;
+                this.dialog = None;
+                match result {
+                    Ok(()) => {
+                        this.expanded
+                            .retain(|open| !folders::is_in_folder(open, &path));
+                        this.sync_note_watches(cx);
+                        if this.selected.as_ref() == Some(&path) {
+                            this.selected = None;
+                        }
+                        if generation.is_some_and(|generation| this.editor_at(generation).is_some())
+                        {
+                            this.editor = None;
+                        }
+                        this.sync_editor(cx);
+                    }
+                    Err(error) => this.message = error.to_string(),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn close_dialog(&mut self, cx: &mut Context<Self>) {
+        if !self.busy {
+            self.dialog = None;
+            cx.notify();
+        }
+    }
+
+    fn set_expanded(&mut self, path: Arc<str>, expanded: bool, cx: &mut Context<Self>) {
+        if expanded {
+            self.expanded.insert(path);
+        } else {
+            self.expanded.remove(&path);
+        }
+        self.sync_note_watches(cx);
+        cx.notify();
+    }
+
+    fn open_folder_menu(
+        &mut self,
+        path: Arc<str>,
+        position: Point<Pixels>,
+        in_nav: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.folder_menu = None;
+        let chosen = path.clone();
+        if !list::native_context_menu(
+            position,
+            &folder_menu_items(cx),
+            window,
+            cx,
+            move |this, index, window, cx| this.choose_from_menu(chosen, index, in_nav, window, cx),
+        ) {
+            self.folder_menu = Some((position, path));
+        }
+        cx.notify();
+    }
+
+    fn choose_from_menu(
+        &mut self,
+        path: Arc<str>,
+        index: usize,
+        in_nav: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.choose_folder_action(path, index, in_nav, cx);
+        if self.dialog.is_some() {
+            self.dialog_focus.focus(window, cx);
+        }
+    }
+
+    fn choose_folder_action(
+        &mut self,
+        path: Arc<str>,
+        index: usize,
+        in_nav: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.folder_menu = None;
+        match (index, self.library.ids.get(&path).cloned()) {
+            (0, Some(id)) if !in_nav => cx.emit(FoldersEvent::Navigate(Route::Folder(id))),
+            (0, _) => {
+                self.select(path, cx);
+                if !in_nav {
+                    cx.emit(FoldersEvent::Navigate(Route::Folders));
+                }
+            }
+            _ if !self.busy => self.dialog = Some(Dialog::Delete(path)),
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    pub(super) fn render_outline(
+        &mut self,
+        query: &str,
+        route: Option<&Route>,
+        reveal: Option<&Arc<str>>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> (Vec<AnyElement>, Option<usize>) {
+        let colors = theme(window);
+        let in_nav = route.is_none();
+        let query = query.trim().to_lowercase();
+        let flat = !query.is_empty();
+        let rows = if flat {
+            let paths = self
+                .library
+                .paths
+                .iter()
+                .filter(|path| path.to_lowercase().contains(&query))
+                .cloned()
+                .collect::<Vec<_>>();
+            folders::outline(&paths, &self.expanded, &self.notes, true)
+        } else {
+            folders::outline(&self.library.paths, &self.expanded, &self.notes, false)
+        };
+        let revealed = reveal.and_then(|reveal| {
+            rows.iter()
+                .position(|row| matches!(row, OutlineRow::Folder { path, .. } if path == reveal))
+        });
+        let open = self.active();
+        let indent = |depth: usize| px(7. + FOLDER_INDENT * depth as f32);
+        let focus_ring = |row: gpui::Stateful<gpui::Div>| {
+            row.tab_index(0)
+                .border_1()
+                .border_color(gpui::transparent_black())
+                .focus_visible(|style| style.border_color(colors.ring))
+                .on_key_down(|event: &KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "tab" {
+                        if event.keystroke.modifiers.shift {
+                            window.focus_prev(cx);
+                        } else {
+                            window.focus_next(cx);
+                        }
+                        cx.stop_propagation();
+                    }
+                })
+        };
+        let mut elements = rows
+            .into_iter()
+            .map(|row| match row {
+                OutlineRow::Folder {
+                    path,
+                    depth,
+                    expanded,
+                } => {
+                    let active = match route {
+                        Some(route) => self
+                            .library
+                            .ids
+                            .get(&path)
+                            .is_some_and(|id| *route == Route::Folder(id.clone())),
+                        None => open.as_ref() == Some(&path),
+                    };
+                    let group = SharedString::from(format!("nav-folder-{path}"));
+                    let name = SharedString::from(if flat {
+                        path.to_string()
+                    } else {
+                        folders::display_name(&path).to_owned()
+                    });
+                    let menu_open = self
+                        .folder_menu
+                        .as_ref()
+                        .is_some_and(|(_, open)| *open == path);
+                    let glyph = self.icon(&path);
+                    let folder_icon =
+                        matches!(&glyph, Glyph::Icon { key, .. } if &**key == "folder");
+                    let glyph = match glyph {
+                        Glyph::Icon { color, .. } if folder_icon && expanded => svg()
+                            .path("meeting/FolderOpenIcon.svg")
+                            .size(px(16.))
+                            .text_color(gpui::rgb(color))
+                            .into_any_element(),
+                        glyph if folder_icon => glyph.render(16.),
+                        glyph => div()
+                            .relative()
+                            .size(px(16.))
+                            .child(
+                                div()
+                                    .group_hover(group.clone(), |style| style.opacity(0.))
+                                    .child(glyph.render(16.)),
+                            )
+                            .child(
+                                div()
+                                    .absolute()
+                                    .inset_0()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .opacity(0.)
+                                    .group_hover(group.clone(), |style| style.opacity(1.))
+                                    .child(
+                                        svg()
+                                            .path("workspace/ArrowRight01Icon.svg")
+                                            .size(px(14.))
+                                            .text_color(colors.muted_foreground)
+                                            .when(expanded, |icon| {
+                                                icon.with_transformation(
+                                                    gpui::Transformation::rotate(gpui::percentage(
+                                                        0.25,
+                                                    )),
+                                                )
+                                            }),
+                                    ),
+                            )
+                            .into_any_element(),
+                    };
+                    let actions = crate::i18n::t_resolved("Folder actions", cx);
+                    let toggle = path.clone();
+                    let keyed = path.clone();
+                    let context = path.clone();
+                    focus_ring(super::nav_item(group.clone(), active, colors))
+                        .group(group.clone())
+                        .a11y_row(name.clone(), active)
+                        .aria_level(depth + 1)
+                        .aria_expanded(expanded)
+                        .pl(indent(depth))
+                        .pr(px(3.))
+                        .child(div().flex_shrink_0().child(glyph))
+                        .child(div().flex_1().min_w_0().truncate().child(name))
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("nav-folder-actions-{path}")))
+                                .a11y_button(actions.text)
+                                .a11y_language(actions.locale)
+                                .tab_index(0)
+                                .size(px(20.))
+                                .flex_shrink_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(radius::FULL)
+                                .cursor_pointer()
+                                .hover(|style| style.bg(colors.sidebar_accent))
+                                .when_else(
+                                    menu_open,
+                                    |button| button.bg(colors.sidebar_accent),
+                                    |button| {
+                                        button
+                                            .opacity(0.)
+                                            .group_hover(group.clone(), |style| style.opacity(1.))
+                                            .focus_visible(|style| style.opacity(1.))
+                                    },
+                                )
+                                .child(icon("MoreHorizontalIcon", 14., colors.muted_foreground))
+                                .on_click(cx.listener(
+                                    move |this, event: &gpui::ClickEvent, window, cx| {
+                                        cx.stop_propagation();
+                                        this.open_folder_menu(
+                                            path.clone(),
+                                            event.position(),
+                                            in_nav,
+                                            window,
+                                            cx,
+                                        );
+                                    },
+                                )),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.set_expanded(toggle.clone(), !expanded, cx)
+                        }))
+                        .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                            let open = match event.keystroke.key.as_str() {
+                                "right" => true,
+                                "left" => false,
+                                "escape" if this.folder_menu.is_some() => {
+                                    this.folder_menu = None;
+                                    cx.stop_propagation();
+                                    cx.notify();
+                                    return;
+                                }
+                                _ => return,
+                            };
+                            cx.stop_propagation();
+                            this.set_expanded(keyed.clone(), open, cx);
+                        }))
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                                cx.stop_propagation();
+                                this.open_folder_menu(
+                                    context.clone(),
+                                    event.position,
+                                    in_nav,
+                                    window,
+                                    cx,
+                                );
+                            }),
+                        )
+                        .into_any_element()
+                }
+                OutlineRow::Note { id, title, depth } => {
+                    let active = route.is_some_and(|route| *route == Route::Session(id.clone()));
+                    let title = SharedString::from(if title.trim().is_empty() {
+                        crate::i18n::t("Untitled", cx).to_owned()
+                    } else {
+                        title.to_string()
+                    });
+                    focus_ring(super::nav_item(
+                        SharedString::from(format!("nav-folder-note-{}", id.0)),
+                        active,
+                        colors,
+                    ))
+                    .a11y_row(title.clone(), active)
+                    .aria_level(depth + 1)
+                    .pl(indent(depth))
+                    .child(
+                        div()
+                            .size(px(16.))
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(icon("FileTextIcon", 14., colors.muted_foreground)),
+                    )
+                    .child(div().flex_1().min_w_0().truncate().child(title))
+                    .on_click(
+                        cx.listener(move |_, _, _, cx| cx.emit(FoldersEvent::OpenNote(id.clone()))),
+                    )
+                    .into_any_element()
+                }
+                OutlineRow::More { folder, depth } => {
+                    let label = SharedString::from(crate::i18n::t("Show more", cx));
+                    focus_ring(super::nav_item(
+                        SharedString::from(format!("nav-folder-more-{folder}")),
+                        false,
+                        colors,
+                    ))
+                    .a11y_button(label.clone())
+                    .pl(indent(depth))
+                    .text_color(colors.muted_foreground)
+                    .child(div().size(px(16.)).flex_shrink_0())
+                    .child(div().flex_1().min_w_0().truncate().child(label))
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.show_more_notes(folder.clone(), cx)),
+                    )
+                    .into_any_element()
+                }
+                OutlineRow::Empty { folder, depth } => {
+                    let empty = crate::i18n::t("No notes", cx);
+                    div()
+                        .id(SharedString::from(format!("nav-folder-empty-{folder}")))
+                        .a11y_text(empty)
+                        .h(px(28.))
+                        .flex_shrink_0()
+                        .pl(indent(depth) + px(1.))
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .text_size(px(13.))
+                        .line_height(px(20.))
+                        .text_color(colors.muted_foreground.opacity(0.7))
+                        .child(div().size(px(16.)).flex_shrink_0())
+                        .child(empty)
+                        .into_any_element()
+                }
+            })
+            .collect::<Vec<_>>();
+        if let Some((position, path)) = self.folder_menu.clone() {
+            elements.push(
+                list::drawn_context_menu(
+                    "folder-context-menu",
+                    position,
+                    folder_menu_items(cx),
+                    colors,
+                    cx.listener(move |this, index: &usize, window, cx| {
+                        this.choose_from_menu(path.clone(), *index, in_nav, window, cx)
+                    }),
+                    cx.listener(|this, _: &(), _, cx| {
+                        this.folder_menu = None;
+                        cx.notify();
+                    }),
+                )
+                .into_any_element(),
+            );
+        }
+        (elements, revealed)
+    }
+
+    pub(super) fn dialog_overlay(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let dialog = self.dialog.as_ref()?;
+        Some(list::modal(window, self.render_dialog(dialog, window, cx)))
+    }
+
+    pub fn render_nav(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let colors = theme(window);
+        let search = self.search.read(cx).buffer.text.clone();
+        let (rows, _) = self.render_outline(&search, None, None, window, cx);
+        let focused = self.search.focus_handle(cx).is_focused(window);
+        div()
+            .id("folders-nav")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape"
+                    && this.search.focus_handle(cx).is_focused(window)
+                {
+                    this.search
+                        .update(cx, |input, cx| input.set_text(String::new(), cx));
+                    cx.stop_propagation();
+                }
+            }))
+            .size_full()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .pb_2()
+            .child(list::sidebar_header(
+                "folders-back",
+                colors,
+                cx.listener(|_, _, _, cx| cx.emit(FoldersEvent::Back)),
+                [ghost_icon_button("folders-new", "PlusIcon", colors)
+                    .on_click(cx.listener(|this, _, window, cx| this.open_create(window, cx)))
+                    .into_any_element()],
+                cx,
+            ))
+            .child(list::search_field(
+                &self.search,
+                focused,
+                !search.is_empty(),
+                colors,
+                cx.listener(|this, _, _, cx| {
+                    this.search
+                        .update(cx, |input, cx| input.set_text(String::new(), cx));
+                }),
+                cx,
+            ))
+            .child({
+                let folders_label = crate::i18n::t_resolved("Folders", cx);
+                div()
+                    .id("folders-list")
+                    .a11y_group(gpui::Role::List, folders_label.text)
+                    .a11y_language(folders_label.locale)
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(
+                        list::list_rows()
+                            .map(|view| {
+                                if rows.is_empty() {
+                                    view.child(list::empty_list(
+                                        "Folder01Icon",
+                                        if search.is_empty() {
+                                            crate::i18n::t("No folders yet", cx)
+                                        } else {
+                                            crate::i18n::t("No folders found", cx)
+                                        },
+                                        colors,
+                                    ))
+                                } else {
+                                    view.children(rows)
+                                }
+                            })
+                            .child(self.shared_library.clone()),
+                    )
+            })
+            .into_any_element()
+    }
+
+    fn render_editor(
+        &self,
+        editor: &Editor,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let colors = theme(window);
+        let path = editor.path.clone();
+        let glyph = self.icon(&path);
+        let name_focused = editor.name.focus_handle(cx).is_focused(window);
+        let instructions_focused = editor.instructions.focus_handle(cx).is_focused(window);
+        let title_bar = self.title_bar.as_ref().filter(|_| self.route.is_some());
+        let share = crate::i18n::t_resolved("Share", cx);
+        let more = crate::i18n::t_resolved("More", cx);
+        let name_width = {
+            let font = crate::ui::theme::heading_font();
+            let measure = |text: &str| {
+                let run = gpui::TextRun {
+                    len: text.len(),
+                    font: font.clone(),
+                    color: colors.foreground,
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                window
+                    .text_system()
+                    .shape_line(text.to_owned().into(), px(14.), &[run], None)
+                    .width
+            };
+            let name = editor.name.read(cx).buffer.text.clone();
+            measure(&name).max(measure(crate::i18n::t("Folder name", cx))) + px(2.)
+        };
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child({
+                let header = div()
+                    .when_else(
+                        title_bar.is_some(),
+                        |header| header.flex_1().min_w_0().h_full(),
+                        |header| header.h(list::header_height(cx)).flex_shrink_0().pl_3(),
+                    )
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .pr(px(8.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .id("folder-icon")
+                                    .size(px(28.))
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(radius::FULL)
+                                    .cursor_pointer()
+                                    .hover(|style| style.bg(colors.accent))
+                                    .on_click(cx.listener(|this, _, _, cx| this.open_picker(cx)))
+                                    .child(glyph.render(16.))
+                                    .when_some(self.picker.as_ref(), |trigger, (picker, _)| {
+                                        trigger.child(list::popover(
+                                            picker.clone().into_any_element(),
+                                            cx,
+                                        ))
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .w(name_width)
+                                    .min_w_0()
+                                    .text_sm()
+                                    .font(crate::ui::theme::heading_font())
+                                    .when(self.busy, |view| view.opacity(0.5))
+                                    .on_key_down(cx.listener(
+                                        |this, event: &KeyDownEvent, window, cx| {
+                                            if event.keystroke.key == "escape" {
+                                                if let Some(editor) = &this.editor {
+                                                    let name = folders::display_name(&editor.path)
+                                                        .to_owned();
+                                                    editor.name.update(cx, |input, cx| {
+                                                        input.set_text(name, cx)
+                                                    });
+                                                }
+                                                this.focus.focus(window, cx);
+                                                cx.stop_propagation();
+                                            }
+                                        },
+                                    ))
+                                    .when(name_focused, |view| {
+                                        view.on_mouse_down_out(
+                                            cx.listener(|this, _, _, cx| this.commit_name(cx)),
+                                        )
+                                    })
+                                    .child(editor.name.clone()),
+                            )
+                            .child(crate::platform::windows::title_area()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .child(
+                                ghost_icon_button("folder-share", "Share08Icon", colors)
+                                    .a11y_button(share.text)
+                                    .a11y_language(share.locale)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.share(cx);
+                                    })),
+                            )
+                            .child(
+                                ghost_icon_button("folder-actions", "MoreHorizontalIcon", colors)
+                                    .a11y_button(more.text)
+                                    .a11y_language(more.locale)
+                                    .aria_expanded(self.actions_open)
+                                    .when(self.actions_open, |button| button.bg(colors.muted))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        if !this.busy {
+                                            this.actions_open = !this.actions_open;
+                                            cx.notify();
+                                        }
+                                    }))
+                                    .when(self.actions_open, |button| {
+                                        button.child(dropdown(
+                                            Anchor::TopRight,
+                                            floating::ring(colors).w(px(128.)).child(
+                                                floating::menu(colors)
+                                                    .child(
+                                                        menu_item(
+                                                            "new-note-in-folder",
+                                                            crate::i18n::t("New note", cx),
+                                                            false,
+                                                            false,
+                                                            window,
+                                                            colors,
+                                                        )
+                                                        .on_click(cx.listener({
+                                                            let path = path.clone();
+                                                            move |this, _, _, cx| {
+                                                                this.actions_open = false;
+                                                                cx.emit(FoldersEvent::NewNote(
+                                                                    path.clone(),
+                                                                ));
+                                                                cx.notify();
+                                                            }
+                                                        })),
+                                                    )
+                                                    .child(
+                                                        menu_item(
+                                                            "delete-folder",
+                                                            crate::i18n::t("Delete", cx),
+                                                            true,
+                                                            false,
+                                                            window,
+                                                            colors,
+                                                        )
+                                                        .on_click(cx.listener(
+                                                            move |this, _, _, cx| {
+                                                                this.actions_open = false;
+                                                                this.dialog = Some(Dialog::Delete(
+                                                                    path.clone(),
+                                                                ));
+                                                                cx.notify();
+                                                            },
+                                                        )),
+                                                    ),
+                                            ),
+                                            cx,
+                                        ))
+                                    }),
+                            ),
+                    );
+                match title_bar {
+                    Some(leading) => {
+                        super::sidebar::title_bar(leading, header, cx).into_any_element()
+                    }
+                    None => header.into_any_element(),
+                }
+            })
+            .child(
+                div()
+                    .id("folder-body")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px_3()
+                    .pt_3()
+                    .pb_6()
+                    .child(
+                        div()
+                            .max_w(px(672.))
+                            .flex()
+                            .flex_col()
+                            .gap_6()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(6.))
+                                    .child(heading(crate::i18n::t("Context", cx)))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .line_height(px(16.))
+                                            .text_color(colors.muted_foreground)
+                                            .child(crate::i18n::t(
+                                                "What these notes are usually about",
+                                                cx,
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .px_3()
+                                            .py(px(10.))
+                                            .line_height(px(20.))
+                                            .rounded(radius::MD)
+                                            .border_1()
+                                            .border_color(if instructions_focused {
+                                                colors.ring
+                                            } else {
+                                                colors.border.opacity(0.6)
+                                            })
+                                            .text_sm()
+                                            .when(instructions_focused, |view| {
+                                                view.on_mouse_down_out(cx.listener(
+                                                    |this, _, _, cx| this.commit_instructions(cx),
+                                                ))
+                                            })
+                                            .child(editor.instructions.clone()),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_2()
+                                    .child(heading(crate::i18n::t("Materials", cx)))
+                                    .child(self.render_materials(editor, colors, cx)),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn render_materials(
+        &self,
+        editor: &Editor,
+        colors: Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let tile = || {
+            div()
+                .w_full()
+                .aspect_ratio(4. / 3.)
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(6.))
+                .rounded(radius::LG)
+                .border_1()
+                .border_color(colors.border)
+        };
+        div()
+            .grid()
+            .grid_cols(3)
+            .gap_2()
+            .child(
+                tile()
+                    .id("add-material")
+                    .border_dashed()
+                    .corner_smoothing(0.)
+                    .text_color(colors.muted_foreground)
+                    .cursor_pointer()
+                    .when(self.busy, |tile| tile.opacity(0.5))
+                    .hover(|style| style.bg(colors.accent).text_color(colors.foreground))
+                    .on_click(cx.listener(|this, _, _, cx| this.add_material(cx)))
+                    .child(icon("PlusIcon", 24., colors.muted_foreground))
+                    .child(
+                        div()
+                            .text_xs()
+                            .line_height(px(16.))
+                            .font_weight(crate::ui::theme::MEDIUM)
+                            .child(crate::i18n::t("Add file", cx)),
+                    ),
+            )
+            .children(
+                editor
+                    .materials
+                    .iter()
+                    .enumerate()
+                    .map(|(index, material)| {
+                        let id = material.id.clone();
+                        tile()
+                            .relative()
+                            .px_3()
+                            .py_2()
+                            .child(icon("File01Icon", 24., colors.muted_foreground))
+                            .child(
+                                div()
+                                    .w_full()
+                                    .truncate()
+                                    .text_center()
+                                    .text_xs()
+                                    .line_height(px(16.))
+                                    .child(SharedString::from(material.name.clone())),
+                            )
+                            .child(
+                                div()
+                                    .id(("remove-material", index))
+                                    .absolute()
+                                    .top(px(6.))
+                                    .right(px(6.))
+                                    .size(px(24.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(radius::FULL)
+                                    .cursor_pointer()
+                                    .hover(|style| style.bg(colors.accent))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.remove_material(id.clone(), cx)
+                                    }))
+                                    .child(icon("XIcon", 12., colors.muted_foreground)),
+                            )
+                    }),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn creating(&self) -> bool {
+        matches!(self.dialog, Some(Dialog::Create { .. }))
+    }
+
+    pub(super) fn close_folder_menu(&mut self, cx: &mut Context<Self>) -> bool {
+        let open = self.folder_menu.take().is_some();
+        if open {
+            cx.notify();
+        }
+        open
+    }
+
+    fn render_dialog(
+        &self,
+        dialog: &Dialog,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let colors = theme(window);
+        let (title, body, confirm): (&str, AnyElement, &str) = match dialog {
+            Dialog::Create { input, error } => (
+                crate::i18n::t("New folder", cx),
+                div()
+                    .child(
+                        div()
+                            .h(px(36.))
+                            .px_3()
+                            .flex()
+                            .items_center()
+                            .rounded(radius::FULL)
+                            .border_1()
+                            .border_color(if input.focus_handle(cx).is_focused(window) {
+                                colors.ring
+                            } else {
+                                colors.input
+                            })
+                            .shadow_xs()
+                            .text_sm()
+                            .child(input.clone()),
+                    )
+                    .when_some(*error, |view, error| {
+                        view.child(
+                            div()
+                                .pt_2()
+                                .text_center()
+                                .text_xs()
+                                .text_color(colors.destructive)
+                                .child(crate::i18n::t(error, cx)),
+                        )
+                    })
+                    .into_any_element(),
+                crate::i18n::t("Create", cx),
+            ),
+            Dialog::Delete(_) => (
+                crate::i18n::t("Delete folder", cx),
+                div()
+                    .w_full()
+                    .text_center()
+                    .text_size(px(13.))
+                    .line_height(px(17.7))
+                    .child(crate::i18n::t(
+                        "Notes stay in All notes. Materials in this folder will be deleted.",
+                        cx,
+                    ))
+                    .into_any_element(),
+                crate::i18n::t("Delete folder", cx),
+            ),
+        };
+        let destructive = matches!(dialog, Dialog::Delete(_));
+        let mut body = Some(body);
+        list::glass_dialog(colors)
+            .track_focus(&self.dialog_focus)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" {
+                    this.close_dialog(cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_dialog(cx)))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_center()
+                            .text_size(px(13.))
+                            .line_height(px(20.))
+                            .font(crate::ui::theme::heading_font())
+                            .child(title),
+                    )
+                    .when(destructive, |header| header.children(body.take())),
+            )
+            .children(body)
+            .child(
+                div()
+                    .grid()
+                    .grid_cols(2)
+                    .gap_2()
+                    .child(
+                        list::dialog_button(
+                            "dialog-cancel",
+                            crate::i18n::t("Cancel", cx),
+                            false,
+                            colors,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.close_dialog(cx))),
+                    )
+                    .child(
+                        list::dialog_button("dialog-confirm", confirm, destructive, colors)
+                            .when(self.busy, |button| button.opacity(0.5))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if matches!(this.dialog, Some(Dialog::Create { .. })) {
+                                    this.submit_create(cx)
+                                } else {
+                                    this.confirm_delete(cx)
+                                }
+                            })),
+                    ),
+            )
+            .into_any_element()
+    }
+}
+
+const FOLDER_INDENT: f32 = 16.;
+
+fn folder_menu_items(cx: &App) -> Vec<list::MenuItem> {
+    vec![
+        list::MenuItem::new(crate::i18n::t("Folder settings", cx)),
+        list::MenuItem::new(crate::i18n::t("Delete folder", cx)).after_separator(),
+    ]
+}
+
+fn heading(text: &'static str) -> gpui::Div {
+    div()
+        .text_sm()
+        .line_height(px(20.))
+        .font(crate::ui::theme::heading_font())
+        .child(text)
+}
+
+impl MenuOwner for FoldersView {
+    fn close_menu(&mut self) {
+        self.actions_open = false;
+        self.folder_menu = None;
+        self.picker = None;
+    }
+}
+
+impl Drop for FoldersView {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+    }
+}
+
+impl Render for FoldersView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = theme(window);
+        let content = match &self.editor {
+            Some(editor) => self.render_editor(editor, window, cx),
+            None => div()
+                .size_full()
+                .px_6()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_sm()
+                .text_color(colors.muted_foreground)
+                .child(if self.library.paths.is_empty() {
+                    crate::i18n::t(
+                        "No folders yet. Create one to group notes and materials.",
+                        cx,
+                    )
+                } else {
+                    crate::i18n::t(
+                        "Choose Folder settings from a folder's menu to edit it.",
+                        cx,
+                    )
+                })
+                .children(crate::platform::windows::title_bar_strip(cx))
+                .into_any_element(),
+        };
+        div()
+            .relative()
+            .size_full()
+            .when_some(
+                self.title_bar
+                    .as_ref()
+                    .filter(|_| self.route.is_some() && self.editor.is_none()),
+                |view, leading| {
+                    view.flex().flex_col().child(super::sidebar::title_bar(
+                        leading,
+                        crate::platform::windows::title_area(),
+                        cx,
+                    ))
+                },
+            )
+            .child(content)
+            .when(!self.message.is_empty(), |view| {
+                view.child(
+                    div()
+                        .absolute()
+                        .bottom_2()
+                        .left_3()
+                        .text_xs()
+                        .text_color(colors.destructive)
+                        .child(self.message.clone()),
+                )
+            })
+            .when_some(self.dialog.as_ref(), |view, dialog| {
+                view.child(list::modal(window, self.render_dialog(dialog, window, cx)))
+            })
+            .when_some(self.sharing.as_ref(), |view, (dialog, _)| {
+                view.child(list::modal(window, dialog.clone().into_any_element()))
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use desktop_runtime::Profile;
+    use futures::executor::block_on;
+
+    use super::*;
+    use crate::test_support::wait_until;
+
+    #[gpui::test]
+    fn instructions_typed_before_the_first_read_are_not_overwritten(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        block_on(
+            folders::create(&runtime, "Clients".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let stored = Update::Instructions("Stored context".into());
+        block_on(
+            folders::update(&runtime, "Clients".into(), stored)
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let (release, held) = futures::channel::oneshot::channel::<()>();
+        let hold = runtime
+            .submit(|_| async move {
+                let _ = held.await;
+                Ok(())
+            })
+            .unwrap();
+        let view = cx.new(|cx| FoldersView::new(runtime.clone(), cx));
+        view.update(cx, |view, cx| {
+            let editor = view.build_editor("Clients".into(), cx);
+            editor
+                .instructions
+                .update(cx, |input, cx| input.set_text("Typed context".into(), cx));
+            view.editor = Some(editor);
+        });
+        release.send(()).unwrap();
+        block_on(hold.receive()).unwrap();
+        block_on(runtime.flush().unwrap().receive()).unwrap();
+        cx.run_until_parked();
+        view.update(cx, |view, cx| {
+            let editor = view.editor.as_ref().unwrap();
+            assert_eq!(
+                editor.instructions.read(cx).buffer.text.as_str(),
+                "Typed context"
+            );
+            view.commit_instructions(cx);
+        });
+        block_on(runtime.flush().unwrap().receive()).unwrap();
+        let saved = block_on(
+            folders::instructions(&runtime, "Clients".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        assert_eq!(saved.as_ref(), "Typed context");
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[track_caller]
+    fn settle(
+        cx: &mut gpui::TestAppContext,
+        runtime: &RuntimeHandle,
+        view: &Entity<FoldersView>,
+        condition: &str,
+        done: impl Fn(&FoldersView) -> bool,
+    ) {
+        wait_until(cx.executor(), condition, || {
+            block_on(runtime.flush().unwrap().receive()).unwrap();
+            cx.run_until_parked();
+            view.read_with(cx, |view, _| done(view))
+        });
+    }
+
+    #[gpui::test]
+    fn an_open_folder_follows_a_rename_elsewhere_and_leaves_its_route_once_deleted(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::{cell::Cell, rc::Rc};
+
+        use crate::workspace::navigation::Route;
+
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        for name in ["Archive", "Clients"] {
+            block_on(folders::create(&runtime, name.into()).unwrap().receive()).unwrap();
+        }
+        let view = cx.new(|cx| FoldersView::new(runtime.clone(), cx));
+        let left = Rc::new(Cell::new(false));
+        cx.update(|cx| {
+            let left = left.clone();
+            cx.subscribe(&view, move |_, event, _| {
+                if matches!(event, FoldersEvent::Navigate(Route::Folders)) {
+                    left.set(true);
+                }
+            })
+            .detach();
+        });
+        view.update(cx, |view, cx| view.watch(cx));
+        settle(cx, &runtime, &view, "Clients is listed", |view| {
+            view.library.ids.contains_key("Clients")
+        });
+        let id = view.read_with(cx, |view, _| view.library.ids["Clients"].clone());
+        view.update(cx, |view, cx| view.set_route(Some(id), cx));
+        let editing = |view: &FoldersView| view.editor.as_ref().map(|editor| editor.path.clone());
+        settle(cx, &runtime, &view, "the editor opens Clients", |view| {
+            editing(view).as_deref() == Some("Clients")
+        });
+
+        block_on(
+            folders::rename(&runtime, "Clients".into(), "Customers".into(), None)
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        settle(cx, &runtime, &view, "Customers is listed", |view| {
+            view.library.ids.contains_key("Customers")
+        });
+        view.read_with(cx, |view, _| {
+            assert_eq!(editing(view).as_deref(), Some("Customers"));
+        });
+        assert!(!left.get());
+
+        view.update(cx, |view, cx| {
+            let editor = view.editor.as_ref().unwrap();
+            editor
+                .instructions
+                .update(cx, |input, cx| input.set_text("Unsaved context".into(), cx));
+        });
+        block_on(
+            folders::delete(&runtime, "Customers".into(), None)
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        settle(cx, &runtime, &view, "the folder route is left", |_| {
+            left.get()
+        });
+        assert!(left.get(), "a deleted folder leaves its route");
+        block_on(runtime.flush().unwrap().receive()).unwrap();
+        let live = block_on(
+            runtime
+                .read(CancellationToken::new(), |services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "SELECT id FROM folders WHERE path = 'Customers' AND deleted_at IS NULL"
+                                .into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(super::super::mutations::failure)
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        assert!(
+            live.is_empty(),
+            "unsaved context never recreates a deleted folder"
+        );
+
+        let archive = view.read_with(cx, |view, _| view.library.ids["Archive"].clone());
+        view.update(cx, |view, cx| view.set_route(Some(archive.clone()), cx));
+        settle(cx, &runtime, &view, "the editor opens Archive", |view| {
+            editing(view).as_deref() == Some("Archive")
+        });
+        view.update(cx, |view, cx| {
+            let editor = view.editor.as_ref().unwrap();
+            editor
+                .instructions
+                .update(cx, |input, cx| input.set_text("Unsaved context".into(), cx));
+        });
+        block_on(
+            runtime
+                .submit(move |services| async move {
+                    use super::super::mutations::{statement, transaction};
+                    transaction(
+                        &services.executor,
+                        vec![
+                            statement(
+                                "UPDATE folders SET deleted_at = '2026-12-08T00:00:00Z' WHERE id = ?"
+                                    .into(),
+                                vec![serde_json::json!(archive.as_ref())],
+                                Some(1),
+                            ),
+                            statement(
+                                "INSERT INTO folders (id, path, instructions)
+                                 VALUES ('replacement', 'Archive', 'Replacement context')"
+                                    .into(),
+                                vec![],
+                                Some(1),
+                            ),
+                        ],
+                    )
+                    .await
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        settle(cx, &runtime, &view, "Archive is replaced", |view| {
+            view.library
+                .ids
+                .get("Archive")
+                .is_some_and(|id| &**id == "replacement")
+        });
+        view.update(cx, |view, cx| view.suspend(cx));
+        block_on(runtime.flush().unwrap().receive()).unwrap();
+        let replacement = block_on(
+            folders::instructions(&runtime, "Archive".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        assert_eq!(
+            replacement.as_ref(),
+            "Replacement context",
+            "unsaved context never overwrites the folder that took its path"
+        );
+        settle(
+            cx,
+            &runtime,
+            &view,
+            "the replacement's context loads",
+            |view| {
+                view.editor
+                    .as_ref()
+                    .is_some_and(|editor| &*editor.saved_instructions == "Replacement context")
+            },
+        );
+        view.read_with(cx, |view, cx| {
+            let editor = view.editor.as_ref().unwrap();
+            assert_eq!(
+                editor.instructions.read(cx).buffer.text.to_string(),
+                "Replacement context"
+            );
+        });
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_rename_elsewhere_saves_the_open_folders_unsaved_context(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        block_on(
+            folders::create(&runtime, "Clients".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let view = cx.new(|cx| FoldersView::new(runtime.clone(), cx));
+        view.update(cx, |view, cx| view.watch(cx));
+        settle(cx, &runtime, &view, "Clients is listed", |view| {
+            view.library.ids.contains_key("Clients")
+        });
+        view.update(cx, |view, cx| view.select("Clients".into(), cx));
+        settle(cx, &runtime, &view, "Clients opens with its id", |view| {
+            view.editor
+                .as_ref()
+                .is_some_and(|editor| &*editor.path == "Clients" && editor.id.is_some())
+        });
+        view.update(cx, |view, cx| {
+            let editor = view.editor.as_ref().unwrap();
+            editor
+                .instructions
+                .update(cx, |input, cx| input.set_text("Unsaved context".into(), cx));
+        });
+
+        block_on(
+            folders::rename(&runtime, "Clients".into(), "Customers".into(), None)
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        settle(cx, &runtime, &view, "Customers is listed", |view| {
+            view.library.ids.contains_key("Customers")
+        });
+        block_on(runtime.flush().unwrap().receive()).unwrap();
+        let saved = block_on(
+            folders::instructions(&runtime, "Customers".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        assert_eq!(saved.as_ref(), "Unsaved context");
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_rename_during_the_first_read_still_shows_the_folders_context_and_materials(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        block_on(
+            folders::create(&runtime, "Clients".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let stored = Update::Instructions("Stored context".into());
+        block_on(
+            folders::update(&runtime, "Clients".into(), stored)
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        block_on(
+            runtime
+                .submit(|services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "INSERT INTO folder_attachments (id, folder_path, filename)
+                             VALUES ('brief', 'Clients', 'Brief.pdf')"
+                                .into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(super::super::mutations::failure)
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let library = || {
+            let rows = block_on(
+                runtime
+                    .read(CancellationToken::new(), |services| async move {
+                        services
+                            .executor
+                            .execute(folders::LIBRARY_SQL.into(), vec![])
+                            .await
+                            .map_err(super::super::mutations::failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap();
+            folders::decode_library(&rows)
+        };
+        let view = cx.new(|cx| FoldersView::new(runtime.clone(), cx));
+        view.update(cx, |view, cx| {
+            view.apply_library(library(), cx);
+            let id = view.library.ids["Clients"].clone();
+            view.set_route(Some(id), cx);
+            view.select("Clients".into(), cx);
+        });
+        block_on(
+            folders::rename(&runtime, "Clients".into(), "Customers".into(), None)
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        view.update(cx, |view, cx| view.apply_library(library(), cx));
+        settle(
+            cx,
+            &runtime,
+            &view,
+            "its context and materials load",
+            |view| {
+                view.editor.as_ref().is_some_and(|editor| {
+                    !editor.saved_instructions.is_empty() && !editor.materials.is_empty()
+                })
+            },
+        );
+        let shown = view.read_with(cx, |view, cx| {
+            view.editor.as_ref().map(|editor| {
+                (
+                    editor.path.to_string(),
+                    editor.instructions.read(cx).buffer.text.to_string(),
+                    editor
+                        .materials
+                        .iter()
+                        .map(|material| material.name.to_string())
+                        .collect::<Vec<_>>(),
+                )
+            })
+        });
+        assert_eq!(
+            shown,
+            Some((
+                "Customers".into(),
+                "Stored context".into(),
+                vec!["Brief.pdf".into()]
+            ))
+        );
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_replaced_folders_late_reply_never_fills_its_replacements_editor(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        block_on(
+            folders::create(&runtime, "Clients".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let stored = Update::Instructions("Old context".into());
+        block_on(
+            folders::update(&runtime, "Clients".into(), stored)
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let execute = |sql: &'static str| {
+            block_on(
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(sql.into(), vec![])
+                            .await
+                            .map_err(super::super::mutations::failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+        execute(
+            "INSERT INTO folder_attachments (id, folder_path, filename)
+             VALUES ('old', 'Clients', 'Old.pdf')",
+        );
+        let library = || {
+            let rows = block_on(
+                runtime
+                    .read(CancellationToken::new(), |services| async move {
+                        services
+                            .executor
+                            .execute(folders::LIBRARY_SQL.into(), vec![])
+                            .await
+                            .map_err(super::super::mutations::failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap();
+            folders::decode_library(&rows)
+        };
+        let view = cx.new(|cx| FoldersView::new(runtime.clone(), cx));
+        view.update(cx, |view, cx| {
+            view.apply_library(library(), cx);
+            view.select("Clients".into(), cx);
+        });
+        execute("UPDATE folders SET deleted_at = '2026-12-08T00:00:00Z' WHERE path = 'Clients'");
+        execute("UPDATE folder_attachments SET deleted_at = '2026-12-08T00:00:00Z'");
+        execute(
+            "INSERT INTO folders (id, path, instructions)
+             VALUES ('replacement', 'Clients', 'New context')",
+        );
+        execute(
+            "INSERT INTO folder_attachments (id, folder_path, filename)
+             VALUES ('new', 'Clients', 'New.pdf')",
+        );
+        let replaced = library();
+        let (release, held) = futures::channel::oneshot::channel::<()>();
+        let hold = runtime
+            .submit(|_| async move {
+                let _ = held.await;
+                Ok(())
+            })
+            .unwrap();
+        view.update(cx, |view, cx| view.apply_library(replaced, cx));
+        cx.run_until_parked();
+        release.send(()).unwrap();
+        block_on(hold.receive()).unwrap();
+        settle(
+            cx,
+            &runtime,
+            &view,
+            "the replacement's context and materials load",
+            |view| {
+                view.editor.as_ref().is_some_and(|editor| {
+                    &*editor.saved_instructions == "New context" && !editor.materials.is_empty()
+                })
+            },
+        );
+        let shown = view.read_with(cx, |view, cx| {
+            view.editor.as_ref().map(|editor| {
+                (
+                    editor.instructions.read(cx).buffer.text.to_string(),
+                    editor
+                        .materials
+                        .iter()
+                        .map(|material| material.name.to_string())
+                        .collect::<Vec<_>>(),
+                )
+            })
+        });
+        assert_eq!(shown, Some(("New context".into(), vec!["New.pdf".into()])));
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn an_inferred_folders_later_context_never_saves_into_its_replacement(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let execute = |sql: &'static str| {
+            block_on(
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(sql.into(), vec![])
+                            .await
+                            .map_err(super::super::mutations::failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+        execute(
+            "INSERT INTO folder_attachments (id, folder_path, filename)
+             VALUES ('memo', 'Inbox', 'Memo.pdf')",
+        );
+        let library = || {
+            let rows = block_on(
+                runtime
+                    .read(CancellationToken::new(), |services| async move {
+                        services
+                            .executor
+                            .execute(folders::LIBRARY_SQL.into(), vec![])
+                            .await
+                            .map_err(super::super::mutations::failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap();
+            folders::decode_library(&rows)
+        };
+        let type_context = |view: &mut FoldersView, text: &str, cx: &mut Context<FoldersView>| {
+            let editor = view.editor.as_ref().unwrap();
+            editor
+                .instructions
+                .update(cx, |input, cx| input.set_text(text.into(), cx));
+        };
+        let view = cx.new(|cx| FoldersView::new(runtime.clone(), cx));
+        view.update(cx, |view, cx| {
+            view.apply_library(library(), cx);
+            view.select("Inbox".into(), cx);
+        });
+        settle(cx, &runtime, &view, "Inbox's materials load", |view| {
+            view.editor
+                .as_ref()
+                .is_some_and(|editor| editor.id.is_none() && !editor.materials.is_empty())
+        });
+        view.update(cx, |view, cx| {
+            type_context(view, "First context", cx);
+            view.commit_instructions(cx);
+        });
+        block_on(runtime.flush().unwrap().receive()).unwrap();
+        let saved = library();
+        view.update(cx, |view, cx| {
+            view.apply_library(saved, cx);
+            type_context(view, "Later context", cx);
+        });
+
+        execute("UPDATE folders SET deleted_at = '2026-12-08T00:00:00Z' WHERE path = 'Inbox'");
+        execute(
+            "INSERT INTO folders (id, path, instructions)
+             VALUES ('replacement', 'Inbox', 'Replacement context')",
+        );
+        let replaced = library();
+        view.update(cx, |view, cx| {
+            view.apply_library(replaced, cx);
+            view.suspend(cx);
+        });
+        block_on(runtime.flush().unwrap().receive()).unwrap();
+        let replacement = block_on(
+            folders::instructions(&runtime, "Inbox".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        assert_eq!(replacement.as_ref(), "Replacement context");
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn switching_folder_routes_opens_the_next_folder_instead_of_moving_the_open_one(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        for (name, context) in [
+            ("Archive", "Archive context"),
+            ("Clients", "Client context"),
+        ] {
+            block_on(folders::create(&runtime, name.into()).unwrap().receive()).unwrap();
+            let update = Update::Instructions(context.into());
+            block_on(
+                folders::update(&runtime, name.into(), update)
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap();
+        }
+        let view = cx.new(|cx| FoldersView::new(runtime.clone(), cx));
+        view.update(cx, |view, cx| view.watch(cx));
+        settle(cx, &runtime, &view, "both folders are listed", |view| {
+            view.library.ids.len() == 2
+        });
+        let (archive, clients) = view.read_with(cx, |view, _| {
+            (
+                view.library.ids["Archive"].clone(),
+                view.library.ids["Clients"].clone(),
+            )
+        });
+        let shown = |view: &FoldersView, cx: &gpui::App| {
+            view.editor.as_ref().map(|editor| {
+                (
+                    editor.path.to_string(),
+                    editor.instructions.read(cx).buffer.text.to_string(),
+                )
+            })
+        };
+        let showing = |cx: &mut gpui::TestAppContext, path: &str, context: &str| {
+            let expected = Some((path.to_string(), context.to_string()));
+            wait_until(cx.executor(), &format!("{path} show {context:?}"), || {
+                block_on(runtime.flush().unwrap().receive()).unwrap();
+                cx.run_until_parked();
+                view.read_with(cx, |view, cx| shown(view, cx)) == expected
+            });
+        };
+        view.update(cx, |view, cx| view.set_route(Some(archive), cx));
+        showing(cx, "Archive", "Archive context");
+
+        view.update(cx, |view, cx| {
+            view.set_route(Some(clients), cx);
+            let library = (*view.library).clone();
+            view.apply_library(library, cx);
+        });
+        showing(cx, "Clients", "Client context");
+        assert_eq!(
+            view.read_with(cx, |view, cx| shown(view, cx)),
+            Some(("Clients".into(), "Client context".into()))
+        );
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn the_folder_menu_opens_settings_only_when_chosen_and_asks_before_deleting(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::{cell::RefCell, rc::Rc};
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, _ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        let view = cx.new(|cx| FoldersView::new(runtime.clone(), cx));
+        let routes = Rc::new(RefCell::new(Vec::new()));
+        cx.update(|cx| {
+            let routes = routes.clone();
+            cx.subscribe(&view, move |_, event, _| {
+                if let FoldersEvent::Navigate(route) = event {
+                    routes.borrow_mut().push(route.clone());
+                }
+            })
+            .detach();
+        });
+        view.update(cx, |view, cx| {
+            let library = folders::decode_library(&[
+                serde_json::json!({"id": "f-archive", "folder_path": "Archive", "icon_json": null}),
+                serde_json::json!({"id": "f-clients", "folder_path": "Clients", "icon_json": null}),
+            ]);
+            view.apply_library(library, cx);
+            view.set_expanded("Clients".into(), true, cx);
+        });
+        view.read_with(cx, |view, _| assert!(view.editor.is_none()));
+        assert!(routes.borrow().is_empty());
+
+        view.update(cx, |view, cx| {
+            view.choose_folder_action("Clients".into(), 0, false, cx)
+        });
+        assert_eq!(*routes.borrow(), [Route::Folder("f-clients".into())]);
+
+        view.update(cx, |view, cx| {
+            view.choose_folder_action("Archive".into(), 0, true, cx)
+        });
+        view.read_with(cx, |view, _| {
+            assert_eq!(
+                view.editor.as_ref().map(|editor| &*editor.path),
+                Some("Archive")
+            );
+        });
+        assert_eq!(routes.borrow().len(), 1);
+
+        view.update(cx, |view, cx| {
+            view.choose_folder_action("Clients".into(), 1, false, cx)
+        });
+        view.read_with(cx, |view, _| {
+            assert!(matches!(&view.dialog, Some(Dialog::Delete(path)) if &**path == "Clients"));
+        });
+        drop(view);
+        block_on(runtime.shutdown()).unwrap();
+    }
+}

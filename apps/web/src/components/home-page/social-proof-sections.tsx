@@ -1,13 +1,13 @@
 import { Link } from "@tanstack/react-router";
-import { type CSSProperties, useId, useState } from "react";
-import { createPortal } from "react-dom";
+import { type CSSProperties, useState } from "react";
 
 import { ArrowRight, XLogo } from "@anlg/ui/components/icons";
+import { buttonVariants } from "@anlg/ui/components/ui/button";
 import { cn } from "@anlg/utils";
 
-import { useMountEffect } from "@/hooks/useMountEffect";
-import { assetUrl } from "@/lib/asset-url";
 import { getResizedImageSrcSet, getResizedImageUrl } from "@/lib/image-cdn";
+
+import { testimonialExcerptSrc, testimonials } from "./testimonials";
 
 const credibilityLogos: {
   name: string;
@@ -105,38 +105,6 @@ const credibilityLogos: {
   },
 ];
 
-const testimonials = [
-  {
-    quote: "Anarlog is great and local.",
-    author: "Tobi Lutke",
-    username: "tobi",
-    avatar: assetUrl("anarlog/blog/testimonials/tobi.jpg"),
-    url: "https://x.com/tobi/status/1983892259230699921",
-  },
-  {
-    quote: "Anarlog is worth a look.",
-    author: "Anand Chowdhary",
-    username: "AnandChowdhary",
-    avatar: assetUrl("anarlog/blog/testimonials/anand.jpg"),
-    url: "https://x.com/AnandChowdhary/status/1997980479698723119",
-  },
-  {
-    quote: "Anarlog is one of my favorite AI secret weapons.",
-    author: "James Koshigoe",
-    username: "JamesKoshigoe",
-    avatar: assetUrl("anarlog/blog/testimonials/james-k.jpg"),
-    url: "https://x.com/JamesKoshigoe/status/2024676687980671195",
-  },
-  {
-    quote:
-      "I love the flexibility that Anarlog gives me to integrate personal notes with AI summaries.",
-    author: "Tom Yang",
-    username: "tomyang11_",
-    avatar: assetUrl("anarlog/blog/testimonials/tom.jpg"),
-    url: "https://twitter.com/tomyang11_/status/1956395933538902092",
-  },
-];
-
 type TestimonialCardPosition = {
   x: number | string;
   y: number;
@@ -173,120 +141,15 @@ const desktopTestimonialSidePositions: TestimonialCardPosition[] = [
 ];
 
 const testimonialDeckStateVersion = 3;
-const testimonialNameContext =
-  "Name context: Hyprnote became Char, then Anarlog.";
+const testimonialDateFormat = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  timeZone: "UTC",
+});
 
 function formatTestimonialOffset(offset: TestimonialCardPosition["x"]) {
   return typeof offset === "number" ? `${offset}px` : offset;
-}
-
-function renderPullQuote(quote: string) {
-  return quote.split(/(Anarlog)/g).map((part, index) => {
-    if (part !== "Anarlog") return part;
-
-    return <TestimonialName key={index} name={part} />;
-  });
-}
-
-function TestimonialName({ name }: { name: string }) {
-  const tooltipId = useId();
-  const [tooltip, setTooltip] = useState({
-    hovered: false,
-    focused: false,
-    dismissed: false,
-    card: null as HTMLElement | null,
-    position: {} as CSSProperties,
-  });
-  const open = (tooltip.hovered || tooltip.focused) && !tooltip.dismissed;
-
-  useMountEffect(() => {
-    const dismiss = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      setTooltip((current) =>
-        (current.hovered || current.focused) && !current.dismissed
-          ? { ...current, dismissed: true }
-          : current,
-      );
-    };
-    document.addEventListener("keydown", dismiss);
-    return () => document.removeEventListener("keydown", dismiss);
-  });
-
-  const show = (
-    element: HTMLElement,
-    trigger: { hovered: true } | { focused: true },
-  ) => {
-    const card = element.closest("article");
-    const word = element.closest("span");
-    if (!card || !word) return;
-    const { offsetLeft, offsetTop, offsetWidth } = word;
-    const offsetRight = card.clientWidth - offsetLeft - offsetWidth;
-    const alignRight = offsetRight < offsetLeft;
-    setTooltip((current) => ({
-      ...current,
-      ...trigger,
-      dismissed: false,
-      card,
-      position: {
-        top: offsetTop,
-        left: alignRight ? undefined : offsetLeft,
-        right: alignRight ? offsetRight : undefined,
-      },
-    }));
-  };
-
-  return (
-    <span
-      className="relative inline-block"
-      onPointerEnter={(event) => {
-        if (event.pointerType === "mouse") {
-          show(event.currentTarget, { hovered: true });
-        }
-      }}
-      onPointerLeave={(event) => {
-        if (event.pointerType === "mouse") {
-          setTooltip((current) => ({ ...current, hovered: false }));
-        }
-      }}
-      onClick={(event) => event.stopPropagation()}
-      onKeyDown={(event) => {
-        if (event.key === "Enter" || event.key === " ") {
-          event.stopPropagation();
-        }
-      }}
-    >
-      <mark className="rounded-xs bg-[#fff0b3] box-decoration-clone px-1 py-0.5 text-[#181613] underline decoration-dotted underline-offset-4">
-        {name}
-      </mark>
-      <button
-        type="button"
-        aria-label={`About the ${name} name`}
-        aria-describedby={open ? tooltipId : undefined}
-        onFocus={(event) => show(event.currentTarget, { focused: true })}
-        onBlur={() => setTooltip((current) => ({ ...current, focused: false }))}
-        onClick={(event) => {
-          event.currentTarget.focus();
-          show(event.currentTarget, { focused: true });
-        }}
-        className="focus-visible:outline-fg absolute inset-0 cursor-help rounded-xs focus-visible:outline-2 focus-visible:outline-offset-2"
-      />
-      {open &&
-        tooltip.card &&
-        createPortal(
-          <span
-            role="tooltip"
-            id={tooltipId}
-            className="absolute z-10 w-max max-w-52 -translate-y-full pb-2"
-            style={tooltip.position}
-          >
-            <span className="bg-fg text-surface block rounded-lg px-3 py-2 text-xs leading-5 font-medium shadow-lg">
-              {testimonialNameContext}
-            </span>
-          </span>,
-          tooltip.card,
-        )}
-    </span>
-  );
 }
 
 function TestimonialTweetCard({
@@ -306,16 +169,19 @@ function TestimonialTweetCard({
   top: boolean;
   onMoveToSide: () => void;
 }) {
+  const postedOn = testimonialDateFormat.format(new Date(testimonial.postedAt));
+
   return (
     <article
       role="button"
       tabIndex={0}
       aria-label={ariaLabel}
-      aria-description={testimonial.quote}
+      aria-description={`${testimonial.excerpt} Excerpt, ${postedOn}. ${testimonial.context}`}
       inert={covered}
       data-deck-top={top || undefined}
       onClick={onMoveToSide}
       onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return;
         if (event.key !== "Enter" && event.key !== " ") return;
 
         event.preventDefault();
@@ -365,26 +231,45 @@ function TestimonialTweetCard({
             rel="noreferrer"
             aria-label={`View ${testimonial.author} post on X`}
             onClick={(event) => event.stopPropagation()}
-            className="inline-flex size-9 shrink-0 items-center justify-center rounded-full text-[#181613] transition-colors hover:bg-[#f7f4ef]"
+            className={buttonVariants({ variant: "ghost", size: "icon" })}
           >
             <XLogo size={15} aria-hidden="true" />
           </a>
         </figcaption>
 
-        <blockquote className="flex flex-1 items-center justify-start py-3">
-          <p className="text-left text-lg leading-[1.25] font-semibold text-balance text-[#181613]">
-            {renderPullQuote(testimonial.quote)}
+        <div className="flex flex-1 flex-col justify-center gap-2 pt-3">
+          <blockquote cite={testimonial.url}>
+            <picture>
+              <source
+                media="(min-width: 640px)"
+                srcSet={testimonialExcerptSrc(testimonial.username, "wide")}
+              />
+              <img
+                src={testimonialExcerptSrc(testimonial.username, "narrow")}
+                alt={testimonial.excerpt}
+                className="h-auto max-w-full"
+                decoding="async"
+                loading="lazy"
+                draggable={false}
+              />
+            </picture>
+          </blockquote>
+          <p className="text-left text-xs leading-4 text-[#756b5d]">
+            Excerpt, <time dateTime={testimonial.postedAt}>{postedOn}</time>.{" "}
+            {testimonial.context}
           </p>
-        </blockquote>
+        </div>
       </figure>
     </article>
   );
 }
 
+const logoTrackCopies = 6;
+
 export function CredibilityLogoMarquee() {
   return (
     <section
-      className="mt-6 pb-2 text-center md:mt-10 md:pb-0"
+      className="wide:-translate-x-[calc(50%+80px)] relative left-1/2 mt-6 w-screen -translate-x-1/2 pb-2 text-center md:mt-10 md:pb-0 xl:-translate-x-[calc(50%+60px)]"
       aria-labelledby="credibility-heading"
     >
       <h2
@@ -397,20 +282,20 @@ export function CredibilityLogoMarquee() {
         {credibilityLogos.map((logo) => logo.name).join(", ")}
       </p>
 
-      <div className="relative left-1/2 w-[100cqw] -translate-x-1/2 overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_var(--fade),black_calc(100%-var(--fade)),transparent)] [--fade:4rem] motion-reduce:overflow-visible motion-reduce:[mask-image:none] md:[--fade:8rem]">
+      <div className="overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_var(--fade),black_calc(100%-var(--fade)),transparent)] [--fade:4rem] motion-reduce:overflow-visible motion-reduce:[mask-image:none] md:[--fade:8rem]">
         <div
           className="animate-scroll-left flex w-max items-center motion-reduce:mx-auto motion-reduce:w-full motion-reduce:max-w-6xl motion-reduce:animate-none motion-reduce:justify-center motion-reduce:px-6"
-          style={{ animationDuration: "36s" }}
+          style={{ animationDuration: `${logoTrackCopies * 18}s` }}
           aria-hidden="true"
         >
-          {[0, 1].map((trackIndex) => (
+          {Array.from({ length: logoTrackCopies }, (_, trackIndex) => (
             <div
               key={trackIndex}
               className={cn([
                 "flex shrink-0 items-center gap-14 px-7 md:gap-20 md:px-10",
                 trackIndex === 0 &&
                   "motion-reduce:w-full motion-reduce:shrink motion-reduce:flex-wrap motion-reduce:justify-center motion-reduce:gap-x-12 motion-reduce:gap-y-6 motion-reduce:px-0 md:motion-reduce:gap-x-16",
-                trackIndex === 1 && "motion-reduce:hidden",
+                trackIndex > 0 && "motion-reduce:hidden",
               ])}
             >
               {credibilityLogos.map((logo) => (
@@ -488,12 +373,9 @@ export function TestimonialsSection() {
             Try for yourself.
           </p>
           <div className="mt-6 flex items-center justify-center">
-            <Link
-              to="/download/"
-              className="inline-flex items-center gap-2 rounded-full bg-[#181613] px-5 py-3 text-sm font-medium text-white transition-colors hover:bg-[#4f4940]"
-            >
+            <Link to="/download/" className={buttonVariants({ size: "lg" })}>
               Start using for free
-              <ArrowRight size={16} weight="bold" aria-hidden="true" />
+              <ArrowRight size={16} aria-hidden="true" />
             </Link>
           </div>
         </div>

@@ -94,10 +94,6 @@ impl NariAdapter {
 }
 
 impl RealtimeSttAdapter for NariAdapter {
-    fn fork_session(&self) -> Self {
-        Self::default()
-    }
-
     fn provider_name(&self) -> &'static str {
         "nari"
     }

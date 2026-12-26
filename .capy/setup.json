@@ -25,7 +25,7 @@
     },
     {
       "name": "ci",
-      "command": "python3 .github/scripts/test_check_license_boundary.py && python3 .github/scripts/check_license_boundary.py && node --test scripts/*.test.mjs apps/desktop-gpui/packaging/prepare-meeting-helpers.test.mjs && python3 -m unittest discover -s apps/desktop-gpui/packaging"
+      "command": "app=apps/desktop; [ -f \"$app/Cargo.toml\" ] || app=apps/desktop-gpui; python3 .github/scripts/test_check_license_boundary.py && python3 .github/scripts/check_license_boundary.py && node --test scripts/*.test.mjs \"$app/packaging/prepare-meeting-helpers.test.mjs\" && python3 -m unittest discover -s \"$app/packaging\""
     },
     {
       "name": "web-check",
@@ -37,7 +37,7 @@
     },
     {
       "name": "desktop-check",
-      "command": "cd apps/desktop-gpui && cargo check --locked"
+      "command": "app=apps/desktop; [ -f \"$app/Cargo.toml\" ] || app=apps/desktop-gpui; cd \"$app\" && cargo check --locked"
     },
     {
       "name": "env-api",

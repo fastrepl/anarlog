@@ -17,14 +17,6 @@ import {
   getStructuredDataGraph,
 } from "@/lib/seo";
 
-const featureList = [
-  "Bot-free meeting capture",
-  "Fully offline notes",
-  "On-device or bring-your-own-key AI",
-  "Local-first storage",
-  "Open source foundations",
-];
-
 const monthlyPrices = MARKETING_PLAN_TIERS.flatMap((plan) => {
   if (plan.price.kind === "free") return [0];
   if (plan.price.kind === "fixed") return [plan.price.monthly];
@@ -113,7 +105,6 @@ export const Route = createFileRoute("/")({
             },
             getSoftwareApplicationJsonLd({
               description: ROOT_DESCRIPTION,
-              featureList,
               aggregateOffer,
             }),
           ]),

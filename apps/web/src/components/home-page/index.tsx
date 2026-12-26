@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 
 import { ArrowRight } from "@anlg/ui/components/icons";
+import { buttonVariants } from "@anlg/ui/components/ui/button";
 
 import { Icon } from "@/components/icon";
 import { SiteShell } from "@/components/site-shell";
@@ -31,7 +32,7 @@ export function HomePage({
 }) {
   return (
     <SiteShell>
-      <div className="mx-auto w-full max-w-[1056px] px-2 pb-8 md:px-8 md:pb-12">
+      <div className="mx-auto w-full max-w-[1380px] px-2 pb-8 md:px-8 md:pb-12">
         <HeroSection formattedGithubStars={formattedGithubStars} />
 
         <div className="mx-auto max-w-[700px] min-w-0 px-3 text-center md:px-0">
@@ -142,10 +143,10 @@ function FinalCtaSection() {
         </p>
         <Link
           to="/download/"
-          className="mt-8 inline-flex h-12 items-center gap-2 rounded-full bg-linear-to-t from-stone-600 to-stone-500 px-6 text-base text-white shadow-md transition-transform hover:scale-[102%] active:scale-[98%]"
+          className={buttonVariants({ size: "hero", className: "mt-8" })}
         >
           <span>Download for free</span>
-          <ArrowRight size={16} weight="bold" aria-hidden="true" />
+          <ArrowRight size={16} aria-hidden="true" />
         </Link>
       </div>
     </section>
@@ -178,7 +179,11 @@ function OpenSourceSection({
           href="https://github.com/fastrepl/anarlog"
           target="_blank"
           rel="noopener noreferrer"
-          className="mt-6 inline-flex items-center gap-2 rounded-full border border-neutral-300 bg-white px-5 py-3 text-sm font-medium text-neutral-900 transition-colors hover:border-neutral-900 hover:bg-neutral-900 hover:text-white"
+          className={buttonVariants({
+            variant: "outline",
+            size: "lg",
+            className: "mt-6",
+          })}
         >
           <Icon
             icon={simpleIconsGithub}

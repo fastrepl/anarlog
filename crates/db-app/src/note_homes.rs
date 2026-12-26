@@ -47,6 +47,7 @@ impl NoteHomeRuleKind {
 pub struct NewNoteOrigin<'a> {
     pub home: Option<&'a str>,
     pub event_id: Option<&'a str>,
+    pub folder_path: Option<&'a str>,
 }
 
 #[derive(Debug, Error)]
@@ -59,6 +60,8 @@ pub enum NoteHomeError {
     InvalidRule,
     #[error("Unknown note")]
     UnknownNote,
+    #[error("Unknown folder")]
+    UnknownFolder,
     #[error("Notes with backed-up attachments can't move to another home yet")]
     AttachmentBackups,
     #[error("Stop sharing this note before keeping it on this device")]
@@ -113,6 +116,19 @@ pub async fn resolve_note_home(
 ) -> Result<String, NoteHomeError> {
     if let Some(home) = origin.home {
         return Ok(known_home(conn, home).await?.workspace_id);
+    }
+    if let Some(folder_path) = origin.folder_path.filter(|path| !path.is_empty())
+        && let Some(home) = sqlx::query_scalar::<_, String>(
+            "SELECT workspace_id FROM new_note_folder_homes
+             WHERE workspace_id IS NOT NULL
+               AND (folder_path = ?1 OR substr(?1, 1, length(folder_path) + 1) = folder_path || '/')
+             ORDER BY length(folder_path) DESC LIMIT 1",
+        )
+        .bind(folder_path)
+        .fetch_optional(&mut *conn)
+        .await?
+    {
+        return Ok(home);
     }
     sqlx::query_scalar::<_, Option<String>>(
         "SELECT workspace_id FROM new_note_homes WHERE event_id IN (?, '')
@@ -177,6 +193,43 @@ pub async fn set_note_home_rule(
     .bind(uuid::Uuid::new_v4().to_string())
     .bind(kind.as_str())
     .bind(match_value)
+    .bind(&home.workspace_id)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+pub async fn set_note_home_folder_rule(
+    conn: &mut SqliteConnection,
+    folder_path: &str,
+    workspace_id: Option<&str>,
+) -> Result<(), NoteHomeError> {
+    let Some(workspace_id) = workspace_id else {
+        sqlx::query(
+            "DELETE FROM note_home_folder_rules
+             WHERE folder_id IN (SELECT id FROM folders WHERE path = ?)",
+        )
+        .bind(folder_path)
+        .execute(&mut *conn)
+        .await?;
+        return Ok(());
+    };
+    let home = known_home(conn, workspace_id).await?;
+    let folder_id: String = sqlx::query_scalar(
+        "SELECT id FROM folders WHERE path = ? AND path <> '' AND deleted_at IS NULL
+         ORDER BY id LIMIT 1",
+    )
+    .bind(folder_path)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or(NoteHomeError::UnknownFolder)?;
+    sqlx::query(
+        "INSERT INTO note_home_folder_rules (folder_id, home_workspace_id) VALUES (?, ?)
+         ON CONFLICT(folder_id) DO UPDATE SET
+           home_workspace_id = excluded.home_workspace_id,
+           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
+    )
+    .bind(folder_id)
     .bind(&home.workspace_id)
     .execute(&mut *conn)
     .await?;
@@ -305,7 +358,10 @@ pub async fn preview_session_home_move(
 async fn is_shared(conn: &mut SqliteConnection, session_id: &str) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM shared_session_cache
-           WHERE session_id = ? AND manage_access = 1)",
+           WHERE session_id = ?1 AND manage_access = 1)
+         OR EXISTS(SELECT 1 FROM app_settings
+           WHERE id LIKE 'gpui.share.%' AND id NOT LIKE 'gpui.share.audio.%'
+             AND substr(id, -length(?1) - 1) = '.' || ?1)",
     )
     .bind(session_id)
     .fetch_one(&mut *conn)
@@ -1279,6 +1335,52 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_note_whose_first_share_is_still_publishing_stays_synced() {
+        let db = anlg_db_core::Db::connect_memory_plain().await.unwrap();
+        crate::prepare_schema(&db).await.unwrap();
+        crate::claim_cloudsync_workspace(db.pool(), "me")
+            .await
+            .unwrap();
+        let device = ensure_device_home(db.pool()).await.unwrap();
+        sqlx::query(
+            "INSERT INTO sessions (id, workspace_id, owner_user_id, title) VALUES
+               ('note', 'me', 'me', 'Plan'), ('other', 'me', 'me', 'Other');
+             INSERT INTO app_settings (id, value_json) VALUES
+               ('gpui.share.me.note', '{}'),
+               ('gpui.share.me.xother', '{}'),
+               ('gpui.share.audio.me.other', '{}')",
+        )
+        .execute(db.pool())
+        .await
+        .unwrap();
+
+        assert!(matches!(
+            move_session_home(db.pool(), "note", &device).await,
+            Err(NoteHomeError::Shared)
+        ));
+        assert!(matches!(
+            begin_session_home_move(db.pool(), "note", &device, true).await,
+            Err(NoteHomeError::Shared)
+        ));
+        let mut conn = db.pool().acquire().await.unwrap();
+        assert!(
+            preview_session_home_move(&mut conn, "note")
+                .await
+                .unwrap()
+                .shared
+        );
+        drop(conn);
+        move_session_home(db.pool(), "other", &device)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM app_settings WHERE id = 'gpui.share.me.note'")
+            .execute(db.pool())
+            .await
+            .unwrap();
+        move_session_home(db.pool(), "note", &device).await.unwrap();
+    }
+
+    #[tokio::test]
     async fn moving_a_folder_takes_its_subfolders_and_notes_but_not_lookalikes() {
         let db = anlg_db_core::Db::connect_memory_plain().await.unwrap();
         crate::prepare_schema(&db).await.unwrap();
@@ -1310,6 +1412,313 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(on_device, ["nested", "notes", "q1", "top"]);
+    }
+
+    async fn homes_of(conn: &mut SqliteConnection) -> (String, String) {
+        let homes = list_note_homes(conn).await.unwrap();
+        let [personal, device] = [NoteHomeKind::Personal, NoteHomeKind::Device].map(|kind| {
+            homes
+                .iter()
+                .find(|home| home.kind == kind)
+                .unwrap()
+                .workspace_id
+                .clone()
+        });
+        (personal, device)
+    }
+
+    #[tokio::test]
+    async fn a_note_created_in_a_folder_takes_its_rule_before_calendar_rules() {
+        let db = anlg_db_core::Db::connect_memory_plain().await.unwrap();
+        crate::prepare_schema(&db).await.unwrap();
+        sqlx::query(
+            "INSERT INTO calendars (id, provider, connection_id) VALUES
+               ('work', 'google', 'connection-1'), ('standups', 'google', 'connection-1');
+             INSERT INTO events (id, calendar_id) VALUES ('review', 'work'), ('standup', 'standups');
+             INSERT INTO folders (id, path) VALUES
+               ('clients', 'Clients'), ('acme', 'Clients/Acme'), ('globex', 'Clients/Globex'),
+               ('lookalike', 'Clients 2'), ('archive', 'Archive')",
+        )
+        .execute(db.pool())
+        .await
+        .unwrap();
+        let mut conn = db.pool().acquire().await.unwrap();
+        let (personal, device) = homes_of(&mut conn).await;
+        set_note_home_rule(
+            &mut conn,
+            NoteHomeRuleKind::CalendarAccount,
+            "google:connection-1",
+            Some(&device),
+        )
+        .await
+        .unwrap();
+        set_note_home_rule(
+            &mut conn,
+            NoteHomeRuleKind::Calendar,
+            "standups",
+            Some(&personal),
+        )
+        .await
+        .unwrap();
+        set_note_home_folder_rule(&mut conn, "Clients", Some(&device))
+            .await
+            .unwrap();
+        set_note_home_folder_rule(&mut conn, "Clients/Acme", Some(&personal))
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO note_home_folder_rules (folder_id, home_workspace_id)
+             VALUES ('archive', 'a-home-that-is-gone')",
+        )
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+        let origin = |folder_path, event_id| NewNoteOrigin {
+            folder_path,
+            event_id,
+            ..Default::default()
+        };
+
+        for (folder, event, home) in [
+            (None, None, &personal),
+            (None, Some("review"), &device),
+            (None, Some("standup"), &personal),
+            (Some("Clients"), Some("standup"), &device),
+            (Some("Clients/Globex"), None, &device),
+            (Some("Clients/Initech/Q1"), None, &device),
+            (Some("Clients/Acme"), Some("review"), &personal),
+            (Some("Clients 2"), None, &personal),
+            (Some("Archive"), Some("review"), &device),
+            (Some("Not a folder"), Some("standup"), &personal),
+        ] {
+            assert_eq!(
+                &resolve_note_home(&mut conn, origin(folder, event))
+                    .await
+                    .unwrap(),
+                home,
+                "{folder:?} {event:?}"
+            );
+        }
+
+        sqlx::query(
+            "UPDATE folders SET path = 'Customers' || substr(path, 8)
+             WHERE path = 'Clients' OR path LIKE 'Clients/%'",
+        )
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+        for (folder, home) in [
+            ("Customers/Globex", &device),
+            ("Customers/Acme", &personal),
+            ("Clients", &personal),
+        ] {
+            assert_eq!(
+                &resolve_note_home(&mut conn, origin(Some(folder), None))
+                    .await
+                    .unwrap(),
+                home,
+                "{folder}"
+            );
+        }
+
+        sqlx::query("UPDATE folders SET deleted_at = '2026-12-19T00:00:00Z' WHERE id = 'clients'")
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+        assert_eq!(
+            resolve_note_home(&mut conn, origin(Some("Customers/Globex"), Some("standup")))
+                .await
+                .unwrap(),
+            personal
+        );
+        set_note_home_folder_rule(&mut conn, "Customers/Acme", None)
+            .await
+            .unwrap();
+        assert_eq!(
+            resolve_note_home(&mut conn, origin(Some("Customers/Acme"), Some("review")))
+                .await
+                .unwrap(),
+            device
+        );
+        assert!(matches!(
+            set_note_home_folder_rule(&mut conn, "Customers", Some(&device)).await,
+            Err(NoteHomeError::UnknownFolder)
+        ));
+        assert!(matches!(
+            set_note_home_folder_rule(&mut conn, "Archive", Some("a-home-that-is-gone")).await,
+            Err(NoteHomeError::UnknownHome)
+        ));
+
+        set_note_home_folder_rule(&mut conn, "Archive", Some(&personal))
+            .await
+            .unwrap();
+        drop(conn);
+        crate::claim_cloudsync_workspace(db.pool(), "account-a")
+            .await
+            .unwrap();
+        let mut conn = db.pool().acquire().await.unwrap();
+        set_note_home_default(&mut conn, &device).await.unwrap();
+        assert_eq!(
+            resolve_note_home(&mut conn, origin(Some("Archive"), None))
+                .await
+                .unwrap(),
+            "account-a"
+        );
+    }
+
+    #[tokio::test]
+    async fn folder_rules_never_move_or_change_the_backup_of_existing_notes() {
+        let db = anlg_db_core::Db::connect_memory_plain().await.unwrap();
+        crate::prepare_schema(&db).await.unwrap();
+        let mut conn = db.pool().acquire().await.unwrap();
+        let (personal, device) = homes_of(&mut conn).await;
+        sqlx::query(
+            "INSERT INTO folders (id, path) VALUES ('clients', 'Clients'), ('archive', 'Archive');
+             INSERT INTO sessions (id, workspace_id, folder_path) VALUES
+               ('filed', ?1, 'Clients'), ('loose', ?1, ''), ('kept', ?2, 'Archive');
+             INSERT INTO session_attachments
+               (id, workspace_id, session_id, filename, relative_path, content_type, size_bytes,
+                sha256, storage_kind, cloud_object_key, cloud_sync_enabled, source_type, source_id)
+             VALUES ('audio', ?1, 'loose', 'a.mp3', 'a.mp3', 'audio/mpeg', 1, '', 'private_cloud',
+                     'key', 1, 'session_audio', 'primary')",
+        )
+        .bind(&personal)
+        .bind(&device)
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+        let snapshot = "SELECT
+             (SELECT group_concat(id || ':' || workspace_id || ':' || folder_path, ',')
+              FROM (SELECT * FROM sessions ORDER BY id)),
+             (SELECT group_concat(id || ':' || workspace_id || ':' || cloud_sync_enabled || ':'
+                                  || cloud_object_key, ',')
+              FROM session_attachments),
+             (SELECT count(*) FROM attachment_transfer_jobs),
+             (SELECT count(*) FROM note_home_moves)";
+        let before: (String, String, i64, i64) = sqlx::query_as(snapshot)
+            .fetch_one(&mut *conn)
+            .await
+            .unwrap();
+
+        set_note_home_folder_rule(&mut conn, "Clients", Some(&device))
+            .await
+            .unwrap();
+        set_note_home_folder_rule(&mut conn, "Archive", Some(&personal))
+            .await
+            .unwrap();
+        sqlx::query("UPDATE sessions SET folder_path = 'Clients' WHERE id = 'loose'")
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+        set_note_home_folder_rule(&mut conn, "Clients", Some(&personal))
+            .await
+            .unwrap();
+        set_note_home_folder_rule(&mut conn, "Archive", None)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE sessions SET folder_path = '' WHERE id = 'loose'")
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+
+        let after: (String, String, i64, i64) = sqlx::query_as(snapshot)
+            .fetch_one(&mut *conn)
+            .await
+            .unwrap();
+        assert_eq!(after, before);
+    }
+
+    #[tokio::test]
+    async fn folder_rules_upgrade_restart_and_survive_an_older_build() {
+        const STEP: &str = "20261219100000_note_home_folder_rules";
+        const OLD_QUERY: &str =
+            "SELECT event_id, workspace_id FROM new_note_homes ORDER BY event_id";
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("app.sqlite");
+
+        let db = anlg_db_core::Db::connect_local_plain(&path).await.unwrap();
+        crate::migrate_before_step(&db, STEP).await.unwrap();
+        crate::ensure_cloudsync_workspace_binding(db.pool())
+            .await
+            .unwrap();
+        let device = ensure_device_home(db.pool()).await.unwrap();
+        sqlx::query(
+            "INSERT INTO calendars (id, provider, connection_id) VALUES
+               ('work', 'google', 'connection-1'), ('standups', 'google', 'connection-1');
+             INSERT INTO events (id, calendar_id) VALUES
+               ('review', 'work'), ('standup', 'standups'), ('loose', '');
+             INSERT INTO folders (id, path) VALUES ('clients', 'Clients');
+             INSERT INTO note_home_rules (id, match_kind, match_value, home_workspace_id) VALUES
+               ('account', 'calendar_account', 'google:connection-1', ?1)",
+        )
+        .bind(&device)
+        .execute(db.pool())
+        .await
+        .unwrap();
+        let old_homes: Vec<(String, Option<String>)> = sqlx::query_as(OLD_QUERY)
+            .fetch_all(db.pool())
+            .await
+            .unwrap();
+        db.pool().close().await;
+
+        let db = anlg_db_core::Db::connect_local_plain(&path).await.unwrap();
+        crate::prepare_schema(&db).await.unwrap();
+        let homes: Vec<(String, Option<String>)> = sqlx::query_as(OLD_QUERY)
+            .fetch_all(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(homes, old_homes);
+        let mut conn = db.pool().acquire().await.unwrap();
+        let (personal, _) = homes_of(&mut conn).await;
+        set_note_home_rule(
+            &mut conn,
+            NoteHomeRuleKind::Calendar,
+            "standups",
+            Some(&personal),
+        )
+        .await
+        .unwrap();
+        set_note_home_folder_rule(&mut conn, "Clients", Some(&personal))
+            .await
+            .unwrap();
+        let homes: Vec<(String, Option<String>)> = sqlx::query_as(OLD_QUERY)
+            .fetch_all(&mut *conn)
+            .await
+            .unwrap();
+        drop(conn);
+        db.pool().close().await;
+
+        let in_clients = NewNoteOrigin {
+            folder_path: Some("Clients"),
+            event_id: Some("review"),
+            ..Default::default()
+        };
+        let db = anlg_db_core::Db::connect_local_plain(&path).await.unwrap();
+        crate::prepare_schema(&db).await.unwrap();
+        let mut conn = db.pool().acquire().await.unwrap();
+        assert_eq!(
+            resolve_note_home(&mut conn, in_clients).await.unwrap(),
+            personal
+        );
+        drop(conn);
+        db.pool().close().await;
+
+        let db = anlg_db_core::Db::connect_local_plain(&path).await.unwrap();
+        crate::migrate_before_step(&db, STEP).await.unwrap();
+        let older: Vec<(String, Option<String>)> = sqlx::query_as(OLD_QUERY)
+            .fetch_all(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(older, homes);
+        db.pool().close().await;
+
+        let db = anlg_db_core::Db::connect_local_plain(&path).await.unwrap();
+        crate::prepare_schema(&db).await.unwrap();
+        let mut conn = db.pool().acquire().await.unwrap();
+        assert_eq!(
+            resolve_note_home(&mut conn, in_clients).await.unwrap(),
+            personal
+        );
     }
 
     #[tokio::test]

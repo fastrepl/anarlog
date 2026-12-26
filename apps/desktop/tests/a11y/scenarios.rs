@@ -1,0 +1,5156 @@
+use desktop_gpui::workspace::navigation::Route;
+use desktop_runtime::SessionId;
+use gpui::Role;
+
+use crate::{CAPTURE_TEST_LOCK, Harness};
+
+fn pin_language(app: &Harness, locale: &str) {
+    let value_json = serde_json::json!(locale).to_string();
+    let reply = app
+        .runtime
+        .submit(move |services| async move {
+            services
+                .executor
+                .execute(
+                    "INSERT INTO app_settings (id, value_json, updated_at) VALUES ('ai_language', ?1, 'fixture')
+                     ON CONFLICT(id) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at"
+                        .into(),
+                    vec![serde_json::json!(value_json)],
+                )
+                .await
+                .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))?;
+            Ok(())
+        })
+        .unwrap();
+    futures::executor::block_on(reply.receive()).unwrap();
+    app.app.update(|cx| {
+        desktop_gpui::i18n::set_locale(locale, cx);
+    });
+    app.settle();
+}
+
+#[test]
+fn note_editor_and_title_expose_their_text_and_caret() {
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-sync".into())));
+    let tree = app.tree();
+
+    let title = tree.root().items(Role::TextInput)[0];
+    assert_eq!(title.value(), Some("Weekly product sync"));
+    assert_eq!(title.raw().placeholder(), Some("Untitled"));
+    let more = tree.find(Role::Button, "More").raw().bounds().unwrap();
+    assert!(title.raw().bounds().unwrap().y0 >= more.y1);
+    tree.find(Role::Link, "Maya Chen");
+
+    let editor = tree.root().items(Role::MultilineTextInput)[0];
+    assert_eq!(editor.id, tree.focus, "{}", tree.outline());
+    let text = editor.value().unwrap();
+    assert!(text.starts_with("Agenda\nRelease status"), "{text}");
+    let runs = editor.items(Role::TextRun);
+    assert_eq!(runs[0].value(), Some("Agenda\n"));
+    let korean = runs
+        .iter()
+        .find(|run| run.value().is_some_and(|value| value.contains("한글")))
+        .unwrap();
+    let characters = korean.raw().character_lengths().len();
+    assert_eq!(characters, korean.value().unwrap().chars().count());
+    let selection = editor.raw().text_selection().expect("the caret");
+    assert!(runs.iter().any(|run| run.id == selection.focus.node));
+}
+
+#[test]
+fn a_recording_without_a_transcript_wraps_and_reads_out_why() {
+    use desktop_gpui::meeting::{
+        config::Setup,
+        live::{CaptureMode, LiveMeeting, LiveState, SessionMode},
+    };
+    let _capture = futures::executor::block_on(CAPTURE_TEST_LOCK.lock());
+    let app = Harness::start();
+    let session = SessionId("s-sync".into());
+    app.open(Route::Session(session.clone()));
+    let mut live = LiveMeeting::new(session, SessionMode::Active);
+    live.capture = CaptureMode::SetupRequired(Setup::Provider);
+    for mode in [SessionMode::Active, SessionMode::Finalizing] {
+        live.mode = mode;
+        app.app.update(|cx| {
+            LiveState::global(cx)
+                .unwrap()
+                .update(cx, |state, cx| state.set(Some(live.clone()), cx))
+        });
+        app.settle();
+    }
+    for locale in ["en", "ar"] {
+        let (label, why) = app.app.update(|cx| {
+            desktop_gpui::i18n::set_locale(locale, cx);
+            (
+                desktop_gpui::i18n::t("Recording without a transcript", cx),
+                Setup::Provider.saved_audio_message(cx),
+            )
+        });
+        let height = |width| {
+            resize(&app, width, 606.);
+            let tree = app.tree();
+            let status = tree.find(Role::Status, label);
+            assert_eq!(status.raw().description(), Some(why.as_str()));
+            status.raw().bounds().unwrap().height()
+        };
+        assert!(height(420.) > height(910.), "{locale}");
+    }
+}
+
+#[test]
+fn the_sidebar_toggle_stays_put_as_the_sidebar_opens_and_closes() {
+    let app = Harness::start();
+    let bounds = |name| {
+        app.tree()
+            .find(Role::Button, name)
+            .raw()
+            .bounds()
+            .expect("a laid-out button")
+    };
+    let closed = bounds("Show sidebar");
+    app.press(app.tree().find(Role::Button, "Show sidebar").id);
+    assert_eq!(bounds("Hide sidebar"), closed);
+    assert!(app.tree().try_find(Role::Button, "Show sidebar").is_none());
+    app.press(app.tree().find(Role::Button, "Hide sidebar").id);
+    assert_eq!(bounds("Show sidebar"), closed);
+}
+
+#[test]
+fn the_sidebar_expands_beside_home_until_it_is_toggled_again() {
+    let app = Harness::start();
+    let bounds = |role, name| app.tree().find(role, name).raw().bounds().unwrap();
+    let shown = || app.tree().try_find(Role::Navigation, "Workspace").is_some();
+    for (width, height) in [(500., 606.), (1280., 800.)] {
+        resize(&app, width, height);
+        let toggle = bounds(Role::Button, "Show sidebar");
+        let list = bounds(Role::List, "Timeline");
+        let calendar = bounds(Role::Button, "Open calendar");
+
+        app.hover(center(toggle));
+        assert!(!shown(), "hovering the toggle does not open it");
+        app.click(center(toggle));
+        let room = window_size(&app).0;
+        let navigation = bounds(Role::Navigation, "Workspace");
+        let beside = bounds(Role::List, "Timeline");
+        assert_eq!(bounds(Role::Button, "Hide sidebar"), toggle);
+        assert_eq!(navigation.y1, f64::from(height), "it reaches the bottom");
+        for name in ["Open calendar", "Record", "Ask anything"] {
+            let control = bounds(Role::Button, name);
+            assert!(
+                control.x0 > navigation.x1 && control.x1 <= f64::from(room),
+                "{name} {control:?} beside {navigation:?} at {width}"
+            );
+        }
+        assert!(
+            beside.x0 > navigation.x1,
+            "{beside:?} beside {navigation:?} at {width}"
+        );
+        assert_eq!((beside.y0, beside.y1), (list.y0, list.y1));
+        assert_eq!(beside.width(), list.width(), "Home keeps its width");
+
+        let fixed =
+            || ["Hide sidebar", "Record", "Ask anything"].map(|name| bounds(Role::Button, name));
+        let controls = fixed();
+        let row = bounds(Role::Button, "Research");
+        let note = |tree: &crate::tree::Tree| {
+            tree.find(Role::List, "Timeline").items(Role::Button)[0]
+                .raw()
+                .bounds()
+                .unwrap()
+                .y0
+        };
+        let before = note(&app.tree());
+        app.wheel(center(beside), -60.);
+        assert!(note(&app.tree()) < before, "the list scrolls beside it");
+        assert_eq!(fixed(), controls);
+        assert_eq!(bounds(Role::Button, "Research"), row);
+        app.wheel(center(beside), 2000.);
+
+        app.click(gpui::point(
+            gpui::px((beside.x0 + 20.) as f32),
+            center(calendar).y,
+        ));
+        app.key_press("escape");
+        assert!(shown(), "using the page keeps it");
+        app.click(center(toggle));
+        assert!(!shown(), "clicking the toggle again closes it");
+        assert_eq!(bounds(Role::List, "Timeline"), list);
+        assert_eq!(bounds(Role::Button, "Open calendar"), calendar);
+    }
+}
+
+#[test]
+fn the_window_makes_room_for_the_sidebar_and_only_takes_back_what_it_added() {
+    let app = Harness::start();
+    let toggle = || app.keys(&["secondary-\\"]);
+    for (closed, open) in [(500., 709.), (600., 709.), (709., 709.), (910., 910.)] {
+        resize(&app, closed, 606.);
+        toggle();
+        assert_eq!(window_size(&app), (open, 606.), "opened at {closed}");
+        toggle();
+        assert_eq!(window_size(&app), (closed, 606.), "closed again");
+    }
+
+    resize(&app, 500., 606.);
+    toggle();
+    resize(&app, 800., 606.);
+    toggle();
+    assert_eq!(window_size(&app), (800., 606.), "a new width is kept");
+
+    resize(&app, 500., 606.);
+    toggle();
+    resize(&app, 709., 700.);
+    toggle();
+    assert_eq!(window_size(&app), (500., 700.), "a new height is kept");
+}
+
+#[test]
+fn the_window_keeps_its_size_across_pages_until_the_home_sidebar_closes() {
+    let app = Harness::start();
+    resize(&app, 500., 606.);
+    show_sidebar(&app);
+    app.open(Route::Session(SessionId("s-sync".into())));
+    assert_eq!(window_size(&app).0, 709.);
+    app.keys(&["secondary-\\", "secondary-\\"]);
+    assert_eq!(
+        window_size(&app).0,
+        709.,
+        "a note's sidebar leaves it alone"
+    );
+    app.open(Route::Home);
+    app.press(app.tree().find(Role::Button, "Hide sidebar").id);
+    assert_eq!(window_size(&app).0, 500.);
+
+    show_sidebar(&app);
+    app.open(Route::Session(SessionId("s-sync".into())));
+    resize(&app, 500., 606.);
+    assert_eq!(window_size(&app).0, 500., "a note can still be narrow");
+    app.open(Route::Home);
+    assert_eq!(window_size(&app).0, 709.);
+}
+
+#[test]
+fn quick_sidebar_toggles_settle_on_the_last_state() {
+    let app = Harness::start();
+    let toggle = |times| {
+        for _ in 0..times {
+            toggle_sidebar(&app);
+        }
+        app.settle();
+    };
+    resize(&app, 500., 606.);
+    toggle(2);
+    assert_eq!(window_size(&app), (500., 606.));
+    toggle(3);
+    assert_eq!(window_size(&app), (709., 606.));
+    toggle(2);
+    assert_eq!(window_size(&app), (709., 606.));
+    toggle(1);
+    assert_eq!(window_size(&app), (500., 606.));
+}
+
+fn slide(app: &Harness, frames: usize) -> Vec<(f32, gpui::accesskit::Rect)> {
+    (0..frames)
+        .map(|_| {
+            app.platform
+                .dispatcher
+                .advance_clock(std::time::Duration::from_millis(16));
+            app.platform.dispatcher.run_until_parked();
+            let list = app.tree().find(Role::List, "Timeline").raw().bounds();
+            (window_size(app).0, list.unwrap())
+        })
+        .collect()
+}
+
+fn toggle_sidebar(app: &Harness) {
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |root, _, cx| {
+                root.workspace()
+                    .clone()
+                    .update(cx, |workspace, cx| workspace.toggle_sidebar(cx))
+            })
+            .unwrap()
+    });
+}
+
+#[test]
+fn the_sidebar_slides_in_and_out_without_squeezing_home() {
+    let app = Harness::start();
+    for (closed, open) in [(500., 709.), (1280., 1280.)] {
+        resize(&app, closed, 606.);
+        let list = app.tree().find(Role::List, "Timeline").raw().bounds();
+        let list = list.unwrap();
+        for ends in [[closed, open], [open, closed]] {
+            toggle_sidebar(&app);
+            let frames = slide(&app, 16);
+            let moving = |x: f64| (x - list.x0) > 10. && (x - frames[15].1.x0).abs() > 10.;
+            assert!(frames.iter().filter(|(_, now)| moving(now.x0)).count() > 2);
+            for (width, now) in &frames {
+                assert!((now.width() - list.width()).abs() < 1., "{now:?}");
+                assert!(now.x1 <= f64::from(*width), "{now:?} in {width}");
+            }
+            let end = frames[15].1.x0;
+            for pair in frames.windows(2) {
+                let (before, after) = (pair[0].1.x0, pair[1].1.x0);
+                assert!((end - after).abs() <= (end - before).abs(), "{pair:?}");
+            }
+            assert_eq!(frames[15].0, ends[1]);
+        }
+        app.settle();
+        let after = app.tree().find(Role::List, "Timeline").raw().bounds();
+        assert_eq!(after.unwrap(), list);
+    }
+}
+
+#[test]
+fn a_sidebar_slide_cut_short_leaves_the_window_as_it_would_have_ended() {
+    let app = Harness::start();
+    resize(&app, 500., 606.);
+    toggle_sidebar(&app);
+    let opening = slide(&app, 4)[3];
+    toggle_sidebar(&app);
+    let closing = slide(&app, 1)[0];
+    assert!(
+        closing.1.x0 <= opening.1.x0 && closing.1.x0 > 60.,
+        "{closing:?}"
+    );
+    app.settle();
+    assert_eq!(window_size(&app).0, 500.);
+
+    toggle_sidebar(&app);
+    slide(&app, 4);
+    app.open(Route::Session(SessionId("s-sync".into())));
+    assert_eq!(window_size(&app).0, 709.);
+    app.open(Route::Home);
+    toggle_sidebar(&app);
+    slide(&app, 4);
+    app.keys(&["secondary-,"]);
+    assert_eq!(window_size(&app).0, 725.);
+    app.press(app.tree().find(Role::Button, "Go home").id);
+    assert_eq!(window_size(&app).0, 500.);
+
+    for closing in [true, false] {
+        toggle_sidebar(&app);
+        if closing {
+            app.settle();
+            toggle_sidebar(&app);
+        }
+        slide(&app, 4);
+        app.open(Route::Calendar);
+        assert_eq!(window_size(&app).0, 709.);
+        app.open(Route::Home);
+        app.settle();
+        assert_eq!(window_size(&app).0, if closing { 500. } else { 709. });
+    }
+    toggle_sidebar(&app);
+    app.settle();
+    assert_eq!(window_size(&app).0, 500.);
+
+    toggle_sidebar(&app);
+    slide(&app, 4);
+    resize(&app, 800., 606.);
+    assert_eq!(window_size(&app).0, 800.);
+    toggle_sidebar(&app);
+    app.settle();
+    assert_eq!(window_size(&app).0, 800., "a new width is kept");
+
+    let report = |maximized, width| {
+        app.platform
+            .window(app.window.into())
+            .borrow_mut()
+            .maximized = maximized;
+        app.app.update(|cx| {
+            app.window
+                .update(cx, |_, window, cx| {
+                    window.resize(gpui::size(gpui::px(width), gpui::px(606.)));
+                    window.bounds_changed(cx);
+                })
+                .unwrap()
+        });
+    };
+    let maximize = |maximized, width| {
+        report(maximized, width);
+        app.settle();
+    };
+    resize(&app, 500., 606.);
+    toggle_sidebar(&app);
+    app.settle();
+    toggle_sidebar(&app);
+    slide(&app, 4);
+    maximize(true, 1920.);
+    maximize(false, 709.);
+    assert_eq!(window_size(&app).0, 500.);
+
+    toggle_sidebar(&app);
+    app.settle();
+    toggle_sidebar(&app);
+    slide(&app, 4);
+    report(false, 800.);
+    maximize(false, 709.);
+    maximize(true, 1600.);
+    maximize(false, 709.);
+    for _ in 0..2 {
+        assert_eq!(window_size(&app).0, 709., "a width set by hand is kept");
+        toggle_sidebar(&app);
+        app.settle();
+    }
+    assert_eq!(window_size(&app).0, 709., "a width set by hand is kept");
+    resize(&app, 500., 606.);
+
+    for case in 0..8 {
+        let [state_first, reopened, later] = [1, 2, 4].map(|bit| case & bit != 0);
+        toggle_sidebar(&app);
+        app.settle();
+        toggle_sidebar(&app);
+        slide(&app, 4);
+        report(false, 800.);
+        if later {
+            app.settle();
+        }
+        report(state_first, if state_first { 800. } else { 1600. });
+        maximize(true, 1600.);
+        if reopened {
+            toggle_sidebar(&app);
+            app.settle();
+        }
+        report(!state_first, if state_first { 1600. } else { 800. });
+        maximize(false, 800.);
+        assert_eq!(window_size(&app).0, 800.);
+        resize(&app, 709., 606.);
+        if reopened {
+            toggle_sidebar(&app);
+            app.settle();
+        }
+        assert_eq!(window_size(&app).0, 709., "a width set by hand is kept");
+        resize(&app, 500., 606.);
+    }
+
+    for case in 0..6 {
+        let (state_first, toggles) = (case % 2 == 1, case / 2);
+        toggle_sidebar(&app);
+        app.settle();
+        toggle_sidebar(&app);
+        slide(&app, 4);
+        report(state_first, if state_first { 709. } else { 1600. });
+        maximize(true, 1600.);
+        for _ in 0..toggles {
+            toggle_sidebar(&app);
+            app.settle();
+        }
+        report(!state_first, if state_first { 1600. } else { 709. });
+        maximize(false, 709.);
+        if toggles == 1 {
+            assert_eq!(window_size(&app).0, 709.);
+            toggle_sidebar(&app);
+            app.settle();
+        }
+        assert_eq!(window_size(&app).0, 500.);
+    }
+
+    app.app.update(|cx| cx.set_reduce_motion(true));
+    toggle_sidebar(&app);
+    let first = slide(&app, 1)[0];
+    assert_eq!(first.0, 709., "nothing moves");
+    app.settle();
+    assert_eq!(slide(&app, 1)[0], first, "nothing moves");
+}
+
+#[test]
+fn the_room_for_the_sidebar_follows_the_screen_the_window_is_on() {
+    let app = Harness::start();
+    let screen = |width| {
+        app.platform
+            .screen
+            .set(gpui::size(gpui::px(width), gpui::px(800.)));
+    };
+    screen(600.);
+    resize(&app, 500., 606.);
+    show_sidebar(&app);
+    assert_eq!(window_size(&app).0, 600.);
+    screen(1920.);
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |_, window, cx| window.bounds_changed(cx))
+            .unwrap()
+    });
+    app.settle();
+    assert_eq!(window_size(&app).0, 709.);
+    app.press(app.tree().find(Role::Button, "Hide sidebar").id);
+    assert_eq!(window_size(&app).0, 500.);
+}
+
+#[test]
+fn clicking_inside_floating_chat_beside_the_sidebar_keeps_it_open() {
+    use desktop_gpui::chat::state::ChatEvent;
+    let app = Harness::start();
+    show_sidebar(&app);
+    app.chat(|chat, window, cx| chat.event(ChatEvent::OpenRightPanel, window, cx));
+    resize(&app, 900., 606.);
+    let bounds = |role, name| app.tree().find(role, name).raw().bounds().unwrap();
+    let chat = bounds(Role::Complementary, "Chat");
+    assert!(chat.x0 < bounds(Role::List, "Timeline").x1, "it floats");
+    app.click(center(bounds(Role::MultilineTextInput, "Chat draft")));
+    app.click(center(bounds(Role::Complementary, "Chat")));
+    let chat = bounds(Role::Complementary, "Chat");
+    app.click(gpui::point(
+        center(chat).x,
+        gpui::px((chat.y0 - 20.) as f32),
+    ));
+    assert!(app.tree().try_find(Role::Complementary, "Chat").is_none());
+}
+
+#[test]
+fn a_maximized_window_makes_room_for_the_sidebar_once_restored() {
+    let app = Harness::start();
+    let maximize = |maximized, width, height| {
+        app.platform
+            .window(app.window.into())
+            .borrow_mut()
+            .maximized = maximized;
+        resize(&app, width, height);
+    };
+    maximize(true, 640., 1080.);
+    show_sidebar(&app);
+    assert_eq!(window_size(&app), (640., 1080.));
+    maximize(false, 500., 606.);
+    assert_eq!(window_size(&app), (709., 606.));
+    maximize(true, 1920., 1080.);
+    app.press(app.tree().find(Role::Button, "Hide sidebar").id);
+    assert_eq!(window_size(&app), (1920., 1080.));
+    maximize(false, 709., 606.);
+    assert_eq!(window_size(&app), (500., 606.));
+}
+
+#[test]
+fn settings_makes_room_for_its_page_and_returning_restores_the_window() {
+    let app = Harness::start();
+    let settings = |width: f32| {
+        app.keys(&["secondary-,"]);
+        let navigation = app
+            .tree()
+            .find(Role::Navigation, "Settings")
+            .raw()
+            .bounds()
+            .unwrap();
+        let page = f64::from(window_size(&app).0) - (navigation.x1 + navigation.x0) - 1.;
+        assert!(page >= 500., "{page} from {width}");
+    };
+    let back = || app.press(app.tree().find(Role::Button, "Go home").id);
+    for (before, during) in [(500., 725.), (600., 725.), (725., 725.), (910., 910.)] {
+        resize(&app, before, 606.);
+        settings(before);
+        assert_eq!(window_size(&app), (during, 606.), "opened at {before}");
+        for section in ["Shortcuts", "Voice", "General"] {
+            app.press(app.tree().find(Role::Button, section).id);
+            assert_eq!(window_size(&app).0, during, "{section}");
+        }
+        back();
+        assert_eq!(window_size(&app), (before, 606.), "returned");
+    }
+
+    resize(&app, 500., 606.);
+    settings(500.);
+    resize(&app, 800., 606.);
+    back();
+    assert_eq!(window_size(&app).0, 800., "a new width is kept");
+
+    resize(&app, 500., 900.);
+    settings(500.);
+    app.press(app.tree().find(Role::Button, "Calendar").id);
+    assert_eq!(window_size(&app).0, 725., "it already has room");
+    app.open(Route::Home);
+    assert_eq!(window_size(&app).0, 500.);
+}
+
+#[test]
+fn pages_with_a_list_make_room_for_their_content_and_returning_restores_the_window() {
+    let app = Harness::start();
+    let pages = [
+        Route::Calendar,
+        Route::Templates,
+        Route::Automations,
+        Route::Folders,
+        Route::Contacts,
+    ];
+    for page in &pages {
+        for (before, during) in [(500., 709.), (709., 709.), (910., 910.)] {
+            resize(&app, before, 606.);
+            app.open(page.clone());
+            assert_eq!(window_size(&app), (during, 606.), "{page:?} at {before}");
+            app.open(Route::Home);
+            assert_eq!(window_size(&app), (before, 606.), "back from {page:?}");
+        }
+    }
+
+    resize(&app, 500., 606.);
+    for page in &pages {
+        app.open(page.clone());
+        assert_eq!(window_size(&app).0, 709., "moved on to {page:?}");
+    }
+    app.keys(&["secondary-,"]);
+    assert_eq!(window_size(&app).0, 725.);
+    app.press(app.tree().find(Role::Button, "Go home").id);
+    app.open(Route::Session(SessionId("s-sync".into())));
+    assert_eq!(window_size(&app).0, 500., "a note has no list");
+
+    app.open(Route::Calendar);
+    resize(&app, 800., 606.);
+    app.open(Route::Templates);
+    app.open(Route::Home);
+    assert_eq!(window_size(&app).0, 800., "a new width is kept");
+
+    resize(&app, 500., 606.);
+    show_sidebar(&app);
+    app.open(Route::Templates);
+    assert_eq!(window_size(&app).0, 709.);
+    app.open(Route::Home);
+    assert_eq!(window_size(&app).0, 709., "Home still shows its folders");
+    app.press(app.tree().find(Role::Button, "Hide sidebar").id);
+    assert_eq!(window_size(&app).0, 500.);
+}
+
+#[test]
+fn docked_chat_leaves_room_for_a_page_with_a_list() {
+    use desktop_gpui::chat::state::ChatEvent;
+    let app = Harness::start();
+    app.chat(|chat, window, cx| chat.event(ChatEvent::OpenRightPanel, window, cx));
+    for page in [Route::Calendar, Route::Templates] {
+        app.open(page.clone());
+        for (width, docked) in [(1280., true), (1029., true), (1028., false), (709., false)] {
+            resize(&app, width, 606.);
+            let chat = app.tree().find(Role::Complementary, "Chat").raw().bounds();
+            let chat = chat.unwrap();
+            assert!(chat.x0 >= 209., "{chat:?} on {page:?} at {width}");
+            let beside = chat.x1 >= f64::from(width) - 1. && chat.y0 < 1.;
+            assert_eq!(beside, docked, "{chat:?} on {page:?} at {width}");
+            assert!(
+                !docked || chat.x0 >= 709.,
+                "{chat:?} on {page:?} at {width}"
+            );
+        }
+    }
+}
+
+#[test]
+fn settings_opened_from_a_notice_makes_room_for_its_page() {
+    let app = Harness::start();
+    let add = app.until("the transcription notice", |tree| {
+        Some(
+            tree.try_find(Role::Status, "Transcription provider needed")?
+                .try_find(Role::Button, "Add")?
+                .id,
+        )
+    });
+    resize(&app, 500., 606.);
+    app.press(add);
+    app.tree().find(Role::Navigation, "Settings");
+    assert_eq!(window_size(&app).0, 725.);
+    app.press(app.tree().find(Role::Button, "Go home").id);
+    assert_eq!(window_size(&app).0, 500.);
+}
+
+#[test]
+fn returning_from_settings_keeps_the_room_made_for_the_home_sidebar() {
+    let app = Harness::start();
+    resize(&app, 500., 606.);
+    show_sidebar(&app);
+    app.press(app.tree().find(Role::Button, "Settings").id);
+    assert_eq!(window_size(&app).0, 725.);
+    app.press(app.tree().find(Role::Button, "Go home").id);
+    assert_eq!(window_size(&app).0, 709.);
+    app.press(app.tree().find(Role::Button, "Hide sidebar").id);
+    assert_eq!(window_size(&app).0, 500.);
+
+    show_sidebar(&app);
+    app.open(Route::Session(SessionId("s-sync".into())));
+    resize(&app, 500., 606.);
+    app.keys(&["secondary-,"]);
+    assert_eq!(window_size(&app).0, 725.);
+    app.press(app.tree().find(Role::Button, "Go home").id);
+    assert_eq!(window_size(&app).0, 709.);
+    app.press(app.tree().find(Role::Button, "Hide sidebar").id);
+    assert_eq!(window_size(&app).0, 500.);
+}
+
+#[test]
+fn settings_opened_while_maximized_gets_its_room_once_restored() {
+    let app = Harness::start();
+    let maximize = |maximized, width| {
+        app.platform
+            .window(app.window.into())
+            .borrow_mut()
+            .maximized = maximized;
+        resize(&app, width, 606.);
+    };
+    app.platform
+        .screen
+        .set(gpui::size(gpui::px(700.), gpui::px(800.)));
+    maximize(true, 700.);
+    app.keys(&["secondary-,"]);
+    assert_eq!(window_size(&app).0, 700.);
+    maximize(false, 500.);
+    assert_eq!(window_size(&app).0, 700., "as wide as the screen allows");
+    app.press(app.tree().find(Role::Button, "Go home").id);
+    assert_eq!(window_size(&app).0, 500.);
+}
+
+#[test]
+fn home_keeps_its_sidebar_while_other_pages_start_without_one() {
+    let _capture_lock = futures::executor::block_on(CAPTURE_TEST_LOCK.lock());
+    let app = Harness::start();
+    let shown = || app.tree().try_find(Role::Navigation, "Workspace").is_some();
+    show_sidebar(&app);
+    app.keys(&["secondary-n"]);
+    assert!(matches!(current_route(&app), Route::Session(_)));
+    assert!(!shown(), "a note opens at full width");
+    app.keys(&["secondary-\\"]);
+    let tree = app.tree();
+    let toggle = tree.find(Role::Button, "Hide sidebar").raw().bounds();
+    let home = tree.find(Role::Button, "Home").raw().bounds();
+    assert!(toggle.unwrap().x1 <= home.unwrap().x0);
+    app.press(tree.find(Role::Button, "Home").id);
+    assert!(shown(), "Home is as it was left");
+    app.keys(&["secondary-n"]);
+    assert!(!shown(), "the last note's sidebar was for that visit");
+    app.open(Route::Home);
+    app.keys(&["secondary-\\"]);
+    assert!(!shown());
+    app.keys(&["secondary-n"]);
+    app.open(Route::Home);
+    assert!(!shown());
+}
+
+#[test]
+fn escape_closes_a_folder_menu_before_the_chat_and_leaves_the_sidebar() {
+    use desktop_gpui::chat::state::ChatEvent;
+    let app = Harness::start();
+    show_sidebar(&app);
+    app.chat(|chat, window, cx| chat.event(ChatEvent::OpenRightPanel, window, cx));
+    let research = app
+        .tree()
+        .find(Role::List, "Folders")
+        .find(Role::Button, "Research")
+        .find(Role::Button, "Folder actions")
+        .id;
+    app.press(research);
+    app.tree().find(Role::MenuItem, "Delete folder");
+    app.key_press("escape");
+    let tree = app.tree();
+    assert!(tree.try_find(Role::MenuItem, "Delete folder").is_none());
+    tree.find(Role::Complementary, "Chat");
+    app.key_press("escape");
+    let tree = app.tree();
+    assert!(tree.try_find(Role::Complementary, "Chat").is_none());
+    tree.find(Role::Navigation, "Workspace");
+}
+
+#[test]
+fn closing_the_sidebar_from_the_keyboard_drops_its_folder_menu() {
+    let app = Harness::start();
+    show_sidebar(&app);
+    app.press(
+        app.tree()
+            .find(Role::List, "Folders")
+            .find(Role::Button, "Research")
+            .find(Role::Button, "Folder actions")
+            .id,
+    );
+    app.tree().find(Role::MenuItem, "Delete folder");
+    app.keys(&["secondary-\\"]);
+    assert!(app.tree().try_find(Role::Navigation, "Workspace").is_none());
+    show_sidebar(&app);
+    assert!(
+        app.tree()
+            .try_find(Role::MenuItem, "Delete folder")
+            .is_none()
+    );
+}
+
+#[test]
+fn escape_leaves_a_folder_page_reached_with_a_folder_menu_open() {
+    let app = Harness::start();
+    app.open(Route::Folder("f-northwind".into()));
+    app.open(Route::Folder("f-research".into()));
+    show_sidebar(&app);
+    app.press(
+        app.tree()
+            .find(Role::List, "Folders")
+            .find(Role::Button, "Research")
+            .find(Role::Button, "Folder actions")
+            .id,
+    );
+    app.tree().find(Role::MenuItem, "Delete folder");
+    app.keys(&["secondary-["]);
+    assert_eq!(current_route(&app), Route::Folder("f-northwind".into()));
+    app.key_press("escape");
+    assert_ne!(current_route(&app), Route::Folder("f-northwind".into()));
+}
+
+#[test]
+fn the_empty_sidebar_opens_on_request_and_creates_a_folder_without_leaving_home() {
+    let app = Harness::start_with_fixtures(false);
+    let tree = app.tree();
+    assert!(tree.try_find(Role::Navigation, "Workspace").is_none());
+    assert!(tree.try_find(Role::Button, "New folder").is_none());
+    app.press(tree.find(Role::Button, "Show sidebar").id);
+    let tree = app.tree();
+    tree.find(Role::Button, "Settings");
+    let toggle = tree
+        .find(Role::Button, "Hide sidebar")
+        .raw()
+        .bounds()
+        .unwrap();
+    let add = tree
+        .find(Role::Button, "New folder")
+        .raw()
+        .bounds()
+        .unwrap();
+    assert_eq!(toggle.size(), add.size());
+    #[cfg(target_os = "macos")]
+    {
+        assert_eq!(center(toggle).y, center(add).y);
+        assert!(toggle.x1 < add.x0);
+    }
+    app.click(center(add));
+    let tree = app.tree();
+    assert!(tree.root().items(Role::Dialog).is_empty());
+    let name = tree
+        .find(Role::List, "Folders")
+        .find(Role::TextInput, "Folder name");
+    assert_eq!(name.id, tree.focus);
+    assert_eq!(name.value(), Some("New folder"));
+    let selection = name.raw().text_selection().unwrap();
+    assert_eq!(selection.anchor.character_index, 0);
+    assert_eq!(selection.focus.character_index, "New folder".len());
+    app.keys(&["d", "r", "a", "f", "t"]);
+    assert_eq!(app.tree().focused().value(), Some("draft"));
+    app.click(center(add));
+    let tree = app.tree();
+    let list = tree.find(Role::List, "Folders");
+    assert_eq!(list.items(Role::TextInput).len(), 1);
+    assert_eq!(tree.focused().value(), Some("draft"));
+    app.key_press("escape");
+    let tree = app.tree();
+    let list = tree.find(Role::List, "Folders");
+    assert!(list.items(Role::TextInput).is_empty());
+    assert!(list.items(Role::Button).is_empty());
+    app.press(app.tree().find(Role::Button, "New folder").id);
+    app.keys(&["w", "o", "r", "k"]);
+    app.key_press("enter");
+    app.until("the created folder", |tree| {
+        tree.try_find(Role::List, "Folders")?
+            .try_find(Role::Button, "work")
+            .map(|_| ())
+    });
+    assert_eq!(current_route(&app), Route::Home);
+    let tree = app.tree();
+    assert!(tree.root().items(Role::Dialog).is_empty());
+    assert_eq!(
+        tree.find(Role::List, "Folders")
+            .items(Role::Button)
+            .iter()
+            .filter(|button| button.label() != "Folder actions")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn the_new_folder_button_opens_from_the_keyboard() {
+    let app = Harness::start_with_fixtures(false);
+    app.press(app.tree().find(Role::Button, "Show sidebar").id);
+    for key in ["enter", "space"] {
+        app.keys(&["tab"]);
+        let tree = app.tree();
+        assert_eq!(tree.focus, tree.find(Role::Button, "New folder").id);
+        app.key_press(key);
+        let tree = app.tree();
+        assert_eq!(tree.focus, tree.find(Role::TextInput, "Folder name").id);
+        app.key_press("escape");
+    }
+}
+
+#[test]
+fn a_new_folder_accepts_the_default_and_commits_only_nonempty_names_on_blur() {
+    let app = Harness::start_with_fixtures(false);
+    app.press(app.tree().find(Role::Button, "Show sidebar").id);
+    let begin = || app.press(app.tree().find(Role::Button, "New folder").id);
+    let outside = gpui::point(gpui::px(340.), gpui::px(150.));
+    begin();
+    app.key_press("enter");
+    app.until("the default name", |tree| {
+        tree.try_find(Role::List, "Folders")?
+            .try_find(Role::Button, "New folder")
+            .map(|_| ())
+    });
+    begin();
+    assert_eq!(app.tree().focused().value(), Some("New folder 2"));
+    app.click(outside);
+    app.until("the unique name on blur", |tree| {
+        tree.try_find(Role::List, "Folders")?
+            .try_find(Role::Button, "New folder 2")
+            .map(|_| ())
+    });
+    begin();
+    app.key_press("backspace");
+    assert_eq!(app.tree().focused().value(), Some(""));
+    app.click(outside);
+    let tree = app.tree();
+    let folders = tree.find(Role::List, "Folders");
+    assert_eq!(
+        folders
+            .items(Role::Button)
+            .iter()
+            .filter(|button| button.label() != "Folder actions")
+            .count(),
+        2
+    );
+    assert!(folders.items(Role::TextInput).is_empty());
+}
+
+#[test]
+fn a_case_only_folder_conflict_leaves_the_name_selected_for_correction() {
+    let app = Harness::start();
+    show_sidebar(&app);
+    app.press(app.tree().find(Role::Button, "New folder").id);
+    app.keys(&["c", "l", "i", "e", "n", "t", "s"]);
+    app.key_press("enter");
+    assert_eq!(app.tree().focused().value(), Some("clients"));
+    app.keys(&["a", "c", "m", "e"]);
+    assert_eq!(app.tree().focused().value(), Some("acme"));
+    app.key_press("enter");
+    app.until("the corrected folder", |tree| {
+        tree.try_find(Role::List, "Folders")?
+            .try_find(Role::Button, "acme")
+            .map(|_| ())
+    });
+}
+
+#[test]
+fn leaving_a_cleared_draft_by_clicking_a_folder_opens_that_folder() {
+    let app = Harness::start();
+    show_sidebar(&app);
+    app.press(app.tree().find(Role::Button, "New folder").id);
+    app.key_press("backspace");
+    let tree = app.tree();
+    let folder = tree
+        .find(Role::List, "Folders")
+        .find(Role::Button, "Clients");
+    app.click(center(folder.raw().bounds().unwrap()));
+    assert_eq!(current_route(&app), Route::Home);
+    let tree = app.tree();
+    let folders = tree.find(Role::List, "Folders");
+    assert_eq!(folders.find(Role::Button, "Clients").expanded(), Some(true));
+    folders.find(Role::Button, "Northwind");
+    assert!(
+        app.tree()
+            .find(Role::List, "Folders")
+            .items(Role::TextInput)
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_scrolled_folder_tree_reveals_the_input_then_the_saved_row() {
+    let app = Harness::start();
+    let seed = app
+        .runtime
+        .submit(|services| async move {
+            let sql = "WITH RECURSIVE n(i) AS (VALUES (1) UNION ALL SELECT i+1 FROM n WHERE i < 40)
+                   INSERT INTO folders (id, path) SELECT 'test-' || i, 'Item ' || i FROM n";
+            services
+                .executor
+                .execute(sql.into(), vec![])
+                .await
+                .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))
+        })
+        .unwrap();
+    futures::executor::block_on(seed.receive()).unwrap();
+    show_sidebar(&app);
+    app.until("the longer folder list", |tree| {
+        tree.try_find(Role::Button, "Item 1").map(|_| ())
+    });
+    let list = app
+        .tree()
+        .find(Role::List, "Folders")
+        .raw()
+        .bounds()
+        .unwrap();
+    app.scroll_at(center(list), -2000.);
+    let visible = |role, name| {
+        app.tree()
+            .try_find(role, name)
+            .and_then(|node| node.raw().bounds())
+            .is_some_and(|bounds| bounds.y0 >= list.y0 && bounds.y1 <= list.y1)
+    };
+    assert!(!visible(Role::Button, "Clients"));
+    app.press(app.tree().find(Role::Button, "New folder").id);
+    assert!(visible(Role::TextInput, "Folder name"));
+    app.keys(&["z", "e", "d"]);
+    app.key_press("enter");
+    app.until("the saved row in view", |tree| {
+        let bounds = tree.try_find(Role::Button, "zed")?.raw().bounds()?;
+        (bounds.y0 >= list.y0 && bounds.y1 <= list.y1).then_some(())
+    });
+}
+
+#[test]
+fn the_folder_sidebar_stays_closed_until_requested_as_folders_come_and_go() {
+    use desktop_gpui::workspace::folders;
+    let app = Harness::start_with_fixtures(false);
+    app.tree().find(Role::Button, "Show sidebar");
+    app.open(Route::Folders);
+    futures::executor::block_on(
+        folders::create(&app.runtime, "Ideas".into())
+            .unwrap()
+            .receive(),
+    )
+    .unwrap();
+    app.until("Ideas in the folder manager", |tree| {
+        tree.try_find(Role::List, "Folders")?
+            .try_find(Role::Button, "Ideas")
+            .map(|_| ())
+    });
+    app.open(Route::Home);
+    let tree = app.tree();
+    assert!(tree.try_find(Role::Navigation, "Workspace").is_none());
+    app.press(tree.find(Role::Button, "Show sidebar").id);
+    app.tree()
+        .find(Role::List, "Folders")
+        .find(Role::Button, "Ideas");
+    futures::executor::block_on(
+        folders::delete(&app.runtime, "Ideas".into(), None)
+            .unwrap()
+            .receive(),
+    )
+    .unwrap();
+    app.until("Ideas gone from the open sidebar", |tree| {
+        tree.try_find(Role::List, "Folders")?
+            .try_find(Role::Button, "Ideas")
+            .is_none()
+            .then_some(())
+    });
+    app.tree().find(Role::Button, "Hide sidebar");
+}
+
+#[test]
+fn search_folders_asks_before_deleting_a_folder_before_any_folder_is_open() {
+    let app = Harness::start();
+    app.open(Route::Folders);
+    let research = |app: &Harness| {
+        app.tree()
+            .find(Role::List, "Folders")
+            .find(Role::Button, "Research")
+            .raw()
+            .bounds()
+            .unwrap()
+    };
+    let delete = |app: &Harness| {
+        app.press(app.tree().find(Role::MenuItem, "Delete folder").id);
+        let tree = app.tree();
+        let dialogs = tree.root().items(Role::Dialog);
+        assert_eq!(dialogs.len(), 1);
+        dialogs[0].find(Role::Button, "Delete folder");
+        assert_eq!(current_route(app), Route::Folders);
+    };
+
+    app.press(
+        app.tree()
+            .find(Role::List, "Folders")
+            .find(Role::Button, "Research")
+            .find(Role::Button, "Folder actions")
+            .id,
+    );
+    delete(&app);
+    app.keys(&["escape"]);
+    assert!(app.tree().root().items(Role::Dialog).is_empty());
+
+    app.right_click(center(research(&app)));
+    delete(&app);
+    app.press(
+        app.tree().root().items(Role::Dialog)[0]
+            .find(Role::Button, "Cancel")
+            .id,
+    );
+    assert!(app.tree().root().items(Role::Dialog).is_empty());
+    app.tree()
+        .find(Role::List, "Folders")
+        .find(Role::Button, "Research");
+    assert_eq!(current_route(&app), Route::Folders);
+}
+
+#[test]
+fn a_folder_note_blocked_by_unsaved_edits_does_not_keep_the_sidebar_for_a_later_open() {
+    let app = Harness::start();
+    let set_dirty = |dirty: bool| {
+        app.app.update(|cx| {
+            app.window
+                .update(cx, |root, _, cx| {
+                    root.workspace().clone().update(cx, |workspace, cx| {
+                        workspace.set_session_dirty(SessionId("s-korean".into()), dirty, cx)
+                    })
+                })
+                .unwrap()
+        });
+        app.settle();
+    };
+    show_sidebar(&app);
+    app.press(
+        app.tree()
+            .find(Role::Navigation, "Workspace")
+            .find(Role::Button, "Research")
+            .id,
+    );
+    set_dirty(true);
+    app.press(
+        app.tree()
+            .find(Role::Navigation, "Workspace")
+            .find(Role::Button, "Weekly product sync")
+            .id,
+    );
+    assert_eq!(current_route(&app), Route::Home);
+    set_dirty(false);
+
+    app.open(Route::Session(SessionId("s-sync".into())));
+    assert!(app.tree().try_find(Role::Navigation, "Workspace").is_none());
+}
+
+#[test]
+fn an_open_folder_lists_a_note_moved_into_it() {
+    let app = Harness::start();
+    show_sidebar(&app);
+    app.press(
+        app.tree()
+            .find(Role::Navigation, "Workspace")
+            .find(Role::Button, "Research")
+            .id,
+    );
+    app.until("Research notes", |tree| {
+        tree.try_find(Role::Navigation, "Workspace")?
+            .try_find(Role::Button, "Weekly product sync")
+            .map(|_| ())
+    });
+    futures::executor::block_on(
+        app.runtime
+            .submit(|services| async move {
+                services
+                    .executor
+                    .execute(
+                        "UPDATE sessions SET folder_path = 'Research' WHERE id = 's-korean'".into(),
+                        vec![],
+                    )
+                    .await
+                    .map_err(|error| {
+                        desktop_runtime::ServiceError::Failed(error.to_string().into())
+                    })
+            })
+            .unwrap()
+            .receive(),
+    )
+    .unwrap();
+    app.until("the moved note in Research", |tree| {
+        tree.try_find(Role::Navigation, "Workspace")?
+            .try_find(Role::Button, "주간 회의록")
+            .map(|_| ())
+    });
+}
+
+#[test]
+fn an_open_folder_catches_up_after_a_refresh_meets_a_full_queue() {
+    let app = Harness::start();
+    show_sidebar(&app);
+    app.press(
+        app.tree()
+            .find(Role::Navigation, "Workspace")
+            .find(Role::Button, "Research")
+            .id,
+    );
+    app.until("Research notes", |tree| {
+        tree.try_find(Role::Navigation, "Workspace")?
+            .try_find(Role::Button, "Weekly product sync")
+            .map(|_| ())
+    });
+    let mut changes = futures::executor::block_on(
+        app.runtime
+            .watch_changes(
+                "SELECT EXISTS(SELECT 1 FROM sessions) AS sessions".into(),
+                vec![],
+            )
+            .unwrap()
+            .receive(),
+    )
+    .unwrap();
+    while changes.snapshots.borrow_and_update().sequence == 0 {
+        futures::executor::block_on(changes.snapshots.changed()).unwrap();
+    }
+    futures::executor::block_on(
+        app.runtime
+            .submit(|services| async move {
+                services
+                    .executor
+                    .execute(
+                        "UPDATE sessions SET folder_path = 'Research' WHERE id = 's-korean'".into(),
+                        vec![],
+                    )
+                    .await
+                    .map_err(|error| {
+                        desktop_runtime::ServiceError::Failed(error.to_string().into())
+                    })
+            })
+            .unwrap()
+            .receive(),
+    )
+    .unwrap();
+    futures::executor::block_on(changes.snapshots.changed()).unwrap();
+    let (release, held) = futures::channel::oneshot::channel::<()>();
+    let (started, blocking) = futures::channel::oneshot::channel::<()>();
+    let blocker = app
+        .runtime
+        .submit(move |_| async move {
+            let _ = started.send(());
+            let _ = held.await;
+            Ok(())
+        })
+        .unwrap();
+    futures::executor::block_on(blocking).unwrap();
+    let mut queued = Vec::new();
+    while let Ok(reply) = app.runtime.submit(|_| async { Ok(()) }) {
+        queued.push(reply);
+    }
+    app.settle();
+    release.send(()).unwrap();
+    futures::executor::block_on(blocker.receive()).unwrap();
+    for reply in queued {
+        futures::executor::block_on(reply.receive()).unwrap();
+    }
+    app.until("the moved note in Research", |tree| {
+        tree.try_find(Role::Navigation, "Workspace")?
+            .try_find(Role::Button, "주간 회의록")
+            .map(|_| ())
+    });
+}
+
+#[test]
+fn a_folder_that_cannot_be_read_does_not_hold_up_other_folders() {
+    let app = Harness::start();
+    futures::executor::block_on(
+        app.runtime
+            .submit(|services| async move {
+                services
+                    .executor
+                    .execute(
+                        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 60)
+                         INSERT INTO sessions (id, title, folder_path)
+                         SELECT 's-huge-' || i, replace(hex(zeroblob(200000)), '0', 'x'), 'Huge' FROM n"
+                            .into(),
+                        vec![],
+                    )
+                    .await
+                    .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))
+            })
+            .unwrap()
+            .receive(),
+    )
+    .unwrap();
+    show_sidebar(&app);
+    let open = |app: &Harness, name: &str| {
+        let id = app.until(name, |tree| {
+            tree.try_find(Role::Navigation, "Workspace")?
+                .try_find(Role::Button, name)
+                .map(|node| node.id)
+        });
+        app.press(id);
+    };
+    open(&app, "Huge");
+    app.settle();
+    open(&app, "Research");
+    app.until("Research notes", |tree| {
+        tree.try_find(Role::Navigation, "Workspace")?
+            .try_find(Role::Button, "Weekly product sync")
+            .map(|_| ())
+    });
+    futures::executor::block_on(
+        app.runtime
+            .submit(|services| async move {
+                services
+                    .executor
+                    .execute(
+                        "UPDATE sessions SET folder_path = 'Research' WHERE id = 's-korean'".into(),
+                        vec![],
+                    )
+                    .await
+                    .map_err(|error| {
+                        desktop_runtime::ServiceError::Failed(error.to_string().into())
+                    })
+            })
+            .unwrap()
+            .receive(),
+    )
+    .unwrap();
+    app.until("the moved note in Research", |tree| {
+        tree.try_find(Role::Navigation, "Workspace")?
+            .try_find(Role::Button, "주간 회의록")
+            .map(|_| ())
+    });
+}
+
+#[test]
+fn note_find_does_not_take_focus_from_new_folder() {
+    let app = Harness::start();
+    let note = Route::Session(SessionId("s-sync".into()));
+    app.open(note.clone());
+    app.keys(&["secondary-\\"]);
+    app.press(app.tree().find(Role::Button, "New folder").id);
+    let tree = app.tree();
+    assert_eq!(tree.focused().role(), Role::TextInput);
+    app.keys(&["secondary-f"]);
+    assert_eq!(app.tree().focus, tree.focus);
+    app.set_value(tree.focus, "Ideas");
+    app.key_press("enter");
+    app.until("Ideas in the sidebar", |tree| {
+        tree.try_find(Role::List, "Folders")?
+            .try_find(Role::Button, "Ideas")
+            .map(|_| ())
+    });
+    assert_eq!(current_route(&app), note);
+}
+
+#[test]
+fn sidebar_names_its_controls_and_lists_the_timeline() {
+    let app = Harness::start();
+    let tree = app.tree();
+    for name in ["Show sidebar", "Record"] {
+        assert!(tree.find(Role::Button, name).clickable(), "{name}");
+    }
+    assert!(tree.try_find(Role::Navigation, "Workspace").is_none());
+    show_sidebar(&app);
+    let tree = app.tree();
+    let navigation = tree.find(Role::Navigation, "Workspace");
+    assert_eq!(
+        navigation.find(Role::Button, "Settings").selected(),
+        Some(false)
+    );
+    let timeline = tree.find(Role::List, "Timeline");
+    let rows = timeline.items(Role::Button);
+    assert!(
+        rows.iter()
+            .any(|row| row.label().contains("Welcome to Anarlog")),
+        "{}",
+        timeline.outline()
+    );
+    tree.find(Role::Heading, "Upcoming");
+    timeline.find(Role::Heading, "Today");
+    assert!(timeline.try_find(Role::Heading, "Past notes").is_none());
+    let upcoming = timeline.find(Role::List, "Upcoming");
+    let meetings = upcoming.items(Role::Button);
+    assert!(
+        meetings[0].label().starts_with("Platform sync, "),
+        "{}",
+        upcoming.outline()
+    );
+    assert!(
+        meetings
+            .iter()
+            .any(|meeting| meeting.label().starts_with("Partner check-in, ")),
+        "{}",
+        upcoming.outline()
+    );
+    assert!(
+        !meetings
+            .iter()
+            .any(|meeting| meeting.label().contains("Welcome to Anarlog")),
+        "a past note stays out of Upcoming"
+    );
+
+    let row = rows
+        .iter()
+        .find(|row| row.label().starts_with("Design standup, "))
+        .unwrap()
+        .id;
+    app.press(row);
+    let tree = app.tree();
+    assert!(tree.try_find(Role::List, "Timeline").is_none());
+    assert!(tree.try_find(Role::Navigation, "Workspace").is_none());
+    assert_eq!(
+        tree.root().items(Role::TextInput)[0].value(),
+        Some("Design standup")
+    );
+    app.press(tree.find(Role::Button, "Home").id);
+    app.tree().find(Role::List, "Timeline");
+}
+
+#[test]
+fn the_timeline_scenario_passes_either_side_of_midnight() {
+    for (hour, minute) in [(23, 59), (0, 30)] {
+        let output = desktop_gpui::platform::process::command(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "scenarios::sidebar_names_its_controls_and_lists_the_timeline",
+            ])
+            .env("TZ", zone_where_it_is(hour, minute))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "at {hour:02}:{minute:02}: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+    }
+}
+
+fn zone_where_it_is(hour: i64, minute: i64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let west = now % 86_400 - (hour * 3600 + minute * 60);
+    let sign = if west < 0 { '-' } else { '+' };
+    let west = west.unsigned_abs();
+    format!(
+        "ANLG{sign}{:02}:{:02}:{:02}",
+        west / 3600,
+        west / 60 % 60,
+        west % 60
+    )
+}
+
+#[test]
+fn the_dock_leads_with_record_on_home_and_stop_on_the_note_it_opens() {
+    let _capture_lock = futures::executor::block_on(CAPTURE_TEST_LOCK.lock());
+    let app = Harness::start();
+    let tree = app.tree();
+    for name in ["Search", "Sort notes"] {
+        assert!(tree.try_find(Role::Button, name).is_none(), "{name}");
+    }
+    let bounds = |tree: &crate::tree::Tree, name| {
+        tree.find(Role::Button, name)
+            .raw()
+            .bounds()
+            .expect("a laid-out button")
+    };
+    let (record, ask) = (bounds(&tree, "Record"), bounds(&tree, "Ask anything"));
+    assert!(
+        ((record.y0 + record.y1) - (ask.y0 + ask.y1)).abs() < 2. && record.x1 <= ask.x0,
+        "{record:?} {ask:?}"
+    );
+
+    let new_note = || {
+        app.keys(&[if cfg!(target_os = "macos") {
+            "cmd-n"
+        } else {
+            "ctrl-n"
+        }])
+    };
+    let notes = note_count(&app);
+    new_note();
+    assert!(
+        matches!(current_route(&app), Route::Session(_)),
+        "{:?}",
+        current_route(&app)
+    );
+    assert_eq!(note_count(&app), notes + 1);
+
+    let tree = app.until("the recording", |tree| {
+        tree.try_find(Role::Button, "Stop")?;
+        Some(app.tree())
+    });
+    assert!(
+        tree.try_find(Role::Button, "Record").is_none(),
+        "{}",
+        tree.outline()
+    );
+    let (stop, ask_on_note) = (bounds(&tree, "Stop"), bounds(&tree, "Ask anything"));
+    assert!(
+        ((stop.y0 + stop.y1) - (ask_on_note.y0 + ask_on_note.y1)).abs() < 2.
+            && stop.x1 <= ask_on_note.x0,
+        "{stop:?} {ask_on_note:?}"
+    );
+    new_note();
+    assert_eq!(note_count(&app), notes + 2);
+
+    app.chat(|chat, window, cx| {
+        chat.event(
+            desktop_gpui::chat::state::ChatEvent::OpenRightPanel,
+            window,
+            cx,
+        )
+    });
+    app.tree().find(Role::Button, "Record");
+}
+
+#[test]
+fn the_end_of_a_long_note_clears_a_floating_record_bar_and_only_that() {
+    use desktop_gpui::chat::state::ChatEvent;
+
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-typography".into())));
+    let end = |event| {
+        app.chat(|chat, window, cx| {
+            window.resize(gpui::size(gpui::px(910.), gpui::px(400.)));
+            window.bounds_changed(cx);
+            chat.event(event, window, cx);
+        });
+        let editor = |tree: &crate::tree::Tree| {
+            tree.root().items(Role::MultilineTextInput)[0]
+                .raw()
+                .bounds()
+                .unwrap()
+        };
+        let at = center(editor(&app.tree()));
+        app.scroll_at(at, -2000.);
+        app.scroll_at(at, -2000.);
+        let tree = app.tree();
+        let code = tree
+            .find(Role::Code, "let note = open(session);\nnote.save();")
+            .raw()
+            .bounds()
+            .unwrap();
+        let record = tree.find(Role::Button, "Record").raw().bounds().unwrap();
+        (code.y1, editor(&tree).y1, record)
+    };
+
+    let (code, bottom, record) = end(ChatEvent::OpenRightPanel);
+    assert!(bottom <= record.y0, "{bottom} {record:?}");
+    let tail = bottom - code;
+    let (code, _, record) = end(ChatEvent::Close);
+    assert!(code + tail <= record.y0, "{code} + {tail} {record:?}");
+}
+
+#[test]
+fn the_home_dock_names_the_ask_and_record_shortcuts() {
+    let app = Harness::start();
+    let tree = app.tree();
+    let (ask, record) = if cfg!(target_os = "macos") {
+        ("⌘J", "⌘N")
+    } else {
+        ("Ctrl+J", "Ctrl+N")
+    };
+    assert_eq!(
+        tree.find(Role::Button, "Ask anything")
+            .raw()
+            .keyboard_shortcut(),
+        Some(ask)
+    );
+    assert_eq!(
+        tree.find(Role::Button, "Record").raw().keyboard_shortcut(),
+        Some(record)
+    );
+
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |root, _, cx| {
+                root.workspace().clone().update(cx, |_, cx| {
+                    cx.emit(desktop_gpui::workspace::WorkspaceAction::OpenNoteWindow(
+                        SessionId("s-sync".into()),
+                    ))
+                })
+            })
+            .unwrap()
+    });
+    app.settle();
+    let main: gpui::AnyWindowHandle = app.window.into();
+    let note = app
+        .app
+        .update(|cx| cx.windows().into_iter().find(|window| *window != main))
+        .expect("the note window");
+    let tree = app.window_tree(note);
+    assert_eq!(
+        tree.find(Role::Button, "Ask anything")
+            .raw()
+            .keyboard_shortcut(),
+        None,
+        "{}",
+        tree.outline()
+    );
+}
+
+#[test]
+fn going_home_while_new_note_waits_on_the_title_save_creates_no_note() {
+    let _capture_lock = futures::executor::block_on(CAPTURE_TEST_LOCK.lock());
+    let app = Harness::start();
+    let new_note = if cfg!(target_os = "macos") {
+        "cmd-n"
+    } else {
+        "ctrl-n"
+    };
+    app.keys(&[new_note]);
+    let notes = note_count(&app);
+    app.set_value(
+        app.tree().find(Role::TextInput, "Session title").id,
+        "Vendor sync",
+    );
+    let (release, held) = futures::channel::oneshot::channel::<()>();
+    let hold = app
+        .runtime
+        .submit(move |_| async move {
+            let _ = held.await;
+            Ok(())
+        })
+        .unwrap();
+    app.keys(&[new_note]);
+    app.open(Route::Home);
+    release.send(()).unwrap();
+    futures::executor::block_on(hold.receive()).unwrap();
+    app.settle();
+
+    assert_eq!(current_route(&app), Route::Home);
+    assert_eq!(note_count(&app), notes);
+}
+
+#[test]
+fn text_typed_in_a_new_note_before_it_is_stored_is_kept_and_saved() {
+    for refused in [false, true] {
+        let _capture_lock = futures::executor::block_on(CAPTURE_TEST_LOCK.lock());
+        let app = Harness::start();
+        let sql = |sql: &'static str| {
+            let reply = app.runtime.submit(move |services| async move {
+                services
+                    .executor
+                    .execute(sql.into(), vec![])
+                    .await
+                    .map_err(|error| {
+                        desktop_runtime::ServiceError::Failed(error.to_string().into())
+                    })
+            });
+            futures::executor::block_on(reply.unwrap().receive()).unwrap()
+        };
+        let notes = note_count(&app);
+        if refused {
+            sql("CREATE TRIGGER refuse_note BEFORE INSERT ON sessions
+                 BEGIN SELECT RAISE(ABORT, 'disk is full'); END");
+        }
+        let (release, held) = futures::channel::oneshot::channel::<()>();
+        let hold = app
+            .runtime
+            .submit(move |_| async move {
+                let _ = held.await;
+                Ok(())
+            })
+            .unwrap();
+        app.keys(&["secondary-n"]);
+        let typed = current_route(&app);
+        app.keys(&["b", "u", "d", "g", "e", "t"]);
+        assert!(
+            app.tree().outline().contains("budget"),
+            "{}",
+            app.tree().outline()
+        );
+        release.send(()).unwrap();
+        futures::executor::block_on(hold.receive()).unwrap();
+        app.settle();
+        if refused {
+            assert!(app.tree().outline().contains("budget"));
+            sql("DROP TRIGGER refuse_note");
+            app.keys(&["secondary-n"]);
+            assert_ne!(current_route(&app), typed);
+            app.until("both notes stored", |_| {
+                (note_count(&app) == notes + 2).then_some(())
+            });
+            app.open(typed);
+        }
+        app.until("the typed text stored", |tree| {
+            if refused && let Some(keep) = tree.try_find(Role::Button, "Keep this version") {
+                app.press(keep.id);
+            }
+            (!sql("SELECT id FROM session_documents WHERE body LIKE '%budget%'").is_empty())
+                .then_some(())
+        });
+    }
+}
+
+pub(crate) fn note_count(app: &Harness) -> i64 {
+    let reply = app
+        .runtime
+        .submit(|services| async move {
+            services
+                .executor
+                .execute(
+                    "SELECT COUNT(*) AS notes FROM sessions WHERE deleted_at IS NULL".into(),
+                    vec![],
+                )
+                .await
+                .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))
+        })
+        .unwrap();
+    futures::executor::block_on(reply.receive()).unwrap()[0]["notes"]
+        .as_i64()
+        .unwrap()
+}
+
+#[test]
+fn scroll_to_top_shows_past_a_screen_of_notes_and_takes_the_keyboard_back_to_the_top() {
+    let app = Harness::start();
+    let tree = app.tree();
+    tree.find(Role::Heading, "Upcoming");
+    assert!(
+        tree.try_find(Role::Button, "Scroll to top").is_none(),
+        "{}",
+        tree.outline()
+    );
+
+    let calendar = tree
+        .find(Role::Button, "Open calendar")
+        .raw()
+        .bounds()
+        .unwrap();
+    app.scroll(-100.);
+    app.tree().find(Role::Button, "Open calendar");
+    app.scroll(-2000.);
+    app.scroll(-2000.);
+    let tree = app.tree();
+    assert!(tree.try_find(Role::Heading, "Upcoming").is_none());
+    let timeline = tree.find(Role::List, "Timeline").id;
+    assert!(tree.try_find(Role::Button, "Open calendar").is_none());
+    let back = tree.find(Role::Button, "Scroll to top");
+    let bounds = back.raw().bounds().unwrap();
+    assert_eq!((bounds.x1, bounds.y0), (calendar.x1, calendar.y0));
+    let button = back.id;
+    app.focus(timeline);
+    app.keys(&["tab"]);
+    assert_eq!(app.tree().focus, button);
+    app.key_press("enter");
+    let tree = app.tree();
+    tree.find(Role::Heading, "Upcoming");
+    assert!(
+        tree.try_find(Role::Button, "Scroll to top").is_none(),
+        "{}",
+        tree.outline()
+    );
+    assert_eq!(tree.focus, timeline);
+
+    app.scroll(-2000.);
+    app.scroll(-2000.);
+    app.keys(&["tab"]);
+    assert_eq!(app.tree().focus, button);
+    app.scroll(2000.);
+    let tree = app.tree();
+    assert!(tree.try_find(Role::Button, "Scroll to top").is_none());
+    assert_eq!(tree.focus, timeline, "{}", tree.outline());
+}
+
+#[test]
+fn enter_on_scroll_to_top_leaves_the_selected_note_closed() {
+    let app = Harness::start();
+    app.scroll(-2000.);
+    app.scroll(-2000.);
+    app.focus(app.tree().find(Role::List, "Timeline").id);
+    app.keys(&["shift-down", "tab"]);
+    let tree = app.tree();
+    assert_eq!(tree.focus, tree.find(Role::Button, "Scroll to top").id);
+    app.key_press("enter");
+    assert_eq!(current_route(&app), Route::Home);
+    app.tree().find(Role::Heading, "Upcoming");
+}
+
+#[test]
+fn clicking_scroll_to_top_does_not_open_the_note_under_it() {
+    let app = Harness::start();
+    let timeline = app
+        .tree()
+        .find(Role::List, "Timeline")
+        .raw()
+        .bounds()
+        .unwrap();
+    app.scroll(-timeline.height() as f32 - 10.);
+    let button = app
+        .tree()
+        .find(Role::Button, "Scroll to top")
+        .raw()
+        .bounds()
+        .unwrap();
+    let point = center(button);
+    scroll_until(&app, center(timeline), |tree| {
+        note_at(tree, point).is_some()
+    });
+    app.click(point);
+    assert_eq!(current_route(&app), Route::Home);
+    let tree = app.tree();
+    tree.find(Role::Heading, "Upcoming");
+    tree.find(Role::Button, "Open calendar");
+    assert!(tree.try_find(Role::Button, "Scroll to top").is_none());
+}
+
+#[test]
+fn resizing_deep_in_home_keeps_scroll_to_top_in_the_header() {
+    let app = Harness::start();
+    app.scroll(-2000.);
+    app.scroll(-2000.);
+    app.tree().find(Role::Button, "Scroll to top");
+    for width in [600., 910.] {
+        app.app.update(|cx| {
+            app.window
+                .update(cx, |_, window, cx| {
+                    window.resize(gpui::size(gpui::px(width), gpui::px(601.)));
+                    window.bounds_changed(cx);
+                })
+                .unwrap()
+        });
+        app.settle();
+        app.tree().find(Role::Button, "Scroll to top");
+    }
+}
+
+#[test]
+fn a_meeting_in_upcoming_opens_its_note_which_takes_its_place() {
+    let app = Harness::start();
+    let meeting = app
+        .tree()
+        .find(Role::List, "Upcoming")
+        .items(Role::Button)
+        .iter()
+        .find(|meeting| meeting.label().starts_with("Platform sync, "))
+        .unwrap()
+        .id;
+    app.press(meeting);
+    let tree = app.tree();
+    assert_eq!(
+        tree.root()
+            .items(Role::TextInput)
+            .first()
+            .and_then(|title| title.value()),
+        Some("Platform sync"),
+        "{}",
+        tree.outline()
+    );
+    app.press(tree.find(Role::Button, "Home").id);
+    let tree = app.tree();
+    let upcoming = tree.find(Role::List, "Upcoming");
+    let meetings = upcoming.items(Role::Button);
+    assert_eq!(
+        meetings
+            .iter()
+            .filter(|meeting| meeting.label().starts_with("Platform sync, "))
+            .count(),
+        1,
+        "{}",
+        upcoming.outline()
+    );
+}
+
+#[test]
+fn a_click_on_the_ask_bar_opens_chat_and_not_the_note_beneath() {
+    let app = Harness::start();
+    let bar = app
+        .tree()
+        .find(Role::Button, "Ask anything")
+        .raw()
+        .bounds()
+        .expect("a laid-out Ask bar");
+    let x = gpui::px(bar.x0 as f32 + 40.);
+    let margin = gpui::point(x, gpui::px(bar.y0 as f32 - 4.));
+    let notes = center(
+        app.tree()
+            .find(Role::List, "Timeline")
+            .raw()
+            .bounds()
+            .unwrap(),
+    );
+    scroll_until(&app, notes, |tree| note_at(tree, margin).is_some());
+    let first = note_at(&app.tree(), margin).unwrap();
+    scroll_until(&app, notes, |tree| {
+        note_at(tree, margin).is_some_and(|note| note != first)
+    });
+
+    app.click(margin);
+    assert_eq!(current_route(&app), Route::Home);
+    app.click(gpui::point(x, center(bar).y));
+    app.tree().find(Role::Complementary, "Chat");
+    assert_eq!(current_route(&app), Route::Home);
+}
+
+#[test]
+fn a_click_on_the_pinned_heading_does_not_open_the_note_under_it() {
+    let app = Harness::start();
+    let timeline = app
+        .tree()
+        .find(Role::List, "Timeline")
+        .raw()
+        .bounds()
+        .expect("a laid-out timeline");
+    let heading = gpui::point(
+        gpui::px(((timeline.x0 + timeline.x1) / 2.) as f32),
+        gpui::px(timeline.y0 as f32 - 10.),
+    );
+    scroll_until(&app, center(timeline), |tree| {
+        note_at(tree, heading).is_some_and(|note| {
+            tree.try_find(Role::List, "Upcoming")
+                .is_none_or(|upcoming| {
+                    upcoming
+                        .items(Role::Button)
+                        .iter()
+                        .all(|meeting| meeting.label() != note)
+                })
+        })
+    });
+    app.click(heading);
+    assert_eq!(current_route(&app), Route::Home);
+
+    let faded = gpui::point(heading.x, heading.y + gpui::px(40.));
+    assert!(note_at(&app.tree(), faded).is_some());
+    app.click(faded);
+    assert_ne!(current_route(&app), Route::Home);
+}
+
+#[test]
+fn a_click_on_a_stacked_toast_does_not_open_the_note_beneath() {
+    let app = Harness::start();
+    app.until("the startup notice", |tree| {
+        tree.try_find(Role::Status, "Transcription provider needed")
+            .map(|_| ())
+    });
+    app.app.update(|cx| {
+        use desktop_gpui::application::toasts;
+        toasts::show(toasts::Toast::info("Moved to Archive").sticky(), cx);
+        toasts::show(toasts::Toast::info("Saved to Clients").sticky(), cx);
+    });
+    app.settle();
+    let tree = app.tree();
+    let behind = tree
+        .find(Role::Status, "Moved to Archive")
+        .raw()
+        .bounds()
+        .expect("a laid-out toast");
+    let front = tree
+        .find(Role::Status, "Saved to Clients")
+        .raw()
+        .bounds()
+        .expect("a laid-out toast");
+    assert!(
+        behind.y0 < front.y0,
+        "the older toast peeks above the newer one"
+    );
+    let peek = gpui::point(
+        gpui::px((front.x0.max(behind.x0) + 24.) as f32),
+        gpui::px(((behind.y0 + front.y0) / 2.) as f32),
+    );
+    let timeline = center(tree.find(Role::List, "Timeline").raw().bounds().unwrap());
+    let left = gpui::point(timeline.x - gpui::px(200.), timeline.y);
+    scroll_until(&app, left, |tree| note_at(tree, peek).is_some());
+    app.click(peek);
+    assert_eq!(current_route(&app), Route::Home);
+
+    app.hover(center(front));
+    let tree = app.tree();
+    let behind = tree
+        .find(Role::Status, "Moved to Archive")
+        .raw()
+        .bounds()
+        .unwrap();
+    let front = tree
+        .find(Role::Status, "Saved to Clients")
+        .raw()
+        .bounds()
+        .unwrap();
+    assert!(behind.y1 <= front.y0, "the hovered stack fans out");
+}
+
+#[test]
+fn a_persistent_notice_covers_neither_the_dock_nor_the_chat_composer() {
+    use desktop_gpui::{application::toasts, chat::state::ChatEvent};
+
+    let app = Harness::start();
+    app.until("the startup notice", |tree| {
+        tree.try_find(Role::Status, "Transcription provider needed")
+            .map(|_| ())
+    });
+    app.app
+        .update(|cx| toasts::show(toasts::Toast::info("Saved to Clients").sticky(), cx));
+    app.settle();
+    let bounds = |role, name| app.tree().find(role, name).raw().bounds().unwrap();
+    let above = |role, name| {
+        let notice = bounds(Role::Status, "Saved to Clients");
+        let control = bounds(role, name);
+        assert!(notice.x1 > control.x0 && notice.y1 <= control.y0, "{name}");
+    };
+    for width in [500., 910.] {
+        resize(&app, width, 606.);
+        above(Role::Button, "Ask anything");
+        app.chat(|chat, window, cx| chat.event(ChatEvent::Open, window, cx));
+        above(Role::MultilineTextInput, "Chat draft");
+        app.chat(|chat, window, cx| chat.event(ChatEvent::Close, window, cx));
+    }
+    resize(&app, 1600., 900.);
+    let notice = bounds(Role::Status, "Saved to Clients");
+    assert_eq!(
+        notice.y1,
+        900. - 16.,
+        "it rests in the corner beside the dock"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_double_click_on_the_empty_top_row_acts_like_the_macos_title_bar() {
+    let app = Harness::start();
+    let toggle = app
+        .tree()
+        .find(Role::Button, "Show sidebar")
+        .raw()
+        .bounds()
+        .unwrap();
+    app.double_click(center(toggle));
+    app.tree().find(Role::Button, "Show sidebar");
+    assert_eq!(app.title_bar_double_clicks(), 0);
+
+    let beside = |x: f64| gpui::point(gpui::px(x as f32), center(toggle).y);
+    app.double_click(beside(toggle.x1 + 40.));
+    assert_eq!(app.title_bar_double_clicks(), 1);
+    let timeline = app
+        .tree()
+        .find(Role::List, "Timeline")
+        .raw()
+        .bounds()
+        .unwrap();
+    app.double_click(beside((timeline.x0 + timeline.x1) / 2.));
+    assert_eq!(app.title_bar_double_clicks(), 2);
+
+    app.scroll(-2000.);
+    app.scroll(-2000.);
+    app.tree().find(Role::Button, "Scroll to top");
+    app.double_click(beside((timeline.x0 + timeline.x1) / 2.));
+    assert_eq!(app.title_bar_double_clicks(), 3);
+}
+
+#[test]
+fn home_starts_in_the_title_row_only_clear_of_its_controls() {
+    let app = Harness::start();
+    let bounds = |role, label| app.tree().find(role, label).raw().bounds().unwrap();
+    let toggle = bounds(Role::Button, "Show sidebar");
+    let calendar = bounds(Role::Button, "Open calendar");
+    let timeline = bounds(Role::List, "Timeline");
+    assert_eq!(center(calendar).y, center(toggle).y);
+    assert!(calendar.x0 > (timeline.x0 + timeline.x1) / 2.);
+    let upcoming = bounds(Role::Heading, "Upcoming");
+    assert!(upcoming.y0 < toggle.y1, "{upcoming:?} beside {toggle:?}");
+    assert!(upcoming.x0 > toggle.x1, "{upcoming:?} clear of {toggle:?}");
+    let row = f32::from(
+        app.app
+            .update(|cx| desktop_gpui::zoom::title_bar_height(cx)),
+    );
+    let meetings = bounds(Role::List, "Upcoming");
+    assert!(
+        meetings.y0 >= f64::from(row),
+        "{meetings:?} under the {row}px row"
+    );
+    let record = bounds(Role::Button, "Record");
+    assert!(
+        timeline.y0 >= f64::from(row) && timeline.y1 < record.y0,
+        "{timeline:?} scrolls between the {row}px row and {record:?}"
+    );
+
+    show_sidebar(&app);
+    let navigation = bounds(Role::Navigation, "Workspace");
+    let upcoming = bounds(Role::Heading, "Upcoming");
+    assert!(
+        upcoming.x0 > navigation.x1 && upcoming.y0 < toggle.y1,
+        "{upcoming:?} stays in the title row beside {navigation:?}"
+    );
+    assert_eq!(
+        center(bounds(Role::Button, "Open calendar")).y,
+        center(toggle).y
+    );
+    app.press(app.tree().find(Role::Button, "Hide sidebar").id);
+
+    resize(&app, 600., 600.);
+    let toggle = bounds(Role::Button, "Show sidebar");
+    let upcoming = bounds(Role::Heading, "Upcoming");
+    assert!(upcoming.y0 < toggle.y1, "{upcoming:?} beside {toggle:?}");
+    let calendar = bounds(Role::Button, "Open calendar");
+    assert_eq!(center(calendar).y, center(toggle).y);
+    assert!(calendar.x0 > toggle.x1, "{calendar:?} clear of {toggle:?}");
+    let notes = center(bounds(Role::List, "Timeline"));
+    app.wheel(notes, -2000.);
+    app.wheel(notes, -2000.);
+    let top = bounds(Role::Button, "Scroll to top");
+    assert_eq!(center(top).y, center(toggle).y);
+    assert!(top.x0 > toggle.x1, "{top:?} clear of {toggle:?}");
+    #[cfg(target_os = "macos")]
+    {
+        let clicks = app.title_bar_double_clicks();
+        app.double_click(center(toggle));
+        assert_eq!(app.title_bar_double_clicks(), clicks);
+        let toggle = bounds(Role::Button, "Show sidebar");
+        let top = bounds(Role::Button, "Scroll to top");
+        let heading = gpui::px(((toggle.x1 + top.x0) / 2.) as f32);
+        app.double_click(gpui::point(heading, center(toggle).y));
+        assert_eq!(app.title_bar_double_clicks(), clicks + 1);
+    }
+    let toggle = bounds(Role::Button, "Show sidebar");
+    app.click(center(toggle));
+    app.tree().find(Role::Button, "Hide sidebar");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn only_a_drag_from_empty_macos_title_bar_space_moves_the_window() {
+    use gpui::{MouseButton, PlatformInput};
+
+    let app = Harness::start();
+    let window = app.platform.window(app.window.into());
+    let modifiers = gpui::Modifiers::default();
+    let down = |button, position| {
+        PlatformInput::MouseDown(gpui::MouseDownEvent {
+            button,
+            position,
+            modifiers,
+            click_count: 1,
+            first_mouse: false,
+        })
+    };
+    let up = |button, position| {
+        PlatformInput::MouseUp(gpui::MouseUpEvent {
+            button,
+            position,
+            modifiers,
+            click_count: 1,
+        })
+    };
+    let drag = |from, to| {
+        app.hover(from);
+        app.pointer([
+            down(MouseButton::Left, from),
+            PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                position: to,
+                pressed_button: Some(MouseButton::Left),
+                modifiers,
+            }),
+            up(MouseButton::Left, to),
+        ]);
+    };
+    let toggle = app
+        .tree()
+        .find(Role::Button, "Show sidebar")
+        .raw()
+        .bounds()
+        .unwrap();
+    let empty = gpui::point(gpui::px((toggle.x1 + 40.) as f32), center(toggle).y);
+    let below = center(
+        app.tree()
+            .find(Role::List, "Timeline")
+            .raw()
+            .bounds()
+            .unwrap(),
+    );
+
+    let middle = gpui::point(below.x, center(toggle).y);
+    let calendar = app
+        .tree()
+        .find(Role::Button, "Open calendar")
+        .raw()
+        .bounds()
+        .unwrap();
+    drag(center(calendar), below);
+    assert_eq!(window.borrow().moves, 0);
+    drag(middle, below);
+    assert_eq!(window.borrow().moves, 1);
+    drag(empty, below);
+    assert_eq!(window.borrow().moves, 2);
+    drag(center(toggle), empty);
+    assert_eq!(window.borrow().moves, 2);
+    app.pointer([
+        down(MouseButton::Left, empty),
+        up(MouseButton::Right, empty),
+    ]);
+    drag(center(toggle), empty);
+    assert_eq!(window.borrow().moves, 2);
+
+    app.open(Route::Settings("ai".into()));
+    let add = app
+        .tree()
+        .find(Role::Button, "Add model")
+        .raw()
+        .bounds()
+        .unwrap();
+    drag(center(add), below);
+    assert_eq!(window.borrow().moves, 2);
+
+    let dir = tempfile::tempdir().unwrap();
+    let zoom = dir.path().join("zoom.json");
+    std::fs::write(&zoom, "0.5").unwrap();
+    app.app
+        .update(|cx| cx.set_global(desktop_gpui::zoom::Zoom::load(zoom)));
+    let search = app
+        .tree()
+        .find(Role::TextInput, "Search settings")
+        .raw()
+        .bounds()
+        .unwrap();
+    drag(center(search), below);
+    assert_eq!(window.borrow().moves, 2);
+    app.press(app.tree().find(Role::Button, "Go home").id);
+    app.open(Route::Session(SessionId("s-sync".into())));
+    let tree = app.tree();
+    let title = tree
+        .find(Role::TextInput, "Session title")
+        .raw()
+        .bounds()
+        .unwrap();
+    let home = tree.find(Role::Button, "Home").raw().bounds().unwrap();
+    drag(center(title), below);
+    assert_eq!(window.borrow().moves, 2);
+    drag(
+        gpui::point(gpui::px(home.x1 as f32 + 40.), center(home).y),
+        below,
+    );
+    assert_eq!(window.borrow().moves, 3);
+}
+
+fn folder_name(tree: &crate::tree::Tree) -> crate::tree::Node<'_> {
+    tree.root()
+        .items(Role::TextInput)
+        .into_iter()
+        .find(|input| input.raw().placeholder() == Some("Folder name"))
+        .expect("the folder header shows its name")
+}
+
+fn open_research_settings(app: &Harness) {
+    app.press(
+        app.tree()
+            .find(Role::List, "Folders")
+            .find(Role::Button, "Research")
+            .find(Role::Button, "Folder actions")
+            .id,
+    );
+    app.press(app.tree().find(Role::MenuItem, "Folder settings").id);
+    app.until("the Research settings", |tree| {
+        (folder_name(tree).value() == Some("Research")).then_some(())
+    });
+}
+
+#[test]
+fn the_blank_folder_header_is_title_bar_space_and_leaves_rename_to_the_name() {
+    let app = Harness::start();
+    app.open(Route::Folders);
+    open_research_settings(&app);
+    #[cfg(target_os = "macos")]
+    let window = app.platform.window(app.window.into());
+    #[cfg(target_os = "macos")]
+    let drag = |from: gpui::Point<gpui::Pixels>| {
+        use gpui::{MouseButton, PlatformInput};
+        let modifiers = gpui::Modifiers::default();
+        let to = gpui::point(from.x + gpui::px(40.), from.y + gpui::px(200.));
+        app.hover(from);
+        app.pointer([
+            PlatformInput::MouseDown(gpui::MouseDownEvent {
+                button: MouseButton::Left,
+                position: from,
+                modifiers,
+                click_count: 1,
+                first_mouse: false,
+            }),
+            PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                position: to,
+                pressed_button: Some(MouseButton::Left),
+                modifiers,
+            }),
+            PlatformInput::MouseUp(gpui::MouseUpEvent {
+                button: MouseButton::Left,
+                position: to,
+                modifiers,
+                click_count: 1,
+            }),
+        ]);
+        window.borrow().moves
+    };
+    for width in [560., 820., 1408.] {
+        app.app.update(|cx| {
+            app.window
+                .update(cx, |_, window, cx| {
+                    window.resize(gpui::size(gpui::px(width), gpui::px(620.)));
+                    window.bounds_changed(cx);
+                })
+                .unwrap()
+        });
+        app.settle();
+        let tree = app.tree();
+        let name = folder_name(&tree);
+        assert_eq!(name.value(), Some("Research"));
+        let name = name.raw().bounds().unwrap();
+        let share = tree.find(Role::Button, "Share").raw().bounds().unwrap();
+        assert!(name.x1 + 24. < share.x0, "{width}: {name:?} {share:?}");
+        let blank = gpui::point(
+            gpui::px(((name.x1 + share.x0) / 2.) as f32),
+            center(share).y,
+        );
+        app.click(blank);
+        let tree = app.tree();
+        assert_ne!(tree.focus, folder_name(&tree).id);
+        app.click(center(name));
+        let tree = app.tree();
+        assert_eq!(tree.focus, folder_name(&tree).id);
+        app.key_press("escape");
+        #[cfg(target_os = "macos")]
+        {
+            let moves = window.borrow().moves;
+            assert_eq!(drag(center(name)), moves, "{width}");
+            assert_eq!(drag(center(share)), moves, "{width}");
+            assert_eq!(drag(blank), moves + 1, "{width}");
+        }
+    }
+}
+
+#[test]
+fn folder_header_actions_line_up_with_the_note_toolbar() {
+    let app = Harness::start();
+    let actions = |app: &Harness| {
+        let tree = app.tree();
+        let bounds = |name| tree.find(Role::Button, name).raw().bounds().unwrap();
+        (bounds("Share"), bounds("More"))
+    };
+    let long = "Quarterly research interviews with enterprise customers across regions";
+    for width in [560., 820., 1408.] {
+        app.app.update(|cx| {
+            app.window
+                .update(cx, |_, window, cx| {
+                    window.resize(gpui::size(gpui::px(width), gpui::px(620.)));
+                    window.bounds_changed(cx);
+                })
+                .unwrap()
+        });
+        app.open(Route::Session(SessionId("s-critique".into())));
+        app.settle();
+        let (note_share, note_more) = actions(&app);
+        let note_width = window_size(&app).0;
+        app.open(Route::Folders);
+        open_research_settings(&app);
+        let (share, more) = actions(&app);
+        let from_right = |button, width| {
+            let center = center(button);
+            (gpui::px(width) - center.x, center.y)
+        };
+        let folder_width = window_size(&app).0;
+        assert_eq!(
+            (share.size(), more.size()),
+            (note_share.size(), note_more.size()),
+            "{width}"
+        );
+        assert_eq!(
+            [share, more].map(|button| from_right(button, folder_width)),
+            [note_share, note_more].map(|button| from_right(button, note_width)),
+            "{width}"
+        );
+        let name = folder_name(&app.tree()).id;
+        app.focus(name);
+        app.set_value(name, long);
+        app.settle();
+        let tree = app.tree();
+        let name = folder_name(&tree);
+        assert_eq!(name.value(), Some(long));
+        assert!(name.raw().bounds().unwrap().x1 <= share.x0, "{width}");
+        assert_eq!(actions(&app), (share, more), "{width}");
+        app.key_press("escape");
+    }
+}
+
+fn current_route(app: &Harness) -> Route {
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |root, _, cx| root.workspace().read(cx).current_route())
+            .unwrap()
+    })
+}
+
+fn resize(app: &Harness, width: f32, height: f32) {
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |_, window, cx| {
+                window.resize(gpui::size(gpui::px(width), gpui::px(height)));
+                window.bounds_changed(cx);
+            })
+            .unwrap()
+    });
+    app.settle();
+}
+
+fn window_size(app: &Harness) -> (f32, f32) {
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |_, window, _| {
+                let size = window.viewport_size();
+                (f32::from(size.width), f32::from(size.height))
+            })
+            .unwrap()
+    })
+}
+
+fn show_sidebar(app: &Harness) {
+    app.press(app.tree().find(Role::Button, "Show sidebar").id);
+    app.tree().find(Role::Navigation, "Workspace");
+}
+
+fn center(bounds: gpui::accesskit::Rect) -> gpui::Point<gpui::Pixels> {
+    gpui::point(
+        gpui::px(((bounds.x0 + bounds.x1) / 2.) as f32),
+        gpui::px(((bounds.y0 + bounds.y1) / 2.) as f32),
+    )
+}
+
+fn note_at(tree: &crate::tree::Tree, position: gpui::Point<gpui::Pixels>) -> Option<String> {
+    let point =
+        gpui::accesskit::Point::new(f32::from(position.x).into(), f32::from(position.y).into());
+    tree.find(Role::List, "Timeline")
+        .items(Role::Button)
+        .into_iter()
+        .find(|row| row.raw().bounds().is_some_and(|row| row.contains(point)))
+        .map(|row| row.label().to_owned())
+}
+
+fn scroll_until(
+    app: &Harness,
+    position: gpui::Point<gpui::Pixels>,
+    done: impl Fn(&crate::tree::Tree) -> bool,
+) {
+    for _ in 0..60 {
+        if done(&app.tree()) {
+            return;
+        }
+        app.wheel(position, -10.);
+    }
+    panic!(
+        "the timeline never scrolled there:\n{}",
+        app.tree().outline()
+    );
+}
+
+#[test]
+fn navigation_lists_folders_as_a_tree_and_keeps_an_open_folder_selected() {
+    let app = Harness::start();
+    show_sidebar(&app);
+    let tree = app.tree();
+    let navigation = tree.find(Role::Navigation, "Workspace");
+    assert!(
+        navigation.try_find(Role::Button, "Folders").is_none(),
+        "{}",
+        navigation.outline()
+    );
+    let folders = navigation.find(Role::List, "Folders");
+    let clients = folders.find(Role::Button, "Clients");
+    assert_eq!(
+        (clients.raw().level(), clients.expanded()),
+        (Some(1), Some(false))
+    );
+    assert!(navigation.try_find(Role::Button, "Northwind").is_none());
+    navigation.find(Role::Button, "Research");
+
+    app.press(clients.id);
+    let tree = app.tree();
+    let navigation = tree.find(Role::Navigation, "Workspace");
+    assert_eq!(
+        navigation.find(Role::Button, "Clients").expanded(),
+        Some(true)
+    );
+    let northwind = navigation.find(Role::Button, "Northwind");
+    assert_eq!(northwind.raw().level(), Some(2));
+    assert_eq!(current_route(&app), Route::Home);
+    app.press(navigation.find(Role::Button, "Clients").id);
+    let tree = app.tree();
+    let navigation = tree.find(Role::Navigation, "Workspace");
+    assert!(navigation.try_find(Role::Button, "Northwind").is_none());
+    app.press(navigation.find(Role::Button, "Clients").id);
+    let tree = app.tree();
+    let northwind = tree
+        .find(Role::Navigation, "Workspace")
+        .find(Role::Button, "Northwind");
+
+    app.press(northwind.find(Role::Button, "Folder actions").id);
+    app.press(app.tree().find(Role::MenuItem, "Folder settings").id);
+    assert!(app.tree().try_find(Role::Navigation, "Workspace").is_none());
+    show_sidebar(&app);
+    let tree = app.tree();
+    let navigation = tree.find(Role::Navigation, "Workspace");
+    assert_eq!(
+        navigation.find(Role::Button, "Northwind").selected(),
+        Some(true)
+    );
+    assert!(
+        tree.root()
+            .items(Role::TextInput)
+            .iter()
+            .any(|input| input.value() == Some("Northwind")),
+        "{}",
+        tree.outline()
+    );
+}
+
+#[test]
+fn the_navigation_keeps_folders_and_settings_and_the_other_pages_open_elsewhere() {
+    let app = Harness::start();
+    pin_language(&app, "en");
+    show_sidebar(&app);
+    let tree = app.tree();
+    let navigation = tree.find(Role::Navigation, "Workspace");
+    for name in ["Home", "Calendar", "Templates", "Contacts"] {
+        assert!(
+            navigation.try_find(Role::Button, name).is_none(),
+            "{name}\n{}",
+            navigation.outline()
+        );
+    }
+    app.press(tree.find(Role::Button, "Hide sidebar").id);
+    assert!(app.tree().try_find(Role::Navigation, "Workspace").is_none());
+
+    let calendar = app
+        .tree()
+        .find(Role::Button, "Open calendar")
+        .raw()
+        .bounds()
+        .unwrap();
+    let bar = app
+        .tree()
+        .find(Role::Button, "Ask anything")
+        .raw()
+        .bounds()
+        .expect("a laid-out Ask bar");
+    app.click(gpui::point(gpui::px(bar.x0 as f32 + 40.), center(bar).y));
+    app.tree().find(Role::Complementary, "Chat");
+    app.click(center(calendar));
+    assert_eq!(current_route(&app), Route::Home);
+    app.click(center(calendar));
+    assert_eq!(current_route(&app), Route::Calendar);
+    app.press(app.tree().find(Role::Button, "Go home").id);
+    assert_eq!(current_route(&app), Route::Home);
+    app.focus(app.tree().find(Role::List, "Timeline").id);
+    app.keys(&["tab"]);
+    let tree = app.tree();
+    assert_eq!(tree.focus, tree.find(Role::Button, "Open calendar").id);
+    app.key_press("enter");
+    assert_eq!(current_route(&app), Route::Calendar);
+    app.press(app.tree().find(Role::Button, "Go home").id);
+    show_sidebar(&app);
+
+    let folder = |app: &Harness, name: &str| {
+        app.tree()
+            .find(Role::Navigation, "Workspace")
+            .find(Role::Button, name)
+            .id
+    };
+    app.press(folder(&app, "Clients"));
+    assert_eq!(current_route(&app), Route::Home);
+    let actions = app
+        .tree()
+        .find(Role::Navigation, "Workspace")
+        .find(Role::Button, "Northwind")
+        .find(Role::Button, "Folder actions")
+        .id;
+    app.press(actions);
+    app.press(app.tree().find(Role::MenuItem, "Folder settings").id);
+    assert_eq!(current_route(&app), Route::Folder("f-northwind".into()));
+    show_sidebar(&app);
+    app.press(folder(&app, "Northwind"));
+    assert_eq!(current_route(&app), Route::Folder("f-northwind".into()));
+
+    app.open(Route::Session(SessionId("s-sync".into())));
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |root, _, cx| {
+                root.workspace().clone().update(cx, |workspace, cx| {
+                    if !workspace.sidebar_expanded() {
+                        workspace.toggle_sidebar(cx);
+                    }
+                })
+            })
+            .unwrap()
+    });
+    app.settle();
+    let tree = app.tree();
+    tree.find(Role::Navigation, "Workspace");
+    app.press(tree.find(Role::Button, "Hide sidebar").id);
+    assert!(app.tree().try_find(Role::Navigation, "Workspace").is_none());
+    app.press(app.tree().find(Role::Button, "Home").id);
+    assert_eq!(current_route(&app), Route::Home);
+
+    for (name, page) in [
+        ("Folders", Route::Folders),
+        ("Calendar", Route::Calendar),
+        ("Contacts", Route::Contacts),
+        ("Templates", Route::Templates),
+    ] {
+        app.open(Route::settings("app"));
+        app.scroll_at(gpui::point(gpui::px(100.), gpui::px(400.)), -600.);
+        let tree = app.tree();
+        let row = tree
+            .find(Role::Navigation, "Settings")
+            .find(Role::List, "Library")
+            .find(Role::Button, name);
+        app.press(row.id);
+        assert_eq!(current_route(&app), page, "{name}");
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_failed_native_startup_shows_retry_on_settings_selected_in_the_navigation() {
+    let (app, release) = Harness::held_startup();
+    app.open(Route::settings("app"));
+    release
+        .send(Err(desktop_runtime::ServiceError::Failed(
+            "disk is full".into(),
+        )))
+        .unwrap();
+    app.until("the startup error", |tree| {
+        tree.try_find(Role::Alert, "Native services failed to start: disk is full")
+            .map(|_| ())
+    });
+    let tree = app.tree();
+    tree.find(Role::Button, "Retry");
+    let navigation = tree.find(Role::Navigation, "Workspace");
+    assert_eq!(
+        navigation.find(Role::Button, "Settings").selected(),
+        Some(true)
+    );
+    for toggle in ["Hide sidebar", "Show sidebar"] {
+        assert!(tree.try_find(Role::Button, toggle).is_none(), "{toggle}");
+    }
+}
+
+#[test]
+fn opening_a_note_from_home_with_the_right_panel_open_keeps_its_sidebar_hidden() {
+    use desktop_gpui::chat::state::ChatEvent;
+    let app = Harness::start();
+    app.chat(|chat, window, cx| chat.event(ChatEvent::OpenRightPanel, window, cx));
+    let row = app
+        .tree()
+        .find(Role::List, "Timeline")
+        .items(Role::Button)
+        .iter()
+        .find(|row| row.label().contains("Welcome to Anarlog"))
+        .unwrap()
+        .id;
+    app.press(row);
+    let tree = app.tree();
+    assert!(
+        tree.try_find(Role::Navigation, "Workspace").is_none(),
+        "{}",
+        tree.outline()
+    );
+    tree.find(Role::Button, "Home");
+}
+
+#[test]
+fn the_sidebar_and_docked_chat_leave_room_for_the_page_between_them() {
+    use desktop_gpui::chat::state::ChatEvent;
+    let app = Harness::start();
+    let bounds = |role, name| app.tree().find(role, name).raw().bounds().unwrap();
+    app.chat(|chat, window, cx| chat.event(ChatEvent::OpenRightPanel, window, cx));
+    show_sidebar(&app);
+    for (width, docked) in [(1280., true), (1029., true), (1028., false), (709., false)] {
+        resize(&app, width, 606.);
+        let navigation = bounds(Role::Navigation, "Workspace");
+        let list = bounds(Role::List, "Timeline");
+        let chat = bounds(Role::Complementary, "Chat");
+        assert!(list.x0 > navigation.x1 && list.width() > 480., "{list:?}");
+        assert!(chat.x0 > navigation.x1, "{chat:?} at {width}");
+        assert_eq!(chat.x0 >= list.x1, docked, "{chat:?} at {width}");
+    }
+    app.press(app.tree().find(Role::Button, "Hide sidebar").id);
+    for (width, docked) in [(1280., true), (820., true), (819., false), (500., false)] {
+        resize(&app, width, 606.);
+        let list = bounds(Role::List, "Timeline");
+        let chat = bounds(Role::Complementary, "Chat");
+        assert!(list.width() > 480., "{list:?} at {width}");
+        assert_eq!(chat.x0 >= list.x1, docked, "{chat:?} at {width}");
+    }
+    resize(&app, 910., 606.);
+    let chat = bounds(Role::Complementary, "Chat");
+    let start = gpui::point(gpui::px(chat.x0 as f32 + 1.), center(chat).y);
+    app.drag(start, gpui::point(gpui::px(200.), start.y));
+    let dragged = bounds(Role::Complementary, "Chat");
+    assert!(
+        dragged.x0 < chat.x0 && dragged.x0 >= 500.,
+        "{dragged:?} was {chat:?}"
+    );
+}
+
+#[test]
+fn the_event_in_a_note_opens_meeting_info_without_a_participant() {
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-hiring".into())));
+    let tree = app.tree();
+    let event = tree.find(Role::Button, "Hiring debrief");
+    assert!(
+        event.raw().bounds().unwrap().y0
+            > tree.find(Role::Button, "More").raw().bounds().unwrap().y1
+    );
+    assert_eq!(event.expanded(), Some(false));
+    app.press(event.id);
+    let tree = app.tree();
+    tree.find(Role::Group, "Meeting info");
+    assert!(tree.try_find(Role::Menu, "More").is_none());
+    assert_eq!(
+        tree.find(Role::Button, "Hiring debrief").expanded(),
+        Some(true)
+    );
+    app.keys(&["escape"]);
+    assert!(app.tree().try_find(Role::Group, "Meeting info").is_none());
+    for key in ["enter", "space"] {
+        app.focus(app.tree().find(Role::Button, "Hiring debrief").id);
+        app.key_press(key);
+        app.tree().find(Role::Group, "Meeting info");
+        app.keys(&["escape"]);
+        let tree = app.tree();
+        assert!(tree.try_find(Role::Group, "Meeting info").is_none());
+        assert_eq!(tree.focused().label(), "Hiring debrief", "{key}");
+    }
+}
+
+#[test]
+fn note_actions_stay_in_the_home_row_and_out_of_docked_chat() {
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-critique".into())));
+    for (width, docked) in [
+        (540., false),
+        (620., false),
+        (1024., true),
+        (540., true),
+        (820., true),
+    ] {
+        #[cfg(target_os = "linux")]
+        if width == 820. {
+            decorate(
+                &app,
+                gpui::Decorations::Client {
+                    tiling: Default::default(),
+                },
+                gpui::WindowButtonLayout::linux_default(),
+                gpui::WindowControls::default(),
+            );
+        }
+        app.app.update(|cx| {
+            app.window
+                .update(cx, |_, window, cx| {
+                    window.resize(gpui::size(gpui::px(width), gpui::px(620.)));
+                    window.bounds_changed(cx);
+                })
+                .unwrap()
+        });
+        if width == 1024. {
+            app.chat(|chat, window, cx| {
+                chat.event(
+                    desktop_gpui::chat::state::ChatEvent::OpenRightPanel,
+                    window,
+                    cx,
+                )
+            });
+        }
+        app.settle();
+        let tree = app.tree();
+        let bounds = |role, name| tree.find(role, name).raw().bounds().unwrap();
+        let home = bounds(Role::Button, "Home");
+        let tabs = bounds(Role::TabList, "Session note views");
+        let share = bounds(Role::Button, "Share");
+        let more = bounds(Role::Button, "More");
+        assert!(
+            home.x1 < tabs.x0 && tabs.x1 <= share.x0 && share.x1 <= more.x0,
+            "{home:?} {tabs:?} {share:?} {more:?}"
+        );
+        for control in [tabs, share, more] {
+            assert!(
+                (center(home).y - center(control).y).abs() <= gpui::px(1.),
+                "{width}: {home:?} {control:?}"
+            );
+        }
+        assert!(more.x1 <= width as f64);
+        if cfg!(target_os = "linux") && width == 820. {
+            for name in ["Minimize", "Maximize", "Close"] {
+                let control = bounds(Role::Button, name);
+                assert!(control.y1 <= home.y0 && control.y1 <= tabs.y0);
+            }
+        } else {
+            assert!(tree.try_find(Role::Button, "Minimize").is_none());
+            assert!(home.y0 < 32.);
+        }
+        if width >= 820. {
+            let chat = bounds(Role::Complementary, "Chat");
+            assert!(more.x1 <= chat.x0);
+            let mut edge = chat.x0;
+            for name in ["Chat history", "Close chat"] {
+                let control = bounds(Role::Button, name);
+                assert!(
+                    control.x0 >= edge && control.x1 <= chat.x1,
+                    "{name}: {control:?} beside {chat:?}"
+                );
+                assert!(
+                    (center(home).y - center(control).y).abs() <= gpui::px(1.),
+                    "{name}: {home:?} {control:?}"
+                );
+                edge = control.x1;
+            }
+            #[cfg(target_os = "macos")]
+            {
+                let history = bounds(Role::Button, "Chat history");
+                let close = bounds(Role::Button, "Close chat");
+                let gap = gpui::px(((history.x1 + close.x0) / 2.) as f32);
+                let before = app.title_bar_double_clicks();
+                app.double_click(gpui::point(gap, center(history).y));
+                assert_eq!(app.title_bar_double_clicks(), before + 1);
+            }
+        } else if docked {
+            assert!(more.y1 <= bounds(Role::Complementary, "Chat").y0);
+        }
+    }
+    let press = |name| app.press(app.tree().find(Role::Button, name).id);
+    press("Chat history");
+    app.tree().find(Role::Menu, "Recent chats");
+    press("Chat history");
+    assert!(app.tree().try_find(Role::Menu, "Recent chats").is_none());
+    press("Close chat");
+    assert!(app.tree().try_find(Role::Complementary, "Chat").is_none());
+}
+
+#[test]
+fn the_note_picker_blocks_docked_chat_actions() {
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-critique".into())));
+    app.chat(|chat, window, cx| {
+        chat.event(
+            desktop_gpui::chat::state::ChatEvent::OpenRightPanel,
+            window,
+            cx,
+        )
+    });
+    let close = app
+        .tree()
+        .find(Role::Button, "Close chat")
+        .raw()
+        .bounds()
+        .unwrap();
+    app.keys(&[if cfg!(target_os = "macos") {
+        "cmd-k"
+    } else {
+        "ctrl-k"
+    }]);
+    app.tree().find(Role::Dialog, "Search notes and pages...");
+    app.click(center(close));
+    app.tree().find(Role::Complementary, "Chat");
+}
+
+#[test]
+fn the_docked_chat_divider_resizes_from_the_note_title_row() {
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-critique".into())));
+    app.chat(|chat, window, cx| {
+        chat.event(
+            desktop_gpui::chat::state::ChatEvent::OpenRightPanel,
+            window,
+            cx,
+        )
+    });
+    let tree = app.tree();
+    let chat = tree
+        .find(Role::Complementary, "Chat")
+        .raw()
+        .bounds()
+        .unwrap();
+    let home = tree.find(Role::Button, "Home").raw().bounds().unwrap();
+    let start = gpui::point(gpui::px(chat.x0 as f32 + 1.), center(home).y);
+    let end = start - gpui::point(gpui::px(50.), gpui::px(0.));
+    app.drag(start, end);
+    let tree = app.tree();
+    let resized = tree
+        .find(Role::Complementary, "Chat")
+        .raw()
+        .bounds()
+        .unwrap();
+    assert!(resized.x0 < chat.x0 - 40., "{resized:?} was {chat:?}");
+    let history = tree
+        .find(Role::Button, "Chat history")
+        .raw()
+        .bounds()
+        .unwrap();
+    assert!(history.x0 >= resized.x0 && history.x0 < resized.x0 + 12.);
+}
+
+#[test]
+fn note_header_has_view_tabs_folder_and_a_more_menu() {
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-critique".into())));
+    let tree = app.tree();
+    let views = tree.find(Role::TabList, "Session note views");
+    let tabs = views.items(Role::Tab);
+    assert!(tree.try_find(Role::TextInput, "Session title").is_none());
+    let editor = tree.root().items(Role::MultilineTextInput)[0];
+    assert_eq!(
+        editor.value().unwrap().matches("Design critique").count(),
+        1
+    );
+    tree.find(Role::Link, "Maya Chen");
+    tree.find(Role::Link, "Priya Patel");
+    assert!(tabs.len() > 1, "{}", views.outline());
+    assert_eq!(
+        tabs.iter()
+            .filter(|tab| tab.selected() == Some(true))
+            .count(),
+        1
+    );
+    app.press(views.find(Role::Tab, "Transcript").id);
+    let transcript = app.tree();
+    assert_eq!(
+        transcript.find(Role::TextInput, "Session title").value(),
+        Some("Design critique")
+    );
+    transcript.find(Role::Link, "Maya Chen");
+    app.press(transcript.find(Role::Tab, "Memos").id);
+    let tree = app.tree();
+    assert_eq!(
+        tree.find(Role::TextInput, "Session title").value(),
+        Some("Design critique")
+    );
+    assert_eq!(
+        tree.find(Role::TabList, "Session note views")
+            .find(Role::Tab, "Memos")
+            .selected(),
+        Some(true)
+    );
+
+    app.press(tree.find(Role::Button, "More").id);
+    let tree = app.tree();
+    assert_eq!(tree.find(Role::Button, "More").expanded(), Some(true));
+    let menu = tree.find(Role::Menu, "More");
+    assert_eq!(menu.id, tree.focus, "the open menu takes focus");
+    for item in ["Move to", "Version history", "Export", "Delete"] {
+        menu.find(Role::MenuItem, item);
+    }
+    assert!(menu.try_find(Role::MenuItem, "Meeting info").is_none());
+    menu.find(Role::MenuItemCheckBox, "Always on Top");
+    app.keys(&["down"]);
+    let tree = app.tree();
+    assert_eq!(tree.focused().role(), Role::MenuItem, "{}", tree.outline());
+    assert_eq!(tree.focused().label(), "Resume listening");
+    app.keys(&["down"]);
+    assert_eq!(app.tree().focused().label(), "Move to");
+}
+
+#[test]
+fn note_tasks_are_checkboxes_and_slash_commands_a_listbox() {
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-sync".into())));
+    let tree = app.tree();
+    let open = tree.find(Role::CheckBox, "Draft the pricing FAQ");
+    assert_eq!(open.toggled(), Some(gpui::Toggled::False));
+    app.press(open.id);
+    assert_eq!(
+        app.tree()
+            .find(Role::CheckBox, "Draft the pricing FAQ")
+            .toggled(),
+        Some(gpui::Toggled::True)
+    );
+
+    app.keys(&["end", "enter", "/"]);
+    let tree = app.tree();
+    let commands = tree.find(Role::ListBox, "Commands");
+    let options = commands.items(Role::ListBoxOption);
+    assert!(options.len() > 3, "{}", commands.outline());
+    assert_eq!(
+        options
+            .iter()
+            .filter(|option| option.selected() == Some(true))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn chat_panel_names_its_toolbar_history_and_composer() {
+    use desktop_gpui::chat::state::ChatEvent;
+
+    let app = Harness::start();
+    app.chat(|chat, window, cx| chat.event(ChatEvent::Open, window, cx));
+    let tree = app.tree();
+    let chat = tree.find(Role::Complementary, "Chat");
+    assert!(chat.try_find(Role::Button, "New chat").is_none());
+    for name in ["Open in right panel", "Chat history"] {
+        chat.find(Role::Button, name);
+    }
+    let composer = chat.find(Role::MultilineTextInput, "Chat draft");
+    assert_eq!(composer.raw().placeholder(), Some("Ask anything"));
+    chat.find(Role::Button, "Start voice input");
+
+    app.keys(&["x"]);
+    let tree = app.tree();
+    assert_eq!(
+        tree.find(Role::MultilineTextInput, "Chat draft").value(),
+        Some("x")
+    );
+    assert!(tree.try_find(Role::Button, "New chat").is_none());
+    app.press(tree.find(Role::Button, "Chat history").id);
+    let tree = app.tree();
+    assert_eq!(
+        tree.find(Role::Button, "Chat history").expanded(),
+        Some(true)
+    );
+    let history = tree.find(Role::Menu, "Recent chats");
+    assert!(
+        !history.items(Role::MenuItemCheckBox).is_empty(),
+        "{}",
+        history.outline()
+    );
+
+    app.press(
+        history
+            .find(Role::MenuItemCheckBox, "Launch plan follow-ups")
+            .id,
+    );
+    let tree = app.tree();
+    assert!(tree.try_find(Role::Menu, "Recent chats").is_none());
+    tree.find(Role::Button, "New chat");
+    let messages = tree.find(Role::List, "Messages");
+    let items = messages.items(Role::ListItem);
+    assert!(items.iter().any(|item| item.label() == "You"));
+    assert!(items.iter().any(|item| {
+        item.label() == "Anarlog AI"
+            && item
+                .raw()
+                .description()
+                .is_some_and(|text| !text.is_empty())
+    }));
+
+    app.press(tree.find(Role::Button, "Open in right panel").id);
+    let tree = app.tree();
+    tree.find(Role::Button, "Close chat");
+    assert!(tree.try_find(Role::Button, "Float chat").is_none());
+    app.press(tree.find(Role::Button, "New chat").id);
+    let tree = app.tree();
+    tree.find(Role::Button, "Close chat");
+    assert!(tree.try_find(Role::Button, "New chat").is_none());
+}
+
+#[test]
+fn chat_history_expands_in_place_and_escape_dismisses_only_the_menu() {
+    use desktop_gpui::chat::{state::ChatEvent, store};
+
+    let app = Harness::start();
+    let group = store::create_group(&app.runtime, "g-roadmap".into(), "Roadmap".into()).unwrap();
+    futures::executor::block_on(group.receive()).unwrap();
+    app.open(Route::Task("github_issue:acme/app#42".into()));
+    for (mode, width) in [(ChatEvent::Open, 500.), (ChatEvent::OpenRightPanel, 910.)] {
+        app.chat(|chat, window, cx| {
+            window.resize(gpui::size(gpui::px(width), gpui::px(600.)));
+            window.bounds_changed(cx);
+            chat.event(mode, window, cx);
+        });
+        let tree = app.tree();
+        let trigger = tree
+            .find(Role::Button, "Chat history")
+            .raw()
+            .bounds()
+            .unwrap();
+        app.click(center(trigger));
+        let tree = app.tree();
+        let menu = tree
+            .find(Role::Menu, "Recent chats")
+            .raw()
+            .bounds()
+            .unwrap();
+        let messages = tree.find(Role::List, "Messages").raw().bounds().unwrap();
+        assert!(menu.y1 <= messages.y1, "{menu:?} overflows {messages:?}");
+        let header = tree
+            .find(Role::Button, "Chat history")
+            .raw()
+            .bounds()
+            .unwrap();
+        assert_eq!(header, trigger);
+        assert!(menu.x1 <= f64::from(width));
+        app.key_press("escape");
+        let tree = app.tree();
+        assert_eq!(
+            tree.find(Role::Button, "Chat history").expanded(),
+            Some(false)
+        );
+        assert!(tree.try_find(Role::Menu, "Recent chats").is_none());
+        app.click(center(trigger));
+        app.click(center(trigger));
+        assert!(app.tree().try_find(Role::Menu, "Recent chats").is_none());
+        app.click(center(trigger));
+        let tree = app.tree();
+        let action = if mode == ChatEvent::Open {
+            "Open in right panel"
+        } else {
+            "Close chat"
+        };
+        app.click(center(
+            tree.find(Role::Button, action).raw().bounds().unwrap(),
+        ));
+        let tree = app.tree();
+        assert!(tree.try_find(Role::Menu, "Recent chats").is_none());
+        if mode == ChatEvent::Open {
+            tree.find(Role::Button, "Close chat");
+            assert!(tree.try_find(Role::Button, "Float chat").is_none());
+        } else {
+            assert!(tree.try_find(Role::Complementary, "Chat").is_none());
+        }
+    }
+}
+
+#[test]
+fn dismissing_history_keeps_a_narrow_docked_chat_open_as_ask() {
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-critique".into())));
+    app.chat(|chat, window, cx| {
+        window.resize(gpui::size(gpui::px(760.), gpui::px(600.)));
+        window.bounds_changed(cx);
+        chat.event(
+            desktop_gpui::chat::state::ChatEvent::OpenRightPanel,
+            window,
+            cx,
+        );
+    });
+    app.press(app.tree().find(Role::Button, "Chat history").id);
+    app.tree().find(Role::Menu, "Recent chats");
+    app.click(gpui::point(gpui::px(20.), gpui::px(420.)));
+    let tree = app.tree();
+    assert!(tree.try_find(Role::Menu, "Recent chats").is_none());
+    tree.find(Role::MultilineTextInput, "Chat draft");
+}
+
+#[test]
+fn settings_navigation_and_controls_are_named() {
+    let app = Harness::start();
+    pin_language(&app, "en");
+    app.open(Route::Settings("app".into()));
+    let tree = app.tree();
+    let nav = tree.find(Role::Navigation, "Settings");
+    let rows = nav.items(Role::Button);
+    assert_eq!(
+        rows.iter().map(|row| row.label()).collect::<Vec<_>>(),
+        [
+            "Alex Rivera, Sign in to Anarlog",
+            "Plan and billing",
+            "Team, Requires Anarlog Pro",
+            "General",
+            "Notifications",
+            "Shortcuts",
+            "Meetings",
+            "Dictation, Requires Anarlog Pro",
+            "Voice",
+            "Intelligence",
+            "Privacy and data",
+            "Sync, Requires Anarlog Pro",
+            "Integrations",
+            "Folders",
+            "Calendar",
+            "Contacts",
+            "Templates",
+        ],
+        "{}",
+        nav.outline()
+    );
+    assert_eq!(
+        rows.iter()
+            .filter(|row| row.selected() == Some(true))
+            .count(),
+        1
+    );
+    tree.find(Role::TextInput, "Search settings");
+    tree.find(Role::Heading, "General");
+    tree.find(Role::Button, "What's new");
+    assert!(
+        tree.root()
+            .items(Role::Button)
+            .iter()
+            .all(|button| button.label() != "Show release notes")
+    );
+    let switches = tree.root().items(Role::Switch);
+    assert!(!switches.is_empty(), "{}", tree.outline());
+    for switch in &switches {
+        assert!(!switch.label().is_empty(), "{}", switch.line());
+        assert!(switch.toggled().is_some());
+    }
+    let language = tree.find(Role::Group, "Language");
+    let select = language.items(Role::ComboBox)[0];
+    assert_eq!(select.expanded(), Some(false));
+    assert!(select.value().is_some());
+    app.press(select.id);
+    let tree = app.tree();
+    let options = tree.root().items(Role::ListBoxOption);
+    assert!(options.len() > 1, "{}", tree.outline());
+    assert_eq!(
+        options
+            .iter()
+            .filter(|option| option.selected() == Some(true))
+            .count(),
+        1
+    );
+    app.keys(&["escape"]);
+    let theme = app.tree().find(Role::Group, "Theme").items(Role::ComboBox)[0].id;
+    app.press(theme);
+    let tree = app.tree();
+    assert!(
+        tree.root()
+            .items(Role::ListBoxOption)
+            .iter()
+            .any(|option| option.label() == "Dark"),
+        "a select below the fold opens when pressed: {}",
+        tree.outline()
+    );
+
+    let reply = app
+        .runtime
+        .submit(|services| async move {
+            services
+                .executor
+                .execute(
+                    "INSERT INTO app_settings (id, value_json) VALUES ('ai_provider:llm:ollama', ?1)"
+                        .into(),
+                    vec![serde_json::json!(
+                        r#"{"type":"llm","base_url":"http://127.0.0.1:1/v1","api_key":""}"#
+                    )],
+                )
+                .await
+                .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))?;
+            Ok(())
+        })
+        .unwrap();
+    futures::executor::block_on(reply.receive()).unwrap();
+    app.open(Route::Settings("intelligence".into()));
+    let tree = app.tree();
+    tree.find(Role::ComboBox, "Default model");
+    let custom = center(
+        tree.find(Role::Group, "Custom")
+            .find(Role::Button, "Set up")
+            .raw()
+            .bounds()
+            .unwrap(),
+    );
+    app.scroll(300. - f32::from(custom.y));
+    app.press(
+        app.tree()
+            .find(Role::Group, "Custom")
+            .find(Role::Button, "Set up")
+            .id,
+    );
+    let tree = app.tree();
+    tree.find(Role::TextInput, "Base URL");
+    tree.find(Role::PasswordInput, "API Key");
+}
+
+fn assert_named(tree: &crate::tree::Tree, place: &str) {
+    let controls = [
+        Role::Button,
+        Role::Link,
+        Role::CheckBox,
+        Role::Switch,
+        Role::RadioButton,
+        Role::Tab,
+        Role::MenuItem,
+        Role::MenuItemCheckBox,
+        Role::MenuItemRadio,
+        Role::ListBoxOption,
+        Role::ComboBox,
+        Role::Dialog,
+        Role::Heading,
+    ];
+    let unnamed = tree
+        .all()
+        .into_iter()
+        .filter(|node| controls.contains(&node.role()) && node.label().trim().is_empty())
+        .map(|node| node.line())
+        .collect::<Vec<_>>();
+    assert!(unnamed.is_empty(), "{place}: unnamed {unnamed:#?}");
+}
+
+#[test]
+fn scheduled_recording_row_toggles_only_for_plans_that_include_it() {
+    use desktop_gpui::product::account::{self, Account, Claims, User};
+
+    let app = Harness::start();
+    let set_pro = |pro: bool| {
+        app.app.update(|cx| {
+            account::set(
+                Account {
+                    user: Some(User {
+                        id: "user-pro".into(),
+                        email: None,
+                        created_at: None,
+                    }),
+                    claims: Some(Claims {
+                        entitlements: if pro {
+                            vec!["hyprnote_pro".into()]
+                        } else {
+                            vec![]
+                        },
+                        ..Claims::default()
+                    }),
+                    ..Account::default()
+                },
+                cx,
+            )
+        });
+        app.settle();
+    };
+    let label = "Record scheduled meetings automatically";
+    let row = || {
+        let tree = app.tree();
+        let bounds = tree.find(Role::Group, label).raw().bounds().unwrap();
+        let toggled = tree.find(Role::Switch, label).toggled();
+        (
+            gpui::point(gpui::px(bounds.x0 as f32 - 8.), center(bounds).y),
+            toggled,
+        )
+    };
+    app.open(Route::Settings("meetings".into()));
+    set_pro(true);
+    let (_, saved) = row();
+
+    set_pro(false);
+    app.click(row().0);
+    app.settle();
+    set_pro(true);
+    assert_eq!(row().1, saved, "a free account can't toggle from the row");
+
+    app.click(row().0);
+    app.settle();
+    assert_ne!(row().1, saved, "a Pro row click flips its switch");
+}
+
+#[test]
+fn privacy_consent_rows_change_only_from_their_own_switch() {
+    let app = Harness::start();
+    app.open(Route::Settings("privacy".into()));
+    for label in ["Share usage data", "Share error reports"] {
+        let tree = app.tree();
+        let row = tree.find(Role::Group, label).raw().bounds().unwrap();
+        let switch = tree.find(Role::Switch, label);
+        let (saved, target) = (switch.toggled(), center(switch.raw().bounds().unwrap()));
+
+        app.click(gpui::point(gpui::px(row.x0 as f32 - 8.), center(row).y));
+        app.settle();
+        assert_eq!(
+            app.tree().find(Role::Switch, label).toggled(),
+            saved,
+            "{label} must not change from a row click"
+        );
+
+        app.click(target);
+        app.settle();
+        assert_ne!(app.tree().find(Role::Switch, label).toggled(), saved);
+    }
+}
+
+#[test]
+fn dictation_shortcut_capture_starts_only_from_its_own_button() {
+    use desktop_gpui::product::account::{self, Account, Claims, User};
+
+    let app = Harness::start();
+    let button = |prefix: &str| {
+        app.tree()
+            .all()
+            .into_iter()
+            .find(|node| node.role() == Role::Button && node.label().starts_with(prefix))
+            .map(|node| node.id)
+            .unwrap_or_else(|| panic!("{prefix}"))
+    };
+    let focused = || app.tree().focused().label().to_owned();
+    let capturing = || {
+        app.tree()
+            .try_find(Role::Button, "Press shortcut…")
+            .is_some()
+    };
+    app.open(Route::Settings("shortcuts".into()));
+    app.focus(button("Dictation shortcut, "));
+    app.key_press("enter");
+    assert!(!capturing(), "a plan-gated button ignores Enter");
+    app.focus(button("Recording shortcut, "));
+    app.key_press("shift-tab");
+    assert!(
+        !focused().starts_with("Dictation shortcut, "),
+        "Tab skips a plan-gated button"
+    );
+
+    app.app.update(|cx| {
+        account::set(
+            Account {
+                user: Some(User {
+                    id: "user-pro".into(),
+                    email: None,
+                    created_at: None,
+                }),
+                claims: Some(Claims {
+                    entitlements: vec!["hyprnote_pro".into()],
+                    ..Claims::default()
+                }),
+                ..Account::default()
+            },
+            cx,
+        )
+    });
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |_, window, cx| {
+                window.resize(gpui::size(gpui::px(500.), gpui::px(900.)));
+                window.bounds_changed(cx);
+            })
+            .unwrap()
+    });
+    app.settle();
+    let shortcut = || {
+        app.tree()
+            .all()
+            .into_iter()
+            .find(|node| {
+                node.role() == Role::Button && node.label().starts_with("Dictation shortcut, ")
+            })
+            .and_then(|node| node.raw().bounds())
+            .expect("the dictation shortcut button")
+    };
+
+    for page in ["dictation", "shortcuts"] {
+        app.open(Route::Settings(page.into()));
+        let button = shortcut();
+        assert!(
+            button.x1 <= 500.,
+            "{page}: the button must fit a 500px window"
+        );
+        app.click(gpui::point(
+            gpui::px(button.x1 as f32 + 8.),
+            center(button).y,
+        ));
+        app.settle();
+        assert!(
+            !capturing(),
+            "{page}: a click beside the button must not record"
+        );
+
+        app.click(center(button));
+        app.settle();
+        assert!(capturing(), "{page}");
+
+        app.keys(&["escape"]);
+        assert!(!capturing(), "{page}: Escape cancels recording");
+        shortcut();
+
+        app.key_press("tab");
+        app.key_press("shift-tab");
+        assert!(
+            focused().starts_with("Dictation shortcut, "),
+            "{page}: Tab reaches the button"
+        );
+        app.key_press("enter");
+        assert!(capturing(), "{page}: Enter starts recording");
+        app.key_press("enter");
+        assert!(
+            !capturing(),
+            "{page}: the Enter that ends recording doesn't start it again"
+        );
+        app.key_press("space");
+        assert!(capturing(), "{page}: Space starts recording");
+        app.keys(&["escape"]);
+        assert!(!capturing(), "{page}: Escape cancels recording");
+    }
+
+    app.key_press("tab");
+    assert!(focused().starts_with("Recording shortcut, "));
+    app.key_press("space");
+    assert!(capturing(), "Space starts recording the meeting shortcut");
+    app.keys(&["escape"]);
+    assert!(!capturing());
+
+    let recording = || {
+        app.tree()
+            .all()
+            .into_iter()
+            .find(|node| {
+                node.role() == Role::Button && node.label().starts_with("Recording shortcut, ")
+            })
+            .map(|node| node.label().to_owned())
+            .expect("the recording shortcut button")
+    };
+    let assigned = recording();
+    app.press(button("Search shortcuts"));
+    app.keys(&["r", "e", "c"]);
+    app.focus(button("Recording shortcut, "));
+    app.key_press("space");
+    assert!(capturing());
+    app.focus(app.tree().find(Role::TextInput, "Search shortcuts").id);
+    assert!(!capturing(), "focusing the search ends recording");
+    let suspended = app.app.update(|cx| {
+        desktop_gpui::recording_shortcut::RecordingShortcutStatus::global(cx)
+            .is_some_and(|status| status.read(cx).capturing_shortcut)
+    });
+    assert!(!suspended, "global shortcuts resume");
+    app.keys(&["o", "r", "d"]);
+    app.keys(&["escape"]);
+    assert_eq!(
+        recording(),
+        assigned,
+        "typing into the search assigns nothing"
+    );
+}
+
+#[test]
+fn every_page_names_its_controls() {
+    let app = Harness::start();
+    assert_named(&app.tree(), "main");
+    for route in [
+        Route::Session(SessionId("s-sync".into())),
+        Route::Session(SessionId("s-critique".into())),
+        Route::Calendar,
+        Route::Templates,
+        Route::Folders,
+        Route::Automations,
+        Route::Contacts,
+    ] {
+        let place = format!("{route:?}");
+        app.open(route);
+        assert_named(&app.tree(), &place);
+    }
+    for page in [
+        "app",
+        "profile",
+        "plan",
+        "account",
+        "billing",
+        "referrals",
+        "insights",
+        "team",
+        "sync",
+        "appearance",
+        "notifications",
+        "shortcuts",
+        "ai",
+        "dictation",
+        "meetings",
+        "imports",
+        "crm",
+        "privacy",
+        "permissions",
+        "developers",
+    ] {
+        app.open(Route::Settings(page.into()));
+        assert_named(&app.tree(), page);
+    }
+    app.open(Route::Settings("account".into()));
+    app.tree().find(Role::Button, "Your insights, Open");
+}
+
+#[test]
+fn onboarding_steps_have_headings_and_named_actions() {
+    use desktop_gpui::product::onboarding::{Access, OnDevice, OnboardingPreview, State, Step};
+
+    let app = Harness::start();
+    let preview = |step, state: State| {
+        app.app.update(|cx| {
+            cx.set_global(OnboardingPreview {
+                step: Some(step),
+                state,
+            })
+        });
+    };
+    let granted = State {
+        microphone: Access::Authorized,
+        system_audio: Access::Authorized,
+        accessibility: Access::Authorized,
+        enabled_calendars: 1,
+        skipped_login: true,
+        ..State::default()
+    };
+    if cfg!(target_os = "macos") {
+        preview(Step::Permissions, State::default());
+        app.open(Route::Onboarding);
+        let tree = app.tree();
+        tree.find(Role::Heading, "Start with permissions");
+        assert!(
+            !tree.root().items(Role::Button).is_empty(),
+            "{}",
+            tree.outline()
+        );
+        assert_named(&tree, "permissions");
+        tree.find(Role::Button, "Help Anarlog read meeting activity");
+        let skip = "Continue without Accessibility";
+        assert!(tree.try_find(Role::Button, skip).is_none());
+        preview(
+            Step::Permissions,
+            State {
+                microphone: Access::Authorized,
+                system_audio: Access::Authorized,
+                accessibility: Access::Denied,
+                ..State::default()
+            },
+        );
+        app.settle();
+        let denied = app.tree();
+        let pane = *desktop_gpui::platform::permissions::ACCESSIBILITY_PANE;
+        let retry = denied.find(Role::Button, &format!("Open {pane} in System Settings"));
+        assert!(retry.clickable() && !retry.disabled());
+        assert!(denied.try_find(Role::Button, skip).is_none());
+        assert!(denied.try_find(Role::Heading, "Create account").is_none());
+    } else {
+        preview(Step::Login, granted.clone());
+        app.open(Route::Onboarding);
+    }
+    for step in [Step::Login, Step::Calendar, Step::Imports, Step::Final] {
+        preview(step, granted.clone());
+        app.settle();
+        let tree = app.tree();
+        assert_named(&tree, &format!("{step:?}"));
+        assert!(!tree.root().items(Role::Heading).is_empty(), "{step:?}");
+    }
+    app.tree().find(Role::Button, "Open Anarlog");
+    preview(
+        Step::Final,
+        State {
+            enabled_calendars: 0,
+            ..granted.clone()
+        },
+    );
+    app.settle();
+    let done = app.tree();
+    for claim in ["Calendar connected", "Meeting history imported"] {
+        assert!(
+            done.try_find(Role::Heading, claim).is_none(),
+            "{}",
+            done.outline()
+        );
+    }
+    let skipped = done
+        .root()
+        .items(Role::Heading)
+        .into_iter()
+        .filter(|heading| heading.label() == "Skipped")
+        .count();
+    assert_eq!(skipped, 3, "{}", done.outline());
+    preview(
+        Step::Final,
+        State {
+            imported: Some("Meetings imported".into()),
+            ..granted.clone()
+        },
+    );
+    app.settle();
+    let done = app.tree();
+    done.find(Role::Heading, "Calendar connected");
+    done.find(Role::Heading, "Meeting history imported");
+    preview(
+        Step::Calendar,
+        State {
+            enabled_calendars: 0,
+            calendars: vec![desktop_gpui::workspace::calendar_sidebar::CalendarRow {
+                id: "work".into(),
+                name: "Work".into(),
+                enabled: false,
+                provider: "google".into(),
+                source: "ada@example.com".into(),
+                color: "".into(),
+                connection: "google-1".into(),
+            }],
+            google_connected: true,
+            ..granted
+        },
+    );
+    app.settle();
+    app.tree().find(Role::CheckBox, "Work");
+    preview(
+        Step::Login,
+        State {
+            on_device: Some(OnDevice::Offered),
+            ..State::default()
+        },
+    );
+    app.settle();
+    app.tree().find(Role::Button, "Use on-device AI");
+    preview(
+        Step::Calendar,
+        State {
+            on_device: Some(OnDevice::Chosen),
+            skipped_login: true,
+            ..State::default()
+        },
+    );
+    app.settle();
+    app.tree().find(Role::Heading, "Using on-device AI");
+}
+
+#[test]
+fn calendar_names_its_navigation_days_and_events() {
+    let app = Harness::start();
+    app.open(Route::Calendar);
+    let tree = app.tree();
+    for name in ["Previous", "Today", "Next"] {
+        tree.find(Role::Button, name);
+    }
+    assert!(!tree.root().items(Role::Heading).is_empty());
+    let days = tree
+        .root()
+        .items(Role::Group)
+        .into_iter()
+        .filter(|group| group.label().contains(", "))
+        .collect::<Vec<_>>();
+    assert!(days.len() >= 28, "{}", tree.outline());
+    assert!(days.iter().any(|day| day.label().starts_with("Today, ")));
+    let event = days
+        .iter()
+        .flat_map(|day| day.items(Role::Button))
+        .next()
+        .expect("a seeded event");
+    let label = event.label().to_owned();
+    app.press(event.id);
+    let tree = app.tree();
+    let chip = tree.find(Role::Button, &label);
+    assert_eq!(chip.expanded(), Some(true));
+    assert!(
+        !tree.root().items(Role::Dialog).is_empty(),
+        "{}",
+        tree.outline()
+    );
+}
+
+#[test]
+fn contacts_list_people_and_open_a_named_profile() {
+    let app = Harness::start();
+    app.open(Route::Contacts);
+    let tree = app.tree();
+    tree.find(Role::TextInput, "Search contacts");
+    for name in ["Go home", "Add contact"] {
+        tree.find(Role::Button, name);
+    }
+    let rows = tree
+        .root()
+        .items(Role::Button)
+        .into_iter()
+        .filter(|row| row.selected().is_some())
+        .collect::<Vec<_>>();
+    assert!(!rows.is_empty(), "{}", tree.outline());
+    let pin_actions: Vec<_> = tree
+        .root()
+        .items(Role::Button)
+        .into_iter()
+        .filter(|button| button.label() == "Pin contact")
+        .collect();
+    assert!(!pin_actions.is_empty(), "{}", tree.outline());
+    let unpin_before = tree
+        .root()
+        .items(Role::Button)
+        .into_iter()
+        .filter(|button| button.label() == "Unpin contact")
+        .count();
+    app.press(pin_actions[0].id);
+    let after_pin = app.tree();
+    let unpin_after = after_pin
+        .root()
+        .items(Role::Button)
+        .into_iter()
+        .filter(|button| button.label() == "Unpin contact")
+        .count();
+    assert_eq!(unpin_after, unpin_before + 1, "{}", after_pin.outline());
+
+    let first = rows[0].id;
+    app.press(first);
+    let tree = app.tree();
+    let selected = tree
+        .root()
+        .items(Role::Button)
+        .into_iter()
+        .filter(|row| row.selected() == Some(true))
+        .count();
+    assert_eq!(selected, 1, "{}", tree.outline());
+    assert_named(&tree, "contact");
+}
+
+#[test]
+fn open_note_dialog_is_a_dialog_whose_highlight_is_read() {
+    let app = Harness::start();
+    app.keys(&[if cfg!(target_os = "macos") {
+        "cmd-k"
+    } else {
+        "ctrl-k"
+    }]);
+    let tree = app.tree();
+    let dialog = tree.find(Role::Dialog, "Search notes and pages...");
+    let input = dialog.find(Role::TextInput, "Search notes and pages");
+    assert_eq!(input.id, tree.focus, "the search field takes focus");
+    let results = dialog.find(Role::ListBox, "Notes and pages");
+    assert!(!results.items(Role::ListBoxOption).is_empty());
+    dialog.find(Role::Button, "Close");
+
+    app.keys(&["down"]);
+    let tree = app.tree();
+    let highlighted = tree
+        .root()
+        .items(Role::ListBoxOption)
+        .into_iter()
+        .find(|option| option.selected() == Some(true))
+        .expect("a highlighted option")
+        .label()
+        .to_owned();
+    let status = tree
+        .root()
+        .items(Role::Status)
+        .into_iter()
+        .find(|status| highlighted.starts_with(status.label()))
+        .is_some();
+    assert!(status, "{}", tree.outline());
+}
+
+#[test]
+fn transcript_segments_read_as_speaker_and_text() {
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-critique".into())));
+    let tab = app
+        .tree()
+        .find(Role::TabList, "Session note views")
+        .find(Role::Tab, "Transcript")
+        .id;
+    app.press(tab);
+    let mut tree = app.tree();
+    for _ in 0..25 {
+        if tree.try_find(Role::List, "Transcript").is_some() {
+            break;
+        }
+        app.settle();
+        tree = app.tree();
+    }
+    let transcript = tree.find(Role::List, "Transcript");
+    let segments = transcript.items(Role::ListItem);
+    assert!(!segments.is_empty(), "{}", transcript.outline());
+    for segment in &segments {
+        let (speaker, text) = segment.label().split_once(": ").expect("speaker: text");
+        assert!(
+            !speaker.is_empty() && !text.is_empty(),
+            "{}",
+            segment.line()
+        );
+    }
+    assert_named(&tree, "transcript");
+}
+
+#[test]
+fn a_standalone_note_window_locks_with_the_app() {
+    use desktop_gpui::{application::lock, platform::device_auth, product::settings};
+
+    struct Approve;
+
+    impl device_auth::DeviceAuth for Approve {
+        fn available(&self) -> bool {
+            true
+        }
+
+        fn authenticate(&self, _: &str) -> futures::channel::oneshot::Receiver<bool> {
+            let (sender, receiver) = futures::channel::oneshot::channel();
+            let _ = sender.send(true);
+            receiver
+        }
+    }
+
+    let app = Harness::start();
+    app.app.update(|cx| {
+        cx.set_global(device_auth::Installed(std::sync::Arc::new(Approve)));
+        lock::refresh_availability(cx);
+    });
+    let stored = futures::executor::block_on(async {
+        let watch = settings::watch(&app.runtime)
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let snapshot = settings::decode(&watch.snapshots.borrow().rows).unwrap();
+        watch.unsubscribe().await.unwrap();
+        snapshot
+    });
+    let base = stored["lock_app"].clone();
+    futures::executor::block_on(
+        settings::save(&app.runtime, "lock_app".into(), base, true.into())
+            .unwrap()
+            .receive(),
+    )
+    .unwrap();
+    app.settle();
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |root, _, cx| {
+                root.workspace().clone().update(cx, |_, cx| {
+                    cx.emit(desktop_gpui::workspace::WorkspaceAction::OpenNoteWindow(
+                        SessionId("s-sync".into()),
+                    ))
+                })
+            })
+            .unwrap()
+    });
+    app.settle();
+    let main: gpui::AnyWindowHandle = app.window.into();
+    let note = app
+        .app
+        .update(|cx| cx.windows().into_iter().find(|window| *window != main))
+        .expect("the note window");
+    let title = |tree: &crate::tree::Tree| {
+        tree.root()
+            .items(Role::TextInput)
+            .iter()
+            .any(|input| input.value() == Some("Weekly product sync"))
+    };
+    assert!(
+        title(&app.window_tree(note)),
+        "{}",
+        app.window_tree(note).outline()
+    );
+    let tree = app.window_tree(note);
+    let home = tree.find(Role::Button, "Home").raw().bounds().unwrap();
+    let more = tree.find(Role::Button, "More").raw().bounds().unwrap();
+    assert!(home.x1 < more.x0 && center(home).y == center(more).y);
+    let bounds = tree
+        .find(Role::TextInput, "Session title")
+        .raw()
+        .bounds()
+        .unwrap();
+    assert!(bounds.y0 >= tree.find(Role::Button, "More").raw().bounds().unwrap().y1);
+
+    app.app.update(lock::main_hidden);
+    app.settle();
+    let tree = app.window_tree(note);
+    tree.find(Role::Heading, "Anarlog is Locked");
+    assert!(!title(&tree), "{}", tree.outline());
+}
+
+#[test]
+fn every_window_redraws_when_the_desktop_turns_dark() {
+    let app = Harness::start();
+    app.settle();
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |root, _, cx| {
+                root.workspace().clone().update(cx, |_, cx| {
+                    cx.emit(desktop_gpui::workspace::WorkspaceAction::OpenNoteWindow(
+                        SessionId("s-sync".into()),
+                    ))
+                })
+            })
+            .unwrap()
+    });
+    app.settle();
+    let main: gpui::AnyWindowHandle = app.window.into();
+    let note = app
+        .app
+        .update(|cx| cx.windows().into_iter().find(|window| *window != main))
+        .expect("the note window");
+    app.window_tree(note);
+    let wakes = |window| app.platform.window(window).borrow().frame_wakes.get();
+    let (main_before, note_before) = (wakes(main), wakes(note));
+
+    app.platform.set_appearance(gpui::WindowAppearance::Dark);
+    app.platform.dispatcher.run_until_parked();
+
+    assert!(
+        wakes(main) > main_before,
+        "the main window asks for a frame"
+    );
+    assert!(
+        wakes(note) > note_before,
+        "the note window asks for a frame"
+    );
+}
+
+#[test]
+fn notes_stay_read_only_while_a_slow_quit_drain_finishes() {
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-sync".into())));
+    let note = |app: &Harness| {
+        app.tree()
+            .root()
+            .items(Role::MultilineTextInput)
+            .first()
+            .and_then(|editor| editor.value())
+            .map(str::to_owned)
+    };
+    let before = note(&app).expect("the note editor");
+    let (release, held) = futures::channel::oneshot::channel::<()>();
+    futures::executor::block_on(
+        app.runtime
+            .register_flush(Box::new(move || {
+                Box::pin(async move {
+                    let _ = held.await;
+                    Ok(())
+                })
+            }))
+            .unwrap()
+            .receive(),
+    )
+    .unwrap();
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |root, _, cx| root.request_quit(cx))
+            .unwrap()
+    });
+    app.settle();
+    app.platform
+        .dispatcher
+        .advance_clock(std::time::Duration::from_secs(13));
+    app.settle();
+    assert!(!app.platform.quit.get());
+
+    app.keys(&["x"]);
+    let after = note(&app);
+    assert!(
+        after.is_none_or(|text| text == before),
+        "typing must not reach a note that can no longer save"
+    );
+    release.send(()).unwrap();
+    for _ in 0..50 {
+        if app.platform.quit.get() {
+            break;
+        }
+        app.settle();
+    }
+    assert!(app.platform.quit.get(), "the app quits once the drain ends");
+}
+
+#[test]
+fn an_unfinished_storage_move_keeps_the_library_closed_and_closing_quits() {
+    let app = Harness::refused();
+    let tree = app.tree();
+    tree.find(Role::Heading, "Anarlog can't open your notes yet");
+    assert!(!app.platform.quit.get());
+
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |root, window, cx| root.close_main(window, cx))
+            .unwrap()
+    });
+    app.settle();
+    assert!(app.platform.quit.get());
+}
+
+#[test]
+fn refused_startup_exposes_support_links_copy_details_and_quit() {
+    let app = Harness::refused();
+    let tree = app.tree();
+    tree.find(Role::Heading, "Anarlog can't open your notes yet");
+    assert_named(&tree, "startup-refused");
+
+    app.keys(&["tab"]);
+    assert_eq!(app.tree().focused().label(), "Email team@fastrepl.com");
+    app.keys(&["tab"]);
+    assert_eq!(app.tree().focused().label(), "Discord (anarlog.so/discord)");
+    app.keys(&["tab"]);
+    assert_eq!(app.tree().focused().label(), "Copy details");
+    app.keys(&["tab"]);
+    assert_eq!(app.tree().focused().label(), "Quit");
+    app.keys(&["shift-tab"]);
+    assert_eq!(app.tree().focused().label(), "Copy details");
+
+    let tree = app.tree();
+    let email = tree.find(Role::Link, "Email team@fastrepl.com");
+    assert!(email.clickable(), "{}", tree.outline());
+    app.press(email.id);
+    assert_eq!(app.tree().focused().label(), "Email team@fastrepl.com");
+
+    let tree = app.tree();
+    let discord = tree.find(Role::Link, "Discord (anarlog.so/discord)");
+    assert!(discord.clickable(), "{}", tree.outline());
+    app.press(discord.id);
+    assert_eq!(app.tree().focused().label(), "Discord (anarlog.so/discord)");
+
+    assert_eq!(
+        app.platform.opened_urls.borrow().as_slice(),
+        [
+            "mailto:team@fastrepl.com?subject=Anarlog%20storage%20move%20help",
+            "https://anarlog.so/discord",
+        ]
+    );
+
+    app.keys(&["tab", "tab"]);
+    let tree = app.tree();
+    assert_eq!(tree.focused().label(), "Quit", "{}", tree.outline());
+
+    app.press(tree.find(Role::Button, "Copy details").id);
+    assert!(!app.platform.quit.get());
+    assert_eq!(app.tree().focused().label(), "Copied details");
+
+    app.app
+        .update(|cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new())));
+    app.key_press("enter");
+    assert!(!app.platform.quit.get());
+
+    let copied = app
+        .app
+        .update(|cx| cx.read_from_clipboard().and_then(|item| item.text()))
+        .expect("diagnostic details in clipboard");
+    assert!(copied.contains("Previous folder:"), "{copied}");
+    assert!(copied.contains("vault"), "{copied}");
+    assert!(copied.contains("Current folder:"), "{copied}");
+    assert!(copied.contains("base"), "{copied}");
+    assert!(copied.contains("Version:"), "{copied}");
+
+    let tree = app.tree();
+    assert!(tree.find(Role::Button, "Copied details").clickable());
+    tree.find(Role::Status, "Details copied to clipboard");
+
+    app.keys(&["tab"]);
+    let tree = app.tree();
+    let quit = tree.find(Role::Button, "Quit");
+    assert!(quit.clickable(), "{}", tree.outline());
+    assert_eq!(tree.focused().label(), "Quit", "{}", tree.outline());
+    assert!(!app.platform.quit.get());
+    app.key_press("enter");
+    assert!(app.platform.quit.get());
+}
+
+#[test]
+fn zoomed_accesskit_bounds_are_scaled_once_not_double_scaled() {
+    use desktop_gpui::{ui::a11y::Accessible, zoom};
+    use gpui::{
+        AppContext as _, Bounds, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+        Render, Styled as _, Window, WindowBounds, WindowOptions, accesskit, div, point, px, size,
+    };
+
+    struct ZoomProbe;
+
+    impl Render for ZoomProbe {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().relative().size_full().child(
+                div()
+                    .id("zoom-target")
+                    .a11y_button("Zoom target")
+                    .absolute()
+                    .left(px(50.))
+                    .top(px(25.))
+                    .w(px(100.))
+                    .h(px(50.)),
+            )
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let zoom_path = dir.path().join("zoom.json");
+    std::fs::write(&zoom_path, "2").unwrap();
+    let zoom_state = zoom::Zoom::load(zoom_path);
+
+    let platform = crate::platform::A11yPlatform::with_scale_factor(2.);
+    platform.dispatcher.allow_parking();
+    let app = zoom_state
+        .application_with_platform(platform.clone())
+        .run_embedded(|_| {});
+    app.update(|cx| cx.set_global(zoom_state));
+    let window = app.update(|cx| {
+        cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    point(px(0.), px(0.)),
+                    size(px(800.), px(600.)),
+                ))),
+                focus: false,
+                show: false,
+                ..Default::default()
+            },
+            |_, cx| cx.new(|_| ZoomProbe),
+        )
+        .unwrap()
+    });
+    let handle: gpui::AnyWindowHandle = window.into();
+    let draw = || {
+        for _ in 0..2 {
+            app.update(|cx| {
+                cx.update_window(handle, |_, window, cx| window.draw(cx).clear(cx))
+                    .unwrap()
+            });
+            platform.dispatcher.run_until_parked();
+        }
+    };
+
+    draw();
+    let tree = {
+        let state = platform.window(handle);
+        let state = state.borrow();
+        crate::tree::Tree::new(state.tree.as_ref().expect("an accessibility tree update"))
+    };
+    assert_eq!(tree.root().raw().transform(), None);
+    let button = tree.find(Role::Button, "Zoom target");
+    assert_eq!(button.raw().transform(), None);
+    assert_eq!(
+        button.raw().bounds(),
+        Some(accesskit::Rect {
+            x0: 200.,
+            y0: 100.,
+            x1: 600.,
+            y1: 300.,
+        })
+    );
+
+    app.update(|cx| zoom::set(1.5, cx));
+    platform.dispatcher.run_until_parked();
+    draw();
+    let tree = {
+        let state = platform.window(handle);
+        let state = state.borrow();
+        crate::tree::Tree::new(state.tree.as_ref().expect("an accessibility tree update"))
+    };
+    assert_eq!(tree.root().raw().transform(), None);
+    let button = tree.find(Role::Button, "Zoom target");
+    assert_eq!(
+        button.raw().bounds(),
+        Some(accesskit::Rect {
+            x0: 150.,
+            y0: 75.,
+            x1: 450.,
+            y1: 225.,
+        })
+    );
+}
+
+#[test]
+fn korean_localization_smoke_updates_settings_ui_menus_and_accesskit_language() {
+    use desktop_gpui::{
+        i18n,
+        native_events::{MenuState, app_menus},
+        platform::tray::{TrayItem, TrayModel, TrayState, UpdateMenu},
+    };
+
+    let app = Harness::start();
+    pin_language(&app, "en");
+    app.open(Route::Settings("app".into()));
+    let tree = app.tree();
+    tree.find(Role::Heading, "Language & Region");
+    let language = tree.find(Role::Group, "Language");
+    tree.find(Role::Switch, "Start Anarlog at login");
+
+    let select = language.items(Role::ComboBox)[0];
+    app.press(select.id);
+    app.keys(&["k", "o", "r", "e", "a", "n"]);
+    let korean_option = app.tree().find(Role::ListBoxOption, "Korean").id;
+    app.press(korean_option);
+
+    assert_eq!(app.app.update(|cx| i18n::current_locale(cx)), "ko");
+    let tree = app.tree();
+    let region_heading = tree.find(Role::Heading, "언어 및 지역");
+    let main_language_group = tree.find(Role::Group, "Language");
+    let autostart_switch = tree.find(Role::Switch, "로그인 시 Anarlog 시작");
+    let general_heading = tree.find(Role::Heading, "General");
+    let updates_switch = tree.find(Role::Switch, "업데이트 자동 다운로드");
+    let go_home = tree.find(Role::Button, "Go home");
+    let nav = tree.find(Role::Navigation, "설정");
+    assert_eq!(nav.effective_language(), Some("ko"));
+    assert_eq!(nav.find(Role::List, "앱").effective_language(), Some("ko"));
+    assert_eq!(
+        nav.find(Role::Button, "알림").effective_language(),
+        Some("ko")
+    );
+    assert_eq!(
+        nav.find(Role::Button, "회의").effective_language(),
+        Some("ko")
+    );
+    assert_eq!(region_heading.effective_language(), Some("ko"));
+    assert_eq!(main_language_group.effective_language(), Some("en"));
+    assert_eq!(
+        main_language_group.items(Role::ComboBox)[0].effective_language(),
+        Some("ko")
+    );
+    assert_eq!(autostart_switch.effective_language(), Some("ko"));
+    assert_eq!(general_heading.effective_language(), Some("en"));
+    assert_eq!(updates_switch.effective_language(), Some("ko"));
+    assert_eq!(go_home.effective_language(), Some("en"));
+
+    app.open(Route::Settings("plan".into()));
+    assert_eq!(
+        app.tree()
+            .find(Role::Button, "Invite friends, Open")
+            .effective_language(),
+        Some("en")
+    );
+
+    app.open(Route::Settings("referrals".into()));
+    let referrals_tree = app.tree();
+    assert_eq!(
+        referrals_tree
+            .find(Role::Heading, "친구 초대")
+            .effective_language(),
+        Some("ko")
+    );
+
+    app.open(Route::Settings("notifications".into()));
+    let notifications_tree = app.tree();
+    assert_eq!(
+        notifications_tree
+            .find(Role::Heading, "알림")
+            .effective_language(),
+        Some("ko")
+    );
+
+    app.open(Route::Settings("meetings".into()));
+    let tree = app.tree();
+    assert_eq!(
+        tree.find(Role::Heading, "회의").effective_language(),
+        Some("ko")
+    );
+    assert_eq!(
+        tree.find(Role::Switch, "Record scheduled meetings automatically")
+            .effective_language(),
+        Some("en")
+    );
+    #[cfg(not(target_os = "windows"))]
+    assert_eq!(
+        tree.find(Role::Switch, "Stop recording when the meeting ends")
+            .effective_language(),
+        Some("en")
+    );
+
+    app.press(tree.find(Role::Button, "Go home").id);
+    let workspace_tree = app.tree();
+    assert_eq!(
+        workspace_tree
+            .find(Role::Button, "Show sidebar")
+            .effective_language(),
+        Some("en")
+    );
+
+    let ko_menu_state = MenuState {
+        update: (UpdateMenu::CheckForUpdate.label_for("ko").into(), true),
+        fullscreen: false,
+        locale: "ko",
+    };
+    let ko_menus = app_menus(&ko_menu_state);
+    assert_eq!(ko_menus.len(), 6);
+    assert_eq!(ko_menus[1].name, "파일");
+    assert_ne!(ko_menus[1].name, "File");
+    let ko_tray = TrayModel::new_for_locale(&TrayState::default(), 0., "ko");
+    assert!(ko_tray.items.iter().any(|item| matches!(
+        item,
+        TrayItem::Item { id, label, .. } if id == "anlg_tray_settings" && label == "설정"
+    )));
+    assert!(ko_tray.items.iter().any(|item| matches!(
+        item,
+        TrayItem::Item { id, label, .. }
+            if id == "anlg_tray_check_update" && label == "업데이트 확인"
+    )));
+
+    pin_language(&app, "en");
+    app.open(Route::Settings("app".into()));
+    let tree = app.tree();
+    assert_eq!(
+        tree.find(Role::Heading, "Language & Region")
+            .effective_language(),
+        Some("en")
+    );
+    assert_eq!(
+        tree.find(Role::Switch, "Start Anarlog at login")
+            .effective_language(),
+        Some("en")
+    );
+}
+
+#[test]
+fn localized_root_sets_accesskit_language_and_rtl_direction() {
+    use desktop_gpui::{i18n, ui::a11y::Accessible};
+    use gpui::{
+        AppContext as _, Bounds, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+        Render, Styled as _, Window, WindowBounds, WindowOptions, accesskit, div, point, px, size,
+    };
+
+    struct Probe;
+
+    impl Render for Probe {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(
+                div()
+                    .id("probe-label")
+                    .a11y_heading(i18n::t("Main language", cx), 1),
+            )
+        }
+    }
+
+    let platform = crate::platform::A11yPlatform::new();
+    platform.dispatcher.allow_parking();
+    let app = gpui::Application::with_platform(platform.clone()).run_embedded(|_| {});
+    app.update(|cx| cx.set_global(i18n::LocaleState::default()));
+    let window = app.update(|cx| {
+        cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    point(px(0.), px(0.)),
+                    size(px(400.), px(300.)),
+                ))),
+                focus: false,
+                show: false,
+                ..Default::default()
+            },
+            |_, cx| {
+                let inner = cx.new(|_| Probe);
+                cx.new(|cx| i18n::LocalizedRoot::new(inner, cx))
+            },
+        )
+        .unwrap()
+    });
+    let handle: gpui::AnyWindowHandle = window.into();
+    let draw = || {
+        for _ in 0..2 {
+            app.update(|cx| {
+                cx.update_window(handle, |_, window, cx| window.draw(cx).clear(cx))
+                    .unwrap()
+            });
+            platform.dispatcher.run_until_parked();
+        }
+        let state = platform.window(handle);
+        let state = state.borrow();
+        crate::tree::Tree::new(state.tree.as_ref().expect("an accessibility tree update"))
+    };
+
+    let tree = draw();
+    let container = tree.root().items(Role::GenericContainer)[0];
+    assert_eq!(container.raw().language(), Some("en"));
+    assert_eq!(
+        container.raw().text_direction(),
+        Some(accesskit::TextDirection::LeftToRight)
+    );
+    tree.find(Role::Heading, "Main language");
+
+    app.update(|cx| i18n::set_locale("ko", cx));
+    platform.dispatcher.run_until_parked();
+    let tree = draw();
+    let container = tree.root().items(Role::GenericContainer)[0];
+    assert_eq!(container.raw().language(), Some("ko"));
+    assert_eq!(
+        container.raw().text_direction(),
+        Some(accesskit::TextDirection::LeftToRight)
+    );
+    tree.find(Role::Heading, "기본 언어");
+
+    app.update(|cx| i18n::set_locale("ar", cx));
+    platform.dispatcher.run_until_parked();
+    let tree = draw();
+    let container = tree.root().items(Role::GenericContainer)[0];
+    assert_eq!(container.raw().language(), Some("ar"));
+    assert_eq!(
+        container.raw().text_direction(),
+        Some(accesskit::TextDirection::RightToLeft)
+    );
+    tree.find(Role::Heading, "اللغة الرئيسية");
+}
+
+#[test]
+fn a11y_disabled_language_and_onboarding_localized_root() {
+    use desktop_gpui::{
+        i18n,
+        product::onboarding::{Access, OnboardingPreview, State, Step},
+        ui::a11y::Accessible,
+    };
+    use gpui::{
+        AppContext as _, Bounds, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+        Render, Styled as _, Window, WindowBounds, WindowOptions, accesskit, div, point, px, size,
+    };
+
+    struct DisabledProbe;
+
+    impl Render for DisabledProbe {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let label = i18n::t_resolved("Main language", cx);
+            div().size_full().child(
+                div()
+                    .id("disabled-probe")
+                    .a11y_button(label.text)
+                    .a11y_disabled_language(true, label.locale),
+            )
+        }
+    }
+
+    let platform = crate::platform::A11yPlatform::new();
+    platform.dispatcher.allow_parking();
+    let app = gpui::Application::with_platform(platform.clone()).run_embedded(|_| {});
+    app.update(|cx| cx.set_global(i18n::LocaleState::default()));
+    let window = app.update(|cx| {
+        cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    point(px(0.), px(0.)),
+                    size(px(300.), px(200.)),
+                ))),
+                focus: false,
+                show: false,
+                ..Default::default()
+            },
+            |_, cx| cx.new(|_| DisabledProbe),
+        )
+        .unwrap()
+    });
+    let handle: gpui::AnyWindowHandle = window.into();
+    let draw = || {
+        for _ in 0..2 {
+            app.update(|cx| {
+                cx.update_window(handle, |_, window, cx| window.draw(cx).clear(cx))
+                    .unwrap()
+            });
+            platform.dispatcher.run_until_parked();
+        }
+        let state = platform.window(handle);
+        let state = state.borrow();
+        crate::tree::Tree::new(state.tree.as_ref().expect("an accessibility tree update"))
+    };
+
+    app.update(|cx| i18n::set_locale("ko", cx));
+    platform.dispatcher.run_until_parked();
+    let tree = draw();
+    let ko_button = tree.find(Role::Button, "기본 언어");
+    assert!(ko_button.raw().is_disabled());
+    assert_eq!(ko_button.effective_language(), Some("ko"));
+    assert_eq!(
+        ko_button.raw().text_direction(),
+        Some(accesskit::TextDirection::LeftToRight)
+    );
+
+    app.update(|cx| i18n::set_locale("ar", cx));
+    platform.dispatcher.run_until_parked();
+    let tree = draw();
+    let ar_button = tree.find(Role::Button, "اللغة الرئيسية");
+    assert!(ar_button.raw().is_disabled());
+    assert_eq!(ar_button.effective_language(), Some("ar"));
+    assert_eq!(
+        ar_button.raw().text_direction(),
+        Some(accesskit::TextDirection::RightToLeft)
+    );
+
+    let harness = Harness::start();
+    pin_language(&harness, "ko");
+    harness.app.update(|cx| {
+        cx.set_global(OnboardingPreview {
+            step: Some(Step::Final),
+            state: State {
+                microphone: Access::Authorized,
+                system_audio: Access::Authorized,
+                accessibility: Access::Authorized,
+                enabled_calendars: 1,
+                skipped_login: true,
+                ..State::default()
+            },
+        })
+    });
+    harness.open(Route::Onboarding);
+    let tree = harness.tree();
+    assert!(
+        tree.root()
+            .items(Role::GenericContainer)
+            .iter()
+            .any(|node| node.raw().language() == Some("ko")),
+        "{}",
+        tree.outline()
+    );
+    assert_eq!(
+        tree.find(Role::Button, "Anarlog 열기").effective_language(),
+        Some("ko")
+    );
+    assert_eq!(
+        tree.find(Role::Heading, "Ready to go").effective_language(),
+        Some("en")
+    );
+}
+
+fn developers_view_tree(
+    locale: &str,
+    account: desktop_gpui::product::account::Account,
+) -> (gpui::ApplicationHandle, crate::tree::Tree) {
+    use desktop_gpui::{i18n, product::local::developers_view::DevelopersView, ui::theme::UiFonts};
+    use gpui::{AppContext as _, Bounds, WindowBounds, WindowOptions, point, px, size};
+
+    let platform = crate::platform::A11yPlatform::new();
+    platform.dispatcher.allow_parking();
+    let app = gpui::Application::with_platform(platform.clone())
+        .with_assets(desktop_gpui::workspace::assets::Assets)
+        .run_embedded(|_| {});
+    app.update(|cx| {
+        UiFonts::init(cx);
+        cx.set_global(i18n::LocaleState::new(locale));
+        cx.set_global(account);
+    });
+    let window = app.update(|cx| {
+        cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    point(px(0.), px(0.)),
+                    size(px(800.), px(600.)),
+                ))),
+                focus: false,
+                show: false,
+                ..Default::default()
+            },
+            |_, cx| {
+                let view = cx.new(DevelopersView::new);
+                cx.new(|cx| i18n::LocalizedRoot::new(view, cx))
+            },
+        )
+        .unwrap()
+    });
+    let handle: gpui::AnyWindowHandle = window.into();
+    for _ in 0..2 {
+        app.update(|cx| {
+            cx.update_window(handle, |_, window, cx| window.draw(cx).clear(cx))
+                .unwrap()
+        });
+        platform.dispatcher.run_until_parked();
+    }
+    let tree = {
+        let state = platform.window(handle);
+        let state = state.borrow();
+        crate::tree::Tree::new(state.tree.as_ref().expect("an accessibility tree update"))
+    };
+    (app, tree)
+}
+
+#[test]
+fn disabled_cloud_api_switch_preserves_disabled_state_and_language() {
+    use desktop_gpui::{
+        i18n,
+        product::account::{Account, Claims, User},
+    };
+    use gpui::accesskit;
+
+    let (app, tree) = developers_view_tree(
+        "ko",
+        Account {
+            user: Some(User {
+                id: "user-pro".into(),
+                email: Some("pro@example.com".into()),
+                created_at: None,
+            }),
+            claims: Some(Claims {
+                entitlements: vec!["hyprnote_pro".into()],
+                ..Claims::default()
+            }),
+            ..Account::default()
+        },
+    );
+
+    let expected = app.update(|cx| i18n::t_resolved("Enable Cloud API & Connectors", cx));
+    let switch = tree.find(Role::Switch, expected.text);
+    assert!(
+        switch.raw().is_disabled(),
+        "pending Cloud API switch must preserve AccessKit disabled state:\n{}",
+        tree.outline()
+    );
+    assert_eq!(switch.raw().language(), Some(expected.locale));
+    assert_eq!(switch.effective_language(), Some(expected.locale));
+    assert_eq!(
+        switch.raw().text_direction(),
+        Some(accesskit::TextDirection::LeftToRight)
+    );
+}
+
+#[test]
+fn signed_out_cloud_api_offers_sign_in_instead_of_loading_forever() {
+    let (_app, tree) =
+        developers_view_tree("en", desktop_gpui::product::account::Account::default());
+
+    let sign_in = tree.try_find(Role::Button, "Sign in").unwrap_or_else(|| {
+        panic!(
+            "signed-out Cloud API must offer Sign in, not a spinner:\n{}",
+            tree.outline()
+        )
+    });
+    assert!(!sign_in.raw().is_disabled());
+}
+
+#[test]
+fn toast_localized_action_keeps_its_own_language_over_english_fallback_title() {
+    use desktop_gpui::{application::toasts, i18n, ui::theme::UiFonts};
+    use gpui::{AppContext as _, Bounds, WindowBounds, WindowOptions, point, px, size};
+
+    let platform = crate::platform::A11yPlatform::new();
+    platform.dispatcher.allow_parking();
+    let app = gpui::Application::with_platform(platform.clone())
+        .with_assets(desktop_gpui::workspace::assets::Assets)
+        .run_embedded(|_| {});
+    let view = app.update(|cx| {
+        UiFonts::init(cx);
+        cx.set_global(i18n::LocaleState::new("ko"));
+        toasts::install(cx)
+    });
+    app.update(|cx| {
+        let (title, title_locale) =
+            i18n::tf_resolved("You've been invited to join {0}", &[("0", "Acme")], cx);
+        let view_label = i18n::t_resolved("View", cx);
+        assert_eq!(title_locale, "en");
+        assert_eq!(view_label.locale, "ko");
+        toasts::show(
+            toasts::Toast::info(title)
+                .id("team-invitation:test")
+                .locale(title_locale)
+                .sticky()
+                .localized_action(view_label, |_, _| {}),
+            cx,
+        );
+    });
+    let window = app.update(|cx| {
+        cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    point(px(0.), px(0.)),
+                    size(px(800.), px(600.)),
+                ))),
+                focus: false,
+                show: false,
+                ..Default::default()
+            },
+            |_, cx| cx.new(|cx| i18n::LocalizedRoot::new(view.clone(), cx)),
+        )
+        .unwrap()
+    });
+    let handle: gpui::AnyWindowHandle = window.into();
+    for _ in 0..2 {
+        app.update(|cx| {
+            cx.update_window(handle, |_, window, cx| window.draw(cx).clear(cx))
+                .unwrap()
+        });
+        platform.dispatcher.run_until_parked();
+    }
+    let tree = {
+        let state = platform.window(handle);
+        let state = state.borrow();
+        crate::tree::Tree::new(state.tree.as_ref().expect("an accessibility tree update"))
+    };
+
+    let status = tree.find(Role::Status, "You've been invited to join Acme");
+    assert_eq!(status.raw().language(), Some("en"));
+    let action = tree.find(Role::Button, "보기");
+    assert_eq!(action.raw().language(), Some("ko"));
+    assert_eq!(action.effective_language(), Some("ko"));
+}
+
+#[cfg(debug_assertions)]
+fn launch_with_lock_setting(lock: desktop_runtime::Result<bool>) -> (Harness, crate::tree::Tree) {
+    use desktop_gpui::{
+        application::lock::StartupLock, platform::device_auth, workspace::StartupNoteList,
+    };
+    use desktop_runtime::{CancellationToken, LibraryQuery};
+
+    struct Unanswered(std::sync::Mutex<Vec<futures::channel::oneshot::Sender<bool>>>);
+
+    impl device_auth::DeviceAuth for Unanswered {
+        fn available(&self) -> bool {
+            true
+        }
+
+        fn authenticate(&self, _: &str) -> futures::channel::oneshot::Receiver<bool> {
+            let (sender, receiver) = futures::channel::oneshot::channel();
+            self.0.lock().unwrap().push(sender);
+            receiver
+        }
+    }
+
+    Harness::first_frame(move |runtime, cx| {
+        cx.set_global(device_auth::Installed(std::sync::Arc::new(Unanswered(
+            Default::default(),
+        ))));
+        cx.set_global(StartupLock::finished(lock));
+        let notes = runtime
+            .library(
+                LibraryQuery {
+                    limit: u32::MAX,
+                    ..LibraryQuery::default()
+                },
+                CancellationToken::new(),
+            )
+            .unwrap();
+        cx.set_global(StartupNoteList::finished(futures::executor::block_on(
+            notes.receive(),
+        )));
+    })
+}
+
+#[cfg(debug_assertions)]
+fn shows_a_note(app: &Harness, tree: &crate::tree::Tree) -> bool {
+    let rows = futures::executor::block_on(
+        app.runtime
+            .read_rows(
+                "SELECT title FROM sessions WHERE deleted_at IS NULL AND title <> ''".into(),
+                vec![],
+            )
+            .unwrap()
+            .receive(),
+    )
+    .unwrap();
+    let titles = rows
+        .iter()
+        .filter_map(|row| row["title"].as_str())
+        .collect::<Vec<_>>();
+    assert!(titles.contains(&"Weekly product sync"));
+    tree.all().iter().any(|node| {
+        titles.iter().any(|title| {
+            node.label().contains(title) || node.value().is_some_and(|value| value.contains(title))
+        })
+    })
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn the_first_frame_lists_the_notes_when_the_lock_is_off() {
+    let (app, tree) = launch_with_lock_setting(Ok(false));
+    assert!(shows_a_note(&app, &tree), "{}", tree.outline());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn the_first_frame_shows_the_lock_screen_and_no_notes_when_the_lock_is_on() {
+    let (app, tree) = launch_with_lock_setting(Ok(true));
+    tree.find(Role::Heading, "Anarlog is Locked");
+    assert!(tree.root().try_find(Role::List, "Timeline").is_none());
+    assert!(!shows_a_note(&app, &tree), "{}", tree.outline());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn an_unread_lock_setting_keeps_the_first_frame_blank() {
+    let (app, tree) =
+        launch_with_lock_setting(Err(desktop_runtime::ServiceError::Failed("unread".into())));
+    assert!(tree.root().try_find(Role::List, "Timeline").is_none());
+    assert!(!shows_a_note(&app, &tree), "{}", tree.outline());
+    app.settle();
+    assert!(shows_a_note(&app, &app.tree()), "{}", app.tree().outline());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_library_that_fails_to_open_says_why() {
+    let app = Harness::unopenable();
+    app.until("the library error", |tree| {
+        tree.all()
+            .into_iter()
+            .any(|node| {
+                node.label()
+                    .starts_with("Could not open the isolated library")
+            })
+            .then_some(())
+    });
+}
+
+#[test]
+fn allow_notifications_shows_the_disabled_flag_inverted() {
+    let app = Harness::start();
+    app.open(Route::Settings("notifications".into()));
+    let allow = app.tree().find(Role::Switch, "Allow notifications").id;
+    assert_eq!(
+        app.tree()
+            .find(Role::Switch, "Allow notifications")
+            .toggled(),
+        Some(gpui::Toggled::True)
+    );
+
+    app.press(allow);
+    let preferences =
+        futures::executor::block_on(desktop_gpui::meeting::config::preferences(&app.runtime))
+            .unwrap();
+    assert_eq!(
+        preferences.value("notification_disabled"),
+        &serde_json::Value::Bool(true)
+    );
+    assert_eq!(
+        app.tree()
+            .find(Role::Switch, "Allow notifications")
+            .toggled(),
+        Some(gpui::Toggled::False)
+    );
+}
+
+#[cfg(target_os = "linux")]
+fn decorate(
+    app: &Harness,
+    decorations: gpui::Decorations,
+    layout: gpui::WindowButtonLayout,
+    controls: gpui::WindowControls,
+) {
+    app.platform.button_layout.set(Some(layout));
+    let state = app.platform.window(app.window.into());
+    let mut state = state.borrow_mut();
+    state.decorations = decorations;
+    state.controls = controls;
+}
+
+#[cfg(target_os = "linux")]
+fn title_row(app: &Harness) -> Vec<String> {
+    app.tree()
+        .root()
+        .items(Role::Button)
+        .into_iter()
+        .filter(|button| button.raw().bounds().is_some_and(|bounds| bounds.y1 <= 40.))
+        .map(|button| button.label().to_owned())
+        .filter(|label| ["Minimize", "Maximize", "Close", "Show sidebar"].contains(&label.as_str()))
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn client_drawn_window_buttons_follow_the_desktop_layout_and_supported_controls() {
+    use gpui::{Decorations, WindowButtonLayout, WindowControls};
+
+    let app = Harness::start();
+    let client = Decorations::Client {
+        tiling: Default::default(),
+    };
+    let all = WindowControls::default();
+    let cases = [
+        (
+            WindowButtonLayout::parse("appmenu:close").unwrap(),
+            all,
+            vec!["Close"],
+        ),
+        (
+            WindowButtonLayout::parse("close,minimize,maximize:").unwrap(),
+            all,
+            vec!["Close", "Minimize", "Maximize"],
+        ),
+        (
+            WindowButtonLayout::linux_default(),
+            all,
+            vec!["Minimize", "Maximize", "Close"],
+        ),
+        (
+            WindowButtonLayout::linux_default(),
+            WindowControls {
+                minimize: false,
+                maximize: false,
+                ..all
+            },
+            vec!["Close"],
+        ),
+    ];
+    for (layout, controls, expected) in cases {
+        decorate(&app, client, layout, controls);
+        assert_eq!(title_row(&app), expected, "{layout:?} with {controls:?}");
+        let tree = app.tree();
+        let bounds = |name| tree.find(Role::Button, name).raw().bounds().unwrap();
+        let sidebar = bounds("Show sidebar");
+        assert!(sidebar.y0 >= 32.);
+        let mut previous = None;
+        for name in expected {
+            let control = bounds(name);
+            assert_eq!((control.y0, control.y1, control.width()), (0., 32., 46.));
+            assert_eq!(control.x0 < 200., layout.left[0].is_some());
+            if let Some(edge) = previous {
+                assert_eq!(control.x0, edge);
+            }
+            previous = Some(control.x1);
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_desktop_drawn_title_bar_leaves_window_buttons_and_dragging_to_the_desktop() {
+    use gpui::{Decorations, MouseButton, WindowButtonLayout, WindowControls};
+
+    let app = Harness::start();
+    let gnome = WindowButtonLayout::parse("appmenu:close").unwrap();
+    let press = |position, button| {
+        app.pointer([
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                button,
+                position,
+                modifiers: gpui::Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                button,
+                position,
+                modifiers: gpui::Modifiers::default(),
+                click_count: 1,
+            }),
+        ])
+    };
+    let window = app.platform.window(app.window.into());
+
+    decorate(&app, Decorations::Server, gnome, WindowControls::default());
+    assert_eq!(title_row(&app), ["Show sidebar"]);
+    let toggle = app
+        .tree()
+        .find(Role::Button, "Show sidebar")
+        .raw()
+        .bounds()
+        .unwrap();
+    let beside_toggle = gpui::point(gpui::px(toggle.x1 as f32 + 24.), gpui::px(20.));
+    press(beside_toggle, MouseButton::Left);
+    press(beside_toggle, MouseButton::Right);
+    assert_eq!(window.borrow().moves, 0);
+    assert_eq!(window.borrow().window_menu, None);
+
+    decorate(
+        &app,
+        Decorations::Client {
+            tiling: Default::default(),
+        },
+        gnome,
+        WindowControls::default(),
+    );
+    assert_eq!(title_row(&app), ["Close"]);
+    let shifted = app
+        .tree()
+        .find(Role::Button, "Show sidebar")
+        .raw()
+        .bounds()
+        .unwrap();
+    assert_eq!(shifted.y0 - toggle.y0, 32.);
+    press(beside_toggle, MouseButton::Left);
+    assert_eq!(window.borrow().moves, 1);
+    press(beside_toggle, MouseButton::Right);
+    assert_eq!(window.borrow().window_menu, Some(beside_toggle));
+    decorate(
+        &app,
+        Decorations::Client {
+            tiling: Default::default(),
+        },
+        WindowButtonLayout::linux_default(),
+        WindowControls::default(),
+    );
+    app.double_click(beside_toggle);
+    assert!(window.borrow().maximized);
+    let restore = app
+        .tree()
+        .find(Role::Button, "Restore")
+        .raw()
+        .bounds()
+        .unwrap();
+    app.click(center(restore));
+    assert!(!window.borrow().maximized);
+    assert_eq!(
+        app.tree().find(Role::Button, "Maximize").raw().bounds(),
+        Some(restore)
+    );
+
+    decorate(
+        &app,
+        Decorations::Client {
+            tiling: Default::default(),
+        },
+        WindowButtonLayout::parse(":").unwrap(),
+        WindowControls::default(),
+    );
+    assert!(title_row(&app).is_empty());
+    let moves = window.borrow().moves;
+    press(beside_toggle, MouseButton::Left);
+    assert_eq!(window.borrow().moves, moves + 1);
+    app.double_click(beside_toggle);
+    assert!(window.borrow().maximized);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_drops_the_app_menus_but_keeps_their_shortcuts_and_help_links() {
+    use gpui::{Decorations, WindowButtonLayout, WindowControls};
+
+    let _capture_lock = futures::executor::block_on(CAPTURE_TEST_LOCK.lock());
+    let app = Harness::start();
+    pin_language(&app, "en");
+    decorate(
+        &app,
+        Decorations::Server,
+        WindowButtonLayout::parse("appmenu:close").unwrap(),
+        WindowControls::default(),
+    );
+    let tree = app.tree();
+    for menu in ["File", "Edit", "View", "Help"] {
+        assert!(
+            tree.try_find(Role::Button, menu).is_none(),
+            "{menu}: {}",
+            tree.outline()
+        );
+    }
+    app.keys(&["alt-f"]);
+    assert!(app.tree().try_find(Role::Menu, "File").is_none());
+
+    app.keys(&["ctrl-\\"]);
+    app.tree().find(Role::Button, "Hide sidebar");
+    app.keys(&["ctrl-\\"]);
+    app.tree().find(Role::Button, "Show sidebar");
+    app.keys(&["ctrl-n"]);
+    assert!(matches!(current_route(&app), Route::Session(_)));
+    app.keys(&["ctrl-,"]);
+    assert_eq!(current_route(&app), Route::settings("app"));
+
+    let back = app
+        .tree()
+        .find(Role::Button, "Go home")
+        .raw()
+        .bounds()
+        .unwrap();
+    assert!(back.y0 < 40., "{back:?}");
+
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |_, window, cx| {
+                window.resize(gpui::size(gpui::px(910.), gpui::px(1600.)));
+                window.bounds_changed(cx);
+            })
+            .unwrap()
+    });
+    app.settle();
+    for (row, url) in [
+        ("Documentation", "https://docs.anarlog.so"),
+        ("Report a Bug", "https://anarlog.so/discord"),
+        ("Suggest a Feature", "https://anarlog.so/discord"),
+    ] {
+        app.press(
+            app.tree()
+                .find(Role::Group, row)
+                .find(Role::Button, "Open")
+                .id,
+        );
+        assert_eq!(
+            app.platform.opened_urls.borrow().last().map(String::as_str),
+            Some(url),
+            "{row}"
+        );
+    }
+
+    let quits = std::rc::Rc::new(std::cell::Cell::new(0));
+    app.app.update(|cx| {
+        let quits = quits.clone();
+        cx.on_action(move |_: &desktop_gpui::native_events::Quit, _| quits.set(quits.get() + 1));
+    });
+    app.press(
+        app.tree()
+            .find(Role::Group, "Quit Anarlog")
+            .find(Role::Button, "Quit")
+            .id,
+    );
+    assert_eq!(quits.get(), 1);
+}
+
+#[test]
+fn upcoming_shows_personal_events_again_as_soon_as_the_meetings_filter_is_turned_off() {
+    let app = Harness::start();
+    futures::executor::block_on(
+        app.runtime
+            .submit(|services| async move {
+                services
+                    .executor
+                    .execute(
+                        r#"INSERT INTO events (id, calendar_id, title, started_at, ended_at, provider, participants_json)
+                         VALUES ('evt-flight', 'cal-work', 'Flight to Osaka',
+                            strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+1 day'),
+                            strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+1 day', '+2 hours'), 'apple', NULL),
+                         ('evt-vendor', 'cal-work', 'Vendor call',
+                            strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+1 day', '+3 hours'),
+                            strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+1 day', '+4 hours'), 'apple',
+                            '[{"name":"Sam Lee","email":"sam@vendor.example"}]')"#
+                            .into(),
+                        vec![],
+                    )
+                    .await
+                    .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))
+            })
+            .unwrap()
+            .receive(),
+    )
+    .unwrap();
+    let upcoming = |tree: &crate::tree::Tree| {
+        tree.try_find(Role::List, "Upcoming").map(|list| {
+            list.items(Role::Button)
+                .iter()
+                .map(|item| item.label().to_owned())
+                .collect::<Vec<_>>()
+        })
+    };
+    let shown =
+        |labels: &[String], title: &str| labels.iter().any(|label| label.starts_with(title));
+    let labels = app.until("Upcoming meetings", |tree| {
+        upcoming(tree).filter(|labels| shown(labels, "Vendor call, "))
+    });
+    assert!(!shown(&labels, "Flight to Osaka, "), "{labels:?}");
+
+    app.open(Route::Settings("meetings".into()));
+    app.press(
+        app.tree()
+            .find(Role::Switch, "Show only meetings in Upcoming")
+            .id,
+    );
+    app.press(app.tree().find(Role::Button, "Go home").id);
+    app.until("the personal event back in Upcoming", |tree| {
+        upcoming(tree).filter(|labels| {
+            shown(labels, "Flight to Osaka, ") && shown(labels, "Partner check-in, ")
+        })
+    });
+}

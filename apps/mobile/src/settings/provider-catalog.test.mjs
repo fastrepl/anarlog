@@ -22,10 +22,7 @@ const scalewayBase = readFileSync(
 assert.ok(scalewayBase, "missing Scaleway API_BASE");
 
 const desktopCatalogSource = readFileSync(
-  new URL(
-    "../../../desktop-gpui/src/product/provider_catalog.rs",
-    import.meta.url,
-  ),
+  new URL("../../../desktop/src/product/provider_catalog.rs", import.meta.url),
   "utf8",
 ).replaceAll("owhisper_client::ScalewayAdapter::API_BASE", scalewayBase[1]);
 

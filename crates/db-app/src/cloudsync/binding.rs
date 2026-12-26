@@ -208,6 +208,14 @@ async fn claim_cloudsync_workspace_in_transaction(
     .bind(&bound_workspace_id)
     .execute(&mut **transaction)
     .await?;
+    sqlx::query(
+        "UPDATE note_home_folder_rules SET home_workspace_id = ?1 WHERE home_workspace_id IN (?2, ?3)",
+    )
+    .bind(account_user_id)
+    .bind(&binding.workspace_id)
+    .bind(&bound_workspace_id)
+    .execute(&mut **transaction)
+    .await?;
 
     rekey_local_user_identity(
         transaction,

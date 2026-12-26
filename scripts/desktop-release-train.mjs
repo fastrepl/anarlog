@@ -16,6 +16,7 @@ export const DESKTOP_PATHS = [
   "Cargo.lock",
   "Cargo.toml",
   "apps/cli",
+  "apps/desktop",
   "apps/desktop-gpui",
   "browser-meeting-extension",
   "crates",

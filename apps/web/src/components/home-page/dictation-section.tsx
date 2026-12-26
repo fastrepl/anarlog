@@ -3,6 +3,7 @@ import "./dictation-section.css";
 import { Link } from "@tanstack/react-router";
 import { useId, useRef, useState } from "react";
 
+import { buttonVariants } from "@anlg/ui/components/ui/button";
 import { cn } from "@anlg/utils";
 
 import { useMotionInView } from "@/hooks/use-motion-in-view";
@@ -150,7 +151,13 @@ function SpeechFlowVisual() {
         />
       </svg>
 
-      <Link className="speech-flow-control" to="/download/">
+      <Link
+        className={buttonVariants({
+          size: "hero",
+          className: "speech-flow-control",
+        })}
+        to="/download/"
+      >
         <span
           className="speech-flow-bars"
           data-playing={playing}

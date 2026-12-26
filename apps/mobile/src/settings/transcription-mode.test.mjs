@@ -43,6 +43,7 @@ const BATCH_ONLY_PROVIDERS = new Set([
   "aquavoice",
   "fishaudio",
   "amazon_bedrock",
+  "litellm",
   "custom",
 ]);
 
@@ -53,7 +54,10 @@ const MIXED_LIVE_MODELS = {
     "universal-3-5-pro-realtime",
   ]),
   openai: new Set(["gpt-live-transcribe"]),
-  google_generative_ai: new Set(["gemini-3.5-transcribe-live"]),
+  google_generative_ai: new Set([
+    "gemini-3.5-transcribe-live",
+    "gemini-transcribe-live-1",
+  ]),
   elevenlabs: new Set(["scribe_v3_live", "scribe_v2_realtime"]),
   soniox: new Set(["stt-rt-v6"]),
   mistral: new Set([
@@ -67,7 +71,7 @@ const MIXED_LIVE_MODELS = {
 function desktopAfterRecordingProviders() {
   const source = readFileSync(
     new URL(
-      "../../../desktop-gpui/src/product/provider_catalog.rs",
+      "../../../desktop/src/product/provider_catalog.rs",
       import.meta.url,
     ),
     "utf8",
@@ -174,4 +178,21 @@ test("new Soniox setups start live while saved batch models remain supported", (
     batchTranscriptionModel("soniox", "stt-async-v6"),
     "stt-async-v6",
   );
+});
+
+test("Gemini Transcribe 1 offers selectable live and batch models without dropping the previous generation", () => {
+  const models = presetProviderModels("stt", "google_generative_ai");
+  for (const [live, batch] of [
+    ["gemini-transcribe-live-1", "gemini-transcribe-1"],
+    ["gemini-3.5-transcribe-live", "gemini-3.5-transcribe"],
+  ]) {
+    assert.ok(models.includes(live));
+    assert.ok(models.includes(batch));
+    assert.equal(supportsLiveTranscription("google_generative_ai", live), true);
+    assert.equal(
+      supportsLiveTranscription("google_generative_ai", batch),
+      false,
+    );
+    assert.equal(batchTranscriptionModel("google_generative_ai", live), batch);
+  }
 });

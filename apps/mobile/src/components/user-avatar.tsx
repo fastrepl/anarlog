@@ -8,6 +8,8 @@ import {
   getProviderProfileName,
 } from "@anlg/supabase/profile";
 
+import { useGlass } from "@/components/ui/glass";
+import { GlassSurface } from "@/components/ui/glass-surface";
 import { NativeIcon } from "@/components/ui/native-icon";
 import {
   ControlSize,
@@ -32,9 +34,11 @@ function profileInitials(name: string | null): string {
 }
 
 export function UserAvatar({
+  onGlass = false,
   size = 40,
   user,
 }: {
+  onGlass?: boolean;
   size?: number;
   user: User | null;
 }) {
@@ -47,6 +51,7 @@ export function UserAvatar({
     <View
       style={[
         styles.avatar,
+        !onGlass && styles.avatarSurface,
         { borderRadius: size / 2, height: size, width: size },
       ]}
     >
@@ -82,13 +87,33 @@ export function UserAvatarButton({
   onPress,
   testID,
   user,
+  variant = "plain",
 }: {
   accessibilityLabel: string;
   onPress: () => void;
   testID?: string;
   user: User | null;
+  variant?: "plain" | "glass";
 }) {
   const styles = useStyles();
+  const glass = useGlass();
+
+  if (variant === "glass" && glass) {
+    return (
+      <GlassSurface radius={ControlSize.default / 2} style={styles.glass}>
+        <Pressable
+          accessibilityLabel={accessibilityLabel}
+          accessibilityRole="button"
+          onPress={onPress}
+          testID={testID}
+          style={({ pressed }) => [styles.button, pressed && styles.pressed]}
+        >
+          <UserAvatar onGlass size={ControlSize.default} user={user} />
+        </Pressable>
+      </GlassSurface>
+    );
+  }
+
   return (
     <Pressable
       accessibilityLabel={accessibilityLabel}
@@ -110,10 +135,15 @@ const useStyles = createStyleHook((Colors) => ({
     alignItems: "center",
     justifyContent: "center",
     overflow: "hidden",
+    borderCurve: CornerCurve.squircle,
+  },
+  avatarSurface: {
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: Colors.border,
-    borderCurve: CornerCurve.squircle,
     backgroundColor: Colors.accentSurface,
+  },
+  glass: {
+    overflow: "hidden",
   },
   initials: {
     ...Typography.captionStrong,

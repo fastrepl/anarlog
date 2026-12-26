@@ -247,7 +247,7 @@ pub async fn import_recording(
                 return Ok(existing);
         }
         let now: String = sqlx::query_scalar("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')").fetch_one(&mut *tx).await.map_err(database)?;
-        let home = anlg_db_app::resolve_note_home(&mut tx, Default::default()).await.map_err(note_home)?;
+        let home = anlg_db_app::resolve_note_home(&mut tx, anlg_db_app::NewNoteOrigin { folder_path: Some(&folder), ..Default::default() }).await.map_err(note_home)?;
         anlg_db_app::insert_session(&mut tx, &id, &home, &title, "", "", &folder, &now).await.map_err(database)?;
         anlg_db_app::insert_empty_session_note(&mut tx, &id, "", &now).await.map_err(database)?;
         anlg_db_app::upsert_session_owner_human(&mut tx, &id, &now).await.map_err(database)?;
@@ -395,6 +395,37 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(owner, personal);
+
+        sqlx::query("INSERT INTO folders (id, path) VALUES ('research', 'Research')")
+            .execute(db.pool())
+            .await
+            .unwrap();
+        anlg_db_app::set_note_home_folder_rule(
+            &mut db.pool().acquire().await.unwrap(),
+            "Research",
+            Some(&personal),
+        )
+        .await
+        .unwrap();
+        let file = dir.path().join("Research.wav");
+        tokio::fs::write(&file, b"audio").await.unwrap();
+        let filed = import_recording(
+            db.pool(),
+            ImportRecordingInput {
+                file_path: file.to_string_lossy().into_owned(),
+                title: None,
+                folder_path: Some("Research".into()),
+                request_key: None,
+            },
+        )
+        .await
+        .unwrap();
+        let home: String = sqlx::query_scalar("SELECT workspace_id FROM sessions WHERE id = ?")
+            .bind(&filed.meeting_id)
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(home, personal);
     }
 
     #[tokio::test]

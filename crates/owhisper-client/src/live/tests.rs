@@ -444,6 +444,34 @@ async fn build_single_normalizes_languages_before_initial_message() {
 }
 
 #[tokio::test]
+async fn soniox_sends_the_key_with_the_connection_and_not_in_the_start_message() {
+    for (api_base, host) in [
+        ("https://api.soniox.com", "stt-rt.soniox.com"),
+        ("https://api.eu.soniox.com", "stt-rt.eu.soniox.com"),
+        ("https://api.anarlog.so/stt", "api.anarlog.so"),
+    ] {
+        let client = ListenClient::builder()
+            .adapter::<SonioxAdapter>()
+            .api_base(api_base)
+            .api_key("test-key")
+            .build_dual()
+            .await
+            .unwrap();
+
+        for request in [Some(client.request), client.mic_request] {
+            let request = request.unwrap().into_client_request().unwrap();
+            assert_eq!(request.uri().host(), Some(host));
+            assert_eq!(request.headers()["authorization"], "Bearer test-key");
+        }
+        let Some(Message::Text(start)) = client.initial_message else {
+            panic!("expected a start message");
+        };
+        assert!(!start.contains("api_key"), "{api_base}");
+        assert!(!start.contains("test-key"), "{api_base}");
+    }
+}
+
+#[tokio::test]
 #[ignore]
 async fn test_proxy_deepgram_single() {
     let client = ListenClient::builder()
@@ -791,4 +819,57 @@ async fn request_headers_follow_consent_revoked_before_a_handshake_retry() {
     server.await.unwrap();
 
     assert_eq!(*seen.lock().unwrap(), [None, Some("off".to_string())]);
+}
+
+#[tokio::test]
+async fn split_mistral_sockets_number_words_independently() {
+    use futures_util::{SinkExt, StreamExt};
+    use owhisper_interface::stream::StreamResponse;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        let mut sockets = Vec::new();
+        for _ in 0..2 {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(socket).await.unwrap();
+            assert!(ws.next().await.unwrap().is_ok());
+            sockets.push(ws);
+        }
+        for ws in &mut sockets {
+            ws.send(r#"{"type":"transcription.text.delta","text":"one two"}"#.into())
+                .await
+                .unwrap();
+        }
+        futures_util::future::pending::<()>().await;
+    });
+
+    let client = ListenClient::builder()
+        .adapter::<crate::MistralAdapter>()
+        .api_base(base)
+        .api_key("test-key")
+        .build_dual()
+        .await
+        .unwrap();
+    let (output, _handle) = client
+        .from_realtime_audio(futures_util::stream::pending())
+        .await
+        .unwrap();
+    let starts: Vec<f64> = tokio::time::timeout(
+        Duration::from_secs(5),
+        output
+            .filter_map(|response| async move {
+                match response.ok()? {
+                    StreamResponse::TranscriptResponse { start, .. } => Some(start),
+                    _ => None,
+                }
+            })
+            .take(2)
+            .collect(),
+    )
+    .await
+    .unwrap();
+    server.abort();
+
+    assert_eq!(starts, vec![0.0, 0.0]);
 }

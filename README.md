@@ -1,6 +1,6 @@
 <div align="center">
 
-<img width="110" src="apps/desktop-gpui/packaging/icons/stable/128x128@2x.png" alt="anarlog icon" />
+<img width="110" src="apps/desktop/packaging/icons/stable/128x128@2x.png" alt="anarlog icon" />
 
 <h1>anarlog</h1>
 
@@ -28,16 +28,13 @@
     <a href="https://github.com/fastrepl/anarlog"><img src="https://img.shields.io/github/stars/fastrepl/anarlog?style=flat&color=ffe09d" alt="GitHub stars" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-black" alt="MIT license" /></a>
     <a href="https://anarlog.so/discord"><img src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white" alt="Discord" /></a>
-    <a href="https://deepwiki.com/fastrepl/anarlog"><img src="https://deepwiki.com/badge.svg" alt="Ask DeepWiki" /></a>
   </p>
 
-<img width="100%" src="assets/readme/anarlog-2.0-demo.gif" alt="Anarlog 2.0 demo with made-up data: Home with upcoming meetings, a live meeting transcript, a note's summary and transcript, then the AI settings with Whisper transcription and an Ollama model, both on this device." />
+<img width="100%" src="assets/readme/anarlog-2.0-demo.gif" alt="Anarlog demo: a sample meeting agenda, live transcript, and summary. The team will launch the beta Friday. Mina will send invites by noon." />
 
 </div>
 
 <br />
-
-anarlog is an open-source alternative to Granola. It takes notes in your meetings without sending a bot to join the call: it listens to your device audio, can transcribe on your machine, and keeps your notes in a local SQLite database.
 
 On macOS 15 or later:
 
@@ -45,18 +42,36 @@ On macOS 15 or later:
 brew install --cask anarlog
 ```
 
+On Windows 10 or 11, x64 (beta), in PowerShell:
+
+```powershell
+winget install --id Microsoft.VCRedist.2015+.x64 --exact --source winget
+winget install --id XPDLN196NKSW10 --source msstore
+```
+
+The first command adds the Microsoft Visual C++ runtime that anarlog needs. The second installs anarlog from Microsoft Store.
+
+On Linux (beta), copy the commands for [Debian and Ubuntu](#apt-repository-debian-and-ubuntu), [Arch Linux](#arch-linux), or [another distribution](#other-linux-distributions).
+
 Windows and Linux builds (beta) and the macOS DMG are on [anarlog.so/download](https://anarlog.so/download). Every option is under [Install](#install).
+
+anarlog is an open-source alternative to Granola. It takes notes in your meetings without sending a bot to join the call: it listens to your device audio, can transcribe on your machine, and keeps your notes in a local SQLite database.
+
+If anarlog fits how you work, [star the repository](https://github.com/fastrepl/anarlog). It helps other people find it.
 
 <a id="get-started"></a>
 
 ## Install
 
-| Platform                                     | How to install                                                                                                                       | Status |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------ |
-| macOS 15 or later (Apple Silicon or Intel)   | `brew install --cask anarlog`, or the DMG from [anarlog.so/download](https://anarlog.so/download)                                     |        |
-| Linux: Debian, Ubuntu                        | Signed APT repository, [commands below](#apt-repository-debian-and-ubuntu)                                                           | Beta   |
-| Linux: AppImage, `.deb`, Arch Linux PKGBUILD | [anarlog.so/download](https://anarlog.so/download) and the [desktop installation guide](https://docs.anarlog.so/desktop-installation) | Beta   |
-| Windows x64                                  | Installer or Microsoft Store from [anarlog.so/download](https://anarlog.so/download)                                                 | Beta   |
+| Platform                                            | How to install                                                                                                                                    | Status |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| macOS 15 or later (Apple Silicon or Intel)          | `brew install --cask anarlog`, or the DMG from [anarlog.so/download](https://anarlog.so/download)                                                 |        |
+| Windows 10 or 11 (x64)                              | WinGet commands above, or the installer or Microsoft Store from [anarlog.so/download](https://anarlog.so/download)                                | Beta   |
+| Debian 13, Ubuntu 24.04, or later (x64 or ARM64)    | Signed APT repository, [commands below](#apt-repository-debian-and-ubuntu), or the `.deb` from [anarlog.so/download](https://anarlog.so/download) | Beta   |
+| Arch Linux (x64 or ARM64)                           | PKGBUILD, [commands below](#arch-linux)                                                                                                           | Beta   |
+| Other Linux with glibc 2.39 or later (x64 or ARM64) | [Homebrew](#other-linux-distributions), or the AppImage from [anarlog.so/download](https://anarlog.so/download)                                   | Beta   |
+
+The [desktop installation guide](https://docs.anarlog.so/desktop-installation) covers each option in more detail.
 
 Every release, with a SHA-256 checksum for each build, is on [GitHub Releases](https://github.com/fastrepl/anarlog/releases/latest).
 
@@ -64,7 +79,11 @@ Live on-device transcription (Soniqo, Apple Speech) needs a supported Apple Sili
 
 ### APT repository (Debian and Ubuntu)
 
+For Debian 13, Ubuntu 24.04, or later. On older releases the package installs, but anarlog doesn't start.
+
 ```bash
+sudo apt update && sudo apt install -y curl ca-certificates
+
 sudo install -d -m 0755 /etc/apt/keyrings
 curl -fsSL https://anarlog.so/apt/anarlog-archive-keyring.asc \
   | sudo tee /etc/apt/keyrings/anarlog.asc > /dev/null
@@ -81,7 +100,29 @@ EOF
 sudo apt update && sudo apt install anarlog
 ```
 
-New releases then arrive through `apt upgrade`. Next, [record your first meeting](https://docs.anarlog.so/quickstart).
+New releases then arrive through `apt upgrade`.
+
+### Arch Linux
+
+With `base-devel` installed, build the package from this repository's PKGBUILD:
+
+```bash
+mkdir -p anarlog-bin && cd anarlog-bin
+curl -fsSLO https://raw.githubusercontent.com/fastrepl/anarlog/main/packaging/aur/anarlog-bin/PKGBUILD
+makepkg -si
+```
+
+Run the same commands again to update.
+
+### Other Linux distributions
+
+With [Homebrew](https://brew.sh), the same command as on macOS installs the AppImage and adds it to your app menu:
+
+```bash
+brew install --cask anarlog
+```
+
+Next, [record your first meeting](https://docs.anarlog.so/quickstart).
 
 ## Why anarlog
 
@@ -96,18 +137,33 @@ New releases then arrive through `apt upgrade`. Next, [record your first meeting
 
 All three write AI meeting notes. They differ in where your meetings are stored and processed, and in whether you can read the code.
 
-|                      | anarlog                                                                                         | Granola                                                                                 | Otter                                                                                                              |
-| -------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| Bot in the call      | None. It captures your device audio                                                             | None. It captures device audio for real-time transcription and doesn't keep a recording | Optional. Otter Notetaker joins Zoom, Google Meet, or Teams as a visible guest; the desktop app records without it |
-| Where meetings live  | Local SQLite on your computer                                                                   | Your Granola account, on AWS in the US, with a local cache for offline viewing          | Your Otter workspace, hosted on AWS                                                                                |
-| Transcription and AI | Your choice: on-device models, a local server, your own API key, or optional Anarlog Cloud (US) | Granola's cloud. Bring-your-own models aren't available                                 | Otter's cloud. Desktop and offline recordings upload for transcription                                             |
-| Source code          | MIT-licensed, on GitHub                                                                         | No open-source license listed                                                           | No open-source license listed                                                                                      |
+**Bot in the call**
+
+- **anarlog:** None. It captures your device audio
+- **Granola:** None. It captures device audio for real-time transcription and doesn't keep a recording
+- **Otter:** Optional. Otter Notetaker joins Zoom, Google Meet, or Teams as a visible guest; the desktop app records without it
+
+**Where meetings live**
+
+- **anarlog:** Local SQLite on your computer
+- **Granola:** Your Granola account, on AWS in the US, with a local cache for offline viewing
+- **Otter:** Your Otter workspace, hosted on AWS
+
+**Transcription and AI**
+
+- **anarlog:** Your choice: on-device models, a local server, your own API key, or optional Anarlog Cloud (US)
+- **Granola:** Granola's cloud. Bring-your-own models aren't available
+- **Otter:** Otter's cloud. Desktop and offline recordings upload for transcription
+
+**Source code**
+
+- **anarlog:** MIT-licensed, on GitHub
+- **Granola:** No open-source license listed
+- **Otter:** No open-source license listed
 
 They're ahead of anarlog in places: Otter Notetaker can attend a call you skip, Granola runs a managed workspace for shared, AI-enhanced notes, and both have SOC 2 Type II reports. anarlog claims no SOC 2, ISO 27001, or HIPAA, and its optional cloud runs in the US.
 
 Vendor details were checked against their public pages in December 2026: Granola [security](https://www.granola.ai/security), [transcription](https://docs.granola.ai/help-center/taking-notes/transcription), and [data FAQ](https://docs.granola.ai/help-center/consent-security-privacy/security-privacy-data-faqs); Otter [Notetaker](https://help.otter.ai/hc/en-us/articles/4425393298327-Otter-Notetaker-Overview), [desktop app](https://help.otter.ai/hc/en-us/articles/35973988280215-Otter-Desktop-App-Mac-Windows), [offline recording](https://help.otter.ai/hc/en-us/articles/44008744581271-Record-with-Otter-offline-or-without-an-internet-connection), and [privacy and security](https://otter.ai/privacy-security). The full comparisons are [anarlog vs Granola](https://anarlog.so/blog/anarlog-vs-granola/) and [anarlog vs Otter](https://anarlog.so/blog/anarlog-vs-otter/).
-
-If anarlog fits how you work, [star the repository](https://github.com/fastrepl/anarlog). It helps other people find it.
 
 ## Anarlog 2.0: rebuilt in GPUI
 
@@ -168,13 +224,15 @@ The local server opens no port and sends no meeting data to Anarlog's servers. S
 
 ## Bug reports and feedback
 
-GitHub Issues and Discussions are turned off for this repository. Report bugs and request features on [Discord](https://anarlog.so/discord), and include your operating system and Anarlog version.
+Report bugs in [GitHub Issues](https://github.com/fastrepl/anarlog/issues), and include your operating system and Anarlog version. Ask questions and share ideas in [GitHub Discussions](https://github.com/fastrepl/anarlog/discussions), or join us on [Discord](https://anarlog.so/discord).
+
+Please report security vulnerabilities privately through [GitHub private vulnerability reporting](https://github.com/fastrepl/anarlog/security/advisories/new), not in a public issue. See [SECURITY.md](SECURITY.md).
 
 ## Repository map
 
 | Path                | What lives there                                                                       |
 | ------------------- | -------------------------------------------------------------------------------------- |
-| `apps/desktop-gpui` | Native Rust desktop app built on GPUI                                                  |
+| `apps/desktop`      | Native Rust desktop app built on GPUI                                                  |
 | `apps/web`          | anarlog.so website, account portal, and shared-note pages; not the desktop notepad     |
 | `apps/api`          | Optional hosted services for AI, sync, sharing, and integrations                       |
 | `apps/cli`          | Local CLI and MCP server                                                               |
@@ -191,7 +249,7 @@ GitHub Issues and Discussions are turned off for this repository. Report bugs an
 
 The local-first desktop app and website start without secrets. Hosted AI, CloudSync, authentication, billing, and connected integrations need their optional local services and configuration.
 
-You need Node.js 22 or later, pnpm 11.1.1, Rust (`rust-toolchain.toml` for the root workspace and `apps/desktop-gpui/rust-toolchain.toml` for the desktop app), and [process-compose](https://f1bonacc1.github.io/process-compose/installation/) 1.122.0 or later (`brew install process-compose` on macOS). Apple Silicon Macs also need Xcode with its Metal Toolchain component to compile the MLX shader library (Xcode 26 and later: `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild -downloadComponent MetalToolchain`); the Command Line Tools alone are not enough. On Debian or Ubuntu, the repository can install the required toolchains and system packages:
+You need Node.js 22 or later, pnpm 11.1.1, Rust (`rust-toolchain.toml` for the root workspace and `apps/desktop/rust-toolchain.toml` for the desktop app), and [process-compose](https://f1bonacc1.github.io/process-compose/installation/) 1.122.0 or later (`brew install process-compose` on macOS). Apple Silicon Macs also need Xcode with its Metal Toolchain component to compile the MLX shader library (Xcode 26 and later: `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild -downloadComponent MetalToolchain`); the Command Line Tools alone are not enough. On Debian or Ubuntu, the repository can install the required toolchains and system packages:
 
 ```bash
 bash scripts/setup-linux.sh
@@ -227,7 +285,7 @@ Either way, it's yours.
 Pull requests and docs fixes are welcome.
 
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
-- Report bugs on [Discord](https://anarlog.so/discord).
+- Report bugs in [GitHub Issues](https://github.com/fastrepl/anarlog/issues), and ask questions or share ideas in [GitHub Discussions](https://github.com/fastrepl/anarlog/discussions).
 - Join the community on Discord or [r/anarlog](https://www.reddit.com/r/anarlog/).
 
 Contributions outside `enterprise/` are distributed under the MIT license.

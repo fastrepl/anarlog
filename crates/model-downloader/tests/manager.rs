@@ -456,3 +456,110 @@ async fn delete_not_downloaded_returns_error() {
 
     assert!(matches!(result, Err(Error::ModelNotDownloaded(_))));
 }
+
+#[derive(Clone)]
+struct GatedFinalizeModel {
+    inner: TestModel,
+    gate: Arc<std::sync::Barrier>,
+    finalize_fails: bool,
+}
+
+impl DownloadableModel for GatedFinalizeModel {
+    fn download_key(&self) -> String {
+        self.inner.download_key()
+    }
+
+    fn download_url(&self) -> Option<String> {
+        self.inner.download_url()
+    }
+
+    fn download_destination(&self, models_base: &Path) -> PathBuf {
+        self.inner.download_destination(models_base)
+    }
+
+    fn is_downloaded(&self, models_base: &Path) -> Result<bool, Error> {
+        self.inner.is_downloaded(models_base)
+    }
+
+    fn finalize_download(&self, _downloaded_path: &Path, _models_base: &Path) -> Result<(), Error> {
+        self.gate.wait();
+        self.gate.wait();
+        if self.finalize_fails {
+            return Err(Error::OperationFailed("finalize failed".into()));
+        }
+        Ok(())
+    }
+
+    fn delete_downloaded(&self, models_base: &Path) -> Result<(), Error> {
+        self.inner.delete_downloaded(models_base)
+    }
+}
+
+impl ModelDownloaderRuntime<GatedFinalizeModel> for TestRuntime {
+    fn models_base(&self) -> Result<PathBuf, Error> {
+        Ok(self.temp_dir.path().to_path_buf())
+    }
+
+    fn emit_progress(&self, model: &GatedFinalizeModel, status: DownloadStatus) {
+        self.progress_log
+            .lock()
+            .unwrap()
+            .push((model.download_key(), status));
+    }
+}
+
+async fn cancel_while_finalizing(finalize_fails: bool) -> (bool, Option<DownloadStatus>) {
+    let server = start_mock_server("/model.bin", b"fake weights".to_vec()).await;
+    let runtime = TestRuntime::new();
+    let manager = ModelDownloadManager::new(runtime.clone());
+    let gate = Arc::new(std::sync::Barrier::new(2));
+    let model = GatedFinalizeModel {
+        inner: TestModel::with_url("late_cancel", format!("{}/model.bin", server.uri())),
+        gate: gate.clone(),
+        finalize_fails,
+    };
+    let pass_gate = |gate: Arc<std::sync::Barrier>| {
+        tokio::task::spawn_blocking(move || {
+            gate.wait();
+        })
+    };
+
+    manager.download(&model).await.unwrap();
+    pass_gate(gate.clone()).await.unwrap();
+    let cancel = tokio::spawn({
+        let manager = manager.clone();
+        let model = model.clone();
+        async move { manager.cancel_download(&model).await }
+    });
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while manager.is_downloading(&model).await {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("cancel did not take the download out of the registry");
+    pass_gate(gate).await.unwrap();
+
+    assert!(cancel.await.unwrap().unwrap());
+    let installed = manager.is_downloaded(&model).await.unwrap();
+    (installed, runtime.progress_statuses().last().cloned())
+}
+
+#[tokio::test]
+async fn cancel_after_the_transfer_finishes_keeps_the_completed_status() {
+    assert_eq!(
+        cancel_while_finalizing(false).await,
+        (true, Some(DownloadStatus::Completed))
+    );
+}
+
+#[tokio::test]
+async fn a_failure_after_cancel_reports_the_cancel() {
+    assert_eq!(
+        cancel_while_finalizing(true).await,
+        (
+            false,
+            Some(DownloadStatus::Failed("Download cancelled".into()))
+        )
+    );
+}

@@ -1,11 +1,59 @@
-import { Pressable, StyleSheet } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 
-import { ControlSize, CornerCurve, Radius } from "@/constants/theme";
+import { ControlSize, CornerCurve, Radius, Spacing } from "@/constants/theme";
 import { createStyleHook, useColors } from "@/settings/theme-provider";
 
 import { useGlass } from "./glass";
-import { GlassIconButton } from "./glass-controls";
+import { GlassIconButton, GlassIconButtonGroup } from "./glass-controls";
 import { NativeIcon, type NativeIconName } from "./native-icon";
+
+type IconButtonProps = {
+  accessibilityLabel: string;
+  disabled?: boolean;
+  icon: NativeIconName;
+  iconSize?: number;
+  onPress: () => void;
+  testID?: string;
+  tone?: "default" | "muted" | "destructive";
+};
+
+function toneColor(
+  Colors: ReturnType<typeof useColors>,
+  tone: IconButtonProps["tone"],
+) {
+  return tone === "destructive"
+    ? Colors.destructive
+    : tone === "muted"
+      ? Colors.muted
+      : Colors.ink;
+}
+
+export function GlassIconButtons({ buttons }: { buttons: IconButtonProps[] }) {
+  const styles = useStyles();
+  const glass = useGlass();
+  const Colors = useColors();
+
+  if (glass) {
+    return (
+      <GlassIconButtonGroup
+        buttons={buttons.map((button) => ({
+          ...button,
+          color: toneColor(Colors, button.tone),
+          disabled: button.disabled ?? false,
+          iconSize: button.iconSize ?? 20,
+        }))}
+      />
+    );
+  }
+
+  return (
+    <View style={styles.group}>
+      {buttons.map((button) => (
+        <IconButton key={button.accessibilityLabel} {...button} />
+      ))}
+    </View>
+  );
+}
 
 export function IconButton({
   accessibilityLabel,
@@ -16,25 +64,11 @@ export function IconButton({
   testID,
   tone = "default",
   variant = "ghost",
-}: {
-  accessibilityLabel: string;
-  disabled?: boolean;
-  icon: NativeIconName;
-  iconSize?: number;
-  onPress: () => void;
-  testID?: string;
-  tone?: "default" | "muted" | "destructive";
-  variant?: "ghost" | "surface" | "glass";
-}) {
+}: IconButtonProps & { variant?: "ghost" | "surface" | "glass" }) {
   const styles = useStyles();
   const Colors = useColors();
   const glass = useGlass();
-  const color =
-    tone === "destructive"
-      ? Colors.destructive
-      : tone === "muted"
-        ? Colors.muted
-        : Colors.ink;
+  const color = toneColor(Colors, tone);
 
   if (variant === "glass" && glass) {
     return (
@@ -70,6 +104,10 @@ export function IconButton({
 }
 
 const useStyles = createStyleHook((Colors) => ({
+  group: {
+    flexDirection: "row",
+    gap: Spacing.xs,
+  },
   button: {
     width: ControlSize.default,
     height: ControlSize.default,

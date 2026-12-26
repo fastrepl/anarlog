@@ -35,10 +35,19 @@ name: Sign-in sheet
     commands:
       - assertNotVisible:
           id: sign-in-apple
-- swipe:
-    from:
-      id: sign-in-google
-    direction: DOWN
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - swipe:
+          from:
+            id: sign-in-google
+          direction: DOWN
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - back
 - extendedWaitUntil:
     notVisible:
       id: sign-in-google

@@ -1,5 +1,5 @@
 import { createFileRoute, Link, useHydrated } from "@tanstack/react-router";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { z } from "zod";
 
 import {
@@ -7,22 +7,30 @@ import {
   Clock,
   DownloadSimple,
 } from "@anlg/ui/components/icons";
+import { buttonVariants } from "@anlg/ui/components/ui/button";
 import { cn } from "@anlg/utils";
 
 import { Icon } from "@/components/icon";
+import { IphoneDownloadDialog } from "@/components/iphone-download-dialog";
 import { SiteFooter } from "@/components/site-footer";
 import { useExperiment } from "@/hooks/use-experiment";
+import { useIphoneDownloadAvailable } from "@/hooks/use-iphone-download-available";
 import { useMountEffect } from "@/hooks/useMountEffect";
 import { toAnalyticsToken } from "@/lib/analytics-sanitization";
-import { desktopDownloadSections, platformIcons } from "@/lib/download";
+import {
+  desktopDownloadSections,
+  detectDownloadPlatform,
+  iphoneDownload,
+  platformIcons,
+} from "@/lib/download";
 import { experimentProperties } from "@/lib/experiments";
+import { simpleIconsApple } from "@/lib/icons";
 import { getCanonicalUrl } from "@/lib/seo";
 import { useAnalytics } from "@/providers/posthog";
 
 const downloadSections = desktopDownloadSections;
 
-const downloadButtonClassName =
-  "items-center gap-1.5 rounded-full bg-[#181613] px-4 py-3 text-[13px] font-medium text-white sm:text-sm";
+const downloadButtonClassName = buttonVariants({ size: "lg" });
 
 const gridCellClassName =
   "border-color-subtle flex flex-col gap-7 border-b py-10 md:border-l md:px-9 md:[&:nth-child(3n+1)]:border-l-0 md:[&:nth-child(3n+1)]:pl-0 md:[&:nth-child(3n)]:pr-0";
@@ -49,6 +57,49 @@ export const Route = createFileRoute("/_view/download/")({
     ],
   }),
 });
+
+function IphoneDownloadActions({
+  showQr,
+  className,
+}: {
+  showQr: boolean;
+  className: string;
+}) {
+  const [qrOpen, setQrOpen] = useState(false);
+  const qrButtonRef = useRef<HTMLButtonElement>(null);
+
+  return (
+    <>
+      {showQr && (
+        <button
+          ref={qrButtonRef}
+          type="button"
+          onClick={() => setQrOpen(true)}
+          className={cn([downloadButtonClassName, className])}
+        >
+          <span>Show QR code</span>
+        </button>
+      )}
+      <a
+        href={iphoneDownload.url}
+        target="_blank"
+        rel="noreferrer"
+        aria-label={`${iphoneDownload.actionLabel}: ${iphoneDownload.label}`}
+        className={cn([downloadButtonClassName, className])}
+      >
+        {iphoneDownload.actionLabel}
+        <ArrowSquareOut size={16} aria-hidden="true" />
+      </a>
+      {showQr && (
+        <IphoneDownloadDialog
+          open={qrOpen}
+          onOpenChange={setQrOpen}
+          returnFocusRef={qrButtonRef}
+        />
+      )}
+    </>
+  );
+}
 
 const nextDevices = ["Dongle", "Pin"] as const;
 
@@ -100,7 +151,13 @@ function Component() {
     : {};
   const threeColumn = variant === "three-column";
   const search = Route.useSearch();
-  const client = useHydrated() ? search.client : undefined;
+  const hydrated = useHydrated();
+  const client = hydrated ? search.client : undefined;
+  const iphoneAvailable = useIphoneDownloadAvailable() && client !== "ios";
+  const onIphone =
+    hydrated &&
+    detectDownloadPlatform(navigator.userAgent, navigator.maxTouchPoints) ===
+      "ios";
 
   return (
     <main className="surface text-color min-h-screen">
@@ -192,6 +249,34 @@ function Component() {
                   </ul>
                 </div>
               ))}
+              {iphoneAvailable && (
+                <div
+                  className={cn([
+                    gridCellClassName,
+                    onIphone && "max-md:order-first",
+                  ])}
+                >
+                  <div className="flex flex-col gap-2">
+                    <h3 className="flex items-center gap-2.5 text-2xl leading-tight font-semibold tracking-tight">
+                      <Icon
+                        icon={simpleIconsApple}
+                        className="text-2xl"
+                        aria-hidden="true"
+                      />
+                      iPhone
+                    </h3>
+                    <p className="text-color text-sm">
+                      {iphoneDownload.channel}
+                    </p>
+                  </div>
+                  <div className="mt-auto flex flex-col gap-2">
+                    <IphoneDownloadActions
+                      showQr={!onIphone}
+                      className="flex w-full justify-between"
+                    />
+                  </div>
+                </div>
+              )}
               <div className={gridCellClassName}>
                 <h3 className="text-2xl leading-tight font-semibold tracking-tight">
                   Next?
@@ -327,6 +412,33 @@ function Component() {
                 </section>
               );
             })}
+            {iphoneAvailable && (
+              <section
+                aria-labelledby="iphone-downloads"
+                className={cn([onIphone && "order-first"])}
+              >
+                <h2
+                  id="iphone-downloads"
+                  className="mb-5 flex items-center gap-2.5 text-2xl leading-tight font-semibold tracking-tight"
+                >
+                  <Icon
+                    icon={simpleIconsApple}
+                    className="text-2xl"
+                    aria-hidden="true"
+                  />
+                  iPhone
+                </h2>
+                <div className="border-color-subtle flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-y px-1 py-5">
+                  <span className="font-medium">{iphoneDownload.channel}</span>
+                  <div className="flex flex-wrap gap-2">
+                    <IphoneDownloadActions
+                      showQr={!onIphone}
+                      className="inline-flex shrink-0 sm:px-5"
+                    />
+                  </div>
+                </div>
+              </section>
+            )}
           </div>
         )}
 

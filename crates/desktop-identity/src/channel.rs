@@ -83,7 +83,7 @@ mod tests {
             channel => format!("desktop.conf.{}.json", channel.name()),
         };
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../apps/desktop-gpui/packaging/config")
+            .join("../../apps/desktop/packaging/config")
             .join(file);
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap()
     }

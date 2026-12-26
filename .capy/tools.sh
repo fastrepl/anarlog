@@ -25,7 +25,7 @@ done
 
 # 3. Rust: the root rust-toolchain.toml and the desktop app's newer GPUI pin.
 rustup toolchain install
-(cd apps/desktop-gpui && rustup toolchain install)
+(cd apps/desktop && rustup toolchain install)
 
 # 4. doxxer, which the release workflows install for the doxxer.*.toml configs.
 command -v doxxer >/dev/null 2>&1 ||
@@ -96,4 +96,4 @@ for cli in "${!service_cli_keys[@]}"; do
 done
 printf '%-16s %s\n' process-compose "$(process-compose version --short 2>/dev/null | head -n1)"
 printf '%-16s %s\n' dasel "$(dasel version 2>/dev/null | head -n1)"
-printf '%-16s %s\n' rustc-desktop "$(cd apps/desktop-gpui && rustc --version)"
+printf '%-16s %s\n' rustc-desktop "$(cd apps/desktop && rustc --version)"

@@ -144,10 +144,6 @@ impl RealtimeSttAdapter for DashScopeStreamingAdapter {
         api_key.and_then(|k| Provider::DashScope.build_auth_header(k))
     }
 
-    fn fork_session(&self) -> Self {
-        Self::default()
-    }
-
     fn initial_response_type(&self) -> Option<&'static str> {
         Some("task-started")
     }

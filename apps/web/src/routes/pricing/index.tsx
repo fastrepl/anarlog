@@ -64,10 +64,10 @@ function PricingPage() {
             </p>
 
             <div className="relative left-1/2 mt-8 w-[100cqw] max-w-[1100px] -translate-x-1/2 px-5 md:px-8">
-              <div className="overflow-x-auto rounded-3xl border border-[#eadfce] [corner-shape:round]">
-                <table className="w-full min-w-[760px] border-collapse text-left text-sm">
+              <div className="border-border-subtle bg-surface overflow-x-auto rounded-3xl border">
+                <table className="w-full min-w-[760px] border-separate border-spacing-0 text-left text-sm">
                   <thead>
-                    <tr className="border-b border-[#eadfce]">
+                    <tr>
                       <Th sticky>Tool</Th>
                       <Th>Recording and processing</Th>
                       <Th>Free plan or trial</Th>
@@ -129,8 +129,8 @@ function Th({
     <th
       scope="col"
       className={cn([
-        "bg-[#fffaf0] px-4 py-3 text-xs font-semibold whitespace-nowrap text-[#756b5d]",
-        sticky && "sticky left-0 z-10",
+        "border-b border-[#eadfce] bg-[#fffaf0] px-4 py-3 text-xs font-semibold whitespace-nowrap text-[#756b5d]",
+        sticky && "sticky left-0 z-10 border-r",
       ])}
     >
       {children}
@@ -138,19 +138,17 @@ function Th({
   );
 }
 
+const cellBorder = "border-b border-[#eadfce] group-last:border-b-0";
+
 function Row({ row, highlight }: { row: ComparisonRow; highlight?: boolean }) {
   const isInternal = row.url.startsWith("/");
 
   return (
-    <tr
-      className={cn([
-        "border-b border-[#f0e7d8] last:border-b-0",
-        highlight && "bg-[#fff8e6]",
-      ])}
-    >
+    <tr className={cn(["group", highlight && "bg-[#fff8e6]"])}>
       <td
         className={cn([
-          "sticky left-0 z-10 px-4 py-3 whitespace-nowrap",
+          cellBorder,
+          "sticky left-0 z-10 border-r px-4 py-3 whitespace-nowrap",
           highlight ? "bg-[#fff8e6]" : "bg-white",
         ])}
       >
@@ -184,7 +182,7 @@ function Row({ row, highlight }: { row: ComparisonRow; highlight?: boolean }) {
           )}
         </div>
       </td>
-      <td className="text-color px-4 py-3 align-top">
+      <td className={cn([cellBorder, "text-color px-4 py-3 align-top"])}>
         {row.capture}
         {row.captureSourceUrl ? (
           <a
@@ -197,8 +195,12 @@ function Row({ row, highlight }: { row: ComparisonRow; highlight?: boolean }) {
           </a>
         ) : null}
       </td>
-      <td className="text-color px-4 py-3 align-top">{row.freeTier}</td>
-      <td className="text-color px-4 py-3 align-top">{row.paidPlan}</td>
+      <td className={cn([cellBorder, "text-color px-4 py-3 align-top"])}>
+        {row.freeTier}
+      </td>
+      <td className={cn([cellBorder, "text-color px-4 py-3 align-top"])}>
+        {row.paidPlan}
+      </td>
     </tr>
   );
 }

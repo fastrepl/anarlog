@@ -1,0 +1,387 @@
+mod input;
+mod platform;
+
+use std::{
+    cell::RefCell,
+    path::PathBuf,
+    rc::Rc,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU32, Ordering},
+    },
+};
+
+use gpui::{AnyWindowHandle, App, Application, Global, Pixels, Size, Window, px, size};
+
+pub use input::ZoomedInput;
+
+pub const STEPS: [f32; 13] = [
+    0.5, 0.67, 0.75, 0.8, 0.9, 1., 1.1, 1.25, 1.5, 1.75, 2., 2.5, 3.,
+];
+pub const DEFAULT: f32 = 1.;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    In,
+    Out,
+    Reset,
+}
+
+pub fn step(current: f32, step: Step) -> f32 {
+    match step {
+        Step::Reset => DEFAULT,
+        Step::In => STEPS
+            .into_iter()
+            .find(|step| *step > current + 1e-6)
+            .unwrap_or(STEPS[STEPS.len() - 1]),
+        Step::Out => STEPS
+            .into_iter()
+            .rev()
+            .find(|step| *step < current - 1e-6)
+            .unwrap_or(STEPS[0]),
+    }
+}
+
+pub fn parse(raw: Option<&str>) -> f32 {
+    raw.and_then(|raw| raw.trim().parse::<f32>().ok())
+        .filter(|factor| factor.is_finite() && *factor > 0.)
+        .map_or(DEFAULT, |factor| {
+            factor.clamp(STEPS[0], STEPS[STEPS.len() - 1])
+        })
+}
+
+pub fn min_size(base: Size<Pixels>, factor: f32, work_area: Option<Size<Pixels>>) -> Size<Pixels> {
+    let scaled = base.map(|length| px((f32::from(length) * factor).round()));
+    match work_area {
+        Some(area) => size(
+            scaled.width.min(px(f32::from(area.width).floor())),
+            scaled.height.min(px(f32::from(area.height).floor())),
+        ),
+        None => scaled,
+    }
+}
+
+#[derive(Clone)]
+struct Factor(Arc<AtomicU32>);
+
+impl Factor {
+    fn new(factor: f32) -> Self {
+        Self(Arc::new(AtomicU32::new(factor.to_bits())))
+    }
+
+    fn get(&self) -> f32 {
+        f32::from_bits(self.0.load(Ordering::Relaxed))
+    }
+
+    fn set(&self, factor: f32) {
+        self.0.store(factor.to_bits(), Ordering::Relaxed);
+    }
+}
+
+type MinSizes = Rc<RefCell<Vec<(AnyWindowHandle, Size<Pixels>)>>>;
+
+pub struct Zoom {
+    factor: Factor,
+    min_sizes: MinSizes,
+    path: PathBuf,
+    write: Arc<Mutex<()>>,
+}
+
+impl Global for Zoom {}
+
+impl Zoom {
+    pub fn load(path: PathBuf) -> Self {
+        Self::load_or(path, None)
+    }
+
+    pub fn load_or(path: PathBuf, shipping: Option<String>) -> Self {
+        let saved = std::fs::read_to_string(&path).ok().or(shipping);
+        Self {
+            factor: Factor::new(parse(saved.as_deref())),
+            min_sizes: MinSizes::default(),
+            path,
+            write: Arc::default(),
+        }
+    }
+
+    pub fn application(&self) -> Application {
+        self.application_with_platform(gpui_platform::current_platform(false))
+    }
+
+    pub fn application_with_platform(&self, native: Rc<dyn gpui::Platform>) -> Application {
+        Application::with_platform(Rc::new(platform::ZoomPlatform::new(
+            native,
+            self.factor.clone(),
+            self.min_sizes.clone(),
+        )))
+    }
+}
+
+pub fn factor(cx: &App) -> f32 {
+    cx.try_global::<Zoom>()
+        .map_or(DEFAULT, |zoom| zoom.factor.get())
+}
+
+pub fn apply(direction: Step, cx: &mut App) {
+    set(step(factor(cx), direction), cx);
+}
+
+pub fn set(factor: f32, cx: &mut App) {
+    let Some(zoom) = cx.try_global::<Zoom>() else {
+        return;
+    };
+    if zoom.factor.get() == factor {
+        return;
+    }
+    zoom.factor.set(factor);
+    let (path, saved, write) = (zoom.path.clone(), zoom.factor.clone(), zoom.write.clone());
+    let min_sizes = zoom.min_sizes.clone();
+    cx.background_executor()
+        .spawn(async move {
+            let _write = write
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Err(error) = std::fs::write(&path, saved.get().to_string()) {
+                tracing::warn!(%error, "failed to save the zoom factor");
+            }
+        })
+        .detach();
+    cx.defer(move |cx| {
+        let factor = self::factor(cx);
+        let windows = cx.windows();
+        min_sizes
+            .borrow_mut()
+            .retain(|(handle, _)| windows.contains(handle));
+        for handle in windows {
+            let _ = handle.update(cx, |_, window, cx| {
+                window.bounds_changed(cx);
+                let base = min_sizes
+                    .borrow()
+                    .iter()
+                    .find_map(|(window, base)| (*window == handle).then_some(*base));
+                if let Some(base) = base {
+                    fit_min_size(window, base, factor, cx);
+                }
+            });
+        }
+    });
+}
+
+pub(crate) fn set_min_width(window: &mut Window, width: Pixels, cx: &App) -> Pixels {
+    let mut base = size(width, px(0.));
+    if let Some(zoom) = cx.try_global::<Zoom>()
+        && let Some((_, saved)) = zoom
+            .min_sizes
+            .borrow_mut()
+            .iter_mut()
+            .find(|(handle, _)| *handle == window.window_handle())
+    {
+        saved.width = width;
+        base = *saved;
+    }
+    apply_min_size(window, base, factor(cx), cx).width
+}
+
+fn apply_min_size(window: &mut Window, base: Size<Pixels>, factor: f32, cx: &App) -> Size<Pixels> {
+    let area = window
+        .display(cx)
+        .map(|display| display.visible_bounds().size);
+    let minimum = min_size(base, factor, area);
+    let native_scale = (window.scale_factor() / factor).max(1.0);
+    if let Err(error) = crate::platform::windows::set_min_size(window, minimum, native_scale) {
+        tracing::debug!(%error, "window minimum size is unchanged");
+    }
+    minimum.map(|length| length / factor)
+}
+
+fn fit_min_size(window: &mut Window, base: Size<Pixels>, factor: f32, cx: &App) {
+    let needed = apply_min_size(window, base, factor, cx);
+    if window.is_fullscreen() || window.is_maximized() {
+        return;
+    }
+    let viewport = window.viewport_size();
+    if viewport.width < needed.width || viewport.height < needed.height {
+        window.resize(size(
+            viewport.width.max(needed.width),
+            viewport.height.max(needed.height),
+        ));
+    }
+}
+
+pub fn window_size(content: Size<Pixels>, cx: &App) -> Size<Pixels> {
+    let factor = factor(cx);
+    content.map(|length| length * factor)
+}
+
+const WINDOW_CONTROLS_GUTTER: f32 = 84.;
+
+pub fn window_controls_gutter(cx: &App) -> Pixels {
+    if cfg!(target_os = "macos") {
+        px(WINDOW_CONTROLS_GUTTER / factor(cx))
+    } else {
+        px(8.)
+    }
+}
+
+pub fn sidebar_min_width(cx: &App) -> Pixels {
+    if cfg!(target_os = "macos") {
+        (window_controls_gutter(cx) + px(200. - WINDOW_CONTROLS_GUTTER)).max(px(200.))
+    } else {
+        px(200.)
+    }
+}
+
+pub fn window_controls_top(cx: &App) -> Pixels {
+    px((23. / factor(cx) - 14.).max(0.))
+}
+
+pub fn title_bar_height(cx: &App) -> Pixels {
+    let inset = window_controls_top(cx);
+    inset + inset + px(28.)
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Context, IntoElement, Render, TestAppContext, div};
+
+    use super::*;
+
+    #[test]
+    fn steps_through_shippings_factors_and_holds_at_the_ends() {
+        for (from, direction, expected) in [
+            (1., Step::In, 1.1),
+            (1., Step::Out, 0.9),
+            (3., Step::In, 3.),
+            (0.5, Step::Out, 0.5),
+            (2., Step::Reset, 1.),
+            (1.05, Step::In, 1.1),
+            (1.05, Step::Out, 1.),
+        ] {
+            assert_eq!(step(from, direction), expected, "{from} {direction:?}");
+        }
+        let mut factor = 1.;
+        for _ in 0..20 {
+            factor = step(factor, Step::In);
+        }
+        assert_eq!(factor, 3.);
+        for _ in 0..20 {
+            factor = step(factor, Step::Out);
+        }
+        assert_eq!(factor, 0.5);
+    }
+
+    #[test]
+    fn reads_only_positive_saved_factors_within_the_steps() {
+        for (saved, expected) in [
+            (None, 1.),
+            (Some("1.25"), 1.25),
+            (Some("bogus"), 1.),
+            (Some("-2"), 1.),
+            (Some("NaN"), 1.),
+            (Some("7"), 3.),
+        ] {
+            assert_eq!(parse(saved), expected, "{saved:?}");
+        }
+    }
+
+    #[test]
+    fn minimum_size_scales_but_stays_within_the_work_area() {
+        let base = size(px(500.), px(500.));
+        assert_eq!(min_size(base, 1.5, None), size(px(750.), px(750.)));
+        assert_eq!(
+            min_size(base, 3., Some(size(px(1440.), px(900.5)))),
+            size(px(1440.), px(900.))
+        );
+    }
+
+    struct Probe {
+        bounds_changes: usize,
+    }
+
+    impl Render for Probe {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+
+    fn probe(cx: &mut TestAppContext) -> gpui::WindowHandle<Probe> {
+        cx.add_window(|window, cx| {
+            cx.observe_window_bounds(window, |probe: &mut Probe, _, _| probe.bounds_changes += 1)
+                .detach();
+            Probe { bounds_changes: 0 }
+        })
+    }
+
+    #[gpui::test]
+    fn every_window_follows_a_change_and_the_next_launch_restores_it(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("zoom.json");
+        cx.update(|cx| cx.set_global(Zoom::load(path.clone())));
+        let (main, note) = (probe(cx), probe(cx));
+
+        cx.update(|cx| {
+            apply(Step::In, cx);
+            apply(Step::In, cx);
+        });
+        cx.run_until_parked();
+
+        assert_eq!(cx.update(|cx| factor(cx)), 1.25);
+        for window in [main, note] {
+            let changes = window
+                .update(cx, |probe, _, _| probe.bounds_changes)
+                .unwrap();
+            assert_eq!(changes, 2, "each step re-reads every window's geometry");
+        }
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "1.25");
+        assert_eq!(Zoom::load(path.clone()).factor.get(), 1.25);
+
+        cx.update(|cx| apply(Step::In, cx));
+        cx.update(|cx| apply(Step::Reset, cx));
+        cx.run_until_parked();
+        assert_eq!(Zoom::load(path).factor.get(), 1.);
+        let changes = main.update(cx, |probe, _, _| probe.bounds_changes).unwrap();
+        assert_eq!(changes, 4);
+    }
+
+    #[gpui::test]
+    fn a_zoom_step_fits_the_minimum_set_while_it_applies(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        cx.update(|cx| cx.set_global(Zoom::load(dir.path().join("zoom.json"))));
+        let window = cx.add_window(|window, cx| {
+            cx.observe_window_bounds(window, |_, window, cx| {
+                set_min_width(window, px(709.), cx);
+            })
+            .detach();
+            window.resize(size(px(500.), px(606.)));
+            Probe { bounds_changes: 0 }
+        });
+        cx.update(|cx| {
+            cx.global::<Zoom>()
+                .min_sizes
+                .borrow_mut()
+                .push((window.into(), size(px(500.), px(500.))));
+            apply(Step::Out, cx);
+        });
+        cx.run_until_parked();
+        let width = window
+            .update(cx, |_, window, _| window.bounds().size.width)
+            .unwrap();
+        assert!((f32::from(width) - 709.).abs() < 1., "{width:?}");
+    }
+
+    #[gpui::test]
+    fn holding_the_last_step_does_not_redraw(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("zoom.json");
+        std::fs::write(&path, "3").unwrap();
+        cx.update(|cx| cx.set_global(Zoom::load(path)));
+        let window = probe(cx);
+        cx.update(|cx| apply(Step::In, cx));
+        cx.run_until_parked();
+        assert_eq!(cx.update(|cx| factor(cx)), 3.);
+        let changes = window
+            .update(cx, |probe, _, _| probe.bounds_changes)
+            .unwrap();
+        assert_eq!(changes, 0);
+    }
+}

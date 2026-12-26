@@ -26,6 +26,10 @@ export const nativeIcons = {
     ios: "magnifyingglass",
     android: import("@expo/material-symbols/search.xml"),
   }),
+  settings: Icon.select({
+    ios: "gearshape",
+    android: import("@expo/material-symbols/settings.xml"),
+  }),
 } as const;
 
 export type NativeIconName = keyof typeof nativeIcons;

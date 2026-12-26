@@ -912,3 +912,41 @@ test("a live stream that ends in an archive with untranscribed audio leaves that
     { transcript_status: "processing", untranscribed_audio: true },
   );
 });
+
+test("an unexpected hosted socket close falls back with one failure, while Stop during the handshake closes the socket quietly", async () => {
+  fixture.session = session({
+    subscription_status: "active",
+    entitlements: ["hyprnote_pro"],
+  });
+  const updates = [];
+  const dropped = new SessionLiveTranscription("note-drop", 16000, 1, (u) =>
+    updates.push(u),
+  );
+  await settle();
+  const droppedSocket = fixture.sockets.at(-1);
+  droppedSocket.open();
+  droppedSocket.close();
+  dropped.sendAudio(new ArrayBuffer(16));
+  assert.deepEqual(
+    updates.map((update) => update.status),
+    ["live", "fallback"],
+  );
+  assert.equal(droppedSocket.sent.length, 0);
+  assert.equal(fixture.failures.length, 1);
+  assert.equal(await dropped.stop(), false);
+  assert.equal(fixture.failures.length, 1);
+
+  const pending = new SessionLiveTranscription("note-pending", 16000, 1, (u) =>
+    updates.push(u),
+  );
+  await settle();
+  const pendingSocket = fixture.sockets.at(-1);
+  pending.sendAudio(new ArrayBuffer(16));
+  assert.equal(await pending.stop(), false);
+  assert.equal(pendingSocket.readyState, 3);
+  pendingSocket.onopen?.();
+  assert.equal(pendingSocket.sent.length, 0);
+  assert.equal(updates.length, 2);
+  assert.equal(fixture.failures.length, 1);
+  assert.equal(fixture.listeners.size, 0);
+});

@@ -51,9 +51,7 @@ class AffectedRootCratesTests(unittest.TestCase):
 
     def test_files_outside_the_root_crates_test_nothing(self) -> None:
         self.assertEqual(
-            affected(
-                "apps/desktop-gpui/src/main.rs", "apps/api-docs/index.md", "README.md"
-            ),
+            affected("apps/desktop/src/main.rs", "apps/api-docs/index.md", "README.md"),
             [],
         )
 

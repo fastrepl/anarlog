@@ -238,6 +238,12 @@ enum StopReason {
     Finalize,
 }
 
+enum StreamState {
+    Receiving(Vec<mpsc::Sender<Vec<f32>>>),
+    Draining(StopReason),
+    Closed,
+}
+
 async fn handle_websocket(
     socket: axum::extract::ws::WebSocket,
     params: ListenParams,
@@ -256,14 +262,11 @@ async fn handle_websocket(
         .collect();
     match build_transcription_streams(total_channels, model.as_ref(), &languages, redemption_time) {
         Ok((audio_txs, mut stream)) => {
-            let mut audio_txs = audio_txs;
-            let mut stop_reason = None;
-            let mut receiving_input = true;
+            let mut state = StreamState::Receiving(audio_txs);
             let mut channel_audio_durations = vec![0.0_f64; total_channels];
-            let mut stream_closed = false;
 
-            while !stream_closed {
-                tokio::select! {
+            while !matches!(state, StreamState::Closed) {
+                state = tokio::select! {
                     _ = guard.cancelled() => {
                         tracing::info!("websocket_cancelled_by_new_connection");
                         break;
@@ -273,7 +276,7 @@ async fn handle_websocket(
                             Some(Ok((channel_idx, segment))) => {
                                 let channel_index = vec![channel_idx as i32, total_channels as i32];
                                 let channel = vec![channel_idx as u8];
-                                let transcript_kind = if stop_reason == Some(StopReason::Finalize) {
+                                let transcript_kind = if matches!(state, StreamState::Draining(StopReason::Finalize)) {
                                     TranscriptKind::Finalized
                                 } else {
                                     TranscriptKind::Confirmed
@@ -299,6 +302,7 @@ async fn handle_websocket(
                                 }).await {
                                     break;
                                 }
+                                continue;
                             }
                             Some(Err(error)) => {
                                 send_ws_best_effort(
@@ -312,24 +316,17 @@ async fn handle_websocket(
                                 .await;
                                 break;
                             }
-                            None => {
-                                stream_closed = true;
-                            }
+                            None => StreamState::Closed,
                         }
                     }
-                    message = ws_receiver.next(), if receiving_input => {
+                    message = ws_receiver.next(), if matches!(state, StreamState::Receiving(_)) => {
                         manager.keep_alive().await;
+                        let StreamState::Receiving(audio_txs) = &state else { unreachable!() };
 
-                        let Some(message) = message else {
-                            receiving_input = false;
-                            stop_reason.get_or_insert(StopReason::End);
-                            audio_txs.clear();
-                            continue;
-                        };
-
-                        let message = match message {
-                            Ok(message) => message,
-                            Err(error) => {
+                        let incoming = match message {
+                            None => Ok(IncomingMessage::Audio(AudioExtract::End)),
+                            Some(Ok(message)) => process_incoming_message(&message, params.channels.max(1)),
+                            Some(Err(error)) => {
                                 send_ws_best_effort(
                                     &mut ws_sender,
                                     &StreamResponse::ErrorResponse {
@@ -343,7 +340,7 @@ async fn handle_websocket(
                             }
                         };
 
-                        match process_incoming_message(&message, params.channels.max(1)) {
+                        match incoming {
                             Ok(IncomingMessage::Audio(AudioExtract::Mono(samples))) => {
                                 if samples.is_empty() {
                                     continue;
@@ -361,6 +358,7 @@ async fn handle_websocket(
                                     .await;
                                     break;
                                 }
+                                continue;
                             }
                             Ok(IncomingMessage::Audio(AudioExtract::Dual { ch0, ch1 })) => {
                                 if total_channels >= 2 {
@@ -394,24 +392,13 @@ async fn handle_websocket(
                                         break;
                                     }
                                 }
+                                continue;
                             }
-                            Ok(IncomingMessage::Audio(AudioExtract::End)) => {
-                                receiving_input = false;
-                                stop_reason.get_or_insert(StopReason::End);
-                                audio_txs.clear();
-                            }
-                            Ok(IncomingMessage::Audio(AudioExtract::Empty)) => {}
-                            Ok(IncomingMessage::Control(ControlMessage::KeepAlive)) => {}
-                            Ok(IncomingMessage::Control(ControlMessage::Finalize)) => {
-                                receiving_input = false;
-                                stop_reason = Some(StopReason::Finalize);
-                                audio_txs.clear();
-                            }
-                            Ok(IncomingMessage::Control(ControlMessage::CloseStream)) => {
-                                receiving_input = false;
-                                stop_reason.get_or_insert(StopReason::End);
-                                audio_txs.clear();
-                            }
+                            Ok(IncomingMessage::Audio(AudioExtract::End)) => StreamState::Draining(StopReason::End),
+                            Ok(IncomingMessage::Audio(AudioExtract::Empty)) => continue,
+                            Ok(IncomingMessage::Control(ControlMessage::KeepAlive)) => continue,
+                            Ok(IncomingMessage::Control(ControlMessage::Finalize)) => StreamState::Draining(StopReason::Finalize),
+                            Ok(IncomingMessage::Control(ControlMessage::CloseStream)) => StreamState::Draining(StopReason::End),
                             Err(error) => {
                                 send_ws_best_effort(
                                     &mut ws_sender,
@@ -426,10 +413,10 @@ async fn handle_websocket(
                             }
                         }
                     }
-                }
+                };
             }
 
-            if stream_closed {
+            if matches!(state, StreamState::Closed) {
                 let total_duration = channel_audio_durations.into_iter().fold(0.0_f64, f64::max);
                 send_ws_best_effort(
                     &mut ws_sender,

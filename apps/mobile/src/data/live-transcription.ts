@@ -129,6 +129,16 @@ type NativeWebSocketConstructor = new (
   options?: { headers?: Record<string, string> },
 ) => WebSocket;
 
+type Live =
+  | { status: "fallback"; socket?: WebSocket }
+  | {
+      status: "connecting" | "live";
+      stopping: boolean;
+      socket?: WebSocket;
+      native?: ProviderLiveTranscriptionLike;
+      finalize?: (outcome: "acknowledged" | "closed" | "timeout") => void;
+    };
+
 function liveUrl(
   sampleRate: number,
   channels: number,
@@ -154,10 +164,8 @@ export class SessionLiveTranscription {
 
   private provider = "anarlog";
   private model = "cloud";
-  private native: ProviderLiveTranscriptionLike | null = null;
+  private live: Live = { status: "connecting", stopping: false };
   private connectAbort = new AbortController();
-  private socket: WebSocket | null = null;
-  private status: LiveTranscriptionStatus = "connecting";
   private queuedAudio: ArrayBuffer[] = [];
   private queuedAudioBytes = 0;
   private wordsById = new Map<string, LiveTranscriptWord>();
@@ -167,7 +175,6 @@ export class SessionLiveTranscription {
   private readonly startedAtMs: number;
   private readonly resuming: boolean;
   private writeChain = Promise.resolve();
-  private stopping = false;
   private stopPromise: Promise<boolean> | null = null;
   private connectPromise: Promise<void>;
   private keepAliveTimer: ReturnType<typeof setInterval> | null = null;
@@ -176,9 +183,6 @@ export class SessionLiveTranscription {
   private unsubscribeAuth: (() => void) | null = null;
   private unsubscribePrivacy: (() => void) | null = null;
   private recipientKey: string | null = null;
-  private finalizeResolve:
-    | ((outcome: "acknowledged" | "closed" | "timeout") => void)
-    | null = null;
 
   constructor(
     sessionId: string,
@@ -199,9 +203,10 @@ export class SessionLiveTranscription {
     return this.inserted && this.wordsById.size > 0;
   }
 
-  private setStatus(status: LiveTranscriptionStatus, text = "") {
-    this.status = status;
-    this.onUpdate({ status, text });
+  private enter(next: Live) {
+    const emit = next.status !== this.live.status;
+    this.live = next;
+    if (emit) this.onUpdate({ status: next.status, text: "" });
   }
 
   private async connect(sampleRate: number, channels: number) {
@@ -229,7 +234,7 @@ export class SessionLiveTranscription {
       }
       const preferences = await readPreferences();
       const accountId = auth?.data.session?.user.id ?? null;
-      if (this.stopping || this.status === "fallback") return;
+      if (this.connectAbort.signal.aborted) return;
       this.unsubscribePrivacy = subscribePrivacyPreferences(() => {
         if (
           !hasAiRecipientConsent(
@@ -265,7 +270,6 @@ export class SessionLiveTranscription {
         return;
       }
       if (
-        this.stopping ||
         this.connectAbort.signal.aborted ||
         !hasAiRecipientConsent(
           getPrivacyPreferences().aiConsentedRecipients,
@@ -307,7 +311,7 @@ export class SessionLiveTranscription {
         }
         const { startProviderLiveTranscription } =
           await import("@anlg/mobile-bridge");
-        if (this.stopping || this.connectAbort.signal.aborted) return;
+        if (this.connectAbort.signal.aborted) return;
         const native = await startProviderLiveTranscription(
           JSON.stringify({
             provider: provider.provider,
@@ -340,17 +344,12 @@ export class SessionLiveTranscription {
           getPrivacyPreferences().aiConsentedRecipients,
           recipient.key,
         );
-        if (
-          this.stopping ||
-          this.connectAbort.signal.aborted ||
-          !stillConsented
-        ) {
+        if (this.connectAbort.signal.aborted || !stillConsented) {
           native.cancel();
           if (!stillConsented) this.fallBack();
           return;
         }
-        this.native = native;
-        this.setStatus("live");
+        this.enter({ status: "live", stopping: false, native });
         const queued = new Uint8Array(this.queuedAudioBytes);
         let offset = 0;
         for (const buffer of this.queuedAudio) {
@@ -369,7 +368,7 @@ export class SessionLiveTranscription {
       }
       this.updateBilling(token);
       const usageData = await usageDataHeaders();
-      if (this.stopping || this.connectAbort.signal.aborted) return;
+      if (this.connectAbort.signal.aborted) return;
 
       const Socket = WebSocket as unknown as NativeWebSocketConstructor;
       const socket = new Socket(
@@ -387,8 +386,7 @@ export class SessionLiveTranscription {
         );
         if (
           !this.checkTrial() ||
-          this.stopping ||
-          this.status === "fallback" ||
+          this.connectAbort.signal.aborted ||
           !stillConsented
         ) {
           if (!stillConsented) {
@@ -398,7 +396,7 @@ export class SessionLiveTranscription {
           }
           return;
         }
-        this.setStatus("live");
+        this.enter({ status: "live", stopping: false, socket });
         for (const buffer of this.queuedAudio) socket.send(buffer);
         this.queuedAudio = [];
         this.queuedAudioBytes = 0;
@@ -417,29 +415,29 @@ export class SessionLiveTranscription {
       };
       socket.onclose = () => {
         this.clearKeepAlive();
-        this.finalizeResolve?.("closed");
-        if (!this.stopping && this.status !== "fallback") {
+        if (this.live.status === "fallback") return;
+        this.live.finalize?.("closed");
+        if (!this.live.stopping) {
           this.fail(
             new Error("Live transcription socket closed unexpectedly"),
             "socket_closed",
           );
-        } else if (!this.stopping) {
-          this.clearPrivacySubscription();
         }
       };
-      this.socket = socket;
+      this.enter({ status: "connecting", stopping: false, socket });
     } catch {
-      if (this.stopping || this.connectAbort.signal.aborted) return;
+      if (this.connectAbort.signal.aborted) return;
       this.fail(new Error("Live transcription could not connect"), "connect");
     }
   }
 
   sendAudio(buffer: ArrayBuffer) {
-    if (!this.checkTrial() || this.status === "fallback" || this.stopping)
+    const live = this.live;
+    if (!this.checkTrial() || live.status === "fallback" || live.stopping)
       return;
-    if (this.native) {
+    if (live.native) {
       try {
-        this.native.sendAudio(buffer);
+        live.native.sendAudio(buffer);
       } catch {
         this.fail(
           new Error("Live transcription upload fell behind"),
@@ -448,16 +446,15 @@ export class SessionLiveTranscription {
       }
       return;
     }
-    const socket = this.socket;
-    if (socket?.readyState === WebSocket.OPEN) {
-      if (socket.bufferedAmount > MAX_SOCKET_BUFFERED_BYTES) {
+    if (live.socket?.readyState === WebSocket.OPEN) {
+      if (live.socket.bufferedAmount > MAX_SOCKET_BUFFERED_BYTES) {
         this.fail(
           new Error("Live transcription upload fell behind"),
           "backpressure",
         );
         return;
       }
-      socket.send(buffer);
+      live.socket.send(buffer);
       return;
     }
 
@@ -471,7 +468,7 @@ export class SessionLiveTranscription {
   }
 
   private handleMessage(message: string) {
-    if (this.status === "fallback") return;
+    if (this.live.status === "fallback") return;
     for (const event of parseHostedTranscriptionMessage(
       message,
       this.transcriptId,
@@ -482,11 +479,11 @@ export class SessionLiveTranscription {
         return;
       }
       if (event.type === "terminal" || event.type === "finalized") {
-        this.finalizeResolve?.("acknowledged");
+        this.live.finalize?.("acknowledged");
         continue;
       }
       if (event.type === "partial") {
-        this.onUpdate({ status: this.status, text: event.text });
+        this.onUpdate({ status: this.live.status, text: event.text });
         continue;
       }
 
@@ -501,7 +498,7 @@ export class SessionLiveTranscription {
       );
       for (const word of event.words) this.wordsById.set(word.id, word);
       for (const hint of event.hints) this.hintsById.set(hint.id, hint);
-      this.onUpdate({ status: this.status, text: "" });
+      this.onUpdate({ status: this.live.status, text: "" });
       this.persistDelta(event.words, replacedIds);
     }
   }
@@ -603,21 +600,21 @@ export class SessionLiveTranscription {
   }
 
   private fallBack() {
-    if (this.status === "fallback") return;
-    this.setStatus("fallback");
+    const live = this.live;
+    if (live.status === "fallback") return;
+    this.enter({ status: "fallback", socket: live.socket });
     this.clearKeepAlive();
     this.clearPrivacySubscription();
     this.queuedAudio = [];
     this.queuedAudioBytes = 0;
-    this.finalizeResolve?.("closed");
-    this.socket?.close();
+    live.finalize?.("closed");
+    live.socket?.close();
     this.connectAbort.abort();
-    this.native?.cancel();
-    this.native = null;
+    live.native?.cancel();
   }
 
   private fail(error: unknown, stage: string) {
-    if (this.status === "fallback") return;
+    if (this.live.status === "fallback") return;
     this.fallBack();
     captureOperationalError(error, {
       operation: "transcription_live",
@@ -637,11 +634,12 @@ export class SessionLiveTranscription {
   }
 
   private async performStop(): Promise<boolean> {
-    this.stopping = true;
-    if (!this.native) this.connectAbort.abort();
+    const live = this.live;
+    if (live.status !== "fallback") this.enter({ ...live, stopping: true });
+    if (live.status === "fallback" || !live.native) this.connectAbort.abort();
     await this.connectPromise;
     this.clearKeepAlive();
-    const socket = this.socket;
+    const socket = this.live.socket;
     let finalized = false;
     try {
       if (
@@ -653,14 +651,13 @@ export class SessionLiveTranscription {
       ) {
         this.fallBack();
       }
-      if (this.native && this.status !== "fallback") {
-        const native = this.native;
-        const completed = await native.finish();
-        native.cancel();
-        if (this.native === native) {
-          this.native = null;
-        }
-        if (this.status !== "live") {
+      const current = this.live;
+      if (current.status !== "fallback" && current.native) {
+        const completed = await current.native.finish();
+        current.native.cancel();
+        if (this.live.status !== "fallback")
+          this.enter({ ...this.live, native: undefined });
+        if (this.live.status !== "live") {
           finalized = false;
         } else if (!completed) {
           this.fail(
@@ -672,7 +669,7 @@ export class SessionLiveTranscription {
         }
       } else if (
         socket?.readyState === WebSocket.OPEN &&
-        this.status === "live"
+        current.status === "live"
       ) {
         let timer: ReturnType<typeof setTimeout> | undefined;
         let outcome: "acknowledged" | "closed" | "timeout";
@@ -680,22 +677,22 @@ export class SessionLiveTranscription {
           const finalizeWait = new Promise<
             "acknowledged" | "closed" | "timeout"
           >((resolve) => {
-            this.finalizeResolve = resolve;
+            this.enter({ ...current, finalize: resolve });
             timer = setTimeout(() => resolve("timeout"), FINALIZE_TIMEOUT_MS);
           });
           socket.send(JSON.stringify({ type: "Finalize" }));
           outcome = await finalizeWait;
         } finally {
           clearTimeout(timer);
-          this.finalizeResolve = null;
+          if (this.live.status !== "fallback")
+            this.enter({ ...this.live, finalize: undefined });
         }
-        if (this.status === "live" && socket.readyState === WebSocket.OPEN) {
-          socket.send(JSON.stringify({ type: "CloseStream" }));
-          socket.close();
-        } else if (socket.readyState === WebSocket.OPEN) {
+        if (socket.readyState === WebSocket.OPEN) {
+          if (this.live.status === "live")
+            socket.send(JSON.stringify({ type: "CloseStream" }));
           socket.close();
         }
-        finalized = this.status === "live" && outcome === "acknowledged";
+        finalized = this.live.status === "live" && outcome === "acknowledged";
       } else {
         socket?.close();
       }
@@ -753,7 +750,7 @@ export class SessionLiveTranscription {
     const silentResumedContinuation =
       this.resuming && finalized && !this.inserted && this.wordsById.size === 0;
     const complete =
-      this.status === "live" && (hasWords || silentResumedContinuation);
+      this.live.status === "live" && (hasWords || silentResumedContinuation);
     if (complete && hasWords) {
       captureAnalytics("transcription_completed", {
         mode: "live",

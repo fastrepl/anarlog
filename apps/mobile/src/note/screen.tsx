@@ -32,6 +32,13 @@ import { VersionHistorySheet } from "@/components/version-history-sheet";
 import { Spacing, Typography } from "@/constants/theme";
 import { useNoteAttachments } from "@/data/note-attachment-catalog";
 import { pickAndCatalogNoteAttachment } from "@/data/note-attachments";
+import {
+  useMoveSessionHome,
+  useNoteHomes,
+  useSessionNoteHome,
+  useShowNoteHomes,
+} from "@/data/note-homes";
+import { rememberRecentSession } from "@/data/recent-sessions";
 import { deleteSession, useSessionDetail } from "@/data/session";
 import { sessionView, type SessionViewSelection } from "@/data/session-view";
 import {
@@ -47,6 +54,13 @@ import { createStyleHook, useColors } from "@/settings/theme-provider";
 
 import { BodyEditor } from "./body-editor";
 import { NoteFiles } from "./note-files";
+import {
+  keepOnDeviceConfirmation,
+  moveRefusals,
+  NoteHomeChip,
+  noteHomeMoveLabel,
+} from "./note-home";
+import { visibleNoteHome } from "./note-home-access";
 import { NoteSummary } from "./note-summary";
 import { NoteTabs } from "./note-tabs";
 import {
@@ -73,6 +87,11 @@ export function NoteScreen({
     auth.session?.user.id ?? null,
   );
   const noteAttachments = useNoteAttachments(id);
+  const showHomes = useShowNoteHomes();
+  const signedIn = Boolean(auth.session) && !auth.bypass;
+  const homes = useNoteHomes(signedIn);
+  const noteHome = useSessionNoteHome(id, signedIn);
+  const moveHome = useMoveSessionHome(id);
   const transcriptState = useSessionHasTranscript(id);
   const audio = useNoteAudio(id, transcriptState.data === true);
   const {
@@ -126,6 +145,14 @@ export function NoteScreen({
     !data.summary &&
     !hasRecordingHistory &&
     noteAttachments.length === 0;
+  const currentHome = visibleNoteHome(noteHome.data, {
+    signedIn,
+    pro: showHomes,
+  });
+  const moveTarget =
+    currentHome && !active
+      ? (homes.data?.find((home) => home.kind !== currentHome.kind) ?? null)
+      : null;
 
   const startListeningWithConsent = async (
     mode: NoteAutoListenMode = "prompt",
@@ -156,6 +183,10 @@ export function NoteScreen({
   useMountEffect(() => {
     mountedRef.current = true;
     captureAnalytics("note_opened", { entry_point: "mobile_note" });
+    void rememberRecentSession(id, auth.session?.user.id ?? null).catch(
+      (error) =>
+        captureOperationalError(error, { operation: "recent_session_save" }),
+    );
     if (autoListen) {
       void startListeningWithConsent(autoListen, true);
     }
@@ -235,6 +266,30 @@ export function NoteScreen({
         operation: "session_delete",
         tags: { entry_point: "mobile_note" },
       });
+    }
+  };
+
+  const handleMoveHome = async () => {
+    if (!moveTarget || moveHome.isPending) return;
+    if (
+      moveTarget.kind === "device" &&
+      !(await confirmDestructive(
+        keepOnDeviceConfirmation.title,
+        keepOnDeviceConfirmation.action,
+        keepOnDeviceConfirmation.message,
+      ))
+    ) {
+      return;
+    }
+    await flush();
+    try {
+      const result = await moveHome.mutateAsync(moveTarget.workspaceId);
+      if (result !== "moved") {
+        Alert.alert(moveRefusals[result].title, moveRefusals[result].message);
+      }
+    } catch (error) {
+      captureOperationalError(error, { operation: "note_home_move" });
+      Alert.alert("Couldn’t move this note", "Nothing was changed. Try again.");
     }
   };
 
@@ -356,6 +411,7 @@ export function NoteScreen({
             variant="glass"
           />
         </View>
+        {currentHome && <NoteHomeChip home={currentHome} />}
 
         {!isLoading && data ? (
           <NoteTabs
@@ -480,10 +536,17 @@ export function NoteScreen({
 
         <NoteActionsSheet
           hasRecordingHistory={hasRecordingHistory}
+          homeAction={
+            moveTarget && {
+              label: noteHomeMoveLabel(moveTarget.kind),
+              target: moveTarget.kind,
+            }
+          }
           listening={active}
           onClose={() => closeSheet("actions")}
           onDelete={() => void handleDelete()}
           onExport={() => void handleExport()}
+          onMoveHome={() => void handleMoveHome()}
           onSelectFolder={() => setSheet("folders")}
           onImportRecording={audio.importRecording}
           onStartListening={handleStartListening}

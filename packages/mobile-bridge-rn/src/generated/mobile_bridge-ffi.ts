@@ -357,6 +357,16 @@ interface NativeModuleInterface {
     recoveryKeyCode: Uint8Array,
     uniffi_out_err: UniffiRustCallStatus,
   ): Uint8Array;
+  ubrn_uniffi_mobile_bridge_fn_method_mobiledbbridge_list_note_homes(
+    uniffiSelf: bigint,
+    uniffi_out_err: UniffiRustCallStatus,
+  ): Uint8Array;
+  ubrn_uniffi_mobile_bridge_fn_method_mobiledbbridge_move_session_home(
+    uniffiSelf: bigint,
+    sessionId: Uint8Array,
+    workspaceId: Uint8Array,
+    uniffi_out_err: UniffiRustCallStatus,
+  ): Uint8Array;
   ubrn_uniffi_mobile_bridge_fn_method_mobiledbbridge_open_e2ee_device_enrollment(
     uniffiSelf: bigint,
     accountUserId: Uint8Array,
@@ -400,6 +410,16 @@ interface NativeModuleInterface {
     recipientPublicKey: Uint8Array,
     uniffi_out_err: UniffiRustCallStatus,
   ): Uint8Array;
+  ubrn_uniffi_mobile_bridge_fn_method_mobiledbbridge_session_note_home(
+    uniffiSelf: bigint,
+    sessionId: Uint8Array,
+    uniffi_out_err: UniffiRustCallStatus,
+  ): Uint8Array;
+  ubrn_uniffi_mobile_bridge_fn_method_mobiledbbridge_set_note_home_default(
+    uniffiSelf: bigint,
+    workspaceId: Uint8Array,
+    uniffi_out_err: UniffiRustCallStatus,
+  ): void;
   ubrn_uniffi_mobile_bridge_fn_method_mobiledbbridge_start_cloudsync(
     uniffiSelf: bigint,
     uniffi_out_err: UniffiRustCallStatus,
@@ -482,12 +502,16 @@ interface NativeModuleInterface {
   ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_inspect_e2ee_device_enrollment_approver(): number;
   ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_inspect_e2ee_device_enrollment_key(): number;
   ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_inspect_e2ee_recovery_key(): number;
+  ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_list_note_homes(): number;
+  ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_move_session_home(): number;
   ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_open_e2ee_device_enrollment(): number;
   ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_prepare_attachment_upload(): number;
   ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_prepare_e2ee_device_enrollment(): number;
   ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_read_attachment_upload_range(): number;
   ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_restore_attachment(): number;
   ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_seal_e2ee_device_enrollment(): number;
+  ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_session_note_home(): number;
+  ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_set_note_home_default(): number;
   ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_start_cloudsync(): number;
   ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_stop_cloudsync(): number;
   ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_subscribe(): number;

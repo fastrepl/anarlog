@@ -20,6 +20,22 @@ export type DownloadPlatform =
 
 export const appleSiliconDownloadUrl = getStableDownloadUrl("dmg-aarch64");
 export const appleIntelDownloadUrl = getStableDownloadUrl("dmg-x86_64");
+export const iphoneDownload = {
+  channel: "TestFlight beta",
+  label: "iPhone · TestFlight beta",
+  primaryLabel: "Join the iPhone beta",
+  description:
+    "Scan with your iPhone camera to join the Anarlog beta in TestFlight.",
+  actionLabel: "Open in TestFlight",
+  url: "https://testflight.apple.com/join/y7WJCXvG",
+  availableUntil: "2027-01-05T03:21:31Z",
+  paused: true,
+} as const;
+
+export function isIphoneDownloadAvailable(now: number) {
+  return now < Date.parse(iphoneDownload.availableUntil);
+}
+
 export const windowsStoreDownloadUrl =
   "https://apps.microsoft.com/detail/XPDLN196NKSW10";
 

@@ -14,6 +14,12 @@ export function GlassIconButton(_props: GlassIconButtonProps) {
   return null;
 }
 
+export function GlassIconButtonGroup(_props: {
+  buttons: GlassIconButtonProps[];
+}) {
+  return null;
+}
+
 export function GlassStartListeningButton(_props: { onPress: () => void }) {
   return null;
 }

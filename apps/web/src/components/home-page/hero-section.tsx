@@ -1,13 +1,17 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useHydrated } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 
 import { ArrowRight, CaretDown } from "@anlg/ui/components/icons";
+import { buttonVariants } from "@anlg/ui/components/ui/button";
 import { DancingSticks } from "@anlg/ui/components/ui/dancing-sticks";
 import { Spinner } from "@anlg/ui/components/ui/spinner";
 import { cn } from "@anlg/utils";
 
+import { textActionClassName } from "@/components/controls";
 import { Icon } from "@/components/icon";
+import { IphoneDownloadDialog } from "@/components/iphone-download-dialog";
 import { NotebookGrid } from "@/components/notebook-grid";
+import { useIphoneDownloadAvailable } from "@/hooks/use-iphone-download-available";
 import { useMotionInView } from "@/hooks/use-motion-in-view";
 import { useMountEffect } from "@/hooks/useMountEffect";
 import { toAnalyticsToken } from "@/lib/analytics-sanitization";
@@ -15,6 +19,7 @@ import {
   type DownloadPlatform,
   detectDownloadPlatform,
   getOrderedDownloadSections,
+  iphoneDownload,
 } from "@/lib/download";
 import {
   simpleIconsApple,
@@ -39,8 +44,8 @@ export function HeroSection({
 
   return (
     <section id="hero" className="isolate pt-6 text-left md:pt-10">
-      <div className="border-fg flex min-h-[80vh] flex-col rounded-lg border md:flex-row">
-        <div className="flex flex-col gap-2 px-4 pt-8 pb-8 md:w-1/2 md:px-6 md:pt-12 md:pr-8 md:pb-12 md:pl-12">
+      <div className="border-fg flex min-h-[80vh] flex-col rounded-lg border lg:min-h-[min(80vh,48rem)] lg:flex-row">
+        <div className="flex flex-col gap-2 px-4 pt-8 pb-8 md:px-6 md:pt-12 md:pr-8 md:pb-4 md:pl-12 lg:w-1/2 lg:justify-center lg:pb-12">
           <h1
             className="text-color break-words"
             style={{ fontSize: "clamp(1.5rem, 2rem + 3.2vw, 3.75rem)" }}
@@ -57,7 +62,7 @@ export function HeroSection({
               href="https://github.com/fastrepl/anarlog"
               target="_blank"
               rel="noopener noreferrer"
-              className="border-color-brand text-fg hover:bg-brand-dark flex h-12 items-center gap-2 rounded-full border px-6 text-sm whitespace-nowrap transition-colors hover:text-white sm:h-14 sm:px-8 sm:text-base"
+              className={buttonVariants({ variant: "outline", size: "hero" })}
             >
               <Icon
                 icon={simpleIconsGithub}
@@ -74,9 +79,12 @@ export function HeroSection({
             </a>
           </div>
         </div>
-        <div className="relative flex min-h-[480px] flex-col justify-end p-4 md:w-1/2 md:p-8">
+        <div className="relative flex min-h-[480px] flex-1 flex-col justify-end p-4 md:p-8 lg:w-1/2">
           <NotebookGrid className="absolute inset-4 md:inset-8" />
-          <div ref={demo} className="relative flex flex-col gap-3 p-3 md:p-6">
+          <div
+            ref={demo}
+            className="relative flex w-full flex-col gap-3 self-end p-3 md:max-w-[468px] md:p-6"
+          >
             <MarginNote />
             <HeroWorkflowDemo key={String(playing)} playing={playing} />
           </div>
@@ -319,22 +327,38 @@ function HeroWorkflowDemo({ playing }: { playing: boolean }) {
 function DownloadButton() {
   const { track } = useAnalytics();
   const [open, setOpen] = useState(false);
-  const [preferredPlatform, setPreferredPlatform] =
-    useState<DownloadPlatform>("macos");
+  const [iphoneOpen, setIphoneOpen] = useState(false);
+  const iphoneReturnFocusRef = useRef<HTMLElement | null>(null);
+  const preferredPlatform: DownloadPlatform = useHydrated()
+    ? detectDownloadPlatform(navigator.userAgent, navigator.maxTouchPoints)
+    : "macos";
   const containerRef = useRef<HTMLDivElement>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const iphoneAvailable = useIphoneDownloadAvailable();
   const orderedSections = getOrderedDownloadSections(preferredPlatform);
   const preferredSection = orderedSections[0];
-  const preferredDownload = preferredSection.downloads[0];
+  const preferredDownload =
+    preferredPlatform !== "ios"
+      ? preferredSection.downloads[0]
+      : iphoneAvailable
+        ? { name: iphoneDownload.label, url: iphoneDownload.url }
+        : { name: "All downloads", url: "/download/" };
   const preferredLabel =
-    preferredSection.platform === "macos"
-      ? `Download for ${preferredDownload.name}`
-      : `Download for ${preferredSection.name}`;
+    preferredPlatform !== "ios"
+      ? preferredSection.platform === "macos"
+        ? `Download for ${preferredDownload.name}`
+        : `Download for ${preferredSection.name}`
+      : iphoneAvailable
+        ? iphoneDownload.primaryLabel
+        : "View all downloads";
+  const primaryPlatform =
+    preferredPlatform === "ios" ? "ios" : preferredSection.platform;
+  const offerIphone =
+    iphoneAvailable &&
+    preferredPlatform !== "ios" &&
+    preferredPlatform !== "android";
 
   useMountEffect(() => {
-    setPreferredPlatform(
-      detectDownloadPlatform(navigator.userAgent, navigator.maxTouchPoints),
-    );
-
     const onPointerDown = (event: MouseEvent | TouchEvent) => {
       if (
         containerRef.current &&
@@ -358,87 +382,135 @@ function DownloadButton() {
   });
 
   return (
-    <div
-      ref={containerRef}
-      className="relative inline-flex h-12 text-sm whitespace-nowrap sm:h-14 sm:text-base"
-    >
-      <a
-        href={preferredDownload.url}
-        onClick={(event) =>
-          track(
-            "download_clicked",
-            {
-              platform: preferredSection.platform,
-              spec: toAnalyticsToken(preferredDownload.name),
-              source: "homepage",
-            },
-            event,
-          )
-        }
-        className="surface-dark inline-flex items-center gap-2 rounded-l-full pr-2 pl-4 text-white sm:pr-3 sm:pl-6"
-      >
-        {getPlatformIcon(preferredSection.platform, 16)}
-        <span>{preferredLabel}</span>
-      </a>
-      <button
-        type="button"
-        aria-label="Choose download platform"
-        aria-expanded={open}
-        aria-haspopup="menu"
-        onClick={() => setOpen((previous) => !previous)}
-        className="surface-dark inline-flex h-full cursor-pointer items-center rounded-r-full border-l border-white/15 pr-3 pl-2 text-white sm:pr-5 sm:pl-3"
-      >
-        <CaretDown size={17} weight="bold" aria-hidden="true" />
-      </button>
-      {open && (
-        <div
-          role="menu"
-          className="surface border-color-brand absolute top-[calc(100%+0.5rem)] left-0 z-30 w-72 max-w-[calc(100vw-2.5rem)] rounded-2xl border p-2 text-left text-sm shadow-[0_14px_40px_rgba(24,22,19,0.12)] transition-[translate,opacity] motion-safe:starting:-translate-y-1 motion-safe:starting:opacity-0"
-        >
-          {orderedSections.map((section) =>
-            section.downloads.map((download) => {
-              if (!download.showInMenu) return null;
-              if (download.url === preferredDownload.url) {
-                return null;
-              }
-
-              return (
-                <a
-                  key={download.url}
-                  href={download.url}
-                  role="menuitem"
-                  onClick={(event) => {
+    <div className="flex flex-col items-start gap-3">
+      <div ref={containerRef} className="relative inline-flex">
+        <div className="inline-flex items-center">
+          <a
+            href={preferredDownload.url}
+            onClick={
+              preferredPlatform === "ios"
+                ? undefined
+                : (event) =>
                     track(
                       "download_clicked",
                       {
-                        platform: section.platform,
-                        spec: toAnalyticsToken(download.name),
-                        source: "homepage_menu",
+                        platform: preferredSection.platform,
+                        spec: toAnalyticsToken(preferredDownload.name),
+                        source: "homepage",
                       },
                       event,
-                    );
-                    setOpen(false);
-                  }}
-                  className="text-color hover:surface-subtle flex items-center gap-3 rounded-full px-3.5 py-2.5 transition-colors"
-                >
-                  {getPlatformIcon(section.platform, 20)}
-                  <span>
-                    {getDownloadOptionLabel(section.platform, download.name)}
-                  </span>
-                </a>
-              );
-            }),
-          )}
-          <Link
-            to="/download/"
-            role="menuitem"
-            onClick={() => setOpen(false)}
-            className="text-color-muted hover:surface-subtle mt-1 flex items-center justify-between rounded-full px-3.5 py-2.5 transition-colors"
+                    )
+            }
+            className={buttonVariants({
+              size: "hero",
+              className:
+                "rounded-r-none pr-2 pl-4 focus-visible:z-10 sm:pr-3 sm:pl-6",
+            })}
           >
-            <span>View all downloads</span>
-            <ArrowRight size={15} weight="bold" aria-hidden="true" />
-          </Link>
+            {getPlatformIcon(primaryPlatform, 16)}
+            <span>{preferredLabel}</span>
+          </a>
+          <button
+            ref={menuButtonRef}
+            type="button"
+            aria-label="Choose download platform"
+            aria-expanded={open}
+            aria-haspopup="menu"
+            onClick={() => setOpen((previous) => !previous)}
+            className={buttonVariants({
+              size: "hero",
+              className:
+                "rounded-l-none border-l border-white/15 pr-3 pl-2 focus-visible:z-10 sm:pr-5 sm:pl-3",
+            })}
+          >
+            <CaretDown size={16} aria-hidden="true" />
+          </button>
         </div>
+        {open && (
+          <div
+            role="menu"
+            className="surface border-color-subtle absolute top-[calc(100%+0.5rem)] left-0 z-30 w-72 max-w-[calc(100vw-2.5rem)] rounded-[20px] border p-1.5 text-left text-sm shadow-[0_14px_40px_rgba(24,22,19,0.12)] transition-[translate,opacity] motion-safe:starting:-translate-y-1 motion-safe:starting:opacity-0"
+          >
+            {orderedSections.map((section) =>
+              section.downloads.map((download) => {
+                if (!download.showInMenu) return null;
+                if (download.url === preferredDownload.url) {
+                  return null;
+                }
+
+                return (
+                  <a
+                    key={download.url}
+                    href={download.url}
+                    role="menuitem"
+                    onClick={(event) => {
+                      track(
+                        "download_clicked",
+                        {
+                          platform: section.platform,
+                          spec: toAnalyticsToken(download.name),
+                          source: "homepage_menu",
+                        },
+                        event,
+                      );
+                      setOpen(false);
+                    }}
+                    className="text-color hover:bg-surface-subtle flex items-center gap-3 rounded-full px-3.5 py-2.5 transition-colors"
+                  >
+                    {getPlatformIcon(section.platform, 20)}
+                    <span>
+                      {getDownloadOptionLabel(section.platform, download.name)}
+                    </span>
+                  </a>
+                );
+              }),
+            )}
+            {offerIphone && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpen(false);
+                  iphoneReturnFocusRef.current = menuButtonRef.current;
+                  setIphoneOpen(true);
+                }}
+                className="text-color hover:bg-surface-subtle flex w-full cursor-pointer items-center gap-3 rounded-full px-3.5 py-2.5 text-left transition-colors"
+              >
+                {getPlatformIcon("ios", 20)}
+                <span>{iphoneDownload.label}</span>
+              </button>
+            )}
+            <Link
+              to="/download/"
+              role="menuitem"
+              onClick={() => setOpen(false)}
+              className="text-color-muted hover:bg-surface-subtle mt-1 flex items-center justify-between rounded-full px-3.5 py-2.5 transition-colors"
+            >
+              <span>View all downloads</span>
+              <ArrowRight size={16} aria-hidden="true" />
+            </Link>
+          </div>
+        )}
+      </div>
+      {offerIphone && (
+        <button
+          type="button"
+          onClick={(event) => {
+            iphoneReturnFocusRef.current = event.currentTarget;
+            setIphoneOpen(true);
+          }}
+          className={cn([textActionClassName, "px-1"])}
+        >
+          {getPlatformIcon("ios", 14)}
+          <span>{`Also on ${iphoneDownload.label}`}</span>
+        </button>
+      )}
+      {iphoneAvailable && (
+        <IphoneDownloadDialog
+          open={iphoneOpen}
+          onOpenChange={setIphoneOpen}
+          returnFocusRef={iphoneReturnFocusRef}
+        />
       )}
     </div>
   );
