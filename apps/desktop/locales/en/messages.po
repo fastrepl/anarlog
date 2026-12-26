@@ -1438,6 +1438,11 @@ msgstr "comment"
 msgid "Comment"
 msgstr "Comment"
 
+#. Noun: title of one comment in the list of comments on a shared note. English shows "Comment".
+#: src/product/cloud/panels.rs
+msgid "Comment entry"
+msgstr "Comment"
+
 #: src/session-sharing/comments.tsx
 msgid "Comment is too long."
 msgstr "Comment is too long."
@@ -2211,6 +2216,17 @@ msgstr "Earn free months"
 #: src/settings/dictionary/index.tsx
 #: src/sidebar/automations.tsx
 msgid "Edit"
+msgstr "Edit"
+
+#. Title of the Edit menu in the menu bar. English shows "Edit".
+#: src/application/chrome.rs
+#: src/native_events.rs
+msgid "Edit menu"
+msgstr "Edit"
+
+#. Noun: title of the page where a change proposed in chat is reviewed. English shows "Edit".
+#: src/workspace/navigation.rs
+msgid "Edit page title"
 msgstr "Edit"
 
 #: src/session/components/outer-header/metadata/date.tsx
@@ -4496,6 +4512,11 @@ msgstr "Restart"
 msgid "Restore"
 msgstr "Restore"
 
+#. Title-bar button on Windows and Linux that returns a maximized window to its previous size. Read by screen readers; the button shows only an icon. English shows "Restore".
+#: src/application/chrome.rs
+msgid "Restore window"
+msgstr "Restore"
+
 #: src/settings/general/billing.tsx
 msgid "Resume"
 msgstr "Resume"
@@ -6007,6 +6028,17 @@ msgstr "Version history"
 #: src/main/windows-title-bar.tsx
 #: src/settings/team/invitation-toast.tsx
 msgid "View"
+msgstr "View"
+
+#. Title of the View menu in the menu bar. English shows "View".
+#: src/application/chrome.rs
+#: src/native_events.rs
+msgid "View menu"
+msgstr "View"
+
+#. Noun: a saved, filtered list in another app such as Linear, shown on a link to it. English shows "View".
+#: src/editor/app_link.rs
+msgid "Saved view"
 msgstr "View"
 
 #: src/lock/gate.tsx

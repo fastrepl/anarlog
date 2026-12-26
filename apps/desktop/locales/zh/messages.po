@@ -1252,6 +1252,10 @@ msgstr "评论"
 msgid "Comment"
 msgstr "评论"
 
+#: src/product/cloud/panels.rs
+msgid "Comment entry"
+msgstr "评论"
+
 #: src/task/resource-view.tsx
 msgid "comments"
 msgstr "评论"
@@ -2009,6 +2013,15 @@ msgstr "赢取免费使用时长"
 #: src/settings/dictionary/index.tsx
 #: src/sidebar/automations.tsx
 msgid "Edit"
+msgstr "编辑"
+
+#: src/application/chrome.rs
+#: src/native_events.rs
+msgid "Edit menu"
+msgstr "编辑"
+
+#: src/workspace/navigation.rs
+msgid "Edit page title"
 msgstr "编辑"
 
 #: src/session/components/outer-header/metadata/date.tsx
@@ -4184,6 +4197,10 @@ msgstr "重启"
 msgid "Restore"
 msgstr "还原"
 
+#: src/application/chrome.rs
+msgid "Restore window"
+msgstr "还原"
+
 #: src/settings/general/billing.tsx
 msgid "Resume"
 msgstr "继续"
@@ -5607,6 +5624,15 @@ msgstr "版本历史"
 #: src/main/windows-title-bar.tsx
 #: src/settings/team/invitation-toast.tsx
 msgid "View"
+msgstr "显示"
+
+#: src/application/chrome.rs
+#: src/native_events.rs
+msgid "View menu"
+msgstr "显示"
+
+#: src/editor/app_link.rs
+msgid "Saved view"
 msgstr "显示"
 
 #: src/lock/gate.tsx

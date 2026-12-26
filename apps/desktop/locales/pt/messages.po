@@ -1995,6 +1995,15 @@ msgstr ""
 msgid "Edit"
 msgstr ""
 
+#: src/application/chrome.rs
+#: src/native_events.rs
+msgid "Edit menu"
+msgstr "Editar"
+
+#: src/workspace/navigation.rs
+msgid "Edit page title"
+msgstr "Editar"
+
 #: src/session/components/outer-header/metadata/date.tsx
 msgid "Edit date"
 msgstr ""
@@ -5571,6 +5580,15 @@ msgstr ""
 #: src/settings/team/invitation-toast.tsx
 msgid "View"
 msgstr ""
+
+#: src/application/chrome.rs
+#: src/native_events.rs
+msgid "View menu"
+msgstr "Visualizar"
+
+#: src/editor/app_link.rs
+msgid "Saved view"
+msgstr "Visualizar"
 
 #: src/lock/gate.tsx
 msgid "View Anarlog"

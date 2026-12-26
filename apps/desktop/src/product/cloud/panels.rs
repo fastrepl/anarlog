@@ -372,7 +372,7 @@ impl Core {
                     for comment in bounded_rows(&comments, 30)? {
                         rows.push(row(
                             &format!("comment:{}", text(comment, "comment_id")?),
-                            tr("Comment"),
+                            tr("Comment entry"),
                             text(comment, "body")?,
                         ));
                     }
