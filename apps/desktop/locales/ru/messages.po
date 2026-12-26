@@ -3282,6 +3282,10 @@ msgstr "Ежемесячно · ${monthlyPrice}/мес."
 msgid "More"
 msgstr "Ещё"
 
+#: src/product/insights.rs
+msgid "More activity"
+msgstr "Больше"
+
 #: src/imports/screen.tsx
 #: src/session-sharing/delivery-panel.tsx
 #: src/settings/crm/index.tsx
