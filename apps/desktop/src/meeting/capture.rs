@@ -895,6 +895,16 @@ impl State {
         active
     }
 
+    fn cancel_start(&mut self, session: &SessionId) -> bool {
+        if matches!(&self.lifecycle, Lifecycle::Preparing { session: s, .. } if s == session) {
+            return self.abandoned.insert(session.clone());
+        }
+        self.requested
+            .iter_mut()
+            .find(|request| &request.session == session)
+            .is_some_and(|request| !std::mem::replace(&mut request.abandoned, true))
+    }
+
     fn finalize(&mut self, active: ActiveCapture) {
         if self.abandoned.contains(&active.session) {
             self.finishing.push(active);
@@ -7275,6 +7285,13 @@ impl CaptureService {
             .try_send(Command::StopSessions(sessions, reply))
             .map_err(|_| ServiceError::Busy)?;
         Ok(receive)
+    }
+
+    pub fn cancel_start(&self, session: &SessionId) -> bool {
+        self.state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .cancel_start(session)
     }
 
     pub fn abandon_sessions(&self, sessions: &[SessionId]) -> Vec<SessionId> {

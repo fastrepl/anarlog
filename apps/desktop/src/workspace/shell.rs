@@ -1658,6 +1658,11 @@ impl WorkspaceView {
         answer
     }
 
+    fn can_record(&self, cx: &App) -> bool {
+        crate::meeting::live::LiveState::recording(cx)
+            .is_none_or(|recording| self.undo_offered(&recording))
+    }
+
     pub(crate) fn is_creating(&self) -> bool {
         self.creating.is_some() || self.starting.is_some() || self.pending_create.is_some()
     }
@@ -1706,8 +1711,7 @@ impl WorkspaceView {
         };
         let id = session.summary.id.clone();
         self.creating = Some(id.clone());
-        let recording = crate::meeting::live::LiveState::recording(cx);
-        if listen && recording.is_none_or(|recording| self.undo_offered(&recording)) {
+        if listen && self.can_record(cx) {
             self.starting = Some(id.clone());
         }
         let new_slot = self
@@ -1816,6 +1820,18 @@ impl WorkspaceView {
         if let Some(id) = self.starting.clone().filter(|id| ids.contains(id)) {
             self.start_answered(&id, cx);
         }
+    }
+
+    pub(crate) fn cancel_unsent_start(&mut self, cx: &mut Context<Self>) -> bool {
+        let can_record = self.can_record(cx);
+        if let Some((listen, ..)) = &mut self.pending_create {
+            return std::mem::take(listen) && can_record;
+        }
+        let Some(id) = self.starting.clone().filter(|_| self.creating.is_some()) else {
+            return false;
+        };
+        self.start_answered(&id, cx);
+        true
     }
 
     fn reload_held(&mut self, cx: &mut Context<Self>) {

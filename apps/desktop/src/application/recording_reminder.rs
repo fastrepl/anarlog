@@ -381,6 +381,7 @@ impl ApplicationView {
                             window,
                             cx,
                         );
+                        view.pending_start = None;
                     } else if record.is_none() {
                         view.status(
                             crate::i18n::t_resolved(
