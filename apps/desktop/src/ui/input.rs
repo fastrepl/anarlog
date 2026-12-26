@@ -1298,11 +1298,11 @@ impl EntityInputHandler for TextInput {
         let (bounds, line) = self.layout.as_ref()?;
         Some(Bounds::from_corners(
             point(
-                bounds.left() + self.single_line_x(line, self.buffer.utf8(range.start)),
+                bounds.left() + self.single_line_x(*bounds, line, self.buffer.utf8(range.start)),
                 bounds.top(),
             ),
             point(
-                bounds.left() + self.single_line_x(line, self.buffer.utf8(range.end)),
+                bounds.left() + self.single_line_x(*bounds, line, self.buffer.utf8(range.end)),
                 bounds.bottom(),
             ),
         ))
@@ -1709,11 +1709,11 @@ impl TextInput {
         origin
     }
 
-    fn single_line_x(&self, line: &ShapedLine, byte: usize) -> Pixels {
+    fn single_line_x(&self, bounds: Bounds<Pixels>, line: &ShapedLine, byte: usize) -> Pixels {
         if !self.buffer.text.is_empty() {
             line.x_for_index(byte)
         } else if is_rtl() {
-            line.width
+            line.width.min((bounds.size.width - px(2.)).max(px(1.)))
         } else {
             px(0.)
         }
@@ -1739,8 +1739,8 @@ impl TextInput {
                     .as_ref()
                     .is_some_and(|caret| caret.read(cx).visible(window)))
         {
-            let left = self.single_line_x(&line, selected.start);
-            let right = self.single_line_x(&line, selected.end);
+            let left = self.single_line_x(bounds, &line, selected.start);
+            let right = self.single_line_x(bounds, &line, selected.end);
             window.paint_quad(fill(
                 Bounds::new(
                     point(origin.x + left, bounds.top()),
@@ -2955,6 +2955,16 @@ mod tests {
             assert!(line.width > px(0.));
             let caret = this.bounds_for_range(0..0, bounds, window, cx).unwrap();
             assert_eq!(caret.left(), bounds.left() + line.width);
+        });
+        input.update(cx, |this, cx| {
+            this.placeholder = "names and terms ".repeat(20);
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        input.update_in(cx, |this, window, cx| {
+            let bounds = this.layout.as_ref().unwrap().0;
+            let caret = this.bounds_for_range(0..0, bounds, window, cx).unwrap();
+            assert_eq!(caret.left(), px(285.));
         });
         cx.update(|_, cx| crate::i18n::set_locale("en", cx));
     }
