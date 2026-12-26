@@ -6,7 +6,7 @@ mod schema;
 mod sentry;
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -22,10 +22,8 @@ pub use reason::{
 #[cfg(test)]
 pub(crate) use sentry::tests::{capture_sanitized, fingerprints};
 
-static CRASH_REPORTING_ENABLED: AtomicBool = AtomicBool::new(false);
-static TELEMETRY_ENABLED: AtomicBool = AtomicBool::new(false);
-static TELEMETRY_REVOKED: AtomicBool = AtomicBool::new(false);
-static CRASH_REPORTING_REVOKED: AtomicBool = AtomicBool::new(false);
+static TELEMETRY: AtomicU8 = AtomicU8::new(Consent::Off as u8);
+static CRASH: AtomicU8 = AtomicU8::new(Consent::Off as u8);
 static CRASH_REPORTING_FOLLOWS_TELEMETRY: AtomicBool = AtomicBool::new(true);
 static PROCESS_START: LazyLock<Instant> = LazyLock::new(Instant::now);
 
@@ -37,10 +35,24 @@ pub fn app_start_ms() -> u64 {
     PROCESS_START.elapsed().as_millis() as u64
 }
 
-pub fn set_telemetry_enabled(enabled: bool) {
-    TELEMETRY_ENABLED.store(enabled, Ordering::SeqCst);
-    anlg_host::set_usage_data_shared(enabled);
+#[derive(Clone, Copy, PartialEq)]
+enum Consent {
+    Off,
+    On,
+    Revoked,
+}
+
+fn transition(consent: &AtomicU8, to: Consent, saved: bool) {
+    let _ = consent.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |from| {
+        (to == Consent::Revoked || saved == (from == Consent::Revoked as u8)).then_some(to as u8)
+    });
     sentry::refresh_session();
+}
+
+pub fn set_telemetry_enabled(enabled: bool) {
+    let to = if enabled { Consent::On } else { Consent::Off };
+    anlg_host::set_usage_data_shared(enabled);
+    transition(&TELEMETRY, to, false);
     if enabled {
         analytics::sync_identity();
         analytics::sync_settings_properties_if_pending();
@@ -48,55 +60,43 @@ pub fn set_telemetry_enabled(enabled: bool) {
 }
 
 pub fn set_crash_reporting_enabled(enabled: bool) {
-    CRASH_REPORTING_ENABLED.store(enabled, Ordering::SeqCst);
-    sentry::refresh_session();
+    let to = if enabled { Consent::On } else { Consent::Off };
+    transition(&CRASH, to, false);
 }
 
 pub fn consent_saving(key: &str, value: &Value) {
-    let Some(enabled) = value.as_bool() else {
-        return;
-    };
-    match key {
-        "telemetry_consent" => {
-            TELEMETRY_REVOKED.store(!enabled, Ordering::SeqCst);
-            if !enabled {
-                set_telemetry_enabled(false);
-                if CRASH_REPORTING_FOLLOWS_TELEMETRY.load(Ordering::SeqCst) {
-                    set_crash_reporting_enabled(false);
-                }
-            }
-        }
-        "crash_reporting_consent" => {
-            CRASH_REPORTING_REVOKED.store(!enabled, Ordering::SeqCst);
-            if !enabled {
+    match (key, value.as_bool()) {
+        ("telemetry_consent", Some(true)) => transition(&TELEMETRY, Consent::Off, true),
+        ("telemetry_consent", Some(false)) => {
+            transition(&TELEMETRY, Consent::Revoked, true);
+            anlg_host::set_usage_data_shared(false);
+            if CRASH_REPORTING_FOLLOWS_TELEMETRY.load(Ordering::SeqCst) {
                 set_crash_reporting_enabled(false);
             }
         }
+        ("crash_reporting_consent", Some(true)) => transition(&CRASH, Consent::Off, true),
+        ("crash_reporting_consent", Some(false)) => transition(&CRASH, Consent::Revoked, true),
         _ => {}
     }
 }
 
 pub fn apply_consent(snapshot: &Snapshot) {
-    let telemetry_revoked = TELEMETRY_REVOKED.load(Ordering::SeqCst);
+    let telemetry_revoked = TELEMETRY.load(Ordering::SeqCst) == Consent::Revoked as u8;
     let crash_follows_telemetry = snapshot
         .get("crash_reporting_consent")
         .is_none_or(|setting| setting.source == "Default");
     CRASH_REPORTING_FOLLOWS_TELEMETRY.store(crash_follows_telemetry, Ordering::SeqCst);
     let (telemetry, crash) = consent_from_settings(snapshot);
     set_telemetry_enabled(telemetry && !telemetry_revoked);
-    set_crash_reporting_enabled(
-        crash
-            && !(telemetry_revoked && crash_follows_telemetry)
-            && !CRASH_REPORTING_REVOKED.load(Ordering::SeqCst),
-    );
+    set_crash_reporting_enabled(crash && !(telemetry_revoked && crash_follows_telemetry));
 }
 
 #[cfg(test)]
 pub(crate) fn consent_test_guard() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let guard = LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
-    TELEMETRY_REVOKED.store(false, Ordering::SeqCst);
-    CRASH_REPORTING_REVOKED.store(false, Ordering::SeqCst);
+    transition(&TELEMETRY, Consent::Off, true);
+    transition(&CRASH, Consent::Off, true);
     CRASH_REPORTING_FOLLOWS_TELEMETRY.store(true, Ordering::SeqCst);
     guard
 }
@@ -106,11 +106,11 @@ pub fn telemetry_enabled() -> bool {
     if let Some(enabled) = THREAD_TELEMETRY.with(std::cell::Cell::get) {
         return enabled;
     }
-    TELEMETRY_ENABLED.load(Ordering::SeqCst)
+    TELEMETRY.load(Ordering::SeqCst) == Consent::On as u8
 }
 
 pub fn crash_reporting_enabled() -> bool {
-    CRASH_REPORTING_ENABLED.load(Ordering::SeqCst)
+    CRASH.load(Ordering::SeqCst) == Consent::On as u8
 }
 
 pub fn consent_from_settings(snapshot: &Snapshot) -> (bool, bool) {
@@ -524,6 +524,26 @@ mod tests {
         consent_saving("crash_reporting_consent", &json!(true));
         apply_consent(&earlier);
         assert!(crash_reporting_enabled());
+    }
+
+    #[test]
+    fn turning_a_consent_back_on_waits_for_the_next_settings_snapshot() {
+        let _consent = consent_test_guard();
+        let allowed = crate::product::settings::decode(&[]).unwrap();
+        let shared = || (telemetry_enabled(), crash_reporting_enabled());
+        for (key, opted_out) in [
+            ("telemetry_consent", (false, false)),
+            ("crash_reporting_consent", (true, false)),
+        ] {
+            apply_consent(&allowed);
+            consent_saving(key, &json!(true));
+            assert_eq!(shared(), (true, true), "{key} saved while on");
+            consent_saving(key, &json!(false));
+            consent_saving(key, &json!(true));
+            assert_eq!(shared(), opted_out, "{key} back on");
+            apply_consent(&allowed);
+            assert_eq!(shared(), (true, true), "{key} snapshot applied");
+        }
     }
 
     #[test]
