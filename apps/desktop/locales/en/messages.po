@@ -3417,6 +3417,10 @@ msgstr "Monthly · ${monthlyPrice}/mo"
 msgid "More"
 msgstr "More"
 
+#: src/product/insights.rs
+msgid "More activity"
+msgstr "More"
+
 #: src/imports/screen.tsx
 #: src/session-sharing/delivery-panel.tsx
 #: src/settings/crm/index.tsx
@@ -5481,6 +5485,10 @@ msgstr "System"
 #: src/sidebar/settings-nav-groups.ts
 msgid "System audio"
 msgstr "System audio"
+
+#: src/product/onboarding/view/sections.rs
+msgid "System Audio"
+msgstr "System Audio"
 
 #: src/product/local/view.rs
 msgid "System permissions"
