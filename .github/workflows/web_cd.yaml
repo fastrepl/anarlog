@@ -10,8 +10,6 @@ on:
         required: true
       INFISICAL_PROJECT_ID:
         required: true
-      INFISICAL_SENTRY_TOKEN:
-        required: true
 
 concurrency:
   group: web-vercel-deploy
@@ -44,6 +42,7 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -73,6 +72,10 @@ jobs:
           VITE_APP_URL: https://anarlog.so
           VITE_API_URL: https://api.anarlog.so
           VITE_APP_VERSION: ${{ needs.compute-version.outputs.version }}
+      - id: infisical
+        uses: $/.github/actions/infisical_oidc_login
+        with:
+          identity-id: ${{ vars.INFISICAL_CI_SENTRY_IDENTITY_ID }}
       - run: |
           if [[ -z "$(find .vercel/output -type f -name '*.map' -print -quit)" ]]; then
             echo "::error::The web build produced no source maps to upload to Sentry"
@@ -103,7 +106,7 @@ jobs:
           find .vercel/output -type f -name '*.map' -delete
         env:
           INFISICAL_PROJECT_ID: ${{ secrets.INFISICAL_PROJECT_ID }}
-          INFISICAL_TOKEN: ${{ secrets.INFISICAL_SENTRY_TOKEN }}
+          INFISICAL_TOKEN: ${{ steps.infisical.outputs.token }}
           SENTRY_RELEASE: anarlog-web@${{ needs.compute-version.outputs.version }}
       - run: pnpm dlx vercel@59.11.7 deploy --prebuilt --prod --yes --token "$VERCEL_TOKEN"
         env:
