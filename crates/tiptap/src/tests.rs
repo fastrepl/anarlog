@@ -756,6 +756,34 @@ fn test_roundtrip_lists() {
 }
 
 #[test]
+fn test_roundtrip_ordered_list_at_marker_digit_limit() {
+    let list = |items: [&str; 3]| {
+        serde_json::json!({
+            "type": "doc",
+            "content": [{
+                "type": "orderedList",
+                "attrs": { "start": 999_999_998 },
+                "content": items.map(|text| serde_json::json!({
+                    "type": "listItem",
+                    "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": text }] }]
+                }))
+            }]
+        })
+    };
+
+    let distinct = list(["One", "Two", "Three"]);
+    assert_eq!(
+        to_md(distinct.clone()),
+        "999999998. One\n999999999. Two\n999999999. Three\n"
+    );
+
+    for document in [distinct, list(["Repeat"; 3])] {
+        let markdown = tiptap_json_to_md(&document).unwrap();
+        assert_eq!(md_to_tiptap_json(&markdown).unwrap(), document);
+    }
+}
+
+#[test]
 fn test_roundtrip_task_list() {
     let md = "- [ ] Task 1\n- [x] Task 2\n- [ ] Task 3";
     let json = md_to_tiptap_json(md).unwrap();
