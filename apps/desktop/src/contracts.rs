@@ -41,13 +41,6 @@ pub enum MeetingIntent {
 }
 
 #[derive(Clone, Debug)]
-pub enum MeetingEvent {
-    NoteEnhanced(SessionId),
-    Recording { session_id: SessionId, active: bool },
-    Failed(ServiceError),
-}
-
-#[derive(Clone, Debug)]
 pub enum ProductRoute {
     Onboarding,
     Permissions,

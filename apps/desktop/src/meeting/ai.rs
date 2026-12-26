@@ -399,27 +399,6 @@ impl AiServices {
         })
     }
 
-    pub fn queue_summary(
-        self: &Arc<Self>,
-        base: DocumentSnapshot,
-        context: SummaryContext,
-        cancellation: CancellationToken,
-        observe: StreamObserver,
-    ) -> Result<oneshot::Receiver<Result<DocumentSnapshot>>> {
-        let services = self.clone();
-        let (send, receive) = oneshot::channel();
-        self.jobs
-            .try_send(Box::pin(async move {
-                let _ = send.send(
-                    services
-                        .summarize(base, context, cancellation, observe)
-                        .await,
-                );
-            }))
-            .map_err(|_| ServiceError::Busy)?;
-        Ok(receive)
-    }
-
     pub fn chat(self: &Arc<Self>, session: SessionId, group: Arc<str>) -> Result<Arc<ChatSession>> {
         let mut sessions = self.sessions.lock().map_err(failure)?;
         if let Some(chat) = sessions.get(&session).and_then(Weak::upgrade) {

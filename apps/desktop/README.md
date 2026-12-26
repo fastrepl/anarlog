@@ -400,8 +400,7 @@ Imports below are public from the `desktop_gpui` and `desktop_runtime` libraries
 
 ```rust,ignore
 use desktop_gpui::contracts::{
-    EditorEvent, EditorInit, LaneContext, MeetingEvent, MeetingIntent, ProductEvent, ProductRoute,
-    WorkspaceEvent,
+    EditorEvent, EditorInit, LaneContext, MeetingIntent, ProductEvent, ProductRoute, WorkspaceEvent,
 };
 use desktop_runtime::{
     AttachmentId, CancellationToken, DocumentId, DocumentSnapshot, Generation, HumanId,
@@ -452,7 +451,6 @@ Workspace also implements `Focusable`; use its focus handle for
 | --------- | ---------------------------------------------------------------------------------------- |
 | Workspace | `workspace::WorkspaceView::new(LaneContext, Reply<()>, &mut Window, &mut Context<Self>)` |
 | Editor    | `editor::EditorPane::new(LaneContext, EditorInit, &mut Window, &mut Context<Self>)`      |
-| Meeting   | `meeting::MeetingPane::new(LaneContext, MeetingIntent, &mut Window, &mut Context<Self>)` |
 | Product   | `product::ProductPane::new(LaneContext, ProductRoute, &mut Window, &mut Context<Self>)`  |
 | Runtime   | `runtime_bridge::start(Profile) -> std::io::Result<(RuntimeHandle, Reply<()>)>`          |
 
@@ -475,9 +473,8 @@ workspace, and clones `LaneContext` into every other pane.
   rich text, UTF-16 mapping, IME/CJK, history, menus, clipboard, attachment
   insertion, lossless unknown nodes, concurrent sync and autosave belong here.
   The shared single-line input is not the rich-text editor.
-- Meeting receives `MeetingIntent::{Start { session_id }, Stop}`.
-  It emits `Recording { session_id, active }` and `Failed(ServiceError)`.
-  The intent enum is a request, never proof that capture started.
+- Meeting has no pane; the host passes `MeetingIntent::{Start { session_id }, Stop { sessions }}`
+  to the capture service. The intent enum is a request, never proof that capture started.
   Runtime/audio workers must acknowledge start/stop and durable final
   transcript events. Meeting owns devices/capture, live partial/final words,
   speakers, retention including Never, recovery, playback/waveform, summaries and
