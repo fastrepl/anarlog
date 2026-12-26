@@ -532,7 +532,6 @@ fn is_untouched(activity: &SessionActivity<'_>, locale: &str) -> bool {
         || title.eq_ignore_ascii_case("untitled note")
         || title.eq_ignore_ascii_case("untitled")
         || title == crate::i18n::t_for(locale, "Untitled Note")
-        || title == crate::i18n::t_for(locale, "Untitled")
 }
 
 fn activity(session: &SessionSummary) -> SessionActivity<'_> {
@@ -1546,5 +1545,17 @@ mod tests {
                 .count(),
             2
         );
+    }
+
+    #[test]
+    fn an_empty_note_titled_like_the_translated_placeholder_stays_listed() {
+        let now = at("2026-11-16T12:00:00Z");
+        let sessions = ["Nota sin título", "Sin título"]
+            .map(|title| session(title, title, "2026-11-15T10:00:00Z", ""));
+        let events = EventWindow::default();
+        let timeline = build_for_locale(&sessions, &events, now, UTC, "es", false, |_| false);
+        let listed = labels(&timeline, &sessions, &events);
+        assert!(listed.contains(&"Sin título".into()));
+        assert!(!listed.contains(&"Nota sin título".into()));
     }
 }
