@@ -21,7 +21,10 @@ pub fn available(cx: &gpui::App) -> bool {
 
 pub fn authenticate(reason: &str, cx: &gpui::App) -> oneshot::Receiver<bool> {
     match cx.try_global::<Installed>() {
-        Some(auth) => auth.0.authenticate(reason),
+        Some(auth) => {
+            let locale = crate::i18n::current_locale(cx);
+            auth.0.authenticate(&crate::i18n::t_for(locale, reason))
+        }
         None => {
             let (sender, receiver) = oneshot::channel();
             let _ = sender.send(false);

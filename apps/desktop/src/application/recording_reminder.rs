@@ -69,8 +69,16 @@ pub(super) struct Reminder {
     pub(super) ask: Option<Task<()>>,
 }
 
+#[cfg(test)]
+impl Reminder {
+    pub(super) fn key(&self) -> Option<String> {
+        Some(self.pending.as_ref()?.target.key.clone())
+    }
+}
+
 struct Pending {
     target: Arc<Target>,
+    pressed: bool,
     _task: Task<()>,
 }
 
@@ -219,6 +227,7 @@ fn reminder_toast(
     cx: &mut Context<ApplicationView>,
 ) -> toasts::Toast {
     let view = cx.weak_entity();
+    let pressed_view = view.clone();
     let locale = i18n::current_locale(cx);
     let title = i18n::t_resolved("Did you forget to record?", cx);
     toasts::Toast::info(title.text)
@@ -229,7 +238,12 @@ fn reminder_toast(
             move |seconds| {
                 i18n::tf_resolved_for(locale, "Recording in {0}s", &[("0", &seconds.to_string())])
             },
-            move |_| {
+            move |pressed, cx| {
+                _ = pressed_view.update(cx, |view, _| {
+                    if let Some(pending) = &mut view.recording_reminder.pending {
+                        pending.pressed = pressed;
+                    }
+                });
                 _ = start.unbounded_send(());
             },
         )
@@ -288,6 +302,13 @@ impl ApplicationView {
     pub(super) fn remember_recording(&mut self, session: &SessionId, cx: &mut Context<Self>) {
         self.recording_reminder.suppressed.insert(session.clone());
         self.cancel_recording_reminder(cx);
+    }
+
+    pub(super) fn recording_reminder_pressed(&self) -> bool {
+        self.recording_reminder
+            .pending
+            .as_ref()
+            .is_some_and(|pending| pending.pressed)
     }
 
     pub(super) fn cancel_recording_reminder(&mut self, cx: &mut Context<Self>) {
@@ -448,6 +469,7 @@ impl ApplicationView {
                         && window.is_visible()
                         && clock.uninterrupted()
                         && view.reminder_valid(&target, cx);
+                    let pressed = view.recording_reminder_pressed();
                     view.cancel_recording_reminder(cx);
                     let Some(verification) = verification.filter(|_| actionable) else {
                         return;
@@ -457,6 +479,7 @@ impl ApplicationView {
                         view.automation.update(cx, |automation, cx| {
                             automation.bind_triggers(&target.session, vec![target.app.clone()], cx)
                         });
+                        let pending = view.pending_starts.len();
                         view.open_meeting(
                             MeetingIntent::Start {
                                 session_id: target.session.clone(),
@@ -464,6 +487,9 @@ impl ApplicationView {
                             window,
                             cx,
                         );
+                        if let Some((_, manual)) = view.pending_starts.get_mut(pending) {
+                            *manual = pressed;
+                        }
                     } else if record.is_none() {
                         view.status(
                             crate::i18n::t_resolved(
@@ -478,6 +504,7 @@ impl ApplicationView {
         });
         self.recording_reminder.pending = Some(Pending {
             target: pending,
+            pressed: false,
             _task: task,
         });
     }

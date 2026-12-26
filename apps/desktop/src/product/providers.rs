@@ -5610,34 +5610,16 @@ fn primary_pill_button(
     enabled: bool,
     colors: &Theme,
     on_click: Option<ClickHandler>,
-) -> Stateful<Div> {
-    let label = label.into();
-    let id: gpui::ElementId = id.into();
-    let selector = id.to_string();
-    div()
-        .id(id)
-        .debug_selector(move || selector.clone())
-        .a11y_button(label.clone())
-        .a11y_disabled(!enabled)
-        .h(px(32.))
-        .px_3()
-        .flex()
-        .flex_shrink_0()
-        .items_center()
-        .justify_center()
-        .gap_2()
-        .rounded(radius::FULL)
-        .bg(colors.primary)
-        .text_color(colors.primary_foreground)
-        .text_xs()
-        .font_weight(crate::ui::theme::MEDIUM)
-        .child(label)
-        .when(!enabled, |view| view.opacity(0.5))
-        .when_some(on_click.filter(|_| enabled), |view, on_click| {
-            view.cursor_pointer()
-                .hover(|style| style.opacity(0.9))
-                .on_click(on_click)
-        })
+) -> Button {
+    pill_button(
+        id,
+        ButtonVariant::Primary,
+        None,
+        label,
+        enabled,
+        colors,
+        on_click,
+    )
 }
 
 fn outline_pill_button(
@@ -5646,8 +5628,16 @@ fn outline_pill_button(
     enabled: bool,
     colors: &Theme,
     on_click: Option<ClickHandler>,
-) -> Stateful<Div> {
-    outline_pill_button_inner(id, None, label, enabled, colors, on_click)
+) -> Button {
+    pill_button(
+        id,
+        ButtonVariant::Outline,
+        None,
+        label,
+        enabled,
+        colors,
+        on_click,
+    )
 }
 
 fn outline_pill_button_with_icon(
@@ -5657,47 +5647,37 @@ fn outline_pill_button_with_icon(
     enabled: bool,
     colors: &Theme,
     on_click: Option<ClickHandler>,
-) -> Stateful<Div> {
-    outline_pill_button_inner(id, Some(leading), label, enabled, colors, on_click)
+) -> Button {
+    pill_button(
+        id,
+        ButtonVariant::Outline,
+        Some(leading),
+        label,
+        enabled,
+        colors,
+        on_click,
+    )
 }
 
-fn outline_pill_button_inner(
+fn pill_button(
     id: impl Into<gpui::ElementId>,
+    variant: ButtonVariant,
     leading: Option<gpui::AnyElement>,
     label: impl Into<SharedString>,
     enabled: bool,
     colors: &Theme,
     on_click: Option<ClickHandler>,
-) -> Stateful<Div> {
-    let label = label.into();
+) -> Button {
     let id: gpui::ElementId = id.into();
     let selector = id.to_string();
-    div()
-        .id(id)
+    Button::new(id, variant, colors)
         .debug_selector(move || selector.clone())
-        .a11y_button(label.clone())
+        .when_some(leading, |button, icon| button.child(icon))
+        .label(label)
         .a11y_disabled(!enabled)
-        .h(px(32.))
-        .px_3()
-        .flex()
-        .flex_shrink_0()
-        .items_center()
-        .justify_center()
-        .gap_2()
-        .rounded(radius::FULL)
-        .border_1()
-        .border_color(colors.input)
-        .bg(colors.background)
-        .text_color(colors.foreground)
-        .text_xs()
-        .font_weight(crate::ui::theme::MEDIUM)
-        .when_some(leading, |view, icon| view.child(icon))
-        .child(label)
-        .when(!enabled, |view| view.opacity(0.5))
-        .when_some(on_click.filter(|_| enabled), |view, on_click| {
-            view.cursor_pointer()
-                .hover(|style| style.bg(colors.accent))
-                .on_click(on_click)
+        .disabled(!enabled)
+        .when_some(on_click.filter(|_| enabled), |button, on_click| {
+            button.on_click(on_click)
         })
 }
 
@@ -5707,33 +5687,16 @@ fn ghost_pill_button(
     enabled: bool,
     colors: &Theme,
     on_click: Option<ClickHandler>,
-) -> Stateful<Div> {
-    let label = label.into();
-    let id: gpui::ElementId = id.into();
-    let selector = id.to_string();
-    div()
-        .id(id)
-        .debug_selector(move || selector.clone())
-        .a11y_button(label.clone())
-        .a11y_disabled(!enabled)
-        .h(px(32.))
-        .px_3()
-        .flex()
-        .flex_shrink_0()
-        .items_center()
-        .justify_center()
-        .gap_2()
-        .rounded(radius::FULL)
-        .text_color(colors.muted_foreground)
-        .text_xs()
-        .font_weight(crate::ui::theme::MEDIUM)
-        .child(label)
-        .when(!enabled, |view| view.opacity(0.5))
-        .when_some(on_click.filter(|_| enabled), |view, on_click| {
-            view.cursor_pointer()
-                .hover(|style| style.bg(colors.accent).text_color(colors.foreground))
-                .on_click(on_click)
-        })
+) -> Button {
+    pill_button(
+        id,
+        ButtonVariant::Muted,
+        None,
+        label,
+        enabled,
+        colors,
+        on_click,
+    )
 }
 
 fn destructive_ghost_button(
@@ -5742,33 +5705,16 @@ fn destructive_ghost_button(
     enabled: bool,
     colors: &Theme,
     on_click: Option<ClickHandler>,
-) -> Stateful<Div> {
-    let label = label.into();
-    let id: gpui::ElementId = id.into();
-    let selector = id.to_string();
-    div()
-        .id(id)
-        .debug_selector(move || selector.clone())
-        .a11y_button(label.clone())
-        .a11y_disabled(!enabled)
-        .h(px(32.))
-        .px_3()
-        .flex()
-        .flex_shrink_0()
-        .items_center()
-        .justify_center()
-        .gap_2()
-        .rounded(radius::FULL)
-        .text_color(colors.destructive)
-        .text_xs()
-        .font_weight(crate::ui::theme::MEDIUM)
-        .child(label)
-        .when(!enabled, |view| view.opacity(0.5))
-        .when_some(on_click.filter(|_| enabled), |view, on_click| {
-            view.cursor_pointer()
-                .hover(|style| style.bg(colors.destructive.opacity(0.1)))
-                .on_click(on_click)
-        })
+) -> Button {
+    pill_button(
+        id,
+        ButtonVariant::GhostDestructive,
+        None,
+        label,
+        enabled,
+        colors,
+        on_click,
+    )
 }
 
 const FIELD_RADIUS: gpui::Pixels = px(10.);
@@ -10006,6 +9952,18 @@ mod tests {
             back.center().y,
             "{button:?} beside {back:?}"
         );
+        let profile = tempfile::tempdir().unwrap();
+        cx.update(|window, cx| {
+            cx.set_global(crate::zoom::Zoom::load_or(
+                profile.path().join("zoom"),
+                Some("2".into()),
+            ));
+            assert_eq!(crate::zoom::factor(cx), 2.);
+            window.refresh();
+        });
+        cx.run_until_parked();
+        let zoomed = cx.debug_bounds("add-model").expect("Add model at 200%");
+        assert!(zoomed.top() >= px(0.), "{zoomed:?} is cut off at the top");
         let listed = |pane: &gpui::Entity<super::super::ProductPane>,
                       cx: &mut gpui::VisualTestContext| {
             pane.read_with(cx, |pane, cx| {

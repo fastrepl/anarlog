@@ -13,10 +13,13 @@ use gpui::{AnyElement, Context, Entity, SharedString, div, prelude::*, px};
 use regex::Regex;
 use serde_json::{Value, json};
 
-use super::{NoteView, icon};
+use super::{NoteTab, NoteView, icon};
 use crate::ui::a11y::Accessible;
 use crate::{
-    application::toasts,
+    application::{
+        lock::{self, NoteAccess},
+        toasts,
+    },
     editor::{EditorPane, EditorReadOnlyReason, holds::NoteHolds},
     meeting::{
         ai::{AiServices, StreamObserver, Structured},
@@ -25,7 +28,9 @@ use crate::{
         model::failure,
     },
     ui::theme::{Theme, radius},
-    workspace::automation_runner::{PreparingBrief, RunGuard, hold_pre_meeting_brief},
+    workspace::automation_runner::{
+        OpenedMeeting, OpenedMeetings, PreparingBrief, RunGuard, hold_pre_meeting_brief,
+    },
     workspace::calendar::parse_instant,
 };
 
@@ -1588,6 +1593,7 @@ pub(crate) enum BriefOutcome {
     Written,
     SkippedNonEmpty,
     SkippedNoContext,
+    SkippedCleared,
     SkippedExpired,
     SkippedRescheduled,
     DeferredMissingClient,
@@ -2093,6 +2099,9 @@ async fn prepare_brief_for_session_inner(
     {
         return Ok(BriefOutcome::SkippedNonEmpty);
     }
+    if brief_cleared(runtime, &session, &cancellation).await? {
+        return Ok(BriefOutcome::SkippedCleared);
+    }
     if crm_filter.requires_crm() && client.is_none() {
         return Ok(BriefOutcome::DeferredMissingClient);
     }
@@ -2277,6 +2286,33 @@ pub(in crate::workspace) fn brief_marker(body: &str) -> String {
     source_hash(body)
 }
 
+async fn brief_cleared(
+    runtime: &RuntimeHandle,
+    session: &SessionId,
+    cancellation: &CancellationToken,
+) -> Result<bool> {
+    let session = session.clone();
+    runtime
+        .read(cancellation.clone(), move |services| async move {
+            let rows = services
+                .executor
+                .execute(
+                    "SELECT 1 FROM session_documents
+                     WHERE session_id = ? AND kind = 'note' AND deleted_at IS NULL
+                       AND CASE WHEN json_valid(generation_metadata_json)
+                         THEN json_extract(generation_metadata_json, '$.pre_meeting_brief') END IS NOT NULL
+                     LIMIT 1"
+                        .into(),
+                    vec![json!(session)],
+                )
+                .await
+                .map_err(failure)?;
+            Ok(!rows.is_empty())
+        })?
+        .receive()
+        .await
+}
+
 async fn mark_brief(runtime: &RuntimeHandle, session: SessionId, body: String) -> Result<()> {
     runtime
         .submit(move |services| async move {
@@ -2338,14 +2374,35 @@ impl NoteView {
         self.brief
             .as_ref()
             .and_then(|brief| brief.event_id.as_deref())
-            .is_some_and(|id| PreparingBrief::event(cx) == Some(id))
+            .is_some_and(|id| PreparingBrief::contains(id, cx))
+    }
+
+    pub(super) fn sync_opened_meeting(&self, cx: &mut Context<Self>) {
+        let meeting = self.opened_meeting(cx);
+        OpenedMeetings::set(cx.entity_id(), meeting, cx);
+    }
+
+    fn opened_meeting(&self, cx: &gpui::App) -> Option<OpenedMeeting> {
+        let event_id = self.brief.as_ref()?.event_id.clone()?;
+        let editor = self.memo_editor()?.read(cx);
+        if editor.is_edited() {
+            return Some(OpenedMeeting::Edited(event_id));
+        }
+        (editor.is_pristine()
+            && !self.tabs().contains(&NoteTab::Transcript)
+            && lock::note_access(self.session_id()?, cx) == NoteAccess::Open
+            && self.brief_ready(cx))
+        .then_some(OpenedMeeting::AwaitingBrief(event_id))
     }
 
     fn brief_available(&self, cx: &gpui::App) -> bool {
+        !self.brief_preparing(cx) && self.brief_ready(cx)
+    }
+
+    fn brief_ready(&self, cx: &gpui::App) -> bool {
         let pro = crate::product::account::is_pro(cx);
         self.mode == SessionMode::Inactive
             && !self.brief_job.is_generating()
-            && !self.brief_preparing(cx)
             && !self.is_writers_paused_or_closing()
             && !self.session_id().is_some_and(|id| NoteHolds::held(cx, id))
             && !self.memo_editor().is_some_and(|editor| {
@@ -2628,8 +2685,10 @@ impl NoteView {
                     }
                     Err(ServiceError::Cancelled) => false,
                     Ok(None) | Err(_) => {
+                        let message = crate::i18n::t_resolved(ERROR, cx);
                         toasts::show(
-                            toasts::Toast::error(crate::i18n::t(ERROR, cx))
+                            toasts::Toast::error(message.text)
+                                .locale(message.locale)
                                 .id("pre-meeting-brief-error"),
                             cx,
                         );
@@ -3918,7 +3977,7 @@ mod tests {
             brief.event_id = Some("ev-upcoming".into());
         });
         note.read_with(cx, |note, cx| {
-            use super::super::MenuAction::{MeetingInfo, VersionHistory};
+            use super::super::MenuAction::{Listen, MoveTo};
 
             let items = note.menu_items(cx);
             assert_eq!(
@@ -3927,7 +3986,7 @@ mod tests {
                     .take_while(|item| !item.separator_before)
                     .map(|item| item.action)
                     .collect::<Vec<_>>(),
-                [MeetingInfo, VersionHistory]
+                [Listen { start: true }, MoveTo]
             );
             assert!(items.iter().all(|item| item.label != "Regenerate brief"));
         });

@@ -106,6 +106,8 @@ use gpui::{
     WindowOptions, point, px, size,
 };
 
+pub(crate) const MAIN_MIN_WIDTH: f32 = 500.;
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum WindowIdentity {
     Main,
@@ -198,7 +200,7 @@ pub fn restore(
 impl WindowIdentity {
     pub fn options(&self, restored_logical: Option<Frame>, cx: &App) -> Result<WindowOptions> {
         let (width, height, minimum) = match self {
-            Self::Main => (910.0, 600.0, (500.0, 500.0)),
+            Self::Main => (910.0, 600.0, (MAIN_MIN_WIDTH, 500.0)),
             Self::Note(_) => (720.0, 820.0, (420.0, 500.0)),
         };
         let bounds = match restored_logical {
@@ -261,7 +263,6 @@ pub struct FloatingGlassBackdrop {
     pub height: f32,
     pub corner_radius: f32,
     pub dark: bool,
-    pub tinted: bool,
     pub interactive: bool,
 }
 
@@ -269,7 +270,7 @@ pub fn sync_floating_glass_backdrop(
     window: &Window,
     backdrop: Option<FloatingGlassBackdrop>,
     zoom: f32,
-) -> bool {
+) -> Option<bool> {
     #[cfg(target_os = "macos")]
     {
         macos::sync_floating_glass_backdrop(window, backdrop, zoom)
@@ -277,7 +278,7 @@ pub fn sync_floating_glass_backdrop(
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (window, backdrop, zoom);
-        false
+        None
     }
 }
 
@@ -391,6 +392,11 @@ impl FloatingPlacement {
             gpui::px((self.frame.width / self.scale) as f32),
             gpui::px((self.frame.height / self.scale) as f32),
         )
+    }
+
+    pub(crate) fn x_when_wider(&self, by: f64) -> f64 {
+        let edge = self.work_area.right().max(self.frame.right());
+        (edge - self.frame.width - by).clamp(self.work_area.x.min(self.frame.x), self.frame.x)
     }
 
     pub fn pointer_in_window(&self) -> (f32, f32) {
@@ -1891,7 +1897,7 @@ mod macos {
     use objc2::{
         class, msg_send,
         rc::{Allocated, Retained},
-        runtime::{AnyClass, AnyObject, Bool},
+        runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel},
         sel,
     };
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -2025,21 +2031,17 @@ mod macos {
         window: &gpui::Window,
         backdrop: Option<FloatingGlassBackdrop>,
         zoom: f32,
-    ) -> bool {
-        let Some(glass_class) = AnyClass::get(c"NSGlassEffectView") else {
-            return false;
-        };
-        let Ok(handle) = HasWindowHandle::window_handle(window) else {
-            return false;
-        };
+    ) -> Option<bool> {
+        let glass_class = AnyClass::get(c"NSGlassEffectView")?;
+        let handle = HasWindowHandle::window_handle(window).ok()?;
         let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
-            return false;
+            return None;
         };
         let native_view = handle.ns_view.as_ptr().cast::<AnyObject>();
         unsafe {
             let superview: *mut AnyObject = msg_send![native_view, superview];
             if superview.is_null() {
-                return false;
+                return None;
             }
             sync_native_floating_glass_backdrop(
                 &*superview,
@@ -2057,7 +2059,7 @@ mod macos {
         glass_class: &AnyClass,
         backdrop: Option<FloatingGlassBackdrop>,
         zoom: f32,
-    ) -> bool {
+    ) -> Option<bool> {
         unsafe {
             let target_id: *mut AnyObject = msg_send![
                 class!(NSString),
@@ -2090,7 +2092,7 @@ mod macos {
                         let _: () = msg_send![existing, setHidden: Bool::YES];
                     }
                 }
-                return true;
+                return None;
             };
 
             let bounds: CGRect = msg_send![superview, bounds];
@@ -2116,13 +2118,13 @@ mod macos {
             let mut created_handle: Option<Retained<AnyObject>> = None;
             let (glass, created) = if existing.is_null() {
                 let allocated: Allocated<AnyObject> = msg_send![glass_class, alloc];
-                let Some(view): Option<Retained<AnyObject>> =
-                    msg_send![allocated, initWithFrame: target_frame]
-                else {
-                    return false;
-                };
+                let view: Option<Retained<AnyObject>> =
+                    msg_send![allocated, initWithFrame: target_frame];
+                let view = view?;
                 let _: () = msg_send![&*view, setIdentifier: target_id];
                 let _: () = msg_send![&*view, setWantsLayer: Bool::YES];
+                let content: Retained<AnyObject> = msg_send![glass_content_class(), new];
+                let _: () = msg_send![&*view, setContentView: &*content];
                 let _: () = msg_send![
                     superview,
                     addSubview: &*view,
@@ -2136,15 +2138,11 @@ mod macos {
                 (existing, false)
             };
 
-            let appearance_cstr = if spec.dark {
-                NS_APPEARANCE_DARK_AQUA
-            } else {
-                NS_APPEARANCE_AQUA
-            };
-            let appearance_name: *mut AnyObject = msg_send![
-                class!(NSString),
-                stringWithUTF8String: appearance_cstr.as_ptr()
-            ];
+            let [light_name, dark_name] =
+                [NS_APPEARANCE_AQUA, NS_APPEARANCE_DARK_AQUA].map(|name| -> *mut AnyObject {
+                    msg_send![class!(NSString), stringWithUTF8String: name.as_ptr()]
+                });
+            let appearance_name = if spec.dark { dark_name } else { light_name };
 
             let was_hidden: Bool = msg_send![glass, isHidden];
             let current_frame: CGRect = msg_send![glass, frame];
@@ -2160,8 +2158,6 @@ mod macos {
                     eq.as_bool()
                 }
             };
-            let current_tint: *mut AnyObject = msg_send![glass, tintColor];
-            let tint_matches = current_tint.is_null() == !spec.tinted;
             let supports_interactive = {
                 let has_setter: Bool =
                     msg_send![glass, respondsToSelector: sel!(setEffectIsInteractive:)];
@@ -2189,7 +2185,6 @@ mod macos {
                 || radius_changed
                 || style_changed
                 || !appearance_matches
-                || !tint_matches
                 || !interactive_matches
             {
                 let ca_tx = AnyClass::get(c"CATransaction");
@@ -2214,20 +2209,6 @@ mod macos {
                         msg_send![class!(NSAppearance), appearanceNamed: appearance_name];
                     let _: () = msg_send![glass, setAppearance: appearance];
                 }
-                if created || !tint_matches {
-                    let tint: *mut AnyObject = if spec.tinted {
-                        msg_send![
-                            class!(NSColor),
-                            colorWithSRGBRed: 0.08_f64,
-                            green: 0.08_f64,
-                            blue: 0.09_f64,
-                            alpha: 0.26_f64
-                        ]
-                    } else {
-                        std::ptr::null_mut()
-                    };
-                    let _: () = msg_send![glass, setTintColor: tint];
-                }
                 if supports_interactive && (created || !interactive_matches) {
                     let _: () =
                         msg_send![glass, setEffectIsInteractive: Bool::new(spec.interactive)];
@@ -2238,7 +2219,48 @@ mod macos {
             }
 
             drop(created_handle);
-            true
+            let content: *mut AnyObject = msg_send![glass, contentView];
+            let shown: *mut AnyObject = msg_send![content, effectiveAppearance];
+            let names = [light_name.cast_const(), dark_name.cast_const()];
+            let names: *mut AnyObject =
+                msg_send![class!(NSArray), arrayWithObjects: names.as_ptr(), count: names.len()];
+            let shown_name: *mut AnyObject =
+                msg_send![shown, bestMatchFromAppearancesWithNames: names];
+            let dark: Bool = msg_send![shown_name, isEqualToString: dark_name];
+            Some(dark.as_bool())
+        }
+    }
+
+    fn glass_content_class() -> &'static AnyClass {
+        AnyClass::get(c"AnarlogGlassContent").unwrap_or_else(|| {
+            let mut decl = ClassBuilder::new(c"AnarlogGlassContent", class!(NSView))
+                .expect("AnarlogGlassContent is registered once");
+            unsafe {
+                decl.add_method(
+                    sel!(viewDidChangeEffectiveAppearance),
+                    redraw_over_glass as extern "C-unwind" fn(_, Sel),
+                );
+            }
+            decl.register()
+        })
+    }
+
+    extern "C-unwind" fn redraw_over_glass(content: &AnyObject, _: Sel) {
+        unsafe {
+            let _: () = msg_send![
+                super(content, class!(NSView)),
+                viewDidChangeEffectiveAppearance
+            ];
+            let window: *mut AnyObject = msg_send![content, window];
+            if window.is_null() {
+                return;
+            }
+            let root: *mut AnyObject = msg_send![window, contentView];
+            let views: *mut AnyObject = msg_send![root, subviews];
+            let gpui_view: *mut AnyObject = msg_send![views, lastObject];
+            if !gpui_view.is_null() {
+                let _: () = msg_send![gpui_view, viewDidChangeEffectiveAppearance];
+            }
         }
     }
 
@@ -2583,6 +2605,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_window_grows_to_the_right_until_it_would_leave_the_screen() {
+        let frame = |x, width| FloatingFrame {
+            x,
+            y: 0.,
+            width,
+            height: 606.,
+        };
+        for (x, wider) in [
+            (100., 100.),
+            (732., 732.),
+            (940., 732.),
+            (1000., 792.),
+            (-50., -50.),
+        ] {
+            let placement = FloatingPlacement {
+                frame: frame(x, 500.),
+                work_area: frame(0., 1440.),
+                pointer: (0., 0.),
+                scale: 1.,
+            };
+            assert_eq!(placement.x_when_wider(208.), wider, "from {x}");
+        }
+        let placement = FloatingPlacement {
+            frame: frame(1500., 500.),
+            work_area: frame(1440., 600.),
+            pointer: (0., 0.),
+            scale: 1.,
+        };
+        assert_eq!(placement.x_when_wider(208.), 1440.);
+    }
+
+    #[test]
     fn restore_respects_titlebar_scale_and_offscreen_recovery() {
         let screen = Frame {
             x: 0.0,
@@ -2892,7 +2946,6 @@ mod tests {
             height: 38.0,
             corner_radius: 19.0,
             dark: false,
-            tinted: false,
             interactive: true,
         };
         assert_eq!(
@@ -2941,8 +2994,8 @@ mod tests {
             corner_radius: f64,
             style: isize,
             appearance: Option<Retained<AnyObject>>,
-            tint_color: Option<Retained<AnyObject>>,
             interactive: bool,
+            content: Option<Retained<AnyObject>>,
             frame_writes: usize,
         }
 
@@ -3021,8 +3074,8 @@ mod tests {
                     corner_radius: 0.0,
                     style: -1,
                     appearance: None,
-                    tint_color: None,
                     interactive: false,
+                    content: None,
                     frame_writes: 0,
                 });
                 (*obj)
@@ -3093,19 +3146,6 @@ mod tests {
         ) {
             unsafe { glass_state(obj).appearance = Retained::retain(appearance) };
         }
-        extern "C" fn glass_tint_color(obj: *mut AnyObject, _: Sel) -> *mut AnyObject {
-            unsafe {
-                glass_state(obj)
-                    .tint_color
-                    .as_ref()
-                    .map_or(std::ptr::null_mut(), |c| {
-                        Retained::as_ptr(c) as *mut AnyObject
-                    })
-            }
-        }
-        extern "C" fn glass_set_tint_color(obj: *mut AnyObject, _: Sel, color: *mut AnyObject) {
-            unsafe { glass_state(obj).tint_color = Retained::retain(color) };
-        }
         extern "C" fn glass_effect_is_interactive(obj: *mut AnyObject, _: Sel) -> Bool {
             Bool::new(unsafe { glass_state(obj).interactive })
         }
@@ -3115,6 +3155,19 @@ mod tests {
             interactive: Bool,
         ) {
             unsafe { glass_state(obj).interactive = interactive.as_bool() };
+        }
+        extern "C" fn glass_content_view(obj: *mut AnyObject, _: Sel) -> *mut AnyObject {
+            unsafe {
+                glass_state(obj)
+                    .content
+                    .as_ref()
+                    .map_or(std::ptr::null_mut(), |view| {
+                        Retained::as_ptr(view) as *mut AnyObject
+                    })
+            }
+        }
+        extern "C" fn glass_set_content_view(obj: *mut AnyObject, _: Sel, view: *mut AnyObject) {
+            unsafe { glass_state(obj).content = Retained::retain(view) };
         }
         extern "C" fn native_identifier(_: *mut AnyObject, _: Sel) -> *mut AnyObject {
             std::ptr::null_mut()
@@ -3214,20 +3267,20 @@ mod tests {
                     glass_set_appearance as extern "C" fn(*mut AnyObject, Sel, *mut AnyObject),
                 );
                 glass_decl.add_method(
-                    sel!(tintColor),
-                    glass_tint_color as extern "C" fn(*mut AnyObject, Sel) -> *mut AnyObject,
-                );
-                glass_decl.add_method(
-                    sel!(setTintColor:),
-                    glass_set_tint_color as extern "C" fn(*mut AnyObject, Sel, *mut AnyObject),
-                );
-                glass_decl.add_method(
                     sel!(effectIsInteractive),
                     glass_effect_is_interactive as extern "C" fn(*mut AnyObject, Sel) -> Bool,
                 );
                 glass_decl.add_method(
                     sel!(setEffectIsInteractive:),
                     glass_set_effect_is_interactive as extern "C" fn(*mut AnyObject, Sel, Bool),
+                );
+                glass_decl.add_method(
+                    sel!(contentView),
+                    glass_content_view as extern "C" fn(*mut AnyObject, Sel) -> *mut AnyObject,
+                );
+                glass_decl.add_method(
+                    sel!(setContentView:),
+                    glass_set_content_view as extern "C" fn(*mut AnyObject, Sel, *mut AnyObject),
                 );
             }
             let glass_cls = glass_decl.register() as *const AnyClass as usize;
@@ -3274,13 +3327,13 @@ mod tests {
             obj
         };
 
-        assert!(macos::sync_native_floating_glass_backdrop(
+        macos::sync_native_floating_glass_backdrop(
             &superview,
             &native_view,
             glass_cls,
             Some(compact),
             1.0,
-        ));
+        );
         assert_eq!(s_state.subviews.len(), 2);
         assert_eq!(
             s_state.last_positioned,
@@ -3297,18 +3350,29 @@ mod tests {
             assert_eq!(gs.frame.size.height, 38.0);
             assert_eq!(gs.corner_radius, 19.0);
             assert_eq!(gs.style, 0);
-            assert!(gs.tint_color.is_none());
             assert!(gs.interactive);
             assert_eq!(gs.frame_writes, 1);
         }
+        let show_glass = |name: &std::ffi::CStr| unsafe {
+            let name: *mut AnyObject =
+                msg_send![class!(NSString), stringWithUTF8String: name.as_ptr()];
+            let shown: *mut AnyObject = msg_send![class!(NSAppearance), appearanceNamed: name];
+            let content: *mut AnyObject = msg_send![glass_ptr, contentView];
+            let _: () = msg_send![content, setAppearance: shown];
+        };
 
-        assert!(macos::sync_native_floating_glass_backdrop(
-            &superview,
-            &native_view,
-            glass_cls,
-            Some(compact),
-            1.0,
-        ));
+        show_glass(c"NSAppearanceNameDarkAqua");
+
+        assert_eq!(
+            macos::sync_native_floating_glass_backdrop(
+                &superview,
+                &native_view,
+                glass_cls,
+                Some(compact),
+                1.0,
+            ),
+            Some(true),
+        );
         assert_eq!(s_state.subviews.len(), 2);
         assert_eq!(unsafe { glass_state(glass_ptr).frame_writes }, 1);
 
@@ -3316,43 +3380,52 @@ mod tests {
             height: 59.0,
             corner_radius: 16.0,
             dark: true,
-            tinted: true,
             interactive: false,
             ..compact
         };
-        assert!(macos::sync_native_floating_glass_backdrop(
-            &superview,
-            &native_view,
-            glass_cls,
-            Some(hovered_dark),
-            1.0,
-        ));
+        show_glass(c"NSAppearanceNameAqua");
+        assert_eq!(
+            macos::sync_native_floating_glass_backdrop(
+                &superview,
+                &native_view,
+                glass_cls,
+                Some(hovered_dark),
+                1.0,
+            ),
+            Some(false),
+        );
         assert_eq!(s_state.subviews.len(), 2);
         {
             let gs = unsafe { glass_state(glass_ptr) };
             assert_eq!(gs.frame.size.height, 59.0);
             assert_eq!(gs.corner_radius, 16.0);
-            assert!(gs.tint_color.is_some());
             assert!(!gs.interactive);
             assert_eq!(gs.frame_writes, 2);
         }
 
-        assert!(macos::sync_native_floating_glass_backdrop(
-            &superview,
-            &native_view,
-            glass_cls,
+        assert_eq!(
+            macos::sync_native_floating_glass_backdrop(
+                &superview,
+                &native_view,
+                glass_cls,
+                None,
+                1.0,
+            ),
             None,
-            1.0,
-        ));
+        );
         assert!(unsafe { glass_state(glass_ptr).hidden });
 
-        assert!(macos::sync_native_floating_glass_backdrop(
-            &superview,
-            &native_view,
-            glass_cls,
-            Some(compact),
-            1.0,
-        ));
+        show_glass(c"NSAppearanceNameDarkAqua");
+        assert_eq!(
+            macos::sync_native_floating_glass_backdrop(
+                &superview,
+                &native_view,
+                glass_cls,
+                Some(compact),
+                1.0,
+            ),
+            Some(true),
+        );
         assert!(!unsafe { glass_state(glass_ptr).hidden });
 
         unsafe {

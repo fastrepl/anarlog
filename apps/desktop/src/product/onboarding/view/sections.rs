@@ -13,6 +13,7 @@ use crate::i18n;
 use crate::platform::permissions::ACCESSIBILITY_PANE;
 use crate::product::onboarding::OnDevice;
 use crate::ui::a11y::Accessible;
+use crate::ui::components::{BUTTON_HEIGHT, Button, ButtonVariant};
 use crate::{
     product::{
         controls::{dropdown, icon, menu_panel},
@@ -64,7 +65,7 @@ fn spinner(id: impl Into<ElementId>, size: f32, color: Hsla) -> impl IntoElement
     )
 }
 
-fn button(id: impl Into<ElementId>) -> Stateful<Div> {
+fn calendar_tile(id: impl Into<ElementId>) -> Stateful<Div> {
     div()
         .id(id)
         .flex_none()
@@ -80,45 +81,12 @@ fn button(id: impl Into<ElementId>) -> Stateful<Div> {
         .cursor_pointer()
 }
 
-fn primary_button(id: impl Into<ElementId>, colors: &Theme) -> Stateful<Div> {
-    button(id)
-        .border_2()
-        .border_color(colors.primary)
-        .bg(colors.primary)
-        .text_color(colors.primary_foreground)
-        .shadow(vec![
-            shadow(SHADOW, 0.22, 2., 6., 0.),
-            shadow(SHADOW, 0.65, 10., 18., -10.),
-        ])
-        .hover(|style| style.bg(colors.primary.opacity(0.9)))
+fn primary_button(id: impl Into<ElementId>, colors: &Theme) -> Button {
+    Button::new(id, ButtonVariant::Primary, colors).large()
 }
 
-fn secondary_button(id: impl Into<ElementId>, colors: &Theme) -> Stateful<Div> {
-    let muted = colors.muted_foreground;
-    let foreground = colors.foreground;
-    let card = colors.card;
-    div()
-        .id(id)
-        .flex_none()
-        .px_6()
-        .py_2()
-        .rounded(radius::FULL)
-        .border_1()
-        .border_color(colors.border.opacity(0.6))
-        .bg(card.opacity(0.55))
-        .text_color(muted)
-        .text_size(px(14.))
-        .line_height(px(20.))
-        .font_weight(crate::ui::theme::MEDIUM)
-        .shadow(vec![BoxShadow {
-            color: rgba(0xffffff8c).into(),
-            offset: point(px(0.), px(1.)),
-            blur_radius: px(0.),
-            spread_radius: px(0.),
-            inset: true,
-        }])
-        .cursor_pointer()
-        .hover(move |style| style.bg(card.opacity(0.75)).text_color(foreground))
+fn secondary_button(id: impl Into<ElementId>, colors: &Theme) -> Button {
+    Button::new(id, ButtonVariant::Outline, colors).large()
 }
 
 fn step_row(
@@ -521,7 +489,6 @@ impl OnboardingView {
                             primary_button("onboarding-sign-in", colors)
                                 .a11y_button(get_started.text)
                                 .a11y_language(get_started.locale)
-                                .py_2()
                                 .when(self.state.signing_in, |button| {
                                     button.opacity(0.7).child(spinner(
                                         "onboarding-sign-in-spinner",
@@ -610,7 +577,6 @@ impl OnboardingView {
                             primary_button("onboarding-use-work-email", colors)
                                 .a11y_button(use_work.text)
                                 .a11y_disabled_language(switching, use_work.locale)
-                                .py_2()
                                 .when(switching, |button| {
                                     button.opacity(0.7).child(spinner(
                                         "onboarding-switch-work-spinner",
@@ -711,9 +677,6 @@ impl OnboardingView {
         secondary_button("onboarding-use-on-device", colors)
             .a11y_button(label.clone())
             .a11y_disabled_language(preparing, locale)
-            .flex()
-            .items_center()
-            .gap_2()
             .when(preparing, |button| {
                 button.opacity(0.7).child(spinner(
                     "onboarding-on-device-spinner",
@@ -731,7 +694,7 @@ impl OnboardingView {
         let signed_in = self.state.signed_in;
         let outline = |id: &'static str| {
             let accent = colors.accent;
-            button(id)
+            calendar_tile(id)
                 .w_full()
                 .h_full()
                 .justify_center()
@@ -782,7 +745,7 @@ impl OnboardingView {
                 })
             } else {
                 let group = SharedString::from(format!("calendar-{id}"));
-                button(SharedString::from(format!("onboarding-calendar-{id}")))
+                calendar_tile(SharedString::from(format!("onboarding-calendar-{id}")))
                     .group(group.clone())
                     .w_full()
                     .h_full()
@@ -1085,7 +1048,7 @@ impl OnboardingView {
         let skip_for_now = i18n::t_resolved("Skip for now", cx);
         let connect = div()
             .w(px(160.))
-            .h(px(28.))
+            .h(BUTTON_HEIGHT)
             .flex_none()
             .flex()
             .rounded(radius::FULL)
@@ -1400,7 +1363,6 @@ impl OnboardingView {
                 primary_button("onboarding-finish", colors)
                     .a11y_button(open_anarlog.text)
                     .a11y_language(open_anarlog.locale)
-                    .py_2()
                     .when(self.state.finishing, |button| {
                         button.opacity(0.7).child(spinner(
                             "onboarding-finish-spinner",

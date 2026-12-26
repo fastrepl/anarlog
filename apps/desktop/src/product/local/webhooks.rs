@@ -83,8 +83,9 @@ pub async fn create(pool: &SqlitePool, url: &str, events: &[String]) -> Result<C
         .len()
         >= MAX_ENDPOINTS
     {
-        return Err(failure(format!(
-            "at most {MAX_ENDPOINTS} webhook endpoints can be configured"
+        return Err(failure(crate::i18n::source_message(
+            crate::i18n::WEBHOOK_LIMIT_REACHED,
+            &[("max", &MAX_ENDPOINTS.to_string())],
         )));
     }
     let secret = anlg_db_app::generate_webhook_secret();
@@ -115,14 +116,24 @@ pub async fn set_active(pool: &SqlitePool, id: &str, active: bool) -> Result<Web
         .await
         .map_err(failure)?
         .map(WebhookInfo::from)
-        .ok_or_else(|| failure(format!("webhook '{id}' not found")))
+        .ok_or_else(|| {
+            failure(crate::i18n::source_message(
+                crate::i18n::WEBHOOK_NOT_FOUND,
+                &[("id", id)],
+            ))
+        })
 }
 
 pub async fn test(pool: &SqlitePool, id: &str) -> Result<WebhookDelivery> {
     let endpoint = anlg_db_app::get_webhook_endpoint(pool, id)
         .await
         .map_err(failure)?
-        .ok_or_else(|| failure(format!("webhook '{id}' not found")))?;
+        .ok_or_else(|| {
+            failure(crate::i18n::source_message(
+                crate::i18n::WEBHOOK_NOT_FOUND,
+                &[("id", id)],
+            ))
+        })?;
     let _permit = deliveries().acquire().await.map_err(failure)?;
     let body = envelope(
         EVENT_TEST,

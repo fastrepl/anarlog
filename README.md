@@ -28,7 +28,6 @@
     <a href="https://github.com/fastrepl/anarlog"><img src="https://img.shields.io/github/stars/fastrepl/anarlog?style=flat&color=ffe09d" alt="GitHub stars" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-black" alt="MIT license" /></a>
     <a href="https://anarlog.so/discord"><img src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white" alt="Discord" /></a>
-    <a href="https://deepwiki.com/fastrepl/anarlog"><img src="https://deepwiki.com/badge.svg" alt="Ask DeepWiki" /></a>
   </p>
 
 <img width="100%" src="assets/readme/anarlog-2.0-demo.gif" alt="Anarlog demo: a sample meeting agenda, live transcript, and summary. The team will launch the beta Friday. Mina will send invites by noon." />
@@ -36,8 +35,6 @@
 </div>
 
 <br />
-
-anarlog is an open-source alternative to Granola. It takes notes in your meetings without sending a bot to join the call: it listens to your device audio, can transcribe on your machine, and keeps your notes in a local SQLite database.
 
 On macOS 15 or later:
 
@@ -57,6 +54,10 @@ The first command adds the Microsoft Visual C++ runtime that anarlog needs. The 
 On Linux (beta), copy the commands for [Debian and Ubuntu](#apt-repository-debian-and-ubuntu), [Arch Linux](#arch-linux), or [another distribution](#other-linux-distributions).
 
 Windows and Linux builds (beta) and the macOS DMG are on [anarlog.so/download](https://anarlog.so/download). Every option is under [Install](#install).
+
+anarlog is an open-source alternative to Granola. It takes notes in your meetings without sending a bot to join the call: it listens to your device audio, can transcribe on your machine, and keeps your notes in a local SQLite database.
+
+If anarlog fits how you work, [star the repository](https://github.com/fastrepl/anarlog). It helps other people find it.
 
 <a id="get-started"></a>
 
@@ -136,18 +137,33 @@ Next, [record your first meeting](https://docs.anarlog.so/quickstart).
 
 All three write AI meeting notes. They differ in where your meetings are stored and processed, and in whether you can read the code.
 
-|                      | anarlog                                                                                         | Granola                                                                                 | Otter                                                                                                              |
-| -------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| Bot in the call      | None. It captures your device audio                                                             | None. It captures device audio for real-time transcription and doesn't keep a recording | Optional. Otter Notetaker joins Zoom, Google Meet, or Teams as a visible guest; the desktop app records without it |
-| Where meetings live  | Local SQLite on your computer                                                                   | Your Granola account, on AWS in the US, with a local cache for offline viewing          | Your Otter workspace, hosted on AWS                                                                                |
-| Transcription and AI | Your choice: on-device models, a local server, your own API key, or optional Anarlog Cloud (US) | Granola's cloud. Bring-your-own models aren't available                                 | Otter's cloud. Desktop and offline recordings upload for transcription                                             |
-| Source code          | MIT-licensed, on GitHub                                                                         | No open-source license listed                                                           | No open-source license listed                                                                                      |
+**Bot in the call**
+
+- **anarlog:** None. It captures your device audio
+- **Granola:** None. It captures device audio for real-time transcription and doesn't keep a recording
+- **Otter:** Optional. Otter Notetaker joins Zoom, Google Meet, or Teams as a visible guest; the desktop app records without it
+
+**Where meetings live**
+
+- **anarlog:** Local SQLite on your computer
+- **Granola:** Your Granola account, on AWS in the US, with a local cache for offline viewing
+- **Otter:** Your Otter workspace, hosted on AWS
+
+**Transcription and AI**
+
+- **anarlog:** Your choice: on-device models, a local server, your own API key, or optional Anarlog Cloud (US)
+- **Granola:** Granola's cloud. Bring-your-own models aren't available
+- **Otter:** Otter's cloud. Desktop and offline recordings upload for transcription
+
+**Source code**
+
+- **anarlog:** MIT-licensed, on GitHub
+- **Granola:** No open-source license listed
+- **Otter:** No open-source license listed
 
 They're ahead of anarlog in places: Otter Notetaker can attend a call you skip, Granola runs a managed workspace for shared, AI-enhanced notes, and both have SOC 2 Type II reports. anarlog claims no SOC 2, ISO 27001, or HIPAA, and its optional cloud runs in the US.
 
 Vendor details were checked against their public pages in December 2026: Granola [security](https://www.granola.ai/security), [transcription](https://docs.granola.ai/help-center/taking-notes/transcription), and [data FAQ](https://docs.granola.ai/help-center/consent-security-privacy/security-privacy-data-faqs); Otter [Notetaker](https://help.otter.ai/hc/en-us/articles/4425393298327-Otter-Notetaker-Overview), [desktop app](https://help.otter.ai/hc/en-us/articles/35973988280215-Otter-Desktop-App-Mac-Windows), [offline recording](https://help.otter.ai/hc/en-us/articles/44008744581271-Record-with-Otter-offline-or-without-an-internet-connection), and [privacy and security](https://otter.ai/privacy-security). The full comparisons are [anarlog vs Granola](https://anarlog.so/blog/anarlog-vs-granola/) and [anarlog vs Otter](https://anarlog.so/blog/anarlog-vs-otter/).
-
-If anarlog fits how you work, [star the repository](https://github.com/fastrepl/anarlog). It helps other people find it.
 
 ## Anarlog 2.0: rebuilt in GPUI
 

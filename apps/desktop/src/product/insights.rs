@@ -6,6 +6,7 @@ use desktop_runtime::{CancellationToken, Result, RuntimeHandle, ServiceError};
 use gpui::{Context, Hsla, Render, SharedString, Window, div, prelude::*, px, relative};
 use serde_json::json;
 
+use crate::ui::components::{Button, ButtonVariant};
 use crate::ui::theme::{Theme, radius, theme};
 
 use super::{controls, locale, settings};
@@ -868,21 +869,10 @@ impl InsightsView {
                         .text_color(colors.muted_foreground)
                         .child(i18n::t("Couldn't save your new badges.", cx))
                         .child(
-                            div()
-                                .id("badges-retry")
-                                .a11y_button(try_again.text)
-                                .a11y_language(try_again.locale)
-                                .h_7()
-                                .px_3()
-                                .flex()
-                                .items_center()
-                                .rounded(radius::FULL)
-                                .font_weight(crate::ui::theme::MEDIUM)
-                                .text_color(colors.foreground)
-                                .cursor_pointer()
-                                .hover(|style| style.bg(colors.accent))
-                                .on_click(cx.listener(|this, _, _, cx| this.collect_new(cx)))
-                                .child(try_again.text),
+                            Button::new("badges-retry", ButtonVariant::Ghost, colors)
+.label(try_again.text)
+.a11y_language(try_again.locale)
+.on_click(cx.listener(|this, _, _, cx| this.collect_new(cx))),
                         ),
                 )
             })

@@ -2,7 +2,7 @@ use anlg_api_env::{LoopsEnv, StripeEnv, SupabaseEnv};
 use serde_json::{Value, json};
 use wiremock::{
     Mock, MockServer, Request, ResponseTemplate,
-    matchers::{method, path},
+    matchers::{body_json, method, path},
 };
 
 use super::*;
@@ -664,6 +664,59 @@ async fn treats_an_already_deleted_auth_user_as_success() {
         request.url.path() != "/v2/weblite/sql"
             && request.url.path() != "/rest/v1/rpc/mark_account_deletion_e2ee_purged"
     }));
+}
+
+#[tokio::test]
+async fn announces_a_completed_deletion_once_and_survives_slack_failures() {
+    for (lookup, finished, slack_status, account, posts) in [
+        (
+            ResponseTemplate::new(200).set_body_json(json!({ "email": "gone@example.com" })),
+            true,
+            200,
+            "gone@example.com",
+            1,
+        ),
+        (ResponseTemplate::new(404), true, 500, OWNER, 1),
+        (ResponseTemplate::new(404), false, 200, OWNER, 0),
+    ] {
+        let server = MockServer::start().await;
+        mount_account_claim(&server, true, true).await;
+        Mock::given(method("GET"))
+            .and(path(format!("/auth/v1/admin/users/{OWNER}")))
+            .respond_with(lookup)
+            .mount(&server)
+            .await;
+        Mock::given(method("DELETE"))
+            .and(path(format!("/auth/v1/admin/users/{OWNER}")))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/rest/v1/rpc/finish_account_deletion"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!(finished)))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/slack"))
+            .and(body_json(
+                json!({ "text": format!("{account} account deleted") }),
+            ))
+            .respond_with(ResponseTemplate::new(slack_status))
+            .expect(posts)
+            .mount(&server)
+            .await;
+        let mut worker = worker(&server);
+        worker.slack_alerts = SlackAlerts::new(Some(format!("{}/slack", server.uri())));
+
+        let count = worker
+            .run_account_batch(&CancellationToken::new())
+            .await
+            .unwrap();
+
+        assert_eq!(count, 1);
+    }
 }
 
 #[test]

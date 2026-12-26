@@ -114,6 +114,7 @@ pub enum Request {
     ShowMain,
     AskToRecord { key: String, app: MicApp },
     OpenSession { session: SessionId, listen: bool },
+    StartMissedByLock,
     NewMeeting(Vec<String>),
     OpenSettings(&'static str),
     Stop(SessionId),
@@ -773,6 +774,7 @@ impl MeetingAutomation {
         };
         let runtime = self.runtime.clone();
         let viewer = self.viewer.clone();
+        let times_gated = crate::application::lock::times_gated(cx);
         cx.spawn(async move |this, cx| {
             let result = async {
                 let session = crate::workspace::calendar::open_event(
@@ -793,7 +795,15 @@ impl MeetingAutomation {
                 match result {
                     Ok((session, listen)) => {
                         this.bind_triggers(&session, triggers, cx);
-                        cx.emit(Request::OpenSession { session, listen })
+                        let missed =
+                            listen && crate::application::lock::times_gated(cx) != times_gated;
+                        cx.emit(Request::OpenSession {
+                            session,
+                            listen: listen && !missed,
+                        });
+                        if missed {
+                            cx.emit(Request::StartMissedByLock);
+                        }
                     }
                     Err(error) => tracing::warn!(%error, "notification note not opened"),
                 }
@@ -1241,6 +1251,7 @@ pub(crate) mod tests {
     pub(crate) struct Recorder {
         pub shown: Mutex<Vec<Notification>>,
         pub opened: Mutex<Vec<String>>,
+        pub installed: Vec<MicApp>,
         sink: Mutex<Option<Sink>>,
         pub locked: std::sync::atomic::AtomicBool,
         pub on_teams_call: Mutex<Option<bool>>,
@@ -1294,7 +1305,7 @@ pub(crate) mod tests {
         }
 
         fn installed_apps(&self) -> Vec<MicApp> {
-            Vec::new()
+            self.installed.clone()
         }
     }
 

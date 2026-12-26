@@ -577,6 +577,7 @@ impl ApplicationView {
                                     show_folder,
                                     show_tags,
                                     upcoming_meetings_only,
+                                    note_full_width,
                                 } = settings::Timeline::new(&snapshot);
                                 let week_start = crate::workspace::calendar::week_start(
                                     choice(&snapshot, "week_start"),
@@ -593,6 +594,7 @@ impl ApplicationView {
                                         upcoming_meetings_only,
                                         cx,
                                     );
+                                    workspace.set_note_full_width(note_full_width, cx);
                                     workspace.set_calendar_week_start(week_start, cx);
                                     workspace.set_floating_bar_enabled(
                                         snapshot
@@ -839,7 +841,7 @@ impl ApplicationView {
                     UpdateMenu::RestartToApply(version) => Some(version),
                     _ => None,
                 };
-                toast.automatic_countdown(AUTOMATIC_RESTART_COUNTDOWN, restarting, move |cx| {
+                toast.automatic_countdown(AUTOMATIC_RESTART_COUNTDOWN, restarting, move |_, cx| {
                     let _ = view.update(cx, |this, cx| {
                         this.restart_for_ready_update(version.as_deref(), cx)
                     });
@@ -869,6 +871,9 @@ impl ApplicationView {
     }
 
     pub(super) fn capture_failed(&mut self, error: &ServiceError, cx: &mut Context<Self>) {
+        if matches!(error, ServiceError::Cancelled) {
+            return;
+        }
         if matches!(error, ServiceError::Failed(reason) if reason.as_ref() == ALREADY_RECORDING) {
             let reason = crate::i18n::t_resolved(ALREADY_RECORDING, cx);
             let toast = toasts::Toast::error(reason.text).locale(reason.locale);

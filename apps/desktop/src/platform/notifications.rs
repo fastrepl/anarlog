@@ -5,6 +5,7 @@ use std::{
 };
 
 pub use anlg_notification_interface::{Notification, NotificationContext, NotificationSource};
+use anlg_notification_interface::{NotificationLabels, unix_now, whole_minutes, whole_seconds};
 use desktop_runtime::{Result, ServiceError};
 
 #[derive(Clone, Copy, Debug)]
@@ -25,16 +26,67 @@ pub struct NativeNotifications;
 
 impl NotificationAdapter for NativeNotifications {
     fn show(&mut self, notification: &Notification) -> Result<()> {
+        let labels = labels(notification, crate::i18n::active_locale(), unix_now());
         #[cfg(target_os = "linux")]
         {
             gtk::init().map_err(|error| ServiceError::Failed(error.to_string().into()))?;
-            anlg_notification_linux::show(notification);
+            anlg_notification_linux::show(notification, &labels);
         }
         #[cfg(target_os = "macos")]
-        anlg_notification_macos::show(notification);
+        anlg_notification_macos::show(notification, &labels);
         #[cfg(target_os = "windows")]
-        anlg_notification_windows::show(notification);
+        anlg_notification_windows::show(notification, &labels);
         Ok(())
+    }
+}
+
+fn labels(notification: &Notification, locale: &str, now_unix: i64) -> NotificationLabels {
+    let minutes = notification.start_time.map_or(0, |start| {
+        let seconds = start.saturating_sub(now_unix).max(0) as u64;
+        whole_minutes(Duration::from_secs(seconds))
+    });
+    let seconds = notification
+        .timeout
+        .filter(|_| notification.shows_stop_countdown())
+        .map_or(0..0, |timeout| 0..whole_seconds(timeout) + 1);
+    NotificationLabels {
+        open_anarlog: crate::i18n::t_static(locale, "Open Anarlog").into(),
+        accept: crate::i18n::t_static(locale, "Accept").into(),
+        options: crate::i18n::t_static(locale, "Options").into(),
+        create_new_note: crate::i18n::t_static(locale, "Create New Note...").into(),
+        show_less: crate::i18n::t_static(locale, "Show less").into(),
+        close: crate::i18n::t_static(locale, "Close").into(),
+        what: crate::i18n::t_static(locale, "What:").into(),
+        time_zone: crate::i18n::t_static(locale, "Invitee Time Zone:").into(),
+        who: crate::i18n::t_static(locale, "Who:").into(),
+        location: crate::i18n::t_static(locale, "Where:").into(),
+        started: crate::i18n::t_static(locale, "Started").into(),
+        starting_soon: crate::i18n::t_static(locale, "Starting soon").into(),
+        starting_in_minutes: (1..=minutes)
+            .map(|minutes| starting_in_minutes(locale, minutes))
+            .collect(),
+        begins_in: crate::i18n::t_static(locale, "Begins in {time}").into(),
+        stop_listening_in_seconds: seconds
+            .map(|seconds| {
+                crate::i18n::tf_for(
+                    locale,
+                    "Anarlog will stop listening in {seconds} seconds.",
+                    &[("seconds", &seconds.to_string())],
+                )
+            })
+            .collect(),
+    }
+}
+
+pub fn starting_in_minutes(locale: &str, minutes: u64) -> String {
+    if minutes == 1 {
+        crate::i18n::t_static(locale, "Starting in 1 minute").to_owned()
+    } else {
+        crate::i18n::tf_for(
+            locale,
+            "Starting in {minutesUntil} minutes",
+            &[("minutesUntil", &minutes.to_string())],
+        )
     }
 }
 
@@ -311,6 +363,28 @@ mod tests {
                 "{key} {index}"
             );
         }
+    }
+
+    #[test]
+    fn native_labels_cover_every_countdown_value_in_the_requested_locale() {
+        use anlg_notification_interface::NotificationCountdown;
+        let now = 1_700_000_000;
+        let notification = Notification::builder()
+            .title("Standup")
+            .message("")
+            .start_time(now + 5 * 60)
+            .timeout(Duration::from_secs(30))
+            .countdown(NotificationCountdown::StopListening)
+            .build();
+        assert_eq!(
+            labels(&notification, "en", now),
+            NotificationLabels::english()
+        );
+        let zh = labels(&notification, "zh-CN", now);
+        assert_eq!(zh.close, "关闭");
+        assert_eq!(zh.starting_in_minutes.len(), 5);
+        assert_eq!(zh.starting_in_minutes[4], "5 分钟后开始");
+        assert_eq!(zh.stop_listening_in_seconds.len(), 31);
     }
 
     #[test]

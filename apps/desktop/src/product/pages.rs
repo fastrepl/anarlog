@@ -297,6 +297,20 @@ impl PreferencesView {
             ),
             &colors,
         );
+        let appearance = [
+            (theme_row.into_any_element(), None),
+            self.grouped_switch_row(
+                "note_full_width",
+                i18n::t_resolved("Full width", cx),
+                Some(i18n::t(
+                    "Stretch note content across the window instead of matching the Ask anything bar.",
+                    cx,
+                )),
+                true,
+                &colors,
+                cx,
+            ),
+        ];
         let whats_new = i18n::t_resolved("What's new", cx);
         let mut about = vec![(
             controls::setting_row(
@@ -343,7 +357,7 @@ impl PreferencesView {
                     .child(section_title(i18n::t_resolved("Appearance", cx)).mb_4())
                     .child(controls::settings_group(
                         "appearance-settings",
-                        [(theme_row.into_any_element(), None)],
+                        appearance,
                         &colors,
                     ))
                     .child(controls::disclosure_section(
@@ -1347,7 +1361,7 @@ impl PreferencesView {
         &self,
         enabled: bool,
         colors: &Theme,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
         use crate::meeting::automation::detect;
@@ -1450,12 +1464,11 @@ impl PreferencesView {
                     .child(search_apps.text),
             )
             .when(writable, |view| {
-                view.on_click(cx.listener(move |this, _, window, cx| {
+                view.on_click(cx.listener(move |this, _, _, cx| {
                     this.menu = Some(MENU);
                     this.menu_search.update(cx, |search, cx| {
                         search.set_placeholder(search_apps.text);
                         search.set_text(String::new(), cx);
-                        search.focus_handle(cx).focus(window, cx);
                     });
                     cx.notify();
                 }))
@@ -1464,7 +1477,12 @@ impl PreferencesView {
             let query = self.menu_search.read(cx).buffer.text.clone();
             let apps = detect::excludable(&installed, &ignored, &included, &query);
             let empty = apps.is_empty();
-            floating::ring(*colors).occlude().child(
+            let options_height = px(250.).min(window.viewport_size().height - px(72.));
+            let ring = floating::ring(*colors)
+                .debug_selector(|| "excluded-apps-menu".into())
+                .mt_1()
+                .occlude();
+            ring.child(
                 floating::panel(*colors)
                     .overflow_hidden()
                     .child(
@@ -1503,7 +1521,9 @@ impl PreferencesView {
                         view.child(
                             div()
                                 .id("excluded-apps-options")
-                                .max_h(px(250.))
+                                .w_0()
+                                .min_w_full()
+                                .max_h(options_height)
                                 .overflow_y_scroll()
                                 .p(inset::MENU)
                                 .flex()
@@ -1541,25 +1561,15 @@ impl PreferencesView {
             .relative()
             .w_full()
             .child(trigger)
-            .when_some(menu, |view, menu| {
-                view.child(controls::backdrop(
-                    |this: &mut Self| this.menu = None,
-                    window,
-                    cx,
-                ))
-                .child(
-                    deferred(
-                        div()
-                            .absolute()
-                            .top_full()
-                            .left_0()
-                            .right_0()
-                            .mt_1()
-                            .child(menu),
-                    )
-                    .with_priority(1),
-                )
-            })
+            .child(controls::dropdown_focusing(
+                "excluded-apps-menu",
+                menu,
+                false,
+                Some(self.menu_search.read(cx).focus_handle(cx)),
+                |this: &mut Self| this.menu = None,
+                window,
+                cx,
+            ))
     }
 
     fn toggle_excluded(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -1674,7 +1684,7 @@ impl PreferencesView {
                 "auto_pre_meeting_brief",
                 i18n::t_resolved("Prepare a brief before meetings", cx),
                 Some(i18n::t(
-                    "An hour before a meeting, writes a short brief from related earlier notes, such as past meetings with the same people or the same recurring series. Your AI model receives the meeting's details and those notes.",
+                    "When you open an upcoming meeting, or an hour before it starts, writes a short brief from related earlier notes, such as past meetings with the same people or the same recurring series. Your AI model receives the meeting's details and those notes.",
                     cx,
                 )),
                 true,
@@ -2510,7 +2520,10 @@ impl PreferencesView {
             ),
             cx,
         );
-        let error = current.error.clone();
+        let error = current
+            .error
+            .as_ref()
+            .map(|error| SharedString::from(i18n::message_resolved(error, cx).0));
         let cancel_unavailable =
             current.ready && current.cancel_shortcut_unavailable && error.is_none();
         let missing = self
@@ -3076,8 +3089,7 @@ const FIXED_SHORTCUTS: [(&str, &[FixedShortcut]); 3] = [
     (
         "In Anarlog",
         &[
-            ("New note", SECONDARY, "N"),
-            ("New note and start recording", SECONDARY | SHIFT, "N"),
+            ("New note and start recording", SECONDARY, "N"),
             ("Search", SECONDARY, "K"),
             ("Show or hide chat", SECONDARY, "J"),
             ("Settings", SECONDARY, ","),
@@ -3293,6 +3305,7 @@ fn shortcut_retry(
     retry: impl Fn(&mut gpui::App) + 'static,
 ) -> AnyElement {
     let label = i18n::t_resolved("Retry setup", cx);
+    let error = SharedString::from(i18n::message_resolved(&error, cx).0);
     i18n::locale_scope(
         SharedString::from(format!("locale:{id}")),
         label.locale,

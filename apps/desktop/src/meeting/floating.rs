@@ -33,17 +33,14 @@ const HORIZONTAL_PADDING: f32 = 4.;
 const EXPANDED_WIDTH: f32 = 360.;
 const EXPANDED_HEIGHT: f32 = 430.;
 pub(crate) const EXPANDED_PADDING: f32 = 12.;
-const HANDLE_TOP_PADDING: f32 = 7.;
-const HANDLE_HEIGHT: f32 = 12.;
-pub const HANDLE_RESERVED: f32 = HANDLE_TOP_PADDING + HANDLE_HEIGHT + 2.;
 const BUBBLE_LIMIT: usize = 200;
 const BUBBLE_LINE_HEIGHT: f32 = 17.;
 const BUBBLE_PADDING_Y: f32 = 8.;
 const OVERLAP_MS: i64 = 300;
 const OPACITY: f32 = 0.78;
 const DRAG_CLICK_THRESHOLD: f32 = 4.;
-const HOVER_OPEN_DELAY: Duration = Duration::from_millis(120);
-const HOVER_CLOSE_DELAY: Duration = Duration::from_millis(200);
+pub(crate) const HOVER_OPEN_DELAY: Duration = Duration::from_millis(120);
+pub(crate) const HOVER_CLOSE_DELAY: Duration = Duration::from_millis(200);
 
 #[derive(Default)]
 pub(crate) struct FloatingDrag {
@@ -293,18 +290,11 @@ pub fn container_size(expanded: bool, shows_expand: bool) -> Size<gpui::Pixels> 
             COMPACT_HEIGHT,
         )
     };
-    size(
-        px(width + INSET * 2.),
-        px(height + HANDLE_RESERVED + INSET * 2.),
-    )
+    size(px(width + INSET * 2.), px(height + INSET * 2.))
 }
 
-const CLIPPED_STOP: Point<Pixels> =
-    point(px(EXPANDED_WIDTH), px(EXPANDED_HEIGHT + HANDLE_RESERVED));
-const CLIPPED_WINDOW: Size<Pixels> = size(
-    px(EXPANDED_WIDTH * 2.),
-    px((EXPANDED_HEIGHT + HANDLE_RESERVED) * 2.),
-);
+const CLIPPED_STOP: Point<Pixels> = point(px(EXPANDED_WIDTH), px(EXPANDED_HEIGHT));
+const CLIPPED_WINDOW: Size<Pixels> = size(px(EXPANDED_WIDTH * 2.), px(EXPANDED_HEIGHT * 2.));
 
 fn stop_center(shows_expand: bool) -> Point<Pixels> {
     let stop_width = if shows_expand {
@@ -314,7 +304,7 @@ fn stop_center(shows_expand: bool) -> Point<Pixels> {
     };
     point(
         px(INSET + HORIZONTAL_PADDING + stop_width / 2.),
-        px(INSET + HANDLE_RESERVED + COMPACT_HEIGHT / 2.),
+        px(INSET + COMPACT_HEIGHT / 2.),
     )
 }
 
@@ -420,7 +410,7 @@ impl Surface {
         let compact = container_size(false, self.shows_expand);
         let origin = self.stop_in_window() - stop_center(self.shows_expand);
         Bounds::new(
-            origin + point(px(INSET), px(INSET + HANDLE_RESERVED)),
+            origin + point(px(INSET), px(INSET)),
             size(compact.width - px(INSET * 2.), px(COMPACT_HEIGHT)),
         )
     }
@@ -430,7 +420,7 @@ impl Surface {
             return self.compact_bar();
         }
         Bounds::from_corners(
-            self.origin() + point(px(INSET), px(INSET + HANDLE_RESERVED)),
+            self.origin() + point(px(INSET), px(INSET)),
             self.origin() + point(self.size.width - px(INSET), self.size.height - px(INSET)),
         )
     }
@@ -1150,7 +1140,6 @@ pub(crate) struct Palette {
     pub control: Hsla,
     pub outer: Hsla,
     pub inner: Hsla,
-    pub dots: Hsla,
     pub chip: Hsla,
     pub chip_stroke: Hsla,
     bubble_speaker: Hsla,
@@ -1178,7 +1167,6 @@ pub(crate) fn palette_with(dark: bool, opacity: f32) -> Palette {
         control: content.opacity(pick(0.10, 0.07)),
         outer: content.opacity(pick(0.14, 0.12)),
         inner: content.opacity(pick(0.28, 0.18)),
-        dots: content.opacity(pick(0.48, 0.36)),
         chip: if dark { rgb(0x2e2e2b) } else { rgb(0xf2f2ed) }.into(),
         chip_stroke: if dark { rgb(0x5c5c57) } else { rgb(0xc2bfb8) }.into(),
         bubble_speaker: content.opacity(pick(0.88, 0.78)),
@@ -1318,38 +1306,6 @@ fn bubble_row(bubble: &Bubble, label: bool, palette: &Palette) -> impl IntoEleme
         })
 }
 
-pub(crate) fn hover_handle(color: Hsla) -> impl IntoElement {
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            const DOT: f32 = 1.6;
-            let mut y = DOT / 2.;
-            while y <= HANDLE_HEIGHT {
-                let mut x = DOT / 2.;
-                while px(x) <= bounds.size.width {
-                    window.paint_quad(radius::pill_fill(
-                        gpui::Bounds::new(
-                            point(
-                                bounds.left() + px(x - DOT / 2.),
-                                bounds.top() + px(y - DOT / 2.),
-                            ),
-                            size(px(DOT), px(DOT)),
-                        ),
-                        color,
-                    ));
-                    x += 5.;
-                }
-                y += 7.;
-            }
-        },
-    )
-    .absolute()
-    .top(px(HANDLE_TOP_PADDING))
-    .left(px(8.))
-    .right(px(8.))
-    .h(px(HANDLE_HEIGHT))
-}
-
 impl Render for FloatingBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let active_locale = crate::i18n::current_locale(cx);
@@ -1366,7 +1322,6 @@ impl Render for FloatingBar {
             );
         };
         let dark = theme(window).background.l < 0.5;
-        let palette = palette(dark);
         let shows_expand = transcript_allowed(&live, cx);
         let open = shows_expand && (self.pinned || self.peeking);
         if !shows_expand {
@@ -1388,7 +1343,7 @@ impl Render for FloatingBar {
         if reveal > 0. && reveal < 1. {
             window.request_animation_frame();
         }
-        let handle = if self.hovered && (self.dismissed || !shows_expand) {
+        let emphasis = if self.hovered && (self.dismissed || !shows_expand) {
             1.
         } else if self.pinned && !self.hovered {
             0.
@@ -1401,7 +1356,7 @@ impl Render for FloatingBar {
         let bar = Bounds::from_corners(
             point(
                 mix(compact_bar.left(), full_bar.left(), reveal),
-                mix(compact_bar.top(), full_bar.top(), reveal) - px(HANDLE_RESERVED * handle),
+                mix(compact_bar.top(), full_bar.top(), reveal),
             ),
             point(
                 mix(compact_bar.right(), full_bar.right(), reveal),
@@ -1409,6 +1364,22 @@ impl Render for FloatingBar {
             ),
         );
         self.bar = bar;
+        let bar_radius = mix(px(COMPACT_HEIGHT / 2.), radius::XL, reveal);
+        let glass_dark = crate::platform::windows::sync_floating_glass_backdrop(
+            window,
+            Some(crate::platform::windows::FloatingGlassBackdrop {
+                x: f32::from(bar.left()),
+                y: f32::from(surface.window_size().height - bar.bottom()),
+                width: f32::from(bar.size.width),
+                height: f32::from(bar.size.height),
+                corner_radius: f32::from(bar_radius),
+                dark,
+                interactive: !open,
+            }),
+            crate::zoom::factor(cx),
+        );
+        let native_glass = glass_dark.is_some();
+        let palette = palette(glass_dark.unwrap_or(dark));
         let stop_hovered = self.stop_hovered && self.hovered;
         let error = live.warning.is_some();
         let setup_required = matches!(live.capture, CaptureMode::SetupRequired(_));
@@ -1436,10 +1407,12 @@ impl Render for FloatingBar {
             .flex()
             .items_center()
             .justify_center()
-            .bg(if stop_hovered {
-                Hsla::from(rgb(ACCENT)).opacity(0.18)
-            } else {
-                palette.control
+            .when(stop_hovered || !native_glass, |stop| {
+                stop.bg(if stop_hovered {
+                    Hsla::from(rgb(ACCENT)).opacity(0.18)
+                } else {
+                    palette.control
+                })
             })
             .cursor_pointer()
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
@@ -1533,21 +1506,6 @@ impl Render for FloatingBar {
                         })),
                 )
             });
-        let bar_radius = mix(px(COMPACT_HEIGHT / 2.), radius::XL, reveal.max(handle));
-        let native_glass = crate::platform::windows::sync_floating_glass_backdrop(
-            window,
-            Some(crate::platform::windows::FloatingGlassBackdrop {
-                x: f32::from(bar.left()),
-                y: f32::from(surface.window_size().height - bar.bottom()),
-                width: f32::from(bar.size.width),
-                height: f32::from(bar.size.height),
-                corner_radius: f32::from(bar_radius),
-                dark,
-                tinted: false,
-                interactive: !open,
-            }),
-            crate::zoom::factor(cx),
-        );
         let meeting_label = crate::i18n::t_resolved("Meeting", cx);
         crate::i18n::locale_scope(
             "floating-bar-locale-root",
@@ -1571,7 +1529,7 @@ impl Render for FloatingBar {
                         .rounded(bar_radius)
                         .when(!native_glass, |view| {
                             view.bg(palette.surface.opacity(
-                                1. + (palette.envelope.a / palette.surface.a - 1.) * handle,
+                                1. + (palette.envelope.a / palette.surface.a - 1.) * emphasis,
                             ))
                             .border(px(0.5))
                             .border_color(palette.outer)
@@ -1587,40 +1545,21 @@ impl Render for FloatingBar {
                                     .border_color(palette.inner),
                             )
                         })
-                        .when(self.hovered && handle > 0., |view| {
-                            view.child(
-                                div()
-                                    .debug_selector(|| "floating-handle".into())
-                                    .absolute()
-                                    .size_full()
-                                    .child(hover_handle(palette.dots.opacity(handle))),
-                            )
-                        })
                         .when(shows_expand && surface.expanded, |view| {
                             let top = if surface.opens_above() {
                                 full_bar.top()
                             } else {
                                 full_bar.top() + px(COMPACT_HEIGHT)
                             };
-                            let strip = px(HANDLE_RESERVED * handle);
                             view.child(
                                 div()
                                     .absolute()
-                                    .top(strip)
-                                    .left_0()
-                                    .right_0()
-                                    .bottom_0()
-                                    .overflow_hidden()
-                                    .child(
-                                        div()
-                                            .absolute()
-                                            .left(full_bar.left() - bar.left())
-                                            .top(top - bar.top() - strip)
-                                            .w(full_bar.size.width)
-                                            .h(full_bar.size.height - px(COMPACT_HEIGHT))
-                                            .opacity(((reveal - 0.35) / 0.65).clamp(0., 1.))
-                                            .child(self.expanded_panel(&palette, notice, cx)),
-                                    ),
+                                    .left(full_bar.left() - bar.left())
+                                    .top(top - bar.top())
+                                    .w(full_bar.size.width)
+                                    .h(full_bar.size.height - px(COMPACT_HEIGHT))
+                                    .opacity(((reveal - 0.35) / 0.65).clamp(0., 1.))
+                                    .child(self.expanded_panel(&palette, notice, cx)),
                             )
                         }),
                 )
@@ -2118,9 +2057,9 @@ mod tests {
 
     #[test]
     fn bar_sizes_follow_shipping_layout() {
-        assert_eq!(container_size(false, true), size(px(108.), px(67.)));
-        assert_eq!(container_size(false, false), size(px(84.), px(67.)));
-        assert_eq!(container_size(true, true), size(px(368.), px(459.)));
+        assert_eq!(container_size(false, true), size(px(108.), px(46.)));
+        assert_eq!(container_size(false, false), size(px(84.), px(46.)));
+        assert_eq!(container_size(true, true), size(px(368.), px(438.)));
     }
 
     #[gpui::test]
@@ -2318,7 +2257,7 @@ mod tests {
                     x,
                     y,
                     width: 108. * scale,
-                    height: 67. * scale,
+                    height: 46. * scale,
                 },
                 work_area: screen,
                 pointer: (0., 0.),
@@ -2406,8 +2345,7 @@ mod tests {
         };
         let transcript =
             |cx: &mut gpui::VisualTestContext| cx.debug_bounds("floating-transcript").is_some();
-        let handle =
-            |cx: &mut gpui::VisualTestContext| cx.debug_bounds("floating-handle").is_some();
+        let panel = |cx: &mut gpui::VisualTestContext| bar.read_with(cx, |bar, _| bar.bar);
         let outside = point(px(-10.), px(-10.));
 
         draw(cx, false);
@@ -2431,7 +2369,7 @@ mod tests {
         wait(cx, HOVER_OPEN_DELAY);
         draw(cx, true);
         assert!(transcript(cx));
-        assert!(handle(cx));
+        let hovered_panel = panel(cx);
         assert_eq!(cx.debug_bounds("floating-stop"), Some(stop));
         assert!(!bar.read_with(cx, |bar, _| bar.expanded()));
         cx.simulate_click(stop.center(), gpui::Modifiers::none());
@@ -2450,7 +2388,11 @@ mod tests {
         wait(cx, HOVER_CLOSE_DELAY * 2);
         draw(cx, true);
         assert!(transcript(cx), "a pinned transcript outlives the hover");
-        assert!(!handle(cx));
+        assert_eq!(
+            panel(cx),
+            hovered_panel,
+            "hover adds no strip above the captions"
+        );
 
         hover(cx, expand.center());
         cx.simulate_click(expand.center(), gpui::Modifiers::none());
@@ -2481,13 +2423,15 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_drag_handle_goes_away_when_the_pointer_leaves_the_window(cx: &mut gpui::TestAppContext) {
+    fn the_hovered_bar_keeps_its_size_and_settles_when_the_pointer_leaves_the_window(
+        cx: &mut gpui::TestAppContext,
+    ) {
         cx.update(crate::ui::theme::UiFonts::init);
         cx.update(|cx| cx.set_global(crate::i18n::LocaleState::default()));
         let (bar, cx) = cx.add_window_view(|_, cx| {
             let live = LiveState::install(cx);
             let mut meeting = LiveMeeting::new(
-                SessionId("live-handle".into()),
+                SessionId("live-leave".into()),
                 super::super::live::SessionMode::Active,
             );
             meeting.capture = CaptureMode::RecordOnly;
@@ -2500,22 +2444,22 @@ mod tests {
                 cx.update(|window, cx| window.draw(cx).clear(cx));
                 cx.run_until_parked();
             }
-            cx.debug_bounds("floating-handle").is_some()
+            bar.read_with(cx, |bar, _| (bar.hovered, bar.bar))
         };
         cx.simulate_resize(container_size(false, false));
-        redraw(cx);
+        let (_, resting) = redraw(cx);
         let inside = cx
             .debug_bounds("floating-stop")
             .expect("stop bounds")
             .center();
         cx.simulate_mouse_move(inside, None, gpui::Modifiers::none());
-        assert!(redraw(cx));
+        assert_eq!(redraw(cx), (true, resting));
         cx.simulate_event(MouseExitEvent {
             position: inside,
             pressed_button: None,
             modifiers: gpui::Modifiers::none(),
         });
-        assert!(!redraw(cx));
+        assert_eq!(redraw(cx), (false, resting));
     }
 
     #[gpui::test]

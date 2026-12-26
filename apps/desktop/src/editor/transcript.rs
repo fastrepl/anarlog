@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 
 use super::find::FindOptions;
 use crate::ui::a11y::Accessible;
+use crate::ui::components::{Button, ButtonVariant};
 use crate::{
     application::lock,
     meeting::{
@@ -31,7 +32,7 @@ use crate::{
         playback::{Command, State},
         speaker::{self, SelfIdentity},
         store::TranscriptStore,
-        upload::{Job, Phase, Uploads},
+        upload::{Job, Phase, RETRY_DESCRIPTION, RETRY_TITLE, Uploads, retry_toast_id},
         widgets::{dancing_sticks, spinner},
     },
     product::account,
@@ -40,6 +41,7 @@ use crate::{
         scroll::BottomAnchor,
         selectable_text::{self, SelectionRender, TextSelection},
         theme::{Theme, theme},
+        wrapped_text::wrapped_text,
     },
     workspace::resource_list,
 };
@@ -62,11 +64,13 @@ pub struct TranscriptView {
     speaker_context: Option<SpeakerContext>,
     latest_started_at: i64,
     sole_remote: Option<RenderTranscriptHuman>,
+    awaits_retry: bool,
     loaded: bool,
     audio: Option<PathBuf>,
     error: Option<String>,
     live: Option<Entity<LiveState>>,
     scroll: BottomAnchor,
+    full_width: bool,
     was_live: bool,
     user_scrolled_away: bool,
     edit_mode: bool,
@@ -290,11 +294,13 @@ impl TranscriptView {
             speaker_context: None,
             latest_started_at: 0,
             sole_remote: None,
+            awaits_retry: false,
             loaded: false,
             audio: None,
             error: None,
             live,
             scroll: BottomAnchor::new(false),
+            full_width: true,
             was_live: false,
             user_scrolled_away: false,
             edit_mode: false,
@@ -335,7 +341,7 @@ impl TranscriptView {
         viewer: Option<&Arc<str>>,
         cx: &mut Context<Self>,
     ) -> Task<()> {
-        let reply = runtime.watch_query(
+        let reply = runtime.follow_query(
             format!("SELECT 'transcript' AS row_kind, t.id, t.started_at_ms, t.created_at, t.content_revision, t.words_json, t.speaker_hints_json, t.source,
                t.metadata_json AS transcript_metadata_json,
                NULL AS session_metadata_json,
@@ -348,7 +354,7 @@ impl TranscriptView {
                     AND json_extract(t.metadata_json, '$.self_human_id') = h.id
                   )
                 )) AS humans,
-               NULL AS participants, NULL AS profile
+               NULL AS participants, 0 AS awaits_retry, NULL AS profile
              FROM transcripts t
              WHERE t.session_id = ?1 AND t.deleted_at IS NULL
              UNION ALL
@@ -371,6 +377,7 @@ impl TranscriptView {
                 FROM session_participants p LEFT JOIN humans h ON h.id = p.human_id AND h.deleted_at IS NULL
                 WHERE p.session_id = ?1 AND p.deleted_at IS NULL AND p.source <> 'excluded'
                   AND (p.human_id = '' OR p.human_id IS NOT (SELECT s.owner_user_id FROM sessions s WHERE s.id = p.session_id))) AS participants,
+               EXISTS (SELECT 1 FROM app_settings a WHERE a.id = 'capture_retry:' || ?1) AS awaits_retry,
                {} AS profile
              ORDER BY row_kind DESC, started_at_ms, created_at, id", speaker::PROFILE_SQL),
             vec![json!(session), json!(viewer)],
@@ -407,6 +414,7 @@ impl TranscriptView {
                                 this.speaker_context = rendered.speaker_context;
                                 this.latest_started_at = rendered.latest_started_at;
                                 this.sole_remote = rendered.sole_remote;
+                                this.awaits_retry = rendered.awaits_retry;
                                 this.clear_refreshed_splits();
                                 this.hovered = None;
                                 this.sync_editors(cx);
@@ -430,6 +438,13 @@ impl TranscriptView {
             }
             let _ = watch.unsubscribe().await;
         })
+    }
+
+    pub fn set_full_width(&mut self, full_width: bool, cx: &mut Context<Self>) {
+        if self.full_width != full_width {
+            self.full_width = full_width;
+            cx.notify();
+        }
     }
 
     pub fn set_audio(&mut self, audio: Option<PathBuf>, cx: &mut Context<Self>) {
@@ -1155,6 +1170,7 @@ enum Screen {
         audio: bool,
         error: Option<SharedString>,
     },
+    Retry,
     Ready,
 }
 
@@ -1209,6 +1225,7 @@ struct RenderedTranscripts {
     speaker_context: Option<SpeakerContext>,
     latest_started_at: i64,
     sole_remote: Option<RenderTranscriptHuman>,
+    awaits_retry: bool,
 }
 
 fn segments(rows: &[Value]) -> Result<RenderedTranscripts, String> {
@@ -1227,6 +1244,7 @@ fn segments(rows: &[Value]) -> Result<RenderedTranscripts, String> {
     let mut raw_self_human_id = None;
     let mut profile = &Value::Null;
     let mut own_transcripts = HashSet::new();
+    let mut awaits_retry = false;
     for row in rows {
         for human in parse(row, "humans")? {
             if let (Some(human_id), Some(name)) = (human["id"].as_str(), human["name"].as_str())
@@ -1242,6 +1260,7 @@ fn segments(rows: &[Value]) -> Result<RenderedTranscripts, String> {
         }
         if row["row_kind"].as_str() == Some("context") {
             speaker_context = speaker::parse_speaker_context(row["session_metadata_json"].as_str());
+            awaits_retry = row["awaits_retry"].as_i64() == Some(1);
             raw_self_human_id = row["self_human_setting"]
                 .as_str()
                 .and_then(speaker::parse_self_human_id);
@@ -1338,6 +1357,7 @@ fn segments(rows: &[Value]) -> Result<RenderedTranscripts, String> {
         speaker_context,
         latest_started_at,
         sole_remote,
+        awaits_retry,
     })
 }
 
@@ -1811,7 +1831,6 @@ fn status(
 ) -> gpui::Div {
     div()
         .size_full()
-        .min_h(px(400.))
         .pt_2()
         .flex()
         .flex_col()
@@ -1839,7 +1858,7 @@ fn status(
                         .text_sm()
                         .line_height(px(22.75))
                         .text_color(colors.muted_foreground)
-                        .child(description.into()),
+                        .child(wrapped_text(description)),
                 ),
         )
 }
@@ -1871,50 +1890,22 @@ fn button(
     label: &'static str,
     icon: Option<(&'static str, f32)>,
     primary: bool,
-) -> gpui::Stateful<gpui::Div> {
-    let color = if primary {
-        colors.primary_foreground
+) -> Button {
+    let variant = if primary {
+        ButtonVariant::Primary
     } else {
-        colors.foreground
+        ButtonVariant::Outline
     };
-    div()
-        .id(id)
-        .a11y_button(label)
-        .h_7()
-        .px_3()
-        .rounded(crate::ui::theme::radius::FULL)
-        .flex()
-        .items_center()
-        .gap_2()
-        .text_xs()
-        .font_weight(crate::ui::theme::MEDIUM)
-        .cursor_pointer()
-        .shadow_xs()
-        .text_color(color)
-        .map(|button| {
-            if primary {
-                button
-                    .bg(colors.primary)
-                    .hover(move |style| style.bg(colors.primary.opacity(0.9)))
-            } else {
-                button
-                    .border_1()
-                    .border_color(colors.input)
-                    .bg(colors.background)
-                    .hover(move |style| style.bg(colors.accent))
-            }
-        })
-        .when_some(icon, |button, (path, size)| {
-            button.child(svg().path(path).size(px(size)).text_color(color))
-        })
-        .child(label)
+    Button::new(id, variant, &colors)
+        .when_some(icon, |button, (path, size)| button.icon(path, size))
+        .label(label)
 }
 
 fn batching(
     colors: Theme,
     phase: Phase,
     percentage: f64,
-    stop: Option<gpui::Stateful<gpui::Div>>,
+    stop: Option<Button>,
     cx: &App,
 ) -> gpui::Div {
     div()
@@ -2163,8 +2154,8 @@ impl TranscriptView {
             let _ = this.update(cx, |this, cx| {
                 this.deleting = false;
                 if failed {
-                    crate::application::toasts::error(
-                        crate::i18n::t("Something went wrong", cx),
+                    crate::application::toasts::localized_error(
+                        crate::i18n::t_resolved("Something went wrong", cx),
                         cx,
                     );
                 } else {
@@ -2576,6 +2567,9 @@ impl Render for TranscriptView {
         let colors = theme(window);
         let dark = colors.background.l < 0.5;
         let live = self.live(cx);
+        let recording = live
+            .as_ref()
+            .is_some_and(|live| live.mode == SessionMode::Active);
         if !self.loaded && self.error.is_none() {
             return div().id("note-transcript").size_full();
         }
@@ -2596,11 +2590,24 @@ impl Render for TranscriptView {
             has_words || has_active_empty_editors,
             self.audio.is_some(),
         );
+        let retrying = self.uploads.read(cx).retrying(&self.session);
+        let awaits_retry = self.awaits_retry && !retrying && live.is_none() && job.is_none();
+        let screen = match screen {
+            Screen::Empty { .. } if retrying => Screen::RunningBatch {
+                phase: Phase::Transcribing,
+                percentage: 0.,
+            },
+            Screen::Empty { .. } if awaits_retry => Screen::Retry,
+            screen => screen,
+        };
         if !matches!(screen, Screen::Ready) {
             self.text_selection.reset();
             self.word_layouts.clear();
             self.pending_seek = None;
         }
+        let full_width = self.full_width;
+        let width =
+            |content: AnyElement| crate::chat::note_width(div().px_1().child(content), full_width);
         let transcript_label = crate::i18n::t_resolved("Transcript", cx);
         let frame = div()
             .id("note-transcript")
@@ -2843,6 +2850,7 @@ impl Render for TranscriptView {
                             .child(
                                 div()
                                     .id(("segment", index))
+                                    .debug_selector(move || format!("transcript-segment-{index}"))
                                     .role(gpui::Role::ListItem)
                                     .aria_label(spoken)
                                     .aria_selected(selected)
@@ -2925,22 +2933,37 @@ impl Render for TranscriptView {
                                     cx.notify();
                                 }
                             }))
-                            .px_1()
                             .pt_2()
-                            .pb(px(80.))
+                            .pb(px(if recording { 16. } else { 80. }))
                             .when_some(self.error.clone(), |view, error| {
-                                view.child(
+                                view.child(width(
                                     div()
                                         .px_2()
                                         .text_sm()
                                         .text_color(colors.muted_foreground)
-                                        .child(format!("Transcript unavailable: {error}")),
-                                )
+                                        .child(format!("Transcript unavailable: {error}"))
+                                        .into_any_element(),
+                                ))
                             })
-                            .children(detached_panel)
-                            .children(children)
+                            .children(detached_panel.map(width))
+                            .children(children.into_iter().map(width))
                             .when_some(paused, |view, message| {
                                 view.child(div().pt_8().child(paused_notice(colors, message)))
+                            })
+                            .when(awaits_retry, |view| {
+                                view.child(
+                                    div()
+                                        .pt_8()
+                                        .flex()
+                                        .flex_col()
+                                        .items_center()
+                                        .gap_3()
+                                        .child(paused_notice(
+                                            colors,
+                                            crate::i18n::t(RETRY_DESCRIPTION, cx).into(),
+                                        ))
+                                        .child(self.retry_button(colors, cx)),
+                                )
                             })
                             .children(on_device)
                             .child(
@@ -2957,7 +2980,7 @@ impl Render for TranscriptView {
             other => {
                 let status_view: AnyElement = match other {
                     Screen::RunningBatch { phase, percentage } => {
-                        let stop = (phase == Phase::Transcribing).then(|| {
+                        let stop = (phase == Phase::Transcribing && !retrying).then(|| {
                             button(
                                 "transcript-stop",
                                 colors,
@@ -3007,7 +3030,6 @@ impl Render for TranscriptView {
                         requested_live: true,
                     } => div()
                         .size_full()
-                        .min_h(px(400.))
                         .pt_2()
                         .flex()
                         .flex_col()
@@ -3143,6 +3165,18 @@ impl Render for TranscriptView {
                             ),
                     )
                     .into_any_element(),
+                    Screen::Retry => status(
+                        colors,
+                        svg()
+                            .path("meeting/AlertCircleIcon.svg")
+                            .size(px(36.))
+                            .text_color(colors.muted_foreground)
+                            .into_any_element(),
+                        crate::i18n::t(RETRY_TITLE, cx),
+                        crate::i18n::t(RETRY_DESCRIPTION, cx),
+                    )
+                    .child(div().mt_6().child(self.retry_button(colors, cx)))
+                    .into_any_element(),
                     Screen::Ready => unreachable!(),
                 };
                 if let Some(detached) = self.detached_drafts_panel(colors, cx) {
@@ -3153,19 +3187,19 @@ impl Render for TranscriptView {
                             .overflow_y_scroll()
                             .flex()
                             .flex_col()
-                            .px_1()
                             .pt_2()
                             .when_some(self.error.clone(), |view, error| {
-                                view.child(
+                                view.child(width(
                                     div()
                                         .px_2()
                                         .pb_2()
                                         .text_sm()
                                         .text_color(colors.muted_foreground)
-                                        .child(format!("Transcript unavailable: {error}")),
-                                )
+                                        .child(format!("Transcript unavailable: {error}"))
+                                        .into_any_element(),
+                                ))
                             })
-                            .child(detached)
+                            .child(width(detached))
                             .child(div().flex_1().min_h_0().child(status_view)),
                     )
                 } else {
@@ -3483,6 +3517,27 @@ impl TranscriptView {
         .on_click(cx.listener(|_, _, _, cx| cx.emit(TranscriptEvent::OpenTranscriptionSettings)))
     }
 
+    fn retry_button(&self, colors: Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        button(
+            "transcript-retry",
+            colors,
+            crate::i18n::t("Retry", cx),
+            Some(("meeting/RefreshIcon.svg", 16.)),
+            true,
+        )
+        .aria_description(crate::i18n::t(RETRY_DESCRIPTION, cx))
+        .debug_selector(|| "transcript-retry".into())
+        .relative()
+        .child(crate::application::toasts::stands_in_for(retry_toast_id(
+            &self.session,
+        )))
+        .on_click(cx.listener(|this, _, _, cx| {
+            let (runtime, session) = (this.runtime.clone(), this.session.clone());
+            this.uploads
+                .update(cx, |uploads, cx| uploads.retry(&runtime, session, cx));
+        }))
+    }
+
     fn retranscribe_button(&self, colors: Theme, cx: &mut Context<Self>) -> impl IntoElement {
         button(
             "transcript-retranscribe",
@@ -3644,6 +3699,7 @@ impl TranscriptView {
                 .as_ref()
                 .is_none_or(|live| live.read(cx).session(&self.session).is_none());
         let uploads = self.uploads.read(cx);
+        let transcribing = uploads.running(&self.session) || uploads.retrying(&self.session);
         let has_words = self
             .segments
             .iter()
@@ -3652,10 +3708,10 @@ impl TranscriptView {
         if inactive {
             items.push((TabAction::ResumeListening, "Resume listening", false));
         }
-        if self.audio.is_some() && inactive && !uploads.running(&self.session) {
+        if self.audio.is_some() && inactive && !transcribing {
             items.push((TabAction::Retranscribe, "Re-transcribe", false));
         }
-        if inactive && !uploads.running(&self.session) {
+        if inactive && !transcribing {
             items.push((
                 TabAction::ClearTranscript,
                 "Clear transcript",

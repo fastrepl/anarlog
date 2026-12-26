@@ -289,6 +289,7 @@ fn build_client_message_filter(
 fn build_client_binary_message_mapper(
     provider: Provider,
     sample_rate: u32,
+    is_dashscope_streaming: bool,
 ) -> Option<ClientBinaryMessageMapper> {
     match provider {
         Provider::ElevenLabs => Some(Arc::new(|audio: Vec<u8>| {
@@ -301,6 +302,28 @@ fn build_client_binary_message_mapper(
         })),
         Provider::OpenAI => {
             let adapter = OpenAIAdapter::for_live_sample_rate(sample_rate);
+            Some(Arc::new(move |audio: Vec<u8>| {
+                let owhisper_client::anlg_ws_client::client::Message::Text(message) =
+                    adapter.audio_to_message(audio.into())
+                else {
+                    return None;
+                };
+                Some(ClientBinaryMessage::Text(message.to_string()))
+            }))
+        }
+        Provider::Mistral => {
+            let adapter = MistralAdapter::default();
+            Some(Arc::new(move |audio: Vec<u8>| {
+                let owhisper_client::anlg_ws_client::client::Message::Text(message) =
+                    adapter.audio_to_message(audio.into())
+                else {
+                    return None;
+                };
+                Some(ClientBinaryMessage::Text(message.to_string()))
+            }))
+        }
+        Provider::DashScope if !is_dashscope_streaming => {
+            let adapter = DashScopeAdapter::default();
             Some(Arc::new(move |audio: Vec<u8>| {
                 let owhisper_client::anlg_ws_client::client::Message::Text(message) =
                     adapter.audio_to_message(audio.into())
@@ -357,7 +380,9 @@ fn build_proxy_plan(
         }
     }
 
-    if let Some(mapper) = build_client_binary_message_mapper(provider, sample_rate) {
+    if let Some(mapper) =
+        build_client_binary_message_mapper(provider, sample_rate, dashscope_streaming.is_some())
+    {
         plan = plan.client_binary_message_mapper(mapper);
     }
 
@@ -718,8 +743,8 @@ mod tests {
 
         assert!(initial_msg.is_some());
         let msg = initial_msg.unwrap();
-        assert!(msg.contains("api_key"));
-        assert!(msg.contains("test-key"));
+        assert!(!msg.contains("api_key"));
+        assert!(!msg.contains("test-key"));
         assert!(msg.contains("stt-rt-v6"));
 
         let params = ListenParams {
@@ -985,9 +1010,10 @@ mod tests {
 
     #[test]
     fn test_client_binary_message_mapper_elevenlabs_wraps_audio_chunks() {
-        assert!(build_client_binary_message_mapper(Provider::Deepgram, 16_000).is_none());
+        assert!(build_client_binary_message_mapper(Provider::Deepgram, 16_000, false).is_none());
 
-        let mapper = build_client_binary_message_mapper(Provider::ElevenLabs, 16_000).unwrap();
+        let mapper =
+            build_client_binary_message_mapper(Provider::ElevenLabs, 16_000, false).unwrap();
         let Some(ClientBinaryMessage::Text(text)) = mapper(vec![1, 2, 3]) else {
             panic!("expected ElevenLabs binary audio to map to text JSON");
         };
@@ -999,7 +1025,7 @@ mod tests {
 
     #[test]
     fn test_client_binary_message_mapper_openai_encodes_resampled_audio() {
-        let mapper = build_client_binary_message_mapper(Provider::OpenAI, 16_000).unwrap();
+        let mapper = build_client_binary_message_mapper(Provider::OpenAI, 16_000, false).unwrap();
         let input = (0..160_i16).flat_map(i16::to_le_bytes).collect::<Vec<_>>();
         let Some(ClientBinaryMessage::Text(text)) = mapper(input) else {
             panic!("expected OpenAI binary audio to map to text JSON");
@@ -1011,6 +1037,34 @@ mod tests {
             .decode(parsed["audio"].as_str().unwrap())
             .unwrap();
         assert_eq!(output.len(), 240 * std::mem::size_of::<i16>());
+    }
+
+    #[test]
+    fn test_client_binary_message_mapper_mistral_wraps_audio_chunks() {
+        let mapper = build_client_binary_message_mapper(Provider::Mistral, 16_000, false)
+            .expect("Mistral requires JSON base64 audio frames");
+        let Some(ClientBinaryMessage::Text(text)) = mapper(vec![1, 2, 3]) else {
+            panic!("expected Mistral binary audio to map to text JSON");
+        };
+
+        let parsed: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(parsed["type"], "input_audio.append");
+        assert_eq!(parsed["audio"], "AQID");
+    }
+
+    #[test]
+    fn test_client_binary_message_mapper_dashscope_realtime_wraps_audio_chunks() {
+        assert!(build_client_binary_message_mapper(Provider::DashScope, 16_000, true).is_none());
+
+        let mapper = build_client_binary_message_mapper(Provider::DashScope, 16_000, false)
+            .expect("DashScope realtime requires JSON base64 audio frames");
+        let Some(ClientBinaryMessage::Text(text)) = mapper(vec![1, 2, 3]) else {
+            panic!("expected DashScope realtime binary audio to map to text JSON");
+        };
+
+        let parsed: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(parsed["type"], "input_audio_buffer.append");
+        assert_eq!(parsed["audio"], "AQID");
     }
 
     #[test]
