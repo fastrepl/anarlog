@@ -657,11 +657,9 @@ mod tests {
     #[gpui::test]
     fn star_prompt_stays_answered_after_a_relaunch(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
-        cx.update(crate::ui::theme::UiFonts::init);
         let shown = "github_star_prompt_shown";
         let clicked = "github_star_prompt_clicked";
         let dismissed = "github_star_prompt_dismissed";
-        let mut opened = false;
         for (case, steps, reduce_motion, events, opens) in [
             (
                 "dismiss",
@@ -720,6 +718,9 @@ mod tests {
                 Some(REPOSITORY),
             ),
         ] {
+            let mut app = cx.new_app();
+            let cx = &mut app;
+            cx.update(crate::ui::theme::UiFonts::init);
             cx.update(|cx| cx.set_reduce_motion(reduce_motion));
             crate::telemetry::set_thread_telemetry(true);
             let directory = tempfile::tempdir().unwrap();
@@ -749,19 +750,14 @@ mod tests {
                     }
                     if index == 0 && *step == "star" && !reduce_motion {
                         assert!(card(cx), "{case}: the card stays while the star animates");
-                        if !opened {
-                            assert_eq!(cx.opened_url(), None, "{case}");
-                        }
+                        assert_eq!(cx.opened_url(), None, "{case}");
                     }
                 }
                 finish_starring(cx);
                 if !closed {
                     assert!(!card(cx), "{case}");
                 }
-                if !opened || opens.is_some() {
-                    assert_eq!(cx.opened_url().as_deref(), opens, "{case}");
-                }
-                opened |= opens.is_some();
+                assert_eq!(cx.opened_url().as_deref(), opens, "{case}");
                 assert_eq!(tracked(), events, "{case}");
                 if closed {
                     assert!(!answered(&runtime), "{case}");
@@ -789,6 +785,7 @@ mod tests {
                 "{case}"
             );
             shut_down(&runtime, cx);
+            app.quit();
         }
     }
 
