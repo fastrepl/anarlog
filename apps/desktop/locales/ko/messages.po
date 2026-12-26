@@ -3414,6 +3414,10 @@ msgstr "월간 · 월 ${monthlyPrice}"
 msgid "More"
 msgstr "더 보기"
 
+#: src/product/insights.rs
+msgid "More activity"
+msgstr "많음"
+
 #: src/imports/screen.tsx
 #: src/session-sharing/delivery-panel.tsx
 #: src/settings/crm/index.tsx

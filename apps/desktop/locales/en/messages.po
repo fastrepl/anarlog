@@ -3417,6 +3417,10 @@ msgstr "Monthly · ${monthlyPrice}/mo"
 msgid "More"
 msgstr "More"
 
+#: src/product/insights.rs
+msgid "More activity"
+msgstr "More"
+
 #: src/imports/screen.tsx
 #: src/session-sharing/delivery-panel.tsx
 #: src/settings/crm/index.tsx
