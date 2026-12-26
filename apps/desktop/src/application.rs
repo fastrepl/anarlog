@@ -118,7 +118,7 @@ pub struct ApplicationView {
     welcome_demo: Option<(SessionId, desktop_runtime::CancellationToken)>,
     main_window_active: bool,
     pending_floating_bar: Option<gpui::Task<()>>,
-    pending_start: Option<SessionId>,
+    pending_starts: Vec<SessionId>,
     floating_pinned_session: Option<SessionId>,
     automation: Entity<crate::meeting::automation::MeetingAutomation>,
     recording_reminder: recording_reminder::Reminder,
@@ -767,7 +767,7 @@ impl ApplicationView {
             welcome_demo: None,
             main_window_active: window.is_window_active(),
             pending_floating_bar: None,
-            pending_start: None,
+            pending_starts: Vec::new(),
             floating_pinned_session: None,
             automation,
             recording_reminder: Default::default(),
@@ -2109,15 +2109,17 @@ impl ApplicationView {
             }
             return;
         };
-        if started.is_some() {
-            self.pending_start.clone_from(&started);
+        if let Some(session) = &started {
+            self.pending_starts.push(session.clone());
             toasts::dismiss(RECORDING_MISSED, cx);
         }
         cx.spawn(async move |this, cx| {
             let result = host::acknowledged(reply).await;
             let _ = this.update(cx, |this, cx| {
                 if let Some(session) = &started {
-                    this.pending_start.take_if(|pending| pending == session);
+                    if let Some(index) = this.pending_starts.iter().position(|s| s == session) {
+                        this.pending_starts.remove(index);
+                    }
                     this.start_answered(session, cx);
                 }
                 match (result, started) {
@@ -2139,12 +2141,13 @@ impl ApplicationView {
         let unsent = self
             .workspace
             .update(cx, |workspace, cx| workspace.cancel_unsent_start(cx));
-        let sent = self
-            .pending_start
-            .as_ref()
-            .zip(self.services.as_ref())
-            .is_some_and(|(session, services)| services.capture.cancel_start(session));
-        if unsent || sent {
+        let mut cancelled = unsent;
+        if let Some(services) = &self.services {
+            for session in &self.pending_starts {
+                cancelled |= services.capture.cancel_start(session);
+            }
+        }
+        if cancelled {
             toasts::hide_for_lock(cx);
             self.workspace.update(cx, |workspace, cx| {
                 workspace.recording_missed(LOCKED_BEFORE_RECORDING, cx)
@@ -5645,6 +5648,8 @@ mod attachment_pause_tests {
             StoringNote,
             Deleted,
             Loading,
+            ThenOtherNote,
+            ThenSameNote,
             Recording,
             BeforeStart,
         }
@@ -5656,6 +5661,8 @@ mod attachment_pause_tests {
             Lock::StoringNote,
             Lock::Deleted,
             Lock::Loading,
+            Lock::ThenOtherNote,
+            Lock::ThenSameNote,
             Lock::Recording,
             Lock::BeforeStart,
         ] {
@@ -5742,8 +5749,21 @@ mod attachment_pause_tests {
                 set_locked(true, cx);
             }
             release_store.send(()).unwrap();
-            if at == Lock::Loading {
+            if matches!(at, Lock::Loading | Lock::ThenOtherNote | Lock::ThenSameNote) {
                 reach(Phase::Loading, cx);
+                let mut next = app.session_id.clone();
+                if at == Lock::ThenSameNote {
+                    next = capture.take_update(u64::MAX).session.unwrap();
+                    set_locked(true, cx);
+                    set_locked(false, cx);
+                }
+                if at != Lock::Loading {
+                    workspace.update(cx, |_, cx| {
+                        cx.emit(WorkspaceEvent::Meeting(MeetingIntent::Start {
+                            session_id: next,
+                        }))
+                    });
+                }
                 set_locked(true, cx);
             }
             release_start.send(()).unwrap();

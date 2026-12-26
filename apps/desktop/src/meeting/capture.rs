@@ -896,13 +896,15 @@ impl State {
     }
 
     fn cancel_start(&mut self, session: &SessionId) -> bool {
-        if matches!(&self.lifecycle, Lifecycle::Preparing { session: s, .. } if s == session) {
-            return self.abandoned.insert(session.clone());
+        let preparing =
+            matches!(&self.lifecycle, Lifecycle::Preparing { session: s, .. } if s == session);
+        let mut cancelled = preparing && self.abandoned.insert(session.clone());
+        for request in &mut self.requested {
+            if &request.session == session {
+                cancelled |= !std::mem::replace(&mut request.abandoned, true);
+            }
         }
-        self.requested
-            .iter_mut()
-            .find(|request| &request.session == session)
-            .is_some_and(|request| !std::mem::replace(&mut request.abandoned, true))
+        cancelled
     }
 
     fn finalize(&mut self, active: ActiveCapture) {

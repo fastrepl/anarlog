@@ -374,6 +374,7 @@ impl ApplicationView {
                         view.automation.update(cx, |automation, cx| {
                             automation.bind_triggers(&target.session, vec![target.app.clone()], cx)
                         });
+                        let pending = view.pending_starts.len();
                         view.open_meeting(
                             MeetingIntent::Start {
                                 session_id: target.session.clone(),
@@ -381,7 +382,7 @@ impl ApplicationView {
                             window,
                             cx,
                         );
-                        view.pending_start = None;
+                        view.pending_starts.truncate(pending);
                     } else if record.is_none() {
                         view.status(
                             crate::i18n::t_resolved(
