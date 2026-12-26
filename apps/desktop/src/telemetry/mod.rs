@@ -14,6 +14,7 @@ use anlg_desktop_identity::{Channel, store_json::StoreJson};
 use serde_json::{Map, Value, json};
 
 use crate::product::settings::{self, Snapshot};
+use Consent::{Off, On, Revoked};
 
 pub use reason::{
     coverage_properties, failure_code_properties, failure_properties, failure_properties_text,
@@ -22,8 +23,8 @@ pub use reason::{
 #[cfg(test)]
 pub(crate) use sentry::tests::{capture_sanitized, fingerprints};
 
-static TELEMETRY: AtomicU8 = AtomicU8::new(Consent::Off as u8);
-static CRASH: AtomicU8 = AtomicU8::new(Consent::Off as u8);
+static TELEMETRY: AtomicU8 = AtomicU8::new(Off as u8);
+static CRASH: AtomicU8 = AtomicU8::new(Off as u8);
 static CRASH_REPORTING_FOLLOWS_TELEMETRY: AtomicBool = AtomicBool::new(true);
 static PROCESS_START: LazyLock<Instant> = LazyLock::new(Instant::now);
 
@@ -44,15 +45,16 @@ enum Consent {
 
 fn transition(consent: &AtomicU8, to: Consent, saved: bool) {
     let _ = consent.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |from| {
-        (to == Consent::Revoked || saved == (from == Consent::Revoked as u8)).then_some(to as u8)
+        (to == Revoked || saved == (from == Revoked as u8)).then_some(to as u8)
     });
-    anlg_host::set_usage_data_shared(TELEMETRY.load(Ordering::SeqCst) == Consent::On as u8);
+    if std::ptr::eq(consent, &TELEMETRY) {
+        anlg_host::set_usage_data_shared(consent.load(Ordering::SeqCst) == On as u8);
+    }
     sentry::refresh_session();
 }
 
 pub fn set_telemetry_enabled(enabled: bool) {
-    let to = if enabled { Consent::On } else { Consent::Off };
-    transition(&TELEMETRY, to, false);
+    transition(&TELEMETRY, if enabled { On } else { Off }, false);
     if enabled {
         analytics::sync_identity();
         analytics::sync_settings_properties_if_pending();
@@ -60,27 +62,26 @@ pub fn set_telemetry_enabled(enabled: bool) {
 }
 
 pub fn set_crash_reporting_enabled(enabled: bool) {
-    let to = if enabled { Consent::On } else { Consent::Off };
-    transition(&CRASH, to, false);
+    transition(&CRASH, if enabled { On } else { Off }, false);
 }
 
 pub fn consent_saving(key: &str, value: &Value) {
     match (key, value.as_bool()) {
-        ("telemetry_consent", Some(true)) => transition(&TELEMETRY, Consent::Off, true),
+        ("telemetry_consent", Some(true)) => transition(&TELEMETRY, Off, true),
         ("telemetry_consent", Some(false)) => {
-            transition(&TELEMETRY, Consent::Revoked, true);
+            transition(&TELEMETRY, Revoked, true);
             if CRASH_REPORTING_FOLLOWS_TELEMETRY.load(Ordering::SeqCst) {
                 set_crash_reporting_enabled(false);
             }
         }
-        ("crash_reporting_consent", Some(true)) => transition(&CRASH, Consent::Off, true),
-        ("crash_reporting_consent", Some(false)) => transition(&CRASH, Consent::Revoked, true),
+        ("crash_reporting_consent", Some(true)) => transition(&CRASH, Off, true),
+        ("crash_reporting_consent", Some(false)) => transition(&CRASH, Revoked, true),
         _ => {}
     }
 }
 
 pub fn apply_consent(snapshot: &Snapshot) {
-    let telemetry_revoked = TELEMETRY.load(Ordering::SeqCst) == Consent::Revoked as u8;
+    let telemetry_revoked = TELEMETRY.load(Ordering::SeqCst) == Revoked as u8;
     let crash_follows_telemetry = snapshot
         .get("crash_reporting_consent")
         .is_none_or(|setting| setting.source == "Default");
@@ -95,7 +96,7 @@ pub(crate) fn consent_test_guard() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let guard = LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
     for consent in [&TELEMETRY, &CRASH] {
-        let (from, to) = (Consent::Revoked as u8, Consent::Off as u8);
+        let (from, to) = (Revoked as u8, Off as u8);
         let _ = consent.compare_exchange(from, to, Ordering::SeqCst, Ordering::SeqCst);
     }
     CRASH_REPORTING_FOLLOWS_TELEMETRY.store(true, Ordering::SeqCst);
@@ -107,11 +108,11 @@ pub fn telemetry_enabled() -> bool {
     if let Some(enabled) = THREAD_TELEMETRY.with(std::cell::Cell::get) {
         return enabled;
     }
-    TELEMETRY.load(Ordering::SeqCst) == Consent::On as u8
+    TELEMETRY.load(Ordering::SeqCst) == On as u8
 }
 
 pub fn crash_reporting_enabled() -> bool {
-    CRASH.load(Ordering::SeqCst) == Consent::On as u8
+    CRASH.load(Ordering::SeqCst) == On as u8
 }
 
 pub fn consent_from_settings(snapshot: &Snapshot) -> (bool, bool) {
