@@ -1585,22 +1585,6 @@ impl Render for OnboardingView {
             )
             .child(
                 div()
-                    .relative()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .px_12()
-                    .pt_4()
-                    .pb_8()
-                    .child(
-                        text(30., 36.)
-                            .font(crate::ui::theme::heading_font())
-                            .text_color(colors.foreground)
-                            .child(i18n::t("Welcome to Anarlog", cx)),
-                    ),
-            )
-            .child(
-                div()
                     .id("onboarding-sections")
                     .relative()
                     .flex_1()
@@ -1612,6 +1596,15 @@ impl Render for OnboardingView {
                     .gap_4()
                     .px_12()
                     .pb_16()
+                    .child(
+                        text(30., 36.)
+                            .mr(px(-32.))
+                            .pt_4()
+                            .pb_4()
+                            .font(crate::ui::theme::heading_font())
+                            .text_color(colors.foreground)
+                            .child(i18n::t("Welcome to Anarlog", cx)),
+                    )
                     .children(sections.into_iter().flatten()),
             )
     }
