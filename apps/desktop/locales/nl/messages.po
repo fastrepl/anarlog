@@ -4700,7 +4700,7 @@ msgstr "Pagina's zoeken die met Anarlog zijn gedeeld…"
 
 #: src/settings/ai/shared/provider-search.tsx
 msgid "Search providers..."
-msgstr "Zoeken..."
+msgstr "Providers zoeken..."
 
 #: src/sidebar/settings.tsx
 msgid "Search settings..."

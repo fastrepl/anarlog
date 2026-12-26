@@ -4692,7 +4692,7 @@ msgstr "Mit Anarlog geteilte Seiten suchen…"
 
 #: src/settings/ai/shared/provider-search.tsx
 msgid "Search providers..."
-msgstr "Suchen..."
+msgstr "Anbieter suchen..."
 
 #: src/sidebar/settings.tsx
 msgid "Search settings..."
