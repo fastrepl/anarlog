@@ -509,6 +509,18 @@ pub fn overlay(
             } else {
                 0.
             };
+            let button = button.map(|button| {
+                button.when(with_field, |button| {
+                    button.child(
+                        div()
+                            .absolute()
+                            .top(px(-OVERLAY_INSET * away))
+                            .left_0()
+                            .size_full()
+                            .child(crate::application::toasts::keep_clear()),
+                    )
+                })
+            });
             if slides && chat.read(cx).is_dock_moving(cx) {
                 window.request_animation_frame();
             }
@@ -527,15 +539,6 @@ pub fn overlay(
                     .flex_col()
                     .justify_end()
                     .items_center()
-                    .when(with_field, |dock| {
-                        dock.child(
-                            cta_column()
-                                .absolute()
-                                .bottom_0()
-                                .h(px(FLOATING_BOTTOM + FIELD_HEIGHT) + lift)
-                                .child(crate::application::toasts::keep_clear()),
-                        )
-                    })
                     .child(
                         cta_column()
                             .relative()
@@ -1872,6 +1875,9 @@ impl ChatView {
             .a11y_button(mic_label.text)
             .a11y_language(mic_label.locale)
             .on_click(cx.listener(|this, _, _, cx| this.start_voice(cx)))
+            .when(!show_send, |mic| {
+                mic.child(crate::application::toasts::keep_clear())
+            })
             .child(icon("chat/Mic01Icon.svg", 17., colors.muted_foreground));
         let send_label = crate::i18n::t_resolved("Send message", cx);
         let send = crate::i18n::locale_scope(
@@ -1897,6 +1903,7 @@ impl ChatView {
                         .active(|style| style.bg(colors.primary.opacity(0.8)))
                 })
                 .on_click(cx.listener(|this, _, _, cx| this.submit_draft(cx)))
+                .child(crate::application::toasts::keep_clear())
                 .child(icon(
                     "chat/ArrowUp02Icon.svg",
                     15.,
@@ -1922,6 +1929,7 @@ impl ChatView {
             .cursor_pointer()
             .hover(|style| style.bg(colors.accent))
             .on_click(cx.listener(|this, _, _, cx| this.stop(cx)))
+            .child(crate::application::toasts::keep_clear())
             .child(icon("chat/SquareIcon.svg", 14., colors.foreground));
         let voice = !matches!(self.voice, VoicePhase::Idle);
         let edit_summary =
@@ -2070,7 +2078,6 @@ impl ChatView {
                 let padding = px(PANEL_INSET - 1.);
                 view.px(padding).pb(padding)
             })
-            .child(crate::application::toasts::keep_clear())
             .children(indicator)
             .child(surface)
     }
@@ -2159,6 +2166,7 @@ impl ChatView {
                     view.cursor_pointer()
                         .on_click(cx.listener(|this, _, _, cx| this.stop_voice(cx)))
                 })
+                .child(crate::application::toasts::keep_clear())
                 .child(match recording {
                     Some(_) => {
                         icon("chat/SquareIcon.svg", 12., colors.foreground).into_any_element()

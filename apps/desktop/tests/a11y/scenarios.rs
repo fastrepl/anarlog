@@ -1947,50 +1947,122 @@ fn a_click_on_a_stacked_toast_does_not_open_the_note_beneath() {
 }
 
 #[test]
-fn a_persistent_notice_covers_neither_the_dock_nor_the_chat_composer() {
+fn toasts_rest_near_the_bottom_edge_and_leave_record_and_send_clickable() {
     use desktop_gpui::{application::toasts, chat::state::ChatEvent};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    const NOTICE: &str = "The interrupted recording could not be recovered";
+    const HEIGHT: f32 = 606.;
+    let app = Harness::start();
+    app.until("the startup notice", |tree| {
+        tree.try_find(Role::Status, "Transcription provider needed")
+            .map(|_| ())
+    });
+    let discarded = Arc::new(AtomicUsize::new(0));
+    let show = || {
+        app.app.update(|cx| {
+            let discarded = discarded.clone();
+            toasts::show(
+                toasts::Toast::warning(NOTICE)
+                    .id("notice")
+                    .description("Anarlog will try again the next time it opens.")
+                    .sticky()
+                    .action("Discard", move |_, _| {
+                        discarded.fetch_add(1, Ordering::SeqCst);
+                    }),
+                cx,
+            )
+        });
+        app.settle();
+    };
+    let bounds = |role, name| app.tree().find(role, name).raw().bounds().unwrap();
+    for width in [500., 910., 1280., 1600.] {
+        resize(&app, width, HEIGHT);
+        for event in [ChatEvent::Open, ChatEvent::OpenRightPanel] {
+            app.chat(|chat, window, cx| chat.event(event, window, cx));
+            app.keys(&["x"]);
+            let (draft, send) = (
+                bounds(Role::MultilineTextInput, "Chat draft"),
+                center(bounds(Role::Button, "Send message")),
+            );
+            app.hover(send);
+            show();
+            assert_eq!(
+                bounds(Role::Status, NOTICE).y1,
+                f64::from(HEIGHT) - 16.,
+                "{width}"
+            );
+            assert_eq!(bounds(Role::MultilineTextInput, "Chat draft"), draft);
+            app.click(send);
+            assert_eq!(
+                app.tree()
+                    .find(Role::MultilineTextInput, "Chat draft")
+                    .value(),
+                Some(""),
+                "{width}"
+            );
+            app.app.update(|cx| toasts::dismiss("notice", cx));
+            app.chat(|chat, _, cx| chat.new_chat(cx));
+        }
+        if width == 1600. {
+            show();
+            assert_eq!(
+                bounds(Role::Status, NOTICE).x1,
+                bounds(Role::Complementary, "Chat").x0 - 16.,
+                "it rests in the corner beside the side panel"
+            );
+        }
+        app.chat(|chat, window, cx| chat.event(ChatEvent::Close, window, cx));
+        show();
+        let (notice, record) = (bounds(Role::Status, NOTICE), bounds(Role::Button, "Record"));
+        assert_eq!(notice.y1, f64::from(HEIGHT) - 16., "{width}");
+        assert!(notice.x0 >= record.x1, "{width}: {notice:?} {record:?}");
+    }
+    assert_eq!(discarded.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn the_front_toast_stays_under_the_pointer_when_a_wider_one_fans_out_behind_it() {
+    use desktop_gpui::{application::toasts, chat::state::ChatEvent};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
 
     let app = Harness::start();
     app.until("the startup notice", |tree| {
         tree.try_find(Role::Status, "Transcription provider needed")
             .map(|_| ())
     });
-    app.app
-        .update(|cx| toasts::show(toasts::Toast::info("Saved to Clients").sticky(), cx));
+    resize(&app, 1280., 800.);
+    app.chat(|chat, window, cx| chat.event(ChatEvent::Open, window, cx));
+    let undone = Arc::new(AtomicUsize::new(0));
+    app.app.update(|cx| {
+        let undone = undone.clone();
+        toasts::show(
+            toasts::Toast::info("Note deleted")
+                .sticky()
+                .dismissible(false)
+                .action("Undo", move |_, _| {
+                    undone.fetch_add(1, Ordering::SeqCst);
+                }),
+            cx,
+        )
+    });
     app.settle();
     let bounds = |role, name| app.tree().find(role, name).raw().bounds().unwrap();
-    let above = |role, name| {
-        let notice = bounds(Role::Status, "Saved to Clients");
-        let control = bounds(role, name);
-        assert!(notice.x1 > control.x0 && notice.y1 <= control.y0, "{name}");
-    };
-    for width in [500., 910.] {
-        resize(&app, width, 606.);
-        above(Role::Button, "Ask anything");
-        app.chat(|chat, window, cx| chat.event(ChatEvent::Open, window, cx));
-        above(Role::MultilineTextInput, "Chat draft");
-        app.chat(|chat, window, cx| chat.event(ChatEvent::Close, window, cx));
-    }
-    resize(&app, 1600., 900.);
-    let notice = bounds(Role::Status, "Saved to Clients");
-    assert_eq!(
-        notice.y1,
-        900. - 16.,
-        "it rests in the corner beside the dock"
+    let (front, undo) = (
+        bounds(Role::Status, "Note deleted"),
+        bounds(Role::Button, "Undo"),
     );
-    app.chat(|chat, window, cx| chat.event(ChatEvent::OpenRightPanel, window, cx));
-    let notice = bounds(Role::Status, "Saved to Clients");
-    assert_eq!(
-        (notice.x1, notice.y1),
-        (bounds(Role::Complementary, "Chat").x0 - 16., 900. - 16.),
-        "it rests in the corner beside the side panel"
-    );
-    resize(&app, 910., 606.);
-    let notice = bounds(Role::Status, "Saved to Clients");
-    assert!(
-        notice.x1 == 910. - 16. && notice.y1 <= bounds(Role::MultilineTextInput, "Chat draft").y0,
-        "it rests above the composer when Record leaves no room beside the panel"
-    );
+    app.hover(center(undo));
+    assert!(bounds(Role::Status, "Transcription provider needed").y1 <= front.y0);
+    assert_eq!(bounds(Role::Status, "Note deleted"), front);
+    app.click(center(undo));
+    assert_eq!(undone.load(Ordering::SeqCst), 1);
 }
 
 #[cfg(target_os = "macos")]
