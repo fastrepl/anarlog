@@ -251,7 +251,9 @@ impl TemplatesView {
             .new(|cx| ResourceShareDialog::new(runtime, ResourceKind::Template, source, title, cx));
         let subscription = cx.subscribe_in(&dialog, window, |this, _, event, window, cx| {
             this.sharing = None;
-            this.focus.focus(window, cx);
+            if this.focus.is_rendered(window) {
+                this.focus.focus(window, cx);
+            }
             if let ResourceDialogEvent::Navigate(route) = event {
                 cx.emit(TemplatesEvent::Navigate(route.clone()));
             }
@@ -2599,6 +2601,12 @@ mod tests {
             w.focus.focus(window, cx);
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
+        view.update(cx, |view, cx| {
+            let (dialog, _) = view.sharing.as_ref().unwrap();
+            dialog.update(cx, |dialog, cx| dialog.close(cx));
+        });
+        assert!(workspace.update_in(cx, |w, window, _| w.focus.is_focused(window)));
+        view.update_in(cx, |view, window, cx| view.share(window, cx));
         cx.simulate_keystrokes("escape");
         assert_ne!(route(cx), Route::Calendar);
         block_on(runtime.shutdown()).unwrap();
