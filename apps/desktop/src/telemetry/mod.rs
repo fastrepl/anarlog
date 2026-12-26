@@ -46,12 +46,12 @@ fn transition(consent: &AtomicU8, to: Consent, saved: bool) {
     let _ = consent.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |from| {
         (to == Consent::Revoked || saved == (from == Consent::Revoked as u8)).then_some(to as u8)
     });
+    anlg_host::set_usage_data_shared(TELEMETRY.load(Ordering::SeqCst) == Consent::On as u8);
     sentry::refresh_session();
 }
 
 pub fn set_telemetry_enabled(enabled: bool) {
     let to = if enabled { Consent::On } else { Consent::Off };
-    anlg_host::set_usage_data_shared(enabled);
     transition(&TELEMETRY, to, false);
     if enabled {
         analytics::sync_identity();
@@ -69,7 +69,6 @@ pub fn consent_saving(key: &str, value: &Value) {
         ("telemetry_consent", Some(true)) => transition(&TELEMETRY, Consent::Off, true),
         ("telemetry_consent", Some(false)) => {
             transition(&TELEMETRY, Consent::Revoked, true);
-            anlg_host::set_usage_data_shared(false);
             if CRASH_REPORTING_FOLLOWS_TELEMETRY.load(Ordering::SeqCst) {
                 set_crash_reporting_enabled(false);
             }
@@ -95,8 +94,10 @@ pub fn apply_consent(snapshot: &Snapshot) {
 pub(crate) fn consent_test_guard() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let guard = LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
-    transition(&TELEMETRY, Consent::Off, true);
-    transition(&CRASH, Consent::Off, true);
+    for consent in [&TELEMETRY, &CRASH] {
+        let (from, to) = (Consent::Revoked as u8, Consent::Off as u8);
+        let _ = consent.compare_exchange(from, to, Ordering::SeqCst, Ordering::SeqCst);
+    }
     CRASH_REPORTING_FOLLOWS_TELEMETRY.store(true, Ordering::SeqCst);
     guard
 }
@@ -530,7 +531,11 @@ mod tests {
     fn turning_a_consent_back_on_waits_for_the_next_settings_snapshot() {
         let _consent = consent_test_guard();
         let allowed = crate::product::settings::decode(&[]).unwrap();
-        let shared = || (telemetry_enabled(), crash_reporting_enabled());
+        let shared = || {
+            let header_allows_usage_data = anlg_host::usage_data_header().is_none();
+            assert_eq!(header_allows_usage_data, telemetry_enabled());
+            (telemetry_enabled(), crash_reporting_enabled())
+        };
         for (key, opted_out) in [
             ("telemetry_consent", (false, false)),
             ("crash_reporting_consent", (true, false)),
