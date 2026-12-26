@@ -52,6 +52,7 @@ pub enum Tone {
 
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 type TimeoutHandler = Rc<dyn Fn(&mut App)>;
+type CountdownHandler = Rc<dyn Fn(bool, &mut App)>;
 
 #[derive(Clone)]
 struct ToastAction {
@@ -71,7 +72,7 @@ struct Countdown {
     automatic: bool,
     duration: Duration,
     label: Rc<dyn Fn(u64) -> (String, &'static str)>,
-    handler: TimeoutHandler,
+    handler: CountdownHandler,
 }
 
 #[derive(Clone)]
@@ -189,7 +190,7 @@ impl Toast {
                 automatic: false,
                 duration,
                 label: Rc::new(counting),
-                handler: Rc::new(handler),
+                handler: Rc::new(move |_, cx| handler(cx)),
             }),
         });
         self
@@ -199,7 +200,7 @@ impl Toast {
         mut self,
         duration: Duration,
         counting: impl Fn(u64) -> (String, &'static str) + 'static,
-        handler: impl Fn(&mut App) + 'static,
+        handler: impl Fn(bool, &mut App) + 'static,
     ) -> Self {
         self.duration = None;
         self.action = Some(ToastAction {
@@ -666,7 +667,7 @@ impl Toasts {
     }
 
     fn expire_at(&mut self, now: Instant, automatic_now: Instant) -> Vec<TimeoutHandler> {
-        let mut timed_out = Vec::new();
+        let mut timed_out: Vec<TimeoutHandler> = Vec::new();
         for item in self
             .items
             .iter_mut()
@@ -688,7 +689,7 @@ impl Toasts {
                 } else {
                     item.leaving = Some(now);
                 }
-                timed_out.push(handler);
+                timed_out.push(Rc::new(move |cx| handler(false, cx)));
             } else if item.deadline.is_some_and(|deadline| deadline <= now) {
                 item.deadline = None;
                 item.remaining = Some(Duration::ZERO);
@@ -765,7 +766,7 @@ impl Toasts {
             }
             item.submitted = true;
             let handler = item.countdown().unwrap().handler.clone();
-            cx.defer(move |cx| handler(cx));
+            cx.defer(move |cx| handler(true, cx));
             cx.notify();
             return true;
         }
@@ -812,6 +813,16 @@ pub(crate) fn time_left(id: &str, cx: &App) -> Option<Duration> {
 pub(crate) fn is_showing(id: &str, cx: &App) -> bool {
     cx.try_global::<ToastStore>()
         .is_some_and(|store| store.0.read(cx).showing(id))
+}
+
+#[cfg(test)]
+pub(crate) fn message(id: &str, cx: &App) -> Option<String> {
+    let store = cx.try_global::<ToastStore>()?.0.read(cx);
+    let item = store
+        .items
+        .iter()
+        .find(|item| item.toast.id.as_ref() == id && item.leaving.is_none())?;
+    Some(item.toast.message.to_string())
 }
 
 #[cfg(test)]

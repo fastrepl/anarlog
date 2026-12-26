@@ -767,6 +767,10 @@ msgstr "Anarlog is Locked"
 msgid "Anarlog left {app}'s blur or background on because it couldn't confirm Anarlog Camera hides your room yet."
 msgstr "Anarlog left {app}'s blur or background on because it couldn't confirm Anarlog Camera hides your room yet."
 
+#: src/application.rs
+msgid "Anarlog locked before recording started. Press Record again."
+msgstr "Anarlog locked before recording started. Press Record again."
+
 #: src/session-sharing/access-management.tsx
 msgid "Anarlog member"
 msgstr "Anarlog member"

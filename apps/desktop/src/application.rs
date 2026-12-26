@@ -53,7 +53,9 @@ use crate::{
     },
     runtime_bridge,
     ui::theme::theme,
-    workspace::{NoteEvent, WorkspaceAction, WorkspaceView, navigation::Route, pins},
+    workspace::{
+        NoteEvent, RECORDING_MISSED, WorkspaceAction, WorkspaceView, navigation::Route, pins,
+    },
 };
 
 struct ProfileStorage {
@@ -74,6 +76,8 @@ impl anlg_storage::StorageRuntime for ProfileStorage {
 const NATIVE_STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
 
 const STARTUP_FAILED_TOAST: &str = "native-startup-failed";
+const LOCKED_BEFORE_RECORDING: &str =
+    "Anarlog locked before recording started. Press Record again.";
 
 #[cfg(any(test, debug_assertions))]
 pub struct HeldStartup(
@@ -114,6 +118,7 @@ pub struct ApplicationView {
     welcome_demo: Option<(SessionId, desktop_runtime::CancellationToken)>,
     main_window_active: bool,
     pending_floating_bar: Option<gpui::Task<()>>,
+    pending_starts: Vec<(SessionId, bool)>,
     floating_pinned_session: Option<SessionId>,
     automation: Entity<crate::meeting::automation::MeetingAutomation>,
     recording_reminder: recording_reminder::Reminder,
@@ -347,7 +352,17 @@ impl ApplicationView {
                 this.meeting_observed(observed, cx)
             }),
             cx.observe(&automation, |this, _, cx| this.sync_recording_reminder(cx)),
-            cx.observe_global::<lock::AppLock>(|this, cx| this.sync_recording_reminder(cx)),
+            cx.observe_global::<lock::AppLock>({
+                let mut seen = lock::times_gated(cx);
+                move |this, cx| {
+                    let times = lock::times_gated(cx);
+                    if times > seen {
+                        this.cancel_pending_start(cx);
+                    }
+                    seen = times;
+                    this.sync_recording_reminder(cx);
+                }
+            }),
             cx.observe_global::<crate::platform::context_menu::NativeMenu>(|this, cx| {
                 this.cancel_recording_reminder(cx)
             }),
@@ -752,6 +767,7 @@ impl ApplicationView {
             welcome_demo: None,
             main_window_active: window.is_window_active(),
             pending_floating_bar: None,
+            pending_starts: Vec::new(),
             floating_pinned_session: None,
             automation,
             recording_reminder: Default::default(),
@@ -2093,10 +2109,18 @@ impl ApplicationView {
             }
             return;
         };
+        if let Some(session) = &started {
+            self.pending_starts.push((session.clone(), true));
+            toasts::dismiss(RECORDING_MISSED, cx);
+        }
         cx.spawn(async move |this, cx| {
             let result = host::acknowledged(reply).await;
             let _ = this.update(cx, |this, cx| {
                 if let Some(session) = &started {
+                    if let Some(index) = this.pending_starts.iter().position(|(s, _)| s == session)
+                    {
+                        this.pending_starts.remove(index);
+                    }
                     this.start_answered(session, cx);
                 }
                 match (result, started) {
@@ -2112,6 +2136,30 @@ impl ApplicationView {
     fn start_answered(&mut self, session: &SessionId, cx: &mut Context<Self>) {
         self.workspace
             .update(cx, |workspace, cx| workspace.start_answered(session, cx));
+    }
+
+    fn cancel_pending_start(&mut self, cx: &mut Context<Self>) {
+        let unsent = self
+            .workspace
+            .update(cx, |workspace, cx| workspace.cancel_unsent_start(cx));
+        let mut cancelled = unsent || self.recording_reminder_pressed();
+        if let Some(services) = &self.services {
+            for (session, _) in self.pending_starts.iter().filter(|(_, manual)| *manual) {
+                cancelled |= services.capture.cancel_start(session);
+            }
+        }
+        if cancelled {
+            self.start_missed_by_lock(cx);
+        }
+    }
+
+    fn start_missed_by_lock(&mut self, cx: &mut Context<Self>) {
+        if lock::is_gated(cx) {
+            toasts::hide_for_lock(cx);
+        }
+        self.workspace.update(cx, |workspace, cx| {
+            workspace.recording_missed(LOCKED_BEFORE_RECORDING, cx)
+        });
     }
 
     fn send_meeting(
@@ -4575,12 +4623,13 @@ mod attachment_pause_tests {
 
     fn install_capture(
         app: &PauseTestApp,
-        gate: Option<oneshot::Receiver<()>>,
+        gates: impl IntoIterator<Item = oneshot::Receiver<()>>,
         cx: &mut gpui::TestAppContext,
     ) -> CaptureService {
-        let gate = Arc::new(std::sync::Mutex::new(gate));
+        let gates: std::collections::VecDeque<_> = gates.into_iter().collect();
+        let gates = std::sync::Mutex::new(gates);
         let resolver: crate::meeting::capture::StartResolver = Arc::new(move |session| {
-            let gate = gate.lock().unwrap().take();
+            let gate = gates.lock().unwrap().pop_front();
             Box::pin(async move {
                 if let Some(gate) = gate {
                     gate.await
@@ -4868,6 +4917,136 @@ mod attachment_pause_tests {
         }
 
         #[gpui::test]
+        fn a_meeting_clicked_before_a_lock_opens_its_note_without_recording(
+            cx: &mut TestAppContext,
+        ) {
+            use crate::platform::{
+                notifications::Action,
+                tray::{ScheduleEvent, TrayAction},
+            };
+
+            #[derive(Clone, Copy, Debug, PartialEq)]
+            enum Lock {
+                BeforeClick,
+                WhileOpening,
+                AndUnlockWhileOpening,
+            }
+
+            let _lock = block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+            for (reminder, at) in [false, true].into_iter().flat_map(|reminder| {
+                [
+                    Lock::BeforeClick,
+                    Lock::WhileOpening,
+                    Lock::AndUnlockWhileOpening,
+                ]
+                .map(|at| (reminder, at))
+            }) {
+                let (app, capture, platform, mut visual) = setup(cx);
+                let start = (chrono::Utc::now() + chrono::TimeDelta::minutes(4)).to_rfc3339();
+                block_on(app.runtime.submit(move |services| async move {
+                    services.executor.execute(
+                        format!(
+                            "INSERT INTO events(id, title, started_at, ended_at, is_all_day, participants_json, meeting_link) \
+                             VALUES ('ev-lock', 'Standup', '{start}', '', 0, '[]', 'https://meet.example.test/ev-lock')"
+                        ),
+                        vec![],
+                    ).await.map_err(crate::meeting::model::failure)
+                }).unwrap().receive()).unwrap();
+                wait_until(cx.executor(), "the reminder", || {
+                    cx.executor().advance_clock(Duration::from_secs(1));
+                    platform.shown.lock().unwrap().len() == 1
+                });
+                let approve = cx.update(lock::lock_for_test);
+                let set_locked = |locked: bool, cx: &mut TestAppContext| {
+                    cx.run_until_parked();
+                    approve.store(!locked, std::sync::atomic::Ordering::SeqCst);
+                    cx.update(|cx| match locked {
+                        true => lock::lock_app(cx),
+                        false => lock::unlock_app(cx).detach(),
+                    });
+                    cx.run_until_parked();
+                    assert_eq!(cx.read(lock::app_locked), locked, "{reminder} {at:?}");
+                };
+                set_locked(false, cx);
+                let (release, gate) = oneshot::channel::<()>();
+                let _held = app
+                    .runtime
+                    .submit(move |_| async move {
+                        let _ = gate.await;
+                        Ok(())
+                    })
+                    .unwrap();
+                if at == Lock::BeforeClick {
+                    set_locked(true, cx);
+                }
+                if reminder {
+                    let key = platform.shown.lock().unwrap()[0].key.clone().unwrap();
+                    platform.send(Signal::Notification(key, Action::Accept));
+                } else {
+                    visual.update(|window, cx| {
+                        app.app_entity.update(cx, |view, cx| {
+                            view.lifecycle.schedule = [ScheduleEvent {
+                                id: "ev-lock".into(),
+                                title: "Standup".into(),
+                                meeting_link: None,
+                                starts_at_ms: 0.,
+                                ends_at_ms: None,
+                                day_start_ms: 0.,
+                                previous_day_start_ms: 0.,
+                                time_label: "".into(),
+                            }]
+                            .into();
+                            view.lifecycle_action(TrayAction::Agenda("ev-lock".into()), window, cx)
+                        })
+                    });
+                }
+                if at != Lock::BeforeClick {
+                    set_locked(true, cx);
+                }
+                if at == Lock::AndUnlockWhileOpening {
+                    set_locked(false, cx);
+                }
+                release.send(()).unwrap();
+                wait_until(cx.executor(), "the meeting's note", || {
+                    cx.read(|cx| {
+                        let workspace = app.app_entity.read(cx).workspace.read(cx);
+                        !matches!(workspace.current_route(), Route::Session(id) if id == app.session_id)
+                    })
+                });
+                let records = at == Lock::BeforeClick;
+                if records {
+                    wait_until(cx.executor(), "the recording", || {
+                        capture.take_update(u64::MAX).phase == Phase::Listening
+                    });
+                }
+                block_on(capture.devices().unwrap()).unwrap().unwrap();
+                assert_eq!(
+                    capture.active_capture().is_some(),
+                    records,
+                    "{reminder} {at:?}"
+                );
+                if at == Lock::WhileOpening {
+                    set_locked(false, cx);
+                }
+                assert_eq!(
+                    cx.read(|cx| toasts::message(RECORDING_MISSED, cx)),
+                    (!records).then(|| LOCKED_BEFORE_RECORDING.to_string()),
+                    "{reminder} {at:?}"
+                );
+                assert_eq!(settled(&capture).0 == Phase::Listening, records);
+                if !records {
+                    cx.update(|cx| app.app_entity.update(cx, |view, cx| view.new_recording(cx)));
+                    wait_until(cx.executor(), "the next recording", || {
+                        capture.take_update(u64::MAX).phase == Phase::Listening
+                    });
+                    assert!(!cx.read(|cx| toasts::is_showing(RECORDING_MISSED, cx)));
+                }
+                stop_and_settle(&capture);
+                block_on(app.runtime.shutdown()).unwrap();
+            }
+        }
+
+        #[gpui::test]
         fn clicking_the_gauge_starts_now_and_does_not_restart_after_stop(cx: &mut TestAppContext) {
             let _lock = block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
             let (app, capture, platform, mut visual) = setup(cx);
@@ -4885,6 +5064,142 @@ mod attachment_pause_tests {
             cx.executor().advance_clock(Duration::from_secs(6));
             assert_ne!(settled(&capture).0, Phase::Listening);
             assert!(visual.debug_bounds("record-countdown").is_none());
+            block_on(app.runtime.shutdown()).unwrap();
+        }
+
+        #[gpui::test]
+        fn a_lock_cancels_a_clicked_gauge_but_not_one_that_ran_out(cx: &mut TestAppContext) {
+            #[derive(Clone, Copy, Debug, PartialEq)]
+            enum Start {
+                JustClicked,
+                Clicked,
+                RanOut,
+            }
+
+            let _lock = block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+            for start in [Start::JustClicked, Start::Clicked, Start::RanOut] {
+                let (app, _, platform, mut visual) = setup(cx);
+                let (release, gate) = oneshot::channel::<()>();
+                let capture = install_capture(&app, [gate], cx);
+                detect(&platform, "zoom", cx);
+                gauge(&mut visual);
+                if start == Start::RanOut {
+                    cx.executor().advance_clock(Duration::from_millis(5100));
+                } else {
+                    let key = cx.read(|cx| {
+                        let view = app.app_entity.read(cx);
+                        view.recording_reminder.key().unwrap()
+                    });
+                    assert!(visual.update(|window, cx| toasts::trigger_action(&key, window, cx)));
+                }
+                if start != Start::JustClicked {
+                    wait_until(cx.executor(), "the gauge's start", || {
+                        capture.take_update(u64::MAX).phase == Phase::Loading
+                    });
+                }
+                let approve = cx.update(lock::lock_for_test);
+                cx.run_until_parked();
+                assert!(cx.read(lock::app_locked));
+                let _ = release.send(());
+                let records = start == Start::RanOut;
+                if records {
+                    wait_until(cx.executor(), "the recording", || {
+                        capture.take_update(u64::MAX).phase == Phase::Listening
+                    });
+                }
+                cx.executor().advance_clock(Duration::from_secs(6));
+                block_on(capture.devices().unwrap()).unwrap().unwrap();
+                assert_eq!(capture.active_capture().is_some(), records, "{start:?}");
+                approve.store(true, Ordering::SeqCst);
+                cx.update(|cx| lock::unlock_app(cx).detach());
+                cx.run_until_parked();
+                block_on(capture.devices().unwrap()).unwrap().unwrap();
+                assert_eq!(capture.active_capture().is_some(), records, "{start:?}");
+                assert_eq!(
+                    cx.read(|cx| toasts::message(RECORDING_MISSED, cx)),
+                    (!records).then(|| LOCKED_BEFORE_RECORDING.to_string()),
+                    "{start:?}"
+                );
+                if records {
+                    stop_and_settle(&capture);
+                }
+                block_on(app.runtime.shutdown()).unwrap();
+            }
+        }
+
+        #[gpui::test]
+        fn a_lock_cancels_a_click_that_outlives_the_countdowns_failed_start(
+            cx: &mut TestAppContext,
+        ) {
+            use crate::platform::tray::{ScheduleEvent, TrayAction};
+
+            let _lock = block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+            let (app, _, platform, mut visual) = setup(cx);
+            let (fail_first, first) = oneshot::channel();
+            let (release_second, second) = oneshot::channel();
+            let capture = install_capture(&app, [first, second], cx);
+            let id = app.session_id.clone();
+            block_on(app.runtime.submit(move |services| async move {
+                for sql in [
+                    "INSERT INTO events(id, title, started_at, ended_at, is_all_day, participants_json) \
+                     VALUES ('ev-open', 'Standup', '2026-12-13T01:00:00Z', '', 0, '[]')".to_string(),
+                    format!("UPDATE sessions SET event_id = 'ev-open' WHERE id = '{}'", id.0),
+                ] {
+                    services.executor.execute(sql, vec![]).await.map_err(crate::meeting::model::failure)?;
+                }
+                Ok(())
+            }).unwrap().receive()).unwrap();
+            detect(&platform, "zoom", cx);
+            gauge(&mut visual);
+            cx.executor().advance_clock(Duration::from_millis(5100));
+            let loading = || {
+                let update = capture.take_update(u64::MAX);
+                update.phase == Phase::Loading && update.session.as_ref() == Some(&app.session_id)
+            };
+            wait_until(cx.executor(), "the countdown's start", loading);
+            let approve = cx.update(lock::lock_for_test);
+            cx.run_until_parked();
+            approve.store(true, Ordering::SeqCst);
+            cx.update(|cx| lock::unlock_app(cx).detach());
+            cx.run_until_parked();
+            assert!(!cx.read(lock::app_locked));
+            let pending =
+                |cx: &TestAppContext| cx.read(|cx| app.app_entity.read(cx).pending_starts.len());
+            let before = pending(cx);
+            visual.update(|window, cx| {
+                app.app_entity.update(cx, |view, cx| {
+                    view.lifecycle.schedule = [ScheduleEvent {
+                        id: "ev-open".into(),
+                        title: "Standup".into(),
+                        meeting_link: None,
+                        starts_at_ms: 0.,
+                        ends_at_ms: None,
+                        day_start_ms: 0.,
+                        previous_day_start_ms: 0.,
+                        time_label: "".into(),
+                    }]
+                    .into();
+                    view.lifecycle_action(TrayAction::Agenda("ev-open".into()), window, cx)
+                })
+            });
+            wait_until(cx.executor(), "the click's start", || {
+                pending(cx) == before + 1
+            });
+            drop::<oneshot::Sender<()>>(fail_first);
+            wait_until(cx.executor(), "the failed start", || {
+                pending(cx) == before && loading()
+            });
+            approve.store(false, Ordering::SeqCst);
+            cx.update(lock::lock_app);
+            cx.run_until_parked();
+            assert!(cx.read(lock::app_locked));
+            release_second.send(()).unwrap();
+            block_on(capture.devices().unwrap()).unwrap().unwrap();
+            assert!(capture.active_capture().is_none());
+            assert_eq!(
+                cx.read(|cx| toasts::message(RECORDING_MISSED, cx)),
+                Some(LOCKED_BEFORE_RECORDING.to_string())
+            );
             block_on(app.runtime.shutdown()).unwrap();
         }
 
@@ -5595,6 +5910,253 @@ mod attachment_pause_tests {
             .as_str()
             .unwrap()
             .contains(&*session.0)
+    }
+
+    #[gpui::test]
+    fn locking_the_app_cancels_a_pending_start_but_not_a_running_or_later_one(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        enum Lock {
+            SavingTitle,
+            TitleNotSaved,
+            StoringNote,
+            Deleted,
+            Loading,
+            ThenOtherNote,
+            ThenSameNote,
+            Recording,
+            BeforeStart,
+        }
+
+        let _capture_lock =
+            futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        for at in [
+            Lock::SavingTitle,
+            Lock::TitleNotSaved,
+            Lock::StoringNote,
+            Lock::Deleted,
+            Lock::Loading,
+            Lock::ThenOtherNote,
+            Lock::ThenSameNote,
+            Lock::Recording,
+            Lock::BeforeStart,
+        ] {
+            let app = start_pause_test_app(cx);
+            let (release_start, start_gate) = oneshot::channel::<()>();
+            let capture = install_capture(&app, Some(start_gate), cx);
+            let workspace = cx.read(|cx| app.app_entity.read(cx).workspace.clone());
+            let approve = cx.update(|cx| {
+                lock::install_for_test(app.runtime.clone(), Default::default(), cx);
+                lock::lock_for_test(cx)
+            });
+            let set_locked = |locked: bool, cx: &mut gpui::TestAppContext| {
+                cx.run_until_parked();
+                approve.store(!locked, std::sync::atomic::Ordering::SeqCst);
+                cx.update(|cx| match locked {
+                    true => lock::main_hidden(cx),
+                    false => {
+                        lock::main_shown(cx);
+                        lock::unlock_app(cx).detach();
+                    }
+                });
+                cx.run_until_parked();
+                assert_eq!(cx.read(lock::app_locked), locked, "{at:?}");
+            };
+            let reach = |phase: Phase, cx: &mut gpui::TestAppContext| {
+                crate::test_support::wait_until(cx.executor(), "the capture phase", || {
+                    cx.update(|cx| app.app_entity.update(cx, |app, cx| app.native_tick(cx)));
+                    capture.take_update(u64::MAX).phase == phase
+                        && cx.read(|cx| workspace.read(cx).is_creating())
+                            == (phase == Phase::Loading)
+                });
+            };
+            let record = |cx: &mut gpui::TestAppContext| {
+                cx.update(|cx| app.app_entity.update(cx, |app, cx| app.new_recording(cx)));
+                cx.run_until_parked();
+            };
+            let rename = |title: &str, cx: &mut gpui::TestAppContext| {
+                cx.update(|cx| {
+                    let note = workspace.read(cx).note().clone();
+                    note.update(cx, |note, cx| note.edit_title_draft(title.into(), cx))
+                });
+            };
+
+            set_locked(false, cx);
+            let run_sql = |sql: &'static str| {
+                futures::executor::block_on(
+                    app.runtime
+                        .submit(move |services| async move {
+                            sqlx::query(sql)
+                                .execute(services.db.pool())
+                                .await
+                                .map(|_| ())
+                                .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                        })
+                        .unwrap()
+                        .receive(),
+                )
+                .unwrap()
+            };
+            if at == Lock::TitleNotSaved {
+                run_sql(
+                    "CREATE TRIGGER refuse_rename BEFORE UPDATE OF title ON sessions
+                     BEGIN SELECT RAISE(ABORT, 'disk is full'); END",
+                );
+            }
+            if matches!(at, Lock::SavingTitle | Lock::TitleNotSaved) {
+                cx.update(|cx| {
+                    app.app_entity.update(cx, |view, cx| {
+                        view.leave_product(Route::Session(app.session_id.clone()), cx)
+                    })
+                });
+                crate::test_support::wait_until(cx.executor(), "the open note", || {
+                    cx.read(|cx| workspace.read(cx).visible_session(cx).is_some())
+                });
+                rename("Last meeting", cx);
+            }
+            let (release_store, store_gate) = oneshot::channel::<()>();
+            let _held = app
+                .runtime
+                .submit(move |_| async move {
+                    let _ = store_gate.await;
+                    Ok(())
+                })
+                .unwrap();
+            if at == Lock::BeforeStart {
+                set_locked(true, cx);
+            }
+            record(cx);
+            if at == Lock::StoringNote {
+                rename("Typed early", cx);
+            }
+            if at == Lock::Deleted {
+                cx.update(|cx| {
+                    workspace.update(cx, |workspace, cx| {
+                        let Route::Session(id) = workspace.current_route() else {
+                            panic!("no new note opened");
+                        };
+                        workspace.handle_note(&crate::workspace::OpenNote::Delete([id].into()), cx)
+                    })
+                });
+            }
+            if matches!(
+                at,
+                Lock::SavingTitle | Lock::TitleNotSaved | Lock::StoringNote | Lock::Deleted
+            ) {
+                set_locked(true, cx);
+                set_locked(false, cx);
+                set_locked(true, cx);
+            }
+            release_store.send(()).unwrap();
+            if matches!(at, Lock::Loading | Lock::ThenOtherNote | Lock::ThenSameNote) {
+                reach(Phase::Loading, cx);
+                let mut next = app.session_id.clone();
+                if at == Lock::ThenSameNote {
+                    next = capture.take_update(u64::MAX).session.unwrap();
+                    set_locked(true, cx);
+                    set_locked(false, cx);
+                }
+                if at != Lock::Loading {
+                    workspace.update(cx, |_, cx| {
+                        cx.emit(WorkspaceEvent::Meeting(MeetingIntent::Start {
+                            session_id: next,
+                        }))
+                    });
+                }
+                set_locked(true, cx);
+            }
+            release_start.send(()).unwrap();
+            if at == Lock::Recording {
+                reach(Phase::Listening, cx);
+                set_locked(true, cx);
+            }
+
+            let records = matches!(at, Lock::Recording | Lock::BeforeStart);
+            let ends = if records {
+                Phase::Listening
+            } else {
+                Phase::Idle
+            };
+            reach(ends, cx);
+            set_locked(false, cx);
+            futures::executor::block_on(capture.devices().unwrap())
+                .unwrap()
+                .unwrap();
+            reach(ends, cx);
+            assert_eq!(capture.active_capture().is_some(), records, "{at:?}");
+            assert_eq!(
+                cx.read(|cx| toasts::message(RECORDING_MISSED, cx)),
+                (!records && at != Lock::Deleted).then(|| LOCKED_BEFORE_RECORDING.to_string()),
+                "{at:?}"
+            );
+            if !records && at != Lock::Deleted {
+                crate::test_support::wait_until(cx.executor(), "the kept note", || {
+                    cx.read(|cx| workspace.read(cx).visible_session(cx).is_some())
+                });
+                let kept = cx
+                    .read(|cx| workspace.read(cx).visible_session(cx))
+                    .unwrap();
+                assert_eq!(kept == app.session_id, at == Lock::TitleNotSaved, "{at:?}");
+                if at == Lock::TitleNotSaved {
+                    run_sql("DROP TRIGGER refuse_rename");
+                }
+                let leftovers = futures::executor::block_on(
+                    app.runtime
+                        .submit(|services| async move {
+                            sqlx::query_scalar::<_, i64>(
+                                "SELECT (SELECT COUNT(*) FROM transcripts) + (SELECT COUNT(*) FROM app_settings WHERE id LIKE 'capture_lifecycle_pending:%')",
+                            )
+                            .fetch_one(services.db.pool())
+                            .await
+                            .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                        })
+                        .unwrap()
+                        .receive(),
+                )
+                .unwrap();
+                assert_eq!(leftovers, 0, "{at:?}");
+                record(cx);
+                reach(Phase::Listening, cx);
+                assert!(!cx.read(|cx| toasts::is_showing(RECORDING_MISSED, cx)));
+                assert_ne!(
+                    capture.take_update(u64::MAX).session,
+                    Some(kept.clone()),
+                    "{at:?}"
+                );
+                let title = futures::executor::block_on(
+                    app.runtime
+                        .submit(move |services| async move {
+                            sqlx::query_scalar::<_, String>(
+                                "SELECT title FROM sessions WHERE id = ? AND deleted_at IS NULL",
+                            )
+                            .bind(kept.0.to_string())
+                            .fetch_one(services.db.pool())
+                            .await
+                            .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                        })
+                        .unwrap()
+                        .receive(),
+                )
+                .unwrap();
+                let expected = match at {
+                    Lock::StoringNote => "Typed early",
+                    Lock::TitleNotSaved => "Last meeting",
+                    _ => "Untitled note",
+                };
+                assert_eq!(title, expected, "{at:?}");
+            }
+            futures::executor::block_on(capture.stop().unwrap())
+                .unwrap()
+                .unwrap();
+            crate::test_support::block_until("the recording to save", || {
+                matches!(
+                    capture.take_update(u64::MAX).phase,
+                    Phase::Idle | Phase::Failed
+                ) && capture.saving_in_background().is_empty()
+            });
+            let _ = futures::executor::block_on(app.runtime.shutdown());
+        }
     }
 
     fn later_note(app: &PauseTestApp) -> SessionId {
