@@ -5258,3 +5258,57 @@ fn a_right_to_left_language_mirrors_controls_and_their_pointer_targets() {
         }
     }
 }
+
+#[test]
+fn a_right_to_left_language_leads_contacts_and_sign_in_from_the_right() {
+    use desktop_gpui::i18n::t_static;
+
+    let app = Harness::start();
+    let bounds = |role, name: &str| app.tree().find(role, name).raw().bounds().unwrap();
+    for locale in ["ar", "he"] {
+        let name = |label| t_static(locale, label);
+        for width in [500., 910.] {
+            resize(&app, width, 606.);
+            pin_language(&app, locale);
+            app.open(Route::Human("h-taylor".into()));
+            let value = bounds(Role::TextInput, name("Name"));
+            let company = bounds(Role::ComboBox, name("Company"));
+            assert!(
+                (company.x1 - 12. - value.x1).abs() < 1.,
+                "{company:?} leads with {value:?}"
+            );
+            app.click(center(company));
+            let search = bounds(Role::TextInput, name("Company"));
+            assert!(
+                search.x0 >= 0. && search.x1 < company.x1,
+                "{search:?} opens under {company:?}"
+            );
+            let option = app.tree().root().items(Role::ListBoxOption)[0]
+                .raw()
+                .bounds()
+                .unwrap();
+            app.click(center(option));
+            let chosen = bounds(Role::ComboBox, name("Company"));
+            let remove = bounds(Role::Button, "Remove company");
+            assert!(
+                (chosen.x1 - company.x1).abs() < 1. && remove.x1 < center(chosen).x.as_f32().into(),
+                "{remove:?} trails {chosen:?}"
+            );
+            app.click(center(remove));
+            assert!(
+                app.tree()
+                    .try_find(Role::Button, "Remove company")
+                    .is_none()
+            );
+
+            app.open(Route::Settings("plan".into()));
+            let plans = bounds(Role::Heading, name("Plans"));
+            let start = bounds(Role::Button, name("Get started"));
+            assert!(
+                (start.x1 - plans.x1).abs() < 1.,
+                "{start:?} leads with {plans:?}"
+            );
+            app.click(center(bounds(Role::Button, name("Go home"))));
+        }
+    }
+}

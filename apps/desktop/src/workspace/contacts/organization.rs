@@ -10,6 +10,7 @@ use super::{
 };
 use crate::ui::a11y::Accessible;
 use crate::ui::{
+    direction::Directional,
     input::{InputEvent, TextInput},
     theme::{radius, theme},
 };
@@ -141,7 +142,8 @@ impl Contacts {
                     )
                     .child(
                         div()
-                            .flex()
+                            .row()
+                            .text_leading()
                             .items_center()
                             .border_b_1()
                             .border_color(colors.border)

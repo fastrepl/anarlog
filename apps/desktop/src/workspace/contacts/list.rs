@@ -14,6 +14,7 @@ use crate::ui::a11y::Accessible;
 use crate::{
     ui::{
         components::floating,
+        direction::{Directional, is_rtl},
         input::{InputEvent, TextInput},
         theme::{Theme, radius, theme},
     },
@@ -293,7 +294,7 @@ impl ContactsList {
                     .min_w_0()
                     .child(
                         div()
-                            .flex()
+                            .row()
                             .items_center()
                             .gap_1p5()
                             .min_w_0()
@@ -528,7 +529,7 @@ impl ContactsList {
                 )
                 .when(self.sort_open, |view| {
                     view.child(dropdown(
-                        true,
+                        !is_rtl(),
                         32.,
                         floating::ring(colors)
                             .w(px(128.))
@@ -614,7 +615,7 @@ impl ContactsList {
                 .w_full()
                 .px_2()
                 .rounded(radius::FULL)
-                .flex()
+                .row()
                 .items_center()
                 .gap_2()
                 .border_1()
