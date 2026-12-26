@@ -184,6 +184,10 @@ msgstr "1 запись ожидает обновления приложения"
 msgid "1 week"
 msgstr "1 неделя"
 
+#: src/workspace/library.rs
+msgid "1:1"
+msgstr "Встреча один на один"
+
 #: src/settings/general/audio-settings.tsx
 msgid "3 days"
 msgstr "3 дня"
@@ -1779,6 +1783,10 @@ msgstr "По умолчанию"
 msgid "Current domain"
 msgstr "Текущий домен"
 
+#: src/workspace/library.rs
+msgid "Customer call"
+msgstr "Разговор с клиентом"
+
 #: src/templates/template-sidebar.tsx
 msgid "Customized"
 msgstr "Настроено"
@@ -1912,6 +1920,10 @@ msgstr "Запретить"
 #: src/templates/template-form.tsx
 msgid "Describe the template purpose..."
 msgstr "Опишите назначение шаблона…"
+
+#: src/workspace/library.rs
+msgid "Design review"
+msgstr "Обсуждение дизайна"
 
 #: src/settings/general/notification.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -2711,6 +2723,10 @@ msgstr "Установлено"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Intelligence"
 msgstr "Модели ИИ"
+
+#: src/workspace/library.rs
+msgid "Interview"
+msgstr "Собеседование или интервью"
 
 #: src/session-sharing/access-management.tsx
 #: src/settings/team/index.tsx
@@ -3906,6 +3922,10 @@ msgstr "Тариф и оплата"
 msgid "Plan limits"
 msgstr "Ограничения тарифа"
 
+#: src/workspace/library.rs
+msgid "Planning"
+msgstr "Планирование"
+
 #: src/settings/general/billing.tsx
 msgid "Plans"
 msgstr "Тарифы"
@@ -3950,6 +3970,14 @@ msgstr "Готовить справку перед встречами"
 #: src/workspace/open_note/brief.rs
 msgid "Preparing a brief…"
 msgstr "Готовим справку…"
+
+#: src/workspace/open_note/summary.rs
+msgid "Preparing summary..."
+msgstr "Готовим конспект…"
+
+#: src/workspace/library.rs
+msgid "Presentation"
+msgstr "Презентация"
 
 #: src/settings/dictation-shortcut.tsx
 msgid "Press shortcut…"
@@ -4129,6 +4157,10 @@ msgstr "Автоматически записывать запланирован
 #: src/product/navigation.rs
 msgid "Recording"
 msgstr "Запись"
+
+#: src/workspace/shell.rs
+msgid "Recording didn't start. The new note wasn't ready yet."
+msgstr "Запись не началась. Новая заметка ещё не была готова."
 
 #: src/session/components/note-input/transcript/actions.ts
 #: src/session/components/outer-header/overflow/index.tsx
@@ -5339,6 +5371,10 @@ msgstr "Библиотека команды"
 msgid "Team seats"
 msgstr "Места Team"
 
+#: src/workspace/library.rs
+msgid "Team sync"
+msgstr "Встреча команды о ходе работы"
+
 #: src/settings/team/index.tsx
 msgid "teammate@company.com"
 msgstr "teammate@company.com"
@@ -5493,6 +5529,10 @@ msgstr "Распознаём…"
 #: src/settings/automations/markdown-export-options.tsx
 msgid "Transcript"
 msgstr "Транскрипция"
+
+#: src/workspace/open_note/summary.rs
+msgid "Transcript is still being written."
+msgstr "Транскрипция ещё не готова."
 
 #: src/settings/ai/stt/index.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -6376,6 +6416,10 @@ msgstr "Показать ещё"
 msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
 msgstr "Войдите с подпиской, за которую вы уже платите. Запросы учитываются в лимитах этой подписки."
 
+#: src/meeting/upload.rs
+msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
+msgstr "Часть аудио, возможно, уже отправлена вашему провайдеру распознавания речи, поэтому Anarlog не отправит её снова, если вы сами не повторите попытку."
+
 #: src/product/pages.rs
 msgid "Stretch note content across the window instead of matching the Ask anything bar."
 msgstr "Растягивает содержимое заметок на всю ширину окна, а не подгоняет его под ширину панели «Спросите о чём угодно»."
@@ -6391,6 +6435,10 @@ msgstr "Подписка"
 #: src/product/providers.rs
 msgid "Subscriptions"
 msgstr "Подписки"
+
+#: src/meeting/upload.rs
+msgid "Transcription stopped"
+msgstr "Распознавание остановлено"
 
 #: src/product/navigation.rs
 msgid "Summarize meetings automatically"
@@ -7698,6 +7746,10 @@ msgstr "Добавить метку"
 #: src/workspace/calendar_sidebar.rs:1654
 msgid "Edit label"
 msgstr "Изменить метку"
+
+#: src/workspace/open_note/summary.rs
+msgid "Finalizing transcript..."
+msgstr "Завершаем транскрипцию…"
 
 #: src/product/pages.rs
 msgid "Full width"
@@ -10383,3 +10435,19 @@ msgstr "Обход защиты системы и приложений"
 
 msgid "Default (Auto)"
 msgstr "По умолчанию (авто)"
+
+#: src/meeting/litellm.rs
+msgid "Add your LiteLLM gateway in Settings → Intelligence."
+msgstr "Добавьте шлюз LiteLLM в разделе «Настройки → Модели ИИ»."
+
+#: src/application/startup.rs
+msgid "Email {name}"
+msgstr "Написать письмо: {name}"
+
+#: src/meeting/openrouter.rs
+msgid "Voice shares the Intelligence OpenRouter key only with openrouter.ai, eu.openrouter.ai or us.openrouter.ai. Enter a separate key for Voice in Settings → Voice."
+msgstr "Раздел «Голос» использует ключ OpenRouter из раздела «Модели ИИ» только с openrouter.ai, eu.openrouter.ai или us.openrouter.ai. Введите отдельный ключ в разделе «Настройки → Голос»."
+
+#: src/meeting/antigravity.rs
+msgid "Your IT administrator turned off Google Antigravity."
+msgstr "Системный администратор отключил Google Antigravity."
