@@ -934,9 +934,6 @@ impl Render for CommentsPopover {
                             div().flex().items_center().justify_end().gap_2().child(
                                 Button::new("comment-submit", ButtonVariant::Primary, &colors)
                                     .disabled(submitting)
-                                    .h(px(28.))
-                                    .px_3()
-                                    .text_xs()
                                     .when(!submitting, |btn| {
                                         btn.on_click(cx.listener(|this, _, _, cx| this.submit(cx)))
                                     })

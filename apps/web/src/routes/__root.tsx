@@ -8,6 +8,8 @@ import {
   useRouterState,
 } from "@tanstack/react-router";
 
+import { buttonVariants } from "@anlg/ui/components/ui/button";
+
 import { WebProviders } from "@/components/web-providers";
 import geistFont from "@/fonts/geist/geist-latin-wght-normal.woff2?url";
 import geistMonoFont from "@/fonts/geist/geist-mono-latin-wght-normal.woff2?url";
@@ -17,12 +19,17 @@ import {
   ANARLOG_SITE_NAME,
   ANARLOG_SITE_URL,
   DEFAULT_OG_IMAGE_URL,
+  type LocaleHub,
   ROOT_DESCRIPTION,
   ROOT_KEYWORDS,
   ROOT_TITLE,
   getCanonicalUrl,
+  getHreflangLinks,
+  getPageLocale,
 } from "@/lib/seo";
 import appCss from "@/styles.css?url";
+
+declare const __PUBLISHED_LOCALE_HUBS__: LocaleHub[];
 
 interface RouterContext {
   queryClient: QueryClient;
@@ -110,8 +117,11 @@ function RootApp() {
 }
 
 function RootDocument({ children }: { children: React.ReactNode }) {
+  const routeId = useRouterState({
+    select: (state) => state.matches.at(-1)?.routeId ?? "",
+  });
   return (
-    <html lang="en">
+    <html lang={getPageLocale(routeId)}>
       <head>
         <script
           dangerouslySetInnerHTML={{
@@ -119,6 +129,9 @@ function RootDocument({ children }: { children: React.ReactNode }) {
           }}
         />
         <link rel="stylesheet" href={appCss} />
+        {getHreflangLinks(routeId, __PUBLISHED_LOCALE_HUBS__).map((link) => (
+          <link key={link.hrefLang} {...link} />
+        ))}
         {[geistMonoFont, geistFont].map((href) => (
           <link
             key={href}
@@ -151,7 +164,7 @@ function NotFound() {
         </h1>
         <Link
           to="/"
-          className="mt-6 inline-flex rounded-full bg-[#181613] px-5 py-3 text-sm font-medium text-white"
+          className={buttonVariants({ size: "lg", className: "mt-6" })}
         >
           Back to Anarlog
         </Link>

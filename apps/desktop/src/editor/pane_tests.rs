@@ -660,6 +660,36 @@ impl crate::platform::spellcheck::SpellChecker for StubSpellChecker {
 }
 
 #[gpui::test]
+fn misspelled_words_paint_no_squiggle_and_keep_underlines(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(
+        cx,
+        vec![json!({"type": "paragraph", "content": [
+            {"type": "text", "text": "speling and "},
+            {"type": "text", "text": "underlined", "marks": [{"type": "underline"}]},
+        ]})],
+    );
+    let editor = fixture.editor.clone();
+    let stub = std::sync::Arc::new(StubSpellChecker::new(&["speling"]));
+    editor.update(cx, |editor, cx| editor.set_spell_checker(stub, cx));
+    let id = editor.read_with(cx, |editor, _| {
+        let root = &editor.model.as_ref().unwrap().document.root;
+        root.children.get(0).unwrap().id
+    });
+    settle(cx, |cx| {
+        editor.read_with(cx, |editor, _| editor.row_misspellings(id).len() == 1)
+    });
+    frame(cx);
+    let wavy: Vec<_> = cx.update(|window, _| {
+        window
+            .painted_underlines()
+            .iter()
+            .map(|underline| underline.wavy.as_bool())
+            .collect()
+    });
+    assert_eq!(wavy, [false]);
+}
+
+#[gpui::test]
 fn spellcheck_context_menu_replaces_ignores_learns_and_skips_code(cx: &mut TestAppContext) {
     let (fixture, cx) = fixture(
         cx,
@@ -815,6 +845,57 @@ fn title_and_editor_focus_transitions_preserve_cursor_and_transfer_text(cx: &mut
     cx.simulate_keystrokes("up");
     frame(cx);
     assert!(cx.update(|window, cx| title.focus_handle(cx).is_focused(window)));
+}
+
+#[gpui::test]
+fn a_wrapped_title_date_takes_clicks_at_the_title_end_and_no_arrow_stops(cx: &mut TestAppContext) {
+    let title = json!({
+        "type": "heading",
+        "attrs": {"level": 1},
+        "content": [{"type": "text", "text": "Design sync"}]
+    });
+    let (fixture, cx) = fixture(cx, vec![title, paragraph("Body")]);
+    let editor = fixture.editor.clone();
+    editor.update(cx, |editor, cx| {
+        editor.title = Some("Design sync".into());
+        editor.set_title_date(
+            Some(crate::ui::input::TitleDate {
+                title: "Design sync".into(),
+                date: "Dec 28, 2026".into(),
+            }),
+            cx,
+        );
+    });
+    cx.simulate_resize(gpui::size(gpui::px(260.), gpui::px(400.)));
+    frame(cx);
+    frame(cx);
+    let head = |cx: &mut VisualTestContext| {
+        editor.read_with(cx, |editor, _| {
+            editor.model.as_ref().unwrap().selection.head
+        })
+    };
+    let (start, end, date) = editor.read_with(cx, |editor, _| {
+        let start = editor.model.as_ref().unwrap().document.first_caret();
+        let layout = editor.layout_for(start).unwrap();
+        let bounds = layout.layout.bounds();
+        assert!(layout.last_text_row_center() < bounds.bottom() - layout.layout.line_height());
+        let date = gpui::point(
+            bounds.left() + gpui::px(1.),
+            bounds.bottom() - layout.layout.line_height() / 2.,
+        );
+        (start, start + "Design sync".len(), date)
+    });
+    cx.simulate_click(date, gpui::Modifiers::none());
+    frame(cx);
+    assert_eq!(head(cx), end);
+    cx.simulate_keystrokes("down");
+    frame(cx);
+    assert!(head(cx) > end);
+    cx.simulate_keystrokes("home");
+    frame(cx);
+    cx.simulate_keystrokes("up");
+    frame(cx);
+    assert!((start..end).contains(&head(cx)));
 }
 
 #[gpui::test]

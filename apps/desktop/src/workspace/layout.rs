@@ -1,20 +1,26 @@
-use gpui::{
-    Context, MouseButton, Pixels, Render, SharedString, Window, canvas, div, prelude::*, px,
-};
+use gpui::{Context, MouseButton, Pixels, Render, SharedString, Window, div, prelude::*, px};
 
 use super::{
+    library::LibraryView,
     navigation::Route,
+    page_width::SidebarSlide,
     shell::{
-        GoBack, GoForward, KEY_CONTEXT, Navigate, OpenPicker, StartMeeting, ToggleChat,
-        ToggleSidebar, WorkspaceAction, WorkspaceView,
+        GoBack, GoForward, KEY_CONTEXT, Navigate, OpenPicker, ToggleChat, ToggleSidebar,
+        WorkspaceAction, WorkspaceView,
     },
 };
 use crate::chat::state::ChatEvent;
-use crate::native_events::{NewNote, Settings};
+use crate::native_events::{NewRecording, Settings};
 use crate::ui::a11y::Accessible;
 use crate::ui::theme::{monospace_font, radius, system_font, theme};
 
 const HOME_COLUMN_WIDTH: f32 = 640.;
+const SIDEBAR_GAP: f32 = 4.;
+const PAGE_DIVIDER: f32 = 1.;
+
+pub(super) fn sidebar_column_width(cx: &gpui::App) -> f32 {
+    f32::from(crate::zoom::sidebar_min_width(cx)) + 2. * SIDEBAR_GAP + PAGE_DIVIDER
+}
 
 impl WorkspaceView {
     fn empty_action(
@@ -121,18 +127,10 @@ impl WorkspaceView {
                     .flex_col()
                     .gap_1()
                     .child(Self::empty_action(
-                        "New Note",
-                        crate::i18n::t_resolved("New Note", cx),
-                        "N",
-                        |this, cx| this.create(false, cx),
-                        window,
-                        cx,
-                    ))
-                    .child(Self::empty_action(
                         "Start Recording",
                         crate::i18n::t_resolved("Start Recording", cx),
-                        "⇧ N",
-                        |this, cx| this.create(true, cx),
+                        "N",
+                        Self::new_recording,
                         window,
                         cx,
                     ))
@@ -147,35 +145,35 @@ impl WorkspaceView {
                     )),
             );
         }
-        column.child(
-            div()
-                .w_full()
-                .max_w(px(HOME_COLUMN_WIDTH))
-                .h_full()
-                .flex()
-                .flex_col()
-                .px_2()
-                .pb(px(crate::chat::home_inset(&self.chat, cx)))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .w_full()
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .child(self.library.clone()),
-                ),
-        )
+        column
+            .relative()
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(HOME_COLUMN_WIDTH))
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .px_2()
+                    .pb(px(crate::chat::home_inset(&self.chat, window, cx)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .child(self.library.clone()),
+                    ),
+            )
+            .child(LibraryView::marquee_layer(self.library.clone(), cx))
     }
 
-    fn home_title_inset(&self, chat_width: f32, window: &Window, cx: &Context<Self>) -> Pixels {
-        if self.sidebar.expanded {
-            return px(0.);
-        }
-        let surface = window.viewport_size().width - px(chat_width);
+    fn home_title_inset(beside: f32, chat_width: f32, window: &Window, cx: &gpui::App) -> Pixels {
+        let surface = window.viewport_size().width - px(beside + chat_width);
         let column = ((surface - px(HOME_COLUMN_WIDTH)) / 2.).max(px(0.)) + px(8.);
         let controls =
             crate::zoom::window_controls_gutter(cx) + px(super::sidebar::CHROME_BUTTON_SIZE + 8.);
-        (controls - column).max(px(0.))
+        (controls - px(beside) - column).max(px(0.))
     }
 
     pub(super) fn home_shows_timeline(&self, cx: &gpui::App) -> bool {
@@ -292,10 +290,29 @@ impl Render for WorkspaceView {
             .current()
             .map(|tab| tab.route.clone())
             .unwrap_or(Route::Home);
-        let layout_route = route.clone();
-        let layout_sidebar = self.sidebar.clone();
+        let expanded = self.sidebar_expanded();
+        let slide = if route == Route::Home {
+            self.slide_sidebar(window, cx)
+        } else {
+            None
+        };
+        let sliding = slide.is_some();
+        let SidebarSlide { shown, spare } = slide.unwrap_or(SidebarSlide {
+            shown: f32::from(expanded),
+            spare: 0.,
+        });
+        let column = expanded || sliding;
+        let folders_column = column && !route.custom_sidebar();
+        if !(folders_column && expanded) && self.sidebar_focus.contains_focused(window, cx) {
+            self.focus.focus(window, cx);
+        }
+        let sidebar_width = f32::from(crate::zoom::sidebar_min_width(cx));
+        let column_width = if column { sidebar_column_width(cx) } else { 0. };
+        let column_shown = column_width * shown;
+        self.chat.update(cx, |chat, _| {
+            chat.set_sidebar_width(column_width, column_shown)
+        });
         let chat_width = crate::chat::reserved_width(&self.chat, window, cx);
-        let entity = cx.entity().downgrade();
         let resource_nav = match route {
             Route::Templates => Some(
                 self.templates
@@ -312,56 +329,59 @@ impl Render for WorkspaceView {
             _ => None,
         };
         let contacts = self.contacts.clone().filter(|_| route.contacts());
-        let sidebar_width = self
-            .sidebar
-            .width()
-            .max(f32::from(crate::zoom::sidebar_min_width(cx)));
-        let sidebar = if route == Route::Calendar {
-            div()
-                .w(px(sidebar_width))
-                .h_full()
-                .flex_shrink_0()
-                .child(self.calendar_sidebar.clone())
+        let sidebar = if !column {
+            None
+        } else if route == Route::Calendar {
+            Some(
+                div()
+                    .w(px(sidebar_width))
+                    .h_full()
+                    .flex_shrink_0()
+                    .child(self.calendar_sidebar.clone()),
+            )
         } else if let Some(nav) = resource_nav {
-            div()
-                .w(px(sidebar_width - 4.))
-                .h_full()
-                .flex_shrink_0()
-                .child(nav)
+            Some(
+                div()
+                    .w(px(sidebar_width - SIDEBAR_GAP))
+                    .h_full()
+                    .flex_shrink_0()
+                    .child(nav),
+            )
         } else if let Some(contacts) = &contacts {
             let list = contacts.read(cx).list();
             list.update(cx, |list, cx| list.set_width(sidebar_width, cx));
-            div()
-                .w(px(sidebar_width))
-                .h_full()
-                .flex_shrink_0()
-                .child(list)
+            Some(
+                div()
+                    .w(px(sidebar_width))
+                    .h_full()
+                    .flex_shrink_0()
+                    .child(list),
+            )
         } else {
-            div()
+            let nav = self
+                .library_nav(&route, window, cx)
                 .w(px(sidebar_width))
                 .h_full()
-                .flex_shrink_0()
-                .flex()
-                .flex_col()
-                .when(self.sidebar_folders.editing(), |sidebar| {
-                    sidebar
-                        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                        .on_mouse_down_out(
-                            cx.listener(|this, _, window, cx| {
-                                this.commit_folder(false, window, cx)
-                            }),
-                        )
-                        .on_mouse_up(
-                            MouseButton::Left,
-                            cx.listener(|this, _, window, cx| {
-                                this.commit_folder(false, window, cx)
-                            }),
-                        )
-                })
-                .children(self.top_row(true, px(4.), window, cx))
-                .when(self.sidebar.expanded, |sidebar| {
-                    sidebar.child(self.navigation(&route, window, cx))
-                })
+                .flex_shrink_0();
+            Some(if sliding {
+                div()
+                    .relative()
+                    .w(px((column_shown - PAGE_DIVIDER).max(0.)))
+                    .h_full()
+                    .flex_shrink_0()
+                    .overflow_hidden()
+                    .child(
+                        nav.absolute()
+                            .top_0()
+                            .left(px(SIDEBAR_GAP))
+                            .opacity(shown * shown),
+                    )
+                    .when(!expanded, |sidebar| {
+                        sidebar.child(div().absolute().inset_0().occlude())
+                    })
+            } else {
+                nav
+            })
         };
         let header_in_title_bar = self.route_content.is_none()
             && match &route {
@@ -370,7 +390,7 @@ impl Render for WorkspaceView {
                 _ => false,
             };
         let top_row = self
-            .top_row(!self.sidebar.expanded, px(0.), window, cx)
+            .top_row(!column, px(0.), window, cx)
             .filter(|_| !header_in_title_bar);
         let home_in_title_bar =
             route == Route::Home && self.route_content.is_none() && contacts.is_none();
@@ -378,14 +398,14 @@ impl Render for WorkspaceView {
             let title_row = home_in_title_bar.then(|| {
                 (
                     crate::zoom::title_bar_height(cx),
-                    self.home_title_inset(chat_width, window, cx),
+                    Self::home_title_inset(column_shown, chat_width + spare, window, cx),
                 )
             });
             self.library
                 .update(cx, |library, cx| library.set_title_row(title_row, cx));
         }
         let (top_row, title_row_under, title_controls) = if home_in_title_bar {
-            let controls = (!self.sidebar.expanded).then(|| {
+            let controls = (!column || sliding).then(|| {
                 div()
                     .absolute()
                     .top_0()
@@ -399,16 +419,23 @@ impl Render for WorkspaceView {
         } else {
             (top_row, None, None)
         };
-        let dock_button = if matches!(route, Route::Session(_)) {
-            self.note
-                .update(cx, |note, cx| note.dock_record(window, cx))
+        let (title_controls, sliding_controls) = if sliding {
+            (None, title_controls)
         } else {
-            let label = crate::i18n::t_resolved("New Note", cx);
-            let label = if label.locale == crate::i18n::SOURCE_LOCALE {
-                crate::i18n::LocalizedText::english("New")
-            } else {
-                label
-            };
+            (title_controls, None)
+        };
+        let on_note = matches!(route, Route::Session(_));
+        let note_dock = on_note && crate::chat::dock_shown(&self.chat, window, cx);
+        let note_dock = self
+            .note
+            .update(cx, |note, cx| note.dock(note_dock, window, cx));
+        let (dock_button, live_transcript) = if on_note {
+            note_dock
+        } else if self.recording.iter().any(|id| !self.undo_offered(id)) {
+            (None, None)
+        } else {
+            let label = crate::i18n::t_resolved("Record", cx);
+            let shortcut = super::shortcut_hint(&NewRecording, window);
             let on_mic =
                 crate::meeting::automation::MeetingAutomation::global(cx).and_then(|automation| {
                     let automation = automation.read(cx);
@@ -416,20 +443,31 @@ impl Render for WorkspaceView {
                         .app_on_mic()
                         .map(crate::meeting::automation::apps::display_name)
                 });
-            Some(
-                crate::chat::dock_button(
-                    "chat-new-note",
-                    label,
-                    false,
-                    true,
-                    on_mic.as_deref(),
-                    window,
-                    cx,
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.create_from_dock(cx))),
+            let enabled = !self.is_creating();
+            let button = crate::chat::dock_button(
+                "chat-new-note",
+                label,
+                None,
+                enabled,
+                on_mic.as_deref(),
+                shortcut,
+                window,
+                cx,
             )
+            .when(enabled, |button| {
+                button.on_click(cx.listener(|this, _, _, cx| this.new_recording(cx)))
+            });
+            (Some(button), None)
         };
-        let overlay = crate::chat::overlay(&self.chat, &route, dock_button, window, cx);
+        let overlay = crate::chat::overlay(
+            &self.chat,
+            &route,
+            dock_button,
+            live_transcript,
+            super::shortcut_hint(&ToggleChat, window),
+            window,
+            cx,
+        );
         let folder_dialog = (!matches!(route, Route::Folders | Route::Folder(_)))
             .then(|| {
                 self.folders
@@ -456,9 +494,14 @@ impl Render for WorkspaceView {
             )
             .overflow_hidden()
             .bg(colors.card)
-            .when(self.sidebar.expanded, |surface| {
-                surface.border_l_1().border_color(colors.border)
-            })
+            .when(
+                column && (!sliding || column_shown >= PAGE_DIVIDER),
+                |surface| {
+                    surface
+                        .border_l(px(PAGE_DIVIDER))
+                        .border_color(colors.border)
+                },
+            )
             .children(top_row)
             .children(title_row_under.map(|row| row.absolute().top_0().left_0().right_0()))
             .child(
@@ -564,8 +607,10 @@ impl Render for WorkspaceView {
             .size_full()
             .relative()
             .flex()
-            .when(self.sidebar.expanded, |view| view.pl(px(4.)))
-            .gap(px(4.))
+            .when(!sliding, |view| {
+                view.gap(px(SIDEBAR_GAP))
+                    .when(column, |view| view.pl(px(SIDEBAR_GAP)))
+            })
             .overflow_hidden()
             .font_family(system_font(cx))
             .text_color(colors.foreground)
@@ -577,8 +622,7 @@ impl Render for WorkspaceView {
                     && !crate::ui::a11y::is_window_input_blocked(window, cx),
                 |view| view.key_context(KEY_CONTEXT),
             )
-            .on_action(cx.listener(|this, _: &NewNote, _, cx| this.create(false, cx)))
-            .on_action(cx.listener(|this, _: &StartMeeting, _, cx| this.create(true, cx)))
+            .on_action(cx.listener(|this, _: &NewRecording, _, cx| this.new_recording(cx)))
             .on_action(cx.listener(|this, _: &OpenPicker, window, cx| this.show_picker(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleChat, window, cx| {
                 this.chat
@@ -599,90 +643,18 @@ impl Render for WorkspaceView {
             .capture_key_down(cx.listener(Self::shortcuts))
             .on_key_down(cx.listener(Self::dismiss_overlay))
             .on_key_down(cx.listener(Self::tab_through_star_prompt))
-            .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
-                if event.pressed_button != Some(MouseButton::Left) {
-                    this.resizing = false;
-                } else if this.resizing {
-                    this.sidebar.resize(f32::from(event.position.x) - 4.);
-                    cx.notify();
-                }
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _, _, _| this.resizing = false),
-            )
-            .on_mouse_up_out(
-                MouseButton::Left,
-                cx.listener(|this, _, _, _| this.resizing = false),
-            )
-            .when(self.sidebar.expanded, |view| {
-                view.child(sidebar).when(self.sidebar.can_resize(), |view| {
-                    view.child(
-                        div()
-                            .id("sidebar-resizer")
-                            .absolute()
-                            .left(px(sidebar_width + 4.))
-                            .w(px(4.))
-                            .h_full()
-                            .cursor_col_resize()
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, _, cx| {
-                                    this.resizing = true;
-                                    cx.stop_propagation();
-                                }),
-                            ),
-                    )
-                })
-            })
+            .children(sidebar)
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .h_full()
                     .flex()
+                    .when(sliding, |page| page.pr(px(spare)).bg(colors.card))
                     .child(surface)
                     .children(crate::chat::right_panel(&self.chat, window, cx)),
             )
-            .child(
-                canvas(
-                    move |bounds, window, cx| {
-                        let width = f32::from(bounds.size.width) - chat_width;
-                        let mut sidebar = layout_sidebar.clone();
-                        sidebar.layout(width, &layout_route);
-                        if sidebar != layout_sidebar {
-                            window.defer(cx, move |window, cx| {
-                                let _ = entity.update(cx, |this, cx| {
-                                    let route = this
-                                        .navigation
-                                        .current()
-                                        .map(|tab| tab.route.clone())
-                                        .unwrap_or(Route::Home);
-                                    let old_width = this.sidebar.width();
-                                    let was_expanded = this.sidebar.expanded;
-                                    if let Some(expansion) = this.sidebar.layout(width, &route) {
-                                        let mut size = window.viewport_size();
-                                        size.width += px(expansion);
-                                        window.resize(size);
-                                    }
-                                    if was_expanded != this.sidebar.expanded {
-                                        this.resizing = false;
-                                        cx.emit(WorkspaceAction::SidebarChanged);
-                                    }
-                                    if old_width != this.sidebar.width()
-                                        || was_expanded != this.sidebar.expanded
-                                    {
-                                        cx.notify();
-                                    }
-                                });
-                            });
-                        }
-                    },
-                    |_, (), _, _| {},
-                )
-                .absolute()
-                .size_full(),
-            )
+            .children(sliding_controls)
             .when_some(
                 self.confirm_delete.as_ref().map(|ids| ids.len()),
                 |view, count| {

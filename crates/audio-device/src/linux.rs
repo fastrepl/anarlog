@@ -1,3 +1,4 @@
+use crate::device::name_identifies_speaker;
 use crate::{AudioDevice, AudioDeviceBackend, AudioDirection, DeviceId, Error, TransportType};
 use libpulse_binding as pulse;
 use pulse::context::{Context, FlagSet as ContextFlagSet};
@@ -346,6 +347,11 @@ impl AudioDeviceBackend for LinuxBackend {
 
     fn is_headphone(&self, device: &AudioDevice) -> bool {
         if device.direction != AudioDirection::Output {
+            return false;
+        }
+        if device.transport_type == TransportType::Bluetooth
+            && name_identifies_speaker(&device.name)
+        {
             return false;
         }
 

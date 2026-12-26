@@ -318,8 +318,6 @@ impl Render for PlayerView {
             .items_center()
             .gap_2()
             .py(px(6.))
-            .pl(px(6.))
-            .pr_4()
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
@@ -394,6 +392,7 @@ impl Render for PlayerView {
         row.child(
             div()
                 .id("play-pause")
+                .debug_selector(|| "play-pause".into())
                 .a11y_button(transport.text)
                 .a11y_language(transport.locale)
                 .size_7()
@@ -554,6 +553,7 @@ impl Render for PlayerView {
         .child(
             div()
                 .id("waveform")
+                .debug_selector(|| "waveform".into())
                 .role(gpui::Role::Slider)
                 .aria_label("Playback position")
                 .aria_numeric_value(position.into())

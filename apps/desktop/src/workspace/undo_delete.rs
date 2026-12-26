@@ -1,7 +1,7 @@
 use std::{sync::Arc, time::Duration};
 
 use anlg_db_app::IgnoredCalendarItemKind;
-use desktop_runtime::{Reply, Result, RuntimeHandle, SessionId};
+use desktop_runtime::{Reply, Result, RuntimeHandle, Services, SessionId};
 use gpui::{App, Context, Entity, Task};
 use serde_json::json;
 
@@ -15,7 +15,12 @@ use crate::{
     application::toasts,
     contracts::{MeetingIntent, WorkspaceEvent},
     editor::{holds::NoteHolds, persistence::Flush},
-    meeting::capture::Phase,
+    meeting::{
+        capture::Phase,
+        live::LiveState,
+        resend,
+        upload::{Uploads, retry_toast_id},
+    },
     note_window::NoteWindow,
     product::sharing::SharingCloud,
 };
@@ -118,7 +123,7 @@ fn finalize(
     runtime: &RuntimeHandle,
     id: SessionId,
     clear_recovery_marker: bool,
-) -> Result<Reply<()>> {
+) -> Result<Reply<bool>> {
     runtime.submit(move |services| async move {
         let rows = services
             .executor
@@ -129,18 +134,46 @@ fn finalize(
             .await
             .map_err(failure)?;
         if rows.is_empty() {
-            return Ok(());
+            return Ok(false);
         }
-        let fs = super::folders::filesystem(&services.vault);
-        let session_id = id.0.clone();
-        tokio::task::spawn_blocking(move || {
-            let path = fs.resolve_session_dir(&session_id).map_err(failure)?;
-            anlg_fs_sync_core::session::delete_session_dir(&path).map_err(failure)
-        })
+        if let Err(error) = remove_files(&services, &id, clear_recovery_marker).await {
+            tracing::warn!(%error, "deleted note folder was not removed");
+        }
+        Ok(true)
+    })
+}
+
+async fn remove_files(
+    services: &Services,
+    id: &SessionId,
+    clear_recovery_marker: bool,
+) -> Result<()> {
+    services
+        .executor
+        .execute(
+            "DELETE FROM session_meeting_kinds WHERE session_id = ? AND NOT EXISTS (SELECT 1 FROM sessions WHERE id = session_meeting_kinds.session_id AND deleted_at IS NULL)".into(),
+            vec![json!(id.0)],
+        )
         .await
-        .map_err(failure)??;
-        if clear_recovery_marker {
-            services
+        .map_err(failure)?;
+    services
+        .executor
+        .execute(
+            "DELETE FROM app_settings WHERE id = ? AND NOT EXISTS (SELECT 1 FROM sessions WHERE id = ? AND deleted_at IS NULL)".into(),
+            vec![json!(resend::setting(&id.0)), json!(id.0)],
+        )
+        .await
+        .map_err(failure)?;
+    let fs = super::folders::filesystem(&services.vault);
+    let session_id = id.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let path = fs.resolve_session_dir(&session_id).map_err(failure)?;
+        anlg_fs_sync_core::session::delete_session_dir(&path).map_err(failure)
+    })
+    .await
+    .map_err(failure)??;
+    if clear_recovery_marker {
+        services
                 .executor
                 .execute(
                     "DELETE FROM app_settings WHERE id = ? AND NOT EXISTS (SELECT 1 FROM sessions WHERE id = ? AND deleted_at IS NULL)".into(),
@@ -151,18 +184,38 @@ fn finalize(
                 )
                 .await
                 .map_err(failure)?;
-        }
-        Ok(())
-    })
+    }
+    Ok(())
 }
 
 pub(super) struct Pending {
     key: Arc<str>,
-    notes: Vec<(SessionId, Arc<str>)>,
-    recovery_holds: Vec<(SessionId, crate::meeting::recovery::PendingDeletionHold)>,
-    title: Arc<str>,
-    batch: bool,
-    _timeout: Task<()>,
+    ids: Vec<SessionId>,
+    phase: DeletionPhase,
+}
+
+enum DeletionPhase {
+    SavingDrafts {
+        confirmed: bool,
+    },
+    UndoWindow {
+        tombstone: Arc<str>,
+        recovery_holds: Vec<(SessionId, anlg_db_app::PendingDeletionHold)>,
+        _timeout: Task<()>,
+    },
+}
+
+pub(super) enum Abandoned {
+    Deleted,
+    Transcribed,
+    Restored,
+}
+
+enum Event {
+    Saved,
+    Dropped(Vec<SessionId>),
+    Undo,
+    Confirm,
 }
 
 impl Pending {
@@ -170,29 +223,14 @@ impl Pending {
         format!("undo-delete:{key}")
     }
 
-    fn label(&self, cx: &App) -> String {
-        if self.batch {
-            let count = self.notes.len();
-            let count_str = count.to_string();
-            let note_label = if count == 1 {
-                crate::i18n::t("note", cx)
-            } else {
-                crate::i18n::t("notes", cx)
-            };
-            crate::i18n::tf(
-                "{0} {noteLabel} deleted",
-                &[("0", count_str.as_str()), ("noteLabel", note_label)],
-                cx,
-            )
-        } else if self.title.trim().is_empty() {
-            crate::i18n::tf(
-                "{title} deleted",
-                &[("title", crate::i18n::t("Untitled", cx))],
-                cx,
-            )
+    fn label(&self, cx: &App) -> (String, &'static str) {
+        let count = self.ids.len();
+        let msgid = if count == 1 {
+            "Deleted 1 note"
         } else {
-            crate::i18n::tf("{title} deleted", &[("title", self.title.as_ref())], cx)
-        }
+            "Deleted {0} notes"
+        };
+        crate::i18n::tf_resolved(msgid, &[("0", count.to_string().as_str())], cx)
     }
 }
 
@@ -202,12 +240,23 @@ impl WorkspaceView {
         if ids.is_empty() {
             return;
         }
+        let key: Arc<str> = if batch {
+            uuid::Uuid::new_v4().to_string().into()
+        } else {
+            ids[0].0.clone()
+        };
         let flushes = self.flush_drafts(&ids, cx);
+        let pending = Pending {
+            key: key.clone(),
+            ids: ids.clone(),
+            phase: DeletionPhase::SavingDrafts { confirmed: false },
+        };
         if flushes.is_empty() {
-            self.tombstone(&ids, batch, cx);
+            self.tombstone(pending, cx);
             return;
         }
         let hold = NoteHolds::hold(ids.clone(), cx);
+        self.deletions.push(pending);
         cx.spawn(async move |this, cx| {
             let mut saved = true;
             for flush in flushes {
@@ -222,11 +271,15 @@ impl WorkspaceView {
                 }
             }
             let _ = this.update(cx, |this, cx| {
-                if saved {
-                    this.tombstone(&ids, batch, cx);
+                let pending = this.advance(&key, Event::Saved, cx);
+                if let Some(pending) = pending.filter(|_| saved) {
+                    this.tombstone(pending, cx);
                 } else {
-                    toasts::error(
-                        "Could not save this note's latest edits, so it was not deleted.",
+                    toasts::localized_error(
+                        crate::i18n::t_resolved(
+                            "Could not save this note's latest edits, so it was not deleted.",
+                            cx,
+                        ),
                         cx,
                     );
                 }
@@ -242,7 +295,7 @@ impl WorkspaceView {
                 !self
                     .deletions
                     .iter()
-                    .any(|pending| pending.notes.iter().any(|(pending, _)| pending == *id))
+                    .any(|pending| pending.ids.contains(id))
             })
             .cloned()
             .collect()
@@ -282,18 +335,10 @@ impl WorkspaceView {
         std::iter::once(self.note.clone()).chain(windows).collect()
     }
 
-    fn tombstone(&mut self, ids: &[SessionId], batch: bool, cx: &mut Context<Self>) {
-        let ids = self.not_deleting(ids);
-        if ids.is_empty() {
-            return;
-        }
-        let capturing = cx
-            .try_global::<crate::meeting::MeetingServices>()
-            .is_some_and(|services| {
-                let phase = services.capture.take_update(u64::MAX).phase;
-                !matches!(phase, Phase::Idle | Phase::Failed)
-            });
-        if capturing {
+    fn tombstone(&mut self, pending: Pending, cx: &mut Context<Self>) {
+        let Pending { key, ids, phase } = pending;
+        self.cancel_start(&ids, cx);
+        if self.abandon_processing(&ids, cx) {
             let sessions = ids.to_vec();
             cx.emit(WorkspaceEvent::Meeting(MeetingIntent::Stop { sessions }));
         }
@@ -307,37 +352,24 @@ impl WorkspaceView {
             })
             .cloned()
             .collect::<Vec<_>>();
-        let title = ids
-            .first()
-            .and_then(|id| self.note_title(id))
-            .unwrap_or_default();
         let tombstone: Arc<str> = chrono::Utc::now()
             .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
             .into();
         let recovery_holds = ids
             .iter()
-            .map(|id| {
-                (
-                    id.clone(),
-                    crate::meeting::recovery::PendingDeletionHold::acquire(id),
-                )
-            })
+            .map(|id| (id.clone(), anlg_db_app::PendingDeletionHold::acquire(&id.0)))
             .collect();
         let replies = ids
             .iter()
             .map(|id| soft_delete(&self.runtime, id.clone(), tombstone.clone()))
             .collect::<Vec<_>>();
-        let notes = ids
-            .iter()
-            .map(|id| (id.clone(), tombstone.clone()))
-            .collect();
-        let key: Arc<str> = if batch {
-            uuid::Uuid::new_v4().to_string().into()
-        } else {
-            ids[0].0.clone()
-        };
+        let admitted = replies.iter().any(Result::is_ok);
         self.forget_sessions(&ids.clone().into(), cx);
-        self.add_deletion(key.clone(), notes, recovery_holds, title, batch, cx);
+        let left_on = self.current_route();
+        self.add_deletion(key.clone(), ids.clone(), tombstone, recovery_holds, cx);
+        if admitted && matches!(phase, DeletionPhase::SavingDrafts { confirmed: true }) {
+            self.confirm_deletion(&key, cx);
+        }
         cx.spawn(async move |this, cx| {
             let mut failed = Vec::new();
             let mut skipped = Vec::new();
@@ -357,13 +389,27 @@ impl WorkspaceView {
                 return;
             }
             let _ = this.update(cx, |this, cx| {
-                this.drop_from_deletion(&key, failed.iter().chain(&skipped), cx);
+                let dropped = failed.iter().chain(&skipped).cloned().collect();
+                this.advance(&key, Event::Dropped(dropped), cx);
+                for id in &skipped {
+                    this.forget_processing(id, cx);
+                }
                 if !failed.is_empty() {
-                    toasts::error(
-                        crate::i18n::t("Could not delete this note. Please try again.", cx),
+                    for id in &failed {
+                        this.resume_processing(id.clone(), cx);
+                    }
+                    toasts::localized_error(
+                        crate::i18n::t_resolved(
+                            "Could not delete this note. Please try again.",
+                            cx,
+                        ),
                         cx,
                     );
-                    if let Some(id) = failed.iter().find(|id| open.contains(id)) {
+                    if this.pending.is_none()
+                        && this.pending_create.is_none()
+                        && this.current_route() == left_on
+                        && let Some(id) = failed.iter().find(|id| open.contains(id))
+                    {
                         this.open_session(id.clone(), cx);
                     }
                     this.reload(cx);
@@ -373,12 +419,81 @@ impl WorkspaceView {
         .detach();
     }
 
-    fn note_title(&self, id: &SessionId) -> Option<Arc<str>> {
-        self.page
-            .as_ref()
-            .and_then(|page| page.items.iter().find(|item| &item.id == id))
-            .map(|item| item.title.clone())
-            .or_else(|| self.titles.get(id).cloned())
+    fn abandon_processing(&mut self, ids: &[SessionId], cx: &mut Context<Self>) -> bool {
+        Uploads::global(cx).update(cx, |uploads, cx| uploads.abandon(ids, cx));
+        for id in ids {
+            crate::application::lock::stop_recovery(id, cx);
+        }
+        let mut capturing = false;
+        if let Some(services) = cx.try_global::<crate::meeting::MeetingServices>() {
+            for id in services.capture.abandon_sessions(ids) {
+                self.abandoned.insert(id, Abandoned::Deleted);
+            }
+            let update = services.capture.take_update(u64::MAX);
+            capturing = matches!(update.phase, Phase::Loading | Phase::Listening)
+                && update.session.is_some_and(|session| ids.contains(&session));
+        }
+        for id in ids {
+            if let Some(abandoned) = self.abandoned.get_mut(id) {
+                *abandoned = Abandoned::Deleted;
+            }
+            resend::hold(&self.runtime, id);
+            toasts::dismiss(&retry_toast_id(id), cx);
+        }
+        if let Some(live) = LiveState::global(cx) {
+            live.update(cx, |live, cx| live.catch_up(cx));
+        }
+        capturing
+    }
+
+    fn resume_processing(&mut self, id: SessionId, cx: &mut Context<Self>) {
+        match self.abandoned.remove(&id) {
+            Some(Abandoned::Transcribed) => {
+                cx.emit(WorkspaceEvent::MeetingCompleted(id.clone()));
+            }
+            Some(_) => {
+                self.abandoned.insert(id.clone(), Abandoned::Restored);
+            }
+            None => {}
+        }
+        let runtime = self.runtime.clone();
+        resend::hold(&runtime, &id);
+        let saving = cx
+            .try_global::<crate::meeting::MeetingServices>()
+            .is_some_and(|services| services.capture.is_active(&id));
+        Uploads::global(cx).update(cx, |uploads, cx| {
+            uploads.resume(&runtime, &id, cx);
+            if !saving {
+                uploads.offer_retry(&runtime, id.clone(), cx);
+            }
+        });
+        crate::application::lock::resume_deferred_recovery(id, cx);
+    }
+
+    pub fn abandoned_unfinished(&mut self, id: &SessionId, cx: &mut Context<Self>) {
+        if matches!(self.abandoned.get(id), Some(Abandoned::Restored)) {
+            let runtime = self.runtime.clone();
+            Uploads::global(cx).update(cx, |uploads, cx| {
+                uploads.offer_retry(&runtime, id.clone(), cx)
+            });
+        }
+    }
+
+    fn forget_processing(&mut self, id: &SessionId, cx: &mut Context<Self>) {
+        self.abandoned.remove(id);
+        resend::forget(id);
+        Uploads::global(cx).update(cx, |uploads, cx| uploads.forget(id, cx));
+    }
+
+    pub fn finish_abandoned(&mut self, id: &SessionId, cx: &mut Context<Self>) {
+        match self.abandoned.get_mut(id) {
+            Some(Abandoned::Restored) => {
+                self.abandoned.remove(id);
+                cx.emit(WorkspaceEvent::MeetingCompleted(id.clone()));
+            }
+            Some(abandoned) => *abandoned = Abandoned::Transcribed,
+            None => {}
+        }
     }
 
     pub(super) fn forget_sessions(&mut self, ids: &Arc<[SessionId]>, cx: &mut Context<Self>) {
@@ -387,8 +502,6 @@ impl WorkspaceView {
         self.note
             .update(cx, |note, cx| note.remove_sessions(ids, cx));
         for id in ids.iter() {
-            self.titles.remove(id);
-            self.title_order.retain(|cached| cached != id);
             self.dirty.remove(id);
             self.saving.remove(id);
         }
@@ -415,10 +528,9 @@ impl WorkspaceView {
     fn add_deletion(
         &mut self,
         key: Arc<str>,
-        notes: Vec<(SessionId, Arc<str>)>,
-        recovery_holds: Vec<(SessionId, crate::meeting::recovery::PendingDeletionHold)>,
-        title: Arc<str>,
-        batch: bool,
+        ids: Vec<SessionId>,
+        tombstone: Arc<str>,
+        recovery_holds: Vec<(SessionId, anlg_db_app::PendingDeletionHold)>,
         cx: &mut Context<Self>,
     ) {
         let toast_id = Pending::toast_id(&key);
@@ -439,98 +551,110 @@ impl WorkspaceView {
         };
         let pending = Pending {
             key: key.clone(),
-            notes,
-            recovery_holds,
-            title,
-            batch,
-            _timeout: timeout,
+            ids,
+            phase: DeletionPhase::UndoWindow {
+                tombstone,
+                recovery_holds,
+                _timeout: timeout,
+            },
         };
         let view = cx.entity().downgrade();
+        let (label, locale) = pending.label(cx);
         toasts::show(
-            toasts::Toast::info(pending.label(cx))
+            toasts::Toast::info(label)
+                .locale(locale)
                 .id(toast_id)
                 .duration(UNDO_TIMEOUT)
                 .dismissible(false)
-                .action(crate::i18n::t("Undo", cx), move |_, cx| {
+                .localized_action(crate::i18n::t_resolved("Undo", cx), move |_, cx| {
                     let _ = view.update(cx, |this, cx| this.undo_deletion(&key, cx));
                 }),
             cx,
         );
         self.deletions.push(pending);
+        if let Some(page) = self.page.as_deref().cloned() {
+            self.show_page(page, cx);
+        }
     }
 
-    fn take_deletion(&mut self, key: &str, cx: &mut Context<Self>) -> Option<Pending> {
+    pub(crate) fn undo_offered(&self, id: &SessionId) -> bool {
+        self.deletions.iter().any(|pending| {
+            matches!(pending.phase, DeletionPhase::UndoWindow { .. }) && pending.ids.contains(id)
+        })
+    }
+
+    fn advance(&mut self, key: &str, event: Event, cx: &mut Context<Self>) -> Option<Pending> {
         let index = self
             .deletions
             .iter()
             .position(|pending| pending.key.as_ref() == key)?;
+        let pending = &mut self.deletions[index];
+        match (&mut pending.phase, event) {
+            (DeletionPhase::UndoWindow { recovery_holds, .. }, Event::Dropped(ids)) => {
+                pending.ids.retain(|id| !ids.contains(id));
+                recovery_holds.retain(|(id, _)| !ids.contains(id));
+                if !pending.ids.is_empty() {
+                    toasts::relabel(&Pending::toast_id(key), pending.label(cx), cx);
+                    return None;
+                }
+            }
+            (DeletionPhase::SavingDrafts { confirmed }, Event::Confirm) => {
+                *confirmed = true;
+                return None;
+            }
+            (DeletionPhase::SavingDrafts { .. }, Event::Saved)
+            | (DeletionPhase::UndoWindow { .. }, Event::Undo | Event::Confirm) => {}
+            (DeletionPhase::SavingDrafts { .. }, Event::Dropped(_) | Event::Undo)
+            | (DeletionPhase::UndoWindow { .. }, Event::Saved) => return None,
+        }
         let pending = self.deletions.remove(index);
         toasts::dismiss(&Pending::toast_id(&pending.key), cx);
         Some(pending)
     }
 
-    fn drop_from_deletion<'a>(
-        &mut self,
-        key: &str,
-        ids: impl Iterator<Item = &'a SessionId>,
-        cx: &mut Context<Self>,
-    ) {
-        let ids = ids.collect::<Vec<_>>();
-        if let Some(pending) = self
-            .deletions
-            .iter_mut()
-            .find(|pending| pending.key.as_ref() == key)
-        {
-            pending.notes.retain(|(id, _)| !ids.contains(&id));
-            pending.recovery_holds.retain(|(id, _)| !ids.contains(&id));
-            if pending.notes.is_empty() {
-                self.take_deletion(key, cx);
-            }
-        }
-    }
-
     fn undo_deletion(&mut self, key: &str, cx: &mut Context<Self>) {
-        let Some(pending) = self.take_deletion(key, cx) else {
+        let Some(Pending {
+            key,
+            ids,
+            phase:
+                DeletionPhase::UndoWindow {
+                    tombstone,
+                    mut recovery_holds,
+                    ..
+                },
+        }) = self.advance(key, Event::Undo, cx)
+        else {
             return;
         };
-        let restores = pending
-            .notes
+        let restores = ids
             .iter()
-            .map(|(id, tombstone)| restore(&self.runtime, id.clone(), tombstone.clone()))
+            .map(|id| restore(&self.runtime, id.clone(), tombstone.clone()))
             .collect::<Vec<_>>();
         cx.spawn(async move |this, cx| {
-            let mut remaining = pending.notes.clone();
+            let mut remaining = ids.clone();
             let mut restored = Vec::new();
-            let mut recovery_holds = pending.recovery_holds;
             for reply in restores {
                 if async { reply?.receive().await }.await.is_err() {
                     break;
                 }
-                let (id, _) = remaining.remove(0);
-                restored.push(id);
+                restored.push(remaining.remove(0));
             }
             let _ = this.update(cx, |this, cx| {
                 if !restored.is_empty() {
-                    this.open_session(pending.notes[0].0.clone(), cx);
+                    this.open_session(ids[0].clone(), cx);
                 }
                 if !remaining.is_empty() {
-                    let remaining_ids: Vec<_> =
-                        remaining.iter().map(|(id, _)| id.clone()).collect();
-                    recovery_holds.retain(|(id, _)| remaining_ids.contains(id));
-                    toasts::error(crate::i18n::t("Could not restore deleted note", cx), cx);
-                    this.add_deletion(
-                        pending.key.clone(),
-                        remaining,
-                        recovery_holds,
-                        pending.title.clone(),
-                        pending.batch,
+                    recovery_holds.retain(|(id, _)| remaining.contains(id));
+                    toasts::localized_error(
+                        crate::i18n::t_resolved("Could not restore deleted note", cx),
                         cx,
                     );
+                    this.add_deletion(key, remaining, tombstone, recovery_holds, cx);
                 } else {
                     drop(recovery_holds);
                 }
                 for id in restored {
-                    crate::application::lock::resume_deferred_recovery(id, cx);
+                    this.resume_processing(id, cx);
                 }
                 this.reload(cx);
             });
@@ -539,14 +663,10 @@ impl WorkspaceView {
     }
 
     fn confirm_deletion(&mut self, key: &str, cx: &mut Context<Self>) {
-        let Some(pending) = self.take_deletion(key, cx) else {
+        let Some(pending) = self.advance(key, Event::Confirm, cx) else {
             return;
         };
-        let ids = pending
-            .notes
-            .into_iter()
-            .map(|(id, _)| id)
-            .collect::<Vec<_>>();
+        let ids = pending.ids;
         for id in &ids {
             toasts::dismiss(&crate::application::recovery_toast_id(id), cx);
             crate::application::lock::cancel_deferred_recovery(id, cx);
@@ -557,16 +677,23 @@ impl WorkspaceView {
                 let capture_active = cx
                     .try_global::<crate::meeting::MeetingServices>()
                     .is_some_and(|services| services.capture.is_active(id));
-                finalize(&self.runtime, id.clone(), !capture_active)
+                (
+                    id.clone(),
+                    finalize(&self.runtime, id.clone(), !capture_active),
+                )
             })
             .collect::<Vec<_>>();
         let revoked = cx
             .try_global::<SharingCloud>()
             .map(|cloud| cloud.0.revoke_deleted_shares(ids));
-        cx.spawn(async move |_, cx| {
-            for reply in finalized {
-                if let Err(error) = async { reply?.receive().await }.await {
-                    tracing::warn!(%error, "deleted note folder was not removed");
+        cx.spawn(async move |this, cx| {
+            for (id, reply) in finalized {
+                match async { reply?.receive().await }.await {
+                    Ok(true) => {
+                        let _ = this.update(cx, |this, cx| this.forget_processing(&id, cx));
+                    }
+                    Ok(false) => {}
+                    Err(error) => tracing::warn!(%error, "deleted note was not finalized"),
                 }
             }
             if let Some(revoked) = revoked
@@ -574,12 +701,15 @@ impl WorkspaceView {
             {
                 tracing::warn!(%error, "deleted note's shared link was not removed");
                 cx.update(|cx| {
+                    let message = crate::i18n::t_resolved(
+                        "Note deleted, but its shared link could not be removed.",
+                        cx,
+                    );
                     toasts::show(
-                        toasts::Toast::warning(
-                            "Note deleted, but its shared link could not be removed.",
-                        )
-                        .id("shared-link-removal-failed")
-                        .sticky(),
+                        toasts::Toast::warning(message.text)
+                            .locale(message.locale)
+                            .id("shared-link-removal-failed")
+                            .sticky(),
                         cx,
                     )
                 });
@@ -633,7 +763,7 @@ mod tests {
 
     use desktop_runtime::{CancellationToken, OpenSession, Profile};
     use futures::executor::block_on;
-    use gpui::{AppContext as _, VisualTestContext};
+    use gpui::{AppContext as _, ParentElement as _, Styled as _, VisualTestContext};
     use serde_json::json;
 
     use super::*;
@@ -641,6 +771,21 @@ mod tests {
         contracts::{EditorInit, LaneContext},
         editor::EditorPane,
     };
+
+    struct Host {
+        workspace: Entity<WorkspaceView>,
+        toasts: Entity<toasts::Toasts>,
+    }
+
+    impl gpui::Render for Host {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut Context<Self>,
+        ) -> impl gpui::IntoElement {
+            gpui::div().size_full().child(self.toasts.clone())
+        }
+    }
 
     fn settle(cx: &mut VisualTestContext, done: impl Fn(&mut VisualTestContext) -> bool) {
         for _ in 0..2000 {
@@ -774,6 +919,384 @@ mod tests {
         editor
     }
 
+    #[test]
+    fn failed_delete_and_restore_toasts_announce_the_language_they_show() {
+        use crate::{i18n, test_support::block_until, ui::a11y::TestA11yWindow};
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        let context = LaneContext {
+            runtime: runtime.clone(),
+        };
+        let window = TestA11yWindow::open(
+            gpui::size(gpui::px(800.), gpui::px(600.)),
+            |cx| cx.set_global(i18n::LocaleState::new("en")),
+            move |window, cx| Host {
+                workspace: cx.new(|cx| WorkspaceView::new(context, ready, window, cx)),
+                toasts: toasts::install(cx),
+            },
+        );
+        block_until("the library", || {
+            matches!(
+                *runtime.state().borrow(),
+                desktop_runtime::RuntimeState::Ready
+            )
+        });
+        let note = block_on(runtime.create_note("Draft".into()).unwrap().receive()).unwrap();
+        let session = note.summary.id;
+        let delete = |id: &SessionId| {
+            window.update_view(|host, _, cx| {
+                host.workspace.update(cx, |workspace, cx| {
+                    workspace.delete_notes(std::slice::from_ref(id), false, cx)
+                })
+            })
+        };
+        delete(&session);
+        block_until("the deletion", || {
+            window.draw_tree();
+            deleted(&runtime, &session)
+        });
+        block_on(runtime.shutdown()).unwrap();
+
+        for locale in ["ru", "ko"] {
+            window.set_locale(locale);
+            window.update_view(|host, _, cx| {
+                host.workspace
+                    .update(cx, |workspace, cx| workspace.undo_deletion(&session.0, cx))
+            });
+            delete(&SessionId("other".into()));
+            for msgid in [
+                "Could not restore deleted note",
+                "Could not delete this note. Please try again.",
+            ] {
+                let expected = i18n::t_resolved_for(locale, msgid);
+                let tree = window.draw_tree();
+                let toast = tree.find(gpui::Role::Alert, expected.text);
+                assert_eq!(toast.raw().language(), Some(expected.locale));
+            }
+        }
+        assert_eq!(
+            i18n::t_resolved_for("ru", "Could not restore deleted note").locale,
+            "ru"
+        );
+    }
+
+    #[test]
+    fn the_undo_toast_counts_the_notes_its_undo_restores() {
+        use gpui::Role;
+
+        use crate::{i18n, test_support::block_until, ui::a11y::TestA11yWindow};
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        let context = LaneContext {
+            runtime: runtime.clone(),
+        };
+        let window = TestA11yWindow::open(
+            gpui::size(gpui::px(800.), gpui::px(600.)),
+            |cx| cx.set_global(i18n::LocaleState::new("en")),
+            move |window, cx| Host {
+                workspace: cx.new(|cx| WorkspaceView::new(context, ready, window, cx)),
+                toasts: toasts::install(cx),
+            },
+        );
+        block_until("the library", || {
+            matches!(
+                *runtime.state().borrow(),
+                desktop_runtime::RuntimeState::Ready
+            )
+        });
+        let ids = [(); 3].map(|_| {
+            block_on(
+                runtime
+                    .create_note("Private title".into())
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+            .summary
+            .id
+        });
+        let delete_then_undo = |ids: &[SessionId], count, locale: &str, expected: &str| {
+            window.update_view(|host, _, cx| {
+                host.workspace.update(cx, |workspace, cx| {
+                    workspace.delete_notes(ids, ids.len() > 1, cx)
+                })
+            });
+            block_until("the deletion", || {
+                ids.iter().filter(|id| deleted(&runtime, id)).count() == count
+            });
+            block_until(expected, || {
+                window
+                    .draw_tree()
+                    .try_find(Role::Status, expected)
+                    .is_some()
+            });
+            let tree = window.draw_tree();
+            assert_eq!(
+                tree.find(Role::Status, expected).raw().language(),
+                Some(locale)
+            );
+            assert!(
+                tree.all()
+                    .iter()
+                    .all(|node| !node.label().contains("Private title"))
+            );
+            window.press(tree.find(Role::Button, i18n::t_static(locale, "Undo")).id);
+            block_until("the restored notes", || {
+                window.platform.dispatcher.run_until_parked();
+                ids.iter().all(|id| !deleted(&runtime, id))
+            });
+            block_until("the closed toast", || {
+                window
+                    .draw_tree()
+                    .try_find(Role::Status, expected)
+                    .is_none()
+            });
+        };
+        for (locale, one, three) in [
+            ("en", "Deleted 1 note", "Deleted 3 notes"),
+            ("ru", "Удалена 1 заметка", "Удалено заметок: 3"),
+            ("zh", "已删除 1 篇笔记", "已删除 3 篇笔记"),
+        ] {
+            window.set_locale(locale);
+            delete_then_undo(&ids[..1], 1, locale, one);
+            delete_then_undo(&ids, 3, locale, three);
+        }
+
+        execute(
+            &runtime,
+            format!(
+                "CREATE TRIGGER reject_one_delete BEFORE UPDATE OF deleted_at ON sessions WHEN NEW.deleted_at IS NOT NULL AND NEW.id = '{}' BEGIN SELECT RAISE(ABORT, 'rejected'); END",
+                ids[0].0
+            ),
+            Vec::new(),
+        );
+        window.set_locale("en");
+        delete_then_undo(&ids, 2, "en", "Deleted 2 notes");
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[test]
+    fn home_hides_a_note_while_its_undo_is_offered_even_when_the_database_is_behind() {
+        use gpui::Role;
+
+        use crate::{i18n, test_support::block_until, ui::a11y::TestA11yWindow};
+
+        struct Home(Host);
+        impl gpui::Render for Home {
+            fn render(
+                &mut self,
+                _: &mut gpui::Window,
+                _: &mut Context<Self>,
+            ) -> impl gpui::IntoElement {
+                gpui::div()
+                    .size_full()
+                    .child(self.0.workspace.clone())
+                    .child(self.0.toasts.clone())
+            }
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        let context = LaneContext {
+            runtime: runtime.clone(),
+        };
+        let window = TestA11yWindow::open(
+            gpui::size(gpui::px(800.), gpui::px(600.)),
+            |cx| cx.set_global(i18n::LocaleState::new("en")),
+            move |window, cx| {
+                Home(Host {
+                    workspace: cx.new(|cx| WorkspaceView::new(context, ready, window, cx)),
+                    toasts: toasts::install(cx),
+                })
+            },
+        );
+        block_until("the library", || {
+            matches!(
+                *runtime.state().borrow(),
+                desktop_runtime::RuntimeState::Ready
+            )
+        });
+        let ids = [
+            ("Untitled note", "-24 hours"),
+            ("Untitled note", "-72 hours"),
+            ("Sprint retro", "-72 hours"),
+        ]
+        .map(|(title, age)| {
+            let note = block_on(runtime.create_note(title.into()).unwrap().receive()).unwrap();
+            let id = note.summary.id;
+            execute(
+                &runtime,
+                "INSERT INTO session_documents (id, session_id, kind, body_format, body) VALUES (?1 || '-summary', ?1, 'summary', 'markdown', 'Summary')".into(),
+                vec![json!(id.0)],
+            );
+            execute(
+                &runtime,
+                "UPDATE sessions SET created_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?) WHERE id = ?".into(),
+                vec![json!(age), json!(id.0)],
+            );
+            id
+        });
+        let home = || {
+            window
+                .draw_tree()
+                .all()
+                .iter()
+                .filter(|node| {
+                    node.role() == Role::Heading
+                        || ["Untitled note, ", "Sprint retro, "]
+                            .iter()
+                            .any(|title| node.label().starts_with(title))
+                })
+                .map(|node| node.label().to_string())
+                .collect::<Vec<_>>()
+        };
+        let delete = |ids: &[SessionId]| {
+            window.update_view(|home, _, cx| {
+                home.0.workspace.update(cx, |workspace, cx| {
+                    workspace.delete_notes(ids, ids.len() > 1, cx)
+                })
+            })
+        };
+        let hold_database = || {
+            let (release, released) = futures::channel::oneshot::channel::<()>();
+            drop(
+                runtime
+                    .submit(move |_| async move {
+                        let _ = released.await;
+                        Ok(())
+                    })
+                    .unwrap(),
+            );
+            release
+        };
+        block_until("the seeded notes", || home().len() == 5);
+        let before = home();
+
+        let late_refresh = window
+            .update_view(|home, _, cx| home.0.workspace.read(cx).page.as_deref().cloned().unwrap());
+        let release_delete = hold_database();
+        delete(&ids[..1]);
+        assert_eq!(home(), before[2..]);
+        window.update_view(|home, _, cx| {
+            home.0
+                .workspace
+                .update(cx, |workspace, cx| workspace.show_page(late_refresh, cx))
+        });
+        assert_eq!(home(), before[2..]);
+        release_delete.send(()).unwrap();
+        assert!(deleted(&runtime, &ids[0]));
+        window.press(window.draw_tree().find(Role::Button, "Undo").id);
+        block_until("the restored note", || {
+            window.update_view(|home, _, cx| {
+                home.0.workspace.update(cx, |workspace, cx| {
+                    workspace.open_route(Route::Home, false, cx)
+                })
+            });
+            home() == before
+        });
+
+        execute(
+            &runtime,
+            format!(
+                "CREATE TRIGGER reject_one_delete BEFORE UPDATE OF deleted_at ON sessions WHEN NEW.deleted_at IS NOT NULL AND NEW.id = '{}' BEGIN SELECT RAISE(ABORT, 'rejected'); END",
+                ids[0].0
+            ),
+            Vec::new(),
+        );
+        let release_delete = hold_database();
+        delete(&ids);
+        assert!(home().is_empty());
+        release_delete.send(()).unwrap();
+        block_until("the note that could not be deleted", || {
+            home() == before[..2]
+        });
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn deletion_phase_transition_table(cx: &mut gpui::TestAppContext) {
+        let (_directory, runtime, workspace, cx) = workspace(cx);
+        let ids = || vec![SessionId("a".into()), SessionId("b".into())];
+        let saving = |confirmed| DeletionPhase::SavingDrafts { confirmed };
+        let undo_window = || DeletionPhase::UndoWindow {
+            tombstone: "tombstone".into(),
+            recovery_holds: Vec::new(),
+            _timeout: Task::ready(()),
+        };
+        let dropped = |names: &[&str]| {
+            Event::Dropped(names.iter().map(|name| SessionId((*name).into())).collect())
+        };
+        let cases = [
+            (saving(false), Event::Saved, true, "none"),
+            (
+                saving(false),
+                Event::Confirm,
+                false,
+                "saving confirmed [a, b]",
+            ),
+            (
+                saving(true),
+                Event::Confirm,
+                false,
+                "saving confirmed [a, b]",
+            ),
+            (saving(false), Event::Undo, false, "saving [a, b]"),
+            (saving(false), dropped(&["a"]), false, "saving [a, b]"),
+            (saving(true), Event::Saved, true, "none"),
+            (undo_window(), Event::Saved, false, "undo window [a, b]"),
+            (undo_window(), Event::Undo, true, "none"),
+            (undo_window(), Event::Confirm, true, "none"),
+            (undo_window(), dropped(&["a"]), false, "undo window [b]"),
+            (undo_window(), dropped(&["a", "b"]), true, "none"),
+        ];
+        for (index, (phase, event, taken, after)) in cases.into_iter().enumerate() {
+            let (returned, state) = workspace.update(cx, |workspace, cx| {
+                workspace.deletions.push(Pending {
+                    key: "key".into(),
+                    ids: ids(),
+                    phase,
+                });
+                let returned = workspace.advance("key", event, cx).is_some();
+                let state = match workspace.deletions.as_slice() {
+                    [] => "none".to_string(),
+                    [pending] => {
+                        let phase = match pending.phase {
+                            DeletionPhase::SavingDrafts { confirmed: false } => "saving",
+                            DeletionPhase::SavingDrafts { confirmed: true } => "saving confirmed",
+                            DeletionPhase::UndoWindow { .. } => "undo window",
+                        };
+                        let ids = pending
+                            .ids
+                            .iter()
+                            .map(|id| id.0.as_ref())
+                            .collect::<Vec<_>>();
+                        format!("{phase} [{}]", ids.join(", "))
+                    }
+                    _ => "many".to_string(),
+                };
+                workspace.deletions.clear();
+                (returned, state)
+            });
+            assert_eq!((returned, state.as_str()), (taken, after), "case {index}");
+        }
+        let missing = workspace.update(cx, |workspace, cx| {
+            workspace.advance("missing", Event::Confirm, cx).is_none()
+        });
+        assert!(missing);
+        shut_down(&runtime, cx);
+    }
+
     #[gpui::test]
     fn deleting_a_note_saves_its_pending_edit_first(cx: &mut gpui::TestAppContext) {
         let (_directory, runtime, workspace, cx) = workspace(cx);
@@ -804,6 +1327,727 @@ mod tests {
     }
 
     #[gpui::test]
+    fn quitting_while_a_deletion_saves_drafts_is_explicit(cx: &mut gpui::TestAppContext) {
+        let (_directory, runtime, workspace, cx) = workspace(cx);
+        let open = block_on(runtime.create_note("Draft".into()).unwrap().receive()).unwrap();
+        let session = open.summary.id.clone();
+        let vault = block_on(
+            runtime
+                .submit(|services| async move { Ok(services.vault.clone()) })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let session_dir = super::super::folders::filesystem(&vault)
+            .resolve_session_dir(&session.0)
+            .unwrap();
+        std::fs::create_dir_all(&session_dir).unwrap();
+        let editor = edit_open_note(&runtime, &workspace, &open, cx);
+        workspace.update(cx, |workspace, cx| {
+            workspace.delete_notes(std::slice::from_ref(&session), false, cx);
+            workspace.confirm_pending_deletions(cx);
+        });
+        settle(cx, |_| deleted(&runtime, &session));
+        settle(cx, |_| !session_dir.exists());
+        workspace.update(cx, |workspace, cx| workspace.undo_deletion(&session.0, cx));
+        cx.run_until_parked();
+        assert!(
+            deleted(&runtime, &session),
+            "a deletion confirmed by quitting while it saves drafts cannot be undone"
+        );
+        drop(editor);
+        shut_down(&runtime, cx);
+    }
+
+    fn session_dir(runtime: &RuntimeHandle, session: &SessionId) -> std::path::PathBuf {
+        let vault = block_on(
+            runtime
+                .submit(|services| async move { Ok(services.vault.clone()) })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let dir = super::super::folders::filesystem(&vault)
+            .resolve_session_dir(&session.0)
+            .unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn released(session: &SessionId) -> impl Fn(&mut VisualTestContext) -> bool + '_ {
+        move |cx| !cx.update(|_, cx| NoteHolds::held(cx, session))
+    }
+
+    #[gpui::test]
+    fn a_failed_draft_save_keeps_the_note_and_its_edits_with_or_without_quit(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (_directory, runtime, workspace, cx) = workspace(cx);
+        cx.update(|_, cx| crate::application::toasts::install(cx));
+        for quit in [false, true] {
+            let open = block_on(runtime.create_note("Draft".into()).unwrap().receive()).unwrap();
+            let session = open.summary.id.clone();
+            let editor = edit_open_note(&runtime, &workspace, &open, cx);
+            editor.update_in(cx, |editor, window, cx| {
+                gpui::EntityInputHandler::replace_and_mark_text_in_range(
+                    editor, None, " 漢", None, window, cx,
+                )
+            });
+            workspace.update(cx, |workspace, cx| {
+                workspace.delete_notes(std::slice::from_ref(&session), false, cx);
+                if quit {
+                    workspace.confirm_pending_deletions(cx);
+                }
+            });
+            settle(cx, released(&session));
+            assert!(!deleted(&runtime, &session), "quit: {quit}");
+            assert!(
+                editor.read_with(cx, |editor, _| editor.is_dirty()),
+                "quit: {quit}"
+            );
+            assert!(cx.update(|_, cx| {
+                toasts::is_showing(
+                    "Could not save this note's latest edits, so it was not deleted.",
+                    cx,
+                ) && !toasts::is_showing(&Pending::toast_id(&session.0), cx)
+            }));
+            workspace.read_with(cx, |workspace, _| assert!(workspace.deletions.is_empty()));
+            cx.update(|_, cx| {
+                toasts::dismiss(
+                    "Could not save this note's latest edits, so it was not deleted.",
+                    cx,
+                )
+            });
+            editor.update_in(cx, |editor, window, cx| {
+                gpui::EntityInputHandler::unmark_text(editor, window, cx)
+            });
+            block_on(editor.update(cx, |editor, _| editor.flush()))
+                .unwrap()
+                .unwrap();
+            drop(editor);
+        }
+        shut_down(&runtime, cx);
+    }
+
+    #[gpui::test]
+    fn deleting_a_note_again_while_its_drafts_save_is_ignored(cx: &mut gpui::TestAppContext) {
+        let (_directory, runtime, workspace, cx) = workspace(cx);
+        let open = block_on(runtime.create_note("Draft".into()).unwrap().receive()).unwrap();
+        let session = open.summary.id.clone();
+        let editor = edit_open_note(&runtime, &workspace, &open, cx);
+        let tombstones = std::rc::Rc::new(std::cell::Cell::new(0));
+        cx.update(|_, cx| {
+            let tombstones = tombstones.clone();
+            cx.subscribe(&workspace, move |_, event: &WorkspaceEvent, _| {
+                if matches!(event, WorkspaceEvent::SessionsDeleted(_)) {
+                    tombstones.set(tombstones.get() + 1);
+                }
+            })
+            .detach();
+        });
+        let pending = workspace.update(cx, |workspace, cx| {
+            workspace.delete_notes(std::slice::from_ref(&session), false, cx);
+            workspace.delete_notes(std::slice::from_ref(&session), false, cx);
+            workspace.deletions.len()
+        });
+        assert_eq!(pending, 1, "the repeat delete adds no second save");
+        settle(cx, |_| deleted(&runtime, &session));
+        settle(cx, released(&session));
+        assert_eq!(tombstones.get(), 1);
+        workspace.update(cx, |workspace, cx| workspace.undo_deletion(&session.0, cx));
+        settle(cx, |_| !deleted(&runtime, &session));
+        assert_eq!(tombstones.get(), 1);
+        drop(editor);
+        shut_down(&runtime, cx);
+    }
+
+    #[gpui::test]
+    fn undo_keeps_the_kind_of_meeting_and_its_expiry_removes_it(cx: &mut gpui::TestAppContext) {
+        let (_directory, runtime, workspace, cx) = workspace(cx);
+        let [session, other] = ["Hiring", "Roadmap"].map(|title| {
+            block_on(runtime.create_note(title.into()).unwrap().receive())
+                .unwrap()
+                .summary
+                .id
+        });
+        for (id, kind) in [(&session, "interview"), (&other, "planning")] {
+            execute(
+                &runtime,
+                "INSERT INTO session_meeting_kinds (session_id, kind) VALUES (?, ?)".into(),
+                vec![json!(id.0), json!(kind)],
+            );
+        }
+        let kind = |id: &SessionId| {
+            execute(
+                &runtime,
+                "SELECT kind FROM session_meeting_kinds WHERE session_id = ?".into(),
+                vec![json!(id.0)],
+            )
+            .first()
+            .map(|row| row["kind"].clone())
+        };
+        let dir = session_dir(&runtime, &session);
+        let delete = |cx: &mut VisualTestContext| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.delete_notes(std::slice::from_ref(&session), false, cx)
+            });
+            settle(cx, |_| deleted(&runtime, &session));
+        };
+
+        delete(cx);
+        assert_eq!(kind(&session), Some(json!("interview")));
+        workspace.update(cx, |workspace, cx| workspace.undo_deletion(&session.0, cx));
+        settle(cx, |_| !deleted(&runtime, &session));
+        assert_eq!(kind(&session), Some(json!("interview")));
+
+        delete(cx);
+        cx.executor().advance_clock(UNDO_TIMEOUT * 3);
+        settle(cx, |_| !dir.exists());
+        assert_eq!(kind(&session), None);
+        assert_eq!(kind(&other), Some(json!("planning")));
+        shut_down(&runtime, cx);
+    }
+
+    #[gpui::test]
+    fn quit_drain_finalizes_a_deletion_whose_drafts_saved_before_shutdown(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (directory, runtime, workspace, cx) = workspace(cx);
+        let open = block_on(runtime.create_note("Draft".into()).unwrap().receive()).unwrap();
+        let session = open.summary.id.clone();
+        let dir = session_dir(&runtime, &session);
+        let editor = edit_open_note(&runtime, &workspace, &open, cx);
+        workspace.update(cx, |workspace, cx| {
+            workspace.delete_notes(std::slice::from_ref(&session), false, cx);
+            workspace.confirm_pending_deletions(cx);
+        });
+        settle(cx, released(&session));
+        shut_down(&runtime, cx);
+        assert!(!dir.exists(), "finalize ran before the runtime closed");
+        let (reopened, _) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        settle(cx, |_| {
+            matches!(
+                *reopened.state().borrow(),
+                desktop_runtime::RuntimeState::Ready
+            )
+        });
+        assert!(deleted(&reopened, &session));
+        drop(editor);
+        shut_down(&reopened, cx);
+    }
+
+    #[gpui::test]
+    fn a_draft_save_that_lands_after_shutdown_began_deletes_nothing(cx: &mut gpui::TestAppContext) {
+        let (directory, runtime, workspace, cx) = workspace(cx);
+        let open = block_on(runtime.create_note("Draft".into()).unwrap().receive()).unwrap();
+        let session = open.summary.id.clone();
+        let dir = session_dir(&runtime, &session);
+        cx.update(|_, cx| crate::application::toasts::install(cx));
+        let editor = edit_open_note(&runtime, &workspace, &open, cx);
+        workspace.update(cx, |workspace, cx| {
+            workspace.delete_notes(std::slice::from_ref(&session), false, cx);
+            workspace.confirm_pending_deletions(cx);
+        });
+        let (done, result) = std::sync::mpsc::channel();
+        {
+            let runtime = runtime.clone();
+            std::thread::spawn(move || {
+                let _ = done.send(block_on(runtime.shutdown()));
+            });
+        }
+        while runtime.flush().is_ok() {
+            std::thread::yield_now();
+        }
+        settle(cx, released(&session));
+        settle(cx, |_| {
+            matches!(
+                *runtime.state().borrow(),
+                desktop_runtime::RuntimeState::Closed(_)
+            )
+        });
+        let drained = result.recv().unwrap();
+        assert!(dir.exists());
+        workspace.read_with(cx, |workspace, _| assert!(workspace.deletions.is_empty()));
+        assert!(!cx.update(|_, cx| toasts::is_showing(&Pending::toast_id(&session.0), cx)));
+        let (reopened, _) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        settle(cx, |_| {
+            matches!(
+                *reopened.state().borrow(),
+                desktop_runtime::RuntimeState::Ready
+            )
+        });
+        assert!(!deleted(&reopened, &session), "no orphan tombstone");
+        if drained.is_ok() {
+            let saved = block_on(
+                reopened
+                    .open_session(session.clone(), CancellationToken::new())
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap();
+            assert!(saved.note.unwrap().body.contains("Typed just now"));
+        }
+        drop(editor);
+        shut_down(&reopened, cx);
+    }
+
+    #[gpui::test]
+    fn quitting_while_a_deletion_saves_drafts_revokes_its_share(cx: &mut gpui::TestAppContext) {
+        use std::collections::HashMap;
+
+        use futures::future::BoxFuture;
+        use wiremock::{
+            Mock, MockServer, ResponseTemplate,
+            matchers::{body_json, method, path},
+        };
+        use zeroize::Zeroizing;
+
+        use crate::product::cloud::{
+            CloudConfig, CloudHost, CloudServices, SecretNames, auth::SecureStore,
+        };
+
+        const ACCOUNT: &str = "180dc97e-633a-4766-9184-799f89db530b";
+        const SHARE: &str = "73d1e15a-9117-4260-8c78-5081a0c5012e";
+
+        #[derive(Clone, Default)]
+        struct MemoryStore(Arc<tokio::sync::Mutex<HashMap<String, Zeroizing<String>>>>);
+
+        impl SecureStore for MemoryStore {
+            fn read(
+                &self,
+                key: String,
+            ) -> BoxFuture<'static, desktop_runtime::Result<Option<Zeroizing<String>>>>
+            {
+                let this = self.clone();
+                Box::pin(async move { Ok(this.0.lock().await.get(&key).cloned()) })
+            }
+            fn write(
+                &self,
+                key: String,
+                value: Zeroizing<String>,
+            ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                let this = self.clone();
+                Box::pin(async move {
+                    this.0.lock().await.insert(key, value);
+                    Ok(())
+                })
+            }
+            fn remove(&self, key: String) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                let this = self.clone();
+                Box::pin(async move {
+                    this.0.lock().await.remove(&key);
+                    Ok(())
+                })
+            }
+        }
+
+        struct NoopHost;
+
+        impl CloudHost for NoopHost {
+            fn open_url(&self, _: reqwest::Url) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn copy_text(
+                &self,
+                _: Zeroizing<String>,
+            ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn export_recovery(
+                &self,
+                _: Zeroizing<String>,
+            ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn flush_editor(
+                &self,
+                _: SessionId,
+            ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+        }
+
+        let (_directory, runtime, workspace, cx) = workspace(cx);
+        let open = block_on(runtime.create_note("Shared".into()).unwrap().receive()).unwrap();
+        let session = open.summary.id.clone();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(MockServer::start());
+        rt.block_on(
+            Mock::given(method("POST"))
+                .and(path("/rest/v1/rpc/delete_session_share_by_session"))
+                .and(body_json(json!({"p_workspace_id": ACCOUNT, "p_session_id": session.0.as_ref()})))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!([{"share_id": SHARE, "access_version": 2, "deleted_at": "2026-01-01T00:00:00Z", "was_deleted": true}])))
+                .expect(1)
+                .mount(&server),
+        );
+        let store = Arc::new(MemoryStore::default());
+        let expiry = chrono::Utc::now().timestamp() + 3600;
+        let token = json!({
+            "access_token": "fixture-token",
+            "refresh_token": "fixture-refresh",
+            "token_type": "bearer",
+            "expires_at": expiry,
+            "expires_in": 3600,
+            "user": {"id": ACCOUNT, "email": "fixture@example.invalid", "is_anonymous": false,
+                "aud": "authenticated", "role": "authenticated", "app_metadata": {},
+                "user_metadata": {}, "created_at": "2026-01-01T00:00:00Z"}
+        });
+        block_on(store.write("fixture:session".into(), Zeroizing::new(token.to_string()))).unwrap();
+        let cloud = block_on(CloudServices::new(
+            runtime.clone(),
+            CloudConfig {
+                supabase: server.uri().parse().unwrap(),
+                api: server.uri().parse().unwrap(),
+                web: server.uri().parse().unwrap(),
+                anon_key: "fixture-anon".into(),
+                callback: "anarlog-dev://auth/callback".parse().unwrap(),
+                secrets: SecretNames::Sandbox("fixture".into()),
+                device_fingerprint: "fixture-device".into(),
+                device_name: "Fixture device".into(),
+            },
+            store,
+            Arc::new(NoopHost),
+        ))
+        .unwrap();
+        let sql = |sql: &'static str, args: Vec<serde_json::Value>| {
+            block_on(
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(sql.into(), args)
+                            .await
+                            .map_err(failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+        sql(
+            "INSERT OR IGNORE INTO workspaces (id, owner_user_id) VALUES (?, ?)",
+            vec![json!(ACCOUNT), json!(ACCOUNT)],
+        );
+        sql(
+            "UPDATE sessions SET workspace_id = ?, owner_user_id = ? WHERE id = ?",
+            vec![json!(ACCOUNT), json!(ACCOUNT), json!(session.0)],
+        );
+        sql(
+            "INSERT INTO shared_session_cache (share_id, viewer_user_id, workspace_id, session_id, content_revision, access_version, published_at) VALUES (?, ?, ?, ?, 1, 1, '2026-01-01T00:00:00Z')",
+            vec![
+                json!(SHARE),
+                json!(ACCOUNT),
+                json!(ACCOUNT),
+                json!(session.0),
+            ],
+        );
+        cx.update(|_, cx| cx.set_global(SharingCloud(cloud)));
+        let editor = edit_open_note(&runtime, &workspace, &open, cx);
+        workspace.update(cx, |workspace, cx| {
+            workspace.delete_notes(std::slice::from_ref(&session), false, cx);
+            workspace.confirm_pending_deletions(cx);
+        });
+        settle(cx, |_| {
+            sql("SELECT share_id FROM shared_session_cache", Vec::new()).is_empty()
+        });
+        rt.block_on(server.verify());
+        drop(editor);
+        shut_down(&runtime, cx);
+    }
+
+    fn shared_notes(
+        runtime: &RuntimeHandle,
+        titles: &[&str],
+        cx: &mut VisualTestContext,
+    ) -> (
+        Vec<OpenSession>,
+        tokio::runtime::Runtime,
+        wiremock::MockServer,
+    ) {
+        use std::collections::HashMap;
+
+        use futures::future::BoxFuture;
+        use wiremock::{
+            Mock, MockServer, ResponseTemplate,
+            matchers::{method, path},
+        };
+        use zeroize::Zeroizing;
+
+        use crate::product::cloud::{
+            CloudConfig, CloudHost, CloudServices, SecretNames, auth::SecureStore,
+        };
+
+        const ACCOUNT: &str = "180dc97e-633a-4766-9184-799f89db530b";
+
+        #[derive(Clone, Default)]
+        struct MemoryStore(Arc<tokio::sync::Mutex<HashMap<String, Zeroizing<String>>>>);
+
+        impl SecureStore for MemoryStore {
+            fn read(
+                &self,
+                key: String,
+            ) -> BoxFuture<'static, desktop_runtime::Result<Option<Zeroizing<String>>>>
+            {
+                let this = self.clone();
+                Box::pin(async move { Ok(this.0.lock().await.get(&key).cloned()) })
+            }
+            fn write(
+                &self,
+                key: String,
+                value: Zeroizing<String>,
+            ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                let this = self.clone();
+                Box::pin(async move {
+                    this.0.lock().await.insert(key, value);
+                    Ok(())
+                })
+            }
+            fn remove(&self, key: String) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                let this = self.clone();
+                Box::pin(async move {
+                    this.0.lock().await.remove(&key);
+                    Ok(())
+                })
+            }
+        }
+
+        struct NoopHost;
+
+        impl CloudHost for NoopHost {
+            fn open_url(&self, _: reqwest::Url) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn copy_text(
+                &self,
+                _: Zeroizing<String>,
+            ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn export_recovery(
+                &self,
+                _: Zeroizing<String>,
+            ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn flush_editor(
+                &self,
+                _: SessionId,
+            ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+        }
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(MockServer::start());
+        rt.block_on(
+            Mock::given(method("POST"))
+                .and(path("/rest/v1/rpc/delete_session_share_by_session"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!([{"share_id": uuid::Uuid::new_v4().to_string(), "access_version": 2, "deleted_at": "2026-01-01T00:00:00Z", "was_deleted": true}])))
+                .mount(&server),
+        );
+        let store = Arc::new(MemoryStore::default());
+        let token = json!({
+            "access_token": "fixture-token",
+            "refresh_token": "fixture-refresh",
+            "token_type": "bearer",
+            "expires_at": chrono::Utc::now().timestamp() + 3600,
+            "expires_in": 3600,
+            "user": {"id": ACCOUNT, "email": "fixture@example.invalid", "is_anonymous": false,
+                "aud": "authenticated", "role": "authenticated", "app_metadata": {},
+                "user_metadata": {}, "created_at": "2026-01-01T00:00:00Z"}
+        });
+        block_on(store.write("fixture:session".into(), Zeroizing::new(token.to_string()))).unwrap();
+        let cloud = block_on(CloudServices::new(
+            runtime.clone(),
+            CloudConfig {
+                supabase: server.uri().parse().unwrap(),
+                api: server.uri().parse().unwrap(),
+                web: server.uri().parse().unwrap(),
+                anon_key: "fixture-anon".into(),
+                callback: "anarlog-dev://auth/callback".parse().unwrap(),
+                secrets: SecretNames::Sandbox("fixture".into()),
+                device_fingerprint: "fixture-device".into(),
+                device_name: "Fixture device".into(),
+            },
+            store,
+            Arc::new(NoopHost),
+        ))
+        .unwrap();
+        execute(
+            runtime,
+            "INSERT OR IGNORE INTO workspaces (id, owner_user_id) VALUES (?, ?)".into(),
+            vec![json!(ACCOUNT), json!(ACCOUNT)],
+        );
+        let notes = titles
+            .iter()
+            .map(|title| {
+                let open =
+                    block_on(runtime.create_note((*title).into()).unwrap().receive()).unwrap();
+                let session = open.summary.id.0.clone();
+                execute(
+                    runtime,
+                    "UPDATE sessions SET workspace_id = ?, owner_user_id = ? WHERE id = ?".into(),
+                    vec![json!(ACCOUNT), json!(ACCOUNT), json!(session)],
+                );
+                execute(
+                    runtime,
+                    "INSERT INTO shared_session_cache (share_id, viewer_user_id, workspace_id, session_id, content_revision, access_version, published_at) VALUES (?, ?, ?, ?, 1, 1, '2026-01-01T00:00:00Z')".into(),
+                    vec![json!(uuid::Uuid::new_v4().to_string()), json!(ACCOUNT), json!(ACCOUNT), json!(session)],
+                );
+                open
+            })
+            .collect();
+        cx.update(|_, cx| {
+            cx.set_global(SharingCloud(cloud));
+            crate::application::toasts::install(cx);
+        });
+        (notes, rt, server)
+    }
+
+    fn execute(
+        runtime: &RuntimeHandle,
+        sql: String,
+        args: Vec<serde_json::Value>,
+    ) -> Vec<serde_json::Value> {
+        block_on(
+            runtime
+                .submit(move |services| async move {
+                    services.executor.execute(sql, args).await.map_err(failure)
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap()
+    }
+
+    fn shares(runtime: &RuntimeHandle, session: &SessionId) -> usize {
+        execute(
+            runtime,
+            "SELECT share_id FROM shared_session_cache WHERE session_id = ?".into(),
+            vec![json!(session.0)],
+        )
+        .len()
+    }
+
+    fn revokes(
+        rt: &tokio::runtime::Runtime,
+        server: &wiremock::MockServer,
+        session: &SessionId,
+    ) -> usize {
+        rt.block_on(server.received_requests())
+            .unwrap_or_default()
+            .iter()
+            .filter(|request| {
+                request.url.path() == "/rest/v1/rpc/delete_session_share_by_session"
+                    && serde_json::from_slice::<serde_json::Value>(&request.body).unwrap()
+                        ["p_session_id"]
+                        == json!(session.0)
+            })
+            .count()
+    }
+
+    #[gpui::test]
+    fn a_quit_deletion_refused_by_shutdown_shows_no_shared_link_warning(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (directory, runtime, workspace, cx) = workspace(cx);
+        let (notes, rt, server) = shared_notes(&runtime, &["Shared"], cx);
+        let session = notes[0].summary.id.clone();
+        let dir = session_dir(&runtime, &session);
+        let editor = edit_open_note(&runtime, &workspace, &notes[0], cx);
+        workspace.update(cx, |workspace, cx| {
+            workspace.delete_notes(std::slice::from_ref(&session), false, cx);
+            workspace.confirm_pending_deletions(cx);
+        });
+        let (done, result) = std::sync::mpsc::channel();
+        {
+            let runtime = runtime.clone();
+            std::thread::spawn(move || {
+                let _ = done.send(block_on(runtime.shutdown()));
+            });
+        }
+        while runtime.flush().is_ok() {
+            std::thread::yield_now();
+        }
+        settle(cx, released(&session));
+        let _ = result.recv().unwrap();
+        cx.run_until_parked();
+        let (save_failed, delete_failed, link_warning) = cx.update(|_, cx| {
+            (
+                toasts::is_showing(
+                    "Could not save this note's latest edits, so it was not deleted.",
+                    cx,
+                ),
+                toasts::is_showing("Could not delete this note. Please try again.", cx),
+                toasts::is_showing("shared-link-removal-failed", cx),
+            )
+        });
+        assert!(save_failed || delete_failed);
+        assert!(!link_warning);
+        assert_eq!(revokes(&rt, &server, &session), 0);
+        assert!(dir.exists());
+        let (reopened, _) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        settle(cx, |_| {
+            matches!(
+                *reopened.state().borrow(),
+                desktop_runtime::RuntimeState::Ready
+            )
+        });
+        assert!(!deleted(&reopened, &session));
+        assert_eq!(shares(&reopened, &session), 1);
+        drop(editor);
+        shut_down(&reopened, cx);
+    }
+
+    #[gpui::test]
+    fn a_quit_batch_revokes_only_the_note_whose_soft_delete_committed(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (_directory, runtime, workspace, cx) = workspace(cx);
+        let (notes, rt, server) = shared_notes(&runtime, &["Committed", "Rejected"], cx);
+        let (committed, rejected) = (notes[0].summary.id.clone(), notes[1].summary.id.clone());
+        let (committed_dir, rejected_dir) = (
+            session_dir(&runtime, &committed),
+            session_dir(&runtime, &rejected),
+        );
+        execute(
+            &runtime,
+            format!(
+                "CREATE TRIGGER reject_one_delete BEFORE UPDATE OF deleted_at ON sessions WHEN NEW.deleted_at IS NOT NULL AND NEW.id = '{}' BEGIN SELECT RAISE(ABORT, 'rejected'); END",
+                rejected.0
+            ),
+            Vec::new(),
+        );
+        let editor = edit_open_note(&runtime, &workspace, &notes[0], cx);
+        workspace.update(cx, |workspace, cx| {
+            workspace.delete_notes(&[committed.clone(), rejected.clone()], true, cx);
+            workspace.confirm_pending_deletions(cx);
+        });
+        settle(cx, |_| shares(&runtime, &committed) == 0);
+        settle(cx, |cx| {
+            cx.update(|_, cx| {
+                toasts::is_showing("Could not delete this note. Please try again.", cx)
+            })
+        });
+        shut_down(&runtime, cx);
+        assert_eq!(revokes(&rt, &server, &committed), 1);
+        assert_eq!(revokes(&rt, &server, &rejected), 0);
+        assert!(!committed_dir.exists());
+        assert!(rejected_dir.exists());
+        assert!(!cx.update(|_, cx| toasts::is_showing("shared-link-removal-failed", cx)));
+        drop(editor);
+    }
+
+    #[gpui::test]
     fn undo_still_restores_a_note_after_its_toast_was_held(cx: &mut gpui::TestAppContext) {
         let (_directory, runtime, workspace, cx) = workspace(cx);
         let toasts = cx.update(|_, cx| crate::application::toasts::install(cx));
@@ -818,6 +2062,138 @@ mod tests {
         cx.run_until_parked();
         workspace.update(cx, |workspace, cx| workspace.undo_deletion(&session.0, cx));
         settle(cx, |_| !deleted(&runtime, &session));
+        shut_down(&runtime, cx);
+    }
+
+    #[gpui::test]
+    fn a_deletion_leaves_sync_only_after_every_note_is_restored_or_undo_ends(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (_directory, runtime, workspace, cx) = workspace(cx);
+        let toasts = cx.update(|_, cx| crate::application::toasts::install(cx));
+        let ids = ["First", "Second"].map(|title| {
+            block_on(runtime.create_note(title.into()).unwrap().receive())
+                .unwrap()
+                .summary
+                .id
+        });
+        let held = |id: &SessionId| anlg_db_app::pending_deletion_epoch(&id.0).is_none();
+        toasts.update(cx, |toasts, cx| toasts.set_hidden(true, cx));
+        workspace.update(cx, |workspace, cx| workspace.delete_notes(&ids, true, cx));
+        settle(cx, |_| ids.iter().all(|id| deleted(&runtime, id)));
+        cx.executor().advance_clock(UNDO_TIMEOUT * 3);
+        cx.run_until_parked();
+        assert!(ids.iter().all(held), "locking the app keeps Undo available");
+
+        execute(
+            &runtime,
+            format!(
+                "CREATE TRIGGER fail_restore BEFORE UPDATE OF deleted_at ON sessions
+                 WHEN OLD.id = '{}' AND NEW.deleted_at IS NULL
+                 BEGIN SELECT RAISE(ABORT, 'fixture'); END",
+                ids[1].0
+            ),
+            Vec::new(),
+        );
+        let undo = |cx: &mut VisualTestContext| {
+            workspace.update(cx, |workspace, cx| {
+                let key = workspace.deletions[0].key.clone();
+                workspace.undo_deletion(&key, cx);
+            });
+        };
+        undo(cx);
+        settle(cx, |_| {
+            assert!(held(&ids[0]) || !deleted(&runtime, &ids[0]));
+            !held(&ids[0])
+        });
+        assert!(deleted(&runtime, &ids[1]) && held(&ids[1]));
+
+        execute(&runtime, "DROP TRIGGER fail_restore".into(), Vec::new());
+        undo(cx);
+        settle(cx, |_| {
+            assert!(held(&ids[1]) || !deleted(&runtime, &ids[1]));
+            !held(&ids[1])
+        });
+        shut_down(&runtime, cx);
+    }
+
+    #[gpui::test]
+    fn undo_after_a_sync_pass_keeps_an_attachment_stored_only_in_the_cloud(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use anlg_attachment_sync_core::TransferPaths;
+        use wiremock::{Mock, ResponseTemplate, matchers::path_regex};
+
+        use crate::product::cloud::{
+            attachments::AttachmentSyncRunner, auth::SecureAuthProvider as _,
+        };
+
+        let (directory, runtime, workspace, cx) = workspace(cx);
+        let (notes, rt, server) = shared_notes(&runtime, &["Backed up"], cx);
+        let session = notes[0].summary.id.clone();
+        rt.block_on(
+            Mock::given(path_regex("^/sync/attachment-backups/delete"))
+                .respond_with(|request: &wiremock::Request| {
+                    let mut body: serde_json::Value = request.body_json().unwrap();
+                    body["deleteFenceId"] = json!("fence");
+                    body["deleteGeneration"] = json!(1);
+                    body["deleteNotBefore"] = json!("2099-01-01T00:00:00Z");
+                    ResponseTemplate::new(200).set_body_json(body)
+                })
+                .mount(&server),
+        );
+        let cloud = cx.update(|_, cx| cx.global::<SharingCloud>().0.clone());
+        let account = cloud.identity().account_id.unwrap();
+        cloud
+            .set_test_workspace_key(&account, &anlg_e2ee::RecoveryKey::generate().unwrap())
+            .unwrap();
+        execute(
+            &runtime,
+            "INSERT INTO session_attachments (id, workspace_id, session_id, filename, relative_path, size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled, source_type, source_id) VALUES ('plan', ?, ?, 'plan.pdf', 'attachments/plan.pdf', 9, ?, 'private_cloud', ?, 1, 'note_upload', 'plan.pdf')".into(),
+            vec![
+                json!(account),
+                json!(session.0),
+                json!("ab".repeat(32)),
+                json!(format!("{account}/{}.anb1", uuid::Uuid::new_v4())),
+            ],
+        );
+        let runner = AttachmentSyncRunner::with_paths(
+            cloud,
+            directory.path().join("vault"),
+            TransferPaths::new(
+                directory.path().join("cache"),
+                directory.path().join("data"),
+            ),
+        );
+        let sync = || block_on(runner.run_pass(&CancellationToken::new())).unwrap();
+        let backed_up = || {
+            !execute(
+                &runtime,
+                "SELECT id FROM session_attachments WHERE id = 'plan' AND cloud_object_key <> ''"
+                    .into(),
+                Vec::new(),
+            )
+            .is_empty()
+        };
+        let delete = |cx: &mut VisualTestContext| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.delete_notes(std::slice::from_ref(&session), false, cx)
+            });
+            settle(cx, |_| deleted(&runtime, &session));
+        };
+
+        delete(cx);
+        sync();
+        workspace.update(cx, |workspace, cx| workspace.undo_deletion(&session.0, cx));
+        settle(cx, |_| !deleted(&runtime, &session));
+        assert!(backed_up(), "Undo must restore the note with its backup");
+
+        delete(cx);
+        workspace.update(cx, |workspace, cx| workspace.confirm_pending_deletions(cx));
+        settle(cx, |_| {
+            sync();
+            !backed_up()
+        });
         shut_down(&runtime, cx);
     }
 

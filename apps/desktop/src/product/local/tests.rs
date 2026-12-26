@@ -2440,7 +2440,8 @@ async fn imports_are_atomic_conflict_preserving_and_keep_opaque_documents() {
             &ExportOptions {
                 memo: true,
                 ..Default::default()
-            }
+            },
+            &mut Vec::new(),
         )
         .is_err()
     );
@@ -2510,6 +2511,7 @@ fn source_formats_preserve_unicode_speakers_timing_and_original_fields() {
                 transcript: true,
                 ..Default::default()
             },
+            &mut Vec::new(),
         )
         .unwrap();
         let items = output.transcript.unwrap().items;
@@ -2564,6 +2566,87 @@ fn all_shipping_export_formats_write_real_output() {
         } else {
             assert!(String::from_utf8(bytes).unwrap().contains("日本語"));
         }
+    }
+}
+
+#[test]
+fn exports_show_attached_file_names_literally_without_their_location() {
+    fn code_text(node: &Value) -> Vec<String> {
+        let marked = node["marks"][0]["type"] == "code";
+        let own = marked.then(|| node["text"].as_str().unwrap().to_owned());
+        let children = node["content"].as_array().into_iter().flatten();
+        own.into_iter()
+            .chain(children.flat_map(code_text))
+            .collect()
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let mut meeting = data::parse("md", "Files", "").unwrap().remove(0);
+    let file = |name: &str| {
+        json!({"type":"fileAttachment","attrs":{
+            "attachmentId":"private-id", "name":name, "mimeType":"application/pdf", "size":42,
+            "src":"https://files.invalid/private-link", "path":"/home/private-user/private-link"
+        }})
+    };
+    let text = |text: &str| json!({"type":"paragraph","content":[{"type":"text","text":text}]});
+    let names = [
+        "budget_v2_final.pdf",
+        "# plan.pdf",
+        "1. **a** [b](c) `d` ~e= f -- 预算.pdf",
+        "x\u{FDD0}y_v2_.pdf",
+        "- plan.docx",
+    ];
+    let noncharacters = "\u{FDD0} plain text \u{FDEF}";
+    meeting.documents[0]["body_format"] = json!("prosemirror_json");
+    meeting.documents[0]["body"] = json!(
+        json!({"type":"doc","content":[
+            text("Before"),
+            file(names[0]),
+            file(names[1]),
+            file(names[2]),
+            text(noncharacters),
+            file(names[3]),
+            {"type":"bulletList","content":[
+                {"type":"listItem","content":[text("Item"), file("C:\\private-user\\- plan.docx")]}
+            ]},
+            file(""),
+            text("After")
+        ]})
+        .to_string()
+    );
+    for format in [Format::Text, Format::Markdown, Format::Org, Format::Pdf] {
+        let path = root.path().join(format!("files.{}", format.extension()));
+        let options = ExportOptions {
+            format,
+            memo: true,
+            ..Default::default()
+        };
+        export::export(&meeting, &options, &path).unwrap();
+        let output = if format == Format::Pdf {
+            export::content(&meeting, &options, &mut Vec::new())
+                .unwrap()
+                .memo_md
+                .unwrap()
+        } else {
+            fs::read_to_string(path).unwrap()
+        };
+        let lines: Vec<_> = output.lines().map(str::trim).collect();
+        for shown in ["Before", noncharacters, "Attachment", "After"] {
+            assert!(lines.contains(&shown), "{format:?}: {output}");
+        }
+        match format {
+            Format::Text => assert!(names.iter().all(|name| lines.contains(name)), "{output}"),
+            Format::Org => {
+                for name in names {
+                    assert!(lines.contains(&format!(": {name}").as_str()), "{output}");
+                }
+            }
+            _ => {
+                let rendered = anlg_tiptap::md_to_tiptap_json(&output).unwrap();
+                assert_eq!(code_text(&rendered), names, "{format:?}: {output}");
+            }
+        }
+        assert!(!output.contains("private"), "{format:?}: {output}");
     }
 }
 
@@ -2643,7 +2726,7 @@ async fn transcript_exports_name_own_mic_from_self_contact_and_fall_back_to_you_
                 transcript: true,
                 ..Default::default()
             };
-            let content = export::content(&meeting, &options).unwrap();
+            let content = export::content(&meeting, &options, &mut Vec::new()).unwrap();
             export::export(&meeting, &options, &path).unwrap();
             let text = fs::read_to_string(&path).unwrap();
             let speakers = content

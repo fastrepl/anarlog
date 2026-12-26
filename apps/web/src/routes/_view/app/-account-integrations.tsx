@@ -83,7 +83,7 @@ export function IntegrationsSection() {
             : "Integrations come with a paid plan and connect from the desktop app."}
         </p>
       ) : (
-        <ul className="divide-y divide-[#ede7dc]">
+        <ul className="divide-border-subtle divide-y">
           {connections.map((connection) => {
             const name =
               INTEGRATION_NAMES[connection.integration_id] ??
@@ -99,7 +99,7 @@ export function IntegrationsSection() {
                 <div className="flex min-w-0 items-center gap-4">
                   <span
                     aria-hidden="true"
-                    className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-[#ede7dc] bg-[#fffaf0]"
+                    className="border-border-subtle bg-surface-subtle flex size-10 shrink-0 items-center justify-center rounded-xl border"
                   >
                     {integrationIcon(connection.integration_id)}
                   </span>

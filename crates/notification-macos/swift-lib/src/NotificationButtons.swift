@@ -43,7 +43,7 @@ class CloseButton: NSButton, TrackableButton {
     if #available(macOS 11.0, *) {
       let cfg = NSImage.SymbolConfiguration(
         pointSize: CloseButtonConfig.symbolPointSize, weight: .medium)
-      image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close")?
+      image = NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)?
         .withSymbolConfiguration(cfg)
     } else {
       image = NSImage(named: NSImage.stopProgressTemplateName)
@@ -238,7 +238,7 @@ class NotificationButton: NSButton {
 
     if #available(macOS 11.0, *) {
       let cfg = NSImage.SymbolConfiguration(pointSize: Fonts.buttonSize, weight: .semibold)
-      image = NSImage(systemSymbolName: "square.fill", accessibilityDescription: "Stop")?
+      image = NSImage(systemSymbolName: "square.fill", accessibilityDescription: label)?
         .withSymbolConfiguration(cfg)
     } else {
       image = nil
@@ -279,7 +279,7 @@ final class InsetButtonCell: NSButtonCell {
   }
 }
 
-class CompactActionButton: ActionButton {
+class CompactActionButton: ActionButton, TrackableButton {
   override class var cellClass: AnyClass? {
     get { InsetButtonCell.self }
     set {}
@@ -287,6 +287,9 @@ class CompactActionButton: ActionButton {
 
   let progressLayer = CALayer()
   private let gaugeView = NSView()
+  private let callToActionLayer = CAGradientLayer()
+  private var isCallToAction = false
+  var trackingArea: NSTrackingArea?
 
   var trailingContentInset: CGFloat = 0 {
     didSet {
@@ -380,8 +383,69 @@ class CompactActionButton: ActionButton {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     gaugeView.layer?.cornerRadius = layer?.cornerRadius ?? bounds.height / 2
+    callToActionLayer.frame = bounds
     syncProgressLayerFrame()
     CATransaction.commit()
+  }
+
+  func configureCallToAction(label: String) {
+    title = label
+    isCallToAction = true
+    contentTintColor = Colors.callToActionText
+    setBackgroundColors(normal: NSColor.clear.cgColor, pressed: NSColor.clear.cgColor)
+    layer?.borderColor = Colors.callToActionBorder
+
+    showsProgress = false
+
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    callToActionLayer.startPoint = CGPoint(x: 0.5, y: 1)
+    callToActionLayer.endPoint = CGPoint(x: 0.5, y: 0)
+    callToActionLayer.colors = [Colors.callToActionTop.cgColor, Colors.callToActionBottom.cgColor]
+    gaugeView.layer?.insertSublayer(callToActionLayer, at: 0)
+    CATransaction.commit()
+    showGauge(baseColor: NSColor.clear.cgColor)
+    updateTrackingAreas()
+  }
+
+  func syncCallToActionHover() {
+    guard isCallToAction, let window else { return }
+    let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+    setCallToActionHovered(bounds.contains(point))
+  }
+
+  private func setCallToActionHovered(_ hovered: Bool) {
+    let (top, bottom) =
+      hovered
+      ? (Colors.callToActionHoverTop, Colors.callToActionHoverBottom)
+      : (Colors.callToActionTop, Colors.callToActionBottom)
+    CATransaction.begin()
+    CATransaction.setAnimationDuration(Timing.hoverFade)
+    callToActionLayer.colors = [top.cgColor, bottom.cgColor]
+    CATransaction.commit()
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if isCallToAction {
+      setupTrackingArea()
+    }
+  }
+
+  override func mouseEntered(with event: NSEvent) {
+    guard isCallToAction, event.trackingArea === trackingArea else {
+      super.mouseEntered(with: event)
+      return
+    }
+    setCallToActionHovered(true)
+  }
+
+  override func mouseExited(with event: NSEvent) {
+    guard isCallToAction, event.trackingArea === trackingArea else {
+      super.mouseExited(with: event)
+      return
+    }
+    setCallToActionHovered(false)
   }
 
   override func animatePress() {
@@ -563,7 +627,7 @@ class OptionsButton: NotificationButton {
   }
 
   func showOptionsMenu() {
-    guard notification != nil else { return }
+    guard let notification else { return }
 
     let menu = NSMenu()
     menu.autoenablesItems = false
@@ -580,7 +644,8 @@ class OptionsButton: NotificationButton {
     menu.addItem(NSMenuItem.separator())
 
     let createNewItem = NSMenuItem(
-      title: "Create New Note...", action: #selector(optionSelected(_:)), keyEquivalent: "")
+      title: notification.payload.labels.createNewNote, action: #selector(optionSelected(_:)),
+      keyEquivalent: "")
     createNewItem.target = self
     createNewItem.tag = options.count
     createNewItem.isEnabled = true
@@ -598,7 +663,8 @@ class OptionsButton: NotificationButton {
 }
 
 class SemanticMenuButton: NotificationButton {
-  var menuLabel = "Open meeting"
+  var menuLabel = ""
+  var onMenuClosed: (() -> Void)?
 
   override func layout() {
     super.layout()
@@ -612,6 +678,7 @@ class SemanticMenuButton: NotificationButton {
     item.target = self
     menu.addItem(item)
     menu.popUp(positioning: nil, at: NSPoint(x: 0, y: bounds.height), in: self)
+    onMenuClosed?()
   }
 
   @objc func selected(_ sender: NSMenuItem) {
@@ -640,7 +707,6 @@ class CollapseButton: NSButton, TrackableButton {
     isBordered = false
     bezelStyle = .regularSquare
     imagePosition = .noImage
-    title = "Show less"
     font = NSFont.systemFont(ofSize: Fonts.bodySize, weight: Fonts.bodyWeight)
     contentTintColor = NSColor.secondaryLabelColor
     layer?.backgroundColor = NSColor.clear.cgColor

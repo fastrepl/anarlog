@@ -174,7 +174,7 @@ async function defaultDependencies() {
   return subscriptionNoticeDependencies;
 }
 
-function formatAmount(amount: number, currency: string) {
+export function formatAmount(amount: number, currency: string) {
   const formatter = new Intl.NumberFormat("en-US", {
     style: "currency",
     currency,

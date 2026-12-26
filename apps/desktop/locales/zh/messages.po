@@ -526,10 +526,6 @@ msgstr "也在另一台设备上编辑过"
 msgid "Always on Top"
 msgstr "始终置顶"
 
-#: src/product/pages.rs
-msgid "An hour before a meeting, writes a short brief from related earlier notes, such as past meetings with the same people or the same recurring series. Your AI model receives the meeting's details and those notes."
-msgstr "会议开始前一小时，系统会根据相关笔记生成会前简报，例如相同参会者的往期会议笔记或同一系列的会议笔记。会议详情和相关笔记会发送给你的 AI 模型。"
-
 #: src/settings/appearance/app-icon.tsx
 msgid "Anagram"
 msgstr "Anagram"
@@ -1830,6 +1826,14 @@ msgstr "删除此日程"
 #: src/settings/team/index.tsx
 msgid "Delete workspace"
 msgstr "删除工作区"
+
+#: src/workspace/undo_delete.rs
+msgid "Deleted {0} notes"
+msgstr "已删除 {0} 篇笔记"
+
+#: src/workspace/undo_delete.rs
+msgid "Deleted 1 note"
+msgstr "已删除 1 篇笔记"
 
 #: src/settings/team/index.tsx
 msgid "Deleting removes the workspace for everyone. Transfer ownership first if you only want to leave."
@@ -5703,6 +5707,10 @@ msgstr "{version} 有什么新功能？"
 #: src/settings/general/camera-watermark.tsx
 msgid "When Anarlog records a call in {switchApps}, switch its camera to Anarlog Camera."
 msgstr "当 Anarlog 在 {switchApps} 中录制通话时，将摄像头切换为 Anarlog Camera。"
+
+#: src/product/pages.rs
+msgid "When you open an upcoming meeting, or an hour before it starts, writes a short brief from related earlier notes, such as past meetings with the same people or the same recurring series. Your AI model receives the meeting's details and those notes."
+msgstr "打开即将开始的会议时，或在会议开始前一小时，系统会根据相关笔记生成会前简报，例如相同参会者的往期会议笔记或同一系列的会议笔记。会议详情和相关笔记会发送给你的 AI 模型。"
 
 #: src/billing/trial-payment-reminder-dialog.tsx
 msgid "When they start their free trial, yours gets one more month. Up to 3 friends."

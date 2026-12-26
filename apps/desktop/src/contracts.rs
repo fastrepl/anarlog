@@ -28,6 +28,7 @@ pub enum EditorEvent {
         session_id: SessionId,
         error: ServiceError,
     },
+    Typed,
     OpenLink(Arc<str>),
     OpenAttachment(AttachmentId),
     MentionHuman(HumanId),
@@ -85,5 +86,6 @@ pub enum WorkspaceEvent {
         document: DocumentSnapshot,
     },
     Meeting(MeetingIntent),
+    MeetingCompleted(SessionId),
     Product(ProductRoute),
 }

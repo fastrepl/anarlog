@@ -2,11 +2,29 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "ko",
         &[
+            ("Record", "녹음"),
             (
                 "This meeting was too short for an automatic summary.",
                 "회의가 짧아 자동 요약을 건너뛰었어요.",
             ),
             ("Summarize anyway", "그래도 요약하기"),
+            ("Summary wasn't generated", "요약이 생성되지 않았어요"),
+            (
+                "Not enough words recorded ({words}/{minimum} minimum)",
+                "녹음된 단어가 부족해요 (현재 {words}개, 최소 {minimum}개)",
+            ),
+            (
+                "Transcript too short to summarize ({characters}/{minimum} characters minimum)",
+                "요약하기에는 전사 내용이 너무 짧아요 (현재 {characters}자, 최소 {minimum}자)",
+            ),
+            ("Summary", "요약"),
+            ("Generate summary", "요약 생성"),
+            ("Ask anything", "무엇이든 물어보세요"),
+            ("Dismiss", "닫기"),
+            ("Yesterday", "어제"),
+            ("{day}, {time}", "{day} {time}"),
+            ("{time} AM", "오전 {time}"),
+            ("{time} PM", "오후 {time}"),
             ("Download updates automatically", "업데이트 자동 다운로드"),
             (
                 "Downloaded updates install the next time you open Anarlog.",
@@ -96,7 +114,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Show All", "모두 보기"),
             ("Quit", "종료"),
             ("File", "파일"),
-            ("New Note", "새 노트"),
+            ("Start Recording", "녹음 시작"),
             ("Close Window", "윈도우 닫기"),
             ("Edit", "편집"),
             ("Undo", "실행 취소"),
@@ -123,6 +141,9 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Hide", "가리기"),
             ("Today", "오늘"),
             ("Tomorrow", "내일"),
+            ("in {absDays} days", "{absDays}일 후"),
+            ("today at {time}", "오늘 {time}"),
+            ("tomorrow at {time}", "내일 {time}"),
             ("Background", "배경"),
             ("None", "없음"),
             ("Blur", "흐림"),
@@ -210,11 +231,21 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "ja",
         &[
+            ("Record", "録音"),
             (
                 "This meeting was too short for an automatic summary.",
                 "会議が短かったため、自動要約は作成しませんでした。",
             ),
             ("Summarize anyway", "それでも要約する"),
+            ("Summary wasn't generated", "要約は作成されませんでした"),
+            (
+                "Not enough words recorded ({words}/{minimum} minimum)",
+                "録音された単語が足りません（{words}語、最低{minimum}語）",
+            ),
+            (
+                "Transcript too short to summarize ({characters}/{minimum} characters minimum)",
+                "要約するには文字起こしが短すぎます（{characters}文字、最低{minimum}文字）",
+            ),
             (
                 "Download updates automatically",
                 "アップデートを自動的にダウンロード",
@@ -310,7 +341,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Show All", "すべてを表示"),
             ("Quit", "終了"),
             ("File", "ファイル"),
-            ("New Note", "新規ノート"),
+            ("Start Recording", "録音を開始"),
             ("Close Window", "ウインドウを閉じる"),
             ("Edit", "編集"),
             ("Undo", "取り消す"),
@@ -337,6 +368,9 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Hide", "隠す"),
             ("Today", "今日"),
             ("Tomorrow", "明日"),
+            ("in {absDays} days", "{absDays}日後"),
+            ("today at {time}", "今日 {time}"),
+            ("tomorrow at {time}", "明日 {time}"),
             ("Background", "背景"),
             ("None", "なし"),
             ("Blur", "ぼかし"),
@@ -430,11 +464,21 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "es",
         &[
+            ("Record", "Grabar"),
             (
                 "This meeting was too short for an automatic summary.",
                 "La reunión fue demasiado corta para un resumen automático.",
             ),
             ("Summarize anyway", "Resumir de todos modos"),
+            ("Summary wasn't generated", "No se generó el resumen"),
+            (
+                "Not enough words recorded ({words}/{minimum} minimum)",
+                "No se grabaron suficientes palabras ({words} de {minimum} como mínimo)",
+            ),
+            (
+                "Transcript too short to summarize ({characters}/{minimum} characters minimum)",
+                "La transcripción es demasiado corta para resumirla ({characters} de {minimum} caracteres como mínimo)",
+            ),
             (
                 "Download updates automatically",
                 "Descargar actualizaciones automáticamente",
@@ -533,7 +577,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Show All", "Mostrar todo"),
             ("Quit", "Salir"),
             ("File", "Archivo"),
-            ("New Note", "Nueva nota"),
+            ("Start Recording", "Iniciar grabación"),
             ("Close Window", "Cerrar ventana"),
             ("Edit", "Editar"),
             ("Undo", "Deshacer"),
@@ -563,6 +607,9 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Hide", "Ocultar"),
             ("Today", "Hoy"),
             ("Tomorrow", "Mañana"),
+            ("in {absDays} days", "en {absDays} días"),
+            ("today at {time}", "hoy a las {time}"),
+            ("tomorrow at {time}", "mañana a las {time}"),
             ("Background", "Fondo"),
             ("None", "Ninguno"),
             ("Blur", "Desenfoque"),
@@ -656,11 +703,21 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "fr",
         &[
+            ("Record", "Enregistrer"),
             (
                 "This meeting was too short for an automatic summary.",
                 "La réunion était trop courte pour un résumé automatique.",
             ),
             ("Summarize anyway", "Résumer quand même"),
+            ("Summary wasn't generated", "Le résumé n'a pas été généré"),
+            (
+                "Not enough words recorded ({words}/{minimum} minimum)",
+                "Pas assez de mots enregistrés ({words} sur {minimum} minimum)",
+            ),
+            (
+                "Transcript too short to summarize ({characters}/{minimum} characters minimum)",
+                "Transcription trop courte pour être résumée ({characters} sur {minimum} caractères minimum)",
+            ),
             (
                 "Download updates automatically",
                 "Télécharger les mises à jour automatiquement",
@@ -762,7 +819,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Show All", "Tout afficher"),
             ("Quit", "Quitter"),
             ("File", "Fichier"),
-            ("New Note", "Nouvelle note"),
+            ("Start Recording", "Démarrer l’enregistrement"),
             ("Close Window", "Fermer la fenêtre"),
             ("Edit", "Édition"),
             ("Undo", "Annuler"),
@@ -792,6 +849,9 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Hide", "Masquer"),
             ("Today", "Aujourd'hui"),
             ("Tomorrow", "Demain"),
+            ("in {absDays} days", "dans {absDays} jours"),
+            ("today at {time}", "aujourd'hui à {time}"),
+            ("tomorrow at {time}", "demain à {time}"),
             ("Background", "Arrière-plan"),
             ("None", "Aucun"),
             ("Blur", "Flou"),
@@ -885,11 +945,21 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "de",
         &[
+            ("Record", "Aufnehmen"),
             (
                 "This meeting was too short for an automatic summary.",
                 "Das Meeting war zu kurz für eine automatische Zusammenfassung.",
             ),
             ("Summarize anyway", "Trotzdem zusammenfassen"),
+            ("Summary wasn't generated", "Keine Zusammenfassung erstellt"),
+            (
+                "Not enough words recorded ({words}/{minimum} minimum)",
+                "Zu wenige Wörter aufgenommen ({words} von mindestens {minimum})",
+            ),
+            (
+                "Transcript too short to summarize ({characters}/{minimum} characters minimum)",
+                "Transkript zu kurz für eine Zusammenfassung ({characters} von mindestens {minimum} Zeichen)",
+            ),
             (
                 "Download updates automatically",
                 "Updates automatisch herunterladen",
@@ -985,7 +1055,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Show All", "Alle einblenden"),
             ("Quit", "Beenden"),
             ("File", "Datei"),
-            ("New Note", "Neue Notiz"),
+            ("Start Recording", "Aufnahme starten"),
             ("Close Window", "Fenster schließen"),
             ("Edit", "Bearbeiten"),
             ("Undo", "Widerrufen"),
@@ -1015,6 +1085,9 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Hide", "Ausblenden"),
             ("Today", "Heute"),
             ("Tomorrow", "Morgen"),
+            ("in {absDays} days", "in {absDays} Tagen"),
+            ("today at {time}", "heute um {time}"),
+            ("tomorrow at {time}", "morgen um {time}"),
             ("Background", "Hintergrund"),
             ("None", "Ohne"),
             ("Blur", "Weichzeichner"),
@@ -1110,6 +1183,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "会议太短，未自动生成摘要。",
             ),
             ("Summarize anyway", "仍然生成摘要"),
+            ("Summary wasn't generated", "未生成摘要"),
+            (
+                "Not enough words recorded ({words}/{minimum} minimum)",
+                "录制的词数不足（当前 {words} 个，至少需要 {minimum} 个）",
+            ),
+            (
+                "Transcript too short to summarize ({characters}/{minimum} characters minimum)",
+                "转录文本太短，不足以生成摘要（当前 {characters} 个字符，至少需要 {minimum} 个）",
+            ),
             ("Download updates automatically", "自动下载更新"),
             (
                 "Downloaded updates install the next time you open Anarlog.",
@@ -1199,7 +1281,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Show All", "全部显示"),
             ("Quit", "退出"),
             ("File", "文件"),
-            ("New Note", "新建笔记"),
             ("Close Window", "关闭窗口"),
             ("Edit", "编辑"),
             ("Undo", "撤销"),
@@ -1226,6 +1307,8 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Hide", "隐藏"),
             ("Today", "今天"),
             ("Tomorrow", "明天"),
+            ("today at {time}", "今天 {time}"),
+            ("tomorrow at {time}", "明天 {time}"),
             ("Background", "背景"),
             ("None", "无"),
             ("Blur", "模糊"),
@@ -1310,11 +1393,21 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "pt",
         &[
+            ("Record", "Gravar"),
             (
                 "This meeting was too short for an automatic summary.",
                 "A reunião foi curta demais para um resumo automático.",
             ),
             ("Summarize anyway", "Resumir mesmo assim"),
+            ("Summary wasn't generated", "O resumo não foi gerado"),
+            (
+                "Not enough words recorded ({words}/{minimum} minimum)",
+                "Poucas palavras gravadas ({words} de no mínimo {minimum})",
+            ),
+            (
+                "Transcript too short to summarize ({characters}/{minimum} characters minimum)",
+                "A transcrição é curta demais para resumir ({characters} de no mínimo {minimum} caracteres)",
+            ),
             (
                 "Download updates automatically",
                 "Baixar atualizações automaticamente",
@@ -1410,7 +1503,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Show All", "Mostrar tudo"),
             ("Quit", "Sair"),
             ("File", "Arquivo"),
-            ("New Note", "Nova nota"),
+            ("Start Recording", "Iniciar gravação"),
             ("Close Window", "Fechar janela"),
             ("Edit", "Editar"),
             ("Undo", "Desfazer"),
@@ -1440,6 +1533,9 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Hide", "Ocultar"),
             ("Today", "Hoje"),
             ("Tomorrow", "Amanhã"),
+            ("in {absDays} days", "em {absDays} dias"),
+            ("today at {time}", "hoje às {time}"),
+            ("tomorrow at {time}", "amanhã às {time}"),
             ("Background", "Plano de fundo"),
             ("None", "Nenhum"),
             ("Blur", "Desfoque"),
@@ -1533,11 +1629,24 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "it",
         &[
+            ("Record", "Registra"),
             (
                 "This meeting was too short for an automatic summary.",
                 "La riunione era troppo breve per un riepilogo automatico.",
             ),
             ("Summarize anyway", "Riepiloga comunque"),
+            (
+                "Summary wasn't generated",
+                "Il riepilogo non è stato generato",
+            ),
+            (
+                "Not enough words recorded ({words}/{minimum} minimum)",
+                "Parole registrate insufficienti ({words} su un minimo di {minimum})",
+            ),
+            (
+                "Transcript too short to summarize ({characters}/{minimum} characters minimum)",
+                "Trascrizione troppo breve per un riepilogo ({characters} caratteri su un minimo di {minimum})",
+            ),
             (
                 "Download updates automatically",
                 "Scarica automaticamente gli aggiornamenti",
@@ -1639,7 +1748,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Show All", "Mostra tutte"),
             ("Quit", "Esci"),
             ("File", "File"),
-            ("New Note", "Nuova nota"),
+            ("Start Recording", "Avvia registrazione"),
             ("Close Window", "Chiudi finestra"),
             ("Edit", "Modifica"),
             ("Undo", "Annulla"),
@@ -1669,6 +1778,9 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Hide", "Nascondi"),
             ("Today", "Oggi"),
             ("Tomorrow", "Domani"),
+            ("in {absDays} days", "tra {absDays} giorni"),
+            ("today at {time}", "oggi alle {time}"),
+            ("tomorrow at {time}", "domani alle {time}"),
             ("Background", "Sfondo"),
             ("None", "Nessuno"),
             ("Blur", "Sfocatura"),
@@ -1767,6 +1879,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Встреча была слишком короткой для автоматического конспекта.",
             ),
             ("Summarize anyway", "Всё равно создать конспект"),
+            ("Summary wasn't generated", "Конспект не создан"),
+            (
+                "Not enough words recorded ({words}/{minimum} minimum)",
+                "Записано слишком мало слов ({words}, нужно не меньше {minimum})",
+            ),
+            (
+                "Transcript too short to summarize ({characters}/{minimum} characters minimum)",
+                "Расшифровка слишком короткая для конспекта ({characters} симв., нужно не меньше {minimum})",
+            ),
             (
                 "Download updates automatically",
                 "Скачивать обновления автоматически",
@@ -1869,7 +1990,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Show All", "Показать все"),
             ("Quit", "Завершить"),
             ("File", "Файл"),
-            ("New Note", "Новая заметка"),
             ("Close Window", "Закрыть окно"),
             ("Edit", "Правка"),
             ("Undo", "Отменить"),
@@ -1899,6 +2019,8 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Hide", "Скрыть"),
             ("Today", "Сегодня"),
             ("Tomorrow", "Завтра"),
+            ("today at {time}", "сегодня в {time}"),
+            ("tomorrow at {time}", "завтра в {time}"),
             ("Background", "Фон"),
             ("None", "Нет"),
             ("Blur", "Размытие"),
@@ -2202,11 +2324,21 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "ar",
         &[
+            ("Record", "تسجيل"),
             (
                 "This meeting was too short for an automatic summary.",
                 "كان الاجتماع قصيرًا جدًا لإنشاء ملخص تلقائي.",
             ),
             ("Summarize anyway", "التلخيص على أي حال"),
+            ("Summary wasn't generated", "لم يتم إنشاء الملخص"),
+            (
+                "Not enough words recorded ({words}/{minimum} minimum)",
+                "عدد الكلمات المسجّلة غير كافٍ ({words} من {minimum} على الأقل)",
+            ),
+            (
+                "Transcript too short to summarize ({characters}/{minimum} characters minimum)",
+                "النص المنسوخ أقصر من أن يُلخَّص ({characters} من {minimum} حرفًا على الأقل)",
+            ),
             ("Download updates automatically", "تنزيل التحديثات تلقائيًا"),
             (
                 "Downloaded updates install the next time you open Anarlog.",
@@ -2296,7 +2428,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Show All", "إظهار الكل"),
             ("Quit", "إنهاء"),
             ("File", "ملف"),
-            ("New Note", "ملاحظة جديدة"),
+            ("Start Recording", "بدء التسجيل"),
             ("Close Window", "إغلاق النافذة"),
             ("Edit", "تحرير"),
             ("Undo", "تراجع"),
@@ -2323,6 +2455,9 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Hide", "إخفاء"),
             ("Today", "اليوم"),
             ("Tomorrow", "غدًا"),
+            ("in {absDays} days", "خلال {absDays} أيام"),
+            ("today at {time}", "اليوم في {time}"),
+            ("tomorrow at {time}", "غدًا في {time}"),
             ("Background", "الخلفية"),
             ("None", "بلا"),
             ("Blur", "تمويه"),
@@ -2413,11 +2548,24 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "nl",
         &[
+            ("Record", "Opnemen"),
             (
                 "This meeting was too short for an automatic summary.",
                 "De vergadering was te kort voor een automatische samenvatting.",
             ),
             ("Summarize anyway", "Toch samenvatten"),
+            (
+                "Summary wasn't generated",
+                "Er is geen samenvatting gemaakt",
+            ),
+            (
+                "Not enough words recorded ({words}/{minimum} minimum)",
+                "Te weinig woorden opgenomen ({words} van minimaal {minimum})",
+            ),
+            (
+                "Transcript too short to summarize ({characters}/{minimum} characters minimum)",
+                "Transcript te kort om samen te vatten ({characters} van minimaal {minimum} tekens)",
+            ),
             (
                 "Download updates automatically",
                 "Updates automatisch downloaden",
@@ -2513,7 +2661,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Show All", "Toon alles"),
             ("Quit", "Stop"),
             ("File", "Bestand"),
-            ("New Note", "Nieuwe notitie"),
+            ("Start Recording", "Opname starten"),
             ("Close Window", "Sluit venster"),
             ("Edit", "Bewerk"),
             ("Undo", "Herstel"),
@@ -2540,6 +2688,9 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Hide", "Verberg"),
             ("Today", "Vandaag"),
             ("Tomorrow", "Morgen"),
+            ("in {absDays} days", "over {absDays} dagen"),
+            ("today at {time}", "vandaag om {time}"),
+            ("tomorrow at {time}", "morgen om {time}"),
             ("Background", "Achtergrond"),
             ("None", "Geen"),
             ("Blur", "Vervagen"),
@@ -2633,11 +2784,21 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "pl",
         &[
+            ("Record", "Nagrywaj"),
             (
                 "This meeting was too short for an automatic summary.",
                 "Spotkanie było za krótkie na automatyczne podsumowanie.",
             ),
             ("Summarize anyway", "Podsumuj mimo to"),
+            ("Summary wasn't generated", "Nie utworzono podsumowania"),
+            (
+                "Not enough words recorded ({words}/{minimum} minimum)",
+                "Nagrano za mało słów ({words} z wymaganych co najmniej {minimum})",
+            ),
+            (
+                "Transcript too short to summarize ({characters}/{minimum} characters minimum)",
+                "Transkrypcja jest za krótka do podsumowania ({characters} z wymaganych co najmniej {minimum} znaków)",
+            ),
             (
                 "Download updates automatically",
                 "Pobieraj aktualizacje automatycznie",
@@ -2736,7 +2897,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Show All", "Pokaż wszystko"),
             ("Quit", "Zakończ"),
             ("File", "Plik"),
-            ("New Note", "Nowa notatka"),
+            ("Start Recording", "Rozpocznij nagrywanie"),
             ("Close Window", "Zamknij okno"),
             ("Edit", "Edycja"),
             ("Undo", "Cofnij"),
@@ -2763,6 +2924,9 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Hide", "Ukryj"),
             ("Today", "Dzisiaj"),
             ("Tomorrow", "Jutro"),
+            ("in {absDays} days", "za {absDays} dni"),
+            ("today at {time}", "dzisiaj o {time}"),
+            ("tomorrow at {time}", "jutro o {time}"),
             ("Background", "Tło"),
             ("None", "Brak"),
             ("Blur", "Rozmycie"),
@@ -2856,11 +3020,21 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "tr",
         &[
+            ("Record", "Kayıt"),
             (
                 "This meeting was too short for an automatic summary.",
                 "Toplantı otomatik özet için çok kısaydı.",
             ),
             ("Summarize anyway", "Yine de özetle"),
+            ("Summary wasn't generated", "Özet oluşturulmadı"),
+            (
+                "Not enough words recorded ({words}/{minimum} minimum)",
+                "Kaydedilen kelime sayısı yetersiz ({words}, en az {minimum} gerekli)",
+            ),
+            (
+                "Transcript too short to summarize ({characters}/{minimum} characters minimum)",
+                "Transkript özetlenemeyecek kadar kısa ({characters} karakter, en az {minimum} gerekli)",
+            ),
             (
                 "Download updates automatically",
                 "Güncellemeleri otomatik olarak indir",
@@ -2962,7 +3136,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Show All", "Tümünü Göster"),
             ("Quit", "Çık"),
             ("File", "Dosya"),
-            ("New Note", "Yeni Not"),
+            ("Start Recording", "Kaydı Başlat"),
             ("Close Window", "Pencereyi Kapat"),
             ("Edit", "Düzenle"),
             ("Undo", "Geri Al"),
@@ -2992,6 +3166,9 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Hide", "Gizle"),
             ("Today", "Bugün"),
             ("Tomorrow", "Yarın"),
+            ("in {absDays} days", "{absDays} gün sonra"),
+            ("today at {time}", "bugün {time}"),
+            ("tomorrow at {time}", "yarın {time}"),
             ("Background", "Arka plan"),
             ("None", "Yok"),
             ("Blur", "Bulanık"),
@@ -3082,11 +3259,21 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "vi",
         &[
+            ("Record", "Ghi âm"),
             (
                 "This meeting was too short for an automatic summary.",
                 "Cuộc họp quá ngắn để tự động tóm tắt.",
             ),
             ("Summarize anyway", "Vẫn tóm tắt"),
+            ("Summary wasn't generated", "Bản tóm tắt chưa được tạo"),
+            (
+                "Not enough words recorded ({words}/{minimum} minimum)",
+                "Số từ ghi được chưa đủ ({words}/{minimum} từ tối thiểu)",
+            ),
+            (
+                "Transcript too short to summarize ({characters}/{minimum} characters minimum)",
+                "Bản chép lời quá ngắn để tóm tắt ({characters}/{minimum} ký tự tối thiểu)",
+            ),
             (
                 "Download updates automatically",
                 "Tự động tải xuống bản cập nhật",
@@ -3185,7 +3372,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Show All", "Hiện tất cả"),
             ("Quit", "Thoát"),
             ("File", "Tệp"),
-            ("New Note", "Ghi chú mới"),
+            ("Start Recording", "Bắt đầu ghi âm"),
             ("Close Window", "Đóng cửa sổ"),
             ("Edit", "Sửa"),
             ("Undo", "Hoàn tác"),
@@ -3215,6 +3402,9 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Hide", "Ẩn"),
             ("Today", "Hôm nay"),
             ("Tomorrow", "Ngày mai"),
+            ("in {absDays} days", "sau {absDays} ngày nữa"),
+            ("today at {time}", "hôm nay lúc {time}"),
+            ("tomorrow at {time}", "ngày mai lúc {time}"),
             ("Background", "Nền"),
             ("None", "Không có"),
             ("Blur", "Làm mờ"),
@@ -3308,11 +3498,21 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "sv",
         &[
+            ("Record", "Spela in"),
             (
                 "This meeting was too short for an automatic summary.",
                 "Mötet var för kort för en automatisk sammanfattning.",
             ),
             ("Summarize anyway", "Sammanfatta ändå"),
+            ("Summary wasn't generated", "Ingen sammanfattning skapades"),
+            (
+                "Not enough words recorded ({words}/{minimum} minimum)",
+                "För få ord spelades in ({words} av minst {minimum})",
+            ),
+            (
+                "Transcript too short to summarize ({characters}/{minimum} characters minimum)",
+                "Transkriptionen är för kort för att sammanfattas ({characters} av minst {minimum} tecken)",
+            ),
             (
                 "Download updates automatically",
                 "Ladda ned uppdateringar automatiskt",
@@ -3411,7 +3611,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Show All", "Visa alla"),
             ("Quit", "Avsluta"),
             ("File", "Arkiv"),
-            ("New Note", "Ny anteckning"),
+            ("Start Recording", "Starta inspelning"),
             ("Close Window", "Stäng fönster"),
             ("Edit", "Redigera"),
             ("Undo", "Ångra"),
@@ -3438,6 +3638,9 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Hide", "Göm"),
             ("Today", "Idag"),
             ("Tomorrow", "Imorgon"),
+            ("in {absDays} days", "om {absDays} dagar"),
+            ("today at {time}", "idag kl. {time}"),
+            ("tomorrow at {time}", "imorgon kl. {time}"),
             ("Background", "Bakgrund"),
             ("None", "Ingen"),
             ("Blur", "Oskärpa"),
@@ -3531,11 +3734,21 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "uk",
         &[
+            ("Record", "Записати"),
             (
                 "This meeting was too short for an automatic summary.",
                 "Зустріч була надто короткою для автоматичного підсумку.",
             ),
             ("Summarize anyway", "Все одно підсумувати"),
+            ("Summary wasn't generated", "Підсумок не створено"),
+            (
+                "Not enough words recorded ({words}/{minimum} minimum)",
+                "Записано замало слів ({words}, потрібно щонайменше {minimum})",
+            ),
+            (
+                "Transcript too short to summarize ({characters}/{minimum} characters minimum)",
+                "Розшифровка закоротка для підсумку ({characters} симв., потрібно щонайменше {minimum})",
+            ),
             (
                 "Download updates automatically",
                 "Завантажувати оновлення автоматично",
@@ -3628,7 +3841,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Show All", "Показати всі"),
             ("Quit", "Вийти"),
             ("File", "Файл"),
-            ("New Note", "Нова нотатка"),
+            ("Start Recording", "Почати запис"),
             ("Close Window", "Закрити вікно"),
             ("Edit", "Редагувати"),
             ("Undo", "Скасувати"),
@@ -3655,6 +3868,9 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Hide", "Сховати"),
             ("Today", "Сьогодні"),
             ("Tomorrow", "Завтра"),
+            ("in {absDays} days", "через {absDays} дн."),
+            ("today at {time}", "сьогодні о {time}"),
+            ("tomorrow at {time}", "завтра о {time}"),
             ("Background", "Фон"),
             ("None", "Немає"),
             ("Blur", "Розмиття"),
@@ -3745,11 +3961,21 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "id",
         &[
+            ("Record", "Rekam"),
             (
                 "This meeting was too short for an automatic summary.",
                 "Rapat terlalu singkat untuk ringkasan otomatis.",
             ),
             ("Summarize anyway", "Tetap ringkas"),
+            ("Summary wasn't generated", "Ringkasan tidak dibuat"),
+            (
+                "Not enough words recorded ({words}/{minimum} minimum)",
+                "Kata yang terekam belum cukup ({words} dari minimal {minimum})",
+            ),
+            (
+                "Transcript too short to summarize ({characters}/{minimum} characters minimum)",
+                "Transkrip terlalu pendek untuk diringkas ({characters} dari minimal {minimum} karakter)",
+            ),
             (
                 "Download updates automatically",
                 "Unduh pembaruan secara otomatis",
@@ -3845,7 +4071,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Show All", "Tampilkan Semua"),
             ("Quit", "Keluar"),
             ("File", "Berkas"),
-            ("New Note", "Catatan Baru"),
+            ("Start Recording", "Mulai Merekam"),
             ("Close Window", "Tutup Jendela"),
             ("Edit", "Edit"),
             ("Undo", "Urungkan"),
@@ -3872,6 +4098,9 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Hide", "Sembunyikan"),
             ("Today", "Hari Ini"),
             ("Tomorrow", "Besok"),
+            ("in {absDays} days", "dalam {absDays} hari"),
+            ("today at {time}", "hari ini pukul {time}"),
+            ("tomorrow at {time}", "besok pukul {time}"),
             ("Background", "Latar belakang"),
             ("None", "Tidak ada"),
             ("Blur", "Buram"),
@@ -3962,11 +4191,21 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "th",
         &[
+            ("Record", "บันทึก"),
             (
                 "This meeting was too short for an automatic summary.",
                 "การประชุมสั้นเกินไปสำหรับการสรุปอัตโนมัติ",
             ),
             ("Summarize anyway", "สรุปเลย"),
+            ("Summary wasn't generated", "ไม่ได้สร้างบทสรุป"),
+            (
+                "Not enough words recorded ({words}/{minimum} minimum)",
+                "บันทึกคำได้ไม่เพียงพอ ({words} จากขั้นต่ำ {minimum} คำ)",
+            ),
+            (
+                "Transcript too short to summarize ({characters}/{minimum} characters minimum)",
+                "ข้อความถอดเสียงสั้นเกินกว่าจะสรุปได้ ({characters} จากขั้นต่ำ {minimum} อักขระ)",
+            ),
             ("Download updates automatically", "ดาวน์โหลดอัปเดตโดยอัตโนมัติ"),
             (
                 "Downloaded updates install the next time you open Anarlog.",
@@ -4056,7 +4295,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Show All", "แสดงทั้งหมด"),
             ("Quit", "ออก"),
             ("File", "ไฟล์"),
-            ("New Note", "โน้ตใหม่"),
+            ("Start Recording", "เริ่มบันทึกเสียง"),
             ("Close Window", "ปิดหน้าต่าง"),
             ("Edit", "แก้ไข"),
             ("Undo", "เลิกทำ"),
@@ -4083,6 +4322,9 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Hide", "ซ่อน"),
             ("Today", "วันนี้"),
             ("Tomorrow", "พรุ่งนี้"),
+            ("in {absDays} days", "ในอีก {absDays} วัน"),
+            ("today at {time}", "วันนี้ เวลา {time}"),
+            ("tomorrow at {time}", "พรุ่งนี้ เวลา {time}"),
             ("Background", "พื้นหลัง"),
             ("None", "ไม่มี"),
             ("Blur", "เบลอ"),
@@ -4173,11 +4415,21 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "hi",
         &[
+            ("Record", "रिकॉर्ड करें"),
             (
                 "This meeting was too short for an automatic summary.",
                 "मीटिंग स्वचालित सारांश के लिए बहुत छोटी थी।",
             ),
             ("Summarize anyway", "फिर भी सारांश बनाएं"),
+            ("Summary wasn't generated", "सारांश नहीं बनाया गया"),
+            (
+                "Not enough words recorded ({words}/{minimum} minimum)",
+                "पर्याप्त शब्द रिकॉर्ड नहीं हुए ({words}, कम से कम {minimum} चाहिए)",
+            ),
+            (
+                "Transcript too short to summarize ({characters}/{minimum} characters minimum)",
+                "सारांश के लिए ट्रांसक्रिप्ट बहुत छोटा है ({characters} अक्षर, कम से कम {minimum} चाहिए)",
+            ),
             ("Download updates automatically", "अपडेट अपने आप डाउनलोड करें"),
             (
                 "Downloaded updates install the next time you open Anarlog.",
@@ -4270,7 +4522,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Show All", "सभी दिखाएँ"),
             ("Quit", "बंद करें"),
             ("File", "फ़ाइल"),
-            ("New Note", "नया नोट"),
+            ("Start Recording", "रिकॉर्डिंग शुरू करें"),
             ("Close Window", "विंडो बंद करें"),
             ("Edit", "संपादित करें"),
             ("Undo", "पूर्ववत करें"),
@@ -4297,6 +4549,9 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Hide", "छिपाएँ"),
             ("Today", "आज"),
             ("Tomorrow", "कल"),
+            ("in {absDays} days", "{absDays} दिन में"),
+            ("today at {time}", "आज {time} बजे"),
+            ("tomorrow at {time}", "कल {time} बजे"),
             ("Background", "पृष्ठभूमि"),
             ("None", "कोई नहीं"),
             ("Blur", "धुंधला"),

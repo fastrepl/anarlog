@@ -23,6 +23,7 @@ pub mod playback;
 pub mod player_view;
 pub mod provider;
 pub mod recovery;
+pub(crate) mod resend;
 pub mod retention;
 pub mod schedule;
 pub mod speaker;
