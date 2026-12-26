@@ -2198,11 +2198,11 @@ mod tests {
                 )
             },
         );
-        for (page, name) in [
-            ("sync", "Sync now"),
-            ("sync", "Add device"),
-            ("profile", "Edit in Contacts"),
-            ("profile", "Manage sign-in methods"),
+        for (page, name, lines) in [
+            ("sync", "Sync now", 1.),
+            ("sync", "Add device", 1.),
+            ("profile", "Edit in Contacts", 1.),
+            ("profile", "Manage sign-in methods", 2.),
         ] {
             window.update_view(|pane, _, cx| pane.select_page(navigation::page(page), cx));
             block_until(name, || {
@@ -2211,6 +2211,11 @@ mod tests {
             let tree = window.draw_tree();
             let button = tree.find(Role::Button, name).raw().bounds().unwrap();
             assert!(button.x1 <= 407., "{name} ends at {}", button.x1);
+            assert!(
+                button.height() >= 16. * lines + 8.,
+                "{name} is {} tall",
+                button.height()
+            );
         }
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
