@@ -228,6 +228,38 @@ fn untrusted_accessibility_opens_settings_and_advances_when_granted() {
     futures::executor::block_on(runtime.shutdown()).unwrap();
 }
 
+fn permissions_window(
+    runtime: &RuntimeHandle,
+    width: f32,
+    height: f32,
+) -> TestA11yWindow<OnboardingView> {
+    let runtime = runtime.clone();
+    TestA11yWindow::open(
+        size(px(width), px(height)),
+        |cx| {
+            cx.set_global(crate::i18n::LocaleState::default());
+            cx.set_global(OnboardingPreview {
+                step: Some(Step::Permissions),
+                state: State {
+                    system_audio: Access::Denied,
+                    ..State::default()
+                },
+            });
+        },
+        move |window, cx| {
+            let mut view = OnboardingView::new(
+                Arc::new(crate::product::services::UnavailableServices),
+                None,
+                runtime,
+                window,
+                cx,
+            );
+            view.steps = steps(true);
+            view
+        },
+    )
+}
+
 #[test]
 fn a_long_permission_action_wraps_instead_of_losing_the_pane_name() {
     let directory = tempfile::tempdir().unwrap();
@@ -237,32 +269,7 @@ fn a_long_permission_action_wraps_instead_of_losing_the_pane_name() {
     .unwrap();
     futures::executor::block_on(ready.receive()).unwrap();
     let height = |width| {
-        let runtime = runtime.clone();
-        let window = TestA11yWindow::open(
-            size(px(width), px(600.)),
-            |cx| {
-                cx.set_global(crate::i18n::LocaleState::default());
-                cx.set_global(OnboardingPreview {
-                    step: Some(Step::Permissions),
-                    state: State {
-                        system_audio: Access::Denied,
-                        ..State::default()
-                    },
-                });
-            },
-            move |window, cx| {
-                let mut view = OnboardingView::new(
-                    Arc::new(crate::product::services::UnavailableServices),
-                    None,
-                    runtime,
-                    window,
-                    cx,
-                );
-                view.steps = steps(true);
-                view
-            },
-        );
-        window
+        permissions_window(&runtime, width, 600.)
             .draw_tree()
             .find(Role::Button, "Open System Audio in System Settings")
             .raw()
@@ -271,6 +278,55 @@ fn a_long_permission_action_wraps_instead_of_losing_the_pane_name() {
             .height()
     };
     assert!(height(300.) > height(910.));
+
+    futures::executor::block_on(runtime.shutdown()).unwrap();
+}
+
+#[test]
+fn a_long_welcome_title_wraps_instead_of_leaving_the_window() {
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("library.sqlite"),
+    })
+    .unwrap();
+    futures::executor::block_on(ready.receive()).unwrap();
+    let steps_top = |width| {
+        permissions_window(&runtime, width, 600.)
+            .draw_tree()
+            .find(Role::Heading, "Start with permissions")
+            .raw()
+            .bounds()
+            .unwrap()
+            .y0
+    };
+    assert!(steps_top(300.) > steps_top(910.));
+
+    futures::executor::block_on(runtime.shutdown()).unwrap();
+}
+
+#[test]
+fn the_next_step_scrolls_to_the_top_of_a_short_window() {
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("library.sqlite"),
+    })
+    .unwrap();
+    futures::executor::block_on(ready.receive()).unwrap();
+    let window = permissions_window(&runtime, 500., 150.);
+    let top = |title| {
+        window
+            .draw_tree()
+            .find(Role::Heading, title)
+            .raw()
+            .bounds()
+            .unwrap()
+            .y0
+    };
+    window.draw_tree();
+    window.update_view(|view, _, cx| view.go_to(Step::Login, cx));
+    window.platform.dispatcher.advance_clock(SCROLL_DELAY);
+    window.platform.dispatcher.run_until_parked();
+    assert_eq!(top("Create account"), 48.);
 
     futures::executor::block_on(runtime.shutdown()).unwrap();
 }
