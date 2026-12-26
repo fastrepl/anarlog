@@ -601,8 +601,10 @@ impl CrmView {
             return div()
                 .relative()
                 .flex_none()
+                .max_w_full()
                 .child(
                     connect_group(format!("crm-{id}"), true, verifying, colors)
+                        .max_w_full()
                         .child(
                             group_button(group.clone(), true, enabled, colors)
                                 .group(group.clone())
@@ -685,6 +687,8 @@ impl CrmView {
         let connecting = row.is_some_and(|row| row.connecting.is_some());
         let enabled = connecting || !pending;
         connect_group(format!("crm-{id}"), true, false, colors)
+            .max_w_full()
+            .debug_selector(|| format!("crm-control-{id}"))
             .child(
                 group_button(
                     SharedString::from(format!("crm-connect-{id}")),
@@ -695,7 +699,6 @@ impl CrmView {
                 .flex_1()
                 .min_w_0()
                 .rounded_r(radius::FULL)
-                .px_3()
                 .when(enabled, |button| {
                     button.on_click(
                         cx.listener(move |this, _: &ClickEvent, _, cx| this.connect(provider, cx)),
@@ -706,7 +709,7 @@ impl CrmView {
                 } else {
                     icon("product/ElectricPlugsIcon.svg", 14., fg).into_any_element()
                 })
-                .child(crate::i18n::t(
+                .child(div().min_w_0().truncate().child(crate::i18n::t(
                     if connecting {
                         "Cancel"
                     } else if reconnect {
@@ -715,7 +718,7 @@ impl CrmView {
                         "Connect"
                     },
                     cx,
-                )),
+                ))),
             )
             .into_any_element()
     }
@@ -754,40 +757,53 @@ impl CrmView {
                 div()
                     .min_h(px(64.))
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap_3()
                     .px_4()
                     .py_3()
                     .child(
                         div()
-                            .size(px(32.))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(img(SharedString::from(provider.icon())).size(px(32.))),
-                    )
-                    .child(
-                        div()
                             .flex_1()
+                            .flex_basis(px(160.))
                             .min_w_0()
                             .flex()
-                            .flex_col()
-                            .gap(px(2.))
+                            .items_center()
+                            .gap_3()
                             .child(
                                 div()
-                                    .truncate()
-                                    .text_sm()
-                                    .line_height(px(20.))
-                                    .font_weight(MEDIUM)
-                                    .child(provider.name),
+                                    .size(px(32.))
+                                    .flex_none()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(img(SharedString::from(provider.icon())).size(px(32.))),
                             )
                             .child(
                                 div()
-                                    .text_xs()
-                                    .line_height(px(16.))
-                                    .text_color(colors.muted_foreground)
-                                    .child(status),
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .text_sm()
+                                            .line_height(px(20.))
+                                            .font_weight(MEDIUM)
+                                            .child(provider.name),
+                                    )
+                                    .child(
+                                        div()
+                                            .debug_selector(|| {
+                                                format!("crm-status-{}", provider.id)
+                                            })
+                                            .text_xs()
+                                            .line_height(px(16.))
+                                            .text_color(colors.muted_foreground)
+                                            .child(status),
+                                    ),
                             ),
                     )
                     .child(self.control(provider, colors, window, cx)),
@@ -1164,5 +1180,33 @@ mod tests {
         cx.run_until_parked();
 
         assert!(!cx.read(|cx| toasts::is_showing(expired, cx)));
+    }
+
+    #[gpui::test]
+    fn narrow_crm_settings_keep_the_checking_status_readable(cx: &mut gpui::TestAppContext) {
+        struct Page(gpui::Entity<CrmView>);
+        impl Render for Page {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .pl(crate::product::navigation_width() + px(20.))
+                    .pr(px(20.))
+                    .child(self.0.clone())
+            }
+        }
+
+        cx.update(|cx| {
+            crate::ui::theme::UiFonts::init(cx);
+            cx.set_global(crate::i18n::LocaleState::new("de"));
+        });
+        let view = signed_in_view(Arc::new(GatedIntegrations::default()), cx);
+        let (_, cx) = cx.add_window_view(|_, _| Page(view));
+        for width in [427., 500., 725., 910.] {
+            cx.simulate_resize(gpui::size(px(width), px(900.)));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let status = cx.debug_bounds("crm-status-hubspot").unwrap();
+            let control = cx.debug_bounds("crm-control-hubspot").unwrap();
+            assert!(status.size.width >= px(80.), "{width}: {status:?}");
+            assert!(control.right() <= px(width - 36.), "{width}: {control:?}");
+        }
     }
 }
