@@ -286,11 +286,15 @@ impl TemplatesView {
     }
 
     fn restore_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let focus = self.return_focus.take();
-        focus
-            .filter(|focus| focus.is_rendered(window))
-            .unwrap_or_else(|| self.focus.clone())
-            .focus(window, cx);
+        let focus = self
+            .return_focus
+            .take()
+            .into_iter()
+            .chain([self.focus.clone()])
+            .find(|focus| focus.is_rendered(window));
+        if let Some(focus) = focus {
+            focus.focus(window, cx);
+        }
     }
 
     fn toggle_menu(&mut self, menu: Menu, window: &mut Window, cx: &mut Context<Self>) {
@@ -2917,6 +2921,12 @@ mod tests {
             w.focus.focus(window, cx);
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
+        view.update(cx, |view, cx| {
+            let (dialog, _) = view.sharing.as_ref().unwrap();
+            dialog.update(cx, |dialog, cx| dialog.close(cx));
+        });
+        assert!(workspace.update_in(cx, |w, window, _| w.focus.is_focused(window)));
+        view.update_in(cx, |view, window, cx| view.share(window, cx));
         cx.simulate_keystrokes("escape");
         assert_ne!(route(cx), Route::Calendar);
         block_on(runtime.shutdown()).unwrap();
