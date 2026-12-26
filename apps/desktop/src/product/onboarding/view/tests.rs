@@ -227,3 +227,50 @@ fn untrusted_accessibility_opens_settings_and_advances_when_granted() {
 
     futures::executor::block_on(runtime.shutdown()).unwrap();
 }
+
+#[test]
+fn a_long_permission_action_wraps_instead_of_losing_the_pane_name() {
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("library.sqlite"),
+    })
+    .unwrap();
+    futures::executor::block_on(ready.receive()).unwrap();
+    let height = |width| {
+        let runtime = runtime.clone();
+        let window = TestA11yWindow::open(
+            size(px(width), px(600.)),
+            |cx| {
+                cx.set_global(crate::i18n::LocaleState::default());
+                cx.set_global(OnboardingPreview {
+                    step: Some(Step::Permissions),
+                    state: State {
+                        system_audio: Access::Denied,
+                        ..State::default()
+                    },
+                });
+            },
+            move |window, cx| {
+                let mut view = OnboardingView::new(
+                    Arc::new(crate::product::services::UnavailableServices),
+                    None,
+                    runtime,
+                    window,
+                    cx,
+                );
+                view.steps = steps(true);
+                view
+            },
+        );
+        window
+            .draw_tree()
+            .find(Role::Button, "Open System Audio in System Settings")
+            .raw()
+            .bounds()
+            .unwrap()
+            .height()
+    };
+    assert!(height(300.) > height(910.));
+
+    futures::executor::block_on(runtime.shutdown()).unwrap();
+}
