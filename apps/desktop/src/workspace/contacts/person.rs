@@ -81,7 +81,7 @@ impl PersonPage {
                         .inline()
                         .label(crate::i18n::t(label, cx));
                     if field == Field::Memo {
-                        input = input.multiline().fill();
+                        input = input.multiline().fill().leading();
                     }
                     input.set_text(value.to_string(), cx);
                     input

@@ -181,6 +181,14 @@ pub(crate) struct VisualRow {
     pub end_x: Pixels,
 }
 
+impl VisualRow {
+    fn indent(&self, leading_width: Option<Pixels>) -> Pixels {
+        leading_width.map_or(px(0.), |width| {
+            (width - (self.end_x - self.start_x)).max(px(0.))
+        })
+    }
+}
+
 pub(crate) fn wrapped_visual_rows(layout: &WrappedLineLayout) -> Vec<VisualRow> {
     let mut rows = Vec::with_capacity(layout.wrap_boundaries.len() + 1);
     let mut start_byte = 0usize;
@@ -436,6 +444,7 @@ struct A11yInputLayout {
     showing_placeholder: bool,
     single_line: Option<(Bounds<Pixels>, ShapedLine)>,
     multiline: Vec<(Range<usize>, Point<Pixels>, Arc<WrappedLineLayout>)>,
+    leading_width: Option<Pixels>,
     fallback_origin: Option<Point<Pixels>>,
 }
 
@@ -488,6 +497,8 @@ pub struct TextInput {
     min_rows: usize,
     max_rows: Option<usize>,
     fill: bool,
+    leads: bool,
+    leading_width: Option<Pixels>,
     paragraph_gap: Pixels,
     scroll_y: Pixels,
     viewport_height: Pixels,
@@ -530,6 +541,8 @@ impl TextInput {
             min_rows: 1,
             max_rows: None,
             fill: false,
+            leads: false,
+            leading_width: None,
             paragraph_gap: px(0.),
             scroll_y: px(0.),
             viewport_height: px(0.),
@@ -560,6 +573,11 @@ impl TextInput {
 
     pub fn fill(mut self) -> Self {
         self.fill = true;
+        self
+    }
+
+    pub fn leading(mut self) -> Self {
+        self.leads = true;
         self
     }
 
@@ -1799,8 +1817,25 @@ impl TextInput {
             .iter()
             .find(|(range, _, _)| index <= range.end)
             .or(self.rows.last())?;
+        if self.buffer.text.is_empty()
+            && let Some(width) = self.leading_width
+        {
+            return Some(*origin + point(width, px(0.)));
+        }
         let local = index.saturating_sub(range.start).min(line.len());
-        Some(*origin + position_in_wrapped_line(line, local, self.line_height, wrap_end))
+        let rows = wrapped_visual_rows(line);
+        let indent = rows[visual_row_for_index(&rows, local, wrap_end)].indent(self.leading_width);
+        Some(
+            *origin
+                + point(indent, px(0.))
+                + position_in_wrapped_line(line, local, self.line_height, wrap_end),
+        )
+    }
+
+    fn indent_at(&self, line: &WrappedLineLayout, y: Pixels) -> Pixels {
+        let rows = wrapped_visual_rows(line);
+        let row_ix = (y / self.line_height).max(0.) as usize;
+        rows[row_ix.min(rows.len() - 1)].indent(self.leading_width)
     }
 
     fn hit_test_multiline(&self, position: Point<Pixels>) -> Option<(usize, bool)> {
@@ -1813,7 +1848,8 @@ impl TextInput {
             .rev()
             .find(|(_, origin, _)| position.y >= origin.y)
             .or(self.rows.first())?;
-        let local = position - *origin;
+        let mut local = position - *origin;
+        local.x -= self.indent_at(line, local.y);
         let (local_byte, wrap_end) = hit_test_wrapped_line(line, local, self.line_height);
         Some((
             (range.start + local_byte.min(range.len())).min(self.buffer.text.len()),
@@ -1897,7 +1933,8 @@ impl TextInput {
         let cur_flat_ix = flat
             .iter()
             .position(|(s, _, v)| *s == source_ix && v.row_ix == cur_vrow_ix)?;
-        let cur_x = visual_row_x(cur_line, &cur_vrows[cur_vrow_ix], local);
+        let cur_vrow = &cur_vrows[cur_vrow_ix];
+        let cur_x = cur_vrow.indent(self.leading_width) + visual_row_x(cur_line, cur_vrow, local);
         let target_x = *self.preferred_x.get_or_insert(cur_x);
         if up {
             if cur_flat_ix == 0 {
@@ -1905,8 +1942,8 @@ impl TextInput {
             }
             let (target_source_ix, row_count, ref target_vrow) = flat[cur_flat_ix - 1];
             let (range, _, line) = &self.rows[target_source_ix];
-            let (local_byte, wrap_end) =
-                hit_test_visual_row(line, target_vrow, row_count, target_x);
+            let local_x = target_x - target_vrow.indent(self.leading_width);
+            let (local_byte, wrap_end) = hit_test_visual_row(line, target_vrow, row_count, local_x);
             Some((
                 (range.start + local_byte.min(range.len())).min(self.buffer.text.len()),
                 wrap_end,
@@ -1917,8 +1954,8 @@ impl TextInput {
             }
             let (target_source_ix, row_count, ref target_vrow) = flat[cur_flat_ix + 1];
             let (range, _, line) = &self.rows[target_source_ix];
-            let (local_byte, wrap_end) =
-                hit_test_visual_row(line, target_vrow, row_count, target_x);
+            let local_x = target_x - target_vrow.indent(self.leading_width);
+            let (local_byte, wrap_end) = hit_test_visual_row(line, target_vrow, row_count, local_x);
             Some((
                 (range.start + local_byte.min(range.len())).min(self.buffer.text.len()),
                 wrap_end,
@@ -1997,9 +2034,11 @@ impl TextInput {
             underline: None,
             strikethrough: None,
         };
+        self.leading_width =
+            (self.leads && is_rtl()).then(|| (bounds.size.width - px(2.)).max(px(1.)));
         let runs = build_marked_runs(
             text.len(),
-            if showing_placeholder {
+            if showing_placeholder || self.leading_width.is_some() {
                 None
             } else {
                 self.buffer.marked.clone()
@@ -2007,7 +2046,8 @@ impl TextInput {
             base,
             colors.foreground,
         );
-        let wrap_width = (bounds.size.width > px(0.)).then_some(bounds.size.width);
+        let wrap_width =
+            (bounds.size.width > px(0.)).then_some(self.leading_width.unwrap_or(bounds.size.width));
         let lines = window
             .text_system()
             .shape_text(text.into(), font_size, &runs, wrap_width, None)
@@ -2053,7 +2093,8 @@ impl TextInput {
         a11y.scale = window.scale_factor();
         a11y.line_height = line_height;
         a11y.showing_placeholder = showing_placeholder;
-        a11y.fallback_origin = Some(offset);
+        a11y.leading_width = self.leading_width;
+        a11y.fallback_origin = Some(offset + point(self.leading_width.unwrap_or_default(), px(0.)));
         a11y.single_line = None;
         a11y.multiline.clear();
         for (range, origin, line) in &self.rows {
@@ -2086,13 +2127,14 @@ impl TextInput {
                     let local_start = selected.start.saturating_sub(range.start).min(line.len());
                     let local_end = selected.end.saturating_sub(range.start).min(line.len());
                     let trailing_nl = selected.end > range.end;
-                    for rect in range_rects_in_wrapped_line(
+                    for mut rect in range_rects_in_wrapped_line(
                         line,
                         *origin,
                         line_height,
                         local_start..local_end,
                         trailing_nl,
                     ) {
+                        rect.origin.x += self.indent_at(line, rect.center().y - origin.y);
                         window.paint_quad(fill(rect, color));
                     }
                 }
@@ -2100,7 +2142,9 @@ impl TextInput {
                 let caret = if self.buffer.text.is_empty() {
                     self.rows
                         .first()
-                        .map(|(_, origin, _)| *origin)
+                        .map(|(_, origin, _)| {
+                            *origin + point(self.leading_width.unwrap_or_default(), px(0.))
+                        })
                         .or(Some(bounds.origin))
                 } else {
                     self.position_for_with_affinity(self.buffer.cursor, self.wrap_end)
@@ -2112,17 +2156,36 @@ impl TextInput {
                     ));
                 }
             }
-            for (_, origin, line) in &self.rows {
+            let align = if self.leading_width.is_some() {
+                TextAlign::Right
+            } else {
+                TextAlign::Left
+            };
+            for (range, origin, line) in &self.rows {
                 if origin.y > bounds.bottom() {
                     break;
                 }
                 if origin.y + line.size(line_height).height < bounds.top() {
                     continue;
                 }
-                if let Err(error) =
-                    line.paint(*origin, line_height, TextAlign::Left, None, window, cx)
-                {
+                if let Err(error) = line.paint(*origin, line_height, align, None, window, cx) {
                     tracing::error!(%error, "input text paint failed");
+                }
+                if self.leading_width.is_some()
+                    && let Some(marked) = &self.buffer.marked
+                {
+                    let local = marked.start.saturating_sub(range.start).min(range.len())
+                        ..marked.end.saturating_sub(range.start).min(range.len());
+                    let descent = line.unwrapped_layout.descent;
+                    let baseline = (line_height + line.unwrapped_layout.ascent - descent) / 2.;
+                    for mut rect in
+                        range_rects_in_wrapped_line(line, *origin, line_height, local, false)
+                    {
+                        rect.origin.x += self.indent_at(line, rect.center().y - origin.y);
+                        rect.origin.y += baseline + descent * 0.618;
+                        rect.size.height = px(1.);
+                        window.paint_quad(fill(rect, colors.foreground));
+                    }
                 }
             }
         });
@@ -2359,7 +2422,7 @@ fn emit_input_a11y_runs<B: super::a11y::A11yTreeSink>(
                     row_global_start,
                     TextRunGeometry {
                         row_top: origin.y + line_height * vrow.row_ix as f32,
-                        row_origin_x: origin.x,
+                        row_origin_x: origin.x + vrow.indent(geometry.leading_width),
                         line_height,
                         scale,
                         soft_wrap_end,
@@ -2381,7 +2444,7 @@ fn emit_input_a11y_runs<B: super::a11y::A11yTreeSink>(
                     text.len(),
                     TextRunGeometry {
                         row_top: trailing_y,
-                        row_origin_x: origin.x,
+                        row_origin_x: origin.x + geometry.leading_width.unwrap_or_default(),
                         line_height,
                         scale,
                         soft_wrap_end: false,
@@ -3069,6 +3132,66 @@ mod tests {
             assert_eq!(caret.left(), px(285.));
         });
         cx.update(|_, cx| crate::i18n::set_locale("en", cx));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_leading_note_starts_from_the_right_only_in_a_right_to_left_interface() {
+        let platform = gpui_platform::current_platform(true);
+        let mut cx = gpui::HeadlessAppContext::new(platform.text_system());
+        cx.update(crate::ui::theme::UiFonts::init);
+        for (locale, leads, mirrored) in [
+            ("ar", true, true),
+            ("ar", false, false),
+            ("en", true, false),
+        ] {
+            cx.update(|cx| crate::i18n::set_locale(locale, cx));
+            let window = cx
+                .open_window(size(px(200.), px(300.)), |_, cx| {
+                    cx.new(|cx| {
+                        let mut field = TextInput::new("Add notes", cx).inline().multiline().fill();
+                        field.leads = leads;
+                        field
+                    })
+                })
+                .unwrap();
+            let text = "Met at the Northwind launch\n\nPrefers mail";
+            cx.update_window(window.into(), |_, window, cx| {
+                window.activate_window();
+                let input = window.root::<TextInput>().flatten().unwrap();
+                input.focus_handle(cx).focus(window, cx);
+                window.draw(cx).clear(cx);
+                let caret = |byte: usize, window: &mut Window, cx: &mut App| {
+                    input.update(cx, |input, cx| {
+                        input
+                            .bounds_for_range(byte..byte, Bounds::default(), window, cx)
+                            .unwrap()
+                            .origin
+                    })
+                };
+                let edge = if mirrored { px(198.) } else { px(0.) };
+                assert_eq!(caret(0, window, cx).x, edge);
+                input.update(cx, |input, cx| input.set_text(text.into(), cx));
+                window.draw(cx).clear(cx);
+                assert_eq!(caret(28, window, cx).x, edge);
+                let first = caret(0, window, cx);
+                let last = caret(text.len(), window, cx);
+                assert!(last.y > first.y + px(40.));
+                assert_eq!(last.x == px(198.), mirrored);
+                assert_eq!(first.x == px(0.), !mirrored);
+                for byte in 0..=text.len() {
+                    let at = caret(byte, window, cx);
+                    let hit = input.update(cx, |input, cx| {
+                        input.character_index_for_point(at + point(px(0.), px(5.)), window, cx)
+                    });
+                    assert_eq!(hit, Some(byte), "{locale} {leads} {byte}");
+                }
+                input.update(cx, |input, _| input.buffer.move_to(text.len(), false));
+                window.dispatch_keystroke(gpui::Keystroke::parse("up").unwrap(), cx);
+                assert_eq!(input.read(cx).buffer.cursor, 28);
+            })
+            .unwrap();
+        }
     }
 
     #[gpui::test]
