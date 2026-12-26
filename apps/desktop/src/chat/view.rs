@@ -2030,9 +2030,14 @@ impl ChatView {
         } else {
             42.
         };
+        let notice = f32::from(crate::application::toasts::draft_inset(window, cx)) - PANEL_INSET;
         self.composer.update(cx, |composer, _| {
             composer.max_height = max_height;
-            composer.padding_right = padding;
+            composer.padding_right = if right || voice {
+                padding
+            } else {
+                padding.max(notice)
+            };
             composer.paragraph_gap = if right { 4. } else { 0. };
         });
         let (field, _) = raised_field(is_dark(window));

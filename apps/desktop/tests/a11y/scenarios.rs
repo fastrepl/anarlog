@@ -1969,6 +1969,7 @@ fn toasts_rest_near_the_bottom_edge_without_getting_in_the_way_of_chat() {
         tree.try_find(Role::Status, "Transcription provider needed")
             .map(|_| ())
     });
+    app.app.update(|cx| toasts::dismiss("missing-stt", cx));
     let ran = Arc::new(AtomicUsize::new(0));
     let counted = |toast: Toast, action: &'static str| {
         let ran = ran.clone();
@@ -2014,6 +2015,14 @@ fn toasts_rest_near_the_bottom_edge_without_getting_in_the_way_of_chat() {
                 app.click(center(draft().0));
                 app.keys(&["x"]);
                 app.settle();
+                app.hover(gpui::point(px(8.), px(300.)));
+                show();
+                hide("Undo");
+                app.settle();
+                let notice = bounds(Role::Status, NOTICE);
+                assert_eq!(notice.y1, f64::from(HEIGHT) - 16., "{width}");
+                assert_clear_of_draft(&app, notice);
+                hide("Discard");
                 let (field, _) = draft();
                 let start = start_of(&field);
                 let middle = gpui::point(center(field).x, start.y);
@@ -2037,13 +2046,6 @@ fn toasts_rest_near_the_bottom_edge_without_getting_in_the_way_of_chat() {
                 assert_eq!(draft().1, "", "{width}");
                 hide("Undo");
                 app.settle();
-                if let Some(notice) = app.tree().try_find(Role::Status, NOTICE) {
-                    let notice = notice.raw().bounds().unwrap();
-                    assert!(
-                        notice.x1 <= field.x0 || field.x1 <= notice.x0,
-                        "{width}: {notice:?} {field:?}"
-                    );
-                }
                 hide("Discard");
             }
         }
@@ -2089,6 +2091,186 @@ fn toasts_rest_near_the_bottom_edge_without_getting_in_the_way_of_chat() {
         app.click(undo);
         assert_eq!(ran.swap(0, Ordering::SeqCst), 1, "{width}: a quick Undo");
         hide("Discard");
+        app.chat(|chat, window, cx| chat.event(ChatEvent::Close, window, cx));
+    }
+}
+
+fn assert_clear_of_draft(app: &Harness, notice: gpui::accesskit::Rect) {
+    let tree = app.tree();
+    let field = tree
+        .find(Role::MultilineTextInput, "Chat draft")
+        .raw()
+        .bounds()
+        .unwrap();
+    let mut reserved = 0.;
+    app.chat(|chat, _, cx| reserved = f64::from(chat.composer().read(cx).padding_right));
+    assert!(
+        notice.x1 <= field.x0 || field.x1 - reserved <= notice.x0 || field.y1 <= notice.y0,
+        "{notice:?} {field:?} {reserved}"
+    );
+}
+
+#[test]
+fn a_notice_without_room_stays_reachable_from_chat_and_runs_only_when_asked() {
+    use desktop_gpui::{
+        application::toasts::{self, Toast},
+        chat::state::ChatEvent,
+    };
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    const NOTICE: &str = "The interrupted recording could not be recovered";
+    let app = Harness::start();
+    app.until("the startup notice", |tree| {
+        tree.try_find(Role::Status, "Transcription provider needed")
+            .map(|_| ())
+    });
+    app.app.update(|cx| toasts::dismiss("missing-stt", cx));
+    let discarded = Arc::new(AtomicUsize::new(0));
+    let show = || {
+        let discarded = discarded.clone();
+        app.app.update(|cx| {
+            toasts::show(
+                Toast::warning(NOTICE)
+                    .id("notice")
+                    .description("Anarlog retries at the next launch.")
+                    .sticky()
+                    .dismissible(false)
+                    .action("Discard", move |_, _| {
+                        discarded.fetch_add(1, Ordering::SeqCst);
+                    }),
+                cx,
+            )
+        });
+        app.settle();
+    };
+    let draft = || {
+        let tree = app.tree();
+        let field = tree.find(Role::MultilineTextInput, "Chat draft");
+        field.value().unwrap().to_owned()
+    };
+    let focused = || app.tree().focused().label().to_owned();
+    let opened = || {
+        let tree = app.tree();
+        let opened = tree.find(Role::Button, NOTICE).expanded().unwrap();
+        assert_eq!(tree.try_find(Role::Button, "Discard").is_some(), opened);
+        opened
+    };
+
+    for width in [420., 500., 910.] {
+        app.open(Route::Session(SessionId("s-critique".into())));
+        resize(&app, width, 606.);
+        app.chat(|chat, window, cx| {
+            chat.new_chat(cx);
+            chat.event(ChatEvent::Open, window, cx)
+        });
+        app.settle();
+        app.click(center(
+            app.tree()
+                .find(Role::MultilineTextInput, "Chat draft")
+                .raw()
+                .bounds()
+                .unwrap(),
+        ));
+        for _ in 0..24 {
+            app.keys(&["w", "o", "r", "d", "space"]);
+        }
+        let written = draft();
+        app.hover(gpui::point(gpui::px(8.), gpui::px(300.)));
+        show();
+        let compact = app
+            .tree()
+            .find(Role::Status, NOTICE)
+            .raw()
+            .bounds()
+            .unwrap();
+        assert_eq!(
+            (compact.x1 - compact.x0, compact.y1),
+            (36., 590.),
+            "{width}"
+        );
+        assert_clear_of_draft(&app, compact);
+        assert!(!opened());
+
+        app.keys(&["tab"]);
+        assert_eq!(focused(), NOTICE);
+        app.key_press("enter");
+        assert!(opened());
+        app.keys(&["tab"]);
+        assert_eq!(focused(), "Discard");
+        app.keys(&["shift-tab"]);
+        assert_eq!(focused(), NOTICE);
+        app.keys(&["escape"]);
+        assert!(!opened());
+        app.keys(&["escape", "x"]);
+        assert_eq!(draft(), format!("{written}x"));
+
+        app.click(center(compact));
+        assert!(opened());
+        let tree = app.tree();
+        let card = tree.find(Role::Status, NOTICE).raw().bounds().unwrap();
+        let send = tree
+            .find(Role::Button, "Send message")
+            .raw()
+            .bounds()
+            .unwrap();
+        assert!(
+            width == 420. || card.x1 <= send.x0 || send.x1 <= card.x0,
+            "{width}: {card:?} {send:?}"
+        );
+        app.platform
+            .dispatcher
+            .advance_clock(std::time::Duration::from_millis(600));
+        let title = app
+            .tree()
+            .find(Role::Button, NOTICE)
+            .raw()
+            .bounds()
+            .unwrap();
+        app.click(center(title));
+        assert!(!opened());
+        assert_eq!(discarded.load(Ordering::SeqCst), 0, "{width}");
+
+        app.hover(gpui::point(gpui::px(8.), gpui::px(300.)));
+        app.app.update(|cx| {
+            toasts::show(
+                Toast::info("Note deleted")
+                    .id("undo")
+                    .action("Undo", |_, _| {}),
+                cx,
+            )
+        });
+        show();
+        assert!(app.tree().try_find(Role::Button, "Undo").is_some());
+        assert!(app.tree().try_find(Role::Button, NOTICE).is_none());
+        app.app.update(|cx| toasts::dismiss("undo", cx));
+        app.settle();
+
+        app.press(app.tree().find(Role::Button, NOTICE).id);
+        let discard = app
+            .tree()
+            .find(Role::Button, "Discard")
+            .raw()
+            .bounds()
+            .unwrap();
+        app.press(app.tree().find(Role::Button, NOTICE).id);
+        app.hover(center(discard));
+        app.press(app.tree().find(Role::Button, NOTICE).id);
+        app.press(app.tree().find(Role::Button, "Discard").id);
+        assert_eq!(discarded.swap(0, Ordering::SeqCst), 1, "{width}");
+        assert_eq!(draft(), format!("{written}x"));
+
+        app.settle();
+        show();
+        app.keys(&["tab"]);
+        app.key_press("enter");
+        app.keys(&["tab"]);
+        app.key_press("enter");
+        assert_eq!(discarded.swap(0, Ordering::SeqCst), 1, "{width}");
+        app.keys(&["y"]);
+        assert_eq!(draft(), format!("{written}xy"));
         app.chat(|chat, window, cx| chat.event(ChatEvent::Close, window, cx));
     }
 }

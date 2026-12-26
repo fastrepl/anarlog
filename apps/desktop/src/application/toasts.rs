@@ -8,11 +8,12 @@ use std::{
 
 use gpui::{
     Animation, AnimationExt, AnyElement, AnyWindowHandle, App, AppContext, Background, Bounds,
-    BoxShadow, Context, DispatchPhase, ElementId, Entity, FontWeight, Global, HitboxBehavior,
-    HoverListenerMode, Hsla, InteractiveElement, IntoElement, MouseDownEvent, MouseMoveEvent,
-    ParentElement, Pixels, Point, Render, SharedString, Size, StatefulInteractiveElement, Styled,
-    Task, TextRun, WeakEntity, Window, WindowId, canvas, div, ease_out_quint, linear_color_stop,
-    linear_gradient, point, prelude::FluentBuilder, px, relative, rgb, size, svg,
+    BoxShadow, Context, DispatchPhase, ElementId, Entity, FocusHandle, FontWeight, Global,
+    HitboxBehavior, HoverListenerMode, Hsla, InteractiveElement, IntoElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point, Render,
+    SharedString, Size, StatefulInteractiveElement, Styled, Task, TextRun, WeakEntity, Window,
+    WindowId, canvas, div, ease_out_quint, linear_color_stop, linear_gradient, point,
+    prelude::FluentBuilder, px, relative, rgb, size, svg,
 };
 
 use crate::ui::a11y::Accessible;
@@ -41,6 +42,7 @@ const TINT: f32 = 0.08;
 const TINT_HEIGHT: Pixels = px(48.);
 const DOT: Pixels = px(2.);
 const PILL_HEIGHT: Pixels = px(50.);
+const COMPACT: Pixels = px(36.);
 const TALL: Pixels = px(180.);
 const FIELD_START: Pixels = px(64.);
 const REACTION: Duration = Duration::from_millis(250);
@@ -269,6 +271,7 @@ struct Item {
     remaining: Option<Duration>,
     deadline: Option<Instant>,
     expanded: bool,
+    opened: bool,
     leaving: Option<Instant>,
     counting: Option<Instant>,
     submitted: bool,
@@ -293,6 +296,10 @@ impl Item {
         }
     }
 
+    fn waits(&self) -> bool {
+        self.toast.duration.is_none() && !self.toast.dismissible && !self.automatic()
+    }
+
     fn automatic(&self) -> bool {
         self.countdown().is_some_and(|action| action.automatic)
     }
@@ -304,6 +311,9 @@ pub struct Toasts {
     hidden: bool,
     covered: HashSet<SharedString>,
     ticker: Option<Task<()>>,
+    tight: bool,
+    notice_focus: Option<[FocusHandle; 2]>,
+    return_focus: Option<FocusHandle>,
     room: Cell<Option<Pixels>>,
     right: Cell<Option<Pixels>>,
     moved: Cell<Option<Instant>>,
@@ -334,6 +344,11 @@ struct Kept {
 }
 
 impl Global for KeptClear {}
+
+#[derive(Default)]
+struct DraftInset(RefCell<HashMap<WindowId, Pixels>>);
+
+impl Global for DraftInset {}
 
 #[derive(Default)]
 struct Covered(RefCell<HashMap<WindowId, HashSet<SharedString>>>);
@@ -406,12 +421,16 @@ pub fn install(cx: &mut App) -> Entity<Toasts> {
 pub fn stack(cx: &mut App) -> Entity<Toasts> {
     cx.default_global::<KeptClear>();
     cx.default_global::<Covered>();
+    cx.default_global::<DraftInset>();
     cx.new(|_| Toasts {
         items: Vec::new(),
         hovered: false,
         hidden: false,
         covered: HashSet::new(),
         ticker: None,
+        tight: false,
+        notice_focus: None,
+        return_focus: None,
         room: Cell::new(None),
         right: Cell::new(None),
         moved: Cell::new(None),
@@ -430,15 +449,37 @@ pub fn window_stack(window: AnyWindowHandle, cx: &mut App) -> Entity<Toasts> {
     toasts
 }
 
+fn stack_of(window: AnyWindowHandle, cx: &App) -> Option<Entity<Toasts>> {
+    cx.try_global::<WindowStacks>()?
+        .0
+        .iter()
+        .find(|(handle, _)| *handle == window)
+        .and_then(|(_, stack)| stack.upgrade())
+}
+
+pub(crate) fn draft_inset(window: &Window, cx: &App) -> Pixels {
+    cx.try_global::<DraftInset>()
+        .and_then(|insets| {
+            insets
+                .0
+                .borrow()
+                .get(&window.window_handle().window_id())
+                .copied()
+        })
+        .unwrap_or_default()
+}
+
+pub(crate) fn focus_notice(window: &mut Window, cx: &mut App) -> bool {
+    let Some(stack) = stack_of(window.window_handle(), cx)
+        .or_else(|| cx.try_global::<ToastStore>().map(|store| store.0.clone()))
+    else {
+        return false;
+    };
+    stack.update(cx, |toasts, cx| toasts.focus_notice(window, cx))
+}
+
 pub fn show_for(window: AnyWindowHandle, toast: Toast, cx: &mut App) {
-    let stack = cx.try_global::<WindowStacks>().and_then(|stacks| {
-        stacks
-            .0
-            .iter()
-            .find(|(handle, _)| *handle == window)
-            .and_then(|(_, stack)| stack.upgrade())
-    });
-    match stack {
+    match stack_of(window, cx) {
         Some(stack) => show_in(&stack, toast, cx),
         None => show(toast, cx),
     }
@@ -551,6 +592,7 @@ impl Toasts {
             remaining: toast.duration,
             deadline: None,
             expanded: true,
+            opened: false,
             leaving: None,
             counting: None,
             submitted: false,
@@ -576,17 +618,14 @@ impl Toasts {
 
     fn run_timers(&mut self, now: Instant) {
         let front = self
-            .items
-            .iter()
-            .rfind(|item| self.on_screen(item))
-            .map(|item| item.toast.id.clone());
+            .live()
+            .last()
+            .map(|&index| self.items[index].toast.id.clone());
         self.items.retain(|item| {
             !item.automatic() || (!self.hidden && Some(&item.toast.id) == front.as_ref())
         });
         let held = self.hovered || self.hidden;
-        let live = (0..self.items.len())
-            .filter(|&index| self.on_screen(&self.items[index]))
-            .collect::<Vec<_>>();
+        let live = self.live();
         let shown = &live[live.len().saturating_sub(VISIBLE)..];
         let front = shown.last().copied();
         let stacked = shown.len() > 1 && !self.hovered;
@@ -610,13 +649,126 @@ impl Toasts {
         item.leaving.is_none() && !self.covered.contains(&item.toast.id)
     }
 
-    fn waiting(&self) -> impl Iterator<Item = SharedString> {
-        self.items
+    fn live(&self) -> Vec<usize> {
+        let mut live = (0..self.items.len())
+            .filter(|&index| self.on_screen(&self.items[index]))
+            .collect::<Vec<_>>();
+        self.sort(&mut live);
+        live
+    }
+
+    fn sort(&self, items: &mut [usize]) {
+        if self.items.iter().any(|item| self.compact(item)) {
+            items.sort_by_key(|&index| {
+                let item = &self.items[index];
+                item.toast.duration.is_some() || item.automatic()
+            });
+        }
+    }
+
+    fn squeezed(&self, item: &Item) -> bool {
+        self.tight && item.waits()
+    }
+
+    fn compact(&self, item: &Item) -> bool {
+        self.squeezed(item) && !item.opened
+    }
+
+    fn front_notice(&self) -> Option<&Item> {
+        self.live()
+            .last()
+            .map(|&index| &self.items[index])
+            .filter(|item| self.squeezed(item))
+    }
+
+    fn toggle(&mut self, id: &str, cx: &mut Context<Self>) {
+        let tight = self.tight;
+        let Some(item) = self.items.iter_mut().find(|item| item.toast.id == id) else {
+            return;
+        };
+        if tight && item.waits() {
+            item.opened = !item.opened;
+            self.right.set(None);
+            self.moved.set(None);
+        } else if item.has_details() {
+            item.expanded = !item.expanded;
+        }
+        cx.notify();
+    }
+
+    fn focus_notice(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(index) = self
+            .live()
+            .into_iter()
+            .rfind(|&index| self.squeezed(&self.items[index]))
+        else {
+            return false;
+        };
+        let notice = self.items.remove(index);
+        self.items.push(notice);
+        let Some([toggle, _]) = self
+            .notice_focus
+            .clone()
+            .filter(|_| self.front_notice().is_some())
+        else {
+            return false;
+        };
+        self.return_focus = window.focused(cx);
+        toggle.focus(window, cx);
+        cx.notify();
+        true
+    }
+
+    fn leave_notice(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .notice_focus
             .iter()
-            .filter(|item| {
-                item.toast.duration.is_none() && !item.toast.dismissible && !item.automatic()
-            })
-            .map(|item| item.toast.id.clone())
+            .flatten()
+            .any(|focus| focus.is_focused(window))
+        {
+            match self.return_focus.take() {
+                Some(focus) => focus.focus(window, cx),
+                None => window.blur(cx),
+            }
+        }
+    }
+
+    fn notice_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let modifiers = event.keystroke.modifiers;
+        if modifiers.control || modifiers.alt || modifiers.platform || modifiers.function {
+            return;
+        }
+        let Some((id, opened)) = self
+            .front_notice()
+            .map(|item| (item.toast.id.clone(), item.opened))
+        else {
+            return;
+        };
+        let Some([toggle, action]) = self.notice_focus.clone() else {
+            return;
+        };
+        let on_action = action.is_focused(window);
+        match event.keystroke.key.as_str() {
+            "escape" if opened => {
+                self.toggle(&id, cx);
+                toggle.focus(window, cx);
+            }
+            "tab" if modifiers.shift && on_action => toggle.focus(window, cx),
+            "tab" if !modifiers.shift && opened && !on_action => action.focus(window, cx),
+            "escape" | "tab" => self.leave_notice(window, cx),
+            _ => return,
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn tighten(&mut self, tight: bool, now: Instant) {
+        self.tight = tight;
+        self.moved.set(None);
+        for item in &mut self.items {
+            item.opened = false;
+        }
+        self.run_timers(now);
     }
 
     fn cover(&mut self, covered: HashSet<SharedString>, now: Instant) {
@@ -1055,6 +1207,27 @@ fn button(
         .when(!ghost, |button| button.a11y_button(label.clone()))
 }
 
+fn pressable(
+    element: gpui::Stateful<gpui::Div>,
+    toasts: &WeakEntity<Toasts>,
+    press: Handler,
+) -> gpui::Stateful<gpui::Div> {
+    let (toasts, pressed) = (toasts.clone(), press.clone());
+    element
+        .on_click(move |click, window, cx| {
+            if !toasts
+                .read_with(cx, |this, _| this.strays(click))
+                .unwrap_or(false)
+            {
+                cx.stop_propagation();
+                press(window, cx);
+            }
+        })
+        .on_a11y_action(gpui::AccessibleAction::Click, move |_, window, cx| {
+            pressed(window, cx)
+        })
+}
+
 fn card_radius() -> Pixels {
     BUTTON_HEIGHT / 2. + GAP + floating::BORDER
 }
@@ -1101,7 +1274,9 @@ impl Toasts {
         let id = toast.id.clone();
         let ghost = item.leaving.is_some();
         let layout_card = toast.description.is_some();
-        let expanded = item.expanded || !item.has_details();
+        let compact = self.compact(item);
+        let squeezed = self.squeezed(item);
+        let expanded = !compact && (squeezed || item.expanded || !item.has_details());
         let timer = item
             .remaining(now)
             .zip(toast.duration)
@@ -1110,38 +1285,32 @@ impl Toasts {
         let dismiss_button =
             toast.dismissible && (layout_card || has_actions || toast.dismiss_label.is_some());
         let corner_dismiss = toast.dismissible && !dismiss_button;
-        let toggle = {
-            let id = id.clone();
-            cx.listener(move |this: &mut Self, click: &gpui::ClickEvent, _, cx| {
-                if !this.strays(click)
-                    && let Some(item) = this
-                        .items
-                        .iter_mut()
-                        .find(|item| item.toast.id == id && item.has_details())
-                {
-                    item.expanded = !item.expanded;
-                    cx.notify();
-                }
+        let focus = self.notice_focus.clone().filter(|_| {
+            !ghost
+                && self
+                    .front_notice()
+                    .is_some_and(|front| front.toast.id == id)
+        });
+        let store = cx.entity().downgrade();
+        let toggle: Handler = {
+            let (store, id) = (store.clone(), id.clone());
+            Rc::new(move |_, cx| {
+                let _ = store.update(cx, |this, cx| this.toggle(&id, cx));
             })
         };
-        let store = cx.entity().downgrade();
-        let run = move |id: SharedString, handler: Option<Handler>, close: bool| {
-            let store = store.clone();
-            move |event: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
-                if store
-                    .read_with(cx, |this, _| this.strays(event))
-                    .unwrap_or(false)
-                {
-                    return;
-                }
-                cx.stop_propagation();
+        let run = |handler: Option<Handler>, close: bool| -> Handler {
+            let (store, id) = (store.clone(), id.clone());
+            Rc::new(move |window, cx| {
                 if let Some(handler) = &handler {
                     handler(window, cx);
                 }
                 if close {
-                    let _ = store.update(cx, |this, cx| this.close(id.clone(), cx));
+                    let _ = store.update(cx, |this, cx| {
+                        this.leave_notice(window, cx);
+                        this.close(id.clone(), cx)
+                    });
                 }
-            }
+            })
         };
         let left = |(remaining, total): (Duration, Duration)| {
             (remaining.as_secs_f32() / total.as_secs_f32().max(f32::EPSILON)).clamp(0., 1.)
@@ -1220,19 +1389,29 @@ impl Toasts {
             primary = Some(match action.press {
                 Press::Run(handler) => button
                     .when(!ghost, |button| {
-                        button.on_click(run(id.clone(), Some(handler), toast.action_dismisses))
+                        pressable(button, &store, run(Some(handler), toast.action_dismisses))
+                    })
+                    .when_some(focus.clone(), |button, [_, action]| {
+                        button
+                            .track_focus(&action)
+                            .on_mouse_down(MouseButton::Left, |_, window, _| {
+                                window.prevent_default()
+                            })
+                            .focus_visible(move |style| style.bg(fill(0.8)))
                     })
                     .into_any_element(),
                 Press::Countdown(_) => {
-                    let id = id.clone();
+                    let (countdown, id) = (store.clone(), id.clone());
                     button
                         .when(!ghost, |button| {
-                            button.on_click(cx.listener(move |this, event, _, cx| {
-                                if !this.strays(event) {
-                                    cx.stop_propagation();
-                                    this.press_countdown(&id, cx);
-                                }
-                            }))
+                            pressable(
+                                button,
+                                &store,
+                                Rc::new(move |_, cx| {
+                                    let _ = countdown
+                                        .update(cx, |this, cx| this.press_countdown(&id, cx));
+                                }),
+                            )
                         })
                         .into_any_element()
                 }
@@ -1313,7 +1492,7 @@ impl Toasts {
                     )
                 })
                 .when(!ghost, |button| {
-                    button.on_click(run(id.clone(), toast.on_dismiss.clone(), true))
+                    pressable(button, &store, run(toast.on_dismiss.clone(), true))
                 })
                 .into_any_element(),
             );
@@ -1344,12 +1523,36 @@ impl Toasts {
                         .text_color(colors.muted_foreground),
                 )
                 .when(!ghost, |button| {
-                    button.on_click(run(id.clone(), toast.on_dismiss.clone(), true))
+                    pressable(button, &store, run(toast.on_dismiss.clone(), true))
                 })
         });
         let title_width = (!toast.message.contains('\n'))
             .then(|| text_width(&toast.message, px(14.), FontWeight::SEMIBOLD, window, cx));
+        let heading = |element: gpui::Stateful<gpui::Div>| {
+            let (press, pressed) = (toggle.clone(), toggle.clone());
+            element
+                .a11y_button(toast.message.clone())
+                .a11y_language(toast.locale)
+                .aria_expanded(expanded)
+                .when_some(focus.clone(), |element, [toggle, _]| {
+                    element
+                        .track_focus(&toggle)
+                        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                        .focus_visible(move |style| style.bg(colors.accent))
+                })
+                .on_click(move |click, window, cx| {
+                    if click.is_keyboard() {
+                        press(window, cx);
+                    }
+                })
+                .on_a11y_action(gpui::AccessibleAction::Click, move |_, window, cx| {
+                    pressed(window, cx)
+                })
+        };
+        let heading_id = SharedString::from(format!("toast-heading-{id}"));
         let message = div()
+            .id(heading_id.clone())
+            .when(squeezed && !compact && !ghost, heading)
             .min_w_0()
             .text_size(px(14.))
             .line_height(px(20.))
@@ -1357,7 +1560,27 @@ impl Toasts {
             .child(wrapped_text(toast.message.clone()));
         let frame = (INSET + floating::BORDER) + (GAP + floating::BORDER);
         let mut radius = card_radius();
-        let body = if layout_card {
+        let body = if compact {
+            radius = COMPACT / 2.;
+            div().child(
+                div()
+                    .id(heading_id)
+                    .when(!ghost, heading)
+                    .rounded(radius::FULL)
+                    .size(COMPACT - floating::BORDER * 2.)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .debug_selector(|| "toast-compact".into())
+                    .child(
+                        svg()
+                            .path("product/TriangleAlertIcon.svg")
+                            .size(px(18.))
+                            .text_color(colors.foreground),
+                    ),
+            )
+        } else if layout_card {
             let room_beside = GAP + primary_width;
             let widest = COLLAPSIBLE_WIDTH.min(room);
             let one_line = title_width
@@ -1492,7 +1715,15 @@ impl Toasts {
                 .when_some(toast.description.clone(), |card, text| {
                     card.aria_description(text)
                 })
-                .when(item.has_details(), |card| card.aria_expanded(expanded))
+                .when(!squeezed && item.has_details(), |card| {
+                    card.aria_expanded(expanded)
+                })
+                .when(compact, |card| {
+                    card.tooltip(crate::ui::components::tooltip(toast.message.clone()))
+                })
+                .when(focus.is_some(), |card| {
+                    card.on_key_down(cx.listener(Self::notice_key))
+                })
             })
             .relative()
             .overflow_hidden()
@@ -1502,7 +1733,9 @@ impl Toasts {
             .bg(colors.popover)
             .text_color(colors.popover_foreground)
             .shadow(toast_shadow(window))
-            .when(!ghost, |card| card.on_click(toggle))
+            .when(!ghost && (squeezed || item.has_details()), |card| {
+                pressable(card, &store, toggle)
+            })
             .child(tint(toast.tone, radius - floating::BORDER, &colors))
             .child(div().relative().child(body));
         let wrapper = div().relative().flex().justify_end().child(card);
@@ -1566,6 +1799,8 @@ fn toast_shadow(window: &Window) -> Vec<BoxShadow> {
 impl Render for Toasts {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = Instant::now();
+        self.notice_focus
+            .get_or_insert_with(|| [cx.focus_handle(), cx.focus_handle()]);
         if let Some(item) = self
             .items
             .iter_mut()
@@ -1583,11 +1818,9 @@ impl Render for Toasts {
         }) {
             window.request_animation_frame();
         }
-        let live = (0..self.items.len())
-            .filter(|&index| self.on_screen(&self.items[index]))
-            .collect::<Vec<_>>();
+        let live = self.live();
         let visible = &live[live.len().saturating_sub(VISIBLE)..];
-        let first = visible.first().copied().unwrap_or(0);
+        let first = visible.iter().copied().min().unwrap_or(0);
         let count = visible.len();
         let stacked = count > 1 && !self.hovered;
         let peek = STACK_OFFSET * count.saturating_sub(1) as f32;
@@ -1610,11 +1843,15 @@ impl Render for Toasts {
             cards.push(self.card(&self.items[front], now, window, cx));
             cards
         } else {
-            (first..self.items.len())
+            let mut shown = (first..self.items.len())
                 .filter(|&index| {
                     visible.contains(&index)
                         || (self.items[index].leaving.is_some() && !overlays.contains(&index))
                 })
+                .collect::<Vec<_>>();
+            self.sort(&mut shown);
+            shown
+                .into_iter()
                 .map(|index| self.card(&self.items[index], now, window, cx))
                 .collect()
         };
@@ -1678,14 +1915,45 @@ impl Render for Toasts {
                     .remove(&window_id)
                     .unwrap_or_default();
                 let [beside, past_field_start, past_controls] = kept.room(bounds);
-                let mut covered = cx
+                let covered = cx
                     .global::<Covered>()
                     .0
                     .borrow_mut()
                     .remove(&window_id)
                     .unwrap_or_default();
-                if kept.draft.is_some() && beside.is_none() {
-                    covered.extend(toasts.read(cx).waiting());
+                let tight = kept.draft.is_some() && beside.is_none();
+                let inset =
+                    kept.draft
+                        .filter(|_| {
+                            toasts.read(cx).items.iter().any(|item| {
+                                item.leaving.is_none() && toasts.read(cx).squeezed(item)
+                            })
+                        })
+                        .map(|draft| {
+                            let right = kept.resting_right(bounds, size(COMPACT, COMPACT));
+                            draft.right() - (right - COMPACT)
+                        })
+                        .filter(|inset| *inset > Pixels::ZERO)
+                        .unwrap_or_default();
+                if draft_inset(window, cx) != inset {
+                    cx.global::<DraftInset>()
+                        .0
+                        .borrow_mut()
+                        .insert(window_id, inset);
+                    cx.defer(|cx| cx.refresh_windows());
+                }
+                if toasts.read(cx).tight != tight {
+                    let toasts = toasts.clone();
+                    if !tight {
+                        toasts.update(cx, |toasts, cx| toasts.leave_notice(window, cx));
+                    }
+                    cx.defer(move |cx| {
+                        toasts.update(cx, |toasts, cx| {
+                            toasts.tighten(tight, Instant::now());
+                            toasts.watch(cx);
+                            cx.notify();
+                        })
+                    });
                 }
                 if toasts.read(cx).covered != covered {
                     let toasts = toasts.clone();
@@ -1882,6 +2150,9 @@ mod tests {
             hidden: false,
             covered: HashSet::new(),
             ticker: None,
+            tight: false,
+            notice_focus: None,
+            return_focus: None,
             room: Cell::new(None),
             right: Cell::new(None),
             moved: Cell::new(None),
