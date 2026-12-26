@@ -459,7 +459,8 @@ workspace, and clones `LaneContext` into every other pane.
 
 - Workspace emits `WorkspaceEvent::OpenEditor { session_id, document }`,
   `Meeting(MeetingIntent)` and `Product(ProductRoute)`. The final integrator
-  creates/focuses the corresponding pane. Workspace owns session/folder
+  creates/focuses the editor and product panes and starts/stops capture for
+  meeting intents. Workspace owns session/folder
   selection, tabs, navigation history, search, contacts, calendar, templates and
   automations. It does not own document JSON or recorder internals.
   The host handles editor, meeting, product, shared-preview and standalone-window
