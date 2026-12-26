@@ -6341,3 +6341,1495 @@ msgstr "Zoom in"
 #: src/product/pages.rs
 msgid "Zoom out"
 msgstr "Zoom out"
+
+#: src/product/pages.rs
+msgid "1 min"
+msgstr "1 min"
+
+#: src/product/pages.rs
+msgid "10 sec"
+msgstr "10 sec"
+
+#: src/product/pages.rs
+msgid "15 sec"
+msgstr "15 sec"
+
+#: src/product/pages.rs
+msgid "2 min"
+msgstr "2 min"
+
+#: src/product/pages.rs
+msgid "30 sec"
+msgstr "30 sec"
+
+#: src/product/pages.rs
+msgid "5 sec"
+msgstr "5 sec"
+
+#: src/workspace/automations/mod.rs
+msgid "A concise pre-meeting brief saved in the upcoming meeting's empty note."
+msgstr "A concise pre-meeting brief saved in the upcoming meeting's empty note."
+
+#: src/workspace/automations/mod.rs
+msgid "A CRM note with the meeting summary and action items on matched contacts."
+msgstr "A CRM note with the meeting summary and action items on matched contacts."
+
+#: src/application/lifecycle.rs
+msgid "A recording is in progress"
+msgstr "A recording is in progress"
+
+#: src/application/lifecycle.rs
+#: src/native_events.rs
+msgid "About Anarlog"
+msgstr "About Anarlog"
+
+#: src/native_events.rs
+msgid "Actual Size"
+msgstr "Actual Size"
+
+#: src/product/cloud/teams_view.rs
+msgid "Add domain"
+msgstr "Add domain"
+
+#: src/product/cloud/teams_view.rs
+msgid "Add each email domain your team uses, then verify it with a DNS TXT record."
+msgstr "Add each email domain your team uses, then verify it with a DNS TXT record."
+
+#: src/product/cloud/teams_view.rs
+msgid "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
+msgstr "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
+
+#: src/product/cloud/teams_view.rs
+msgid "Add this TXT record to the DNS for {0}, then select Check again. DNS changes can take a few minutes to show up."
+msgstr "Add this TXT record to the DNS for {0}, then select Check again. DNS changes can take a few minutes to show up."
+
+#: src/product/cloud/teams_view.rs
+msgid "Add this TXT record to the DNS for {0}, then select Verify domain again. Once it's verified, new sign-ups on {0} join this team and you can turn on Require SSO."
+msgstr "Add this TXT record to the DNS for {0}, then select Verify domain again. Once it's verified, new sign-ups on {0} join this team and you can turn on Require SSO."
+
+#: src/product/account_view.rs
+msgid "Also remove this device's recovery key. You'll need it, or another signed-in device, to sync again."
+msgstr "Also remove this device's recovery key. You'll need it, or another signed-in device, to sync again."
+
+#: src/product/trial.rs
+msgid "Anarlog Cloud (US)"
+msgstr "Anarlog Cloud (US)"
+
+#: src/product/sharing/popover.rs
+msgid "Anarlog footer"
+msgstr "Anarlog footer"
+
+#: src/product/onboarding/view/sections.rs
+msgid "Anarlog needs microphone and system audio to transcribe your meetings, plus {pane} to read meeting controls and visible chat."
+msgstr "Anarlog needs microphone and system audio to transcribe your meetings, plus {pane} to read meeting controls and visible chat."
+
+#: src/meeting/config.rs
+msgid "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings."
+msgstr "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings."
+
+#: src/meeting/config.rs
+msgid "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings."
+msgstr "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings."
+
+#: src/workspace/open_note/header.rs
+msgid "and {count} more"
+msgstr "and {count} more"
+
+#: src/product/onboarding/view/sections.rs
+msgid "Apple Calendar connected"
+msgstr "Apple Calendar connected"
+
+#: src/workspace/edit_review.rs
+msgid "Apply changes"
+msgstr "Apply changes"
+
+#: src/workspace/open_note/header.rs
+msgid "at {time}"
+msgstr "at {time}"
+
+#: src/workspace/automations/mod.rs
+msgid "Attach a dated note to matching contacts and linked deals in your CRM."
+msgstr "Attach a dated note to matching contacts and linked deals in your CRM."
+
+#: src/product/trial.rs
+msgid "Audio and transcripts are processed on Anarlog's servers in the US and by its AI providers."
+msgstr "Audio and transcripts are processed on Anarlog's servers in the US and by its AI providers."
+
+#: src/application/notifications.rs
+msgid "Audio stopped {0} into the recording"
+msgstr "Audio stopped {0} into the recording"
+
+#: src/product/navigation.rs
+msgid "Automatic summary"
+msgstr "Automatic summary"
+
+#: src/editor/pane.rs
+msgid "Back up attachment to cloud"
+msgstr "Back up attachment to cloud"
+
+#: src/editor/pane.rs
+msgid "Backup failed"
+msgstr "Backup failed"
+
+#: src/workspace/automations/mod.rs
+msgid "Before a meeting starts"
+msgstr "Before a meeting starts"
+
+#: src/workspace/automations/mod.rs
+msgid "Before meeting starts"
+msgstr "Before meeting starts"
+
+#: src/workspace/edit_review.rs
+msgid "Changes from chat"
+msgstr "Changes from chat"
+
+#: src/product/cloud/teams_view.rs
+msgid "Check again"
+msgstr "Check again"
+
+#: src/application/lifecycle.rs
+#: src/platform/tray.rs
+msgid "Check for Updates"
+msgstr "Check for Updates"
+
+#: src/product/cloud/teams_view.rs
+msgid "Check {domain} again"
+msgstr "Check {domain} again"
+
+#: src/workspace/automations/view.rs
+msgid "Choose a CRM"
+msgstr "Choose a CRM"
+
+#: src/workspace/folders_view.rs
+msgid "Choose Folder settings from a folder's menu to edit it."
+msgstr "Choose Folder settings from a folder's menu to edit it."
+
+#: src/editor/transcript.rs
+msgid "Clear transcript"
+msgstr "Clear transcript"
+
+#: src/native_events.rs
+msgid "Close Window"
+msgstr "Close Window"
+
+#: src/workspace/automations/mod.rs
+msgid "Combine past notes & CRM"
+msgstr "Combine past notes & CRM"
+
+#: src/product/onboarding/view/sections.rs
+msgid "Connect a meeting app"
+msgstr "Connect a meeting app"
+
+#: src/product/onboarding/view/sections.rs
+msgid "Connect Apple Calendar"
+msgstr "Connect Apple Calendar"
+
+#: src/workspace/automations/view.rs
+msgid "Connected CRMs (auto)"
+msgstr "Connected CRMs (auto)"
+
+#: src/product/sharing/popover.rs
+msgid "Could not check who will get access to this note."
+msgstr "Could not check who will get access to this note."
+
+#: src/product/cloud/sharing.rs
+msgid "Could not invite everyone, so the meeting notes were not sent."
+msgstr "Could not invite everyone, so the meeting notes were not sent."
+
+#: src/product/cloud/teams_view.rs
+msgid "Could not load domains."
+msgstr "Could not load domains."
+
+#: src/product/sharing/popover.rs
+msgid "Could not update shared audio."
+msgstr "Could not update shared audio."
+
+#: src/product/sharing/popover.rs
+msgid "Could not update this setting."
+msgstr "Could not update this setting."
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Couldn't load where notes are kept."
+msgstr "Couldn't load where notes are kept."
+
+#: src/workspace/open_note/home.rs
+msgid "Couldn't move this note."
+msgstr "Couldn't move this note."
+
+#: src/product/onboarding/view/sections.rs
+msgid "Couldn't open Anarlog. Please try again."
+msgstr "Couldn't open Anarlog. Please try again."
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Couldn't save this setting."
+msgstr "Couldn't save this setting."
+
+#: src/product/onboarding/view/sections.rs
+msgid "Couldn't set up on-device AI. Please try again."
+msgstr "Couldn't set up on-device AI. Please try again."
+
+#: src/workspace/automations/view.rs
+msgid "CRM context"
+msgstr "CRM context"
+
+#: src/workspace/navigation.rs
+msgid "Daily summary"
+msgstr "Daily summary"
+
+#: src/workspace/calendar.rs
+#: src/workspace/open_note/meeting_info.rs
+#: src/workspace/series_template_picker.rs
+msgid "Default (Auto)"
+msgstr "Default (Auto)"
+
+#: src/workspace/calendar.rs
+#: src/workspace/open_note/meeting_info.rs
+msgid "Default template"
+msgstr "Default template"
+
+#: src/workspace/calendar.rs
+#: src/workspace/open_note/meeting_info.rs
+msgid "Default template: {title}"
+msgstr "Default template: {title}"
+
+#: src/editor/transcript.rs
+msgid "Delete recording"
+msgstr "Delete recording"
+
+#: src/workspace/open_note/home.rs
+msgid "Deleting its files from cloud backup. The note moves once that's done."
+msgstr "Deleting its files from cloud backup. The note moves once that's done."
+
+#: src/product/pages.rs
+msgid "Dictation shortcut unavailable"
+msgstr "Dictation shortcut unavailable"
+
+#: src/application/recording_reminder.rs
+msgid "Did you forget to record?"
+msgstr "Did you forget to record?"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Disabled or removed calendar"
+msgstr "Disabled or removed calendar"
+
+#: src/product/cloud/teams_view.rs
+msgid "Domains"
+msgstr "Domains"
+
+#: src/product/pages.rs
+msgid "Download updates automatically"
+msgstr "Download updates automatically"
+
+#: src/product/pages.rs
+msgid "Downloaded updates install the next time you open Anarlog."
+msgstr "Downloaded updates install the next time you open Anarlog."
+
+#: src/product/onboarding/view/sections.rs
+msgid "Downloading Apple Speech {percent}%"
+msgstr "Downloading Apple Speech {percent}%"
+
+#: src/platform/tray.rs
+msgid "Downloading..."
+msgstr "Downloading..."
+
+#: src/chat/view.rs
+msgid "Edit summary"
+msgstr "Edit summary"
+
+#: src/product/cloud/teams_view.rs
+msgid "Email domain"
+msgstr "Email domain"
+
+#: src/product/local/developers_view.rs
+msgid "Enabling it uploads a separate server-readable copy of your meeting titles, notes, summaries, participants, action items, and transcripts. Notes kept only on this device aren't uploaded or updated; a copy uploaded before a note moved there can stay until you delete the note or turn this off. Your normal cloud sync stays end-to-end encrypted. Turning it off deletes the server-readable copies."
+msgstr "Enabling it uploads a separate server-readable copy of your meeting titles, notes, summaries, participants, action items, and transcripts. Notes kept only on this device aren't uploaded or updated; a copy uploaded before a note moved there can stay until you delete the note or turn this off. Your normal cloud sync stays end-to-end encrypted. Turning it off deletes the server-readable copies."
+
+#: src/product/sharing/popover.rs
+msgid "Ends the email with \"Made with Anarlog\" and a download link."
+msgstr "Ends the email with \"Made with Anarlog\" and a download link."
+
+#: src/workspace/star_prompt.rs
+msgid "Enjoying Anarlog?"
+msgstr "Enjoying Anarlog?"
+
+#: src/native_events.rs
+msgid "Enter Full Screen"
+msgstr "Enter Full Screen"
+
+#: src/product/account_view.rs
+msgid "Enterprise"
+msgstr "Enterprise"
+
+#: src/native_events.rs
+msgid "Exit Full Screen"
+msgstr "Exit Full Screen"
+
+#: src/product/integrations.rs
+#: src/workspace/automation_runner.rs
+msgid "Failed to load integrations"
+msgstr "Failed to load integrations"
+
+#: src/dictation/overlay.rs
+msgid "Finishing…"
+msgstr "Finishing…"
+
+#: src/workspace/folders_view.rs
+msgid "Folder actions"
+msgstr "Folder actions"
+
+#: src/workspace/folders_view.rs
+msgid "Folder settings"
+msgstr "Folder settings"
+
+#: src/workspace/automations/mod.rs
+msgid "Format CRM update"
+msgstr "Format CRM update"
+
+#: src/product/insights.rs
+msgid "Friday"
+msgstr "Friday"
+
+#: src/workspace/automations/mod.rs
+msgid "Gather the summary, open action items, and attendee emails or names."
+msgstr "Gather the summary, open action items, and attendee emails or names."
+
+#: src/workspace/automations/mod.rs
+msgid "Generate a brief from past notes and CRM context before calendar meetings start."
+msgstr "Generate a brief from past notes and CRM context before calendar meetings start."
+
+#: src/workspace/star_prompt.rs
+msgid "Give us a star on GitHub to let us know."
+msgstr "Give us a star on GitHub to let us know."
+
+#: src/product/local/view.rs
+msgid "Granted"
+msgstr "Granted"
+
+#: src/platform/tray.rs
+msgid "Hide"
+msgstr "Hide"
+
+#: src/native_events.rs
+msgid "Hide Anarlog"
+msgstr "Hide Anarlog"
+
+#: src/chat/tools_view.rs
+msgid "Hide changes"
+msgstr "Hide changes"
+
+#: src/native_events.rs
+msgid "Hide Others"
+msgstr "Hide Others"
+
+#: src/product/pages.rs
+msgid "Hides events without other attendees or a meeting link. Calendar still shows every event."
+msgstr "Hides events without other attendees or a meeting link. Calendar still shows every event."
+
+#: src/workspace/navigation.rs
+#: src/workspace/sidebar.rs
+msgid "Home"
+msgstr "Home"
+
+#: src/workspace/open_note/home.rs
+msgid "If Cloud API is on, a copy it already made can stay on Anarlog's server until you delete the note or turn off Cloud API."
+msgstr "If Cloud API is on, a copy it already made can stay on Anarlog's server until you delete the note or turn off Cloud API."
+
+#: src/product/pages.rs
+msgid "Inactive because automatic recording is disabled."
+msgstr "Inactive because automatic recording is disabled."
+
+#: src/product/pages.rs
+msgid "Inactive because call detection or recording notifications are off."
+msgstr "Inactive because call detection or recording notifications are off."
+
+#: src/product/pages.rs
+msgid "It installs the next time you open Anarlog."
+msgstr "It installs the next time you open Anarlog."
+
+#: src/workspace/open_note/home.rs
+msgid "It stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."
+msgstr "It stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."
+
+#: src/workspace/open_note/home.rs
+msgid "Its recordings and files are deleted from cloud backup first, which can't be undone. The copies on this device stay, and the note moves once that's done. It then stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."
+msgstr "Its recordings and files are deleted from cloud backup first, which can't be undone. The copies on this device stay, and the note moves once that's done. It then stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."
+
+#: src/workspace/open_note/home.rs
+msgid "Keep in Personal"
+msgstr "Keep in Personal"
+
+#: src/workspace/open_note/home.rs
+msgid "Keep on this computer"
+msgstr "Keep on this computer"
+
+#: src/workspace/open_note/home.rs
+msgid "Keep on this Mac"
+msgstr "Keep on this Mac"
+
+#: src/workspace/open_note/home.rs
+msgid "Keep on this PC"
+msgstr "Keep on this PC"
+
+#: src/application/lifecycle.rs
+msgid "Keep Recording"
+msgstr "Keep Recording"
+
+#: src/workspace/open_note/home.rs
+msgid "Keep this note only on this computer?"
+msgstr "Keep this note only on this computer?"
+
+#: src/workspace/open_note/home.rs
+msgid "Keep this note only on this Mac?"
+msgstr "Keep this note only on this Mac?"
+
+#: src/workspace/open_note/home.rs
+msgid "Keep this note only on this PC?"
+msgstr "Keep this note only on this PC?"
+
+#: src/product/pages.rs
+msgid "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation."
+msgstr "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation."
+
+#: src/product/pages.rs
+msgid "Languages"
+msgstr "Languages"
+
+#: src/application/notifications.rs
+msgid "Later"
+msgstr "Later"
+
+#: src/product/navigation.rs
+#: src/product/services.rs
+msgid "Local models"
+msgstr "Local models"
+
+#: src/editor/pane.rs
+msgid "Local only"
+msgstr "Local only"
+
+#: src/workspace/automations/mod.rs
+msgid "Log meeting summaries and action items as notes on matched CRM contacts and deals."
+msgstr "Log meeting summaries and action items as notes on matched CRM contacts and deals."
+
+#: src/workspace/automations/mod.rs
+msgid "Log meeting update to CRM"
+msgstr "Log meeting update to CRM"
+
+#: src/workspace/automations/mod.rs
+msgid "Log note in CRM"
+msgstr "Log note in CRM"
+
+#: src/product/navigation.rs
+msgid "Manage local models"
+msgstr "Manage local models"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Meetings from Apple Calendar"
+msgstr "Meetings from Apple Calendar"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Meetings from Google Calendar"
+msgstr "Meetings from Google Calendar"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Meetings from Outlook"
+msgstr "Meetings from Outlook"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Meetings from this calendar"
+msgstr "Meetings from this calendar"
+
+#: src/product/cloud/teams_view.rs
+msgid "Members on a claimed email domain must sign in with SSO instead of Google, GitHub, or email."
+msgstr "Members on a claimed email domain must sign in with SSO instead of Google, GitHub, or email."
+
+#: src/product/onboarding/view/sections.rs
+msgid "More import options"
+msgstr "More import options"
+
+#: src/workspace/open_note/home.rs
+msgid "Move to Personal"
+msgstr "Move to Personal"
+
+#: src/workspace/open_note/home.rs
+msgid "Moved to Personal."
+msgstr "Moved to Personal."
+
+#: src/workspace/open_note/home.rs
+msgid "Moving to this computer"
+msgstr "Moving to this computer"
+
+#: src/workspace/open_note/home.rs
+msgid "Moving to this Mac"
+msgstr "Moving to this Mac"
+
+#: src/workspace/open_note/home.rs
+msgid "Moving to this PC"
+msgstr "Moving to this PC"
+
+#: src/product/onboarding/view/sections.rs
+msgid "Mute"
+msgstr "Mute"
+
+#: src/product/onboarding/view/sections.rs
+msgid "New accounts start with a free Pro trial for transcripts and summaries."
+msgstr "New accounts start with a free Pro trial for transcripts and summaries."
+
+#: src/product/cloud/note_homes_view.rs
+msgid "New notes"
+msgstr "New notes"
+
+#: src/workspace/automations/view.rs
+msgid "No CRM selected yet."
+msgstr "No CRM selected yet."
+
+#: src/workspace/folders_view.rs
+msgid "No notes"
+msgstr "No notes"
+
+#: src/product/pages.rs
+msgid "No shortcuts match your search."
+msgstr "No shortcuts match your search."
+
+#: src/workspace/series_template_picker.rs
+msgid "No templates found."
+msgstr "No templates found."
+
+#: src/workspace/library.rs
+msgid "No upcoming events"
+msgstr "No upcoming events"
+
+#: src/workspace/library.rs
+msgid "No upcoming meetings"
+msgstr "No upcoming meetings"
+
+#: src/product/local/view.rs
+msgid "Not granted"
+msgstr "Not granted"
+
+#: src/product/providers.rs
+msgid "Not listed for your key"
+msgstr "Not listed for your key"
+
+#: src/workspace/contacts/list.rs
+#: src/workspace/contacts/mod.rs
+#: src/workspace/contacts/person.rs
+msgid "Not me"
+msgstr "Not me"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Not set"
+msgstr "Not set"
+
+#: src/workspace/open_note/home.rs
+msgid "Not synced to your other devices or backed up."
+msgstr "Not synced to your other devices or backed up."
+
+#: src/product/cloud/teams_view.rs
+msgid "Not verified"
+msgstr "Not verified"
+
+#: src/workspace/navigation.rs
+msgid "Note"
+msgstr "Note"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Notes and recordings you start yourself."
+msgstr "Notes and recordings you start yourself."
+
+#: src/product/cloud/sharing.rs
+msgid "Notes kept on this device can't be shared. Move it to Personal first."
+msgstr "Notes kept on this device can't be shared. Move it to Personal first."
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Notes you create inside a folder or its subfolders."
+msgstr "Notes you create inside a folder or its subfolders."
+
+#: src/product/onboarding/view/sections.rs
+msgid "On-device AI uses Apple Speech and Apple Intelligence on this Mac, with no account."
+msgstr "On-device AI uses Apple Speech and Apple Intelligence on this Mac, with no account."
+
+#: src/chat/tools_view.rs
+msgid "Open this summary to see its changes."
+msgstr "Open this summary to see its changes."
+
+#: src/product/onboarding/view/sections.rs
+msgid "Open {pane} in System Settings"
+msgstr "Open {pane} in System Settings"
+
+#: src/workspace/automations/view.rs
+msgid "Past notes only"
+msgstr "Past notes only"
+
+#: src/product/cloud/teams_view.rs
+msgid "Paused: no one joins automatically until you verify a domain."
+msgstr "Paused: no one joins automatically until you verify a domain."
+
+#: src/product/cloud/teams_view.rs
+msgid "People with a confirmed email on a verified domain join this team when they sign in. Billing starts when they join and is prorated for the remaining billing period."
+msgstr "People with a confirmed email on a verified domain join this team when they sign in. Billing starts when they join and is prorated for the remaining billing period."
+
+#: src/product/cloud/teams_view.rs
+msgid "People with a confirmed email on your company's domains join this team when they sign in."
+msgstr "People with a confirmed email on your company's domains join this team when they sign in."
+
+#: src/product/cloud/note_homes_view.rs
+#: src/workspace/open_note/home.rs
+msgid "Personal"
+msgstr "Personal"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Personal notes sync to your devices, end-to-end encrypted, while sync is on. Notes kept only on {device} aren't synced or backed up, though AI, transcription and integrations you've turned on still use them. Changing these doesn't move existing notes."
+msgstr "Personal notes sync to your devices, end-to-end encrypted, while sync is on. Notes kept only on {device} aren't synced or backed up, though AI, transcription and integrations you've turned on still use them. Changing these doesn't move existing notes."
+
+#: src/product/trial.rs
+msgid "Pick a transcription and AI provider in Settings, including ones that process data in the EU."
+msgstr "Pick a transcription and AI provider in Settings, including ones that process data in the EU."
+
+#: src/product/sharing/comments.rs
+msgid "Posting…"
+msgstr "Posting…"
+
+#: src/workspace/automations/mod.rs
+msgid "Pre-meeting brief"
+msgstr "Pre-meeting brief"
+
+#: src/workspace/automations/mod.rs
+msgid "Prepare a pre-meeting brief"
+msgstr "Prepare a pre-meeting brief"
+
+#: src/workspace/automations/mod.rs
+msgid "Prepare pre-meeting briefs"
+msgstr "Prepare pre-meeting briefs"
+
+#: src/dictation/overlay.rs
+msgid "Press {key} to finish"
+msgstr "Press {key} to finish"
+
+#: src/product/trial.rs
+msgid "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it."
+msgstr "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it."
+
+#: src/workspace/automations/mod.rs
+msgid "Pull related past notes and connected CRM deals, notes, and contact info."
+msgstr "Pull related past notes and connected CRM deals, notes, and contact info."
+
+#: src/application/startup.rs
+#: src/native_events.rs
+#: src/platform/tray.rs
+msgid "Quit"
+msgstr "Quit"
+
+#: src/product/pages.rs
+msgid "Quit Anarlog"
+msgstr "Quit Anarlog"
+
+#: src/workspace/automations/view.rs
+msgid "Reconnect {0}"
+msgstr "Reconnect {0}"
+
+#: src/product/pages.rs
+msgid "Record calls automatically in new notes"
+msgstr "Record calls automatically in new notes"
+
+#: src/application/recording_reminder.rs
+msgid "Recording in {0}s"
+msgstr "Recording in {0}s"
+
+#: src/application/notifications.rs
+msgid "Recording saved without a transcript"
+msgstr "Recording saved without a transcript"
+
+#: src/application/meeting_schedule.rs
+msgid "Recording started, but Anarlog could not post the meeting chat disclosure."
+msgstr "Recording started, but Anarlog could not post the meeting chat disclosure."
+
+#: src/application/notifications.rs
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Recording without a transcript"
+msgstr "Recording without a transcript"
+
+#: src/product/cloud/view.rs
+msgid "Refreshing…"
+msgstr "Refreshing…"
+
+#: src/product/navigation.rs
+msgid "Release notes"
+msgstr "Release notes"
+
+#: src/dictation/overlay.rs
+msgid "Release {key} to finish"
+msgstr "Release {key} to finish"
+
+#: src/editor/pane.rs
+msgid "Removal failed"
+msgstr "Removal failed"
+
+#: src/editor/pane.rs
+msgid "Remove attachment from cloud backup"
+msgstr "Remove attachment from cloud backup"
+
+#: src/workspace/open_note/home.rs
+msgid "Remove this note's attachments from cloud backup first."
+msgstr "Remove this note's attachments from cloud backup first."
+
+#: src/product/cloud/teams_view.rs
+msgid "Remove {domain}"
+msgstr "Remove {domain}"
+
+#: src/editor/pane.rs
+msgid "Removing…"
+msgstr "Removing…"
+
+#: src/product/local/developers_view.rs
+msgid "Replace (keep backup)"
+msgstr "Replace (keep backup)"
+
+#: src/native_events.rs
+msgid "Report Bug"
+msgstr "Report Bug"
+
+#: src/product/local/view.rs
+msgid "Request access"
+msgstr "Request access"
+
+#: src/product/pages.rs
+msgid "Restart automatically to install updates"
+msgstr "Restart automatically to install updates"
+
+#: src/platform/tray.rs
+#: src/product/pages.rs
+msgid "Restart to Apply Update"
+msgstr "Restart to Apply Update"
+
+#: src/application/notifications.rs
+msgid "Restarting in {0}s"
+msgstr "Restarting in {0}s"
+
+#: src/editor/transcript.rs
+msgid "Resume listening"
+msgstr "Resume listening"
+
+#: src/chat/tools_view.rs
+msgid "Reverted"
+msgstr "Reverted"
+
+#: src/product/cloud/teams_view.rs
+msgid "Role"
+msgstr "Role"
+
+#: src/workspace/automations/mod.rs
+msgid "Runs automatically ahead of upcoming calendar meetings with attendees."
+msgstr "Runs automatically ahead of upcoming calendar meetings with attendees."
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Same as account"
+msgstr "Same as account"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Same as new notes"
+msgstr "Same as new notes"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Same as parent folder"
+msgstr "Same as parent folder"
+
+#: src/product/insights.rs
+msgid "Saturday"
+msgstr "Saturday"
+
+#: src/workspace/automations/mod.rs
+msgid "Save the brief into the upcoming meeting's empty note before you join."
+msgstr "Save the brief into the upcoming meeting's empty note before you join."
+
+#: src/product/local/mod.rs
+#: src/product/navigation.rs
+msgid "Screen recording (optional)"
+msgstr "Screen recording (optional)"
+
+#: src/product/mod.rs
+msgid "Search shortcuts"
+msgstr "Search shortcuts"
+
+#: src/product/pages.rs
+msgid "Select sound"
+msgstr "Select sound"
+
+#: src/native_events.rs
+msgid "Services"
+msgstr "Services"
+
+#: src/product/onboarding/view/sections.rs
+msgid "Setting up on-device AI…"
+msgstr "Setting up on-device AI…"
+
+#: src/workspace/navigation.rs
+msgid "Shared preview"
+msgstr "Shared preview"
+
+#: src/application/meeting_schedule.rs
+msgid "Shared screen capture needs Screen Recording permission in Settings"
+msgstr "Shared screen capture needs Screen Recording permission in Settings"
+
+#: src/native_events.rs
+msgid "Show All"
+msgstr "Show All"
+
+#: src/chat/tools_view.rs
+msgid "Show changes"
+msgstr "Show changes"
+
+#: src/platform/tray.rs
+msgid "Show events in menu bar"
+msgstr "Show events in menu bar"
+
+#: src/workspace/folders_view.rs
+msgid "Show more"
+msgstr "Show more"
+
+#: src/product/pages.rs
+msgid "Show only meetings in Upcoming"
+msgstr "Show only meetings in Upcoming"
+
+#: src/workspace/automations/view.rs
+msgid "Sign in to continue"
+msgstr "Sign in to continue"
+
+#: src/workspace/open_note/home.rs
+msgid "Some of this note's recordings or files aren't on this device, so it stays in Personal."
+msgstr "Some of this note's recordings or files aren't on this device, so it stays in Personal."
+
+#: src/product/cloud/sharing.rs
+msgid "Some recipients don't have access to this note yet. Invite them, then email the notes."
+msgstr "Some recipients don't have access to this note yet. Invite them, then email the notes."
+
+#: src/workspace/star_prompt.rs
+msgid "Star on GitHub"
+msgstr "Star on GitHub"
+
+#: src/platform/tray.rs
+msgid "Start a new meeting"
+msgstr "Start a new meeting"
+
+#: src/application/lifecycle.rs
+msgid "Stop and Quit"
+msgstr "Stop and Quit"
+
+#: src/application/lifecycle.rs
+msgid "Stop recording and quit? What was recorded is saved."
+msgstr "Stop recording and quit? What was recorded is saved."
+
+#: src/workspace/open_note/home.rs
+msgid "Stop sharing this note first."
+msgstr "Stop sharing this note first."
+
+#: src/native_events.rs
+msgid "Suggest Feature"
+msgstr "Suggest Feature"
+
+#: src/product/navigation.rs
+msgid "Summaries and chat"
+msgstr "Summaries and chat"
+
+#: src/workspace/open_note/summary.rs
+msgid "Summarize anyway"
+msgstr "Summarize anyway"
+
+#: src/workspace/open_note/home.rs
+msgid "Synced to your devices, end-to-end encrypted."
+msgstr "Synced to your devices, end-to-end encrypted."
+
+#: src/workspace/open_note/home.rs
+msgid "Syncs to your devices when Cloud Sync is on."
+msgstr "Syncs to your devices when Cloud Sync is on."
+
+#: src/workspace/navigation.rs
+msgid "Task"
+msgstr "Task"
+
+#: src/application/notifications.rs
+msgid "The rest of the meeting wasn't recorded. The note keeps what was captured."
+msgstr "The rest of the meeting wasn't recorded. The note keeps what was captured."
+
+#: src/chat/tools_view.rs
+msgid "The summary changed after this edit, so its changes can't be shown. Its version history keeps earlier versions."
+msgstr "The summary changed after this edit, so its changes can't be shown. Its version history keeps earlier versions."
+
+#: src/chat/tools_view.rs
+msgid "These changes are no longer available."
+msgstr "These changes are no longer available."
+
+#: src/product/sharing/popover.rs
+msgid "These people will get access to this note: {names}"
+msgstr "These people will get access to this note: {names}"
+
+#: src/product/cloud/note_homes_view.rs
+#: src/workspace/open_note/home.rs
+msgid "This computer"
+msgstr "This computer"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "this computer"
+msgstr "this computer"
+
+#: src/chat/tools_view.rs
+msgid "This edit has no visible changes to show."
+msgstr "This edit has no visible changes to show."
+
+#: src/workspace/contacts/list.rs
+#: src/workspace/contacts/mod.rs
+#: src/workspace/contacts/person.rs
+msgid "This is me"
+msgstr "This is me"
+
+#: src/product/cloud/note_homes_view.rs
+#: src/workspace/open_note/home.rs
+msgid "This Mac"
+msgstr "This Mac"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "this Mac"
+msgstr "this Mac"
+
+#: src/workspace/open_note/summary.rs
+msgid "This meeting was too short for an automatic summary."
+msgstr "This meeting was too short for an automatic summary."
+
+#: src/workspace/open_note/home.rs
+msgid "This note stays in Personal."
+msgstr "This note stays in Personal."
+
+#: src/workspace/open_note/home.rs
+msgid "This note stays in Personal. Backup is back on for its files, and any already deleted upload again."
+msgstr "This note stays in Personal. Backup is back on for its files, and any already deleted upload again."
+
+#: src/product/cloud/note_homes_view.rs
+#: src/workspace/open_note/home.rs
+msgid "This PC"
+msgstr "This PC"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "this PC"
+msgstr "this PC"
+
+#: src/product/insights.rs
+msgid "Thursday"
+msgstr "Thursday"
+
+#: src/product/navigation.rs
+msgid "Todo"
+msgstr "Todo"
+
+#: src/editor/transcript.rs
+msgid "Transcribe now"
+msgstr "Transcribe now"
+
+#: src/editor/transcript.rs
+msgid "Transcribe this audio, or upload a transcript file."
+msgstr "Transcribe this audio, or upload a transcript file."
+
+#: src/product/trial.rs
+msgid "Transcription and summaries run on this Mac, so nothing is sent out for processing. You pick and download the on-device models next."
+msgstr "Transcription and summaries run on this Mac, so nothing is sent out for processing. You pick and download the on-device models next."
+
+#: src/meeting/config.rs
+msgid "Transcription isn't set up. Choose a provider in Settings."
+msgstr "Transcription isn't set up. Choose a provider in Settings."
+
+#: src/product/insights.rs
+msgid "Tuesday"
+msgstr "Tuesday"
+
+#: src/product/onboarding/view/sections.rs
+msgid "Unmute"
+msgstr "Unmute"
+
+#: src/workspace/library.rs
+#: src/workspace/timeline.rs
+msgid "Upcoming"
+msgstr "Upcoming"
+
+#: src/workspace/automations/mod.rs
+msgid "Update CRM"
+msgstr "Update CRM"
+
+#: src/workspace/automations/mod.rs
+msgid "Update CRM after meetings"
+msgstr "Update CRM after meetings"
+
+#: src/chat/tools_view.rs
+msgid "Updated"
+msgstr "Updated"
+
+#: src/application/notifications.rs
+msgid "Updated to Anarlog {0}"
+msgstr "Updated to Anarlog {0}"
+
+#: src/product/providers.rs
+msgid "Use Intelligence key"
+msgstr "Use Intelligence key"
+
+#: src/product/trial.rs
+msgid "Use my own provider"
+msgstr "Use my own provider"
+
+#: src/product/onboarding/view/sections.rs
+msgid "Use on-device AI"
+msgstr "Use on-device AI"
+
+#: src/product/onboarding/view/sections.rs
+msgid "Using on-device AI"
+msgstr "Using on-device AI"
+
+#: src/product/cloud/teams_view.rs
+msgid "Value"
+msgstr "Value"
+
+#: src/product/cloud/teams_view.rs
+msgid "Verified"
+msgstr "Verified"
+
+#: src/product/cloud/teams_view.rs
+msgid "Verify"
+msgstr "Verify"
+
+#: src/product/cloud/teams_view.rs
+msgid "Verify {domain}"
+msgstr "Verify {domain}"
+
+#: src/product/cloud/teams_view.rs
+msgid "Waiting for DNS"
+msgstr "Waiting for DNS"
+
+#: src/workspace/open_note/home.rs
+msgid "Waiting for its files to leave cloud backup."
+msgstr "Waiting for its files to leave cloud backup."
+
+#: src/product/insights.rs
+msgid "Wednesday"
+msgstr "Wednesday"
+
+#: src/workspace/navigation.rs
+msgid "Welcome"
+msgstr "Welcome"
+
+#: src/product/pages.rs
+msgid "When an update is ready, Anarlog restarts after a 30-second countdown you can cancel. It waits for meetings to end."
+msgstr "When an update is ready, Anarlog restarts after a 30-second countdown you can cancel. It waits for meetings to end."
+
+#: src/product/pages.rs
+msgid "When another app uses the microphone, you have 5 seconds to cancel before recording starts."
+msgstr "When another app uses the microphone, you have 5 seconds to cancel before recording starts."
+
+#: src/workspace/automations/view.rs
+msgid "When to generate"
+msgstr "When to generate"
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Where notes are kept"
+msgstr "Where notes are kept"
+
+#: src/product/trial.rs
+msgid "Where should your meetings be processed?"
+msgstr "Where should your meetings be processed?"
+
+#: src/native_events.rs
+msgid "Window"
+msgstr "Window"
+
+#: src/workspace/open_note/header.rs
+msgid "with"
+msgstr "with"
+
+#: src/product/cloud/view.rs
+#: src/product/local/view.rs
+msgid "Working…"
+msgstr "Working…"
+
+#: src/workspace/automations/mod.rs
+msgid "Write to empty note"
+msgstr "Write to empty note"
+
+#: src/product/trial.rs
+msgid "You can change this later in Settings."
+msgstr "You can change this later in Settings."
+
+#: src/product/cloud/sharing.rs
+msgid "You've reached today's email limit. Try again tomorrow."
+msgstr "You've reached today's email limit. Try again tomorrow."
+
+#: src/meeting/config.rs
+msgid "Your on-device transcription model isn't downloaded yet. Download it in Settings."
+msgstr "Your on-device transcription model isn't downloaded yet. Download it in Settings."
+
+#: src/product/cloud/note_homes_view.rs
+msgid "Your plan doesn't include sync. Notes kept only on {device} aren't synced or backed up. You can set new notes back to Personal; this doesn't turn on sync or move existing notes."
+msgstr "Your plan doesn't include sync. Notes kept only on {device} aren't synced or backed up. You can set new notes back to Personal; this doesn't turn on sync or move existing notes."
+
+#: src/meeting/config.rs
+msgid "Your transcription provider needs an API key. Add it in Settings."
+msgstr "Your transcription provider needs an API key. Add it in Settings."
+
+#: src/native_events.rs
+msgid "Zoom"
+msgstr "Zoom"
+
+#: src/native_events.rs
+msgid "Zoom In"
+msgstr "Zoom In"
+
+#: src/native_events.rs
+msgid "Zoom Out"
+msgstr "Zoom Out"
+
+#: src/product/cloud/teams_view.rs
+msgid "{0} is verified."
+msgstr "{0} is verified."
+
+#: src/workspace/automations/view.rs
+msgid "{0} minutes before start"
+msgstr "{0} minutes before start"
+
+#: src/meeting/schedule/auto_stop.rs
+#: src/platform/notifications.rs
+msgid "Anarlog will stop listening in {seconds} seconds."
+msgstr "Anarlog will stop listening in {seconds} seconds."
+
+#: src/meeting/config.rs
+msgid "{0} The audio is saved, so you can transcribe it after the meeting."
+msgstr "{0} The audio is saved, so you can transcribe it after the meeting."
+
+#: src/product/services.rs
+msgid "Export meeting"
+msgstr "Export meeting"
+
+#: src/meeting/schedule/capture.rs
+msgid "Meeting chat capture needs the desktop accessibility bus"
+msgstr "Meeting chat capture needs the desktop accessibility bus"
+
+#: src/product/services.rs
+msgid "Share meeting"
+msgstr "Share meeting"
+
+#: src/application/meeting_schedule.rs
+msgid "A participant declined recording. Anarlog stopped listening."
+msgstr "A participant declined recording. Anarlog stopped listening."
+
+#: src/application/account_refresh.rs
+msgid "Account refresh: {error}"
+msgstr "Account refresh: {error}"
+
+#: src/application.rs
+msgid "Anarlog retries after an update, or you can discard its unrecovered audio."
+msgstr "Anarlog retries after an update, or you can discard its unrecovered audio."
+
+#: src/application.rs
+msgid "Anarlog retries at the next launch, or you can discard its unrecovered audio."
+msgstr "Anarlog retries at the next launch, or you can discard its unrecovered audio."
+
+#: src/workspace/shell.rs
+msgid "Calendar events failed: {error}"
+msgstr "Calendar events failed: {error}"
+
+#: src/workspace/automations/view.rs
+msgid "Choosing a Google Drive folder is not available in this app yet"
+msgstr "Choosing a Google Drive folder is not available in this app yet"
+
+#: src/product/account_view.rs
+msgid "Cloud sign-in needs VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY at build or run time."
+msgstr "Cloud sign-in needs VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY at build or run time."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Could not add participant: {error}"
+msgstr "Could not add participant: {error}"
+
+#: src/workspace/shell.rs
+msgid "Could not delete event: {error}"
+msgstr "Could not delete event: {error}"
+
+#: src/workspace/shell.rs
+msgid "Could not move the note: {error}"
+msgstr "Could not move the note: {error}"
+
+#: src/workspace/shell.rs
+msgid "Could not open event: {error}"
+msgstr "Could not open event: {error}"
+
+#: src/workspace/shell.rs
+msgid "Could not open the destination. The current tab is unchanged."
+msgstr "Could not open the destination. The current tab is unchanged."
+
+#: src/workspace/shell.rs
+msgid "Could not open the isolated library: {error}"
+msgstr "Could not open the isolated library: {error}"
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Could not remove participant: {error}"
+msgstr "Could not remove participant: {error}"
+
+#: src/workspace/contacts/mod.rs
+msgid "Could not save the contact: {error}"
+msgstr "Could not save the contact: {error}"
+
+#: src/workspace/templates_view.rs
+msgid "Could not save the template: {error}"
+msgstr "Could not save the template: {error}"
+
+#: src/workspace/undo_delete.rs
+msgid "Could not save this note's latest edits, so it was not deleted."
+msgstr "Could not save this note's latest edits, so it was not deleted."
+
+#: src/workspace/shell.rs
+msgid "Could not show note folder: {error}"
+msgstr "Could not show note folder: {error}"
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Could not update default template: {error}"
+msgstr "Could not update default template: {error}"
+
+#: src/workspace/templates_view.rs
+msgid "Could not update templates: {error}"
+msgstr "Could not update templates: {error}"
+
+#: src/meeting/schedule/auto_stop.rs
+msgid "Did your meeting end?"
+msgstr "Did your meeting end?"
+
+#: src/editor/transcript.rs
+msgid "Draft copied to clipboard"
+msgstr "Draft copied to clipboard"
+
+#: src/application/lifecycle.rs
+msgid "Failed to check for updates: {error}"
+msgstr "Failed to check for updates: {error}"
+
+#: src/application/lifecycle.rs
+msgid "Failed to download update: {error}"
+msgstr "Failed to download update: {error}"
+
+#: src/application/lifecycle.rs
+msgid "Failed to install update: {error}"
+msgstr "Failed to install update: {error}"
+
+#: src/application/automation.rs
+#: src/application/lifecycle.rs
+msgid "Finish pending work before starting capture."
+msgstr "Finish pending work before starting capture."
+
+#: src/workspace/shell.rs
+msgid "Finish resolving or restoring this note before changing tabs."
+msgstr "Finish resolving or restoring this note before changing tabs."
+
+#: src/workspace/shell.rs
+msgid "Finish resolving or restoring this note before deleting it."
+msgstr "Finish resolving or restoring this note before deleting it."
+
+#: src/meeting/automation/notify.rs
+msgid "Ignore it"
+msgstr "Ignore it"
+
+#: src/meeting/automation/notify.rs
+msgid "Ignore them"
+msgstr "Ignore them"
+
+#: src/chat/composer.rs
+msgid "Images must be 8 MB or smaller."
+msgstr "Images must be 8 MB or smaller."
+
+#: src/application/lock.rs
+msgid "Interrupted recording recovery failed: {error}"
+msgstr "Interrupted recording recovery failed: {error}"
+
+#: src/workspace/shell.rs
+msgid "Library refresh failed: {error}. Previous notes retained."
+msgstr "Library refresh failed: {error}. Previous notes retained."
+
+#: src/workspace/shell.rs
+msgid "Library watch failed: {error}"
+msgstr "Library watch failed: {error}"
+
+#: src/workspace/open_note.rs
+msgid "Memo copied to clipboard"
+msgstr "Memo copied to clipboard"
+
+#: src/product/cloud/device_approval_view.rs
+msgid "New device approved"
+msgstr "New device approved"
+
+#: src/workspace/undo_delete.rs
+msgid "Note deleted, but its shared link could not be removed."
+msgstr "Note deleted, but its shared link could not be removed."
+
+#: src/application/lifecycle.rs
+#: src/workspace/shell.rs
+msgid "Note not created: {error}"
+msgstr "Note not created: {error}"
+
+#: src/application/recording_reminder.rs
+msgid "Recording check timed out. Click Record to start manually."
+msgstr "Recording check timed out. Click Record to start manually."
+
+#: src/workspace/shell.rs
+msgid "Save or restore unsaved edits before closing or changing tabs."
+msgstr "Save or restore unsaved edits before closing or changing tabs."
+
+#: src/workspace/shell.rs
+msgid "Stop recording and finish saving before closing the window."
+msgstr "Stop recording and finish saving before closing the window."
+
+#: src/workspace/shell.rs
+msgid "Stop the recording before moving this note."
+msgstr "Stop the recording before moving this note."
+
+#: src/application.rs
+msgid "The interrupted recording could not be discarded: {error}"
+msgstr "The interrupted recording could not be discarded: {error}"
+
+#: src/application.rs
+msgid "The interrupted recording in “{title}” could not be recovered"
+msgstr "The interrupted recording in “{title}” could not be recovered"
+
+#: src/application/lifecycle.rs
+msgid "There are currently no updates available."
+msgstr "There are currently no updates available."
+
+#: src/workspace/shell.rs
+msgid "This link scheme is not supported by the native preview."
+msgstr "This link scheme is not supported by the native preview."
+
+#: src/product/cloud/device_approval_view.rs
+msgid "This request changed. Start again on the new device."
+msgstr "This request changed. Start again on the new device."
+
+#: src/product/pages.rs
+msgid "This shortcut is already used for dictation. Choose another shortcut."
+msgstr "This shortcut is already used for dictation. Choose another shortcut."
+
+#: src/product/pages.rs
+msgid "This shortcut is already used for meeting recording. Choose another shortcut."
+msgstr "This shortcut is already used for meeting recording. Choose another shortcut."
+
+#: src/editor/transcript.rs
+msgid "Transcript cleared"
+msgstr "Transcript cleared"
+
+#: src/editor/transcript.rs
+msgid "Transcript copied to clipboard"
+msgstr "Transcript copied to clipboard"
+
+#: src/application/lifecycle.rs
+msgid "Update Available"
+msgstr "Update Available"
+
+#: src/application/lifecycle.rs
+msgid "Update Check Failed"
+msgstr "Update Check Failed"
+
+#: src/application/lifecycle.rs
+msgid "Update Failed"
+msgstr "Update Failed"
+
+#: src/application/lifecycle.rs
+msgid "Update v{version} is available!"
+msgstr "Update v{version} is available!"
+
+#: src/meeting/upload.rs
+msgid "Using a batch transcription provider"
+msgstr "Using a batch transcription provider"
+
+#: src/workspace/shell.rs
+msgid "Wait for the recording to finish saving before moving this note."
+msgstr "Wait for the recording to finish saving before moving this note."
+
+#: src/meeting/automation/notify.rs
+msgid "Yes"
+msgstr "Yes"
+
+#: src/meeting/automation/notify.rs
+msgid "Your Anarlog data is ready on this device."
+msgstr "Your Anarlog data is ready on this device."
+
+#: src/product/local/developers_view.rs
+msgid "{command} replaced; previous file kept at {path}"
+msgstr "{command} replaced; previous file kept at {path}"
+
+#: src/product/local/developers_view.rs
+msgid "{message} Previous file kept at {path}."
+msgstr "{message} Previous file kept at {path}."
+
+#: src/dictation/transcribe.rs
+msgid "{model} is not available for batch transcription. Using Pro cloud transcription instead."
+msgstr "{model} is not available for batch transcription. Using Pro cloud transcription instead."
+
+#: src/dictation/transcribe.rs
+msgid "{model} is not available for batch transcription. Using Soniqo batch transcription instead."
+msgstr "{model} is not available for batch transcription. Using Soniqo batch transcription instead."
+
+#: src/dictation/transcribe.rs
+msgid "{model} is not available for batch transcription. Using on-device transcription instead."
+msgstr "{model} is not available for batch transcription. Using on-device transcription instead."
+
+#: src/workspace/open_note.rs
+msgid "{title} copied to clipboard"
+msgstr "{title} copied to clipboard"
+
+#: src/main.rs
+msgid "Anarlog can't open your notes yet"
+msgstr "Anarlog can't open your notes yet"
+
+#: src/application/lifecycle.rs
+msgid "App Name: {name}"
+msgstr "App Name: {name}"
+
+#: src/application/lifecycle.rs
+msgid "App Version: {version}"
+msgstr "App Version: {version}"
+
+#: src/platform/updater/deb.rs
+msgid "Authentication Required"
+msgstr "Authentication Required"
+
+#: src/platform/updater/deb.rs
+msgid "Enter your password to install the update:"
+msgstr "Enter your password to install the update:"
+
+#: src/platform/notifications.rs
+msgid "Started"
+msgstr "Started"
+
+#: src/platform/notifications.rs
+msgid "Starting soon"
+msgstr "Starting soon"
+
+#: src/platform/notifications.rs
+msgid "Begins in {time}"
+msgstr "Begins in {time}"
+
+#: src/platform/notifications.rs
+msgid "Create New Note..."
+msgstr "Create New Note..."
+
+#: src/platform/notifications.rs
+msgid "Invitee Time Zone:"
+msgstr "Invitee Time Zone:"
+
+#: src/platform/notifications.rs
+msgid "Options"
+msgstr "Options"
+
+#: src/platform/notifications.rs
+msgid "Show less"
+msgstr "Show less"
+
+#: src/platform/notifications.rs
+msgid "What:"
+msgstr "What:"
+
+#: src/platform/notifications.rs
+msgid "Where:"
+msgstr "Where:"
+
+#: src/platform/notifications.rs
+msgid "Who:"
+msgstr "Who:"
