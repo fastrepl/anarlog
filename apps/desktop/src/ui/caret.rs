@@ -1,6 +1,8 @@
 use std::time::Duration;
 
-use gpui::{App, AppContext, Context, Entity, FocusHandle, Subscription, Task, Window};
+use gpui::{
+    App, AppContext, Bounds, Context, Entity, FocusHandle, Pixels, Subscription, Task, Window,
+};
 
 pub struct Caret {
     focus: FocusHandle,
@@ -8,6 +10,7 @@ pub struct Caret {
     active: bool,
     visible: bool,
     timer: Option<Task<()>>,
+    reported: Option<(Bounds<Pixels>, f32)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -23,9 +26,13 @@ impl Caret {
             active: false,
             visible: false,
             timer: None,
+            reported: None,
             _subscriptions: vec![
                 cx.on_focus(focus, window, Self::sync),
-                cx.on_blur(focus, window, Self::sync),
+                cx.on_blur(focus, window, |caret, window, cx| {
+                    caret.reported = None;
+                    caret.sync(window, cx);
+                }),
                 cx.observe_window_activation(window, Self::sync),
             ],
         });
@@ -74,6 +81,20 @@ impl Caret {
             }
         }));
         cx.notify();
+    }
+
+    pub fn report(&mut self, caret: Bounds<Pixels>, viewport: Bounds<Pixels>, window: &Window) {
+        if !window.is_window_active() || !self.focus.is_focused(window) {
+            return;
+        }
+        let visible = caret.bottom() > viewport.top() && caret.top() < viewport.bottom();
+        let caret = visible.then(|| (caret, window.scale_factor()));
+        if self.reported != caret {
+            self.reported = caret;
+            if visible {
+                window.invalidate_character_coordinates();
+            }
+        }
     }
 
     pub fn visible(&self, window: &Window) -> bool {

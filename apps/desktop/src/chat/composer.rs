@@ -1490,7 +1490,17 @@ impl Render for Composer {
                             )),
                             cx,
                         );
-                        reveal.update(cx, |this, _| this.reveal_caret(window));
+                        reveal.update(cx, |this, cx| {
+                            this.reveal_caret(window);
+                            if let Some(position) = this.caret_bounds(this.model.selection.head)
+                                && let Some(caret) = &this.caret
+                            {
+                                let viewport = this.scroll.bounds();
+                                caret.update(cx, |caret, _| {
+                                    caret.report(position, viewport, window)
+                                });
+                            }
+                        });
                     },
                 )
                 .absolute()
@@ -1801,6 +1811,36 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         composer.read_with(cx, |composer, _| assert!(!composer.has_content()));
+    }
+
+    #[gpui::test]
+    fn the_input_method_follows_the_composer_caret_once_per_move(cx: &mut gpui::TestAppContext) {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (composer, cx) = cx.add_window_view(|_, cx| Composer::new(runtime.clone(), cx));
+        composer.update(cx, |composer, cx| composer.insert_text("synthetic", cx));
+        let reports = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+                window.simulate_next_frame(cx)
+            })
+        };
+        cx.update(|window, cx| {
+            window.activate_window();
+            composer.read(cx).focus_handle(cx).focus(window, cx);
+        });
+        cx.run_until_parked();
+        reports(cx);
+        assert_eq!(reports(cx), 0);
+        cx.simulate_keystrokes("left");
+        assert_eq!(reports(cx), 1);
+        assert_eq!(reports(cx), 0);
     }
 
     #[cfg(not(target_os = "macos"))]
