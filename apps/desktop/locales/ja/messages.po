@@ -37,6 +37,10 @@ msgstr "ラベルを保存できませんでした。"
 msgid "Edit label"
 msgstr "ラベルを編集"
 
+#: src/workspace/open_note/summary.rs
+msgid "Finalizing transcript..."
+msgstr "文字起こしを仕上げ中..."
+
 #: src/product/pages.rs
 msgid "Full width"
 msgstr "全幅表示"
@@ -129,6 +133,10 @@ msgstr "このフォルダを共有"
 msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
 msgstr "すでに契約しているプランでサインインします。利用分はそのプランの上限にカウントされます。"
 
+#: src/meeting/upload.rs
+msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
+msgstr "一部の音声が、ご利用の文字起こしプロバイダーにすでに送信されている可能性があるため、ご自身で再試行しない限り、Anarlogがその音声を再送信することはありません。"
+
 #: src/product/pages.rs
 msgid "Stretch note content across the window instead of matching the Ask anything bar."
 msgstr "ノートの内容を「何でも聞いてください」バーの幅に合わせず、ウインドウの幅いっぱいに表示します。"
@@ -140,6 +148,10 @@ msgstr "サブスクリプション"
 #: src/product/providers.rs
 msgid "Subscriptions"
 msgstr "サブスクリプション"
+
+#: src/meeting/upload.rs
+msgid "Transcription stopped"
+msgstr "文字起こしが停止しました"
 
 #. placeholder {0}: group.sessionIds.length
 #: src/sidebar/toast/undo-delete-toast.tsx
@@ -241,11 +253,11 @@ msgstr "残り{remaining}日"
 
 #: src/workspace/open_note/meeting_info.rs
 msgid "{time} AM"
-msgstr ""
+msgstr "午前{time}"
 
 #: src/workspace/open_note/meeting_info.rs
 msgid "{time} PM"
-msgstr ""
+msgstr "午後{time}"
 
 #: src/sidebar/toast/undo-delete-toast.tsx
 msgid "{title} deleted"
@@ -295,6 +307,10 @@ msgstr "1件のレコードがアプリのアップデートを待っていま�
 #: src/settings/general/audio-settings.tsx
 msgid "1 week"
 msgstr "1週間"
+
+#: src/workspace/library.rs
+msgid "1:1"
+msgstr "1対1のミーティング"
 
 #: src/settings/general/audio-settings.tsx
 msgid "3 days"
@@ -680,10 +696,6 @@ msgstr "別のデバイスでも編集されました"
 msgid "Always on Top"
 msgstr "常に手前に表示"
 
-#: src/product/pages.rs
-msgid "An hour before a meeting, writes a short brief from related earlier notes, such as past meetings with the same people or the same recurring series. Your AI model receives the meeting's details and those notes."
-msgstr "会議の1時間前に、同じ参加者との過去の会議や同じ定例会議など、関連する以前のノートから短いブリーフィングを作成します。会議の詳細とそれらのノートは、お使いのAIモデルに送信されます。"
-
 #: src/shared/control.tsx
 msgid "An unexpected error occurred."
 msgstr "予期しないエラーが発生しました。"
@@ -754,6 +766,10 @@ msgstr "Anarlogはロックされています"
 #: src/services/camera-guidance.tsx
 msgid "Anarlog left {app}'s blur or background on because it couldn't confirm Anarlog Camera hides your room yet."
 msgstr "Anarlog Cameraで部屋が隠れていることをまだ確認できないため、Anarlogは{app}のぼかしや背景をオンのままにしています。"
+
+#: src/application.rs
+msgid "Anarlog locked before recording started. Press Record again."
+msgstr "録音が始まる前にAnarlogがロックされました。もう一度「録音」をクリックしてください。"
 
 #: src/session-sharing/access-management.tsx
 msgid "Anarlog member"
@@ -1281,7 +1297,7 @@ msgstr "Google ドライブのフォルダを選択"
 
 #: src/templates/auto-form.tsx
 msgid "Choose how Auto structures and styles your summaries."
-msgstr "「自動」テンプレートで作成する要約の構成とスタイルを選択します。"
+msgstr "自動テンプレートで作成する要約の構成とスタイルを選択します。"
 
 #: src/sidebar/settings-nav-groups.ts
 msgid "Choose how long recordings stay on this device."
@@ -1895,6 +1911,10 @@ msgstr "現在のデフォルト"
 msgid "Current domain"
 msgstr "現在のドメイン"
 
+#: src/workspace/library.rs
+msgid "Customer call"
+msgstr "顧客との通話"
+
 #: src/templates/template-sidebar.tsx
 msgid "Customized"
 msgstr "カスタマイズ済み"
@@ -2009,6 +2029,14 @@ msgstr "この予定を削除"
 msgid "Delete workspace"
 msgstr "ワークスペースを削除"
 
+#: src/workspace/undo_delete.rs
+msgid "Deleted {0} notes"
+msgstr "{0}件のノートを削除しました"
+
+#: src/workspace/undo_delete.rs
+msgid "Deleted 1 note"
+msgstr "1件のノートを削除しました"
+
 #: src/settings/team/index.tsx
 msgid "Deleting removes the workspace for everyone. Transfer ownership first if you only want to leave."
 msgstr "削除すると、すべてのメンバーからワークスペースが削除されます。退出だけをしたい場合は、先にオーナー権限を譲渡してください。"
@@ -2020,6 +2048,10 @@ msgstr "拒否"
 #: src/templates/template-form.tsx
 msgid "Describe the template purpose..."
 msgstr "テンプレートの用途を説明..."
+
+#: src/workspace/library.rs
+msgid "Design review"
+msgstr "デザインレビュー"
 
 #: src/settings/general/notification.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -2823,6 +2855,10 @@ msgstr "インストール済み"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Intelligence"
 msgstr "AI"
+
+#: src/workspace/library.rs
+msgid "Interview"
+msgstr "面接・インタビュー"
 
 #: src/session-sharing/access-management.tsx
 #: src/settings/team/index.tsx
@@ -4022,6 +4058,10 @@ msgstr "プランとお支払い"
 msgid "Plan limits"
 msgstr "プランの上限"
 
+#: src/workspace/library.rs
+msgid "Planning"
+msgstr "計画の打ち合わせ"
+
 #: src/settings/general/billing.tsx
 msgid "Plans"
 msgstr "プラン"
@@ -4066,6 +4106,14 @@ msgstr "会議前にブリーフィングを準備"
 #: src/workspace/open_note/brief.rs
 msgid "Preparing a brief…"
 msgstr "ブリーフィングを準備中…"
+
+#: src/workspace/open_note/summary.rs
+msgid "Preparing summary..."
+msgstr "要約を準備中..."
+
+#: src/workspace/library.rs
+msgid "Presentation"
+msgstr "プレゼンテーション"
 
 #: src/settings/dictation-shortcut.tsx
 msgid "Press shortcut…"
@@ -4246,6 +4294,10 @@ msgstr "予定された会議を自動的に録音"
 msgid "Recording"
 msgstr "録音"
 
+#: src/workspace/shell.rs
+msgid "Recording didn't start. The new note wasn't ready yet."
+msgstr "録音が始まりませんでした。新しいノートの準備がまだできていませんでした。"
+
 #: src/session/components/note-input/transcript/actions.ts
 #: src/session/components/outer-header/overflow/index.tsx
 msgid "Recording not found. It may have been deleted."
@@ -4399,11 +4451,11 @@ msgstr "アクセスをリクエスト"
 
 #: src/settings/team/index.tsx
 msgid "Request ownership transfer?"
-msgstr "オーナー権限の譲渡をリクエストしますか？"
+msgstr "オーナー権限の譲渡を申し出ますか？"
 
 #: src/settings/team/index.tsx
 msgid "Request transfer"
-msgstr "譲渡をリクエスト"
+msgstr "譲渡を申し出る"
 
 #. placeholder {0}: capabilityLabels[entry.capability].toLowerCase()
 #: src/session-sharing/access-management.tsx
@@ -5463,6 +5515,10 @@ msgstr "チームライブラリ"
 msgid "Team seats"
 msgstr "チームのシート"
 
+#: src/workspace/library.rs
+msgid "Team sync"
+msgstr "チームの進捗共有"
+
 #: src/settings/team/index.tsx
 msgid "teammate@company.com"
 msgstr "teammate@company.com"
@@ -5617,6 +5673,10 @@ msgstr "文字起こし中…"
 #: src/settings/automations/markdown-export-options.tsx
 msgid "Transcript"
 msgstr "文字起こし"
+
+#: src/workspace/open_note/summary.rs
+msgid "Transcript is still being written."
+msgstr "文字起こしはまだ書き込み中です。"
 
 #: src/workspace/open_note/summary.rs
 msgid "Transcript too short to summarize ({characters}/{minimum} characters minimum)"
@@ -6081,6 +6141,10 @@ msgstr "{version}の新機能"
 #: src/settings/general/camera-watermark.tsx
 msgid "When Anarlog records a call in {switchApps}, switch its camera to Anarlog Camera."
 msgstr "Anarlogが{switchApps}の通話を録音するとき、そのアプリのカメラをAnarlog Cameraに切り替えます。"
+
+#: src/product/pages.rs
+msgid "When you open an upcoming meeting, or an hour before it starts, writes a short brief from related earlier notes, such as past meetings with the same people or the same recurring series. Your AI model receives the meeting's details and those notes."
+msgstr "今後の会議を開いたとき、または開始の1時間前に、同じ参加者との過去の会議や同じ定例会議など、関連する以前のノートから短いブリーフィングを作成します。会議の詳細とそれらのノートは、お使いのAIモデルに送信されます。"
 
 #: src/billing/trial-payment-reminder-dialog.tsx
 msgid "When they start their free trial, yours gets one more month. Up to 3 friends."
@@ -10926,7 +10990,7 @@ msgstr "はい"
 
 #: src/meeting/subscription/chatgpt_plan.rs
 msgid "You signed in with a different ChatGPT account than the one you picked, so nothing changed. Choose Use another account to add it. {message}"
-msgstr "選択したものとは別のChatGPTアカウントでサインインしたため、何も変更されていません。そのアカウントを追加するには「別のアカウントを使用」を選択してください。{message}"
+msgstr "選択したものとは別のChatGPTアカウントでサインインしたため、何も変更されていません。そのアカウントを追加するには、別のアカウントを使用するオプションを選択してください。{message}"
 
 #: src/product/cloud/sharing.rs
 msgid "You've reached today's email limit. Try again tomorrow."
@@ -11063,3 +11127,19 @@ msgstr "{provider}での文字起こしが{seconds}秒後にタイムアウト�
 #: src/workspace/open_note.rs
 msgid "{title} copied to clipboard"
 msgstr "{title}をクリップボードにコピーしました"
+
+#: src/meeting/litellm.rs
+msgid "Add your LiteLLM gateway in Settings → Intelligence."
+msgstr "「設定」→「AI」でLiteLLMゲートウェイを追加してください。"
+
+#: src/application/startup.rs
+msgid "Email {name}"
+msgstr "{name}にメールを送信"
+
+#: src/meeting/openrouter.rs
+msgid "Voice shares the Intelligence OpenRouter key only with openrouter.ai, eu.openrouter.ai or us.openrouter.ai. Enter a separate key for Voice in Settings → Voice."
+msgstr "「音声」で「AI」のOpenRouterキーを共用できるのは、接続先がopenrouter.ai、eu.openrouter.ai、us.openrouter.aiの場合のみです。「設定」→「音声」で音声用の別のキーを入力してください。"
+
+#: src/meeting/antigravity.rs
+msgid "Your IT administrator turned off Google Antigravity."
+msgstr "IT管理者によってGoogle Antigravityがオフにされています。"
