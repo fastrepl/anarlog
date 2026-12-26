@@ -118,7 +118,7 @@ pub struct ApplicationView {
     welcome_demo: Option<(SessionId, desktop_runtime::CancellationToken)>,
     main_window_active: bool,
     pending_floating_bar: Option<gpui::Task<()>>,
-    pending_starts: Vec<SessionId>,
+    pending_starts: Vec<(SessionId, bool)>,
     floating_pinned_session: Option<SessionId>,
     automation: Entity<crate::meeting::automation::MeetingAutomation>,
     recording_reminder: recording_reminder::Reminder,
@@ -355,12 +355,12 @@ impl ApplicationView {
             cx.observe_global::<lock::AppLock>({
                 let mut seen = lock::times_gated(cx);
                 move |this, cx| {
-                    this.sync_recording_reminder(cx);
                     let times = lock::times_gated(cx);
                     if times > seen {
                         this.cancel_pending_start(cx);
                     }
                     seen = times;
+                    this.sync_recording_reminder(cx);
                 }
             }),
             cx.observe_global::<crate::platform::context_menu::NativeMenu>(|this, cx| {
@@ -2110,14 +2110,15 @@ impl ApplicationView {
             return;
         };
         if let Some(session) = &started {
-            self.pending_starts.push(session.clone());
+            self.pending_starts.push((session.clone(), true));
             toasts::dismiss(RECORDING_MISSED, cx);
         }
         cx.spawn(async move |this, cx| {
             let result = host::acknowledged(reply).await;
             let _ = this.update(cx, |this, cx| {
                 if let Some(session) = &started {
-                    if let Some(index) = this.pending_starts.iter().position(|s| s == session) {
+                    if let Some(index) = this.pending_starts.iter().position(|(s, _)| s == session)
+                    {
                         this.pending_starts.remove(index);
                     }
                     this.start_answered(session, cx);
@@ -2141,9 +2142,9 @@ impl ApplicationView {
         let unsent = self
             .workspace
             .update(cx, |workspace, cx| workspace.cancel_unsent_start(cx));
-        let mut cancelled = unsent;
+        let mut cancelled = unsent || self.recording_reminder_pressed();
         if let Some(services) = &self.services {
-            for session in &self.pending_starts {
+            for (session, _) in self.pending_starts.iter().filter(|(_, manual)| *manual) {
                 cancelled |= services.capture.cancel_start(session);
             }
         }
@@ -4622,12 +4623,13 @@ mod attachment_pause_tests {
 
     fn install_capture(
         app: &PauseTestApp,
-        gate: Option<oneshot::Receiver<()>>,
+        gates: impl IntoIterator<Item = oneshot::Receiver<()>>,
         cx: &mut gpui::TestAppContext,
     ) -> CaptureService {
-        let gate = Arc::new(std::sync::Mutex::new(gate));
+        let gates: std::collections::VecDeque<_> = gates.into_iter().collect();
+        let gates = std::sync::Mutex::new(gates);
         let resolver: crate::meeting::capture::StartResolver = Arc::new(move |session| {
-            let gate = gate.lock().unwrap().take();
+            let gate = gates.lock().unwrap().pop_front();
             Box::pin(async move {
                 if let Some(gate) = gate {
                     gate.await
@@ -5062,6 +5064,142 @@ mod attachment_pause_tests {
             cx.executor().advance_clock(Duration::from_secs(6));
             assert_ne!(settled(&capture).0, Phase::Listening);
             assert!(visual.debug_bounds("record-countdown").is_none());
+            block_on(app.runtime.shutdown()).unwrap();
+        }
+
+        #[gpui::test]
+        fn a_lock_cancels_a_clicked_gauge_but_not_one_that_ran_out(cx: &mut TestAppContext) {
+            #[derive(Clone, Copy, Debug, PartialEq)]
+            enum Start {
+                JustClicked,
+                Clicked,
+                RanOut,
+            }
+
+            let _lock = block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+            for start in [Start::JustClicked, Start::Clicked, Start::RanOut] {
+                let (app, _, platform, mut visual) = setup(cx);
+                let (release, gate) = oneshot::channel::<()>();
+                let capture = install_capture(&app, [gate], cx);
+                detect(&platform, "zoom", cx);
+                gauge(&mut visual);
+                if start == Start::RanOut {
+                    cx.executor().advance_clock(Duration::from_millis(5100));
+                } else {
+                    let key = cx.read(|cx| {
+                        let view = app.app_entity.read(cx);
+                        view.recording_reminder.key().unwrap()
+                    });
+                    assert!(visual.update(|window, cx| toasts::trigger_action(&key, window, cx)));
+                }
+                if start != Start::JustClicked {
+                    wait_until(cx.executor(), "the gauge's start", || {
+                        capture.take_update(u64::MAX).phase == Phase::Loading
+                    });
+                }
+                let approve = cx.update(lock::lock_for_test);
+                cx.run_until_parked();
+                assert!(cx.read(lock::app_locked));
+                let _ = release.send(());
+                let records = start == Start::RanOut;
+                if records {
+                    wait_until(cx.executor(), "the recording", || {
+                        capture.take_update(u64::MAX).phase == Phase::Listening
+                    });
+                }
+                cx.executor().advance_clock(Duration::from_secs(6));
+                block_on(capture.devices().unwrap()).unwrap().unwrap();
+                assert_eq!(capture.active_capture().is_some(), records, "{start:?}");
+                approve.store(true, Ordering::SeqCst);
+                cx.update(|cx| lock::unlock_app(cx).detach());
+                cx.run_until_parked();
+                block_on(capture.devices().unwrap()).unwrap().unwrap();
+                assert_eq!(capture.active_capture().is_some(), records, "{start:?}");
+                assert_eq!(
+                    cx.read(|cx| toasts::message(RECORDING_MISSED, cx)),
+                    (!records).then(|| LOCKED_BEFORE_RECORDING.to_string()),
+                    "{start:?}"
+                );
+                if records {
+                    stop_and_settle(&capture);
+                }
+                block_on(app.runtime.shutdown()).unwrap();
+            }
+        }
+
+        #[gpui::test]
+        fn a_lock_cancels_a_click_that_outlives_the_countdowns_failed_start(
+            cx: &mut TestAppContext,
+        ) {
+            use crate::platform::tray::{ScheduleEvent, TrayAction};
+
+            let _lock = block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+            let (app, _, platform, mut visual) = setup(cx);
+            let (fail_first, first) = oneshot::channel();
+            let (release_second, second) = oneshot::channel();
+            let capture = install_capture(&app, [first, second], cx);
+            let id = app.session_id.clone();
+            block_on(app.runtime.submit(move |services| async move {
+                for sql in [
+                    "INSERT INTO events(id, title, started_at, ended_at, is_all_day, participants_json) \
+                     VALUES ('ev-open', 'Standup', '2026-12-13T01:00:00Z', '', 0, '[]')".to_string(),
+                    format!("UPDATE sessions SET event_id = 'ev-open' WHERE id = '{}'", id.0),
+                ] {
+                    services.executor.execute(sql, vec![]).await.map_err(crate::meeting::model::failure)?;
+                }
+                Ok(())
+            }).unwrap().receive()).unwrap();
+            detect(&platform, "zoom", cx);
+            gauge(&mut visual);
+            cx.executor().advance_clock(Duration::from_millis(5100));
+            let loading = || {
+                let update = capture.take_update(u64::MAX);
+                update.phase == Phase::Loading && update.session.as_ref() == Some(&app.session_id)
+            };
+            wait_until(cx.executor(), "the countdown's start", loading);
+            let approve = cx.update(lock::lock_for_test);
+            cx.run_until_parked();
+            approve.store(true, Ordering::SeqCst);
+            cx.update(|cx| lock::unlock_app(cx).detach());
+            cx.run_until_parked();
+            assert!(!cx.read(lock::app_locked));
+            let pending =
+                |cx: &TestAppContext| cx.read(|cx| app.app_entity.read(cx).pending_starts.len());
+            let before = pending(cx);
+            visual.update(|window, cx| {
+                app.app_entity.update(cx, |view, cx| {
+                    view.lifecycle.schedule = [ScheduleEvent {
+                        id: "ev-open".into(),
+                        title: "Standup".into(),
+                        meeting_link: None,
+                        starts_at_ms: 0.,
+                        ends_at_ms: None,
+                        day_start_ms: 0.,
+                        previous_day_start_ms: 0.,
+                        time_label: "".into(),
+                    }]
+                    .into();
+                    view.lifecycle_action(TrayAction::Agenda("ev-open".into()), window, cx)
+                })
+            });
+            wait_until(cx.executor(), "the click's start", || {
+                pending(cx) == before + 1
+            });
+            drop::<oneshot::Sender<()>>(fail_first);
+            wait_until(cx.executor(), "the failed start", || {
+                pending(cx) == before && loading()
+            });
+            approve.store(false, Ordering::SeqCst);
+            cx.update(lock::lock_app);
+            cx.run_until_parked();
+            assert!(cx.read(lock::app_locked));
+            release_second.send(()).unwrap();
+            block_on(capture.devices().unwrap()).unwrap().unwrap();
+            assert!(capture.active_capture().is_none());
+            assert_eq!(
+                cx.read(|cx| toasts::message(RECORDING_MISSED, cx)),
+                Some(LOCKED_BEFORE_RECORDING.to_string())
+            );
             block_on(app.runtime.shutdown()).unwrap();
         }
 
