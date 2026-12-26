@@ -170,6 +170,12 @@ pub(crate) fn retry_interrupted(session: &SessionId) {
     }
 }
 
+pub(crate) fn retrying(session: &SessionId) -> bool {
+    unstored_audio()
+        .get(session.0.as_ref())
+        .is_some_and(|unstored| !unstored.retrying.is_empty())
+}
+
 pub(crate) fn retry_ended(session: &SessionId) {
     let mut sessions = unstored_audio();
     if let Some(unstored) = sessions.get_mut(session.0.as_ref()) {

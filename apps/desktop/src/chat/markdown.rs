@@ -1341,8 +1341,8 @@ mod tests {
         let copy = tree.find(Role::Button, "Copiar");
         assert_eq!(copy.effective_language(), Some("es"));
         assert!(!copy.disabled());
-        let download = tree.find(Role::Button, "Download");
-        assert_eq!(download.effective_language(), Some("en"));
+        let download = tree.find(Role::Button, "Descargar");
+        assert_eq!(download.effective_language(), Some("es"));
         assert!(!download.disabled());
         let fullscreen = tree.find(Role::Button, "Open fullscreen");
         assert_eq!(fullscreen.effective_language(), Some("en"));

@@ -1740,6 +1740,7 @@ impl Uploads {
         if note_access(&session, cx) == NoteAccess::Locked {
             let title = crate::i18n::t_resolved("Note is Locked", cx);
             toasts::show(toasts::Toast::info(title.text).locale(title.locale), cx);
+            self.offer_retry(runtime, session, cx);
             return;
         }
         self.restarting(&session, cx);
@@ -1758,6 +1759,9 @@ impl Uploads {
                 }
                 this.retried(&session, cx);
                 match released {
+                    Ok(Some(_)) if note_access(&session, cx) != NoteAccess::Open => {
+                        this.ask_again(&runtime, session, cx)
+                    }
                     Ok(Some(resend::Retry::SavedAudio)) => this.restart(&runtime, session, cx),
                     Ok(Some(resend::Retry::Capture)) => {
                         crate::application::lock::resume_deferred_recovery(session.clone(), cx);
@@ -1782,6 +1786,18 @@ impl Uploads {
             });
         })
         .detach();
+    }
+
+    pub(crate) fn ask_again(
+        &mut self,
+        runtime: &RuntimeHandle,
+        session: SessionId,
+        cx: &mut Context<Self>,
+    ) {
+        resend::retry_interrupted(&session);
+        resend::hold(runtime, &session);
+        self.retried(&session, cx);
+        self.offer_retry(runtime, session, cx);
     }
 
     pub fn retrying(&self, session: &SessionId) -> bool {
@@ -1824,12 +1840,7 @@ impl Uploads {
             }
             .await;
             let Ok((activity, audio)) = audio else {
-                let _ = this.update(cx, |this, cx| {
-                    resend::retry_interrupted(&id);
-                    resend::hold(&runtime, &id);
-                    this.retried(&id, cx);
-                    this.offer_retry(&runtime, id, cx)
-                });
+                let _ = this.update(cx, |this, cx| this.ask_again(&runtime, id, cx));
                 return;
             };
             let audio = audio.await.ok().and_then(Result::ok);

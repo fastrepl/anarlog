@@ -40,6 +40,7 @@ pub struct AppLock {
     locked_notes: Option<HashSet<SessionId>>,
     hidden: bool,
     library_failed: bool,
+    times_gated: usize,
 }
 
 impl Global for AppLock {}
@@ -81,6 +82,11 @@ enum Event {
 impl AppLock {
     fn should_lock(&self) -> bool {
         (self.turn_on.is_some() || self.enabled == Some(true)) && self.available
+    }
+
+    fn gated(&self) -> bool {
+        (self.enabled.is_none() && !self.library_failed)
+            || (self.should_lock() && self.gate != Gate::Unlocked)
     }
 
     fn on(&mut self, event: Event) -> bool {
@@ -302,7 +308,9 @@ fn follow(
 
 fn update<R>(cx: &mut App, f: impl FnOnce(&mut AppLock) -> R) -> R {
     let lock = cx.default_global::<AppLock>();
+    let was_gated = lock.gated();
     let result = f(lock);
+    lock.times_gated += usize::from(!was_gated && lock.gated());
     let due = lock.gate == Gate::Due && lock.should_lock() && lock.prompt.is_none() && !lock.hidden;
     cx.refresh_windows();
     if due {
@@ -611,11 +619,13 @@ pub(super) fn recover_interrupted(runtime: RuntimeHandle, sessions: Vec<SessionI
                     }
                 })?.receive().await
             }.await;
+            let mut deferred = matches!(result, Ok(None));
             match result {
                 Ok(Some(InterruptedCapture { result: Err(_), .. })) | Err(_)
                     if cancellation.is_cancelled() => {}
                 Ok(Some(capture)) if capture.result.is_err() => {
-                    if !cx.update(|cx| defer_recovery(&session, cx)) {
+                    deferred = cx.update(|cx| defer_recovery(&session, cx));
+                    if !deferred {
                         let notice = (!capture.retries_next_launch).then(|| capture.transcript.clone());
                         cx.update(|cx| {
                             super::offer_discard(runtime.clone(), vault.clone(), activities.clone(), capture, cx)
@@ -663,9 +673,14 @@ pub(super) fn recover_interrupted(runtime: RuntimeHandle, sessions: Vec<SessionI
             cx.update(|cx| {
                 cx.global_mut::<AppLock>().recovery_queue.pop_front();
                 if !cancellation.is_cancelled() {
-                    crate::meeting::resend::retry_ended(&session);
-                    crate::meeting::upload::Uploads::global(cx)
-                        .update(cx, |uploads, cx| uploads.retried(&session, cx));
+                    crate::meeting::upload::Uploads::global(cx).update(cx, |uploads, cx| {
+                        if deferred && crate::meeting::resend::retrying(&session) {
+                            uploads.ask_again(&runtime, session, cx);
+                        } else {
+                            crate::meeting::resend::retry_ended(&session);
+                            uploads.retried(&session, cx);
+                        }
+                    });
                 }
             });
         }
@@ -701,7 +716,11 @@ pub fn main_shown(cx: &mut App) {
 }
 
 pub fn is_gated(cx: &App) -> bool {
-    read(cx, |lock| lock.enabled.is_none() && !lock.library_failed) || app_locked(cx)
+    read(cx, AppLock::gated)
+}
+
+pub fn times_gated(cx: &App) -> usize {
+    read(cx, |lock| lock.times_gated)
 }
 
 pub fn enforced(cx: &App) -> bool {

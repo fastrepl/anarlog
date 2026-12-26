@@ -1874,13 +1874,14 @@ fn waveform(colors: Theme) -> gpui::AnyElement {
 fn paused_notice(colors: Theme, message: SharedString) -> impl IntoElement {
     div().w_full().flex().justify_center().child(
         div()
+            .min_w_0()
             .max_w(px(448.))
             .px_6()
             .text_center()
             .text_sm()
             .line_height(px(22.75))
             .text_color(colors.muted_foreground)
-            .child(message),
+            .child(wrapped_text(message)),
     )
 }
 
@@ -8164,5 +8165,21 @@ mod tests {
         wait_labels(cx, &["Jane Local", "Speaker 1", "Bob Smith"]);
 
         futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_right_to_left_retry_reason_shows_every_word_in_a_narrow_note() {
+        const REASON: &str = "نص تجريبي طويل فيه كلمة Anarlog، ويحتاج إلى أكثر من سطر واحد ليبقى كل جزء منه ظاهرا داخل ملاحظة ضيقة.";
+        crate::ui::wrapped_text::tests::assert_drawn_whole(
+            REASON,
+            |cx| gpui::font(crate::ui::theme::system_font(cx)),
+            |window, cx| {
+                div()
+                    .font_family(crate::ui::theme::system_font(cx))
+                    .child(paused_notice(theme(window), REASON.into()))
+                    .into_any_element()
+            },
+        );
     }
 }

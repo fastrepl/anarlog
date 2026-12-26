@@ -3,8 +3,8 @@ use std::sync::Arc;
 use chrono::{Local, TimeZone};
 use desktop_runtime::CancellationToken;
 use gpui::{
-    AnyElement, Context, Div, Entity, FontWeight, Hsla, SharedString, Stateful, div, prelude::*,
-    px, rgb,
+    AnyElement, Context, Div, Entity, FontWeight, Hsla, SharedString, Stateful, Window, div,
+    prelude::*, px, rgb,
 };
 
 use super::{
@@ -17,6 +17,7 @@ use crate::application::toasts;
 use crate::ui::a11y::Accessible;
 use crate::ui::components::{BUTTON_HEIGHT, Button, ButtonVariant};
 use crate::ui::theme::{Theme, radius};
+use crate::ui::wrapped_text::wrapped_text;
 
 const UNCONFIGURED: &str =
     "Cloud sign-in needs VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY at build or run time.";
@@ -142,7 +143,7 @@ fn heading(text: crate::i18n::LocalizedText) -> Stateful<Div> {
         .text_sm()
         .line_height(px(20.))
         .font(crate::ui::theme::heading_font())
-        .child(text.text)
+        .child(wrapped_text(text.text))
 }
 
 fn pill(
@@ -476,7 +477,12 @@ impl ProductPane {
         self.profile.as_ref().map(|(_, card, _)| card.clone())
     }
 
-    pub(super) fn account_page(&mut self, colors: &Theme, cx: &mut Context<Self>) -> Option<Div> {
+    pub(super) fn account_page(
+        &mut self,
+        colors: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
         let account = account::current(cx);
         let now = account::now();
         let signed_in = account.signed_in();
@@ -499,7 +505,7 @@ impl ProductPane {
                     .when(!signed_in, |view| {
                         view.child(self.account(&account, colors, cx))
                     })
-                    .child(self.billing(&account, colors, cx))
+                    .child(self.billing(&account, colors, window, cx))
                     .when(referrals, |view| {
                         view.child(self.page_links(
                             "Earn free months",
@@ -1025,7 +1031,14 @@ impl ProductPane {
         )
     }
 
-    fn billing(&mut self, account: &Account, colors: &Theme, cx: &mut Context<Self>) -> Div {
+    fn billing(
+        &mut self,
+        account: &Account,
+        colors: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let narrow = window.viewport_size().width < px(640.);
         if !account.signed_in() {
             let plans_title = crate::i18n::t_resolved("Plans", cx);
             return body().child(
@@ -1045,7 +1058,7 @@ impl ProductPane {
                                 cx,
                             ))),
                     )
-                    .child(self.plan_tiers(account, Some(Tier::Free), false, colors, cx)),
+                    .child(self.plan_tiers(account, Some(Tier::Free), false, narrow, colors, cx)),
             );
         }
         let now = account::now();
@@ -1071,7 +1084,7 @@ impl ProductPane {
                         .when(tier == Some(Tier::Free) && !paused, |view| {
                             view.child(self.period_toggle(colors, cx))
                         })
-                        .child(self.plan_tiers(account, tier, trialing, colors, cx)),
+                        .child(self.plan_tiers(account, tier, trialing, narrow, colors, cx)),
                 )
             })
     }
@@ -1602,6 +1615,7 @@ impl ProductPane {
         account: &Account,
         current: Option<Tier>,
         trialing: bool,
+        narrow: bool,
         colors: &Theme,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -1615,7 +1629,7 @@ impl ProductPane {
         let check = emerald(colors);
         div()
             .grid()
-            .grid_cols(2)
+            .grid_cols(if narrow { 1 } else { 2 })
             .gap_x_10()
             .gap_y_8()
             .children(PLAN_TIERS.iter().map(|tier| {
@@ -1773,6 +1787,7 @@ impl ProductPane {
                             .child(
                                 div()
                                     .flex()
+                                    .flex_wrap()
                                     .items_baseline()
                                     .child(div().text_xl().line_height(px(28.)).child(tier.price))
                                     .when(!tier.period.is_empty(), |view| {
@@ -1802,11 +1817,14 @@ impl ProductPane {
     fn sync_signed_out(&self, colors: &Theme, cx: &mut Context<Self>) -> Div {
         div()
             .flex()
+            .flex_wrap()
             .items_start()
             .justify_between()
             .gap_4()
             .child(
                 div()
+                    .flex_1()
+                    .min_w(px(160.))
                     .flex()
                     .gap_3()
                     .child(
@@ -1826,6 +1844,8 @@ impl ProductPane {
                     )
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .child(heading(crate::i18n::t_resolved(
                                 "Sign in to use cloud sync",
                                 cx,
@@ -1836,10 +1856,10 @@ impl ProductPane {
                                     .text_xs()
                                     .line_height(px(20.))
                                     .text_color(colors.muted_foreground)
-                                    .child(crate::i18n::t(
+                                    .child(wrapped_text(crate::i18n::t(
                                         "Keep notes encrypted and synced across your devices.",
                                         cx,
-                                    )),
+                                    ))),
                             ),
                     ),
             )

@@ -1286,7 +1286,8 @@ impl EntityInputHandler for TextInput {
         if self.multiline {
             let start_byte = self.buffer.utf8(range.start);
             let end_byte = self.buffer.utf8(range.end);
-            let start = self.position_for_with_affinity(start_byte, false)?;
+            let wrap_end = self.wrap_end && range.is_empty() && start_byte == self.buffer.cursor;
+            let start = self.position_for_with_affinity(start_byte, wrap_end)?;
             let end = self.position_for_with_affinity(end_byte, end_byte > start_byte)?;
             let end_x = if end.y == start.y { end.x } else { start.x };
             return Some(Bounds::from_corners(
@@ -1760,11 +1761,26 @@ impl TextInput {
         ) {
             tracing::error!(%error, "input text paint failed");
         }
+        self.handle_input(bounds, window, cx);
+    }
+
+    fn handle_input(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         window.handle_input(
             &self.focus,
             crate::zoom::ZoomedInput(ElementInputHandler::new(bounds, cx.entity())),
             cx,
         );
+        let head = self.buffer.utf16(self.buffer.cursor);
+        if let Some(position) = self.bounds_for_range(head..head, bounds, window, cx)
+            && let Some(caret) = &self.caret
+        {
+            caret.update(cx, |caret, _| caret.report(position, bounds, window));
+        }
     }
 
     fn position_for_with_affinity(&self, index: usize, wrap_end: bool) -> Option<Point<Pixels>> {
@@ -2100,11 +2116,7 @@ impl TextInput {
                 }
             }
         });
-        window.handle_input(
-            &self.focus,
-            crate::zoom::ZoomedInput(ElementInputHandler::new(bounds, cx.entity())),
-            cx,
-        );
+        self.handle_input(bounds, window, cx);
     }
 }
 
@@ -2791,6 +2803,96 @@ mod tests {
             assert_eq!(input.buffer.text, "Design sync!");
             assert_eq!(input.dated_text(), "Design sync!");
         });
+    }
+
+    #[gpui::test]
+    fn the_input_method_follows_the_caret_and_each_return_of_focus(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        for multiline in [false, true] {
+            let (input, cx) = cx.add_window_view(|_, cx| {
+                let mut field = TextInput::new("", cx);
+                field.multiline = multiline;
+                field.set_text("synthetic title".into(), cx);
+                field
+            });
+            let reports = |cx: &mut gpui::VisualTestContext| {
+                cx.update(|window, cx| {
+                    window.draw(cx).clear(cx);
+                    window.draw(cx).clear(cx);
+                    window.simulate_next_frame(cx)
+                })
+            };
+            cx.update(|window, _| window.activate_window());
+            cx.run_until_parked();
+            assert_eq!(reports(cx), 0, "unfocused, multiline {multiline}");
+            let focus = input.read_with(cx, |input, _| input.focus.clone());
+            for step in ["focus", "return"] {
+                cx.update(|window, cx| focus.focus(window, cx));
+                assert_eq!(reports(cx), 1, "{step}, multiline {multiline}");
+                assert_eq!(reports(cx), 0, "still after {step}, multiline {multiline}");
+                cx.update(|window, cx| window.blur(cx));
+                assert_eq!(reports(cx), 0, "blur, multiline {multiline}");
+            }
+            cx.update(|window, cx| focus.focus(window, cx));
+            reports(cx);
+            input.update(cx, |input, cx| {
+                input.buffer.move_to(3, false);
+                cx.notify();
+            });
+            assert_eq!(reports(cx), 1, "move, multiline {multiline}");
+        }
+    }
+
+    #[gpui::test]
+    fn the_input_method_stays_on_the_visible_caret_row(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (input, cx) = cx.add_window_view(|_, cx| {
+            let mut field = TextInput::new("", cx).multiline().rows(1, Some(2));
+            field.set_text("synthetic words ".repeat(20), cx);
+            field
+        });
+        cx.simulate_resize(size(px(240.), px(300.)));
+        let reports = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+                window.simulate_next_frame(cx)
+            })
+        };
+        let position = |cx: &mut gpui::VisualTestContext| {
+            input.update_in(cx, |input, window, cx| {
+                let head = input.buffer.utf16(input.buffer.cursor);
+                input
+                    .bounds_for_range(head..head, Bounds::default(), window, cx)
+                    .unwrap()
+            })
+        };
+        let scroll = |cx: &mut gpui::VisualTestContext, y| {
+            input.update(cx, |input, cx| {
+                input.scroll_y = y;
+                cx.notify();
+            });
+        };
+        cx.update(|window, cx| {
+            window.activate_window();
+            input.focus_handle(cx).focus(window, cx);
+        });
+        cx.run_until_parked();
+        input.update(cx, |input, _| input.buffer.move_to(0, false));
+        scroll(cx, px(0.));
+        reports(cx);
+        let start = position(cx);
+        cx.simulate_keystrokes("end");
+        assert_eq!(reports(cx), 1);
+        let end = position(cx);
+        assert_eq!(end.top(), start.top());
+        assert!(end.left() > start.left());
+
+        scroll(cx, px(100.));
+        assert_eq!(reports(cx), 0);
+        scroll(cx, px(0.));
+        assert_eq!(reports(cx), 1);
+        assert_eq!(position(cx), end);
     }
 
     #[gpui::test]
