@@ -1464,7 +1464,7 @@ mod tests {
         ]);
         for (locale, upcoming, today, week_ago) in [
             ("ko", "## 예정", "# 오늘", "# 1주 전"),
-            ("es", "## Próximos", "# Hoy", "# a week ago"),
+            ("es", "## Próximos", "# Hoy", "# hace una semana"),
         ] {
             let timeline = build_for_locale(&sessions, &events, now, UTC, locale, false, |_| false);
             assert_eq!(
