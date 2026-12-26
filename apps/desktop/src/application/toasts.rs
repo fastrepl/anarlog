@@ -1,5 +1,5 @@
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
@@ -8,11 +8,11 @@ use std::{
 
 use gpui::{
     Animation, AnimationExt, AnyElement, AnyWindowHandle, App, AppContext, Background, Bounds,
-    BoxShadow, Context, ElementId, Entity, FontWeight, Global, HoverListenerMode, Hsla,
-    InteractiveElement, IntoElement, MouseExitEvent, MouseMoveEvent, ParentElement, Pixels, Point,
-    Render, SharedString, Size, StatefulInteractiveElement, Styled, Task, TextRun, WeakEntity,
-    Window, WindowId, canvas, div, ease_out_quint, linear_color_stop, linear_gradient, point,
-    prelude::FluentBuilder, px, relative, rgb, size, svg,
+    BoxShadow, Context, Element, ElementId, Entity, FontWeight, Global, HoverListenerMode, Hsla,
+    InteractiveElement, IntoElement, LayoutId, MouseExitEvent, MouseMoveEvent, ParentElement,
+    Pixels, Point, Render, SharedString, Size, StatefulInteractiveElement, Styled, Task, TextRun,
+    WeakEntity, Window, WindowId, canvas, div, ease_out_quint, linear_color_stop, linear_gradient,
+    point, prelude::FluentBuilder, px, relative, rgb, size, svg,
 };
 
 use crate::ui::a11y::Accessible;
@@ -89,6 +89,7 @@ pub struct Toast {
     dismissible: bool,
     dismiss_label: Option<crate::i18n::LocalizedText>,
     action_dismisses: bool,
+    destructive: bool,
     on_dismiss: Option<Handler>,
     on_timeout: Option<TimeoutHandler>,
 }
@@ -108,6 +109,7 @@ impl Toast {
             dismissible: true,
             dismiss_label: None,
             action_dismisses: true,
+            destructive: false,
             on_dismiss: None,
             on_timeout: None,
         }
@@ -246,6 +248,11 @@ impl Toast {
         self
     }
 
+    pub fn destructive(mut self) -> Self {
+        self.destructive = true;
+        self
+    }
+
     pub fn on_dismiss(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_dismiss = Some(Rc::new(handler));
         self
@@ -302,6 +309,7 @@ pub struct Toasts {
     covered: HashSet<SharedString>,
     ticker: Option<Task<()>>,
     beside_composer: BesideComposer,
+    destructive_action: Rc<Cell<Option<LayoutId>>>,
 }
 
 #[derive(Default)]
@@ -351,6 +359,7 @@ struct KeptClear(RefCell<HashMap<WindowId, Kept>>);
 struct Kept {
     controls: Vec<Bounds<Pixels>>,
     composer: Option<(Bounds<Pixels>, Option<Instant>)>,
+    composer_buttons: Option<Bounds<Pixels>>,
 }
 
 impl Global for KeptClear {}
@@ -389,6 +398,10 @@ pub fn keep_clear_in_use(used_at: Option<Instant>) -> impl IntoElement {
     keep(move |kept, bounds| kept.composer = Some((bounds, used_at)))
 }
 
+pub fn keep_destructive_actions_off() -> impl IntoElement {
+    keep(|kept, bounds| kept.composer_buttons = Some(bounds))
+}
+
 fn keep(record: impl FnOnce(&mut Kept, Bounds<Pixels>) + 'static) -> impl IntoElement {
     canvas(
         move |bounds, window, cx| {
@@ -425,6 +438,7 @@ pub fn stack(cx: &mut App) -> Entity<Toasts> {
         covered: HashSet::new(),
         ticker: None,
         beside_composer: BesideComposer::default(),
+        destructive_action: Rc::default(),
     })
 }
 
@@ -816,6 +830,7 @@ impl Toasts {
         &mut self,
         area: Bounds<Pixels>,
         size: Size<Pixels>,
+        destructive_action: Option<Bounds<Pixels>>,
         mut kept: Kept,
         window: &Window,
         cx: &mut Context<Self>,
@@ -856,7 +871,15 @@ impl Toasts {
                 let _ = this.update(cx, |_, cx| cx.notify());
             })
         });
-        let raised = left.is_some() || above_all > above_composer;
+        let over_buttons =
+            destructive_action
+                .zip(kept.composer_buttons)
+                .is_some_and(|(action, buttons)| {
+                    Bounds::new(resting + action.origin, action.size)
+                        .dilate(GAP)
+                        .intersects(&buttons)
+                });
+        let raised = left.is_some() || above_all > above_composer || over_buttons;
         let origin = if raised {
             corner - point(px(0.), above_all)
         } else {
@@ -1260,6 +1283,15 @@ impl Toasts {
                 }
             });
         }
+        if toast.destructive && !ghost {
+            primary = primary.map(|button| {
+                LaidOut {
+                    child: button,
+                    layout: self.destructive_action.clone(),
+                }
+                .into_any_element()
+            });
+        }
         if dismiss_button {
             let label = SharedString::from(dismiss_text.text);
             let seconds = timer.map(|(remaining, total)| {
@@ -1561,6 +1593,61 @@ impl Toasts {
     }
 }
 
+struct LaidOut {
+    child: AnyElement,
+    layout: Rc<Cell<Option<LayoutId>>>,
+}
+
+impl Element for LaidOut {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let layout = self.child.request_layout(window, cx);
+        self.layout.set(Some(layout));
+        (layout, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.paint(window, cx);
+    }
+}
+
 fn toast_shadow(window: &Window) -> Vec<BoxShadow> {
     let alpha = if crate::ui::theme::is_dark(window) {
         [0.12, 0.12, 0.14, 0.16]
@@ -1588,6 +1675,7 @@ fn toast_shadow(window: &Window) -> Vec<BoxShadow> {
 impl Render for Toasts {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = Instant::now();
+        self.destructive_action.set(None);
         if let Some(item) = self
             .items
             .iter_mut()
@@ -1675,6 +1763,7 @@ impl Render for Toasts {
         });
         let toasts = cx.entity();
         let followed = toasts.downgrade();
+        let destructive_action = self.destructive_action.clone();
         canvas(
             move |bounds, window, cx| {
                 let window_id = window.window_handle().window_id();
@@ -1707,8 +1796,12 @@ impl Render for Toasts {
                     return None;
                 };
                 let size = stack.layout_as_root(gpui::AvailableSpace::min_size(), window, cx);
+                let destructive_action = destructive_action.get().map(|action| {
+                    let bounds = window.layout_bounds(action);
+                    Bounds::new(bounds.origin - window.element_offset(), bounds.size)
+                });
                 let origin = toasts.update(cx, |toasts, cx| {
-                    toasts.place(bounds, size, kept, window, cx)
+                    toasts.place(bounds, size, destructive_action, kept, window, cx)
                 });
                 stack.prepaint_at(origin, window, cx);
                 Some(stack)
@@ -1775,6 +1868,7 @@ mod tests {
             covered: HashSet::new(),
             ticker: None,
             beside_composer: BesideComposer::default(),
+            destructive_action: Rc::default(),
         }
     }
 

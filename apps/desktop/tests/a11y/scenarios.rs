@@ -2068,6 +2068,75 @@ fn a_persistent_notice_leaves_the_corner_only_while_the_chat_composer_is_in_use(
     assert_eq!(discarded.load(Ordering::SeqCst), 1);
 }
 
+#[test]
+fn a_click_on_the_chat_send_button_never_discards_a_recording() {
+    use desktop_gpui::{application::toasts, chat::state::ChatEvent};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    let discarded = Arc::new(AtomicUsize::new(0));
+    let away = gpui::point(gpui::px(8.), gpui::px(8.));
+    for title in [
+        "Not recovered",
+        "The interrupted recording could not be recovered",
+    ] {
+        for (width, mode) in [(500., ChatEvent::Open), (910., ChatEvent::OpenRightPanel)] {
+            let app = Harness::start();
+            let bounds = |role, name| app.tree().find(role, name).raw().bounds().unwrap();
+            let rest = || {
+                app.hover(away);
+                app.platform
+                    .dispatcher
+                    .advance_clock(std::time::Duration::from_secs(6));
+                app.settle();
+            };
+            app.app.update(|cx| {
+                let discarded = discarded.clone();
+                let notice = toasts::Toast::warning(title)
+                    .description("Anarlog will try again the next time it opens.")
+                    .sticky()
+                    .dismissible(false)
+                    .keep_on_action()
+                    .action("Discard", move |_, _| {
+                        discarded.fetch_add(1, Ordering::SeqCst);
+                    })
+                    .destructive();
+                toasts::show(notice, cx)
+            });
+            resize(&app, width, 606.);
+            for expanded in [true, false] {
+                app.hover(away);
+                app.chat(|chat, window, cx| {
+                    chat.event(ChatEvent::Close, window, cx);
+                    chat.new_chat(cx);
+                    chat.event(mode, window, cx)
+                });
+                app.keys(&["x"]);
+                rest();
+                if app.tree().find(Role::Status, title).expanded() != Some(expanded) {
+                    let notice = bounds(Role::Status, title);
+                    app.click(gpui::point(
+                        gpui::px(notice.x0 as f32 + 30.),
+                        gpui::px(notice.y0 as f32 + 24.),
+                    ));
+                    rest();
+                }
+                let send = bounds(Role::Button, "Send message");
+                let top = gpui::point(center(send).x, gpui::px(send.y0 as f32 + 2.));
+                app.click(top);
+                app.click(center(send));
+                assert_eq!(
+                    discarded.load(Ordering::SeqCst),
+                    0,
+                    "{title}: {mode:?} at {width}, expanded {expanded}"
+                );
+            }
+        }
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn a_double_click_on_the_empty_top_row_acts_like_the_macos_title_bar() {

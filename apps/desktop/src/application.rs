@@ -3099,6 +3099,7 @@ fn interrupted_recovery_toast(
         .sticky()
         .dismissible(false)
         .localized_action(discard_label, on_discard)
+        .destructive()
 }
 
 fn quit_drained(cx: &mut gpui::App) {

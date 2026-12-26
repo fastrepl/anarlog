@@ -1974,6 +1974,9 @@ impl ChatView {
                 .children(edit_summary)
                 .when(!busy && show_send, |view| view.child(send))
         };
+        let actions = actions
+            .relative()
+            .child(crate::application::toasts::keep_destructive_actions_off());
         let indicator = self.sent.position().map(|(position, total)| {
             let position = position.to_string();
             let total = total.to_string();
