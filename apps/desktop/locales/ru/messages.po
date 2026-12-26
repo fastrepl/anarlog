@@ -568,10 +568,6 @@ msgstr "Изменено и на другом устройстве"
 msgid "Always on Top"
 msgstr "Поверх всех окон"
 
-#: src/product/pages.rs
-msgid "An hour before a meeting, writes a short brief from related earlier notes, such as past meetings with the same people or the same recurring series. Your AI model receives the meeting's details and those notes."
-msgstr "За час до встречи Anarlog подготовит краткую справку по связанным заметкам, например о прошлых встречах с теми же участниками или из той же серии. Сведения о встрече и эти заметки будут переданы вашей модели ИИ."
-
 #: src/shared/control.tsx
 msgid "An unexpected error occurred."
 msgstr "Произошла непредвиденная ошибка."
@@ -1310,6 +1306,10 @@ msgstr "комментарий"
 msgid "Comment"
 msgstr "Комментарий"
 
+#: src/product/cloud/panels.rs
+msgid "Comment entry"
+msgstr "Комментарий"
+
 #: src/session-sharing/comments.tsx
 msgid "Comment is too long."
 msgstr "Комментарий слишком длинный."
@@ -1889,6 +1889,14 @@ msgstr "Удалить это событие"
 msgid "Delete workspace"
 msgstr "Удалить рабочее пространство"
 
+#: src/workspace/undo_delete.rs
+msgid "Deleted {0} notes"
+msgstr "Удалено заметок: {0}"
+
+#: src/workspace/undo_delete.rs
+msgid "Deleted 1 note"
+msgstr "Удалена 1 заметка"
+
 #: src/settings/team/index.tsx
 msgid "Deleting removes the workspace for everyone. Transfer ownership first if you only want to leave."
 msgstr "Рабочее пространство будет удалено для всех. Если вы хотите только выйти из него, сначала передайте владение."
@@ -2067,6 +2075,15 @@ msgstr "Получите бесплатные месяцы"
 #: src/settings/dictionary/index.tsx
 #: src/sidebar/automations.tsx
 msgid "Edit"
+msgstr "Правка"
+
+#: src/application/chrome.rs
+#: src/native_events.rs
+msgid "Edit menu"
+msgstr "Правка"
+
+#: src/workspace/navigation.rs
+msgid "Edit page title"
 msgstr "Правка"
 
 #: src/session/components/outer-header/metadata/date.tsx
@@ -4324,6 +4341,10 @@ msgstr "Перезапустить"
 msgid "Restore"
 msgstr "Восстановить"
 
+#: src/application/chrome.rs
+msgid "Restore window"
+msgstr "Восстановить"
+
 #: src/settings/general/billing.tsx
 msgid "Resume"
 msgstr "Возобновить"
@@ -5809,6 +5830,15 @@ msgstr "История версий"
 msgid "View"
 msgstr "Вид"
 
+#: src/application/chrome.rs
+#: src/native_events.rs
+msgid "View menu"
+msgstr "Вид"
+
+#: src/editor/app_link.rs
+msgid "Saved view"
+msgstr "Вид"
+
 #: src/lock/gate.tsx
 msgid "View Anarlog"
 msgstr "Показать Anarlog"
@@ -5919,6 +5949,10 @@ msgstr "Что нового в {version}?"
 #: src/settings/general/camera-watermark.tsx
 msgid "When Anarlog records a call in {switchApps}, switch its camera to Anarlog Camera."
 msgstr "Когда Anarlog записывает звонок в {switchApps}, переключать камеру этого приложения на Anarlog Camera."
+
+#: src/product/pages.rs
+msgid "When you open an upcoming meeting, or an hour before it starts, writes a short brief from related earlier notes, such as past meetings with the same people or the same recurring series. Your AI model receives the meeting's details and those notes."
+msgstr "Когда вы открываете предстоящую встречу или за час до её начала Anarlog подготовит краткую справку по связанным заметкам, например о прошлых встречах с теми же участниками или из той же серии. Сведения о встрече и эти заметки будут переданы вашей модели ИИ."
 
 #: src/billing/trial-payment-reminder-dialog.tsx
 msgid "When they start their free trial, yours gets one more month. Up to 3 friends."

@@ -484,7 +484,7 @@ impl SyncView {
                         None,
                     );
                     this.keychain_error = error.contains("could not access your recovery key");
-                    toasts::error(error, cx);
+                    toasts::localized_error(crate::i18n::message_resolved(&error, cx), cx);
                 }
             },
             cx,
@@ -624,7 +624,7 @@ impl SyncView {
             command,
             |_, result, cx| {
                 if let Err(error) = result {
-                    toasts::error(error, cx);
+                    toasts::localized_error(crate::i18n::message_resolved(&error, cx), cx);
                 }
             },
             cx,
@@ -637,7 +637,9 @@ impl SyncView {
             SyncCommand::RepairKeychain,
             |this, result, cx| match result {
                 Ok(_) => this.keychain_error = false,
-                Err(error) => toasts::error(error, cx),
+                Err(error) => {
+                    toasts::localized_error(crate::i18n::message_resolved(&error, cx), cx)
+                }
             },
             cx,
         );
@@ -649,7 +651,7 @@ impl SyncView {
             SyncCommand::RemoveDevice(fingerprint.to_string()),
             |_, result, cx| {
                 if let Err(error) = result {
-                    toasts::error(error, cx);
+                    toasts::localized_error(crate::i18n::message_resolved(&error, cx), cx);
                 }
             },
             cx,
@@ -956,7 +958,10 @@ impl SyncView {
                                             );
                                             this.keychain_error = error
                                                 .contains("could not access your recovery key");
-                                            toasts::error(error, cx);
+                                            toasts::localized_error(
+                                                crate::i18n::message_resolved(&error, cx),
+                                                cx,
+                                            );
                                         }
                                     },
                                     cx,
@@ -1359,11 +1364,7 @@ impl SyncView {
                     variant: Variant,
                     icon: Option<&'static str>,
                     enabled: bool| {
-            button(id, label, variant, true, icon, enabled, colors)
-                .h(px(32.))
-                .px_4()
-                .w_full()
-                .rounded(radius::FULL)
+            button(id, label, variant, true, icon, enabled, colors).w_full()
         };
         let body = if let Some(key) = &setup.key {
             div()

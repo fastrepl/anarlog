@@ -935,7 +935,12 @@ pub fn stt_models(provider: &str) -> &'static [&'static str] {
         "speechmatics" => &["enhanced", "standard"],
         "azure_speech" => &["fast-transcription", "MAI-Transcribe-2.5"],
         "google_cloud" => &["latest_long"],
-        "google_generative_ai" => &["gemini-3.5-transcribe-live", "gemini-3.5-transcribe"],
+        "google_generative_ai" => &[
+            "gemini-3.5-transcribe-live",
+            "gemini-3.5-transcribe",
+            "gemini-transcribe-live-1",
+            "gemini-transcribe-1",
+        ],
         "aws_transcribe" => &["amazon-transcribe"],
         "revai" => &["machine"],
         "cartesia" => &["ink-2"],
@@ -1060,6 +1065,8 @@ pub fn stt_model_label(model: &str) -> &str {
             "3.5 Transcribe Live"
         }
         "gemini-3.5-transcribe" | "gemini-3.5-transcribe-preview" => "3.5 Transcribe",
+        "gemini-transcribe-live-1" => "Gemini Transcribe Live 1",
+        "gemini-transcribe-1" => "Gemini Transcribe 1",
         "enhanced" => "Enhanced",
         "standard" => "Standard",
         "fast-transcription" => "Fast Transcription",

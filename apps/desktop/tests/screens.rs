@@ -8,9 +8,12 @@ use desktop_gpui::{
     meeting::{
         floating::{FloatingBar, container_size, shows_expand},
         live::{CaptureMode, LiveMeeting, LiveState, SessionMode},
-        upload::{Progress, Transcriber, TranscriberGlobal, Transcription, Warn},
+        upload::{Progress, Transcriber, TranscriberGlobal, Transcription, Uploads, Warn},
     },
-    ui::theme::{UiFonts, radius},
+    ui::{
+        heading_script,
+        theme::{UiFonts, radius},
+    },
     workspace::{assets::Assets, navigation::Route},
     zoom::{self, Zoom},
 };
@@ -41,7 +44,8 @@ fn main() {
         last_seen_version(&runtime, "2.0.11");
     }
 
-    let text_system = gpui_platform::current_platform(true).text_system();
+    let text_system =
+        heading_script::text_system(gpui_platform::current_platform(true).text_system());
     let mut cx = HeadlessAppContext::with_platform(
         text_system,
         Arc::new(Assets),
@@ -147,8 +151,16 @@ fn main() {
         navigation(&mut cx, window, &runtime, &out);
         return;
     }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("sidebar") {
+        sidebar(&mut cx, window, &out);
+        return;
+    }
     if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("list-sidebars") {
         list_sidebars(&mut cx, window, &out);
+        return;
+    }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("dictation") {
+        dictation(&mut cx, &out);
         return;
     }
     if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("toasts") {
@@ -179,6 +191,10 @@ fn main() {
         self_label(&mut cx, window, &runtime, &out);
         return;
     }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("recording-note") {
+        recording_note(&mut cx, window, &runtime, &out);
+        return;
+    }
     if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("meeting-info-self") {
         meeting_info_self(&mut cx, window, &runtime, &out);
         return;
@@ -189,6 +205,10 @@ fn main() {
     }
     if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("sync-versions") {
         sync_versions(&mut cx, window, &out);
+        return;
+    }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("recurring-note") {
+        recurring_note(&mut cx, window, &runtime, &out);
         return;
     }
     if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("star-prompt") {
@@ -441,6 +461,59 @@ fn navigation(
     capture(cx, window, out, "nav-settings");
 }
 
+fn sidebar(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    out: &std::path::Path,
+) {
+    let toggle = if cfg!(target_os = "macos") {
+        (90., 23.)
+    } else if cfg!(target_os = "windows") {
+        (22., 63.)
+    } else {
+        (22., 23.)
+    };
+    let press_toggle = |cx: &mut HeadlessAppContext| {
+        click(cx, window, toggle.0, toggle.1);
+        cx.update_window(window.into(), |_, window, cx| window.bounds_changed(cx))
+            .unwrap();
+        settle(cx);
+    };
+    for (width, height) in [(500., 606.), (1280., 800.)] {
+        cx.update_window(window.into(), |_, window, cx| {
+            window.resize(size(px(width), px(height)));
+            window.bounds_changed(cx);
+        })
+        .unwrap();
+        settle(cx);
+        open(cx, window, Route::Home);
+        for _ in 0..3 {
+            scroll_at(cx, window, width / 2. + 100., 5000.);
+        }
+        let name = |state: &str| format!("sidebar-{width}x{height}-{state}");
+        pointer(cx, window, toggle.0, toggle.1);
+        capture(cx, window, out, &name("closed"));
+        press_toggle(cx);
+        capture(cx, window, out, &name("open"));
+        for step in 1..=3 {
+            scroll_at(cx, window, width / 2. + 100., -40.);
+            capture(cx, window, out, &name(&format!("scrolled-{step}")));
+        }
+        press_toggle(cx);
+        capture(cx, window, out, &name("closed-again"));
+        for (state, route) in [
+            ("note", Route::Session(SessionId("s-sync".into()))),
+            ("folder", Route::Folder("f-research".into())),
+        ] {
+            open(cx, window, route);
+            capture(cx, window, out, &name(&format!("{state}-closed")));
+            type_text(cx, window, &["secondary-\\"]);
+            capture(cx, window, out, &name(state));
+            type_text(cx, window, &["secondary-\\"]);
+        }
+    }
+}
+
 fn list_sidebars(
     cx: &mut HeadlessAppContext,
     window: WindowHandle<ApplicationView>,
@@ -595,7 +668,7 @@ fn self_label(
     open(cx, window, Route::Session(SessionId("s-vendor".into())));
     click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
     capture(cx, window, out, "self-label-transcript");
-    click(cx, window, 44., 152.);
+    click(cx, window, 167., 152.);
     capture(cx, window, out, "self-label-speaker");
     type_text(cx, window, &["escape"]);
     let standup = SessionId("s-standup".into());
@@ -603,7 +676,8 @@ fn self_label(
     live.segments = live_segments().into();
     set_live(cx, Some(live));
     open(cx, window, Route::Session(standup));
-    click(cx, window, TRANSCRIPT_TAB_LIVE.0, TRANSCRIPT_TAB_LIVE.1);
+    pointer(cx, window, LISTENING.0, LISTENING.1);
+    settle(cx);
     capture(cx, window, out, "self-label-live-transcript");
     floating(cx, out, "self-label-floating", true, false);
 }
@@ -633,9 +707,63 @@ fn meeting_info_self(
         VALUES ('sp-ops-maya', 's-ops-sync', 'h-maya', 'Maya Chen', 'maya@northwind.example', 'auto');"#,
     );
     open(cx, window, Route::Session(SessionId("s-ops-sync".into())));
-    click(cx, window, 888., 23.);
-    click(cx, window, 800., 65.);
+    click(cx, window, MEETING_INFO.0, MEETING_INFO.1);
     capture(cx, window, out, "meeting-info-self");
+}
+
+fn recurring_note(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    runtime: &RuntimeHandle,
+    out: &std::path::Path,
+) {
+    script(
+        runtime,
+        r#"WITH occurrence(id, day, title, series) AS (VALUES
+          ('later', '+3 days', 'Design sync', 'design-sync'),
+          ('tomorrow', '+1 day', 'Design sync', 'design-sync'),
+          ('past', '-7 days', 'Design sync', 'design-sync'),
+          ('renamed', '+3 days', 'Design sync', 'design-sync'),
+          ('one-off', '+3 days', 'Vendor intro', ''),
+          ('long', '+10 days', 'Weekly product design and engineering sync 2', 'long-sync'))
+        INSERT INTO events (id, calendar_id, title, started_at, ended_at, provider, recurrence_series_id, participants_json)
+        SELECT 'evt-' || id, 'cal-work', title,
+          strftime('%Y-%m-%dT%H:%M:%SZ', 'now', day, 'start of day', '+15 hours'),
+          strftime('%Y-%m-%dT%H:%M:%SZ', 'now', day, 'start of day', '+16 hours'),
+          'apple', series, '[{"name":"Alex Rivera","email":"alex@lumen.example"}]'
+        FROM occurrence;
+        INSERT INTO sessions (id, title, created_at, event_id, series_id, event_json, folder_path)
+        SELECT 's-' || id, CASE id WHEN 'evt-renamed' THEN 'Icon review' ELSE title END,
+          strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), id, recurrence_series_id,
+          json_object('title', title, 'started_at', started_at, 'ended_at', ended_at,
+            'recurrence_series_id', recurrence_series_id), ''
+        FROM events WHERE id IN ('evt-later', 'evt-tomorrow', 'evt-past', 'evt-renamed', 'evt-one-off', 'evt-long');
+        INSERT INTO session_participants (id, session_id, human_id, display_name, email, source)
+        SELECT 'sp-' || id, id, '', 'Alex Rivera', 'alex@lumen.example', 'auto'
+        FROM sessions WHERE event_id IN ('evt-later', 'evt-tomorrow', 'evt-past', 'evt-renamed', 'evt-one-off', 'evt-long');"#,
+    );
+    cx.update_window(window.into(), |_, window, cx| {
+        window.resize(size(px(500.), px(WINDOW.1)));
+        window.bounds_changed(cx);
+    })
+    .unwrap();
+    settle(cx);
+    for id in ["later", "tomorrow", "past", "renamed", "one-off", "long"] {
+        open(
+            cx,
+            window,
+            Route::Session(SessionId(format!("s-evt-{id}").into())),
+        );
+        capture(cx, window, out, &format!("recurring-note-{id}"));
+    }
+    open(cx, window, Route::Session(SessionId("s-evt-later".into())));
+    click(cx, window, 60., 106.);
+    capture(cx, window, out, "recurring-note-info");
+    type_text(cx, window, &["escape"]);
+    cx.update(|cx| desktop_gpui::i18n::set_locale("ko", cx));
+    settle(cx);
+    capture(cx, window, out, "recurring-note-ko");
+    cx.update(|cx| desktop_gpui::i18n::set_locale("en", cx));
 }
 
 #[cfg(debug_assertions)]
@@ -726,7 +854,7 @@ fn zoom(cx: &mut HeadlessAppContext, window: WindowHandle<ApplicationView>, out:
         expanded: true,
         ..Panel::default()
     };
-    let size = cx.update(|cx| zoom::window_size(overlay::size(panel.expanded), cx));
+    let size = cx.update(|cx| zoom::window_size(overlay::size(&panel, cx), cx));
     let bar = cx
         .open_window(size, move |_, cx| cx.new(|_| DictationBar::new(panel)))
         .unwrap();
@@ -782,8 +910,8 @@ fn app_links_and_transcript_selection(
     open(cx, window, Route::Session(SessionId("s-vendor".into())));
     click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
     click(cx, window, 777., 23.);
-    click(cx, window, 20., 460.);
-    click(cx, window, 20., 529.);
+    click(cx, window, 143., 460.);
+    click(cx, window, 143., 529.);
     capture(cx, window, out, "transcript-selection-bar");
     click(cx, window, 393., 521.);
     capture(cx, window, out, "transcript-selection-speaker");
@@ -937,6 +1065,134 @@ impl desktop_gpui::meeting::ai::ProviderAdapter for ScreensModel {
     }
 }
 
+fn install_model(
+    cx: &mut HeadlessAppContext,
+    runtime: &RuntimeHandle,
+    model: Arc<dyn desktop_gpui::meeting::ai::ProviderAdapter>,
+) {
+    cx.update(|cx| {
+        use desktop_gpui::meeting::{ai, ai_view::AiViewServices, context, tools};
+        let approvals = tools::Approvals::default();
+        cx.set_global(AiViewServices {
+            ai: Arc::new(
+                ai::AiServices::new(
+                    runtime.clone(),
+                    Arc::new(move |_| {
+                        let model = model.clone();
+                        Box::pin(async move { Ok(model) })
+                    }),
+                    tools::executor(runtime.clone(), approvals.clone(), None),
+                    Arc::new(|_| false),
+                )
+                .unwrap(),
+            ),
+            context: context::resolver(runtime.clone()),
+            approvals,
+        });
+    });
+}
+
+fn summary_saved(cx: &mut HeadlessAppContext, runtime: &RuntimeHandle, session: &'static str) {
+    let saved = || {
+        let reply = runtime
+            .submit(move |services| async move {
+                services
+                    .executor
+                    .execute(
+                        "SELECT id FROM session_documents WHERE session_id = ? AND body LIKE '%Next steps%'".into(),
+                        vec![session.into()],
+                    )
+                    .await
+                    .map_err(|error| ServiceError::Failed(error.to_string().into()))
+            })
+            .unwrap();
+        !futures::executor::block_on(reply.receive())
+            .unwrap()
+            .is_empty()
+    };
+    assert!(
+        (0..30).any(|_| {
+            settle(cx);
+            saved()
+        }),
+        "the generated summary was never saved"
+    );
+}
+
+fn recording_note(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    runtime: &RuntimeHandle,
+    out: &std::path::Path,
+) {
+    script(
+        runtime,
+        r#"INSERT OR REPLACE INTO app_settings (id, value_json) VALUES
+          ('self_human_id', '"00000000-0000-0000-0000-000000000000"'),
+          ('current_llm_provider', '"openai"'),
+          ('current_llm_model', '"gpt-5"');"#,
+    );
+    install_model(cx, runtime, Arc::new(ScreensModel));
+    let standup = SessionId("s-standup".into());
+    let mut live = LiveMeeting::new(standup.clone(), SessionMode::Active);
+    live.amplitude = 0.5;
+    set_live(cx, Some(live.clone()));
+    open(cx, window, Route::Session(standup.clone()));
+    capture(cx, window, out, "recording-note-rest");
+    pointer(cx, window, LISTENING.0, LISTENING.1);
+    settle(cx);
+    capture(cx, window, out, "recording-note-hover-empty");
+    let segments = live_segments();
+    live.segments = segments[..2].to_vec().into();
+    set_live(cx, Some(live.clone()));
+    capture(cx, window, out, "recording-note-hover");
+    live.segments = segments.into();
+    set_live(cx, Some(live.clone()));
+    capture(cx, window, out, "recording-note-hover-streamed");
+
+    let mut stopped = live.clone();
+    stopped.mode = SessionMode::Finalizing;
+    set_live(cx, Some(stopped));
+    capture(cx, window, out, "recording-note-stopped");
+    sql(
+        runtime,
+        r#"INSERT INTO transcripts (id, session_id, words_json)
+           WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 60)
+           SELECT 't-standup-live', 's-standup', json_group_array(json_object(
+             'id', 'w' || i, 'text', 'checklist', 'start_ms', i * 100,
+             'end_ms', i * 100 + 80, 'channel', 0))
+           FROM n"#,
+    );
+    set_live(cx, None);
+    cx.update(|cx| {
+        Uploads::global(cx).update(cx, |uploads, cx| {
+            uploads.capture_transcribed(standup.clone(), cx)
+        })
+    });
+    settle(cx);
+    capture(cx, window, out, "recording-note-summarizing");
+    SUMMARY_GATE.send_replace(true);
+    summary_saved(cx, runtime, "s-standup");
+    settle(cx);
+    capture(cx, window, out, "recording-note-summary");
+
+    for width in [500., 420.] {
+        cx.update_window(window.into(), |_, window, cx| {
+            window.resize(size(px(width), px(WINDOW.1)));
+            window.bounds_changed(cx);
+        })
+        .unwrap();
+        live.mode = SessionMode::Active;
+        pointer(cx, window, 200., 200.);
+        set_live(cx, Some(live.clone()));
+        capture(cx, window, out, &format!("recording-note-rest-{width}"));
+        pointer(cx, window, 80., LISTENING.1);
+        settle(cx);
+        capture(cx, window, out, &format!("recording-note-hover-{width}"));
+    }
+    set_live(cx, None);
+}
+
 fn ai_features(
     cx: &mut HeadlessAppContext,
     window: WindowHandle<ApplicationView>,
@@ -959,40 +1215,36 @@ fn ai_features(
         })
         .unwrap();
     futures::executor::block_on(reply.receive()).unwrap();
-    cx.update(|cx| {
-        use desktop_gpui::meeting::{ai, ai_view::AiViewServices, context, tools};
-        let approvals = tools::Approvals::default();
-        cx.set_global(AiViewServices {
-            ai: Arc::new(
-                ai::AiServices::new(
-                    runtime.clone(),
-                    Arc::new(|_| {
-                        Box::pin(async {
-                            Ok(Arc::new(ScreensModel) as Arc<dyn ai::ProviderAdapter>)
-                        })
-                    }),
-                    tools::executor(runtime.clone(), approvals.clone(), None),
-                    Arc::new(|_| false),
-                )
-                .unwrap(),
-            ),
-            context: context::resolver(runtime.clone()),
-            approvals,
-        });
-    });
+    install_model(cx, runtime, Arc::new(ScreensModel));
+    sql(
+        runtime,
+        "INSERT OR REPLACE INTO app_settings (id, value_json) VALUES ('auto_pre_meeting_brief', 'false')",
+    );
     open(
         cx,
         window,
         Route::Session(SessionId("s-ai-followup".into())),
     );
     capture(cx, window, out, "ai-brief-suggestion");
-    click(cx, window, 888., 23.);
     click(cx, window, MEETING_INFO.0, MEETING_INFO.1);
     capture(cx, window, out, "ai-meeting-info");
-    click(cx, window, ENHANCE_SAM.0, ENHANCE_SAM.1);
-    capture(cx, window, out, "ai-contact-enhanced");
     type_text(cx, window, &["escape"]);
-    click(cx, window, BRIEF.0, BRIEF.1);
+    sql(
+        runtime,
+        "UPDATE app_settings SET value_json = 'true' WHERE id = 'auto_pre_meeting_brief'",
+    );
+    assert!(
+        (0..30).any(|_| {
+            settle(cx);
+            cx.update(|cx| {
+                desktop_gpui::workspace::automation_runner::PreparingBrief::contains(
+                    "evt-ai-followup",
+                    cx,
+                )
+            })
+        }),
+        "the brief was never requested"
+    );
     capture(cx, window, out, "ai-brief-streaming");
     BRIEF_GATE.send_replace(true);
     settle(cx);
@@ -1057,30 +1309,7 @@ fn ai_features(
     settle(cx);
     capture(cx, window, out, "ai-upload-summary");
     SUMMARY_GATE.send_replace(true);
-    let saved = || {
-        let reply = runtime
-            .submit(|services| async move {
-                services
-                    .executor
-                    .execute(
-                        "SELECT id FROM session_documents WHERE session_id = 's-blank-upload' AND body LIKE '%Next steps%'".into(),
-                        vec![],
-                    )
-                    .await
-                    .map_err(|error| ServiceError::Failed(error.to_string().into()))
-            })
-            .unwrap();
-        !futures::executor::block_on(reply.receive())
-            .unwrap()
-            .is_empty()
-    };
-    assert!(
-        (0..30).any(|_| {
-            settle(cx);
-            saved()
-        }),
-        "the generated summary was never saved"
-    );
+    summary_saved(cx, runtime, "s-blank-upload");
     settle(cx);
     capture(cx, window, out, "ai-upload-summary-saved");
 
@@ -1095,9 +1324,7 @@ fn ai_features(
     );
 }
 
-const BRIEF: (f32, f32) = (150., 150.);
-const MEETING_INFO: (f32, f32) = (790., 64.);
-const ENHANCE_SAM: (f32, f32) = (589., 199.);
+const MEETING_INFO: (f32, f32) = (190., 106.);
 fn toasts(
     cx: &mut HeadlessAppContext,
     window: WindowHandle<ApplicationView>,
@@ -1105,12 +1332,12 @@ fn toasts(
 ) {
     use desktop_gpui::application::toasts::{self, Toast};
     past_notes(cx, window);
-    right_click(cx, window, 335., 207.);
+    right_click(cx, window, 335., 146.);
     type_text(cx, window, &["down", "down", "enter"]);
     capture(cx, window, out, "toast-undo");
-    pointer(cx, window, 734., 560.);
+    pointer(cx, window, 734., 510.);
     capture(cx, window, out, "toast-undo-hover");
-    click(cx, window, 858., 561.);
+    click(cx, window, 858., 511.);
     capture(cx, window, out, "toast-undo-restored");
     past_notes(cx, window);
     modified_click(cx, window, 335., 152.);
@@ -1128,7 +1355,7 @@ fn toasts(
     });
     pointer(cx, window, 600., 30.);
     capture(cx, window, out, "toast-stack");
-    pointer(cx, window, 734., 560.);
+    pointer(cx, window, 734., 510.);
     capture(cx, window, out, "toast-stack-hover");
     cx.update(|cx| {
         toasts::dismiss("copied", cx);
@@ -1594,28 +1821,7 @@ fn chat_edits(
         chat.event(ChatEvent::Close, window, cx)
     });
 
-    cx.update(|cx| {
-        use desktop_gpui::meeting::{ai, ai_view::AiViewServices, context, tools};
-        let approvals = tools::Approvals::default();
-        let services = AiViewServices {
-            ai: Arc::new(
-                ai::AiServices::new(
-                    runtime.clone(),
-                    Arc::new(|_| {
-                        Box::pin(async {
-                            Ok(Arc::new(EditingModel) as Arc<dyn ai::ProviderAdapter>)
-                        })
-                    }),
-                    tools::executor(runtime.clone(), approvals.clone(), None),
-                    Arc::new(|_| false),
-                )
-                .unwrap(),
-            ),
-            context: context::resolver(runtime.clone()),
-            approvals,
-        };
-        cx.set_global(services);
-    });
+    install_model(cx, runtime, Arc::new(EditingModel));
     open(cx, window, Route::Session(SessionId("s-critique".into())));
     chat(cx, window, |chat, window, cx| {
         chat.event(ChatEvent::Open, window, cx)
@@ -2231,7 +2437,7 @@ fn note_depth(
     capture(cx, window, out, "transcript-vendor");
     click(cx, window, 777., 23.);
     capture(cx, window, out, "transcript-edit");
-    click(cx, window, 44., 152.);
+    click(cx, window, 167., 152.);
     capture(cx, window, out, "transcript-speaker");
     type_text(cx, window, &["escape"]);
     click(cx, window, 777., 23.);
@@ -2283,21 +2489,19 @@ fn note_header(
     type_text(cx, window, &["n", "e", "w"]);
     capture(cx, window, out, "folder-picker-create");
     type_text(cx, window, &["escape"]);
-    click(cx, window, 888., 23.);
-    click(cx, window, 800., 65.);
+    click(cx, window, MEETING_INFO.0, MEETING_INFO.1);
     capture(cx, window, out, "meeting-info");
-    click(cx, window, 560., 138.);
+    click(cx, window, 268., 234.);
     type_text(cx, window, &["p", "r"]);
     capture(cx, window, out, "meeting-info-search");
     type_text(cx, window, &["escape", "escape"]);
     open(cx, window, Route::Session(SessionId("s-hiring".into())));
-    click(cx, window, 888., 23.);
-    click(cx, window, 800., 65.);
+    click(cx, window, MEETING_INFO.0, MEETING_INFO.1);
     capture(cx, window, out, "meeting-info-event");
     type_text(cx, window, &["escape"]);
     open(cx, window, Route::Session(SessionId("s-sync".into())));
     click(cx, window, 888., 23.);
-    click(cx, window, 800., 211.);
+    click(cx, window, 800., 179.);
     capture(cx, window, out, "export-modal");
     type_text(cx, window, &["escape"]);
     open(cx, window, Route::Session(SessionId("s-critique".into())));
@@ -2325,16 +2529,14 @@ fn note_menu(
         ("s-hiring", "note-menu-meeting-info-event"),
     ] {
         open(cx, window, Route::Session(SessionId(session.into())));
-        click(cx, window, 888., 23.);
-        click(cx, window, 800., 65.);
+        click(cx, window, MEETING_INFO.0, MEETING_INFO.1);
         capture(cx, window, out, name);
         type_text(cx, window, &["escape"]);
     }
     chat(cx, window, |chat, window, cx| {
         chat.event(ChatEvent::OpenRightPanel, window, cx)
     });
-    click(cx, window, 568., 23.);
-    click(cx, window, 480., 65.);
+    click(cx, window, 60., 106.);
     capture(cx, window, out, "note-menu-meeting-info-chat-docked");
     type_text(cx, window, &["escape"]);
     chat(cx, window, |chat, window, cx| {
@@ -2347,8 +2549,7 @@ fn note_menu(
         })
         .unwrap();
         settle(cx);
-        click(cx, window, width - 22., 23.);
-        click(cx, window, width - 110., 65.);
+        click(cx, window, 60., 106.);
         capture(cx, window, out, &format!("note-menu-meeting-info-{width}"));
         type_text(cx, window, &["escape"]);
         click(cx, window, width - 22., 23.);
@@ -2584,7 +2785,8 @@ fn meeting(
     set_live(cx, Some(live.clone()));
     open(cx, window, Route::Session(standup.clone()));
     capture(cx, window, out, "meeting-live-memos");
-    click(cx, window, TRANSCRIPT_TAB_LIVE.0, TRANSCRIPT_TAB_LIVE.1);
+    pointer(cx, window, LISTENING.0, LISTENING.1);
+    settle(cx);
     capture(cx, window, out, "meeting-listening");
     live.segments = live_segments().into();
     set_live(cx, Some(live.clone()));
@@ -2659,7 +2861,7 @@ fn note_title(
     set_live(cx, None);
     open(cx, window, Route::Session(SessionId("s-vendor".into())));
     capture(cx, window, out, "note-title-recorded");
-    click(cx, window, 40., 63.);
+    click(cx, window, 163., 63.);
     write(cx, window, "Vendor review");
     type_text(cx, window, &["enter"]);
     capture(cx, window, out, "note-title-recorded-typed");
@@ -2749,7 +2951,7 @@ fn transcript_files(
     capture(cx, window, out, "timeline-menu");
     click(cx, window, 600., 400.);
     click(cx, window, 777., 23.);
-    click(cx, window, 19., 205.);
+    click(cx, window, 142., 205.);
     type_text(cx, window, &["secondary-shift-down"]);
     capture(cx, window, out, "transcript-selection");
     type_text(cx, window, &["escape"]);
@@ -2762,7 +2964,7 @@ const RETRANSCRIBE: (f32, f32) = (391., 446.);
 const STOP_TRANSCRIPTION: (f32, f32) = (455., 449.);
 
 const TRANSCRIPT_TAB_AFTER: (f32, f32) = (818., 23.);
-const TRANSCRIPT_TAB_LIVE: (f32, f32) = (845., 23.);
+const LISTENING: (f32, f32) = (190., 566.);
 
 fn set_live(cx: &mut HeadlessAppContext, live: Option<LiveMeeting>) {
     cx.update(|cx| {
@@ -2819,6 +3021,12 @@ fn floating(
     })
     .unwrap();
     settle(cx);
+    cx.update_window(window, |_, window, cx| {
+        window.bounds_changed(cx);
+        window.draw(cx).clear(cx);
+    })
+    .unwrap();
+    settle(cx);
     cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
         .unwrap();
     let image = cx.capture_screenshot(window).unwrap();
@@ -2834,18 +3042,19 @@ fn dictation(cx: &mut HeadlessAppContext, out: &std::path::Path) {
         controller::Phase,
         overlay::{self, DictationBar, Panel},
     };
+    cx.update(|cx| cx.set_reduce_motion(true));
     let listening = Panel {
         owner: "system-dictation:screens".into(),
         phase: Phase::Recording,
         amplitude: 0.45,
         microphone: "Default microphone".into(),
         preview_enabled: true,
+        shortcut: "Ctrl+Alt+Space".into(),
         ..Panel::default()
     };
     let words = Panel {
         text: "Let's move the launch review to Thursday so design can join, and".into(),
         partial: "send the agenda to".into(),
-        expanded: true,
         ..listening.clone()
     };
     let states = [
@@ -2860,27 +3069,45 @@ fn dictation(cx: &mut HeadlessAppContext, out: &std::path::Path) {
         ("dictation-listening", listening.clone(), false),
         ("dictation-hover", listening.clone(), true),
         (
-            "dictation-finishing",
+            "dictation-hands-free",
             Panel {
-                phase: Phase::Transcribing,
+                hands_free: true,
                 ..listening.clone()
             },
             false,
         ),
         (
-            "dictation-preview-listening",
+            "dictation-words",
             Panel {
-                expanded: true,
+                text: "Move the review to".into(),
+                partial: "Thursday".into(),
                 ..listening.clone()
             },
             false,
         ),
-        ("dictation-preview-words", words.clone(), false),
+        ("dictation-words-overflow", words.clone(), false),
+        (
+            "dictation-finishing",
+            Panel {
+                phase: Phase::Transcribing,
+                ..words.clone()
+            },
+            false,
+        ),
+        (
+            "dictation-error",
+            Panel {
+                error: Some(
+                    "Dictation is unavailable while Anarlog is recording a meeting.".into(),
+                ),
+                ..words.clone()
+            },
+            false,
+        ),
         (
             "dictation-preview-off",
             Panel {
                 preview_enabled: false,
-                expanded: true,
                 ..listening.clone()
             },
             false,
@@ -2895,23 +3122,41 @@ fn dictation(cx: &mut HeadlessAppContext, out: &std::path::Path) {
             false,
         ),
         (
+            "dictation-preview-words",
+            Panel {
+                expanded: true,
+                ..words.clone()
+            },
+            false,
+        ),
+        (
             "dictation-preview-finishing",
             Panel {
                 phase: Phase::Transcribing,
+                expanded: true,
                 ..words
             },
             false,
         ),
     ];
     for (name, panel, hover) in states {
-        let size = overlay::size(panel.expanded);
+        let size = cx.update(|cx| overlay::size(&panel, cx));
         let bar = cx
             .open_window(size, move |_, cx| cx.new(|_| DictationBar::new(panel)))
             .unwrap();
         settle(cx);
         let window: AnyWindowHandle = bar.into();
+        cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        settle(cx);
+        let size = cx
+            .update_window(window, |_, window, _| window.viewport_size())
+            .unwrap();
         let position = if hover {
-            point(px(39.), size.height - px(23.))
+            point(
+                size.width / 2. + px(overlay::BAR_WIDTH / 2. - 32.),
+                size.height - px(overlay::SHADOW_BOTTOM + overlay::BAR_HEIGHT / 2.),
+            )
         } else {
             point(px(-20.), px(-20.))
         };
@@ -3113,9 +3358,9 @@ fn updates(
     });
     pointer(cx, window, 600., 30.);
     capture(cx, window, out, "update-ready-toast");
-    click(cx, window, 612., 560.);
+    click(cx, window, 628., 502.);
     capture(cx, window, out, "update-restarting");
-    click(cx, window, 612., 560.);
+    click(cx, window, 628., 502.);
     pointer(cx, window, 600., 30.);
     capture(cx, window, out, "update-restart-cancelled");
     open(cx, window, Route::Settings("app".into()));
@@ -3814,11 +4059,15 @@ fn pointer(cx: &mut HeadlessAppContext, window: WindowHandle<ApplicationView>, x
 }
 
 fn scroll(cx: &mut HeadlessAppContext, window: WindowHandle<ApplicationView>, y: f32) {
+    scroll_at(cx, window, 500., y);
+}
+
+fn scroll_at(cx: &mut HeadlessAppContext, window: WindowHandle<ApplicationView>, x: f32, y: f32) {
     input(
         cx,
         window,
         [PlatformInput::Scroll(ScrollEvent {
-            position: point(px(500.), px(400.)),
+            position: point(px(x), px(400.)),
             delta: ScrollDelta::Pixels(point(px(0.), px(y))),
             modifiers: Modifiers::default(),
             touch_phase: TouchPhase::Moved,
@@ -3907,7 +4156,7 @@ fn note_windows(
     capture(cx, window, out, "note-conflict");
     click(cx, window, 888., 23.);
     capture(cx, window, out, "note-menu-history");
-    click(cx, window, 800., 127.);
+    click(cx, window, 800., 138.);
     capture(cx, window, out, "version-history");
     type_text(cx, window, &["escape"]);
     let open_window = |cx: &mut HeadlessAppContext, id: &str| {
@@ -4013,7 +4262,7 @@ fn sync_versions(
     });
 }
 
-const KEPT_VERSION_VIEW: Point = (238., 106.);
+const KEPT_VERSION_VIEW: Point = (361., 106.);
 
 fn shoot(cx: &mut HeadlessAppContext, window: AnyWindowHandle, out: &std::path::Path, name: &str) {
     cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))

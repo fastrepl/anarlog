@@ -2497,6 +2497,55 @@ async fn discarding_an_inherited_target_after_retry_removes_only_its_chunks_and_
 }
 
 #[tokio::test]
+async fn a_finished_recording_leaves_nothing_waiting_for_a_retry() {
+    let _lock = super::capture::CAPTURE_TEST_LOCK.lock().await;
+    let fixture = Fixture::new().await;
+    let server = provider_fixture().await;
+    fixture
+        .setting("current_stt_provider", json!("deepgram"))
+        .await;
+    fixture.setting("current_stt_model", json!("nova-3")).await;
+    fixture.setting("spoken_languages", json!("[\"en\"]")).await;
+    fixture
+        .setting("ai_provider:stt:deepgram", json!({"base_url": server.url}))
+        .await;
+    fixture
+        .setting(
+            &super::resend::setting(&fixture.session.0),
+            json!(["live:before-relaunch"]),
+        )
+        .await;
+    assert!(
+        super::resend::waiting(&fixture.runtime, &fixture.session)
+            .await
+            .unwrap()
+    );
+    let capture = super::capture::CaptureService::spawn(
+        fixture.runtime.clone(),
+        Arc::new(anlg_audio_mock::MockAudio::new(1)),
+        Arc::new(FixtureStorage(fixture.directory.clone())),
+        fixture.providers(&server.url).start_resolver(),
+    )
+    .unwrap();
+    capture
+        .start(fixture.session.clone())
+        .unwrap()
+        .await
+        .unwrap()
+        .unwrap();
+    wait_for_word(&fixture, "résumé").await;
+    capture.stop().unwrap().await.unwrap().unwrap();
+    wait_until_idle(&capture).await;
+    assert!(
+        !super::resend::waiting(&fixture.runtime, &fixture.session)
+            .await
+            .unwrap()
+    );
+    drop(capture);
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn healthy_retry_stop_finalizes_immediately_without_waiting_on_slow_inherited_repair() {
     let _lock = super::capture::CAPTURE_TEST_LOCK.lock().await;
     let fixture = Fixture::new().await;
@@ -4688,6 +4737,7 @@ async fn non_retryable_repair_failure_is_not_retried_on_next_launch() {
                     .acquire(fixture.session.clone())
                     .unwrap(),
                 fixture.providers(&server.url).recovery_resolver(),
+                CancellationToken::new(),
             )
             .await
             .unwrap()
@@ -7849,6 +7899,230 @@ async fn summaries_reject_notes_active_capture_and_stale_targets() {
             .await,
         Err(ServiceError::Conflict)
     ));
+    fixture.close().await;
+}
+
+struct ScriptedProvider {
+    replies: std::sync::Mutex<std::collections::VecDeque<&'static str>>,
+    prompts: std::sync::Mutex<Vec<String>>,
+    window: Option<usize>,
+}
+
+impl ProviderAdapter for ScriptedProvider {
+    fn stream(
+        &self,
+        request: Request,
+    ) -> BoxFuture<
+        'static,
+        desktop_runtime::Result<BoxStream<'static, desktop_runtime::Result<ProviderEvent>>>,
+    > {
+        let prompt = request
+            .messages
+            .iter()
+            .flat_map(|message| &message.parts)
+            .filter_map(|part| match part {
+                Part::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        self.prompts.lock().unwrap().push(prompt);
+        let reply = self.replies.lock().unwrap().pop_front().unwrap();
+        Box::pin(async move {
+            Ok(futures::stream::iter([Ok(ProviderEvent::Text(reply.into()))]).boxed())
+        })
+    }
+
+    fn context_window(&self) -> Option<usize> {
+        self.window
+    }
+}
+
+#[tokio::test]
+async fn the_summary_request_also_remembers_the_kind_of_meeting() {
+    use desktop_runtime::MeetingKind;
+
+    let fixture = Fixture::new().await;
+    let note = fixture
+        .runtime
+        .open_session(fixture.session.clone(), CancellationToken::new())
+        .unwrap()
+        .receive()
+        .await
+        .unwrap()
+        .note
+        .unwrap();
+    fixture
+        .sql(
+            "UPDATE session_documents SET kind = 'summary' WHERE id = ?",
+            vec![json!(note.id)],
+        )
+        .await;
+    let steps = [
+        (
+            "# Hiring\n\n- Mina walked through her Rust work\n\n<note-type>interview</note-type>",
+            Some(MeetingKind::Interview),
+        ),
+        ("# Hiring\n\n- No tag", Some(MeetingKind::Interview)),
+        (
+            "# Hiring\n\n- Made up\n\n<note-type>board-meeting</note-type>",
+            Some(MeetingKind::Interview),
+        ),
+        (
+            "# Hiring\n\n- Scope\n\n<note-type>planning</note-type>",
+            Some(MeetingKind::Planning),
+        ),
+        ("# Hiring\n\n- Mixed\n\n<note-type>other</note-type>", None),
+    ];
+    let provider = Arc::new(ScriptedProvider {
+        replies: std::sync::Mutex::new(steps.iter().map(|(reply, _)| *reply).collect()),
+        prompts: Default::default(),
+        window: None,
+    });
+    let services = AiServices::new(
+        fixture.runtime.clone(),
+        Arc::new({
+            let provider = provider.clone();
+            move |_| {
+                let provider: Arc<dyn ProviderAdapter> = provider.clone();
+                Box::pin(async move { Ok(provider) })
+            }
+        }),
+        Arc::new(|_, _, _| Box::pin(async { Ok(json!({})) })),
+        Arc::new(|_| false),
+    )
+    .unwrap();
+    let title = |page: &desktop_runtime::LibraryPage| page.items[0].title.clone();
+    let library = || async {
+        fixture
+            .runtime
+            .library(Default::default(), CancellationToken::new())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+    };
+    let named = title(&library().await);
+    let mut base = note;
+    for (index, (reply, expected)) in steps.into_iter().enumerate() {
+        let mut context = summary_context();
+        context.user.session.title = Some("Q3 planning".into());
+        base = services
+            .summarize(base, context, CancellationToken::new(), Arc::new(|_| {}))
+            .await
+            .unwrap();
+        assert!(base.body.contains("Hiring"), "{reply}");
+        assert!(!base.body.contains("note-type"), "{reply}");
+        let page = library().await;
+        assert_eq!(page.items[0].meeting_kind, expected, "{reply}");
+        assert_eq!(title(&page), named);
+        assert_eq!(provider.prompts.lock().unwrap().len(), index + 1);
+    }
+    assert!(provider.prompts.lock().unwrap().iter().all(|prompt| {
+        MeetingKind::ALL
+            .iter()
+            .all(|kind| prompt.contains(kind.key()))
+    }));
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn a_summary_not_asked_for_the_note_type_is_streamed_and_saved_as_written() {
+    use desktop_runtime::MeetingKind;
+
+    let fixture = Fixture::new().await;
+    let mut base = fixture
+        .runtime
+        .open_session(fixture.session.clone(), CancellationToken::new())
+        .unwrap()
+        .receive()
+        .await
+        .unwrap()
+        .note
+        .unwrap();
+    fixture
+        .sql(
+            "UPDATE session_documents SET kind = 'summary' WHERE id = ?",
+            vec![json!(base.id)],
+        )
+        .await;
+    fixture
+        .sql(
+            "INSERT INTO session_meeting_kinds (session_id, kind) VALUES (?, 'planning')",
+            vec![json!(fixture.session)],
+        )
+        .await;
+    let reply = "# Pricing\n\nClose with </note-type>\n\nNote type: interview";
+    let context = summary_context();
+    let plain = anlg_template_app::render(anlg_template_app::Template::EnhanceSystem(
+        context.system.clone(),
+    ))
+    .unwrap()
+    .len()
+        + anlg_template_app::render(anlg_template_app::Template::EnhanceUser(Box::new(
+            context.user.clone(),
+        )))
+        .unwrap()
+        .len();
+    for (spare, asked, kept, kind) in [
+        (10, false, reply, MeetingKind::Planning),
+        (
+            1000,
+            true,
+            "# Pricing\n\nClose with",
+            MeetingKind::Interview,
+        ),
+    ] {
+        let provider = Arc::new(ScriptedProvider {
+            replies: std::sync::Mutex::new([reply].into()),
+            prompts: Default::default(),
+            window: Some(plain / 3 + 1024 + spare),
+        });
+        let services = AiServices::new(
+            fixture.runtime.clone(),
+            Arc::new({
+                let provider = provider.clone();
+                move |_| {
+                    let provider: Arc<dyn ProviderAdapter> = provider.clone();
+                    Box::pin(async move { Ok(provider) })
+                }
+            }),
+            Arc::new(|_, _, _| Box::pin(async { Ok(json!({})) })),
+            Arc::new(|_| false),
+        )
+        .unwrap();
+        let shown = Arc::new(std::sync::Mutex::new(String::new()));
+        base = services
+            .summarize(
+                base,
+                summary_context(),
+                CancellationToken::new(),
+                Arc::new({
+                    let shown = shown.clone();
+                    move |update| shown.lock().unwrap().push_str(&update.text)
+                }),
+            )
+            .await
+            .unwrap();
+        let expected = super::ai::summary_document(kept).unwrap();
+        let saved: Value = serde_json::from_str(&base.body).unwrap();
+        assert_eq!(saved, expected);
+        assert_eq!(shown.lock().unwrap().contains("</note-type>"), !asked);
+        if !asked {
+            assert_eq!(*shown.lock().unwrap(), reply);
+        }
+        let page = fixture
+            .runtime
+            .library(Default::default(), CancellationToken::new())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(page.items[0].meeting_kind, Some(kind));
+        let prompts = provider.prompts.lock().unwrap();
+        assert_eq!(prompts.len(), 1);
+        assert_eq!(prompts[0].contains("<note-type>"), asked);
+    }
     fixture.close().await;
 }
 

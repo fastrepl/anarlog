@@ -1,5 +1,6 @@
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Mutex, OnceLock};
+use std::collections::VecDeque;
+use std::sync::Mutex;
+use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant};
 
 use indexmap::IndexMap;
@@ -16,15 +17,14 @@ use windows::Win32::Graphics::Gdi::{
     SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CS_HREDRAW, CS_VREDRAW, CreatePopupMenu, CreateWindowExW, DI_NORMAL,
     DefWindowProcW, DestroyMenu, DestroyWindow, DispatchMessageW, DrawIconEx, GetCursorPos,
-    GetMessageW, HICON, IDC_ARROW, KillTimer, LWA_ALPHA, LoadCursorW, MF_STRING, MSG,
-    PostThreadMessageW, RegisterClassExW, SPI_GETWORKAREA, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
+    GetMessageW, HICON, HWND_MESSAGE, IDC_ARROW, KillTimer, LWA_ALPHA, LoadCursorW, MF_STRING, MSG,
+    PostMessageW, RegisterClassExW, SPI_GETWORKAREA, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
     SWP_NOZORDER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetLayeredWindowAttributes, SetTimer,
     SetWindowPos, ShowWindow, SystemParametersInfoW, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON,
     TrackPopupMenu, TranslateMessage, WM_APP, WM_DESTROY, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT,
@@ -34,34 +34,36 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{PCWSTR, w};
 
 use anlg_notification_interface::{
-    DismissTimer, Notification, PrimaryAction, expanded_schedule_text, unix_now,
+    DismissTimer, Notification, NotificationLabels, PrimaryAction, unix_now,
 };
 
 use crate::callbacks;
 use crate::icon::{destroy_icon, header_title, load_notification_icon};
 use crate::layout::{
-    HitTarget, MAX_NOTIFICATIONS, NotificationLayout, Rect, fit_stack, stacked_origin, try_expand,
+    HitTarget, MAX_NOTIFICATIONS, NotificationLayout, Rect, expanded_body, fit_stack,
+    stacked_origin, try_expand,
 };
 
 const CLASS_NAME: windows::core::PCWSTR = w!("AnarlogNotification");
 const TIMER_ID: usize = 1;
 
 enum Command {
-    Show(Box<Notification>),
+    Show(Box<(Notification, NotificationLabels)>),
     DismissAll,
 }
 
-static COMMANDS: OnceLock<Mutex<Option<Sender<Command>>>> = OnceLock::new();
-static THREAD_ID: OnceLock<Mutex<u32>> = OnceLock::new();
+static COMMANDS: Mutex<VecDeque<Command>> = Mutex::new(VecDeque::new());
 
 struct NotificationInstance {
     key: String,
     payload: Notification,
+    labels: NotificationLabels,
     hwnd: HWND,
     layout: NotificationLayout,
     dismiss_timer: Option<DismissTimer>,
     is_hovered: bool,
     is_expanded: bool,
+    menu_open: bool,
     tracking_leave: bool,
     icon: Option<HICON>,
 }
@@ -77,7 +79,7 @@ impl NotificationManager {
         }
     }
 
-    fn show(&mut self, notification: Notification) {
+    fn show(&mut self, notification: Notification, labels: NotificationLabels) {
         let key = notification
             .key
             .clone()
@@ -109,11 +111,13 @@ impl NotificationManager {
         let instance = NotificationInstance {
             key: key.clone(),
             payload: notification,
+            labels,
             hwnd,
             layout,
             dismiss_timer: timeout.map(DismissTimer::new),
             is_hovered: false,
             is_expanded: false,
+            menu_open: false,
             tracking_leave: false,
             icon,
         };
@@ -232,9 +236,7 @@ impl NotificationManager {
             return;
         }
         let started_key = self.instance_by_hwnd_mut(hwnd).and_then(|instance| {
-            instance
-                .payload
-                .should_dismiss_started(unix_now())
+            (!instance.menu_open && instance.payload.should_dismiss_started(unix_now()))
                 .then(|| instance.key.clone())
         });
         if let Some(key) = started_key {
@@ -257,6 +259,7 @@ impl NotificationManager {
         }
         instance.is_hovered = hovered;
         if !instance.is_expanded
+            && !instance.menu_open
             && let Some(timer) = &mut instance.dismiss_timer
         {
             if hovered {
@@ -270,10 +273,8 @@ impl NotificationManager {
         }
     }
 
-    fn handle_click(&mut self, hwnd: HWND, x: i32, y: i32) {
-        let Some(instance) = self.instance_by_hwnd_mut(hwnd) else {
-            return;
-        };
+    fn handle_click(&mut self, hwnd: HWND, x: i32, y: i32) -> Option<Vec<String>> {
+        let instance = self.instance_by_hwnd_mut(hwnd)?;
         let target = instance.layout.action_hit(&instance.payload, x, y);
         let key = instance.key.clone();
         match target {
@@ -282,18 +283,15 @@ impl NotificationManager {
                 callbacks::accept(key.clone());
                 self.dismiss(&key, DismissReason::Action);
             }
-            HitTarget::Options => self.show_options_menu(hwnd),
+            HitTarget::Options => return instance.begin_options_menu(),
             HitTarget::Footer => {
                 callbacks::footer_action(key.clone());
                 self.dismiss(&key, DismissReason::Action);
             }
             HitTarget::Collapse => self.toggle_expanded(hwnd),
             HitTarget::Body => {
-                let Some(instance) = self.instance_by_hwnd_mut(hwnd) else {
-                    return;
-                };
                 if instance.payload.has_options() {
-                    self.show_options_menu(hwnd);
+                    return instance.begin_options_menu();
                 } else if instance.payload.has_expandable_content() || instance.is_expanded {
                     self.toggle_expanded(hwnd);
                 } else {
@@ -302,6 +300,7 @@ impl NotificationManager {
                 }
             }
         }
+        None
     }
 
     fn toggle_expanded(&mut self, hwnd: HWND) {
@@ -342,58 +341,46 @@ impl NotificationManager {
         }
     }
 
-    fn show_options_menu(&mut self, hwnd: HWND) {
+    fn finish_options_menu(&mut self, hwnd: HWND, selected: i32) {
         let Some(instance) = self.instance_by_hwnd_mut(hwnd) else {
             return;
         };
-        let semantic_menu = instance.payload.action_menu.clone();
-        let options = match instance.payload.primary_action() {
-            PrimaryAction::Options(options) => options.to_vec(),
-            PrimaryAction::Accept { .. } if semantic_menu.is_some() => {
-                vec![semantic_menu.as_ref().unwrap().label.clone()]
-            }
-            PrimaryAction::Accept { .. } => return,
-        };
-        let key = instance.key.clone();
-        let menu = unsafe { CreatePopupMenu().ok() };
-        let Some(menu) = menu else {
-            return;
-        };
-        for (index, option) in options.iter().enumerate() {
-            let mut text = wide(option);
-            unsafe {
-                let _ = AppendMenuW(menu, MF_STRING, index + 1, PCWSTR(text.as_mut_ptr()));
-            }
+        instance.menu_open = false;
+        if selected > 0 {
+            let key = instance.key.clone();
+            callbacks::option_selected(key.clone(), selected - 1);
+            self.dismiss(&key, DismissReason::Action);
+        } else if !instance.is_expanded
+            && !instance.is_hovered
+            && let Some(timer) = &mut instance.dismiss_timer
+        {
+            timer.resume(Instant::now());
         }
-        if semantic_menu.is_none() {
-            let mut create_new = wide("Create New Note...");
-            unsafe {
-                let _ = AppendMenuW(
-                    menu,
-                    MF_STRING,
-                    options.len() + 1,
-                    PCWSTR(create_new.as_mut_ptr()),
-                );
-            }
+    }
+}
+
+fn track_options_menu(hwnd: HWND, items: &[String]) -> i32 {
+    unsafe {
+        let Ok(menu) = CreatePopupMenu() else {
+            return 0;
+        };
+        for (index, item) in items.iter().enumerate() {
+            let text = wide(item);
+            let _ = AppendMenuW(menu, MF_STRING, index + 1, PCWSTR(text.as_ptr()));
         }
         let mut cursor = POINT::default();
-        unsafe {
-            let _ = GetCursorPos(&mut cursor);
-            let selected = TrackPopupMenu(
-                menu,
-                TPM_LEFTALIGN | TPM_RIGHTBUTTON | TPM_RETURNCMD,
-                cursor.x,
-                cursor.y,
-                None,
-                hwnd,
-                None,
-            );
-            let _ = DestroyMenu(menu);
-            if selected.0 > 0 {
-                callbacks::option_selected(key.clone(), selected.0 - 1);
-                self.dismiss(&key, DismissReason::Action);
-            }
-        }
+        let _ = GetCursorPos(&mut cursor);
+        let selected = TrackPopupMenu(
+            menu,
+            TPM_LEFTALIGN | TPM_RIGHTBUTTON | TPM_RETURNCMD,
+            cursor.x,
+            cursor.y,
+            None,
+            hwnd,
+            None,
+        );
+        let _ = DestroyMenu(menu);
+        selected.0
     }
 }
 
@@ -410,42 +397,32 @@ thread_local! {
         std::cell::RefCell::new(NotificationManager::new());
 }
 
-fn ensure_ui_thread() {
-    static START: std::sync::Once = std::sync::Once::new();
-    START.call_once(|| {
-        let (tx, rx) = mpsc::channel();
+fn command_window() -> Option<HWND> {
+    static WINDOW: Mutex<Option<isize>> = Mutex::new(None);
+    let mut window = WINDOW.lock().unwrap();
+    if window.is_none() {
         let (ready_tx, ready_rx) = mpsc::channel();
-        *COMMANDS.get_or_init(|| Mutex::new(None)).lock().unwrap() = Some(tx);
         std::thread::Builder::new()
             .name("notification-windows".into())
-            .spawn(move || ui_thread(rx, ready_tx))
+            .spawn(move || ui_thread(ready_tx))
             .expect("failed to start Windows notification thread");
-        let _ = ready_rx.recv();
-    });
+        *window = ready_rx.recv().ok();
+    }
+    window.map(|window| HWND(window as *mut std::ffi::c_void))
 }
 
-fn ui_thread(rx: Receiver<Command>, ready: Sender<()>) {
+fn ui_thread(ready: Sender<isize>) {
     unsafe {
-        let _ = THREAD_ID
-            .get_or_init(|| Mutex::new(0))
-            .lock()
-            .map(|mut id| *id = GetCurrentThreadId());
         register_class();
-        let _ = ready.send(());
+        let Some(window) = create_command_window() else {
+            return;
+        };
+        let _ = ready.send(window.0 as isize);
         loop {
             let mut msg = MSG::default();
             let status = GetMessageW(&mut msg, None, 0, 0);
             if status.0 <= 0 {
                 break;
-            }
-            if msg.message == WM_APP {
-                while let Ok(command) = rx.try_recv() {
-                    MANAGER.with(|manager| match command {
-                        Command::Show(notification) => manager.borrow_mut().show(*notification),
-                        Command::DismissAll => manager.borrow_mut().dismiss_all(),
-                    });
-                }
-                continue;
             }
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
@@ -454,21 +431,25 @@ fn ui_thread(rx: Receiver<Command>, ready: Sender<()>) {
 }
 
 fn send_command(command: Command) {
-    ensure_ui_thread();
-    if let Some(tx) = COMMANDS
-        .get()
-        .and_then(|lock| lock.lock().ok().and_then(|guard| guard.clone()))
-    {
-        let _ = tx.send(command);
+    let Some(window) = command_window() else {
+        return;
+    };
+    COMMANDS.lock().unwrap().push_back(command);
+    unsafe {
+        let _ = PostMessageW(Some(window), WM_APP, WPARAM(0), LPARAM(0));
     }
-    if let Some(thread_id) = THREAD_ID
-        .get()
-        .and_then(|lock| lock.lock().ok().map(|id| *id))
-        .filter(|id| *id != 0)
-    {
-        unsafe {
-            let _ = PostThreadMessageW(thread_id, WM_APP, WPARAM(0), LPARAM(0));
-        }
+}
+
+fn run_commands() {
+    let commands = std::mem::take(&mut *COMMANDS.lock().unwrap());
+    for command in commands {
+        MANAGER.with(|manager| match command {
+            Command::Show(show) => {
+                let (notification, labels) = *show;
+                manager.borrow_mut().show(notification, labels);
+            }
+            Command::DismissAll => manager.borrow_mut().dismiss_all(),
+        });
     }
 }
 
@@ -485,6 +466,27 @@ unsafe fn register_class() {
             ..Default::default()
         };
         let _ = RegisterClassExW(&class);
+    }
+}
+
+fn create_command_window() -> Option<HWND> {
+    unsafe {
+        let hinstance = GetModuleHandleW(None).ok()?;
+        CreateWindowExW(
+            Default::default(),
+            CLASS_NAME,
+            w!(""),
+            Default::default(),
+            0,
+            0,
+            0,
+            0,
+            Some(HWND_MESSAGE),
+            None,
+            Some(hinstance.into()),
+            None,
+        )
+        .ok()
     }
 }
 
@@ -527,7 +529,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_LBUTTONUP => {
             let x = loword(lparam);
             let y = hiword(lparam);
-            MANAGER.with(|manager| manager.borrow_mut().handle_click(hwnd, x, y));
+            let menu = MANAGER.with(|manager| manager.borrow_mut().handle_click(hwnd, x, y));
+            if let Some(items) = menu {
+                let selected = track_options_menu(hwnd, &items);
+                MANAGER.with(|manager| manager.borrow_mut().finish_options_menu(hwnd, selected));
+            }
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
@@ -561,6 +567,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_TIMER => {
             MANAGER.with(|manager| manager.borrow_mut().tick(hwnd));
+            LRESULT(0)
+        }
+        WM_APP => {
+            run_commands();
             LRESULT(0)
         }
         WM_DESTROY => LRESULT(0),
@@ -627,11 +637,16 @@ fn draw_notification(hdc: HDC, instance: &NotificationInstance) {
         let _ = SelectObject(hdc, body_font.into());
         SetTextColor(hdc, rgb(102, 102, 102));
         let body = if instance.is_expanded {
-            expanded_body(&instance.payload, instance.schedule_remaining())
+            expanded_body(
+                &instance.payload,
+                &instance.labels,
+                instance.schedule_remaining(),
+            )
         } else {
             instance
                 .payload
-                .compact_message(instance.compact_remaining(Instant::now()))
+                .compact_message(instance.compact_remaining(Instant::now()), &instance.labels)
+                .to_owned()
         };
         draw_label(
             hdc,
@@ -645,10 +660,12 @@ fn draw_notification(hdc: HDC, instance: &NotificationInstance) {
         );
 
         if let Some(action) = instance.layout.action {
-            let (label, destructive) = match instance.payload.primary_action() {
-                PrimaryAction::Options(_) if !instance.is_expanded => ("Options", false),
+            let (label, destructive) = match instance.payload.primary_action(&instance.labels) {
+                PrimaryAction::Options(_) if !instance.is_expanded => {
+                    (instance.labels.options.as_str(), false)
+                }
                 PrimaryAction::Options(_) => (
-                    instance.payload.expanded_action_label(),
+                    instance.payload.expanded_action_label(&instance.labels),
                     instance.payload.is_destructive_action(),
                 ),
                 PrimaryAction::Accept { label, destructive } => (label, destructive),
@@ -669,16 +686,29 @@ fn draw_notification(hdc: HDC, instance: &NotificationInstance) {
                     rgb(26, 26, 26)
                 },
             );
-            draw_label(hdc, action, label, DT_VCENTER | DT_SINGLELINE);
-            if instance.payload.has_action_menu() && !instance.is_expanded {
+            let has_caret = instance.payload.has_action_menu() && !instance.is_expanded;
+            let caret_width = if has_caret {
+                instance.layout.scale(28)
+            } else {
+                0
+            };
+            draw_label(
+                hdc,
+                Rect {
+                    width: action.width - caret_width,
+                    ..action
+                },
+                label,
+                DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+            );
+            if has_caret {
                 SetTextColor(hdc, rgb(26, 26, 26));
                 draw_label(
                     hdc,
                     Rect {
-                        x: action.right() - instance.layout.scale(28),
-                        y: action.y,
-                        width: instance.layout.scale(28),
-                        height: action.height,
+                        x: action.right() - caret_width,
+                        width: caret_width,
+                        ..action
                     },
                     "▾",
                     DT_VCENTER | DT_SINGLELINE | DT_CENTER,
@@ -688,7 +718,12 @@ fn draw_notification(hdc: HDC, instance: &NotificationInstance) {
 
         if let Some(collapse) = instance.layout.collapse {
             SetTextColor(hdc, rgb(26, 26, 26));
-            draw_label(hdc, collapse, "Show less", DT_VCENTER | DT_SINGLELINE);
+            draw_label(
+                hdc,
+                collapse,
+                &instance.labels.show_less,
+                DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+            );
         }
 
         if let Some(footer) = instance.layout.footer_action
@@ -745,39 +780,28 @@ fn draw_notification(hdc: HDC, instance: &NotificationInstance) {
     }
 }
 
-fn expanded_body(notification: &Notification, remaining: Option<Duration>) -> String {
-    let mut lines = Vec::new();
-    if let Some(details) = &notification.event_details {
-        lines.push(format!("What: {}", details.what));
-        if let Some(timezone) = &details.timezone {
-            lines.push(format!("Invitee Time Zone: {timezone}"));
-        }
-        if let Some(location) = &details.location {
-            lines.push(format!("Where: {location}"));
-        }
-    }
-    if let Some(participants) = &notification.participants {
-        for participant in participants {
-            let name = participant.name.clone().unwrap_or_default();
-            let display = if name.is_empty() {
-                participant.email.clone()
-            } else {
-                format!("{name} ({})", participant.email)
-            };
-            lines.push(display);
-        }
-    }
-    if let Some(remaining) = remaining {
-        lines.push(expanded_schedule_text(remaining));
-    }
-    if lines.is_empty() {
-        notification.message.clone()
-    } else {
-        lines.join("\n")
-    }
-}
-
 impl NotificationInstance {
+    fn begin_options_menu(&mut self) -> Option<Vec<String>> {
+        let items = match (
+            self.payload.primary_action(&self.labels),
+            &self.payload.action_menu,
+        ) {
+            (PrimaryAction::Options(options), None) => options
+                .iter()
+                .chain([&self.labels.create_new_note])
+                .cloned()
+                .collect(),
+            (PrimaryAction::Options(options), Some(_)) => options.to_vec(),
+            (PrimaryAction::Accept { .. }, Some(menu)) => vec![menu.label.clone()],
+            (PrimaryAction::Accept { .. }, None) => return None,
+        };
+        self.menu_open = true;
+        if let Some(timer) = &mut self.dismiss_timer {
+            timer.pause(Instant::now());
+        }
+        Some(items)
+    }
+
     fn schedule_remaining(&self) -> Option<Duration> {
         let start_time = self.payload.start_time?;
         Some(Duration::from_secs(
@@ -879,8 +903,11 @@ fn work_area() -> (i32, i32, i32, i32) {
     )
 }
 
-pub fn show(notification: &Notification) {
-    send_command(Command::Show(Box::new(notification.clone())));
+pub fn show(notification: &Notification, labels: &NotificationLabels) {
+    send_command(Command::Show(Box::new((
+        notification.clone(),
+        labels.clone(),
+    ))));
 }
 
 pub fn dismiss_all() {

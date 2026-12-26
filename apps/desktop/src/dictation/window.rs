@@ -3,16 +3,27 @@ use gpui::{
     WindowOptions, point, px,
 };
 
-const SCREEN_MARGIN: f32 = 8.;
+const BAR_BOTTOM_MARGIN: f32 = 72.;
 
 pub fn bottom_center(visible: Bounds<Pixels>, size: Size<Pixels>) -> Bounds<Pixels> {
     Bounds::new(
         point(
             visible.center().x - size.width / 2.,
-            visible.bottom() - size.height - px(SCREEN_MARGIN),
+            visible.bottom() - size.height - px(BAR_BOTTOM_MARGIN - super::overlay::SHADOW_BOTTOM),
         ),
         size,
     )
+}
+
+pub fn available_width(cx: &App) -> Option<Pixels> {
+    match pointer_display(cx).or_else(|| cx.primary_display()) {
+        Some(display) => Some(display.visible_bounds().size.width),
+        None => cx
+            .displays()
+            .iter()
+            .map(|display| display.visible_bounds().size.width)
+            .min(),
+    }
 }
 
 pub fn options(size: Size<Pixels>, cx: &App) -> WindowOptions {

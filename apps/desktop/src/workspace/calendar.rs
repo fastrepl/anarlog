@@ -30,7 +30,7 @@ use super::{
 };
 use crate::ui::a11y::Accessible;
 use crate::ui::{
-    components::floating,
+    components::{Button, ButtonVariant, floating},
     theme::{Theme, monospace_font, radius, theme},
 };
 
@@ -1912,36 +1912,15 @@ fn icon(path: &'static str, size: f32, color: Hsla) -> gpui::Svg {
         .text_color(color)
 }
 
-fn primary_button(
-    id: &'static str,
-    label: &'static str,
-    busy: bool,
-    colors: Theme,
-) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .a11y_button(label)
-        .a11y_disabled(busy)
+fn primary_button(id: &'static str, label: &'static str, busy: bool, colors: Theme) -> Button {
+    Button::new(id, ButtonVariant::Primary, &colors)
         .w_full()
-        .min_h(px(32.))
-        .px_3()
-        .rounded(radius::FULL)
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap_2()
-        .bg(colors.primary)
-        .text_color(colors.primary_foreground)
-        .text_xs()
-        .font_weight(crate::ui::theme::MEDIUM)
-        .cursor_pointer()
-        .hover(move |style| style.bg(colors.primary.opacity(0.9)))
         .when(busy, |button| {
-            button
-                .opacity(0.5)
-                .child(spinner(id, colors.primary_foreground))
+            button.child(spinner(id, colors.primary_foreground))
         })
-        .child(label)
+        .label(label)
+        .a11y_disabled(busy)
+        .disabled(busy)
 }
 
 fn secondary_button(
@@ -1949,27 +1928,12 @@ fn secondary_button(
     label: &'static str,
     disabled: bool,
     colors: Theme,
-) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .a11y_button(label)
-        .a11y_disabled(disabled)
+) -> Button {
+    Button::new(id, ButtonVariant::Secondary, &colors)
         .w_full()
-        .min_h(px(32.))
-        .px_3()
-        .rounded(radius::FULL)
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap_2()
-        .bg(colors.secondary)
-        .text_color(colors.secondary_foreground)
-        .text_xs()
-        .font_weight(crate::ui::theme::MEDIUM)
-        .cursor_pointer()
-        .hover(move |style| style.bg(colors.secondary.opacity(0.8)))
-        .when(disabled, |button| button.opacity(0.5))
-        .child(label)
+        .label(label)
+        .a11y_disabled(disabled)
+        .disabled(disabled)
 }
 
 fn spinner(id: &'static str, color: Hsla) -> impl IntoElement {
@@ -2225,22 +2189,8 @@ impl CalendarView {
                                 ),
                             ))
                             .child(
-                                div()
-                                    .id("calendar-join")
-                                    .a11y_button("Join")
-                                    .h(px(28.))
-                                    .px_3()
-                                    .rounded(radius::FULL)
-                                    .flex()
-                                    .flex_shrink_0()
-                                    .items_center()
-                                    .bg(colors.primary)
-                                    .text_color(colors.primary_foreground)
-                                    .text_xs()
-                                    .font_weight(crate::ui::theme::MEDIUM)
-                                    .cursor_pointer()
-                                    .hover(move |style| style.bg(colors.primary.opacity(0.9)))
-                                    .child("Join")
+                                Button::new("calendar-join", ButtonVariant::Primary, &colors)
+                                    .label("Join")
                                     .on_click(move |_, _, cx: &mut App| cx.open_url(&target)),
                             ),
                     )
@@ -2404,7 +2354,7 @@ impl CalendarView {
             } else if let Some(template) = active {
                 template.icon.render(14.)
             } else {
-                icon("editor/SparkleIcon.svg", 14., colors.secondary_foreground).into_any_element()
+                icon("editor/SparklesIcon.svg", 14., colors.secondary_foreground).into_any_element()
             })
             .child(div().flex_1().min_w_0().truncate().child(match active {
                 Some(template) => {

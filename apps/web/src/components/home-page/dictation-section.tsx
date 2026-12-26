@@ -3,12 +3,11 @@ import "./dictation-section.css";
 import { Link } from "@tanstack/react-router";
 import { useId, useRef, useState } from "react";
 
+import { buttonVariants } from "@anlg/ui/components/ui/button";
 import { cn } from "@anlg/utils";
 
 import { useMotionInView } from "@/hooks/use-motion-in-view";
 import { useMountEffect } from "@/hooks/useMountEffect";
-
-import { primaryCtaClassName } from "./cta";
 
 const rawSpeechParts = [
   { text: "um ", filler: true },
@@ -153,7 +152,10 @@ function SpeechFlowVisual() {
       </svg>
 
       <Link
-        className={cn(["speech-flow-control", primaryCtaClassName])}
+        className={buttonVariants({
+          size: "hero",
+          className: "speech-flow-control",
+        })}
         to="/download/"
       >
         <span

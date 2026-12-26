@@ -56,11 +56,9 @@ impl ProfileLease {
             };
             if Instant::now() >= deadline {
                 return Err(ServiceError::Failed(
-                    format!(
-                        "Profile is already open in another process: {}",
-                        held.display()
-                    )
-                    .into(),
+                    crate::PROFILE_IN_USE
+                        .replace("{path}", &held.display().to_string())
+                        .into(),
                 ));
             }
             waiting();
@@ -153,6 +151,14 @@ pub(crate) async fn open(
     if let Err(error) = prepared {
         db.pool().close().await;
         return Err(failure(error));
+    }
+    if let Err(error) = sqlx::query(
+        "DELETE FROM session_meeting_kinds WHERE NOT EXISTS (SELECT 1 FROM sessions WHERE id = session_meeting_kinds.session_id AND deleted_at IS NULL)",
+    )
+    .execute(db.pool())
+    .await
+    {
+        tracing::warn!(%error, "could not clear the meeting kinds of deleted notes");
     }
     Ok(db)
 }

@@ -9,7 +9,7 @@ use super::{
     folders,
     navigation::Route,
     resource_list::Glyph,
-    shell::{Navigate, WorkspaceView},
+    shell::{Navigate, WorkspaceAction, WorkspaceView},
 };
 use crate::ui::a11y::Accessible;
 use crate::ui::input::{InputEvent, TextInput};
@@ -22,7 +22,6 @@ pub(super) struct SidebarFolders {
     scroll: ScrollHandle,
     draft: Option<FolderDraft>,
     reveal: Option<Arc<str>>,
-    reading: Option<desktop_runtime::SessionId>,
 }
 
 struct FolderDraft {
@@ -93,31 +92,23 @@ pub(crate) fn nav_item(
 }
 
 impl WorkspaceView {
-    pub(super) fn open_folder_note(
-        &mut self,
-        id: desktop_runtime::SessionId,
-        cx: &mut Context<Self>,
-    ) {
-        self.sidebar_folders.reading = Some(id.clone());
-        self.open_session(id.clone(), cx);
-        if !matches!(
-            &self.pending,
-            Some(super::shell::Navigate::Open(Route::Session(pending), _)) if *pending == id
-        ) {
-            self.sidebar_folders.reading = None;
+    pub fn sidebar_expanded(&self) -> bool {
+        match self.current_route() {
+            Route::Home => self.home_sidebar,
+            route => route.custom_sidebar() || self.page_sidebar,
         }
     }
 
-    pub(super) fn keep_sidebar_for_folder_note(&mut self, route: &Route) {
-        if self
-            .sidebar_folders
-            .reading
-            .take()
-            .is_some_and(|id| *route == Route::Session(id))
-            && !self.sidebar.expanded
-        {
-            self.sidebar.toggle();
+    pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        match self.current_route() {
+            Route::Home => self.home_sidebar = !self.home_sidebar,
+            route if route.custom_sidebar() => return,
+            _ => self.page_sidebar = !self.page_sidebar,
         }
+        self.folders
+            .update(cx, |folders, cx| folders.close_folder_menu(cx));
+        cx.emit(WorkspaceAction::SidebarChanged);
+        cx.notify();
     }
 
     pub(super) fn editing_folder(&self, cx: &App) -> bool {
@@ -211,7 +202,7 @@ impl WorkspaceView {
         };
         if submitted && let Some(error) = error {
             draft.name.update(cx, |input, cx| input.select_all(cx));
-            self.set_status(crate::i18n::t(error, cx).to_owned(), cx);
+            self.set_status(crate::i18n::t_resolved(error, cx), cx);
             return;
         }
         self.sidebar_folders.draft = None;
@@ -221,7 +212,7 @@ impl WorkspaceView {
         cx.notify();
         if let Some(error) = error {
             if !name.is_empty() {
-                self.set_status(crate::i18n::t(error, cx).to_owned(), cx);
+                self.set_status(crate::i18n::t_resolved(error, cx), cx);
             }
             return;
         }
@@ -243,7 +234,7 @@ impl WorkspaceView {
                     } else {
                         "Could not save the folder."
                     };
-                    this.set_status(crate::i18n::t(message, cx).to_owned(), cx);
+                    this.set_status(crate::i18n::t_resolved(message, cx), cx);
                 }
             });
         })
@@ -284,36 +275,21 @@ impl WorkspaceView {
 
     pub(crate) fn toolbar_leading(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let colors = theme(window);
-        let expanded = self.sidebar.expanded;
+        let expanded = self.sidebar_expanded();
         let route = self.current_route();
         let back_home = route.note().then(|| {
             back_home(colors, cx).on_click(
                 cx.listener(|this, _, _, cx| this.navigate(Navigate::Open(Route::Home, false), cx)),
             )
         });
-        let toggle = if route.custom_sidebar() || !expanded && route.note() {
-            None
-        } else {
-            let (id, label) = if expanded {
-                ("hide-sidebar", "Hide sidebar")
-            } else {
-                ("show-sidebar", "Show sidebar")
-            };
-            let label = crate::i18n::t_resolved(label, cx);
-            Some(
-                chrome_button(id, "workspace/SidebarLeftIcon.svg", colors)
-                    .a11y_button(label.text)
-                    .a11y_language(label.locale)
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
-            )
-        };
+        let toggle = (!route.custom_sidebar() && (expanded || !route.note()))
+            .then(|| self.sidebar_toggle(window, cx));
         let upcoming = !expanded && self.library.read(cx).has_upcoming_meeting();
-        let controls = toggle.into_iter().chain(back_home);
         div()
             .flex()
             .items_center()
             .gap_1()
-            .children(controls.map(|control| {
+            .children(toggle.map(|control| {
                 control.when(upcoming, |control| {
                     control.child(
                         div()
@@ -335,6 +311,20 @@ impl WorkspaceView {
                     )
                 })
             }))
+            .children(back_home)
+    }
+
+    fn sidebar_toggle(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let (id, label) = if self.sidebar_expanded() {
+            ("hide-sidebar", "Hide sidebar")
+        } else {
+            ("show-sidebar", "Show sidebar")
+        };
+        let label = crate::i18n::t_resolved(label, cx);
+        chrome_button(id, "workspace/SidebarLeftIcon.svg", theme(window))
+            .a11y_button(label.text)
+            .a11y_language(label.locale)
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)))
     }
 
     pub(crate) fn has_toolbar(&self) -> bool {
@@ -392,15 +382,41 @@ impl WorkspaceView {
                 .pl(gutter - left)
                 .flex()
                 .items_center()
-                .when(with_control, |row| {
+                .when(with_control && !self.sidebar_sliding(), |row| {
                     row.child(self.toolbar_leading(window, cx))
                 })
-                .child(crate::platform::windows::title_area())
-                .when(
-                    with_control && self.sidebar.expanded && !self.current_route().custom_sidebar(),
-                    |row| row.pr_1().child(self.new_folder_button(window, cx)),
-                ),
+                .child(crate::platform::windows::title_area()),
         )
+    }
+
+    pub(super) fn library_nav(
+        &mut self,
+        route: &Route,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let folders = !route.custom_sidebar();
+        let header = self.top_row(true, px(4.), window, cx).map(|row| {
+            row.when(folders, |row| {
+                row.pr_1().child(self.new_folder_button(window, cx))
+            })
+        });
+        div()
+            .flex()
+            .flex_col()
+            .when(folders, |nav| nav.track_focus(&self.sidebar_focus))
+            .when(self.sidebar_folders.editing(), |nav| {
+                nav.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                    .on_mouse_down_out(
+                        cx.listener(|this, _, window, cx| this.commit_folder(false, window, cx)),
+                    )
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| this.commit_folder(false, window, cx)),
+                    )
+            })
+            .children(header)
+            .child(self.navigation(route, window, cx))
     }
 
     pub(super) fn navigation(
@@ -514,7 +530,6 @@ pub(super) fn back_home(colors: crate::ui::theme::Theme, cx: &App) -> gpui::Stat
     crate::ui::components::raised(div(), colors)
         .id("back-home")
         .group("back-home")
-        .relative()
         .h(px(28.))
         .px_2()
         .rounded(radius::FULL)
@@ -543,7 +558,7 @@ impl Render for TitleBarLeading {
         let control = self
             .0
             .update(cx, |workspace, cx| {
-                (!workspace.sidebar.expanded).then(|| workspace.toolbar_leading(window, cx))
+                (!workspace.sidebar_expanded()).then(|| workspace.toolbar_leading(window, cx))
             })
             .ok()
             .flatten();

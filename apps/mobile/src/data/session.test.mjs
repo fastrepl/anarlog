@@ -41,6 +41,7 @@ const hooks = registerHooks({
 });
 const { createSession, saveSessionNote, useSessionDetail } =
   await import("./session.ts");
+const { useSessionSearch } = await import("./search.ts");
 const { useSessionVersionHistory, restoreHistoryEntry } =
   await import("./conflicts.ts");
 const { createNoteDraft } = await import("../note/note-draft.ts");
@@ -303,6 +304,91 @@ test("restoring a deleted meeting rejects without resolving its conflict", async
       .get().body,
     "# Planning\n\nRemote",
   );
+});
+
+test("note search matches visible ProseMirror content and skips metadata", async () => {
+  for (const [title, bodyText] of [
+    [
+      "quick chat with Mike",
+      "talked to Mike this morning, apparently the login issue is still happening on some android phones. he said he'll take another look tomorrow",
+    ],
+    [
+      "stuff to fix",
+      "David asked me to double check which file type we're gonna support for audio exports. totally forgot to bring this up yesterday, will ask him after lunch",
+    ],
+  ]) {
+    db.prepare("INSERT INTO sessions (id, title) VALUES (?, ?)").run(
+      title,
+      title,
+    );
+    await saveSessionNote(title, {
+      title,
+      bodyText,
+      bodyFormat: "prosemirror_json",
+    });
+  }
+  db.prepare(
+    `UPDATE session_documents
+     SET body = json_insert(body, '$.content[#]', json(?), '$.content[#]', json(?))
+     WHERE session_id = ? AND kind = 'note'`,
+  ).run(
+    JSON.stringify({
+      type: "paragraph",
+      content: [
+        {
+          type: "mention-@",
+          attrs: { label: "Juniper", id: "hidden-id-person" },
+        },
+        { type: "text", text: "지난주 회의록" },
+        {
+          type: "appLink",
+          attrs: {
+            provider: "github",
+            kind: "issue",
+            url: "https://github.com/acme/frontend/issues/42",
+            owner: "acme",
+            repo: "frontend",
+            number: 42,
+          },
+        },
+        {
+          type: "appLink",
+          attrs: {
+            provider: "notion",
+            kind: "page",
+            url: "https://www.notion.so/acme/roadmap",
+            resourceTitle: "분기 로드맵",
+          },
+        },
+      ],
+    }),
+    JSON.stringify({
+      type: "fileAttachment",
+      attrs: { name: "agenda.pdf", attachmentId: "hidden-id-file" },
+    }),
+    "quick chat with Mike",
+  );
+
+  const { results } = useSessionSearch("type", null);
+  assert.deepEqual(
+    results.map((row) => row.title),
+    ["stuff to fix"],
+  );
+  for (const term of ["content", "hidden-id", "provider"]) {
+    assert.deepEqual(useSessionSearch(term, null).results, []);
+  }
+  for (const term of [
+    "Juniper",
+    "agenda.pdf",
+    "acme/frontend",
+    "분기 로드맵",
+    "회의록",
+  ]) {
+    assert.deepEqual(
+      useSessionSearch(term, null).results.map((row) => row.title),
+      ["quick chat with Mike"],
+    );
+  }
 });
 
 test("new notes join the default note home", async () => {
