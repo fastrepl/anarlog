@@ -2072,7 +2072,7 @@ impl NoteView {
                         div()
                             .relative()
                             .py(px(size * 0.125))
-                            .ps(px(depth as f32 * 24.))
+                            .pl(px(depth as f32 * 24.))
                             .text_size(px(size))
                             .line_height(px(line))
                             .font_weight(weight)
@@ -2081,7 +2081,7 @@ impl NoteView {
                                 view.child(
                                     div()
                                         .absolute()
-                                        .start(px(depth as f32 * 24. - 16.))
+                                        .left(px(depth as f32 * 24. - 16.))
                                         .top(px(size * 0.125 + 10.))
                                         .size(px(6.))
                                         .rounded(radius::FULL)

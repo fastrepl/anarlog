@@ -1956,15 +1956,20 @@ impl MeetingInfo {
                                     .items_center()
                                     .justify_between()
                                     .child(if option.id.is_empty() {
-                                        div()
-                                            .row()
-                                            .child(add_prefix)
-                                            .child(
-                                                div()
-                                                    .font_weight(MEDIUM)
-                                                    .child(SharedString::from(option.name.clone())),
-                                            )
-                                            .child(add_suffix)
+                                        div().child(
+                                            gpui::StyledText::new(format!(
+                                                "{add_prefix}{}{add_suffix}",
+                                                option.name
+                                            ))
+                                            .with_highlights([(
+                                                add_prefix.len()
+                                                    ..add_prefix.len() + option.name.len(),
+                                                gpui::HighlightStyle {
+                                                    font_weight: Some(MEDIUM),
+                                                    ..Default::default()
+                                                },
+                                            )]),
+                                        )
                                     } else {
                                         div()
                                             .row()

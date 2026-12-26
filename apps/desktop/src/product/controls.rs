@@ -44,13 +44,23 @@ pub fn section_title(title: impl Into<SharedString>) -> Stateful<Div> {
 
 pub fn description(text: impl Into<SharedString>, colors: &Theme) -> Stateful<Div> {
     let text = text.into();
+    description_line(text.clone(), colors).child(wrapped_text(text))
+}
+
+pub fn truncated_description(text: impl Into<SharedString>, colors: &Theme) -> Stateful<Div> {
+    let text = text.into();
+    description_line(text.clone(), colors)
+        .truncate()
+        .child(text)
+}
+
+fn description_line(text: SharedString, colors: &Theme) -> Stateful<Div> {
     div()
         .id(SharedString::from(format!("description:{text}")))
-        .a11y_text(text.clone())
+        .a11y_text(text)
         .text_xs()
         .line_height(px(16.))
         .text_color(colors.muted_foreground)
-        .child(wrapped_text(text))
 }
 
 pub fn setting_row(
