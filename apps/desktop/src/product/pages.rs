@@ -747,9 +747,8 @@ impl PreferencesView {
                                     .child(title.text),
                             )
                             .child(
-                                controls::description(shown, colors)
-                                    .a11y_language(i18n::SOURCE_LOCALE)
-                                    .truncate(),
+                                controls::truncated_description(shown, colors)
+                                    .a11y_language(i18n::SOURCE_LOCALE),
                             ),
                     ),
             )
@@ -901,9 +900,8 @@ impl PreferencesView {
                                             .child(export_label.text),
                                     )
                                     .child(
-                                        controls::description(shown, colors)
-                                            .a11y_language(i18n::SOURCE_LOCALE)
-                                            .truncate(),
+                                        controls::truncated_description(shown, colors)
+                                            .a11y_language(i18n::SOURCE_LOCALE),
                                     ),
                             ),
                     )

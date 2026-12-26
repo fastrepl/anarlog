@@ -7,6 +7,7 @@ use gpui::{
 thread_local! {
     static RIGHT_TO_LEFT: Cell<bool> = const { Cell::new(false) };
 }
+
 pub(crate) fn follow_locale(locale: &'static str) {
     RIGHT_TO_LEFT.set(crate::i18n::is_rtl(locale));
 }
@@ -120,6 +121,14 @@ pub trait Directional: Styled {
             self.border_r(length)
         } else {
             self.border_l(length)
+        }
+    }
+
+    fn border_e(self, length: impl Clone + Into<AbsoluteLength>) -> Self {
+        if is_rtl() {
+            self.border_l(length)
+        } else {
+            self.border_r(length)
         }
     }
 
