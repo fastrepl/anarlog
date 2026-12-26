@@ -8818,6 +8818,7 @@ mod tests {
             assert!(capture.is_active(&recorded));
             saved.send(()).unwrap();
             wait_until(cx, |_| !(capture.active_probe())());
+            cx.run_until_parked();
             assert_eq!(
                 cx.read(|cx| toasts::message(NOTICE, cx)).as_deref(),
                 Some(Setup::Provider.message()),
