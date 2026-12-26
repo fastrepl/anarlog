@@ -1788,7 +1788,7 @@ msgstr "Skapa ”{folderName}”"
 
 #: src/session/components/note-input/create-brief-suggestion.tsx
 msgid "Create a brief to prepare this meeting"
-msgstr "Skapa en genomgång för att förbereda det här mötet"
+msgstr "Skapa en genomgång inför mötet"
 
 #: src/settings/general/e2ee-setup.tsx
 msgid "Create a recovery key"
@@ -2650,7 +2650,7 @@ msgstr "Hej, jag är Anarlog AI. Konfigurera en språkmodell så är jag redo at
 
 #: src/settings/automations/index.tsx
 msgid "Hide preview"
-msgstr "Dölj förhandsgranskning"
+msgstr "Dölj exempel"
 
 #: src/main/windows-title-bar.tsx
 msgid "Hide sidebar"
@@ -4072,7 +4072,7 @@ msgstr "Ange kortkommando…"
 #: src/settings/automations/index.tsx
 #: src/settings/general/notification.tsx
 msgid "Preview"
-msgstr "Förhandsgranska"
+msgstr "Exempel"
 
 #: src/session/components/note-input/search/bar.tsx
 msgid "Previous match"
@@ -4251,7 +4251,7 @@ msgstr "Inspelningen hittades inte. Den kan ha raderats."
 
 #: src/product/pages.rs
 msgid "Recording reminders"
-msgstr "Inspelningspåminnelser"
+msgstr "Påminnelser om inspelning"
 
 #: src/product/pages.rs
 msgid "Recording shortcut"
