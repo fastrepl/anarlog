@@ -3691,16 +3691,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("This device", "Den här enheten"),
             (
                 "Transcription and summaries run on this Mac, so nothing is sent out for processing. You pick and download the on-device models next.",
-                "Transkribering och sammanfattningar körs på den här Macen, så inget skickas iväg för bearbetning. Därefter väljer du och laddar ned modellerna på enheten.",
+                "Transkribering och sammanfattningar körs på den här Mac-datorn, så inget skickas iväg för bearbetning. Därefter väljer du och laddar ned modellerna på enheten.",
             ),
             ("Use my own provider", "Använd min egen leverantör"),
             (
                 "Pick a transcription and AI provider in Settings, including ones that process data in the EU.",
-                "Välj en leverantör för transkribering och AI under Inställningar, inklusive sådana som bearbetar data inom EU.",
+                "Välj en leverantör för transkribering och AI i Inställningar, inklusive sådana som bearbetar data inom EU.",
             ),
             (
                 "You can change this later in Settings.",
-                "Du kan ändra detta senare under Inställningar.",
+                "Du kan ändra detta senare i Inställningar.",
             ),
             ("Home", "Hem"),
             ("Upcoming", "Kommande"),
