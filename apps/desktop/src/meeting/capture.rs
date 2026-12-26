@@ -2720,7 +2720,8 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
             config: anlg_audio::CaptureConfig,
         ) -> std::result::Result<anlg_audio::CaptureStream, anlg_audio::Error> {
             self.opens.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            if let Some(during_open) = self.during_open.lock().unwrap().take() {
+            let during_open = self.during_open.lock().unwrap().take();
+            if let Some(during_open) = during_open {
                 during_open();
             }
             self.inner.open_capture(config)
@@ -3393,6 +3394,7 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
                 })
             };
             let mut after_start = None;
+            let mut opening = None;
             match deleted {
                 Deleted::Resolving => *while_resolving.lock().unwrap() = Some(delete),
                 Deleted::BeforeRootStart => {
@@ -3403,7 +3405,14 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
                             delete();
                         }))
                 }
-                Deleted::WhileOpening => *during_open.lock().unwrap() = Some(delete),
+                Deleted::WhileOpening => {
+                    let (opened, still_opening) = std::sync::mpsc::channel::<()>();
+                    opening = Some(opened);
+                    *during_open.lock().unwrap() = Some(Box::new(move || {
+                        delete();
+                        let _ = tokio::task::block_in_place(|| still_opening.recv());
+                    }));
+                }
                 Deleted::Recording => after_start = Some(delete),
             }
             let started = capture.start(note.clone()).unwrap().await.unwrap();
@@ -3475,6 +3484,7 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
                 Some(other.0.to_string()),
                 "{deleted:?}"
             );
+            drop(opening);
             capture.stop_and_wait_settled_for_test().await;
             drop(capture);
             runtime.shutdown().await.unwrap();
@@ -7422,6 +7432,7 @@ impl CaptureService {
         {
             self.meeting_router
                 .finish_capture(&capture, CaptureEndReason::UserStopped);
+            self.enqueue_urgent_stop(capture);
         }
         abandoned
     }
