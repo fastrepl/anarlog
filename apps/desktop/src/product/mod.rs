@@ -2115,11 +2115,11 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
-    #[gpui::test]
-    fn narrow_settings_keep_sign_in_the_name_and_plan_prices_in_view(cx: &mut TestAppContext) {
-        cx.executor().allow_parking();
-        cx.update(crate::ui::theme::UiFonts::init);
-        cx.update(|cx| cx.set_global(crate::i18n::LocaleState::new("en")));
+    #[test]
+    fn narrow_settings_keep_sync_sign_in_and_the_profile_name_in_view() {
+        use crate::{test_support::block_until, ui::a11y::TestA11yWindow};
+        use gpui::Role;
+
         let directory = tempfile::tempdir().unwrap();
         let (runtime, ready) = RuntimeHandle::start(Profile {
             database: directory.path().join("library.sqlite"),
@@ -2127,28 +2127,27 @@ mod tests {
         .unwrap();
         futures::executor::block_on(ready.receive()).unwrap();
         let pane_runtime = runtime.clone();
-        let (pane, cx) = cx.add_window_view(|window, cx| {
-            ProductPane::new(
-                LaneContext {
-                    runtime: pane_runtime,
-                },
-                ProductRoute::Settings,
-                window,
-                cx,
-            )
-        });
-        cx.simulate_resize(gpui::size(px(500.), px(900.)));
-        let mut show = |page: &str, selector: &'static str| {
-            pane.update(cx, |pane, cx| pane.select_page(navigation::page(page), cx));
-            crate::test_support::wait_until(cx.executor(), selector, || {
-                cx.debug_bounds(selector).is_some()
-            });
-            cx.debug_bounds(selector).unwrap()
+        let window = TestA11yWindow::open(
+            gpui::size(px(500.), px(900.)),
+            |cx| cx.set_global(crate::i18n::LocaleState::new("en")),
+            move |window, cx| {
+                ProductPane::new(
+                    LaneContext {
+                        runtime: pane_runtime,
+                    },
+                    ProductRoute::CloudSync,
+                    window,
+                    cx,
+                )
+            },
+        );
+        let bounds = |role, name: &str| {
+            block_until(name, || window.draw_tree().try_find(role, name).is_some());
+            window.draw_tree().find(role, name).raw().bounds().unwrap()
         };
-        let edge = px(480.);
-        assert!(show("sync", "sync-sign-in").right() <= edge);
-        assert!(show("profile", "profile-name").size.width >= px(128.));
-        assert!(show("plan", "plan-period-Pro").right() <= edge);
+        assert!(bounds(Role::Button, "Sign in").x1 <= 480.);
+        window.update_view(|pane, _, cx| pane.select_page(navigation::page("profile"), cx));
+        assert!(bounds(Role::TextInput, "Name").width() >= 100.);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 

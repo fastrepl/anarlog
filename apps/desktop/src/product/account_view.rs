@@ -1793,9 +1793,6 @@ impl ProductPane {
                                     .when(!tier.period.is_empty(), |view| {
                                         view.child(
                                             div()
-                                                .debug_selector(|| {
-                                                    format!("plan-period-{}", tier.name)
-                                                })
                                                 .ml_1()
                                                 .text_sm()
                                                 .line_height(px(20.))
@@ -1873,7 +1870,6 @@ impl ProductPane {
                     crate::i18n::t_resolved("Sign in", cx),
                     colors,
                 )
-                .debug_selector(|| "sync-sign-in".into())
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.select_page(super::navigation::page("profile"), cx)
                 })),

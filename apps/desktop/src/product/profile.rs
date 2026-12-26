@@ -415,7 +415,6 @@ impl Render for ProfileCard {
                     .child(avatar(&label, self.photo.as_ref(), 48., &colors))
                     .child(
                         div()
-                            .debug_selector(|| "profile-name".into())
                             .flex_1()
                             .min_w(px(128.))
                             .h(px(36.))
