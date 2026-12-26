@@ -1,5 +1,5 @@
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
     collections::{HashMap, HashSet},
     rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
@@ -8,11 +8,11 @@ use std::{
 
 use gpui::{
     Animation, AnimationExt, AnyElement, AnyWindowHandle, App, AppContext, Background, Bounds,
-    BoxShadow, Context, Element, ElementId, Entity, FontWeight, Global, HoverListenerMode, Hsla,
-    InteractiveElement, IntoElement, LayoutId, MouseExitEvent, MouseMoveEvent, ParentElement,
-    Pixels, Point, Render, SharedString, Size, StatefulInteractiveElement, Styled, Task, TextRun,
-    WeakEntity, Window, WindowId, canvas, div, ease_out_quint, linear_color_stop, linear_gradient,
-    point, prelude::FluentBuilder, px, relative, rgb, size, svg,
+    BoxShadow, Context, ElementId, Entity, FontWeight, Global, HoverListenerMode, Hsla,
+    InteractiveElement, IntoElement, ParentElement, Pixels, Render, SharedString,
+    StatefulInteractiveElement, Styled, Task, TextRun, WeakEntity, Window, WindowId, canvas, div,
+    ease_out_quint, linear_color_stop, linear_gradient, point, prelude::FluentBuilder, px,
+    relative, rgb, size, svg,
 };
 
 use crate::ui::a11y::Accessible;
@@ -41,8 +41,6 @@ const TINT_HEIGHT: Pixels = px(48.);
 const DOT: Pixels = px(2.);
 const HEADROOM: Pixels = px(160.);
 const FOOTPRINT: Pixels = px(108.);
-const REACH: Pixels = px(40.);
-const LINGER: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
@@ -89,7 +87,6 @@ pub struct Toast {
     dismissible: bool,
     dismiss_label: Option<crate::i18n::LocalizedText>,
     action_dismisses: bool,
-    destructive: bool,
     on_dismiss: Option<Handler>,
     on_timeout: Option<TimeoutHandler>,
 }
@@ -109,7 +106,6 @@ impl Toast {
             dismissible: true,
             dismiss_label: None,
             action_dismisses: true,
-            destructive: false,
             on_dismiss: None,
             on_timeout: None,
         }
@@ -248,11 +244,6 @@ impl Toast {
         self
     }
 
-    pub fn destructive(mut self) -> Self {
-        self.destructive = true;
-        self
-    }
-
     pub fn on_dismiss(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_dismiss = Some(Rc::new(handler));
         self
@@ -308,39 +299,6 @@ pub struct Toasts {
     hidden: bool,
     covered: HashSet<SharedString>,
     ticker: Option<Task<()>>,
-    beside_composer: BesideComposer,
-    destructive_action: Rc<Cell<Option<LayoutId>>>,
-}
-
-#[derive(Default)]
-struct BesideComposer {
-    placed: Option<Placed>,
-    pointer_left: bool,
-    pointed_at: Option<Instant>,
-    lowering: Option<Task<()>>,
-}
-
-#[derive(Clone, Copy)]
-struct Placed {
-    toasts: Bounds<Pixels>,
-    composer: Bounds<Pixels>,
-    raised: bool,
-    pointed: bool,
-}
-
-impl Placed {
-    fn pointed(&self, pointer: Point<Pixels>) -> bool {
-        let toasts = if self.raised {
-            self.toasts.dilate(GAP)
-        } else {
-            self.toasts
-        };
-        if toasts.contains(&pointer) {
-            self.raised
-        } else {
-            self.composer.contains(&pointer)
-        }
-    }
 }
 
 struct ToastStore(Entity<Toasts>);
@@ -358,8 +316,7 @@ struct KeptClear(RefCell<HashMap<WindowId, Kept>>);
 #[derive(Default)]
 struct Kept {
     controls: Vec<Bounds<Pixels>>,
-    composer: Option<(Bounds<Pixels>, Option<Instant>)>,
-    composer_buttons: Option<Bounds<Pixels>>,
+    side_panel: Option<Bounds<Pixels>>,
 }
 
 impl Global for KeptClear {}
@@ -394,12 +351,8 @@ pub fn keep_clear() -> impl IntoElement {
     keep(|kept, bounds| kept.controls.push(bounds))
 }
 
-pub fn keep_clear_in_use(used_at: Option<Instant>) -> impl IntoElement {
-    keep(move |kept, bounds| kept.composer = Some((bounds, used_at)))
-}
-
-pub fn keep_destructive_actions_off() -> impl IntoElement {
-    keep(|kept, bounds| kept.composer_buttons = Some(bounds))
+pub fn keep_beside() -> impl IntoElement {
+    keep(|kept, bounds| kept.side_panel = Some(bounds))
 }
 
 fn keep(record: impl FnOnce(&mut Kept, Bounds<Pixels>) + 'static) -> impl IntoElement {
@@ -437,8 +390,6 @@ pub fn stack(cx: &mut App) -> Entity<Toasts> {
         hidden: false,
         covered: HashSet::new(),
         ticker: None,
-        beside_composer: BesideComposer::default(),
-        destructive_action: Rc::default(),
     })
 }
 
@@ -826,87 +777,6 @@ impl Toasts {
         pressed
     }
 
-    fn place(
-        &mut self,
-        area: Bounds<Pixels>,
-        size: Size<Pixels>,
-        destructive_action: Option<Bounds<Pixels>>,
-        mut kept: Kept,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Point<Pixels> {
-        let corner = area.bottom_right() - point(size.width + EDGE, size.height);
-        let resting = corner - point(px(0.), bottom_gap(area, kept.controls.clone()));
-        let Some((mut composer, used_at)) = kept.composer else {
-            self.beside_composer = BesideComposer::default();
-            return resting;
-        };
-        let above_composer = bottom_gap(area, vec![composer]);
-        kept.controls.push(composer);
-        let above_all = bottom_gap(area, kept.controls);
-        if resting.x < composer.left() + REACH && resting.y < composer.top() + REACH {
-            composer =
-                Bounds::from_corners(point(composer.left(), area.top()), composer.bottom_right());
-        }
-
-        let now = cx.background_executor().now();
-        let state = &mut self.beside_composer;
-        let pointer = window.mouse_position();
-        let pointed = !state.pointer_left
-            && match state.placed {
-                Some(placed) => Placed { composer, ..placed }.pointed(pointer),
-                None => composer.contains(&pointer),
-            };
-        if pointed {
-            state.pointed_at = Some(now);
-        }
-        let left = state
-            .pointed_at
-            .max(used_at)
-            .map(|at| (at + LINGER).saturating_duration_since(now))
-            .filter(|left| !left.is_zero());
-        state.lowering = left.filter(|_| !pointed).map(|left| {
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(left).await;
-                let _ = this.update(cx, |_, cx| cx.notify());
-            })
-        });
-        let over_buttons =
-            destructive_action
-                .zip(kept.composer_buttons)
-                .is_some_and(|(action, buttons)| {
-                    Bounds::new(resting + action.origin, action.size)
-                        .dilate(GAP)
-                        .intersects(&buttons)
-                });
-        let raised = left.is_some() || above_all > above_composer || over_buttons;
-        let origin = if raised {
-            corner - point(px(0.), above_all)
-        } else {
-            resting
-        };
-        state.placed = Some(Placed {
-            toasts: Bounds::new(origin, size),
-            composer,
-            raised,
-            pointed,
-        });
-        origin
-    }
-
-    fn follow_pointer(&mut self, pointer: Option<Point<Pixels>>, cx: &mut Context<Self>) {
-        let state = &mut self.beside_composer;
-        let Some(placed) = state.placed else {
-            return;
-        };
-        state.pointer_left = pointer.is_none();
-        let pointed = pointer.is_some_and(|pointer| placed.pointed(pointer));
-        if pointed != placed.pointed {
-            state.pointed_at = Some(cx.background_executor().now());
-            cx.notify();
-        }
-    }
-
     pub(crate) fn time_left(&self, id: &str) -> Option<Duration> {
         self.items
             .iter()
@@ -1283,15 +1153,6 @@ impl Toasts {
                 }
             });
         }
-        if toast.destructive && !ghost {
-            primary = primary.map(|button| {
-                LaidOut {
-                    child: button,
-                    layout: self.destructive_action.clone(),
-                }
-                .into_any_element()
-            });
-        }
         if dismiss_button {
             let label = SharedString::from(dismiss_text.text);
             let seconds = timer.map(|(remaining, total)| {
@@ -1593,61 +1454,6 @@ impl Toasts {
     }
 }
 
-struct LaidOut {
-    child: AnyElement,
-    layout: Rc<Cell<Option<LayoutId>>>,
-}
-
-impl Element for LaidOut {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _: Option<&gpui::GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        let layout = self.child.request_layout(window, cx);
-        self.layout.set(Some(layout));
-        (layout, ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&gpui::GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.child.prepaint(window, cx);
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&gpui::GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.child.paint(window, cx);
-    }
-}
-
 fn toast_shadow(window: &Window) -> Vec<BoxShadow> {
     let alpha = if crate::ui::theme::is_dark(window) {
         [0.12, 0.12, 0.14, 0.16]
@@ -1675,7 +1481,6 @@ fn toast_shadow(window: &Window) -> Vec<BoxShadow> {
 impl Render for Toasts {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = Instant::now();
-        self.destructive_action.set(None);
         if let Some(item) = self
             .items
             .iter_mut()
@@ -1762,8 +1567,6 @@ impl Render for Toasts {
                 .into_any_element()
         });
         let toasts = cx.entity();
-        let followed = toasts.downgrade();
-        let destructive_action = self.destructive_action.clone();
         canvas(
             move |bounds, window, cx| {
                 let window_id = window.window_handle().window_id();
@@ -1780,7 +1583,6 @@ impl Render for Toasts {
                     .remove(&window_id)
                     .unwrap_or_default();
                 if toasts.read(cx).covered != covered {
-                    let toasts = toasts.clone();
                     cx.defer(move |cx| {
                         toasts.update(cx, |toasts, cx| {
                             toasts.cover(covered, Instant::now());
@@ -1789,41 +1591,18 @@ impl Render for Toasts {
                         })
                     });
                 }
-                let Some(mut stack) = stack else {
-                    toasts.update(cx, |toasts, _| {
-                        toasts.beside_composer = BesideComposer::default()
-                    });
-                    return None;
-                };
-                let size = stack.layout_as_root(gpui::AvailableSpace::min_size(), window, cx);
-                let destructive_action = destructive_action.get().map(|action| {
-                    let bounds = window.layout_bounds(action);
-                    Bounds::new(bounds.origin - window.element_offset(), bounds.size)
-                });
-                let origin = toasts.update(cx, |toasts, cx| {
-                    toasts.place(bounds, size, destructive_action, kept, window, cx)
-                });
-                stack.prepaint_at(origin, window, cx);
-                Some(stack)
+                stack.map(|mut stack| {
+                    let area = resting_area(bounds, &kept);
+                    let corner = area.bottom_right() - point(EDGE, bottom_gap(area, kept.controls));
+                    let size = stack.layout_as_root(gpui::AvailableSpace::min_size(), window, cx);
+                    stack.prepaint_at(corner - point(size.width, size.height), window, cx);
+                    stack
+                })
             },
-            move |_, stack, window, cx| {
-                let Some(mut stack) = stack else {
-                    return;
-                };
-                stack.paint(window, cx);
-                let toasts = followed.clone();
-                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-                    if phase.capture() {
-                        let _ = toasts.update(cx, |toasts, cx| {
-                            toasts.follow_pointer(Some(event.position), cx)
-                        });
-                    }
-                });
-                window.on_mouse_event(move |_: &MouseExitEvent, phase, _, cx| {
-                    if phase.capture() {
-                        let _ = followed.update(cx, |toasts, cx| toasts.follow_pointer(None, cx));
-                    }
-                });
+            |_, stack, window, cx| {
+                if let Some(mut stack) = stack {
+                    stack.paint(window, cx);
+                }
             },
         )
         .absolute()
@@ -1831,9 +1610,21 @@ impl Render for Toasts {
     }
 }
 
+fn resting_area(area: Bounds<Pixels>, kept: &Kept) -> Bounds<Pixels> {
+    kept.side_panel
+        .map(|panel| Bounds::from_corners(area.origin, point(panel.left(), area.bottom())))
+        .filter(|beside| {
+            beside.size.width >= COLLAPSIBLE_WIDTH + EDGE * 2.
+                && bottom_gap(*beside, kept.controls.clone()) == EDGE
+        })
+        .unwrap_or(area)
+}
+
 fn bottom_gap(area: Bounds<Pixels>, mut kept: Vec<Bounds<Pixels>>) -> Pixels {
     let reach = area.right() - EDGE - COLLAPSIBLE_WIDTH;
-    kept.retain(|kept| kept.right() > reach && kept.top() < area.bottom());
+    kept.retain(|kept| {
+        kept.right() > reach && kept.left() < area.right() && kept.top() < area.bottom()
+    });
     kept.sort_by(|a, b| f32::from(b.bottom()).total_cmp(&f32::from(a.bottom())));
     kept.into_iter()
         .fold(EDGE, |gap, kept| {
@@ -1867,8 +1658,6 @@ mod tests {
             hidden: false,
             covered: HashSet::new(),
             ticker: None,
-            beside_composer: BesideComposer::default(),
-            destructive_action: Rc::default(),
         }
     }
 

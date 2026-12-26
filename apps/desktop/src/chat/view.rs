@@ -1974,9 +1974,6 @@ impl ChatView {
                 .children(edit_summary)
                 .when(!busy && show_send, |view| view.child(send))
         };
-        let actions = actions
-            .relative()
-            .child(crate::application::toasts::keep_destructive_actions_off());
         let indicator = self.sent.position().map(|(position, total)| {
             let position = position.to_string();
             let total = total.to_string();
@@ -2009,11 +2006,6 @@ impl ChatView {
             composer.padding_right = padding;
             composer.paragraph_gap = if right { 4. } else { 0. };
         });
-        let used_at = if voice {
-            Some(cx.background_executor().now())
-        } else {
-            self.composer.read(cx).used_at()
-        };
         let (field, _) = raised_field(is_dark(window));
         let surface = if right {
             field
@@ -2078,7 +2070,7 @@ impl ChatView {
                 let padding = px(PANEL_INSET - 1.);
                 view.px(padding).pb(padding)
             })
-            .child(crate::application::toasts::keep_clear_in_use(used_at))
+            .child(crate::application::toasts::keep_clear())
             .children(indicator)
             .child(surface)
     }
@@ -2368,7 +2360,11 @@ impl Render for ChatView {
             .flex_col()
             .min_h_0()
             .overflow_hidden()
-            .when(right, |view| view.size_full())
+            .when(right, |view| {
+                view.relative()
+                    .size_full()
+                    .child(crate::application::toasts::keep_beside())
+            })
             .when(!right, |view| view.max_h_full())
             .text_color(colors.card_foreground)
             .on_drop(
