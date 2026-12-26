@@ -1,7 +1,11 @@
 import { Link, useHydrated } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 
-import { ArrowRight, CaretDown } from "@anlg/ui/components/icons";
+import {
+  ArrowRight,
+  CaretDown,
+  DownloadSimple,
+} from "@anlg/ui/components/icons";
 import { buttonVariants } from "@anlg/ui/components/ui/button";
 import { DancingSticks } from "@anlg/ui/components/ui/dancing-sticks";
 import { Spinner } from "@anlg/ui/components/ui/spinner";
@@ -19,6 +23,7 @@ import {
   type DownloadPlatform,
   detectDownloadPlatform,
   getOrderedDownloadSections,
+  getPrimaryDownload,
   iphoneDownload,
 } from "@/lib/download";
 import {
@@ -336,23 +341,10 @@ function DownloadButton() {
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const iphoneAvailable = useIphoneDownloadAvailable();
   const orderedSections = getOrderedDownloadSections(preferredPlatform);
-  const preferredSection = orderedSections[0];
-  const preferredDownload =
-    preferredPlatform !== "ios"
-      ? preferredSection.downloads[0]
-      : iphoneAvailable
-        ? { name: iphoneDownload.label, url: iphoneDownload.url }
-        : { name: "All downloads", url: "/download/" };
-  const preferredLabel =
-    preferredPlatform !== "ios"
-      ? preferredSection.platform === "macos"
-        ? `Download for ${preferredDownload.name}`
-        : `Download for ${preferredSection.name}`
-      : iphoneAvailable
-        ? iphoneDownload.primaryLabel
-        : "View all downloads";
-  const primaryPlatform =
-    preferredPlatform === "ios" ? "ios" : preferredSection.platform;
+  const preferredDownload = getPrimaryDownload(
+    preferredPlatform,
+    iphoneAvailable,
+  );
   const offerIphone =
     iphoneAvailable &&
     preferredPlatform !== "ios" &&
@@ -388,13 +380,13 @@ function DownloadButton() {
           <a
             href={preferredDownload.url}
             onClick={
-              preferredPlatform === "ios"
+              !preferredDownload.trackAsDesktopDownload
                 ? undefined
                 : (event) =>
                     track(
                       "download_clicked",
                       {
-                        platform: preferredSection.platform,
+                        platform: preferredDownload.platform,
                         spec: toAnalyticsToken(preferredDownload.name),
                         source: "homepage",
                       },
@@ -407,8 +399,12 @@ function DownloadButton() {
                 "rounded-r-none pr-2 pl-4 focus-visible:z-10 sm:pr-3 sm:pl-6",
             })}
           >
-            {getPlatformIcon(primaryPlatform, 16)}
-            <span>{preferredLabel}</span>
+            {preferredDownload.platform === "android" ? (
+              <DownloadSimple size={16} aria-hidden="true" />
+            ) : (
+              getPlatformIcon(preferredDownload.platform, 16)
+            )}
+            <span>{preferredDownload.label}</span>
           </a>
           <button
             ref={menuButtonRef}
