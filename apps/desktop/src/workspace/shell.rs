@@ -1962,6 +1962,9 @@ impl WorkspaceView {
                 || self
                     .folders
                     .update(cx, |folders, cx| folders.close_folder_menu(cx))
+                || self
+                    .templates
+                    .update(cx, |templates, cx| templates.dismiss_overlay(window, cx))
             {
                 return;
             }

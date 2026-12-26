@@ -211,9 +211,21 @@ impl TemplatesView {
 
     pub fn suspend(&mut self, cx: &mut Context<Self>) {
         self.cancel.cancel();
-        self.menu = None;
-        self.context = None;
+        self.close_menu();
         self.flush(cx).detach();
+    }
+
+    pub(super) fn dismiss_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if let Some((dialog, _)) = &self.sharing {
+            dialog.update(cx, |dialog, cx| dialog.close(cx));
+        } else if self.menu.is_some() || self.picker.is_some() || self.context.is_some() {
+            self.close_menu();
+        } else {
+            return false;
+        }
+        self.focus.focus(window, cx);
+        cx.notify();
+        true
     }
 
     fn apply(&mut self, library: Library, cx: &mut Context<Self>) {
@@ -2028,6 +2040,7 @@ impl MenuOwner for TemplatesView {
     fn close_menu(&mut self) {
         self.menu = None;
         self.picker = None;
+        self.context = None;
     }
 }
 
@@ -2534,6 +2547,50 @@ mod tests {
             .bounds()
             .unwrap();
         assert!(title.width() >= 80.);
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn escape_closes_an_open_menu_before_leaving_templates(cx: &mut gpui::TestAppContext) {
+        use super::super::{navigation::Route, shell::tests::shortcut_workspace};
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, _, cx) = shortcut_workspace(cx, directory.path());
+        let id = block_on(templates::create(&runtime).unwrap().receive()).unwrap();
+        let view = workspace.update(cx, |workspace, cx| {
+            workspace.open_route(Route::Templates, false, cx);
+            workspace.templates.clone()
+        });
+        crate::test_support::wait_until(cx.executor(), "the template library", || {
+            view.read_with(cx, |view, _| view.template(&id).is_some())
+        });
+        let route =
+            |cx: &mut gpui::VisualTestContext| workspace.read_with(cx, |w, _| w.current_route());
+        let open: [fn(&mut TemplatesView, &mut Context<TemplatesView>); 5] = [
+            |view, _| view.menu = Some(Menu::Sort),
+            |view, _| view.menu = Some(Menu::Actions),
+            |view, _| view.context = Some((Point::default(), "template".into())),
+            |view, cx| view.open_picker(cx),
+            |view, cx| view.share(cx),
+        ];
+        view.update(cx, |view, cx| view.select(Selection::Mine(id), cx));
+        for open in open {
+            view.update(cx, |view, cx| {
+                open(view, cx);
+                cx.notify();
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.simulate_keystrokes("escape");
+            assert_eq!(route(cx), Route::Templates);
+            assert!(view.read_with(cx, |view, _| {
+                view.menu.is_none()
+                    && view.context.is_none()
+                    && view.picker.is_none()
+                    && view.sharing.is_none()
+            }));
+        }
+        cx.simulate_keystrokes("escape");
+        assert_eq!(route(cx), Route::Home);
         block_on(runtime.shutdown()).unwrap();
     }
 

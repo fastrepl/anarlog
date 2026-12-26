@@ -254,7 +254,7 @@ impl ResourceShareDialog {
         );
     }
 
-    fn close(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn close(&mut self, cx: &mut Context<Self>) {
         if !matches!(self.pending, Some(Pending::Publish | Pending::Invite)) {
             cx.emit(ResourceDialogEvent::Close);
         }
