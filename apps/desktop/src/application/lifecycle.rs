@@ -8888,6 +8888,13 @@ mod tests {
                 })
             };
             let held = "SELECT id FROM app_settings WHERE id = 'capture_retry:' || ?";
+            let retrying = |cx: &mut gpui::VisualTestContext| {
+                cx.update(|_, cx| {
+                    crate::meeting::upload::Uploads::global(cx)
+                        .read(cx)
+                        .retrying(&note)
+                })
+            };
             let waits_for_retry = |cx: &mut gpui::VisualTestContext| {
                 wait_until(cx, |cx| {
                     cx.read(|cx| crate::application::toasts::is_showing(&retry, cx))
@@ -8932,29 +8939,36 @@ mod tests {
                 }
                 assert!(press(&undo, &mut visual));
                 waits_for_retry(&mut visual);
-                let retrying = |cx: &mut gpui::VisualTestContext| {
-                    cx.update(|_, cx| {
-                        crate::meeting::upload::Uploads::global(cx)
-                            .read(cx)
-                            .retrying(&note)
-                    })
-                };
+                for released in [false, true] {
+                    let sent = provider.requests.load(Ordering::SeqCst);
+                    assert!(press(&retry, &mut visual));
+                    if released {
+                        wait_until(&mut visual, |_| rows(held).is_empty());
+                    }
+                    delete(&mut visual);
+                    assert!(press(&undo, &mut visual));
+                    waits_for_retry(&mut visual);
+                    assert!(released || provider.requests.load(Ordering::SeqCst) == sent);
+                }
                 assert!(!retrying(&mut visual));
+                let sent = provider.requests.load(Ordering::SeqCst);
                 assert!(press(&retry, &mut visual));
                 wait_until(&mut visual, |_| {
-                    provider.requests.load(Ordering::SeqCst) == 2
+                    provider.requests.load(Ordering::SeqCst) == sent + 1
                 });
                 assert!(rows(held).is_empty());
                 assert!(retrying(&mut visual));
                 delete(&mut visual);
                 assert!(!retrying(&mut visual));
                 wait_until(&mut visual, |_| {
-                    provider.dropped.load(Ordering::SeqCst) == 2
+                    provider.dropped.load(Ordering::SeqCst) == sent + 1
                 });
                 assert_eq!(rows(held).len(), 1);
                 assert!(transcribed.lock().unwrap().is_empty());
             }
-            provider.answer.store(true, Ordering::SeqCst);
+            provider
+                .answer
+                .store(ending != Ending::UndoneWhileRecording, Ordering::SeqCst);
             let transcript = "SELECT words_json FROM transcripts WHERE session_id = ? AND deleted_at IS NULL AND words_json LIKE '%transcribed%'";
             let marker = "SELECT id FROM app_settings WHERE id = 'capture_lifecycle_pending:' || ?";
             if matches!(ending, Ending::Expired | Ending::ExpiredWhileRecording) {
@@ -8971,7 +8985,13 @@ mod tests {
                 if ending != Ending::Rejected {
                     assert!(press(&undo, &mut visual));
                 }
-                if ending != Ending::UndoneWhileRecording {
+                if ending == Ending::UndoneWhileRecording {
+                    wait_until(&mut visual, |_| {
+                        provider.requests.load(Ordering::SeqCst) == 1
+                    });
+                    assert!(retrying(&mut visual));
+                    provider.answer.store(true, Ordering::SeqCst);
+                } else {
                     waits_for_retry(&mut visual);
                     assert!(transcribed.lock().unwrap().is_empty());
                     assert!(press(&retry, &mut visual));
@@ -9095,7 +9115,7 @@ mod tests {
 
         let _capture_lock =
             futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
-        for on_device in [false, true] {
+        for (on_device, importing) in [(false, false), (false, true), (true, false)] {
             let fixture = open_app_with_detached_note(cx);
             let note = fixture.session_id.clone();
             let provider = held_transcriber();
@@ -9134,6 +9154,7 @@ mod tests {
                 cx,
             );
             let transcribed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let audio_changed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
             let uploads = cx.update(|cx| {
                 if on_device {
                     let (requests, answer) = (provider.requests.clone(), provider.answer.clone());
@@ -9176,12 +9197,14 @@ mod tests {
                         antigravity: None,
                     });
                 }
-                let transcribed = transcribed.clone();
+                let (transcribed, audio_changed) = (transcribed.clone(), audio_changed.clone());
                 let uploads = Uploads::global(cx);
                 cx.subscribe(&uploads, move |_, event, _| {
-                    if matches!(event, UploadEvent::Transcribed(_)) {
-                        transcribed.fetch_add(1, Ordering::SeqCst);
+                    match event {
+                        UploadEvent::Transcribed(_) => &transcribed,
+                        UploadEvent::AudioChanged(_) => &audio_changed,
                     }
+                    .fetch_add(1, Ordering::SeqCst);
                 })
                 .detach();
                 uploads
@@ -9197,14 +9220,16 @@ mod tests {
                 },
             )
             .unwrap();
-            for _ in 0..3_200 {
+            for _ in 0..if importing { 960_000 } else { 3_200 } {
                 wav.write_sample(0i16).unwrap();
             }
             wav.finalize().unwrap();
             uploads.update(cx, |uploads, cx| {
                 uploads.drop_audio(&fixture.runtime, note.clone(), source, cx)
             });
-            wait_until(cx, |_| provider.requests.load(Ordering::SeqCst) == 1);
+            if !importing {
+                wait_until(cx, |_| provider.requests.load(Ordering::SeqCst) == 1);
+            }
 
             let workspace = cx.read(|cx| fixture.app_entity.read(cx).workspace.clone());
             let mut visual = gpui::VisualTestContext::from_window(fixture.main_window, cx);
@@ -9219,11 +9244,16 @@ mod tests {
                     cx,
                 )
             });
-            provider.answer.store(on_device, Ordering::SeqCst);
+            if importing {
+                wait_until(&mut visual, |_| audio_changed.load(Ordering::SeqCst) == 2);
+            }
+            provider
+                .answer
+                .store(on_device || importing, Ordering::SeqCst);
             assert!(press(format!("undo-delete:{}", note.0), &mut visual));
             let retry = format!("transcription-retry-{}", note.0);
             let held = "SELECT id FROM app_settings WHERE id = 'capture_retry:' || ?";
-            if !on_device {
+            if !on_device && !importing {
                 wait_until(&mut visual, |cx| {
                     cx.read(|cx| crate::application::toasts::is_showing(&retry, cx))
                         && provider.dropped.load(Ordering::SeqCst) == 1
@@ -9273,7 +9303,12 @@ mod tests {
                 }
             }
             wait_until(&mut visual, |_| transcribed.load(Ordering::SeqCst) == 1);
-            assert_eq!(provider.requests.load(Ordering::SeqCst), 2);
+            assert_eq!(
+                provider.requests.load(Ordering::SeqCst),
+                if importing { 1 } else { 2 }
+            );
+            let archive = "SELECT id FROM session_attachments WHERE id = 'session-audio:' || ? AND deleted_at IS NULL";
+            assert_eq!(rows(archive, vec![json!(note)]).len(), 1);
             assert!(rows(held, vec![json!(note)]).is_empty());
             assert!(!visual.read(|cx| crate::application::toasts::is_showing(&retry, cx)));
 

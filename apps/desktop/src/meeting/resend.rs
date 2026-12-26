@@ -20,6 +20,13 @@ const DROP_EMPTY: &str =
 struct Unstored {
     audio: BTreeSet<String>,
     held: BTreeSet<String>,
+    retrying: BTreeSet<String>,
+}
+
+impl Unstored {
+    fn is_empty(&self) -> bool {
+        self.audio.is_empty() && self.retrying.is_empty()
+    }
 }
 
 static UNSTORED: Mutex<BTreeMap<String, Unstored>> = Mutex::new(BTreeMap::new());
@@ -85,6 +92,7 @@ fn settle_where(runtime: &RuntimeHandle, session: &SessionId, settles: impl Fn(&
         .into_iter()
         .partition::<BTreeSet<_>, _>(|audio| settles(audio));
     unstored.audio = waiting;
+    unstored.retrying.retain(|audio| !settles(audio));
     let held = unstored.held.len();
     unstored.held.retain(|audio| !settled.contains(audio));
     if unstored.held.len() < held {
@@ -101,7 +109,7 @@ fn settle_where(runtime: &RuntimeHandle, session: &SessionId, settles: impl Fn(&
             ],
         );
     }
-    if unstored.audio.is_empty() {
+    if unstored.is_empty() {
         sessions.remove(session.0.as_ref());
     }
 }
@@ -116,7 +124,10 @@ pub(super) fn keep_saved_audio(session: &SessionId) -> [TransactionStatement; 2]
 
 pub(crate) fn hold(runtime: &RuntimeHandle, session: &SessionId) {
     let mut sessions = unstored_audio();
-    let Some(unstored) = sessions.get_mut(session.0.as_ref()) else {
+    let Some(unstored) = sessions
+        .get_mut(session.0.as_ref())
+        .filter(|unstored| !unstored.audio.is_empty())
+    else {
         return;
     };
     unstored.held = unstored.audio.clone();
@@ -140,6 +151,7 @@ pub(super) fn stopped(session: &SessionId) {
     if !held {
         discard_saved_audio(session);
     }
+    retry_ended(session);
 }
 
 pub(super) fn discard_saved_audio(session: &SessionId) {
@@ -147,7 +159,24 @@ pub(super) fn discard_saved_audio(session: &SessionId) {
     if let Some(unstored) = sessions.get_mut(session.0.as_ref()) {
         unstored.audio.remove(SAVED_AUDIO);
         unstored.held.remove(SAVED_AUDIO);
-        if unstored.audio.is_empty() {
+        if unstored.is_empty() {
+            sessions.remove(session.0.as_ref());
+        }
+    }
+}
+
+pub(crate) fn retry_interrupted(session: &SessionId) {
+    if let Some(unstored) = unstored_audio().get_mut(session.0.as_ref()) {
+        let retrying = std::mem::take(&mut unstored.retrying);
+        unstored.audio.extend(retrying);
+    }
+}
+
+pub(crate) fn retry_ended(session: &SessionId) {
+    let mut sessions = unstored_audio();
+    if let Some(unstored) = sessions.get_mut(session.0.as_ref()) {
+        unstored.retrying.clear();
+        if unstored.is_empty() {
             sessions.remove(session.0.as_ref());
         }
     }
@@ -172,6 +201,20 @@ pub(crate) async fn waiting(runtime: &RuntimeHandle, session: &SessionId) -> Res
         return Ok(true);
     }
     let id = setting(&session.0);
+    runtime
+        .submit(move |services| async move {
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app_settings WHERE id = ?)")
+                .bind(id)
+                .fetch_one(services.db.pool())
+                .await
+                .map_err(failure)
+        })?
+        .receive()
+        .await
+}
+
+pub(super) async fn interrupted(runtime: &RuntimeHandle, session: &SessionId) -> Result<bool> {
+    let id = format!("capture_lifecycle_pending:{}", session.0);
     runtime
         .submit(move |services| async move {
             sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM app_settings WHERE id = ?)")
@@ -220,13 +263,13 @@ pub(super) fn release(
     let id = session.0.clone();
     let reply = runtime.submit(move |services| async move {
         let pool = services.db.pool();
-        let cleared = sqlx::query("DELETE FROM app_settings WHERE id = ?")
-            .bind(setting(&id))
-            .execute(pool)
-            .await
-            .map_err(failure)?
-            .rows_affected();
-        if cleared == 0 && !held {
+        let stored: Option<String> =
+            sqlx::query_scalar("DELETE FROM app_settings WHERE id = ? RETURNING value_json")
+                .bind(setting(&id))
+                .fetch_optional(pool)
+                .await
+                .map_err(failure)?;
+        if stored.is_none() && !held {
             return Ok(None);
         }
         let captures = sqlx::query("UPDATE app_settings SET value_json = CASE WHEN json_valid(value_json) THEN json_remove(value_json, '$.repairFailure') ELSE value_json END WHERE id = ?")
@@ -235,13 +278,20 @@ pub(super) fn release(
             .await
             .map_err(failure)?
             .rows_affected();
-        Ok(Some(if captures > 0 {
-            Retry::Capture
-        } else {
-            Retry::SavedAudio
-        }))
+        let mut sessions = unstored_audio();
+        let retrying = &mut sessions.entry(id.to_string()).or_default().retrying;
+        if captures == 0 {
+            *retrying = BTreeSet::from([SAVED_AUDIO.to_owned()]);
+            return Ok(Some(Retry::SavedAudio));
+        }
+        let stored = stored.and_then(|stored| serde_json::from_str::<Vec<String>>(&stored).ok());
+        retrying.extend(stored.unwrap_or_default());
+        Ok(Some(Retry::Capture))
     })?;
-    sessions.remove(session.0.as_ref());
+    if held && let Some(unstored) = sessions.get_mut(session.0.as_ref()) {
+        unstored.held.clear();
+        unstored.retrying = std::mem::take(&mut unstored.audio);
+    }
     Ok(reply)
 }
 
