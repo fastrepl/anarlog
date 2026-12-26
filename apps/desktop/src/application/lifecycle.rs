@@ -294,7 +294,7 @@ impl TraySettings {
 pub(super) struct Lifecycle {
     tray_settings: TraySettings,
     show_events: bool,
-    schedule: Arc<[ScheduleEvent]>,
+    pub(super) schedule: Arc<[ScheduleEvent]>,
     recording_title: Option<(SessionId, Option<Arc<str>>)>,
     title_task: Option<Task<()>>,
     schedule_task: Option<Task<()>>,
@@ -640,6 +640,7 @@ impl ApplicationView {
             .and_then(|native| native.cloud.service.as_ref())
             .and_then(|cloud| cloud.scope().account_id.clone());
         let reply = crate::workspace::calendar::open_event(&self.runtime, id, viewer);
+        let times_gated = super::lock::times_gated(cx);
         cx.spawn_in(window, async move |this, cx| {
             let result = async { reply?.receive().await }.await;
             let _ = this.update_in(cx, |this, window, cx| match result {
@@ -647,6 +648,9 @@ impl ApplicationView {
                     this.workspace.update(cx, |workspace, cx| {
                         workspace.open_session(session.clone(), cx)
                     });
+                    if super::lock::times_gated(cx) != times_gated {
+                        return this.start_missed_by_lock(cx);
+                    }
                     this.open_meeting(
                         MeetingIntent::Start {
                             session_id: session,

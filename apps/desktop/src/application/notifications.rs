@@ -861,7 +861,7 @@ impl ApplicationView {
                     UpdateMenu::RestartToApply(version) => Some(version),
                     _ => None,
                 };
-                toast.automatic_countdown(AUTOMATIC_RESTART_COUNTDOWN, restarting, move |cx| {
+                toast.automatic_countdown(AUTOMATIC_RESTART_COUNTDOWN, restarting, move |_, cx| {
                     let _ = view.update(cx, |this, cx| {
                         this.restart_for_ready_update(version.as_deref(), cx)
                     });

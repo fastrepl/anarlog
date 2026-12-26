@@ -48,7 +48,8 @@ pub(crate) use open_note::{
     NoteEvent, NoteView, SummaryEvent, SummaryJobs, summary_has_content, summary_unwritten,
 };
 pub(crate) use shell::{
-    GoBack, GoForward, KEY_CONTEXT, OpenPicker, ToggleChat, ToggleSidebar, shortcut_hint,
+    GoBack, GoForward, KEY_CONTEXT, OpenPicker, RECORDING_MISSED, ToggleChat, ToggleSidebar,
+    shortcut_hint,
 };
 pub use shell::{StartupNoteList, WorkspaceAction, WorkspaceView};
 pub(crate) use sidebar::nav_item;

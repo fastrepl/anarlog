@@ -390,6 +390,12 @@ enum Listener {
     Source(Option<u64>),
 }
 
+enum Handoff {
+    Waiting,
+    Accepted,
+    Cancelled,
+}
+
 struct ActiveCapture {
     session: SessionId,
     capture: CaptureIdentity,
@@ -413,6 +419,7 @@ struct ActiveCapture {
     health: Health,
     audio_interrupted: bool,
     transcription: Transcription,
+    handoff: Handoff,
     _app_nap: crate::platform::app_nap::Guard,
 }
 
@@ -452,6 +459,7 @@ impl ActiveCapture {
             health: Health::default(),
             audio_interrupted: false,
             transcription: Transcription::AwaitingListener,
+            handoff: Handoff::Waiting,
             _app_nap: crate::platform::app_nap::Guard::begin("Recording a meeting"),
         }
     }
@@ -895,6 +903,27 @@ impl State {
         active
     }
 
+    fn cancel_start(&mut self, session: &SessionId) -> bool {
+        let mut cancelled = match &mut self.lifecycle {
+            Lifecycle::Preparing { session: s, .. } if s == session => {
+                self.abandoned.insert(session.clone())
+            }
+            Lifecycle::Starting(active)
+                if &active.session == session && matches!(active.handoff, Handoff::Waiting) =>
+            {
+                active.handoff = Handoff::Cancelled;
+                self.abandoned.insert(session.clone())
+            }
+            _ => false,
+        };
+        for request in &mut self.requested {
+            if &request.session == session {
+                cancelled |= !std::mem::replace(&mut request.abandoned, true);
+            }
+        }
+        cancelled
+    }
+
     fn finalize(&mut self, active: ActiveCapture) {
         if self.abandoned.contains(&active.session) {
             self.finishing.push(active);
@@ -1200,6 +1229,18 @@ impl StorageRuntime for Adapter {
 
 impl ListenerRuntime for Adapter {
     fn capture_is_current(&self, capture_id: &str) -> bool {
+        if let Lifecycle::Starting(active) = &mut self
+            .state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .lifecycle
+            && active.capture.capture_id == capture_id
+        {
+            if matches!(active.handoff, Handoff::Cancelled) {
+                return false;
+            }
+            active.handoff = Handoff::Accepted;
+        }
         self.meeting_runtime
             .active()
             .is_some_and(|active| active.identity.capture_id == capture_id)
@@ -3185,6 +3226,75 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         let active = capture.active_capture().expect("retry should be active");
         assert_eq!(active.account_id, "acct-2");
         assert_eq!(active.session_id, session_id);
+
+        capture.stop_and_wait_settled_for_test().await;
+        drop(capture);
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_start_can_be_cancelled_until_the_recorder_accepts_it() {
+        let _lock = CAPTURE_TEST_LOCK.lock().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("cancelled.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let session = SessionId(format!("s-{}", uuid::Uuid::new_v4()).as_str().into());
+        let id = json!(session.0);
+        runtime
+            .submit(move |services| async move {
+                services
+                    .executor
+                    .execute(
+                        "INSERT INTO sessions (id, title) VALUES (?, 'Cancelled')".into(),
+                        vec![id],
+                    )
+                    .await
+                    .map(|_| ())
+                    .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let opens = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let during_open: OnceHook = Default::default();
+        let capture = CaptureService::spawn(
+            runtime.clone(),
+            Arc::new(CountingAudio {
+                inner: anlg_audio_mock::MockAudio::new(1),
+                opens: opens.clone(),
+                during_open: during_open.clone(),
+            }),
+            Arc::new(DirStorage(dir.path().to_path_buf())),
+            batch_fixture_resolver(),
+        )
+        .unwrap();
+        let cancelled = Arc::new(Mutex::new(Vec::new()));
+        let cancel = || -> Box<dyn FnOnce() + Send> {
+            let (capture, session) = (capture.clone(), session.clone());
+            let cancelled = cancelled.clone();
+            Box::new(move || {
+                let result = capture.cancel_start(&session);
+                cancelled.lock().unwrap().push(result);
+            })
+        };
+
+        capture.state.lock().unwrap().before_root_start_hook = Some(cancel());
+        let refused = capture.start(session.clone()).unwrap().await.unwrap();
+        assert!(matches!(refused, Err(ServiceError::Cancelled)));
+        assert_eq!(opens.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert!(capture.active_capture().is_none());
+        assert_eq!(count_prepared_rows(&runtime, &session.0).await, (0, 0));
+
+        *during_open.lock().unwrap() = Some(cancel());
+        let accepted = capture.start(session.clone()).unwrap().await.unwrap();
+        accepted.unwrap();
+        assert_eq!(opens.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(capture.active_capture().is_some());
+        assert_eq!(*cancelled.lock().unwrap(), [true, false]);
 
         capture.stop_and_wait_settled_for_test().await;
         drop(capture);
@@ -7275,6 +7385,13 @@ impl CaptureService {
             .try_send(Command::StopSessions(sessions, reply))
             .map_err(|_| ServiceError::Busy)?;
         Ok(receive)
+    }
+
+    pub fn cancel_start(&self, session: &SessionId) -> bool {
+        self.state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .cancel_start(session)
     }
 
     pub fn abandon_sessions(&self, sessions: &[SessionId]) -> Vec<SessionId> {
