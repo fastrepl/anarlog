@@ -1280,7 +1280,7 @@ impl Toasts {
             .text_size(px(14.))
             .line_height(px(20.))
             .font_weight(FontWeight::SEMIBOLD)
-            .child(toast.message.clone());
+            .child(wrapped_text(toast.message.clone()));
         let frame = (INSET + floating::BORDER) + (GAP + floating::BORDER);
         let mut radius = card_radius();
         let body = if layout_card {
@@ -2099,5 +2099,27 @@ mod tests {
         window.platform.dispatcher.run_until_parked();
         let after = window.draw_tree();
         assert!(after.try_find(Role::Button, "Discard").is_none());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_right_to_left_title_shows_every_word_in_a_narrow_toast() {
+        const TITLE: &str = "عنوان تجريبي طويل يحتاج إلى أكثر من سطر واحد داخل إشعار ضيق.";
+        for description in [None, Some("وصف تجريبي.")] {
+            crate::ui::wrapped_text::tests::assert_drawn_whole(
+                TITLE,
+                |cx| gpui::Font {
+                    weight: FontWeight::SEMIBOLD,
+                    ..gpui::font(system_font(cx))
+                },
+                move |_, cx| {
+                    let toasts = stack(cx);
+                    let mut toast = Toast::error(TITLE);
+                    toast.description = description.map(Into::into);
+                    show_in(&toasts, toast, cx);
+                    toasts.into_any_element()
+                },
+            );
+        }
     }
 }
