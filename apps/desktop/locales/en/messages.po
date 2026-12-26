@@ -5482,6 +5482,10 @@ msgstr "System"
 msgid "System audio"
 msgstr "System audio"
 
+#: src/product/onboarding/view/sections.rs
+msgid "System Audio"
+msgstr "System Audio"
+
 #: src/product/local/view.rs
 msgid "System permissions"
 msgstr "System permissions"

@@ -114,6 +114,27 @@ fn settings_retry_keeps_the_pane_in_the_fallback_language() {
 }
 
 #[test]
+fn settings_retry_translates_the_pane_with_the_button() {
+    for locale in ["ko", "ja"] {
+        for pane in [
+            "Microphone",
+            "System Audio",
+            accessibility_pane("26.4"),
+            accessibility_pane("27.2.1"),
+            accessibility_pane("27.3"),
+        ] {
+            let (label, resolved) = sections::settings_label(pane, locale);
+            assert_eq!(resolved, locale);
+            assert!(!label.contains(pane), "{label}");
+            assert!(
+                label.contains(&*crate::i18n::t_for(locale, pane)),
+                "{label}"
+            );
+        }
+    }
+}
+
+#[test]
 fn untrusted_accessibility_opens_settings_and_advances_when_granted() {
     let directory = tempfile::tempdir().unwrap();
     let (runtime, ready) = RuntimeHandle::start(Profile {
