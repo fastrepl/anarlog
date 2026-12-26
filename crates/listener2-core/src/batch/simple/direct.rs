@@ -4,14 +4,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use owhisper_client::{
-    AdapterKind, AmazonBedrockAdapter, AnarlogAdapter, AquaVoiceAdapter, ArgmaxAdapter,
-    AssemblyAIAdapter, AwsTranscribeAdapter, AzureSpeechAdapter, BatchSttAdapter, BatchUploadLimit,
-    CartesiaAdapter, CohereAdapter, DeepgramAdapter, ElevenLabsAdapter, FireworksAdapter,
-    FishAudioAdapter, GladiaAdapter, GoogleCloudAdapter, GoogleGenerativeAiAdapter, GroqAdapter,
-    LiteLlmAdapter, MetaAdapter, MistralAdapter, OpenAIAdapter, OpenRouterAdapter, PyannoteAdapter,
-    RevAiAdapter, ScalewayAdapter, SiliconFlowAdapter, SmallestAIAdapter, SonioxAdapter,
-    SpeechmaticsAdapter, TogetherAdapter, WisprFlowAdapter, XaiAdapter, ZaiAdapter,
-    ZoomScribeAdapter,
+    AdapterKind, AimlapiAdapter, AmazonBedrockAdapter, AnarlogAdapter, AquaVoiceAdapter,
+    ArgmaxAdapter, AssemblyAIAdapter, AwsTranscribeAdapter, AzureSpeechAdapter, BatchSttAdapter,
+    BatchUploadLimit, CartesiaAdapter, CohereAdapter, DeepgramAdapter, ElevenLabsAdapter,
+    FireworksAdapter, FishAudioAdapter, GladiaAdapter, GoogleCloudAdapter,
+    GoogleGenerativeAiAdapter, GroqAdapter, LiteLlmAdapter, MetaAdapter, MistralAdapter,
+    OpenAIAdapter, OpenRouterAdapter, PyannoteAdapter, RevAiAdapter, ScalewayAdapter,
+    SiliconFlowAdapter, SmallestAIAdapter, SonioxAdapter, SpeechmaticsAdapter, TogetherAdapter,
+    WisprFlowAdapter, XaiAdapter, ZaiAdapter, ZoomScribeAdapter,
 };
 use owhisper_interface::batch::{Alternatives, Channel, Response, Results};
 use tracing::Instrument;
@@ -56,7 +56,10 @@ pub(super) fn uploads_channels_separately(adapter_kind: AdapterKind, channels: u
     channels > 1
         && matches!(
             adapter_kind,
-            AdapterKind::Groq | AdapterKind::Scaleway | AdapterKind::Together
+            AdapterKind::Aimlapi
+                | AdapterKind::Groq
+                | AdapterKind::Scaleway
+                | AdapterKind::Together
         )
 }
 
@@ -113,6 +116,7 @@ pub(in crate::batch) async fn run_direct_batch_for_adapter_kind(
         OpenAI => OpenAIAdapter,
         AmazonBedrock => AmazonBedrockAdapter,
         OpenRouter => OpenRouterAdapter,
+        Aimlapi => AimlapiAdapter,
         Scaleway => ScalewayAdapter,
         SiliconFlow => SiliconFlowAdapter,
         Zai => ZaiAdapter,

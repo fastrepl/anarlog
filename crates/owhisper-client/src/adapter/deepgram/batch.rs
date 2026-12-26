@@ -119,6 +119,12 @@ struct DeepgramBatchWord {
     punctuated_word: Option<String>,
 }
 
+pub(in crate::adapter) fn parse_batch(value: serde_json::Value) -> Result<BatchResponse, Error> {
+    serde_json::from_value(value)
+        .map(convert_response)
+        .map_err(|_| Error::provider_failure("Invalid Deepgram transcript.", false))
+}
+
 fn convert_response(response: DeepgramBatchResponse) -> BatchResponse {
     let channels = response
         .results

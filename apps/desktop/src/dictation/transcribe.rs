@@ -174,7 +174,7 @@ pub(crate) async fn target(services: &ProviderServices, request: &Request) -> Re
                     api_key: connection.api_key,
                     replaced: None,
                 }),
-                Err(error) if provider == "scaleway" => return Err(error),
+                Err(error) if provider == "scaleway" || provider == "aimlapi" => return Err(error),
                 Err(error) => {
                     setup = setup.or(Setup::of(&error));
                     None

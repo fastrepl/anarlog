@@ -8678,6 +8678,43 @@ async fn local_models_resolve_without_a_desktop_keyring() {
 }
 
 #[tokio::test]
+async fn aimlapi_voice_and_intelligence_use_independent_keys() {
+    use super::config::{ProviderKind, preferences};
+    let fixture = Fixture::new().await;
+    let mut services = fixture.providers("https://example.org");
+    for (kind, model) in [
+        (ProviderKind::Stt, "deepgram/nova-3"),
+        (ProviderKind::Llm, "openai/gpt-4.1-mini"),
+    ] {
+        fixture
+            .setting(
+                &format!("current_{}_provider", kind.key()),
+                json!("aimlapi"),
+            )
+            .await;
+        fixture
+            .setting(&format!("current_{}_model", kind.key()), json!(model))
+            .await;
+    }
+    let prefs = preferences(&fixture.runtime).await.unwrap();
+    for (enabled, disabled) in [
+        (ProviderKind::Llm, ProviderKind::Stt),
+        (ProviderKind::Stt, ProviderKind::Llm),
+    ] {
+        services.secret = Arc::new(move |kind, provider| {
+            Box::pin(async move {
+                Ok((kind == enabled && provider == "aimlapi")
+                    .then(|| format!("{}-key", kind.key())))
+            })
+        });
+        let connection = services.connection(&prefs, enabled, false).await.unwrap();
+        assert_eq!(connection.base_url, "https://api.aimlapi.com/v1");
+        assert_eq!(connection.api_key, format!("{}-key", enabled.key()));
+        assert!(services.connection(&prefs, disabled, false).await.is_err());
+    }
+}
+
+#[tokio::test]
 async fn scaleway_requires_its_own_key_and_keeps_requests_on_the_project_endpoint() {
     use super::config::{ProviderKind, preferences};
 
@@ -8854,6 +8891,13 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
     ));
 
     for (provider, model, expected_base, expected_mode, expected_adapter) in [
+        (
+            "aimlapi",
+            "deepgram/nova-3",
+            "https://api.aimlapi.com/v1",
+            anlg_listener_core::TranscriptionMode::Batch,
+            owhisper_client::AdapterKind::Aimlapi,
+        ),
         (
             "scaleway",
             "whisper-large-v3",
