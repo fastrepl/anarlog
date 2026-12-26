@@ -6,6 +6,7 @@ use desktop_runtime::{CancellationToken, Result, RuntimeHandle, ServiceError};
 use gpui::{Context, Hsla, Render, SharedString, Window, div, prelude::*, px, relative};
 use serde_json::json;
 
+use crate::ui::components::{Button, ButtonVariant};
 use crate::ui::theme::{Theme, radius, theme};
 
 use super::{controls, locale, settings};
@@ -663,6 +664,15 @@ fn patterns(stats: &Stats, colors: &Theme, cx: &gpui::App) -> gpui::Div {
         )))
 }
 
+fn more_activity(locale: &str) -> &'static str {
+    let quantity = i18n::t_resolved_for(locale, "More activity");
+    if quantity.locale == i18n::resolve_display_locale(locale) {
+        quantity.text
+    } else {
+        i18n::t_static(locale, "More")
+    }
+}
+
 fn heatmap(stats: &Stats, monday: bool, colors: &Theme) -> gpui::Div {
     let shades: [Hsla; 5] = [
         colors.muted,
@@ -868,21 +878,10 @@ impl InsightsView {
                         .text_color(colors.muted_foreground)
                         .child(i18n::t("Couldn't save your new badges.", cx))
                         .child(
-                            div()
-                                .id("badges-retry")
-                                .a11y_button(try_again.text)
-                                .a11y_language(try_again.locale)
-                                .h_7()
-                                .px_3()
-                                .flex()
-                                .items_center()
-                                .rounded(radius::FULL)
-                                .font_weight(crate::ui::theme::MEDIUM)
-                                .text_color(colors.foreground)
-                                .cursor_pointer()
-                                .hover(|style| style.bg(colors.accent))
-                                .on_click(cx.listener(|this, _, _, cx| this.collect_new(cx)))
-                                .child(try_again.text),
+                            Button::new("badges-retry", ButtonVariant::Ghost, colors)
+.label(try_again.text)
+.a11y_language(try_again.locale)
+.on_click(cx.listener(|this, _, _, cx| this.collect_new(cx))),
                         ),
                 )
             })
@@ -1146,7 +1145,7 @@ impl Render for InsightsView {
                                         colors.foreground.opacity(alpha)
                                     })
                                 }))
-                                .child(i18n::t("More", cx)),
+                                .child(more_activity(i18n::current_locale(cx))),
                         ),
                 ),
         )
@@ -1173,6 +1172,16 @@ mod tests {
         let date: NaiveDate = day.parse().unwrap();
         Utc.from_utc_datetime(&date.and_hms_opt(hour, 0, 0).unwrap())
             .timestamp_millis()
+    }
+
+    #[test]
+    fn the_activity_legend_names_a_quantity_without_losing_translations() {
+        for (locale, quantity) in [("en", "More"), ("ko", "많음"), ("ja", "多い")] {
+            assert_eq!(more_activity(locale), quantity);
+        }
+        for locale in ["ru", "zh"] {
+            assert_ne!(more_activity(locale), "More");
+        }
     }
 
     #[test]

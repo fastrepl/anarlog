@@ -232,7 +232,7 @@ function SignInToCollaborate({ returnPath }: { returnPath: string }) {
         href={`/auth/?${search.toString()}`}
         className={cn([sharedPrimaryButtonClassName, "mt-4 sm:mt-0"])}
       >
-        <SignIn className="mr-2 size-4" aria-hidden="true" />
+        <SignIn className="size-4" aria-hidden="true" />
         Sign in
       </a>
     </div>
@@ -383,24 +383,18 @@ function ManagerRequests({
                 <div className="mt-3 flex gap-2 sm:mt-0">
                   <button
                     type="button"
-                    className={cn([
-                      sharedSecondaryButtonClassName,
-                      "min-h-9 px-3",
-                    ])}
+                    className={cn([sharedSecondaryButtonClassName, "px-3"])}
                     disabled={pendingRequestId !== null}
                     onClick={() =>
                       onReview(request.entryId, "denied", request.capability)
                     }
                   >
-                    <X className="mr-1.5 size-4" aria-hidden="true" />
+                    <X className="size-4" aria-hidden="true" />
                     Deny
                   </button>
                   <button
                     type="button"
-                    className={cn([
-                      sharedPrimaryButtonClassName,
-                      "min-h-9 px-3",
-                    ])}
+                    className={cn([sharedPrimaryButtonClassName, "px-3"])}
                     disabled={pendingRequestId !== null}
                     onClick={() =>
                       onReview(request.entryId, "approved", request.capability)
@@ -408,11 +402,11 @@ function ManagerRequests({
                   >
                     {pending ? (
                       <CircleNotch
-                        className="mr-1.5 size-4 animate-spin"
+                        className="size-4 animate-spin"
                         aria-hidden="true"
                       />
                     ) : (
-                      <Check className="mr-1.5 size-4" aria-hidden="true" />
+                      <Check className="size-4" aria-hidden="true" />
                     )}
                     Approve
                   </button>
@@ -430,10 +424,7 @@ function ManagerRequests({
           onClick={onLoadEarlier}
         >
           {loadingEarlier && (
-            <CircleNotch
-              className="mr-2 size-4 animate-spin"
-              aria-hidden="true"
-            />
+            <CircleNotch className="size-4 animate-spin" aria-hidden="true" />
           )}
           {loadingEarlier ? "Loading…" : "Load earlier requests"}
         </button>

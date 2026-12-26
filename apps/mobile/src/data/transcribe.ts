@@ -5,6 +5,7 @@ import { AppState, Platform } from "react-native";
 
 import type { TransactionStatement } from "@anlg/db-runtime";
 
+import { audioDurationSeconds } from "@/audio/audio-duration";
 import { retainSessionAudioReader } from "@/audio/audio-file-readers";
 import { isMobileSessionCaptureActive } from "@/audio/capture-lifecycle";
 import { recoverableWav, WAV_HEADER_BYTES, wavHeader } from "@/audio/pcm-wav";
@@ -38,7 +39,10 @@ import {
   ON_DEVICE_TRANSCRIPTION_PROVIDER,
   type ProviderConfig,
 } from "@/settings/providers-model";
-import { batchTranscriptionModel } from "@/settings/transcription-mode";
+import {
+  batchTranscriptionModel,
+  maxRecordingSeconds,
+} from "@/settings/transcription-mode";
 
 import {
   clearTranscriptionContinuationStatement,
@@ -72,6 +76,7 @@ const SETUP_FAILURES = [
   "on_device_unavailable",
   "on_device_language_unsupported",
   "on_device_assets_missing",
+  "recording_too_long_for_model",
 ] as const;
 
 export type TranscriptionSetupFailure = (typeof SETUP_FAILURES)[number];
@@ -82,6 +87,7 @@ const PERMANENT_FAILURES = [
   "stt_response_too_large",
   "stt_live_only",
   "on_device_unavailable",
+  "recording_too_long_for_model",
 ];
 
 type TranscriptionJob = {
@@ -95,7 +101,7 @@ type TranscriptionJob = {
 };
 
 type TranscriptionJobEvent =
-  | { type: "admitted"; task: Promise<void> }
+  | { type: "admitted"; task: Promise<void>; manual?: boolean }
   | { type: "cleared" | "completed" | "settled" }
   | { type: "language_unsupported"; language: string }
   | { type: "failed"; code: string };
@@ -115,7 +121,12 @@ export function nextTranscriptionJob(
 ): TranscriptionJob | null {
   switch (event.type) {
     case "admitted":
-      return { ...job, status: { state: "running" }, task: event.task };
+      return {
+        ...job,
+        status: { state: "running" },
+        task: event.task,
+        ...(event.manual && { retryBlocked: false }),
+      };
     case "cleared":
       return retainedJob({ ...job, status: { state: "idle" } });
     case "completed":
@@ -891,6 +902,23 @@ async function runTranscription(
         throw new AiConsentRequiredError(recipient);
       }
     }
+    const maxSeconds = maxRecordingSeconds(provider.provider, model);
+    if (maxSeconds !== null) {
+      const seconds = await audioDurationSeconds(uploadFile).catch((error) => {
+        throw withTranscriptionStage(error, "load_audio");
+      });
+      const pending = await execute(PENDING_AUDIO_SQL, [
+        sessionId,
+        replaceAll ? 1 : 0,
+      ]);
+      if (pending.length === 0) return false;
+      if (seconds === null || seconds > maxSeconds)
+        throw transcriptionFailure(
+          "This recording is too long for the selected model",
+          "load_audio",
+          { code: "recording_too_long_for_model" },
+        );
+    }
     if (!recipient) {
       const language = preferences.ai_language;
       payload = await transcribeOnDevice(
@@ -1096,7 +1124,11 @@ export function transcribeSession(
     dispatch(sessionId, { type: "settled" });
     finishOnDeviceTranscription(sessionId);
   });
-  dispatch(sessionId, { type: "admitted", task });
+  dispatch(sessionId, {
+    type: "admitted",
+    task,
+    manual: options?.automatic !== true,
+  });
   return task;
 }
 

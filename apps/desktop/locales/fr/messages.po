@@ -2135,6 +2135,15 @@ msgstr "Gagnez des mois gratuits"
 msgid "Edit"
 msgstr "Édition"
 
+#: src/application/chrome.rs
+#: src/native_events.rs
+msgid "Edit menu"
+msgstr "Édition"
+
+#: src/workspace/navigation.rs
+msgid "Edit page title"
+msgstr "Édition"
+
 #: src/session/components/outer-header/metadata/date.tsx
 msgid "Edit date"
 msgstr "Modifier la date"
@@ -5865,6 +5874,15 @@ msgstr "Historique des versions"
 #: src/main/windows-title-bar.tsx
 #: src/settings/team/invitation-toast.tsx
 msgid "View"
+msgstr "Présentation"
+
+#: src/application/chrome.rs
+#: src/native_events.rs
+msgid "View menu"
+msgstr "Présentation"
+
+#: src/editor/app_link.rs
+msgid "Saved view"
 msgstr "Présentation"
 
 #: src/lock/gate.tsx

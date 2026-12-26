@@ -263,6 +263,16 @@ impl LineXLookup {
     }
 }
 
+pub(crate) fn editable_visual_rows(layout: &WrappedLineLayout, len: usize) -> Vec<VisualRow> {
+    let mut rows = wrapped_visual_rows(layout);
+    rows.retain(|row| row.row_ix == 0 || row.bytes.start < len);
+    if let Some(last) = rows.last_mut().filter(|row| row.bytes.end > len) {
+        last.bytes.end = len;
+        last.end_x = layout.unwrapped_layout.x_for_index(len);
+    }
+    rows
+}
+
 pub(crate) fn visual_row_for_index(rows: &[VisualRow], local_byte: usize, wrap_end: bool) -> usize {
     if rows.is_empty() {
         return 0;
@@ -443,6 +453,18 @@ fn horizontal_scroll(scroll: Pixels, cursor: Pixels, text_width: Pixels, width: 
         .clamp(px(0.), (text_width - width).max(px(0.)))
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct TitleDate {
+    pub title: SharedString,
+    pub date: SharedString,
+}
+
+impl TitleDate {
+    pub fn suffix(&self, text: &str) -> Option<String> {
+        (text == self.title.as_ref()).then(|| format!(" — {}", self.date.replace(' ', "\u{a0}")))
+    }
+}
+
 pub struct TextInput {
     pub buffer: TextBuffer,
     focus: FocusHandle,
@@ -450,6 +472,7 @@ pub struct TextInput {
     ellipsized: Option<ShapedLine>,
     placeholder: String,
     label: Option<SharedString>,
+    title_date: Option<TitleDate>,
     scroll: Pixels,
     multiline: bool,
     secret: bool,
@@ -491,6 +514,7 @@ impl TextInput {
             ellipsized: None,
             placeholder: placeholder.into(),
             label: None,
+            title_date: None,
             scroll: px(0.),
             multiline: false,
             secret: false,
@@ -562,6 +586,10 @@ impl TextInput {
 
     pub fn set_editor_keys(&mut self, editor_keys: bool) {
         self.editor_keys = self.breadcrumb && editor_keys;
+    }
+
+    pub fn set_title_date(&mut self, title_date: Option<TitleDate>) {
+        self.title_date = title_date;
     }
 
     pub fn muted(mut self) -> Self {
@@ -644,7 +672,7 @@ impl TextInput {
         } else if self.multiline
             && let Some((range, _, line)) = self.rows.last()
         {
-            let rows = wrapped_visual_rows(line);
+            let rows = editable_visual_rows(line, range.len());
             let (index, _) =
                 hit_test_visual_row(line, &rows[rows.len() - 1], rows.len(), pixel_width);
             (range.start + index).min(self.buffer.text.len())
@@ -1258,7 +1286,8 @@ impl EntityInputHandler for TextInput {
         if self.multiline {
             let start_byte = self.buffer.utf8(range.start);
             let end_byte = self.buffer.utf8(range.end);
-            let start = self.position_for_with_affinity(start_byte, false)?;
+            let wrap_end = self.wrap_end && range.is_empty() && start_byte == self.buffer.cursor;
+            let start = self.position_for_with_affinity(start_byte, wrap_end)?;
             let end = self.position_for_with_affinity(end_byte, end_byte > start_byte)?;
             let end_x = if end.y == start.y { end.x } else { start.x };
             return Some(Bounds::from_corners(
@@ -1364,7 +1393,14 @@ impl Render for TextInput {
             } else {
                 Role::TextInput
             })
-            .when_some(self.label.clone(), |view, label| view.aria_label(label))
+            .when_some(self.label.clone(), |view, label| {
+                view.aria_label(match &self.title_date {
+                    Some(dated) if dated.title == self.buffer.text => {
+                        format!("{label}, {}", dated.date).into()
+                    }
+                    _ => label,
+                })
+            })
             .when(!self.placeholder.is_empty(), |view| {
                 view.aria_placeholder(self.placeholder.clone())
             })
@@ -1547,11 +1583,19 @@ impl TextInput {
         visible_height(content, line_height, self.min_rows, self.max_rows)
     }
 
+    pub fn dated_text(&self) -> String {
+        let suffix = self
+            .title_date
+            .as_ref()
+            .and_then(|dated| dated.suffix(&self.buffer.text));
+        format!("{}{}", self.buffer.text, suffix.unwrap_or_default())
+    }
+
     fn display_text(&self) -> String {
         if self.buffer.text.is_empty() {
             self.placeholder.clone()
         } else {
-            self.buffer.text.clone()
+            self.dated_text()
         }
     }
 
@@ -1717,11 +1761,26 @@ impl TextInput {
         ) {
             tracing::error!(%error, "input text paint failed");
         }
+        self.handle_input(bounds, window, cx);
+    }
+
+    fn handle_input(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         window.handle_input(
             &self.focus,
             crate::zoom::ZoomedInput(ElementInputHandler::new(bounds, cx.entity())),
             cx,
         );
+        let head = self.buffer.utf16(self.buffer.cursor);
+        if let Some(position) = self.bounds_for_range(head..head, bounds, window, cx)
+            && let Some(caret) = &self.caret
+        {
+            caret.update(cx, |caret, _| caret.report(position, bounds, window));
+        }
     }
 
     fn position_for_with_affinity(&self, index: usize, wrap_end: bool) -> Option<Point<Pixels>> {
@@ -1783,7 +1842,7 @@ impl TextInput {
             .cursor
             .saturating_sub(range.start)
             .min(line.len());
-        let vrows = wrapped_visual_rows(line);
+        let vrows = editable_visual_rows(line, range.len());
         let row_ix = visual_row_for_index(&vrows, local, self.wrap_end);
         let vrow = &vrows[row_ix];
         if end {
@@ -1805,8 +1864,8 @@ impl TextInput {
             return None;
         }
         let mut flat: Vec<(usize, usize, VisualRow)> = Vec::new();
-        for (source_ix, (_, _, line)) in self.rows.iter().enumerate() {
-            let vrows = wrapped_visual_rows(line);
+        for (source_ix, (range, _, line)) in self.rows.iter().enumerate() {
+            let vrows = editable_visual_rows(line, range.len());
             let count = vrows.len();
             for vrow in vrows {
                 flat.push((source_ix, count, vrow));
@@ -1823,7 +1882,7 @@ impl TextInput {
             .cursor
             .saturating_sub(cur_range.start)
             .min(cur_line.len());
-        let cur_vrows = wrapped_visual_rows(cur_line);
+        let cur_vrows = editable_visual_rows(cur_line, cur_range.len());
         let cur_vrow_ix = visual_row_for_index(&cur_vrows, local, self.wrap_end);
         let cur_flat_ix = flat
             .iter()
@@ -1949,8 +2008,13 @@ impl TextInput {
         let mut start = 0;
         let mut top = px(0.);
         let mut rows = Vec::with_capacity(lines.len());
+        let typed = if showing_placeholder {
+            usize::MAX
+        } else {
+            self.buffer.text.len()
+        };
         for line in lines {
-            let range = start..start + line.len();
+            let range = start..(start + line.len()).min(typed);
             start = range.end + 1;
             let height = line.size(line_height).height.max(line_height);
             rows.push((range, point(px(0.), top), line));
@@ -2052,11 +2116,7 @@ impl TextInput {
                 }
             }
         });
-        window.handle_input(
-            &self.focus,
-            crate::zoom::ZoomedInput(ElementInputHandler::new(bounds, cx.entity())),
-            cx,
-        );
+        self.handle_input(bounds, window, cx);
     }
 }
 
@@ -2263,8 +2323,12 @@ fn emit_input_a11y_runs<B: super::a11y::A11yTreeSink>(
             let vrows = wrapped_visual_rows(line);
             let last_vrow_ix = vrows.len().saturating_sub(1);
             for vrow in &vrows {
+                if vrow.row_ix > 0 && vrow.bytes.start >= range.len() {
+                    break;
+                }
                 let row_global_start = range.start + vrow.bytes.start;
-                let mut row_global_end = range.start + vrow.bytes.end;
+                let mut row_global_end = (range.start + vrow.bytes.end).min(range.end);
+                let soft_wrap_end = vrow.row_ix < last_vrow_ix && row_global_end < range.end;
                 if has_newline && vrow.row_ix == last_vrow_ix {
                     row_global_end += 1;
                 }
@@ -2288,7 +2352,7 @@ fn emit_input_a11y_runs<B: super::a11y::A11yTreeSink>(
                         row_origin_x: origin.x,
                         line_height,
                         scale,
-                        soft_wrap_end: vrow.row_ix < last_vrow_ix,
+                        soft_wrap_end,
                         measure_x: Some(&measure),
                     },
                 );
@@ -2689,6 +2753,146 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![(2, false), (2, true), (1, false)]
         );
+    }
+
+    #[gpui::test]
+    fn a_dated_title_keeps_the_caret_and_edits_in_the_typed_text(cx: &mut gpui::TestAppContext) {
+        let last_row_start = |input: &TextInput| {
+            let (range, _, line) = &input.rows[0];
+            editable_visual_rows(line, range.len())
+                .last()
+                .unwrap()
+                .bytes
+                .start
+        };
+        let (input, cx) = cx.add_window_view(|_, cx| {
+            let mut field = TextInput::new("", cx).multiline();
+            field.set_text("Design sync".into(), cx);
+            field.set_title_date(Some(TitleDate {
+                title: "Design sync".into(),
+                date: "Dec 28, 2026".into(),
+            }));
+            field
+        });
+        cx.simulate_resize(size(px(120.), px(200.)));
+        cx.refresh().unwrap();
+        let end = input.update_in(cx, |input, window, cx| {
+            input.focus.focus(window, cx);
+            assert!(input.dated_text().ends_with("28,\u{a0}2026"));
+            assert!(wrapped_visual_rows(&input.rows[0].2).len() > 1);
+            let bounds = input.viewport_bounds.unwrap();
+            point(bounds.right() - px(2.), bounds.bottom() - px(2.))
+        });
+        cx.simulate_click(end, gpui::Modifiers::none());
+        input.update_in(cx, |input, window, cx| {
+            assert_eq!(input.buffer.cursor, 11);
+            input.focus_at_pixel_width(px(0.), window, cx);
+            assert_eq!(input.buffer.cursor, last_row_start(input));
+            input.buffer.move_to(11, false);
+            assert_eq!(input.vertical_target(false), None);
+            let (range, _, line) = &input.rows[0];
+            let last = editable_visual_rows(line, range.len()).pop().unwrap();
+            assert_eq!(last.end_x, line.unwrapped_layout.x_for_index(range.len()));
+        });
+        for keys in ["down", "end", "up", "secondary-a", "right"] {
+            cx.simulate_keystrokes(keys);
+            cx.refresh().unwrap();
+        }
+        cx.simulate_input("!");
+        input.read_with(cx, |input, _| {
+            assert_eq!(input.buffer.text, "Design sync!");
+            assert_eq!(input.dated_text(), "Design sync!");
+        });
+    }
+
+    #[gpui::test]
+    fn the_input_method_follows_the_caret_and_each_return_of_focus(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        for multiline in [false, true] {
+            let (input, cx) = cx.add_window_view(|_, cx| {
+                let mut field = TextInput::new("", cx);
+                field.multiline = multiline;
+                field.set_text("synthetic title".into(), cx);
+                field
+            });
+            let reports = |cx: &mut gpui::VisualTestContext| {
+                cx.update(|window, cx| {
+                    window.draw(cx).clear(cx);
+                    window.draw(cx).clear(cx);
+                    window.simulate_next_frame(cx)
+                })
+            };
+            cx.update(|window, _| window.activate_window());
+            cx.run_until_parked();
+            assert_eq!(reports(cx), 0, "unfocused, multiline {multiline}");
+            let focus = input.read_with(cx, |input, _| input.focus.clone());
+            for step in ["focus", "return"] {
+                cx.update(|window, cx| focus.focus(window, cx));
+                assert_eq!(reports(cx), 1, "{step}, multiline {multiline}");
+                assert_eq!(reports(cx), 0, "still after {step}, multiline {multiline}");
+                cx.update(|window, cx| window.blur(cx));
+                assert_eq!(reports(cx), 0, "blur, multiline {multiline}");
+            }
+            cx.update(|window, cx| focus.focus(window, cx));
+            reports(cx);
+            input.update(cx, |input, cx| {
+                input.buffer.move_to(3, false);
+                cx.notify();
+            });
+            assert_eq!(reports(cx), 1, "move, multiline {multiline}");
+        }
+    }
+
+    #[gpui::test]
+    fn the_input_method_stays_on_the_visible_caret_row(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (input, cx) = cx.add_window_view(|_, cx| {
+            let mut field = TextInput::new("", cx).multiline().rows(1, Some(2));
+            field.set_text("synthetic words ".repeat(20), cx);
+            field
+        });
+        cx.simulate_resize(size(px(240.), px(300.)));
+        let reports = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+                window.simulate_next_frame(cx)
+            })
+        };
+        let position = |cx: &mut gpui::VisualTestContext| {
+            input.update_in(cx, |input, window, cx| {
+                let head = input.buffer.utf16(input.buffer.cursor);
+                input
+                    .bounds_for_range(head..head, Bounds::default(), window, cx)
+                    .unwrap()
+            })
+        };
+        let scroll = |cx: &mut gpui::VisualTestContext, y| {
+            input.update(cx, |input, cx| {
+                input.scroll_y = y;
+                cx.notify();
+            });
+        };
+        cx.update(|window, cx| {
+            window.activate_window();
+            input.focus_handle(cx).focus(window, cx);
+        });
+        cx.run_until_parked();
+        input.update(cx, |input, _| input.buffer.move_to(0, false));
+        scroll(cx, px(0.));
+        reports(cx);
+        let start = position(cx);
+        cx.simulate_keystrokes("end");
+        assert_eq!(reports(cx), 1);
+        let end = position(cx);
+        assert_eq!(end.top(), start.top());
+        assert!(end.left() > start.left());
+
+        scroll(cx, px(100.));
+        assert_eq!(reports(cx), 0);
+        scroll(cx, px(0.));
+        assert_eq!(reports(cx), 1);
+        assert_eq!(position(cx), end);
     }
 
     #[gpui::test]

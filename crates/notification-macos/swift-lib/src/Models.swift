@@ -228,9 +228,11 @@ struct NotificationPayload: Codable {
   let actionVariant: NotificationActionVariant?
   let action: NotificationAction?
   let actionMenu: NotificationActionMenu?
+  let countdown: NotificationCountdown?
   let options: [String]?
   let footer: NotificationFooter?
   let icon: NotificationIcon?
+  let labels: NotificationLabels
 
   var isPersistent: Bool {
     return timeoutSeconds <= 0
@@ -240,8 +242,19 @@ struct NotificationPayload: Codable {
     return actionVariant == .destructive
   }
 
+  var isCallToAction: Bool {
+    return !isDestructiveAction && action == .joinAndRecord
+  }
+
   var showsStopCountdown: Bool {
-    return isDestructiveAction && actionLabel == "Stop" && timeoutSeconds > 0
+    return countdown == .stopListening && timeoutSeconds > 0
+  }
+
+  func stopCountdownText(_ remainingSeconds: Double) -> String {
+    let seconds = max(0, Int(ceil(remainingSeconds)))
+    let texts = labels.stopListeningInSeconds
+    guard let last = texts.indices.last else { return message }
+    return texts[min(seconds, last)]
   }
 
   var hasOptions: Bool {
@@ -267,4 +280,39 @@ enum NotificationAction: String, Codable {
 struct NotificationActionMenu: Codable {
   let label: String
   let action: NotificationAction
+}
+
+enum NotificationCountdown: String, Codable {
+  case stopListening = "stop_listening"
+}
+
+struct NotificationLabels: Codable {
+  let openAnarlog: String
+  let accept: String
+  let options: String
+  let createNewNote: String
+  let showLess: String
+  let close: String
+  let what: String
+  let timeZone: String
+  let who: String
+  let location: String
+  let started: String
+  let startingSoon: String
+  let startingInMinutes: [String]
+  let beginsIn: String
+  let stopListeningInSeconds: [String]
+
+  func compactSchedule(_ remaining: TimeInterval) -> String {
+    guard remaining > 0 else { return started }
+    let index = max(1, Int(ceil(remaining / 60))) - 1
+    return startingInMinutes.indices.contains(index) ? startingInMinutes[index] : startingSoon
+  }
+
+  func expandedSchedule(_ remaining: TimeInterval) -> String {
+    guard remaining > 0 else { return started }
+    let seconds = String(format: "%02d", Int(remaining) % 60)
+    return beginsIn.replacingOccurrences(
+      of: "{time}", with: "\(Int(remaining) / 60):\(seconds)")
+  }
 }

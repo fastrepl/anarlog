@@ -25,6 +25,7 @@ MIC_PHRASE = "microphone fixture"
 SYSTEM_PHRASE = "system audio fixture"
 SUMMARY_PHRASE = "Key points"
 SENTENCES_PER_CHANNEL = 2
+HOME = "button[name='Open calendar']"
 
 
 class StepFailed(Exception):
@@ -137,7 +138,7 @@ class Journey:
                 (
                     selector
                     for selector in (
-                        "button[name='New']",
+                        HOME,
                         "button[name='Home']",
                         "button[name='Go home']",
                     )
@@ -147,9 +148,9 @@ class Journey:
             ),
             timeout=timeout,
         )
-        if back != "button[name='New']":
+        if back != HOME:
             d.press(back)
-            d.wait("button[name='New']")
+            d.wait(HOME)
 
     def open_settings(self):
         d = self.driver
@@ -291,30 +292,29 @@ class Journey:
             with self.step("point intelligence at the local fake provider"):
                 self.configure_custom_provider("Intelligence")
 
-            with self.step("create a titled note"):
+            with self.step("start recording from Home while the fixture plays"):
                 self.go_home()
-                self.driver.press("button[name='New']")
-                self.driver.type_into("text_field[name='Session title']", TITLE)
-                self.go_home()
-                self.driver.press(f"list[name='Timeline'] button[name^='{TITLE}']")
-                self.driver.wait("text_field[name='Session title']")
-
-            with self.step("start recording while the fixture plays"):
                 self.play_fixture()
                 self.driver.press("button[name='Record']")
                 self.driver.wait("button[name='Stop']", timeout=30)
+
+            with self.step("title the recording note and reopen it from Home"):
+                self.driver.type_into("text_field[name='Session title']", TITLE)
                 self.go_home()
                 self.driver.wait("list[name='Timeline'] button[name='Stop listening']")
                 self.driver.press(f"list[name='Timeline'] button[name^='{TITLE}']")
+                self.driver.wait("text_field[name='Session title']")
 
             with self.step(
                 "see the live transcript of both microphone and system audio"
             ):
-                self.driver.press("tab[name='Transcript']")
+                self.driver.focus("button[name='Stop']")
                 self.wait_for_transcript(SENTENCES_PER_CHANNEL, timeout=120)
 
             with self.step("stop recording"):
                 self.driver.press("button[name='Stop']")
+                self.driver.wait("tab[name='Summary']")
+                self.driver.press("tab[name='Transcript']")
                 self.driver.wait("button[name='Play']", timeout=60)
                 self.stop_fixture()
 

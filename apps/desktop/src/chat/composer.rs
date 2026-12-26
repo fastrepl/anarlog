@@ -436,6 +436,12 @@ impl Composer {
             .find_map(|layout| layout.bounds_for(position..position))
     }
 
+    fn painted_caret(&self) -> Option<Bounds<Pixels>> {
+        self.layouts
+            .iter()
+            .find_map(|layout| layout.caret_bounds(self.model.selection.head, true))
+    }
+
     fn at_start(&self) -> bool {
         self.model.selection.is_empty()
             && self.model.selection.head == self.model.document.edge_caret(false)
@@ -726,7 +732,10 @@ impl Composer {
                     return;
                 }
                 if too_large {
-                    crate::application::toasts::error("Images must be 8 MB or smaller.", cx);
+                    crate::application::toasts::localized_error(
+                        crate::i18n::t_resolved("Images must be 8 MB or smaller.", cx),
+                        cx,
+                    );
                 }
                 for (name, mime, size, bytes) in files {
                     this.insert_attachment(name, mime, size, bytes, cx);
@@ -1487,7 +1496,19 @@ impl Render for Composer {
                             )),
                             cx,
                         );
-                        reveal.update(cx, |this, _| this.reveal_caret(window));
+                        reveal.update(cx, |this, cx| {
+                            if this.reveal_caret(window) {
+                                return;
+                            }
+                            if let Some(position) = this.painted_caret()
+                                && let Some(caret) = &this.caret
+                            {
+                                let viewport = this.scroll.bounds();
+                                caret.update(cx, |caret, _| {
+                                    caret.report(position, viewport, window)
+                                });
+                            }
+                        });
                     },
                 )
                 .absolute()
@@ -1498,12 +1519,12 @@ impl Render for Composer {
 }
 
 impl Composer {
-    fn reveal_caret(&mut self, window: &mut Window) {
+    fn reveal_caret(&mut self, window: &mut Window) -> bool {
         if !std::mem::take(&mut self.reveal) {
-            return;
+            return false;
         }
         let Some(caret) = self.caret_bounds(self.model.selection.head) else {
-            return;
+            return false;
         };
         let viewport = self.scroll.bounds();
         let offset = self.scroll.offset();
@@ -1512,10 +1533,11 @@ impl Composer {
         } else if caret.bottom() > viewport.bottom() {
             viewport.bottom() - caret.bottom()
         } else {
-            return;
+            return false;
         };
         self.scroll.set_offset(point(offset.x, offset.y + shift));
-        window.refresh();
+        window.request_animation_frame();
+        true
     }
 }
 
@@ -1599,6 +1621,9 @@ impl EntityInputHandler for Composer {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
+        if range.is_empty() && range.start == self.model.selection.head {
+            return self.painted_caret();
+        }
         self.layouts
             .iter()
             .find_map(|layout| layout.bounds_for(range.clone()))
@@ -1798,6 +1823,79 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         composer.read_with(cx, |composer, _| assert!(!composer.has_content()));
+    }
+
+    #[gpui::test]
+    fn the_input_method_follows_the_composer_caret_once_per_move(cx: &mut gpui::TestAppContext) {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (composer, cx) = cx.add_window_view(|_, cx| Composer::new(runtime.clone(), cx));
+        composer.update(cx, |composer, cx| composer.insert_text("synthetic", cx));
+        let reports = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+                window.simulate_next_frame(cx)
+            })
+        };
+        cx.update(|window, cx| {
+            window.activate_window();
+            composer.read(cx).focus_handle(cx).focus(window, cx);
+        });
+        cx.run_until_parked();
+        reports(cx);
+        assert_eq!(reports(cx), 0);
+        cx.simulate_keystrokes("left");
+        assert_eq!(reports(cx), 1);
+        assert_eq!(reports(cx), 0);
+
+        composer.update(cx, |composer, cx| {
+            composer.max_height = 60.;
+            composer.insert_text(&"synthetic words ".repeat(200), cx);
+        });
+        for expected in [1, 1, 0] {
+            assert_eq!(
+                cx.update(|window, cx| window.simulate_next_frame(cx)),
+                expected
+            );
+        }
+        composer.read_with(cx, |composer, _| {
+            let caret = composer
+                .caret_bounds(composer.model.selection.head)
+                .unwrap();
+            let viewport = composer.scroll.bounds();
+            assert!(caret.top() >= viewport.top() && caret.bottom() <= viewport.bottom());
+            assert!(composer.scroll.offset().y < px(0.));
+        });
+
+        composer.update_in(cx, |composer, window, cx| {
+            let end = composer.model.selection.head;
+            let boundary = (1..end)
+                .find(|position| {
+                    let layout = &composer.layouts[0];
+                    layout
+                        .caret_bounds(*position, true)
+                        .map(|caret| caret.top())
+                        != layout
+                            .caret_bounds(*position, false)
+                            .map(|caret| caret.top())
+                })
+                .unwrap();
+            composer.move_to(boundary, false, cx);
+            let painted = composer.layouts[0]
+                .layout
+                .position_for_index(composer.layouts[0].row.byte(boundary).unwrap())
+                .unwrap();
+            let caret = composer
+                .bounds_for_range(boundary..boundary, Bounds::default(), window, cx)
+                .unwrap();
+            assert_eq!(caret.origin, painted);
+        });
     }
 
     #[cfg(not(target_os = "macos"))]

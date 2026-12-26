@@ -48,6 +48,7 @@ enum Colors {
   static let buttonNormalBg = NSColor(calibratedWhite: 1.0, alpha: 0.42).cgColor
   static let buttonPressedBg = NSColor(calibratedWhite: 1.0, alpha: 0.62).cgColor
   static let notificationBg = NSColor(calibratedWhite: 0.92, alpha: 0.85).cgColor
+  static let notificationLightBorder = NSColor.black.withAlphaComponent(0.12).cgColor
   static let actionButtonBg = NSColor(calibratedWhite: 0.35, alpha: 0.95).cgColor
   static let actionButtonPressedBg = NSColor(calibratedWhite: 0.25, alpha: 0.95).cgColor
   static let actionButtonDestructiveBg = NSColor(
@@ -64,6 +65,16 @@ enum Colors {
   static let closeButtonPressedBg = NSColor(calibratedWhite: 1.0, alpha: 0.5).cgColor
   static let closeButtonBorder = NSColor.white.withAlphaComponent(0.62).cgColor
   static let progressBarBg = NSColor(calibratedRed: 0.4, green: 0.6, blue: 0.9, alpha: 0.7).cgColor
+  static let callToActionTop = NSColor(srgbRed: 1.0, green: 0.788, blue: 0.239, alpha: 1.0)
+  static let callToActionBottom = NSColor(srgbRed: 0.961, green: 0.698, blue: 0.11, alpha: 1.0)
+  static let callToActionHoverTop = NSColor(srgbRed: 1.0, green: 0.831, blue: 0.369, alpha: 1.0)
+  static let callToActionHoverBottom = NSColor(
+    srgbRed: 0.973, green: 0.741, blue: 0.212, alpha: 1.0)
+  static let callToActionText = NSColor(srgbRed: 0.176, green: 0.157, blue: 0.145, alpha: 1.0)
+  static let callToActionBorder = NSColor(srgbRed: 0.651, green: 0.471, blue: 0.0, alpha: 0.45)
+    .cgColor
+  static let callToActionDivider = NSColor(srgbRed: 0.176, green: 0.157, blue: 0.145, alpha: 0.22)
+    .cgColor
 }
 
 enum CloseButtonConfig {

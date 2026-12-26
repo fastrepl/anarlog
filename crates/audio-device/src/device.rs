@@ -60,6 +60,29 @@ pub(crate) fn name_suggests_speaker(name: &str) -> bool {
         .any(|marker| name_lower.contains(marker))
 }
 
+pub(crate) fn name_identifies_speaker(name: &str) -> bool {
+    const SPEAKER_MODELS: &[&str] = &["edifier r1280dbs"];
+    const SPEAKER_WORDS: &[&str] = &["speaker", "soundbar", "sound bar"];
+    const NOT_SPEAKER_WORDS: &[&str] = &[
+        "headphone",
+        "headset",
+        "earphone",
+        "earbud",
+        "airpod",
+        "speaker's",
+        "speaker\u{2019}s",
+    ];
+
+    let name = name.trim().to_lowercase();
+    SPEAKER_MODELS.contains(&name.as_str())
+        || (SPEAKER_WORDS.iter().any(|word| name.contains(word))
+            && !NOT_SPEAKER_WORDS.iter().any(|word| name.contains(word)))
+}
+
+pub(crate) fn bluetooth_output_is_headphone(name: &str, advertises_headphones: bool) -> bool {
+    !name_identifies_speaker(name) && (advertises_headphones || !name_suggests_speaker(name))
+}
+
 pub(crate) fn name_suggests_non_microphone(name: &str) -> bool {
     const NON_MIC_MARKERS: &[&str] = &[
         "line in",
@@ -131,8 +154,8 @@ impl AudioDevice {
 #[cfg(test)]
 mod tests {
     use super::{
-        name_suggests_hands_free, name_suggests_microphone, name_suggests_non_microphone,
-        name_suggests_speaker,
+        bluetooth_output_is_headphone, name_suggests_hands_free, name_suggests_microphone,
+        name_suggests_non_microphone, name_suggests_speaker,
     };
 
     #[test]
@@ -183,6 +206,42 @@ mod tests {
     fn bluetooth_headphones_without_keywords_are_not_speakers() {
         for name in ["WH-1000XM5", "Bose QC45", "AirPods Pro", "Jabra Elite 85t"] {
             assert!(!name_suggests_speaker(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn identified_bluetooth_speakers_ignore_an_advertised_headphone_type() {
+        for advertises_headphones in [true, false] {
+            for name in [
+                "EDIFIER R1280DBs",
+                "Edifier R1280DBS",
+                "Living Room Speaker",
+            ] {
+                assert!(
+                    !bluetooth_output_is_headphone(name, advertises_headphones),
+                    "{name}"
+                );
+            }
+            for name in [
+                "EDIFIER W820NB",
+                "EDIFIER R1280DBs Headphones",
+                "AirPods Pro",
+                "WH-1000XM5",
+                "Bluetooth Audio",
+            ] {
+                assert!(
+                    bluetooth_output_is_headphone(name, advertises_headphones),
+                    "{name}"
+                );
+            }
+        }
+        for name in [
+            "Sonos Ace",
+            "Bose SoundLink Around-Ear",
+            "Speaker's AirPods",
+            "Speaker\u{2019}s WH-1000XM5",
+        ] {
+            assert!(bluetooth_output_is_headphone(name, true), "{name}");
         }
     }
 

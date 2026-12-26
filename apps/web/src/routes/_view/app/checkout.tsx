@@ -7,17 +7,17 @@ import {
   addInternalReturnPathSearch,
   sanitizeInternalReturnPath,
 } from "@/lib/auth-redirect";
-import { checkoutSourceSchema } from "@/lib/checkout-source";
+import {
+  checkoutSourceSchema,
+  checkoutTrialSchema,
+} from "@/lib/checkout-source";
 import { captureOperationalError } from "@/lib/error-reporting";
 
 const validateSearch = z.object({
   period: z.enum(["monthly", "yearly"]).optional().catch(undefined),
   plan: z.enum(["pro"]).catch("pro").optional(),
   scheme: desktopSchemeSchema.optional(),
-  trial: z
-    .enum(["true", "false"])
-    .catch("false")
-    .transform((value) => value === "true"),
+  trial: checkoutTrialSchema,
   source: checkoutSourceSchema.catch("unknown"),
   return_to: z.string().optional(),
   code: z

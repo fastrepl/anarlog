@@ -31,6 +31,7 @@ use crate::{
         windows::Restart,
     },
     product::settings,
+    workspace::timeline,
 };
 
 const SCHEDULE_HORIZON_DAYS: i64 = 7;
@@ -68,6 +69,12 @@ async fn alert(title: &str, message: &str, buttons: Option<(&str, &str)>) -> boo
         rfd::MessageDialogResult::Custom(label) => Some(label) == ok,
         _ => false,
     }
+}
+
+fn update_error(msgid: &str, error: &ServiceError) -> (String, &'static str) {
+    let locale = crate::i18n::active_locale();
+    let (error, _) = crate::i18n::service_error_for(locale, error);
+    crate::i18n::tf_resolved_for(locale, msgid, &[("error", &error)])
 }
 
 fn notify(title: &'static str, message: String, cx: &mut App) {
@@ -164,20 +171,6 @@ async fn update_pass(
     }
     Some(())
 }
-
-const SCHEDULE_QUERY: &str = "SELECT e.id, substr(e.title,1,4096) AS title, e.meeting_link,
-        e.started_at, e.ended_at, e.is_all_day
-    FROM events e WHERE e.deleted_at IS NULL
-    AND NOT EXISTS(
-        SELECT 1 FROM app_settings a,
-            json_each(CASE WHEN json_valid(a.value_json) AND json_type(a.value_json) = 'array' THEN a.value_json ELSE '[]' END) ignored
-        WHERE e.tracking_id_event <> '' AND ignored.type = 'object' AND (
-            (a.id = 'ignored_events' AND json_extract(ignored.value,'$.tracking_id') = e.tracking_id_event)
-            OR (a.id = 'ignored_recurring_series' AND e.recurrence_series_id <> ''
-                AND json_extract(ignored.value,'$.id') = e.recurrence_series_id)))
-    AND julianday(COALESCE(NULLIF(e.ended_at,''), e.started_at)) > julianday('now')
-    AND julianday(e.started_at) < julianday('now','+7 days')
-    ORDER BY e.started_at, e.id LIMIT 200";
 
 fn parse_time(value: &str) -> Option<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(value)
@@ -301,7 +294,7 @@ impl TraySettings {
 pub(super) struct Lifecycle {
     tray_settings: TraySettings,
     show_events: bool,
-    schedule: Arc<[ScheduleEvent]>,
+    pub(super) schedule: Arc<[ScheduleEvent]>,
     recording_title: Option<(SessionId, Option<Arc<str>>)>,
     title_task: Option<Task<()>>,
     schedule_task: Option<Task<()>>,
@@ -431,7 +424,7 @@ impl ApplicationView {
                 self.sync_floating_bar(cx);
             }
             Err(ServiceError::Unsupported(_)) => self.request_quit(cx),
-            Err(error) => self.status(&error.to_string(), cx),
+            Err(error) => self.status_error(&error, cx),
         }
     }
 
@@ -531,11 +524,7 @@ impl ApplicationView {
             TrayAction::Open => self.show_main(window, cx),
             TrayAction::StartMeeting => {
                 self.show_main(window, cx);
-                if self.writers_paused || self.closing {
-                    self.status("Finish pending work before starting capture.", cx);
-                } else {
-                    self.workspace.update(cx, |view, cx| view.create(true, cx));
-                }
+                self.new_recording(cx);
             }
             TrayAction::Settings => {
                 self.show_main(window, cx);
@@ -563,7 +552,7 @@ impl ApplicationView {
                         super::lock::main_hidden(cx);
                         self.sync_floating_bar(cx);
                     }
-                    Err(error) => self.status(&error.to_string(), cx),
+                    Err(error) => self.status_error(&error, cx),
                 }
             }
             TrayAction::Quit => self.quit_now(window, cx),
@@ -571,18 +560,54 @@ impl ApplicationView {
         }
     }
 
+    pub(super) fn toggle_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.capture_phase() {
+            Some((Phase::Loading | Phase::Listening, Some(session), _))
+                if !self.workspace.read(cx).undo_offered(&session) =>
+            {
+                self.open_meeting(
+                    MeetingIntent::Stop {
+                        sessions: vec![session],
+                    },
+                    window,
+                    cx,
+                )
+            }
+            _ => self.lifecycle_action(TrayAction::StartMeeting, window, cx),
+        }
+    }
+
+    pub(super) fn new_recording(&mut self, cx: &mut Context<Self>) {
+        if self.writers_paused || self.closing {
+            self.status(
+                crate::i18n::t_resolved("Finish pending work before starting capture.", cx),
+                cx,
+            );
+            return;
+        }
+        if self.product.is_some() {
+            self.leave_product(crate::workspace::navigation::Route::Home, cx);
+        }
+        if self.product.is_none() {
+            self.workspace.update(cx, |view, cx| view.new_recording(cx));
+        }
+    }
+
     pub(super) fn show_about(&mut self, cx: &mut Context<Self>) {
+        let version = crate::platform::package::VERSION;
+        let sha = env!("ANARLOG_GIT_SHA");
+        let details = format!("- App Name: Anarlog\n- App Version: {version}\n- SHA:\n  {sha}");
         let message = format!(
-            "- App Name: Anarlog\n- App Version: {}\n- SHA:\n  {}",
-            crate::platform::package::VERSION,
-            env!("ANARLOG_GIT_SHA")
+            "- {}\n- {}\n- SHA:\n  {sha}",
+            crate::i18n::tf("App Name: {name}", &[("name", "Anarlog")], cx),
+            crate::i18n::tf("App Version: {version}", &[("version", version)], cx),
         );
         let title = crate::i18n::t("About Anarlog", cx);
         let copy = crate::i18n::t("Copy", cx);
         let cancel = crate::i18n::t("Cancel", cx);
         cx.spawn(async move |_, cx| {
             if alert(title, &message, Some((copy, cancel))).await {
-                cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(message)));
+                cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(details)));
             }
         })
         .detach();
@@ -603,7 +628,10 @@ impl ApplicationView {
             cx.open_url(&link);
         }
         if self.writers_paused || self.closing {
-            self.status("Finish pending work before starting capture.", cx);
+            self.status(
+                crate::i18n::t_resolved("Finish pending work before starting capture.", cx),
+                cx,
+            );
             return;
         }
         let viewer = self
@@ -612,6 +640,7 @@ impl ApplicationView {
             .and_then(|native| native.cloud.service.as_ref())
             .and_then(|cloud| cloud.scope().account_id.clone());
         let reply = crate::workspace::calendar::open_event(&self.runtime, id, viewer);
+        let times_gated = super::lock::times_gated(cx);
         cx.spawn_in(window, async move |this, cx| {
             let result = async { reply?.receive().await }.await;
             let _ = this.update_in(cx, |this, window, cx| match result {
@@ -619,6 +648,9 @@ impl ApplicationView {
                     this.workspace.update(cx, |workspace, cx| {
                         workspace.open_session(session.clone(), cx)
                     });
+                    if super::lock::times_gated(cx) != times_gated {
+                        return this.start_missed_by_lock(cx);
+                    }
                     this.open_meeting(
                         MeetingIntent::Start {
                             session_id: session,
@@ -627,7 +659,17 @@ impl ApplicationView {
                         cx,
                     );
                 }
-                Err(error) => this.status(&format!("Note not created: {error}"), cx),
+                Err(error) => {
+                    let (error, _) = crate::i18n::service_error(&error, cx);
+                    this.status(
+                        crate::i18n::tf_resolved(
+                            "Note not created: {error}",
+                            &[("error", &error)],
+                            cx,
+                        ),
+                        cx,
+                    )
+                }
             });
         })
         .detach();
@@ -692,7 +734,7 @@ impl ApplicationView {
         })
         .detach();
         let runtime = self.runtime.clone();
-        let events = runtime.watch_query(SCHEDULE_QUERY.into(), vec![]);
+        let events = runtime.watch_query(timeline::MENU_BAR_QUERY.into(), vec![]);
         let preferences = settings::watch(&runtime);
         self.lifecycle.schedule_task = Some(cx.spawn(async move |this, cx| {
             let watches = async {
@@ -723,23 +765,22 @@ impl ApplicationView {
                     events.snapshots.mark_unchanged();
                     let rows = preferences.snapshots.borrow_and_update().rows.clone();
                     let snapshot = settings::decode(&rows).unwrap_or_default();
-                    let use_24_hour_time = snapshot
-                        .get("use_24_hour_time")
-                        .and_then(|setting| setting.value.as_bool())
-                        .unwrap_or(false);
-                    let timezone = snapshot
-                        .get("timezone")
-                        .and_then(|setting| setting.value.as_str())
-                        .and_then(|timezone| timezone.parse::<Tz>().ok());
+                    let settings::Timeline {
+                        use_24_hour_time,
+                        timezone,
+                        upcoming_meetings_only,
+                        ..
+                    } = settings::Timeline::new(&snapshot);
                     let read = runtime.read(CancellationToken::new(), move |services| async move {
                         services
                             .executor
-                            .execute(SCHEDULE_QUERY.into(), vec![])
+                            .execute(timeline::MENU_BAR_QUERY.into(), vec![])
                             .await
                             .map_err(|error| ServiceError::Failed(error.to_string().into()))
                     });
                     match async { read?.receive().await }.await {
-                        Ok(rows) => {
+                        Ok(mut rows) => {
+                            rows.retain(|row| timeline::in_upcoming(row, upcoming_meetings_only));
                             let schedule =
                                 build_schedule(&rows, Utc::now(), timezone, use_24_hour_time);
                             if this
@@ -822,8 +863,8 @@ impl ApplicationView {
             Ok(updater) => updater,
             Err(error) => {
                 return notify(
-                    "Update Check Failed",
-                    format!("Failed to check for updates: {error}"),
+                    crate::i18n::t("Update Check Failed", cx),
+                    update_error("Failed to check for updates: {error}", &error).0,
                     cx,
                 );
             }
@@ -837,7 +878,10 @@ impl ApplicationView {
                 Ok(None) => {
                     alert(
                         check_title,
-                        "There are currently no updates available.",
+                        crate::i18n::t_static(
+                            crate::i18n::active_locale(),
+                            "There are currently no updates available.",
+                        ),
                         None,
                     )
                     .await;
@@ -845,18 +889,23 @@ impl ApplicationView {
                 }
                 Err(error) => {
                     alert(
-                        "Update Check Failed",
-                        &format!("Failed to check for updates: {error}"),
+                        crate::i18n::t_static(crate::i18n::active_locale(), "Update Check Failed"),
+                        &update_error("Failed to check for updates: {error}", &error).0,
                         None,
                     )
                     .await;
                     return;
                 }
             };
+            let locale = crate::i18n::active_locale();
             let accepted = alert(
-                "Update Available",
-                &format!("Update v{version} is available!"),
-                Some((download, "Later")),
+                crate::i18n::t_static(locale, "Update Available"),
+                &crate::i18n::tf_for(
+                    locale,
+                    "Update v{version} is available!",
+                    &[("version", version.as_ref())],
+                ),
+                Some((download, crate::i18n::t_static(locale, "Later"))),
             )
             .await;
             if accepted {
@@ -950,8 +999,8 @@ impl ApplicationView {
             });
             if from_tray && let Ok(Some(error)) = &failed {
                 alert(
-                    "Update Failed",
-                    &format!("Failed to download update: {error}"),
+                    crate::i18n::t_static(crate::i18n::active_locale(), "Update Failed"),
+                    &update_error("Failed to download update: {error}", error).0,
                     None,
                 )
                 .await;
@@ -1006,10 +1055,10 @@ impl ApplicationView {
         let installer = match installer {
             Ok(installer) => installer,
             Err(error) => {
-                let message = format!("Failed to install update: {error}");
+                let message = update_error("Failed to install update: {error}", &error);
                 match source {
-                    Source::Tray => notify("Update Failed", message, cx),
-                    Source::Toast => super::toasts::error(message, cx),
+                    Source::Tray => notify(crate::i18n::t("Update Failed", cx), message.0, cx),
+                    Source::Toast => super::toasts::localized_error(message, cx),
                 }
                 return None;
             }
@@ -1129,8 +1178,8 @@ impl ApplicationView {
                 && let Ok((_, Some(error))) = &outcome
             {
                 alert(
-                    "Update Failed",
-                    &format!("Failed to install update: {error}"),
+                    crate::i18n::t_static(crate::i18n::active_locale(), "Update Failed"),
+                    &update_error("Failed to install update: {error}", error).0,
                     None,
                 )
                 .await;
@@ -1138,10 +1187,10 @@ impl ApplicationView {
             if source == Source::Toast
                 && let Ok((_, Some(error))) = &outcome
             {
-                let message = format!("Failed to install update: {error}");
+                let message = update_error("Failed to install update: {error}", error);
                 let _ = this.update(cx, |this, cx| {
                     if this.notifications.automatic_updates() == Some(true) {
-                        super::toasts::error(message, cx);
+                        super::toasts::localized_error(message, cx);
                     }
                 });
             }
@@ -1506,6 +1555,7 @@ mod tests {
         );
     }
 
+    #[track_caller]
     fn wait_until(
         cx: &mut gpui::TestAppContext,
         mut ready: impl FnMut(&mut gpui::TestAppContext) -> bool,
@@ -7059,6 +7109,111 @@ mod tests {
     }
 
     #[gpui::test]
+    fn settings_open_during_a_recording_and_while_a_memo_is_unsaved(cx: &mut gpui::TestAppContext) {
+        use crate::workspace::navigation::Route;
+
+        let fixture = open_app_with_detached_note(cx);
+        let record = |active: bool, cx: &mut gpui::TestAppContext| {
+            fixture.app_entity.update(cx, |app, cx| {
+                app.workspace.update(cx, |workspace, cx| {
+                    workspace.set_recording(fixture.session_id.clone(), active, cx)
+                })
+            })
+        };
+        let open = |cx: &mut gpui::TestAppContext| {
+            cx.run_until_parked();
+            cx.read(|cx| fixture.app_entity.read(cx).product.is_some())
+        };
+
+        record(true, cx);
+        move_to(&fixture, Route::settings("meetings"), cx);
+        let while_recording = open(cx);
+        let (close_allowed, quit_allowed) = fixture.app_entity.update(cx, |app, cx| {
+            app.workspace.update(cx, |workspace, cx| {
+                (
+                    workspace.can_close(cx),
+                    workspace.can_flush_to_close(None, cx),
+                )
+            })
+        });
+
+        fixture.app_entity.update(cx, |app, cx| {
+            app.leave_product(Route::Session(fixture.session_id.clone()), cx)
+        });
+        wait_until(cx, |cx| {
+            shown(&fixture, cx)
+                == (
+                    Route::Session(fixture.session_id.clone()),
+                    Some(fixture.session_id.clone()),
+                )
+        });
+        let release = hold_queue(&fixture.runtime);
+        assert!(try_edit(
+            fixture.main_window,
+            &fixture.main_memo,
+            " typed before settings",
+            cx
+        ));
+        move_to(&fixture, Route::settings("meetings"), cx);
+        let while_saving = open(cx);
+        release();
+        wait_until(cx, |cx| {
+            !cx.read(|cx| fixture.main_memo.read(cx).is_dirty())
+        });
+        let saved = stored_memo(&fixture.runtime, &fixture.session_id);
+
+        let reopen_note = |cx: &mut gpui::TestAppContext| {
+            fixture.app_entity.update(cx, |app, cx| {
+                app.leave_product(Route::Session(fixture.session_id.clone()), cx)
+            });
+            wait_until(cx, |cx| {
+                shown(&fixture, cx).0 == Route::Session(fixture.session_id.clone())
+            });
+        };
+        reopen_note(cx);
+        refuse_memo_saves(&fixture.runtime, true);
+        assert!(try_edit(
+            fixture.main_window,
+            &fixture.main_memo,
+            " kept after a failed save",
+            cx
+        ));
+        move_to(&fixture, Route::settings("meetings"), cx);
+        wait_until(cx, |cx| {
+            cx.read(|cx| crate::application::toasts::is_showing(LEFT_NOTE_UNSAVED, cx))
+        });
+        let after_failure = open(cx);
+        fixture
+            .app_entity
+            .update(cx, |app, cx| app.leave_product(Route::Home, cx));
+        move_to(&fixture, Route::settings("meetings"), cx);
+        let reopened = open(cx);
+        record(false, cx);
+        let close_with_draft = fixture.app_entity.update(cx, |app, cx| {
+            app.workspace
+                .update(cx, |workspace, cx| workspace.can_close(cx))
+        });
+        reopen_note(cx);
+        refuse_memo_saves(&fixture.runtime, false);
+        cx.update(|cx| fixture.main_memo.update(cx, |memo, cx| memo.retry_save(cx)));
+        wait_until(cx, |cx| {
+            !cx.read(|cx| fixture.main_memo.read(cx).is_dirty())
+        });
+        let retried = stored_memo(&fixture.runtime, &fixture.session_id);
+        close(fixture, cx);
+        assert!(while_recording, "Settings opens during a recording");
+        assert!(!close_allowed && !quit_allowed, "closing still waits");
+        assert!(while_saving, "Settings does not wait for the memo to save");
+        assert!(saved.contains("typed before settings"));
+        assert!(
+            after_failure && reopened,
+            "a failed save leaves Settings usable"
+        );
+        assert!(!close_with_draft, "the unsaved draft still blocks closing");
+        assert!(retried.contains("kept after a failed save"));
+    }
+
+    #[gpui::test]
     fn opening_another_note_right_after_typing_shows_it_while_the_memo_saves(
         cx: &mut gpui::TestAppContext,
     ) {
@@ -8257,6 +8412,1515 @@ mod tests {
             cx.update_window(fixture.main_window, |_, win, _| win.remove_window())
         });
         let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    struct HeldTranscriber {
+        url: String,
+        requests: Arc<std::sync::atomic::AtomicUsize>,
+        dropped: Arc<std::sync::atomic::AtomicUsize>,
+        answer: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    fn held_transcriber() -> HeldTranscriber {
+        use std::io::{ErrorKind, Read as _, Write as _};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let held = HeldTranscriber {
+            url: format!("http://{}", listener.local_addr().unwrap()),
+            requests: Arc::default(),
+            dropped: Arc::default(),
+            answer: Arc::default(),
+        };
+        let (requests, dropped, answer) = (
+            held.requests.clone(),
+            held.dropped.clone(),
+            held.answer.clone(),
+        );
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let (requests, dropped, answer) =
+                    (requests.clone(), dropped.clone(), answer.clone());
+                std::thread::spawn(move || {
+                    let (mut request, mut buffer) = (Vec::new(), [0; 4096]);
+                    loop {
+                        let count = stream.read(&mut buffer).unwrap_or(0);
+                        if count == 0 {
+                            return;
+                        }
+                        request.extend_from_slice(&buffer[..count]);
+                        let Some(end) = request.windows(4).position(|part| part == b"\r\n\r\n")
+                        else {
+                            continue;
+                        };
+                        let length = String::from_utf8_lossy(&request[..end])
+                            .to_ascii_lowercase()
+                            .lines()
+                            .find_map(|line| {
+                                line.strip_prefix("content-length:")?.trim().parse().ok()
+                            })
+                            .unwrap_or(0);
+                        if request.len() >= end + 4 + length {
+                            break;
+                        }
+                    }
+                    requests.fetch_add(1, Ordering::SeqCst);
+                    stream
+                        .set_read_timeout(Some(Duration::from_millis(10)))
+                        .unwrap();
+                    while !answer.load(Ordering::SeqCst) {
+                        match stream.read(&mut buffer) {
+                            Err(error)
+                                if matches!(
+                                    error.kind(),
+                                    ErrorKind::WouldBlock | ErrorKind::TimedOut
+                                ) => {}
+                            _ => {
+                                dropped.fetch_add(1, Ordering::SeqCst);
+                                return;
+                            }
+                        }
+                    }
+                    let body = json!({
+                        "metadata": {},
+                        "results": { "channels": [{ "alternatives": [{
+                            "transcript": "transcribed",
+                            "confidence": 1.0,
+                            "words": [{ "word": "transcribed", "start": 0.0, "end": 0.2, "confidence": 1.0, "speaker": 0 }]
+                        }] }] }
+                    })
+                    .to_string();
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                });
+            }
+        });
+        held
+    }
+
+    fn install_capture(
+        fixture: &DetachedNoteFixture,
+        resolver: crate::meeting::capture::StartResolver,
+        cx: &mut gpui::TestAppContext,
+    ) -> crate::meeting::capture::CaptureService {
+        let capture = crate::meeting::capture::CaptureService::spawn(
+            fixture.runtime.clone(),
+            Arc::new(anlg_audio_mock::MockAudio::new(1)),
+            Arc::new(super::super::ProfileStorage {
+                root: fixture._profile.path().to_path_buf(),
+                vault: cx.read(|cx| cx.global::<crate::meeting::MeetingServices>().vault.clone()),
+            }),
+            resolver,
+        )
+        .unwrap();
+        let mut ready = capture.devices().unwrap();
+        wait_until(cx, |_| ready.try_recv().is_ok());
+        cx.update(|cx| {
+            fixture.app_entity.update(cx, |app, _| {
+                app.services.as_mut().unwrap().capture = capture.clone();
+            });
+            cx.global_mut::<crate::meeting::MeetingServices>().capture = capture.clone();
+        });
+        capture
+    }
+
+    fn listening(capture: &crate::meeting::capture::CaptureService) -> Option<SessionId> {
+        let update = capture.take_update(u64::MAX);
+        (update.phase == Phase::Listening)
+            .then_some(update.session)
+            .flatten()
+    }
+
+    #[gpui::test]
+    fn a_recording_deleted_before_it_starts_never_records(cx: &mut gpui::TestAppContext) {
+        use crate::meeting::capture::CaptureEvent;
+
+        let _capture_lock =
+            futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        for (stored, queued, shortcut) in [
+            (false, false, false),
+            (true, false, false),
+            (true, false, true),
+            (true, true, false),
+        ] {
+            let fixture = open_app_with_detached_note(cx);
+            let gate = Arc::new(tokio::sync::Semaphore::new(0));
+            let resolving = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let capture = install_capture(
+                &fixture,
+                {
+                    let (gate, resolving) = (gate.clone(), resolving.clone());
+                    Arc::new(move |session: SessionId| {
+                        resolving.fetch_add(1, Ordering::SeqCst);
+                        let gate = gate.clone();
+                        Box::pin(async move {
+                            gate.acquire().await.unwrap().forget();
+                            Ok(crate::meeting::capture::CaptureConfig {
+                                params: anlg_listener_core::actors::SessionParams {
+                                    session_id: session.0.to_string(),
+                                    retain_audio: Some(true),
+                                    languages: Vec::new(),
+                                    onboarding: false,
+                                    transcription_mode:
+                                        anlg_listener_core::TranscriptionMode::Batch,
+                                    model: "fixture-batch".into(),
+                                    base_url: "http://127.0.0.1:1".into(),
+                                    api_key: String::new(),
+                                    keywords: Vec::new(),
+                                    mic_device: None,
+                                    participant_human_ids: Vec::new(),
+                                    self_human_id: None,
+                                    speaker_assignments: Vec::new(),
+                                    capture_started_at_ms: None,
+                                    preserve_existing_archive: false,
+                                },
+                                provider: "fixture".into(),
+                                retention: crate::meeting::model::Retention::Forever,
+                                memo: String::new(),
+                                recovery: None,
+                                setup: None,
+                                substituted: None,
+                            })
+                        })
+                    })
+                },
+                cx,
+            );
+            let started = Arc::new(std::sync::Mutex::new(Vec::new()));
+            cx.update(|cx| {
+                let started = started.clone();
+                let live = crate::meeting::live::LiveState::global(cx).unwrap();
+                cx.subscribe(&live, move |_, event, _| {
+                    if let CaptureEvent::Started { session, .. } = event {
+                        started.lock().unwrap().push(session.clone());
+                    }
+                })
+                .detach();
+            });
+            let workspace = cx.read(|cx| fixture.app_entity.read(cx).workspace.clone());
+            let requested = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            cx.update(|cx| {
+                let requested = requested.clone();
+                cx.subscribe(&workspace, move |_, event, _| {
+                    if let crate::contracts::WorkspaceEvent::Meeting(MeetingIntent::Start {
+                        ..
+                    }) = event
+                    {
+                        requested.store(true, Ordering::SeqCst);
+                    }
+                })
+                .detach();
+            });
+            let held = queued.then(|| capture.start(fixture.session_id.clone()).unwrap());
+            wait_until(cx, |_| {
+                resolving.load(Ordering::SeqCst) == usize::from(queued)
+            });
+            let mut visual = gpui::VisualTestContext::from_window(fixture.main_window, cx);
+            let record = |cx: &mut gpui::VisualTestContext| {
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+                cx.debug_bounds("chat-new-note")
+            };
+            let opened = |cx: &mut gpui::VisualTestContext| match workspace
+                .read_with(cx, |workspace, _| workspace.current_route())
+            {
+                crate::workspace::navigation::Route::Session(id) => Some(id),
+                _ => None,
+            };
+            workspace.update(&mut visual, |workspace, cx| {
+                workspace.open_route(crate::workspace::navigation::Route::Home, false, cx)
+            });
+            workspace.update(&mut visual, |workspace, cx| workspace.new_recording(cx));
+            let deleted = opened(&mut visual).unwrap();
+            if stored {
+                wait_until(&mut visual, |_| {
+                    requested.load(Ordering::SeqCst) && resolving.load(Ordering::SeqCst) == 1
+                });
+            }
+            workspace.update(&mut visual, |workspace, cx| {
+                workspace.handle_note(
+                    &crate::workspace::OpenNote::Delete(Arc::from([deleted.clone()])),
+                    cx,
+                )
+            });
+            let record = record(&mut visual).expect("the first frame must offer Record");
+            if shortcut {
+                visual.update(|window, cx| {
+                    fixture.app_entity.update(cx, |app, cx| {
+                        app.native_event(
+                            crate::native_events::NativeEvent::ToggleRecording,
+                            window,
+                            cx,
+                        )
+                    })
+                });
+            } else {
+                visual.simulate_click(record.center(), gpui::Modifiers::default());
+            }
+            let next = opened(&mut visual).expect("Record must open the next note at once");
+            assert_ne!(next, deleted);
+            gate.add_permits(8);
+            let recording = if queued { &fixture.session_id } else { &next };
+            wait_until(&mut visual, |_| {
+                listening(&capture).as_ref() == Some(recording)
+            });
+            wait_until(&mut visual, |_| !capture.is_active(&deleted));
+            visual.run_until_parked();
+            assert!(
+                !started.lock().unwrap().contains(&deleted),
+                "stored {stored}, queued {queued}"
+            );
+            assert!(visual.update(|window, cx| {
+                crate::application::toasts::trigger_action(
+                    &format!("undo-delete:{}", deleted.0),
+                    window,
+                    cx,
+                )
+            }));
+            wait_until(&mut visual, |cx| {
+                workspace.read_with(cx, |workspace, _| {
+                    workspace.current_route()
+                        == crate::workspace::navigation::Route::Session(deleted.clone())
+                })
+            });
+            visual.run_until_parked();
+            assert!(!capture.is_active(&deleted));
+            assert_eq!(listening(&capture).as_ref(), Some(recording));
+            drop(held);
+            let mut stopped = capture.stop().unwrap();
+            wait_until(&mut visual, |_| matches!(stopped.try_recv(), Ok(Ok(()))));
+            wait_until(&mut visual, |_| !(capture.active_probe())());
+            visual.update(|window, _| window.remove_window());
+            let _ = cx.update(|cx| {
+                cx.update_window(fixture.detached_window, |_, window, _| {
+                    window.remove_window()
+                })
+            });
+            let _ = futures::executor::block_on(fixture.runtime.shutdown());
+        }
+    }
+
+    #[gpui::test]
+    fn deleting_a_note_being_transcribed_stops_it_and_lets_home_record_the_next_meeting(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        enum Ending {
+            Undone,
+            Expired,
+            Rejected,
+            UndoneWhileRecording,
+            ExpiredWhileRecording,
+        }
+
+        let _capture_lock =
+            futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        for ending in [
+            Ending::Undone,
+            Ending::Expired,
+            Ending::Rejected,
+            Ending::UndoneWhileRecording,
+            Ending::ExpiredWhileRecording,
+        ] {
+            let fixture = open_app_with_detached_note(cx);
+            let note = fixture.session_id.clone();
+            let provider = held_transcriber();
+            let query = |sql: &'static str, params: Vec<serde_json::Value>| {
+                futures::executor::block_on(
+                    fixture
+                        .runtime
+                        .submit(move |services| async move {
+                            services
+                                .executor
+                                .execute(sql.into(), params)
+                                .await
+                                .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                        })
+                        .unwrap()
+                        .receive(),
+                )
+                .unwrap()
+            };
+            let rows = |sql: &'static str| query(sql, vec![json!(note)]);
+            for (key, value) in [
+                ("current_stt_provider", json!("deepgram")),
+                ("current_stt_model", json!("nova-3")),
+                (
+                    "ai_provider:stt:deepgram",
+                    json!({ "base_url": provider.url }),
+                ),
+            ] {
+                query(
+                    "INSERT OR REPLACE INTO app_settings (id, value_json) VALUES (?, ?)",
+                    vec![json!(key), json!(value.to_string())],
+                );
+            }
+            let providers = crate::meeting::config::ProviderServices {
+                runtime: fixture.runtime.clone(),
+                api_url: provider.url.clone(),
+                cloud: Arc::new(|| Box::pin(async { Err(ServiceError::Closed) })),
+                local: Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
+                on_device: Arc::new(|| Box::pin(async { Default::default() })),
+                secret: Arc::new(|_, _| Box::pin(async { Ok(Some("fixture-key".into())) })),
+                secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
+                subscription_coordinator: Default::default(),
+                antigravity: None,
+            };
+            let resolver = providers.start_resolver();
+            let recovery = providers.recovery_resolver();
+            let capture = install_capture(
+                &fixture,
+                Arc::new(move |session| {
+                    let config = resolver(session);
+                    Box::pin(async move {
+                        let mut config = config.await?;
+                        config.params.transcription_mode =
+                            anlg_listener_core::TranscriptionMode::Batch;
+                        Ok(config)
+                    })
+                }),
+                cx,
+            );
+            let transcribed = Arc::new(std::sync::Mutex::new(Vec::new()));
+            cx.update(|cx| {
+                cx.set_global(providers);
+                let transcribed = transcribed.clone();
+                let uploads = crate::meeting::upload::Uploads::global(cx);
+                cx.subscribe(&uploads, move |_, event, _| {
+                    if let crate::meeting::upload::UploadEvent::Transcribed(session) = event {
+                        transcribed.lock().unwrap().push(session.clone());
+                    }
+                })
+                .detach();
+            });
+            let mut started = capture.start(note.clone()).unwrap();
+            wait_until(cx, |_| matches!(started.try_recv(), Ok(Ok(()))));
+            wait_until(cx, |_| listening(&capture).as_ref() == Some(&note));
+            wait_until(cx, |_| capture.take_update(u64::MAX).amplitude != (0, 0));
+            let recording = matches!(
+                ending,
+                Ending::UndoneWhileRecording | Ending::ExpiredWhileRecording
+            );
+            let requests = usize::from(!recording);
+            if !recording {
+                let mut stopped = capture.stop().unwrap();
+                wait_until(cx, |_| matches!(stopped.try_recv(), Ok(Ok(()))));
+                wait_until(cx, |_| provider.requests.load(Ordering::SeqCst) == 1);
+            }
+
+            let workspace = cx.read(|cx| fixture.app_entity.read(cx).workspace.clone());
+            workspace.update(cx, |workspace, cx| {
+                workspace.open_route(crate::workspace::navigation::Route::Home, false, cx)
+            });
+            if ending == Ending::Rejected {
+                query(
+                    "CREATE TRIGGER reject_delete BEFORE UPDATE OF deleted_at ON sessions WHEN NEW.deleted_at IS NOT NULL BEGIN SELECT RAISE(ABORT, 'rejected'); END",
+                    Vec::new(),
+                );
+            }
+            let mut visual = gpui::VisualTestContext::from_window(fixture.main_window, cx);
+            let bounds = |selector: &'static str, cx: &mut gpui::VisualTestContext| {
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+                cx.debug_bounds(selector)
+            };
+            assert!(
+                bounds("chat-new-note", &mut visual).is_none(),
+                "Home offers no Record while a note that still exists is saving"
+            );
+            if matches!(ending, Ending::Expired | Ending::ExpiredWhileRecording) {
+                workspace.update(&mut visual, |workspace, cx| {
+                    workspace.open_session(note.clone(), cx)
+                });
+                wait_until(&mut visual, |cx| {
+                    workspace.read_with(cx, |workspace, cx| {
+                        workspace.visible_session(cx).as_ref() == Some(&note)
+                    })
+                });
+            }
+            workspace.update(&mut visual, |workspace, cx| {
+                workspace.handle_note(
+                    &crate::workspace::OpenNote::Delete(Arc::from([note.clone()])),
+                    cx,
+                )
+            });
+            let record = bounds("chat-new-note", &mut visual)
+                .expect("the first frame after deleting must offer Record");
+            visual.update(|window, cx| {
+                let position = record.center();
+                for event in [
+                    gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                        position,
+                        click_count: 1,
+                        ..Default::default()
+                    }),
+                    gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                        position,
+                        click_count: 1,
+                        ..Default::default()
+                    }),
+                ] {
+                    window.dispatch_event(event, cx);
+                }
+            });
+            wait_until(&mut visual, |_| {
+                listening(&capture).is_some_and(|session| session != note)
+            });
+            let next = listening(&capture).unwrap();
+            wait_until(&mut visual, |_| {
+                !capture.is_active(&note) && provider.dropped.load(Ordering::SeqCst) == requests
+            });
+            assert!(
+                transcribed.lock().unwrap().is_empty(),
+                "{ending:?}: a deleted note must not go on to its summary and automations"
+            );
+
+            let retry = format!("transcription-retry-{}", note.0);
+            let undo = format!("undo-delete:{}", note.0);
+            let press = |toast: &str, cx: &mut gpui::VisualTestContext| {
+                cx.update(|window, cx| {
+                    crate::application::toasts::trigger_action(toast, window, cx)
+                })
+            };
+            let delete = |cx: &mut gpui::VisualTestContext| {
+                workspace.update(cx, |workspace, cx| {
+                    workspace.handle_note(
+                        &crate::workspace::OpenNote::Delete(Arc::from([note.clone()])),
+                        cx,
+                    )
+                })
+            };
+            let held = "SELECT id FROM app_settings WHERE id = 'capture_retry:' || ?";
+            let retrying = |cx: &mut gpui::VisualTestContext| {
+                cx.update(|_, cx| {
+                    crate::meeting::upload::Uploads::global(cx)
+                        .read(cx)
+                        .retrying(&note)
+                })
+            };
+            let waits_for_retry = |cx: &mut gpui::VisualTestContext| {
+                wait_until(cx, |cx| {
+                    cx.read(|cx| crate::application::toasts::is_showing(&retry, cx))
+                });
+                let sent = provider.requests.load(Ordering::SeqCst);
+                crate::meeting::resend::forget(&note);
+                let services = cx.read(|cx| cx.global::<crate::meeting::MeetingServices>().clone());
+                let (runtime, recovery, session) =
+                    (fixture.runtime.clone(), recovery.clone(), note.clone());
+                futures::executor::block_on(
+                    fixture
+                        .runtime
+                        .service(move |_| async move {
+                            let activity = services
+                                .capture
+                                .activities
+                                .acquire_for_recovery(&session)
+                                .await?;
+                            crate::meeting::recovery::recover_session(
+                                &runtime,
+                                services.vault,
+                                activity,
+                                recovery,
+                                desktop_runtime::CancellationToken::new(),
+                            )
+                            .await
+                        })
+                        .unwrap()
+                        .receive(),
+                )
+                .unwrap();
+                cx.run_until_parked();
+                assert_eq!(provider.requests.load(Ordering::SeqCst), sent, "{ending:?}");
+                assert_eq!(rows(held).len(), 1, "{ending:?}");
+            };
+            assert_eq!(rows(held).len(), requests, "{ending:?}");
+            if ending == Ending::Undone {
+                for _ in 0..2 {
+                    assert!(press(&undo, &mut visual));
+                    waits_for_retry(&mut visual);
+                    delete(&mut visual);
+                }
+                assert!(press(&undo, &mut visual));
+                waits_for_retry(&mut visual);
+                for released in [false, true] {
+                    let sent = provider.requests.load(Ordering::SeqCst);
+                    assert!(press(&retry, &mut visual));
+                    if released {
+                        wait_until(&mut visual, |_| rows(held).is_empty());
+                    }
+                    delete(&mut visual);
+                    assert!(press(&undo, &mut visual));
+                    waits_for_retry(&mut visual);
+                    assert!(released || provider.requests.load(Ordering::SeqCst) == sent);
+                }
+                assert!(!retrying(&mut visual));
+                let sent = provider.requests.load(Ordering::SeqCst);
+                assert!(press(&retry, &mut visual));
+                wait_until(&mut visual, |_| {
+                    provider.requests.load(Ordering::SeqCst) == sent + 1
+                });
+                assert!(rows(held).is_empty());
+                assert!(retrying(&mut visual));
+                delete(&mut visual);
+                assert!(!retrying(&mut visual));
+                wait_until(&mut visual, |_| {
+                    provider.dropped.load(Ordering::SeqCst) == sent + 1
+                });
+                assert_eq!(rows(held).len(), 1);
+                assert!(transcribed.lock().unwrap().is_empty());
+            }
+            provider
+                .answer
+                .store(ending != Ending::UndoneWhileRecording, Ordering::SeqCst);
+            let transcript = "SELECT words_json FROM transcripts WHERE session_id = ? AND deleted_at IS NULL AND words_json LIKE '%transcribed%'";
+            let marker = "SELECT id FROM app_settings WHERE id = 'capture_lifecycle_pending:' || ?";
+            if matches!(ending, Ending::Expired | Ending::ExpiredWhileRecording) {
+                assert_eq!(rows(marker).len(), 1);
+                wait_until(&mut visual, |cx| {
+                    cx.executor().advance_clock(Duration::from_millis(250));
+                    rows(marker).is_empty()
+                });
+                assert_eq!(provider.requests.load(Ordering::SeqCst), requests);
+                assert!(rows(transcript).is_empty());
+                assert!(rows(held).is_empty(), "{ending:?}");
+                assert!(transcribed.lock().unwrap().is_empty());
+            } else {
+                if ending != Ending::Rejected {
+                    assert!(press(&undo, &mut visual));
+                }
+                if ending == Ending::UndoneWhileRecording {
+                    wait_until(&mut visual, |_| {
+                        provider.requests.load(Ordering::SeqCst) == 1
+                    });
+                    wait_until(&mut visual, |cx| {
+                        cx.update(|cx| {
+                            crate::meeting::upload::Uploads::global(cx)
+                                .read(cx)
+                                .retrying(&note)
+                        })
+                    });
+                    provider.answer.store(true, Ordering::SeqCst);
+                } else {
+                    waits_for_retry(&mut visual);
+                    assert!(transcribed.lock().unwrap().is_empty());
+                    assert!(press(&retry, &mut visual));
+                }
+                wait_until(&mut visual, |_| !transcribed.lock().unwrap().is_empty());
+                assert_eq!(
+                    *transcribed.lock().unwrap(),
+                    std::slice::from_ref(&note),
+                    "{ending:?}"
+                );
+                assert_eq!(rows(transcript).len(), 1, "{ending:?}");
+                assert!(rows(marker).is_empty(), "{ending:?}");
+                assert!(rows(held).is_empty(), "{ending:?}");
+                wait_until(&mut visual, |cx| {
+                    cx.update(|cx| {
+                        !crate::meeting::upload::Uploads::global(cx)
+                            .read(cx)
+                            .retrying(&note)
+                    })
+                });
+            }
+            if ending == Ending::Rejected {
+                provider.answer.store(false, Ordering::SeqCst);
+                let requests = provider.requests.load(Ordering::SeqCst);
+                let dropped = provider.dropped.load(Ordering::SeqCst);
+                visual.update(|_, cx| {
+                    crate::meeting::upload::Uploads::global(cx).update(cx, |uploads, cx| {
+                        uploads.retranscribe(&fixture.runtime, note.clone(), cx)
+                    })
+                });
+                wait_until(&mut visual, |_| {
+                    provider.requests.load(Ordering::SeqCst) == requests + 1
+                });
+                workspace.update(&mut visual, |workspace, cx| {
+                    crate::meeting::upload::Uploads::global(cx).update(cx, |uploads, cx| {
+                        uploads.retranscribe(&fixture.runtime, note.clone(), cx)
+                    });
+                    workspace.handle_note(
+                        &crate::workspace::OpenNote::Delete(Arc::from([note.clone()])),
+                        cx,
+                    );
+                    workspace.confirm_pending_deletions(cx);
+                });
+                let mut looked_up = capture.audio_path(note.clone()).unwrap();
+                wait_until(&mut visual, |_| looked_up.try_recv().is_ok());
+                wait_until(&mut visual, |_| {
+                    provider.dropped.load(Ordering::SeqCst) == dropped + 1
+                });
+                waits_for_retry(&mut visual);
+                provider.answer.store(true, Ordering::SeqCst);
+                assert!(press(&retry, &mut visual));
+                wait_until(&mut visual, |_| transcribed.lock().unwrap().len() == 2);
+                assert!(rows(held).is_empty());
+
+                query("DROP TRIGGER reject_delete", Vec::new());
+                let requests = provider.requests.load(Ordering::SeqCst);
+                workspace.update(&mut visual, |workspace, cx| {
+                    crate::meeting::upload::Uploads::global(cx).update(cx, |uploads, cx| {
+                        uploads.retranscribe(&fixture.runtime, note.clone(), cx)
+                    });
+                    workspace.handle_note(
+                        &crate::workspace::OpenNote::Delete(Arc::from([note.clone()])),
+                        cx,
+                    );
+                });
+                let mut looked_up = capture.audio_path(note.clone()).unwrap();
+                wait_until(&mut visual, |_| looked_up.try_recv().is_ok());
+                visual.run_until_parked();
+                assert_eq!(
+                    visual.update(|_, cx| {
+                        crate::meeting::upload::Uploads::global(cx)
+                            .read(cx)
+                            .job(&note)
+                            .cloned()
+                    }),
+                    None,
+                    "a deleted note must not start the transcription it was about to"
+                );
+                assert_eq!(provider.requests.load(Ordering::SeqCst), requests);
+                assert!(visual.update(|window, cx| {
+                    crate::application::toasts::trigger_action(
+                        &format!("undo-delete:{}", note.0),
+                        window,
+                        cx,
+                    )
+                }));
+                wait_until(&mut visual, |_| transcribed.lock().unwrap().len() == 3);
+                assert_eq!(provider.requests.load(Ordering::SeqCst), requests + 1);
+            }
+            assert_eq!(
+                listening(&capture),
+                Some(next.clone()),
+                "{ending:?}: the next recording must keep running"
+            );
+            if matches!(ending, Ending::Expired | Ending::ExpiredWhileRecording) {
+                assert_eq!(
+                    workspace.read_with(&visual, |workspace, cx| workspace.visible_session(cx)),
+                    Some(next),
+                    "{ending:?}: the deleted note must not come back into view"
+                );
+            }
+
+            let mut stopped = capture.stop().unwrap();
+            wait_until(&mut visual, |_| matches!(stopped.try_recv(), Ok(Ok(()))));
+            wait_until(&mut visual, |_| !(capture.active_probe())());
+            visual.update(|window, _| window.remove_window());
+            let _ = cx.update(|cx| {
+                cx.update_window(fixture.detached_window, |_, window, _| {
+                    window.remove_window()
+                })
+            });
+            let _ = futures::executor::block_on(fixture.runtime.shutdown());
+        }
+    }
+
+    #[gpui::test]
+    fn undoing_a_delete_restarts_an_import_only_if_its_audio_never_left_the_device(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::meeting::upload::{TranscriberGlobal, Transcription, UploadEvent, Uploads};
+
+        let _capture_lock =
+            futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        for (on_device, importing) in [(false, false), (false, true), (true, false)] {
+            let fixture = open_app_with_detached_note(cx);
+            let note = fixture.session_id.clone();
+            let provider = held_transcriber();
+            let rows = |sql: &'static str, params: Vec<Value>| {
+                futures::executor::block_on(
+                    fixture
+                        .runtime
+                        .submit(move |services| async move {
+                            services
+                                .executor
+                                .execute(sql.into(), params)
+                                .await
+                                .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                        })
+                        .unwrap()
+                        .receive(),
+                )
+                .unwrap()
+            };
+            for (key, value) in [
+                ("current_stt_provider", json!("deepgram")),
+                ("current_stt_model", json!("nova-3")),
+                (
+                    "ai_provider:stt:deepgram",
+                    json!({ "base_url": provider.url }),
+                ),
+            ] {
+                rows(
+                    "INSERT OR REPLACE INTO app_settings (id, value_json) VALUES (?, ?)",
+                    vec![json!(key), json!(value.to_string())],
+                );
+            }
+            install_capture(
+                &fixture,
+                Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
+                cx,
+            );
+            let transcribed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let audio_changed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let uploads = cx.update(|cx| {
+                if on_device {
+                    let (requests, answer) = (provider.requests.clone(), provider.answer.clone());
+                    cx.set_global(TranscriberGlobal(Arc::new(
+                        move |_, _, _, _, cancellation| {
+                            let answer = answer.clone();
+                            requests.fetch_add(1, Ordering::SeqCst);
+                            Box::pin(async move {
+                                if !answer.load(Ordering::SeqCst) {
+                                    cancellation.cancelled().await;
+                                    return Err(ServiceError::Cancelled);
+                                }
+                                Ok(Transcription {
+                                    response: serde_json::from_value(json!({
+                                        "metadata": {},
+                                        "results": { "channels": [{ "alternatives": [{
+                                            "transcript": "transcribed",
+                                            "confidence": 1.0,
+                                            "words": [{ "word": "transcribed", "start": 0.0, "end": 0.2, "confidence": 1.0, "speaker": 0 }]
+                                        }] }] }
+                                    }))
+                                    .unwrap(),
+                                    provider: "local_file".into(),
+                                    model: "local-file".into(),
+                                    coverage: None,
+                                })
+                            })
+                        },
+                    )));
+                } else {
+                    cx.set_global(crate::meeting::config::ProviderServices {
+                        runtime: fixture.runtime.clone(),
+                        api_url: provider.url.clone(),
+                        cloud: Arc::new(|| Box::pin(async { Err(ServiceError::Closed) })),
+                        local: Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
+                        on_device: Arc::new(|| Box::pin(async { Default::default() })),
+                        secret: Arc::new(|_, _| Box::pin(async { Ok(Some("fixture-key".into())) })),
+                        secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
+                        subscription_coordinator: Default::default(),
+                        antigravity: None,
+                    });
+                }
+                let (transcribed, audio_changed) = (transcribed.clone(), audio_changed.clone());
+                let uploads = Uploads::global(cx);
+                cx.subscribe(&uploads, move |_, event, _| {
+                    match event {
+                        UploadEvent::Transcribed(_) => &transcribed,
+                        UploadEvent::AudioChanged(_) => &audio_changed,
+                    }
+                    .fetch_add(1, Ordering::SeqCst);
+                })
+                .detach();
+                uploads
+            });
+            let source = fixture._profile.path().join("interview.wav");
+            let mut wav = hound::WavWriter::create(
+                &source,
+                hound::WavSpec {
+                    channels: 2,
+                    sample_rate: 16_000,
+                    bits_per_sample: 16,
+                    sample_format: hound::SampleFormat::Int,
+                },
+            )
+            .unwrap();
+            for _ in 0..3_200 {
+                wav.write_sample(0i16).unwrap();
+            }
+            wav.finalize().unwrap();
+            let (deleted, held) = tokio::sync::oneshot::channel::<()>();
+            if importing {
+                let _ = fixture
+                    .runtime
+                    .submit(move |_| async move {
+                        let _ = held.await;
+                        Ok(())
+                    })
+                    .unwrap();
+            }
+            uploads.update(cx, |uploads, cx| {
+                uploads.drop_audio(&fixture.runtime, note.clone(), source, cx)
+            });
+            if !importing {
+                wait_until(cx, |_| provider.requests.load(Ordering::SeqCst) == 1);
+            }
+
+            let workspace = cx.read(|cx| fixture.app_entity.read(cx).workspace.clone());
+            let mut visual = gpui::VisualTestContext::from_window(fixture.main_window, cx);
+            let press = |toast: String, cx: &mut gpui::VisualTestContext| {
+                cx.update(|window, cx| {
+                    crate::application::toasts::trigger_action(&toast, window, cx)
+                })
+            };
+            workspace.update(&mut visual, |workspace, cx| {
+                workspace.handle_note(
+                    &crate::workspace::OpenNote::Delete(Arc::from([note.clone()])),
+                    cx,
+                )
+            });
+            drop(deleted);
+            if importing {
+                wait_until(&mut visual, |_| audio_changed.load(Ordering::SeqCst) == 2);
+            }
+            provider
+                .answer
+                .store(on_device || importing, Ordering::SeqCst);
+            assert!(press(format!("undo-delete:{}", note.0), &mut visual));
+            let retry = format!("transcription-retry-{}", note.0);
+            let held = "SELECT id FROM app_settings WHERE id = 'capture_retry:' || ?";
+            if !on_device && !importing {
+                wait_until(&mut visual, |cx| {
+                    cx.read(|cx| crate::application::toasts::is_showing(&retry, cx))
+                        && provider.dropped.load(Ordering::SeqCst) == 1
+                });
+                visual.run_until_parked();
+                assert_eq!(rows(held, vec![json!(note)]).len(), 1);
+                assert_eq!(provider.requests.load(Ordering::SeqCst), 1);
+                assert_eq!(transcribed.load(Ordering::SeqCst), 0);
+                visual.update(|_, cx| {
+                    crate::application::toasts::dismiss(&retry, cx);
+                    uploads.update(cx, |uploads, cx| {
+                        uploads.offer_retry(&fixture.runtime, note.clone(), cx);
+                        uploads.abandon(std::slice::from_ref(&note), cx);
+                    });
+                });
+                assert_eq!(rows(held, vec![json!(note)]).len(), 1);
+                visual.run_until_parked();
+                assert!(!visual.read(|cx| crate::application::toasts::is_showing(&retry, cx)));
+                uploads.update(&mut visual, |uploads, cx| {
+                    uploads.offer_retry(&fixture.runtime, note.clone(), cx)
+                });
+                let shown = |selector: &'static str, cx: &mut gpui::TestAppContext| {
+                    let mut visual = gpui::VisualTestContext::from_window(fixture.main_window, cx);
+                    visual.update(|window, cx| window.draw(cx).clear(cx));
+                    visual.debug_bounds(selector)
+                };
+                let view = workspace.read_with(&visual, |workspace, _| workspace.note().clone());
+                wait_until(&mut visual, |cx| {
+                    view.read_with(cx, |view, _| view.session_id() == Some(&note))
+                        && shown("toast-dismiss", cx).is_some()
+                });
+                view.update(&mut visual, |view, cx| view.select_transcript_tab(cx));
+                wait_until(&mut visual, |cx| {
+                    shown("transcript-retry", cx).is_some() && shown("toast-dismiss", cx).is_none()
+                });
+                view.update(&mut visual, |view, cx| view.select_memos_tab(cx));
+                wait_until(&mut visual, |cx| {
+                    shown("transcript-retry", cx).is_none() && shown("toast-dismiss", cx).is_some()
+                });
+                view.update(&mut visual, |view, cx| view.select_transcript_tab(cx));
+                wait_until(&mut visual, |cx| shown("transcript-retry", cx).is_some());
+                let inline = shown("transcript-retry", &mut visual).unwrap().center();
+                provider.answer.store(true, Ordering::SeqCst);
+                assert!(press(retry.clone(), &mut visual));
+                for _ in 0..2 {
+                    visual.simulate_click(inline, gpui::Modifiers::default());
+                }
+            }
+            wait_until(&mut visual, |_| transcribed.load(Ordering::SeqCst) == 1);
+            assert_eq!(
+                provider.requests.load(Ordering::SeqCst),
+                if importing { 1 } else { 2 }
+            );
+            let archive = "SELECT id FROM session_attachments WHERE id = 'session-audio:' || ? AND deleted_at IS NULL";
+            assert_eq!(rows(archive, vec![json!(note)]).len(), 1);
+            assert!(rows(held, vec![json!(note)]).is_empty());
+            assert!(!visual.read(|cx| crate::application::toasts::is_showing(&retry, cx)));
+
+            visual.update(|window, _| window.remove_window());
+            let _ = cx.update(|cx| {
+                cx.update_window(fixture.detached_window, |_, window, _| {
+                    window.remove_window()
+                })
+            });
+            let _ = futures::executor::block_on(fixture.runtime.shutdown());
+        }
+    }
+
+    #[gpui::test]
+    fn transcribing_by_hand_after_undo_sends_once_and_retry_waits_for_a_locked_note(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::meeting::{
+            resend,
+            upload::{TranscriberGlobal, Transcription, UploadEvent, Uploads},
+        };
+
+        let _capture_lock =
+            futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        for sent_before_delete in [false, true] {
+            let fixture = open_app_with_detached_note(cx);
+            let (note, runtime) = (fixture.session_id.clone(), fixture.runtime.clone());
+            install_capture(
+                &fixture,
+                Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
+                cx,
+            );
+            let vault = cx.read(|cx| cx.global::<crate::meeting::MeetingServices>().vault.clone());
+            let directory = crate::meeting::retention::session_directory(&vault, &note).unwrap();
+            std::fs::create_dir_all(&directory).unwrap();
+            std::fs::write(directory.join("audio.wav"), b"synthetic").unwrap();
+
+            let jobs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let requests = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let transcribed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let finished = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let stopped = Arc::new(tokio::sync::Semaphore::new(0));
+            let answers = Arc::new(tokio::sync::Semaphore::new(0));
+            let uploads = cx.update(|cx| {
+                let (jobs, requests) = (jobs.clone(), requests.clone());
+                let (stopped, answers) = (stopped.clone(), answers.clone());
+                cx.set_global(TranscriberGlobal(Arc::new(
+                    move |session, _, _, _, cancellation| {
+                        let first = jobs.fetch_add(1, Ordering::SeqCst) == 0;
+                        let (requests, stopped) = (requests.clone(), stopped.clone());
+                        let answers = answers.clone();
+                        Box::pin(async move {
+                            if first && !sent_before_delete {
+                                stopped.acquire().await.unwrap().forget();
+                                return Err(ServiceError::Cancelled);
+                            }
+                            resend::sent(&session, resend::SAVED_AUDIO);
+                            requests.fetch_add(1, Ordering::SeqCst);
+                            tokio::select! {
+                                _ = cancellation.cancelled() => return Err(ServiceError::Cancelled),
+                                answer = answers.acquire() => answer.unwrap().forget(),
+                            }
+                            Ok(Transcription {
+                                response: serde_json::from_value(json!({
+                                    "metadata": {},
+                                    "results": { "channels": [{ "alternatives": [{
+                                        "transcript": "transcribed",
+                                        "confidence": 1.0,
+                                        "words": [{ "word": "transcribed", "start": 0.0, "end": 0.2, "confidence": 1.0, "speaker": 0 }]
+                                    }] }] }
+                                }))
+                                .unwrap(),
+                                provider: "custom".into(),
+                                model: "synthetic".into(),
+                                coverage: None,
+                            })
+                        })
+                    },
+                )));
+                let (transcribed, finished) = (transcribed.clone(), finished.clone());
+                let uploads = Uploads::global(cx);
+                cx.subscribe(&uploads, move |_, event, _| {
+                    match event {
+                        UploadEvent::Transcribed(_) => &transcribed,
+                        UploadEvent::AudioChanged(_) => &finished,
+                    }
+                    .fetch_add(1, Ordering::SeqCst);
+                })
+                .detach();
+                uploads
+            });
+            let transcribe = |cx: &mut gpui::TestAppContext| {
+                uploads.update(cx, |uploads, cx| {
+                    uploads.retranscribe(&runtime, note.clone(), cx)
+                })
+            };
+            let retry = |cx: &mut gpui::TestAppContext| {
+                uploads.update(cx, |uploads, cx| uploads.retry(&runtime, note.clone(), cx))
+            };
+            let waiting = || futures::executor::block_on(resend::waiting(&runtime, &note)).unwrap();
+            transcribe(cx);
+            wait_until(cx, |_| jobs.load(Ordering::SeqCst) == 1);
+
+            let workspace = cx.read(|cx| fixture.app_entity.read(cx).workspace.clone());
+            workspace.update(cx, |workspace, cx| {
+                workspace.handle_note(
+                    &crate::workspace::OpenNote::Delete(Arc::from([note.clone()])),
+                    cx,
+                )
+            });
+            let mut visual = gpui::VisualTestContext::from_window(fixture.main_window, cx);
+            assert!(visual.update(|window, cx| {
+                crate::application::toasts::trigger_action(
+                    &format!("undo-delete:{}", note.0),
+                    window,
+                    cx,
+                )
+            }));
+            if sent_before_delete {
+                let offered = format!("transcription-retry-{}", note.0);
+                wait_until(&mut visual, |cx| {
+                    cx.read(|cx| crate::application::toasts::is_showing(&offered, cx))
+                });
+                visual.update(|_, cx| {
+                    crate::application::lock::note_lock_changed(note.clone(), true, cx)
+                });
+                retry(&mut visual);
+                assert!(waiting());
+                visual.run_until_parked();
+                assert!(!uploads.read_with(&visual, |uploads, _| uploads.retrying(&note)));
+                visual.update(|_, cx| {
+                    crate::application::lock::note_lock_changed(note.clone(), false, cx)
+                });
+                wait_until(&mut visual, |cx| {
+                    cx.read(|cx| !crate::application::lock::recovering(&note, cx))
+                });
+                assert_eq!(requests.load(Ordering::SeqCst), 1);
+                assert!(waiting());
+                transcribe(&mut visual);
+                wait_until(&mut visual, |_| requests.load(Ordering::SeqCst) == 2);
+                retry(&mut visual);
+            } else {
+                wait_until(&mut visual, |cx| {
+                    workspace.read_with(cx, |workspace, cx| {
+                        workspace.visible_session(cx).as_ref() == Some(&note)
+                    })
+                });
+                transcribe(&mut visual);
+                assert!(uploads.read_with(&visual, |uploads, _| uploads.retrying(&note)));
+                stopped.add_permits(1);
+            }
+            answers.add_permits(2);
+            wait_until(&mut visual, |_| {
+                transcribed.load(Ordering::SeqCst) == 1 && finished.load(Ordering::SeqCst) == 2
+            });
+            assert_eq!(
+                requests.load(Ordering::SeqCst),
+                if sent_before_delete { 2 } else { 1 }
+            );
+            assert!(!waiting());
+            uploads.read_with(&visual, |uploads, _| {
+                assert_eq!(uploads.job(&note), None);
+                assert!(!uploads.retrying(&note));
+            });
+
+            visual.update(|window, _| window.remove_window());
+            let _ = cx.update(|cx| {
+                cx.update_window(fixture.detached_window, |_, window, _| {
+                    window.remove_window()
+                })
+            });
+            let _ = futures::executor::block_on(fixture.runtime.shutdown());
+        }
+    }
+
+    #[gpui::test]
+    fn a_note_that_locks_keeps_retry_until_it_is_pressed_again(cx: &mut gpui::TestAppContext) {
+        use crate::{
+            application::lock,
+            meeting::{resend, upload::Uploads},
+        };
+
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        enum Locks {
+            BeforeRetry,
+            DuringRetry,
+            StillLoading,
+            BehindAnotherRecovery,
+            AfterSending,
+        }
+
+        let _capture_lock =
+            futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        for (saved, locks) in [
+            (false, Locks::BeforeRetry),
+            (false, Locks::DuringRetry),
+            (true, Locks::DuringRetry),
+            (false, Locks::StillLoading),
+            (false, Locks::BehindAnotherRecovery),
+            (false, Locks::AfterSending),
+        ] {
+            let fixture = open_app_with_detached_note(cx);
+            let (note, runtime) = (fixture.session_id.clone(), fixture.runtime.clone());
+            let provider = held_transcriber();
+            let rows = |sql: &'static str, params: Vec<Value>| {
+                futures::executor::block_on(
+                    runtime
+                        .submit(move |services| async move {
+                            services
+                                .executor
+                                .execute(sql.into(), params)
+                                .await
+                                .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                        })
+                        .unwrap()
+                        .receive(),
+                )
+                .unwrap()
+            };
+            for (key, value) in [
+                ("current_stt_provider", json!("deepgram")),
+                ("current_stt_model", json!("nova-3")),
+                (
+                    "ai_provider:stt:deepgram",
+                    json!({ "base_url": provider.url }),
+                ),
+            ] {
+                rows(
+                    "INSERT OR REPLACE INTO app_settings (id, value_json) VALUES (?, ?)",
+                    vec![json!(key), json!(value.to_string())],
+                );
+            }
+            install_capture(
+                &fixture,
+                Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
+                cx,
+            );
+            let uploads = cx.update(|cx| {
+                cx.set_global(crate::meeting::config::ProviderServices {
+                    runtime: runtime.clone(),
+                    api_url: provider.url.clone(),
+                    cloud: Arc::new(|| Box::pin(async { Err(ServiceError::Closed) })),
+                    local: Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
+                    on_device: Arc::new(|| Box::pin(async { Default::default() })),
+                    secret: Arc::new(|_, _| Box::pin(async { Ok(Some("fixture-key".into())) })),
+                    secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
+                    subscription_coordinator: Default::default(),
+                    antigravity: None,
+                });
+                Uploads::global(cx)
+            });
+            wait_until(cx, |cx| cx.read(lock::note_lock_known));
+            let vault = cx.read(|cx| cx.global::<crate::meeting::MeetingServices>().vault.clone());
+            let record = |session: &SessionId, name: &str| {
+                let audio = crate::meeting::retention::session_directory(&vault, session)
+                    .unwrap()
+                    .join(name);
+                std::fs::create_dir_all(audio.parent().unwrap()).unwrap();
+                let mut wav = hound::WavWriter::create(
+                    audio,
+                    hound::WavSpec {
+                        channels: 2,
+                        sample_rate: 16_000,
+                        bits_per_sample: 16,
+                        sample_format: hound::SampleFormat::Int,
+                    },
+                )
+                .unwrap();
+                for sample in 0..32_000 {
+                    wav.write_sample((sample % 64 - 32) as i16 * 256).unwrap();
+                }
+                wav.finalize().unwrap();
+            };
+            let interrupt = |session: &SessionId| {
+                let transcript = uuid::Uuid::new_v4().to_string();
+                rows(
+                    "INSERT INTO app_settings (id, value_json) VALUES ('capture_lifecycle_pending:' || ?, ?)",
+                    vec![
+                        json!(session),
+                        json!(
+                            json!({
+                                "version": 1,
+                                "sessionId": session,
+                                "transcriptId": transcript,
+                                "retainAudio": true,
+                                "startedAt": 1000,
+                            })
+                            .to_string()
+                        ),
+                    ],
+                );
+                rows(
+                    "INSERT INTO transcripts (id, session_id, started_at_ms) VALUES (?, ?, 1000)",
+                    vec![json!(transcript), json!(session)],
+                );
+                record(session, "audio-recovery/1000-0-1000-0.mp3");
+            };
+            if saved {
+                record(&note, "audio.wav");
+                resend::sent(&note, resend::SAVED_AUDIO);
+            } else {
+                interrupt(&note);
+                resend::sent(&note, "1000-0-1000-0.mp3");
+            }
+            resend::hold(&runtime, &note);
+            uploads.update(cx, |uploads, cx| {
+                uploads.offer_retry(&runtime, note.clone(), cx)
+            });
+            let retry = format!("transcription-retry-{}", note.0);
+            let offered = |cx: &mut gpui::TestAppContext| {
+                cx.read(|cx| crate::application::toasts::is_showing(&retry, cx))
+            };
+            wait_until(cx, offered);
+            let press = |cx: &mut gpui::TestAppContext| {
+                cx.update(|cx| {
+                    cx.update_window(fixture.main_window, |_, window, cx| {
+                        crate::application::toasts::trigger_action(&retry, window, cx)
+                    })
+                    .unwrap()
+                })
+            };
+            let set_locked = |locked: bool, cx: &mut gpui::TestAppContext| {
+                rows(
+                    "UPDATE sessions SET locked = ? WHERE id = ?",
+                    vec![json!(i64::from(locked)), json!(note)],
+                );
+                cx.update(|cx| lock::note_lock_changed(note.clone(), locked, cx));
+            };
+            let requests = || provider.requests.load(Ordering::SeqCst);
+            match locks {
+                Locks::BeforeRetry => {
+                    set_locked(true, cx);
+                    assert!(press(cx));
+                }
+                Locks::DuringRetry | Locks::StillLoading => {
+                    let (release, held) = tokio::sync::oneshot::channel::<()>();
+                    let _ = runtime
+                        .submit(move |_| async move {
+                            let _ = held.await;
+                            Ok(())
+                        })
+                        .unwrap();
+                    if locks == Locks::StillLoading {
+                        cx.update(|cx| cx.set_global(lock::AppLock::default()));
+                    }
+                    assert!(press(cx));
+                    if locks == Locks::DuringRetry {
+                        cx.update(|cx| lock::note_lock_changed(note.clone(), true, cx));
+                    }
+                    drop(release);
+                }
+                Locks::BehindAnotherRecovery => {
+                    let other = futures::executor::block_on(
+                        runtime.create_note("Earlier".into()).unwrap().receive(),
+                    )
+                    .unwrap()
+                    .summary
+                    .id;
+                    interrupt(&other);
+                    cx.update(|cx| lock::resume_deferred_recovery(other, cx));
+                    wait_until(cx, |_| requests() == 1);
+                    assert!(press(cx));
+                    wait_until(cx, |cx| cx.read(|cx| lock::recovering(&note, cx)));
+                    set_locked(true, cx);
+                    provider.answer.store(true, Ordering::SeqCst);
+                }
+                Locks::AfterSending => {
+                    assert!(press(cx));
+                    wait_until(cx, |_| requests() == 1);
+                    set_locked(true, cx);
+                    provider.answer.store(true, Ordering::SeqCst);
+                }
+            }
+            let waits_for_retry = |cx: &mut gpui::TestAppContext| {
+                wait_until(cx, |cx| {
+                    !cx.read(|cx| lock::recovering(&note, cx))
+                        && !uploads.read_with(cx, |uploads, _| uploads.retrying(&note))
+                });
+                assert_eq!(
+                    rows(
+                        "SELECT id FROM app_settings WHERE id = 'capture_retry:' || ?",
+                        vec![json!(note)]
+                    )
+                    .len(),
+                    1,
+                    "saved {saved}, {locks:?}"
+                );
+            };
+            waits_for_retry(cx);
+            wait_until(cx, offered);
+            let sent = requests();
+            assert_eq!(
+                sent,
+                usize::from(matches!(
+                    locks,
+                    Locks::BehindAnotherRecovery | Locks::AfterSending
+                ))
+            );
+            if locks == Locks::StillLoading {
+                cx.update(|cx| lock::install_for_test(runtime.clone(), Default::default(), cx));
+            }
+            set_locked(false, cx);
+            waits_for_retry(cx);
+            assert_eq!(requests(), sent, "saved {saved}, {locks:?}");
+            provider.answer.store(true, Ordering::SeqCst);
+            assert!(press(cx), "saved {saved}, {locks:?}");
+            wait_until(cx, |_| {
+                rows(
+                    "SELECT id FROM transcripts WHERE session_id = ? AND deleted_at IS NULL AND words_json LIKE '%transcribed%'",
+                    vec![json!(note)],
+                )
+                .len()
+                    == 1
+            });
+            wait_until(cx, |cx| {
+                !cx.read(|cx| lock::recovering(&note, cx))
+                    && !uploads.read_with(cx, |uploads, _| {
+                        uploads.retrying(&note) || uploads.running(&note)
+                    })
+            });
+            assert_eq!(requests(), sent + 1, "saved {saved}, {locks:?}");
+            assert!(!futures::executor::block_on(resend::waiting(&runtime, &note)).unwrap());
+
+            for window in [fixture.main_window, fixture.detached_window] {
+                let _ =
+                    cx.update(|cx| cx.update_window(window, |_, window, _| window.remove_window()));
+            }
+            let _ = futures::executor::block_on(fixture.runtime.shutdown());
+        }
+    }
+
+    #[gpui::test]
+    fn retry_stays_available_when_the_recording_service_has_stopped(cx: &mut gpui::TestAppContext) {
+        use crate::meeting::{capture::CaptureService, resend, upload::Uploads};
+
+        let _capture_lock =
+            futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        let fixture = open_app_with_detached_note(cx);
+        let (note, runtime) = (fixture.session_id.clone(), fixture.runtime.clone());
+        let profile = tempfile::tempdir().unwrap();
+        let (stopped, ready) = desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+            database: profile.path().join("stopped.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        futures::executor::block_on(stopped.shutdown()).unwrap();
+        let vault = cx.read(|cx| cx.global::<crate::meeting::MeetingServices>().vault.clone());
+        let capture = CaptureService::spawn(
+            stopped,
+            Arc::new(anlg_audio_mock::MockAudio::new(1)),
+            Arc::new(super::super::ProfileStorage {
+                root: profile.path().to_path_buf(),
+                vault,
+            }),
+            Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
+        )
+        .unwrap();
+        wait_until(cx, |_| {
+            matches!(capture.audio_path(note.clone()), Err(ServiceError::Closed))
+        });
+        let uploads = cx.update(|cx| {
+            cx.global_mut::<crate::meeting::MeetingServices>().capture = capture;
+            Uploads::global(cx)
+        });
+
+        resend::sent(&note, resend::SAVED_AUDIO);
+        resend::hold(&runtime, &note);
+        uploads.update(cx, |uploads, cx| uploads.retry(&runtime, note.clone(), cx));
+        assert!(uploads.read_with(cx, |uploads, _| uploads.retrying(&note)));
+        let offered = format!("transcription-retry-{}", note.0);
+        wait_until(cx, |cx| {
+            !uploads.read_with(cx, |uploads, _| uploads.retrying(&note))
+                && cx.read(|cx| crate::application::toasts::is_showing(&offered, cx))
+        });
+        assert!(uploads.read_with(cx, |uploads, _| uploads.job(&note).is_none()));
+        resend::forget(&note);
+        wait_until(cx, |_| {
+            futures::executor::block_on(resend::waiting(&runtime, &note)).unwrap()
+        });
+
+        for window in [fixture.main_window, fixture.detached_window] {
+            let _ = cx.update(|cx| cx.update_window(window, |_, window, _| window.remove_window()));
+        }
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn the_menu_bar_drops_events_that_home_leaves_out(cx: &mut gpui::TestAppContext) {
+        use anlg_db_app::IgnoredCalendarItemKind::{Events, Series};
+
+        let fixture = open_app_with_detached_note(cx);
+        let execute = |sql: &'static str, params: Vec<Value>| {
+            futures::executor::block_on(
+                fixture
+                    .runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(sql.into(), params)
+                            .await
+                            .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap();
+        };
+        let shows = |expected: &[&str], cx: &mut gpui::TestAppContext| {
+            wait_until(cx, |cx| {
+                cx.executor().advance_clock(Duration::from_secs(1));
+                let model = cx.read(|cx| fixture.app_entity.read(cx).tray_model(cx));
+                let agenda = model
+                    .items
+                    .iter()
+                    .filter_map(|item| match item {
+                        crate::platform::tray::TrayItem::Item { id, .. } => {
+                            id.strip_prefix("anlg_tray_agenda_")
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                let countdown = model
+                    .title
+                    .as_deref()
+                    .and_then(|title| title.split(" • ").next());
+                let next = expected.first().and_then(|id| id.split('-').next());
+                agenda == expected && countdown == next
+            });
+        };
+        let ignore = |kind, id: &'static str, cx: &mut gpui::TestAppContext| {
+            fixture.app_entity.update(cx, |app, cx| {
+                app.workspace.update(cx, |workspace, cx| {
+                    workspace.handle_note(&crate::workspace::OpenNote::Ignore(kind, id.into()), cx)
+                })
+            });
+        };
+
+        for (id, series, minutes, link, attendance) in [
+            ("Errand", "", 30, "", "accepted"),
+            ("Invite", "", 40, "https://meet.example/invite", "pending"),
+            (
+                "Sync-1",
+                "sync",
+                50,
+                "https://meet.example/sync",
+                "accepted",
+            ),
+            (
+                "Sync-2",
+                "sync",
+                60,
+                "https://meet.example/sync",
+                "accepted",
+            ),
+            ("Review", "", 70, "https://meet.example/review", "accepted"),
+        ] {
+            execute(
+                "INSERT INTO events(id,title,tracking_id_event,recurrence_series_id,meeting_link,attendance_json,started_at,ended_at)
+                 VALUES (?1,?2,?1,?3,?4,?5,strftime('%Y-%m-%dT%H:%M:%SZ','now',?6),
+                     strftime('%Y-%m-%dT%H:%M:%SZ','now',?6,'+5 minutes'))",
+                vec![
+                    json!(id),
+                    json!(id.split('-').next()),
+                    json!(series),
+                    json!(link),
+                    json!(json!({ "self_status": attendance }).to_string()),
+                    json!(format!("+{minutes} minutes")),
+                ],
+            );
+        }
+        shows(&["Sync-1", "Sync-2", "Review"], cx);
+
+        ignore(Events, "Sync-1", cx);
+        shows(&["Sync-2", "Review"], cx);
+        ignore(Series, "sync", cx);
+        shows(&["Review"], cx);
+        ignore(Events, "Review", cx);
+        shows(&[], cx);
+
+        execute(
+            "INSERT INTO app_settings(id,value_json) VALUES ('home_upcoming_meetings_only','false')",
+            vec![],
+        );
+        shows(&["Errand"], cx);
+        execute(
+            "INSERT INTO sessions(id,title,event_id) VALUES ('invite-note','Invite','Invite')",
+            vec![],
+        );
+        shows(&["Errand", "Invite"], cx);
+
+        close(fixture, cx);
     }
 
     #[gpui::test]

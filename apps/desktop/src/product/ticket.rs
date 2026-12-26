@@ -237,7 +237,7 @@ impl PreferencesView {
                     if integrations::is_pro_required(&error) {
                         account::notify_plan_required(cx);
                     } else {
-                        toasts::error(integrations::setup_error_message(&error, cx), cx);
+                        toasts::localized_error(integrations::setup_error_resolved(&error, cx), cx);
                     }
                 }
                 this.load_ticket(cx);

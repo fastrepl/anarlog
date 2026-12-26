@@ -13,7 +13,10 @@ use super::{
     detect::Policy,
 };
 use crate::{
-    platform::{notifications::Action, sounds::COMPLETION_SOUNDS},
+    platform::{
+        notifications::{Action, starting_in_minutes},
+        sounds::COMPLETION_SOUNDS,
+    },
     product::settings::{self, Snapshot},
 };
 
@@ -125,6 +128,7 @@ pub fn mic_detected(
     nearby: Option<&NearbyEvent>,
     resources: Option<&Path>,
 ) -> Notification {
+    let locale = crate::i18n::active_locale();
     let ignorable = apps::ignorable(apps);
     let platform = apps::browser_platform(apps, nearby);
     let shown: Vec<MicApp> = ignorable
@@ -132,18 +136,21 @@ pub fn mic_detected(
         .map(|app| apps::display_app(app, platform))
         .collect();
     let footer = (!shown.is_empty()).then(|| NotificationFooter {
-        text: apps::ignore_footer_text(&shown),
-        action_label: if shown.len() == 1 {
-            "Ignore it"
-        } else {
-            "Ignore them"
-        }
+        text: apps::ignore_footer_text(&shown, locale),
+        action_label: crate::i18n::t_static(
+            locale,
+            if shown.len() == 1 {
+                "Ignore it"
+            } else {
+                "Ignore them"
+            },
+        )
         .into(),
         icon: apps::footer_icon(resources, &ignorable, platform),
     });
     let mut notification = Notification::builder()
         .key(key)
-        .title(apps::detected_title(nearby))
+        .title(apps::detected_title(nearby, locale))
         .message("")
         .timeout(BRIEF)
         .source(NotificationSource::MicDetected {
@@ -156,7 +163,7 @@ pub fn mic_detected(
                 .map(|event| vec![event.id.clone()])
                 .unwrap_or_default(),
         })
-        .action_label("Yes")
+        .action_label(crate::i18n::t_static(locale, "Yes"))
         .build();
     notification.footer = footer;
     if let Some(icon) = apps::detected_icon(resources, apps, platform) {
@@ -200,7 +207,10 @@ pub fn cloudsync_complete_for_locale(user: &str, locale: &str) -> Notification {
     Notification::builder()
         .key(format!("cloudsync-initial-sync-complete-{user}"))
         .title(crate::i18n::t_static(locale, "Cloud sync complete"))
-        .message("Your Anarlog data is ready on this device.")
+        .message(crate::i18n::t_static(
+            locale,
+            "Your Anarlog data is ready on this device.",
+        ))
         .action_label(crate::i18n::t_static(locale, "Open Anarlog"))
         .build()
 }
@@ -278,16 +288,7 @@ impl Reminders {
                 } else {
                     event.title.as_str()
                 })
-                .message(if minutes == 1 {
-                    crate::i18n::t_static(locale, "Starting in 1 minute").to_owned()
-                } else {
-                    let minutes = minutes.to_string();
-                    crate::i18n::tf_for(
-                        locale,
-                        "Starting in {minutesUntil} minutes",
-                        &[("minutesUntil", &minutes)],
-                    )
-                })
+                .message(starting_in_minutes(locale, minutes as u64))
                 .source(NotificationSource::CalendarEvent {
                     event_id: event.id.clone(),
                 })
@@ -368,6 +369,11 @@ pub fn respond(action: Action, context: &NotificationContext) -> (bool, Step) {
                 }
             };
             (true, step)
+        }
+        (Action::Option(_), None)
+            if !matches!(source, Some(NotificationSource::MicDetected { .. })) =>
+        {
+            (false, Step::Nothing)
         }
         (Action::Option(index), None) => (
             true,
@@ -499,6 +505,19 @@ mod tests {
                 }
             )
         );
+        for (index, event) in [(0, Some("event-1".into())), (1, None)] {
+            assert_eq!(
+                respond(Action::Option(index), &context("k", mic.clone(), None)),
+                (
+                    true,
+                    Step::Listen {
+                        event,
+                        triggers: vec!["us.zoom.xos".into()],
+                        listen: Some(true),
+                    }
+                )
+            );
+        }
         assert_eq!(
             respond(Action::Footer, &context("k", mic, None)),
             (false, Step::Ignore(vec!["us.zoom.xos".into()]))
@@ -525,6 +544,10 @@ mod tests {
             (false, Step::OpenMeeting("event-1".into()))
         );
         assert_eq!(
+            respond(Action::Option(0), &context("event-1", None, None)),
+            (false, Step::Nothing)
+        );
+        assert_eq!(
             respond(Action::Accept, &context("team-invitation:1", None, None)),
             (true, Step::TeamSettings)
         );
@@ -537,8 +560,8 @@ mod tests {
     #[test]
     fn notifications_format_placeholders_and_localize_actions() {
         let invite_ko = team_invitation_for_locale("1", "Acme", Some("a@b.co"), "ko");
-        assert_eq!(invite_ko.title, "You've been invited to join Acme");
-        assert_eq!(invite_ko.message, "Invited by a@b.co");
+        assert_eq!(invite_ko.title, "Acme에 초대받았어요");
+        assert_eq!(invite_ko.message, "a@b.co 님이 초대했어요");
         assert_eq!(invite_ko.action_label.as_deref(), Some("보기"));
 
         let invite_es = team_invitation_for_locale("1", "Acme", Some("a@b.co"), "es");

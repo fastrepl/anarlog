@@ -1,7 +1,7 @@
 use std::{io::Write, path::Path};
 
 use desktop_runtime::Result;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::{data::CanonicalMeeting, failure};
 
@@ -74,13 +74,18 @@ pub fn export(meeting: &CanonicalMeeting, options: &ExportOptions, path: &Path) 
     if options.format == Format::Canonical {
         serde_json::to_writer_pretty(&mut temporary, meeting).map_err(failure)?;
     } else {
-        let input = content(meeting, options)?;
+        let mut names = Vec::new();
+        let input = content(meeting, options, &mut names)?;
         match options.format {
             Format::Pdf => {
                 anlg_export_core::export_pdf(temporary.path(), input).map_err(failure)?
             }
             format => {
-                let text = render_text(&input, format);
+                let text = names
+                    .iter()
+                    .fold(render_text(&input, format), |text, (marker, name)| {
+                        text.replacen(marker, name, 1)
+                    });
                 temporary.write_all(text.as_bytes()).map_err(failure)?;
             }
         }
@@ -93,6 +98,7 @@ pub fn export(meeting: &CanonicalMeeting, options: &ExportOptions, path: &Path) 
 pub fn content(
     meeting: &CanonicalMeeting,
     options: &ExportOptions,
+    names: &mut Vec<(String, String)>,
 ) -> Result<anlg_export_core::ExportInput> {
     let mut memo = String::new();
     let mut summary = String::new();
@@ -115,7 +121,8 @@ pub fn content(
         let markdown = match document["body_format"].as_str() {
             Some("markdown") => body.trim().to_owned(),
             Some("prosemirror_json") => {
-                let value: Value = serde_json::from_str(body).map_err(failure)?;
+                let mut value: Value = serde_json::from_str(body).map_err(failure)?;
+                replace_attachments_with_names(&mut value, options.format, names);
                 ensure_renderable(&value)?;
                 anlg_tiptap::tiptap_json_to_md(&value).map_err(failure)?
             }
@@ -187,6 +194,36 @@ pub fn content(
             }),
         }),
     })
+}
+
+fn replace_attachments_with_names(
+    node: &mut Value,
+    format: Format,
+    names: &mut Vec<(String, String)>,
+) {
+    if node["type"] == "fileAttachment" {
+        let name = node["attrs"]["name"]
+            .as_str()
+            .and_then(|name| name.rsplit(['/', '\\']).next())
+            .unwrap_or_default()
+            .replace(char::is_control, " ");
+        let name = name.trim();
+        let text = if name.is_empty() {
+            json!({"type": "text", "text": "Attachment"})
+        } else if matches!(format, Format::Text | Format::Org) {
+            let marker = uuid::Uuid::new_v4().simple().to_string();
+            let prefix = if format == Format::Org { ": " } else { "" };
+            names.push((marker.clone(), format!("{prefix}{name}")));
+            json!({"type": "text", "text": marker})
+        } else {
+            json!({"type": "text", "text": name, "marks": [{"type": "code"}]})
+        };
+        *node = json!({"type": "paragraph", "content": [text]});
+    } else if let Some(children) = node.get_mut("content").and_then(Value::as_array_mut) {
+        for child in children {
+            replace_attachments_with_names(child, format, names);
+        }
+    }
 }
 
 fn ensure_renderable(value: &Value) -> Result<()> {

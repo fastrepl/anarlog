@@ -14,6 +14,7 @@ pub(crate) mod navigation;
 pub mod onboarding;
 mod pages;
 mod preferences_view;
+pub(crate) use pages::binding_label;
 pub(crate) use preferences_view::GENERAL_SETTINGS_KEYS;
 pub mod processing;
 mod profile;
@@ -38,7 +39,7 @@ use gpui::{
 use crate::{
     contracts::{LaneContext, ProductEvent, ProductRoute},
     ui::{
-        components::{Button, ButtonVariant},
+        components::{BUTTON_HEIGHT, Button, ButtonVariant},
         input::{InputEvent, TextInput},
         theme::{Theme, radius, system_font, theme},
     },
@@ -712,7 +713,12 @@ impl EventEmitter<OpenContact> for ProductPane {}
 impl EventEmitter<RestartToUpdate> for ProductPane {}
 
 const SIDEBAR_WIDTH: Pixels = px(224.);
+const DIVIDER_WIDTH: Pixels = px(1.);
 const CONTENT_TOP: Pixels = px(18.);
+
+pub(crate) fn navigation_width() -> Pixels {
+    SIDEBAR_WIDTH + DIVIDER_WIDTH
+}
 
 fn nav_item(
     id: &'static str,
@@ -1111,10 +1117,10 @@ impl ProductPane {
                 div()
                     .ml_auto()
                     .h(px(48.))
-                    .pt(inset)
+                    .pt((inset - px(2.)).max(px(0.)))
                     .pl_3()
                     .pr_5()
-                    .child(action)
+                    .child(div().h(BUTTON_HEIGHT).flex().items_center().child(action))
             }));
         div()
             .flex_shrink_0()
@@ -1512,7 +1518,7 @@ impl Render for ProductPane {
                     .flex()
                     .flex_col()
                     .bg(surface)
-                    .border_l_1()
+                    .border_l(DIVIDER_WIDTH)
                     .border_color(colors.border)
                     .child(header)
                     .child(

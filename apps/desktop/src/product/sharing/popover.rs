@@ -933,8 +933,10 @@ pub(super) fn icon(path: &'static str, size: f32, color: Hsla) -> gpui::Svg {
         .text_color(color)
 }
 
-pub(super) fn floating(width: f32, colors: Theme, window: &Window) -> (Div, Div) {
-    let max = (f32::from(window.viewport_size().height) - 74.).min(530.);
+const LINK_ROW: f32 = 28.;
+
+pub(super) fn floating(width: f32, reveal: f32, colors: Theme, window: &Window) -> (Div, Div) {
+    let max = (f32::from(window.viewport_size().height) - 74. - (LINK_ROW + 1.)).min(530.) + reveal;
     (
         floating::ring(colors).w(px(width)).overflow_hidden(),
         floating::panel(colors)
@@ -951,6 +953,7 @@ fn person_row(
     label: &str,
     name: AnyElement,
     detail: Option<SharedString>,
+    wrap_detail: bool,
     hover: bool,
     colors: Theme,
 ) -> Stateful<Div> {
@@ -973,7 +976,7 @@ fn person_row(
                 .when_some(detail, |view, detail| {
                     view.child(
                         div()
-                            .truncate()
+                            .when(!wrap_detail, |view| view.truncate())
                             .text_size(px(10.))
                             .line_height(px(15.))
                             .text_color(colors.muted_foreground)
@@ -1211,7 +1214,12 @@ impl SharePopover {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let colors = theme(window);
-        let (chrome, panel) = floating(380., colors, window);
+        let open_more = self.menu == Some(Menu::More);
+        let progress = self.more_progress(open_more, cx);
+        if (open_more && progress < 1.) || (!open_more && progress > 0.) {
+            window.request_animation_frame();
+        }
+        let (chrome, panel) = floating(380., (LINK_ROW + 1.) * progress, colors, window);
         let can_publish = match &share {
             Some(share) => paid && !share.conflict,
             None => !gated && !self.loading && paid,
@@ -1272,7 +1280,15 @@ impl SharePopover {
                     cx,
                 )),
             });
-        let footer = self.footer(share.as_ref(), gated, can_publish, paid, colors, window, cx);
+        let footer = self.footer(
+            share.as_ref(),
+            gated,
+            can_publish,
+            paid,
+            progress,
+            colors,
+            cx,
+        );
         let content = div()
             .flex()
             .flex_col()
@@ -1464,6 +1480,7 @@ impl SharePopover {
                                 .into_any_element(),
                             owner_email,
                             false,
+                            false,
                             colors,
                         )
                         .child(status(i18n::t("Full access", cx), colors)),
@@ -1648,8 +1665,6 @@ impl SharePopover {
                 .disabled(!enabled)
                 .a11y_button(resolved.text)
                 .a11y_disabled_language(!enabled, resolved.locale)
-                .h(px(32.))
-                .px_3()
                 .when(enabled, |b| b.on_click(on_submit))
                 .when(pending, |b| {
                     b.child(spinner(
@@ -1777,6 +1792,7 @@ impl SharePopover {
                     &label,
                     name_line(label.clone()).into_any_element(),
                     (!recipient.name.is_empty()).then(|| recipient.email.to_string().into()),
+                    false,
                     true,
                     colors,
                 )
@@ -1837,6 +1853,7 @@ impl SharePopover {
             &label,
             name_line(label.clone()).into_any_element(),
             Some(detail.into()),
+            entry.kind == EntryKind::Request,
             true,
             colors,
         );
@@ -1859,25 +1876,19 @@ impl SharePopover {
                         .items_center()
                         .gap_1()
                         .child(
-                            div()
-                                .id(SharedString::from(format!("share-deny-{id}")))
-                                .h(px(28.))
-                                .px_3()
-                                .flex()
-                                .items_center()
-                                .rounded(radius::FULL)
-                                .text_xs()
-                                .font_weight(crate::ui::theme::MEDIUM)
-                                .cursor_pointer()
-                                .hover(|s| s.bg(colors.accent))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.run(
-                                        Pending::Entry(deny.id.clone()),
-                                        ShareCommand::Review(deny.clone(), false),
-                                        cx,
-                                    )
-                                }))
-                                .child(i18n::t("Deny", cx)),
+                            Button::new(
+                                SharedString::from(format!("share-deny-{id}")),
+                                ButtonVariant::Ghost,
+                                &colors,
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.run(
+                                    Pending::Entry(deny.id.clone()),
+                                    ShareCommand::Review(deny.clone(), false),
+                                    cx,
+                                )
+                            }))
+                            .child(i18n::t("Deny", cx)),
                         )
                         .child(
                             Button::new(
@@ -2247,16 +2258,16 @@ impl SharePopover {
     }
 
     fn footer(
-        &mut self,
+        &self,
         share: Option<&ManagedShare>,
         gated: bool,
         can_publish: bool,
         paid: bool,
+        progress: f32,
         colors: Theme,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        const ROW: f32 = 28.;
+        const ROW: f32 = LINK_ROW;
         let workspaces = self.workspaces.clone();
         let value = match (&self.optimistic, share) {
             (Some(value), _) => value.clone(),
@@ -2275,11 +2286,7 @@ impl SharePopover {
         let select_enabled = !disabled && !access_pending;
         let open_access = self.menu == Some(Menu::Access);
         let open_more = self.menu == Some(Menu::More);
-        let progress = self.more_progress(open_more, cx);
-        if (open_more && progress < 1.) || (!open_more && progress > 0.) {
-            window.request_animation_frame();
-        }
-        let top = px((ROW / 2. - (ROW + 1.) * progress).max(0.));
+        let bottom = px((ROW / 2. - (ROW + 1.) * progress).max(0.));
         let general_access = i18n::t_resolved("General access", cx);
         let copy_link = i18n::t_resolved("Copy link", cx);
         let more_options = i18n::t_resolved("More options", cx);
@@ -2289,16 +2296,19 @@ impl SharePopover {
                 .absolute()
                 .left_0()
                 .right_0()
-                .bottom_0()
+                .top_0()
                 .h(px(ROW + (ROW + 1.) * progress))
                 .rounded(px(ROW / 2.))
         };
         div()
             .relative()
-            .p_3()
+            .px_3()
             .pt(px(13.))
+            .pb(px(12. + (ROW + 1.) * progress))
             .flex()
+            .flex_wrap()
             .items_center()
+            .justify_end()
             .gap_1()
             .child(
                 div()
@@ -2310,13 +2320,14 @@ impl SharePopover {
                     .bg(colors.border.opacity(0.6)),
             )
             .child(
-                div().flex_1().min_w_0().flex().items_center().child(
+                div().flex_auto().min_w_0().flex().items_center().child(
                     div()
                         .relative()
                         .min_w_0()
                         .child(
                             div()
                                 .id("share-general-access")
+                                .debug_selector(|| "share-general-access".into())
                                 .role(gpui::Role::ComboBox)
                                 .aria_label(general_access.text)
                                 .aria_value(value.label(&workspaces))
@@ -2387,8 +2398,14 @@ impl SharePopover {
                                             .absolute()
                                             .left_0()
                                             .right_0()
-                                            .bottom(px(ROW))
+                                            .top(px(ROW))
                                             .opacity(((progress - 0.35) / 0.65).clamp(0., 1.))
+                                            .child(
+                                                div()
+                                                    .mx_3()
+                                                    .h(px(1.))
+                                                    .bg(colors.border.opacity(0.6)),
+                                            )
                                             .child(
                                                 div()
                                                     .id("share-recap-email")
@@ -2400,7 +2417,7 @@ impl SharePopover {
                                                     .flex()
                                                     .items_center()
                                                     .gap_2()
-                                                    .rounded_t(px(ROW / 2.))
+                                                    .rounded_b(px(ROW / 2.))
                                                     .text_xs()
                                                     .line_height(px(16.))
                                                     .font_weight(crate::ui::theme::MEDIUM)
@@ -2427,12 +2444,6 @@ impl SharePopover {
                                                             .truncate()
                                                             .child(email.text),
                                                     ),
-                                            )
-                                            .child(
-                                                div()
-                                                    .mx_3()
-                                                    .h(px(1.))
-                                                    .bg(colors.border.opacity(0.6)),
                                             ),
                                     )
                                 }),
@@ -2440,6 +2451,7 @@ impl SharePopover {
                         .child(
                             div()
                                 .id("share-copy-link")
+                                .debug_selector(|| "share-copy-link".into())
                                 .a11y_button(copy_link.text)
                                 .a11y_disabled_language(!copy_enabled, copy_link.locale)
                                 .h_full()
@@ -2448,8 +2460,8 @@ impl SharePopover {
                                 .flex()
                                 .items_center()
                                 .gap_2()
-                                .rounded_bl(px(ROW / 2.))
-                                .rounded_tl(top)
+                                .rounded_tl(px(ROW / 2.))
+                                .rounded_bl(bottom)
                                 .text_xs()
                                 .line_height(px(16.))
                                 .font_weight(crate::ui::theme::MEDIUM)
@@ -2489,8 +2501,8 @@ impl SharePopover {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .rounded_br(px(ROW / 2.))
-                                .rounded_tr(top)
+                                .rounded_tr(px(ROW / 2.))
+                                .rounded_br(bottom)
                                 .cursor_pointer()
                                 .hover(|s| s.bg(colors.accent))
                                 .on_click(
@@ -2503,7 +2515,7 @@ impl SharePopover {
                                         colors.muted_foreground,
                                     )
                                     .with_transformation(Transformation::rotate(percentage(
-                                        0.5 * progress,
+                                        0.75 + 0.25 * progress,
                                     )))
                                     .group_hover("share-more-options", |s| {
                                         s.text_color(colors.foreground)
@@ -2729,6 +2741,38 @@ mod tests {
     fn sharing_a_note_kept_on_this_device_explains_how_to_share_it() {
         let refusal = ServiceError::Failed(DEVICE_HOME_SHARE_REFUSED.into());
         assert_eq!(recap_failure(&refusal), Some(DEVICE_HOME_SHARE_REFUSED));
+    }
+
+    struct RequestRow;
+
+    impl Render for RequestRow {
+        fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let row = |id: &'static str, wrap_detail| {
+                person_row(
+                    id,
+                    "Sam",
+                    name_line("Sam").into_any_element(),
+                    Some("Requested permission to edit this shared note".into()),
+                    wrap_detail,
+                    false,
+                    theme(window),
+                )
+                .debug_selector(|| id.into())
+            };
+            div()
+                .w(px(180.))
+                .child(row("request", true))
+                .child(row("member", false))
+        }
+    }
+
+    #[gpui::test]
+    fn a_long_access_request_wraps_instead_of_being_cut_off(cx: &mut gpui::TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| RequestRow);
+        cx.run_until_parked();
+        let request = cx.debug_bounds("request").unwrap().size.height;
+        let member = cx.debug_bounds("member").unwrap().size.height;
+        assert!(request >= member + px(15.), "{request:?} vs {member:?}");
     }
 
     const ACCOUNT: &str = "180dc97e-633a-4766-9184-799f89db530b";
@@ -3017,6 +3061,30 @@ mod tests {
                             .collect::<Vec<_>>(),
                     )
         })
+    }
+
+    #[gpui::test]
+    fn a_long_access_label_gets_its_own_row(cx: &mut gpui::TestAppContext) {
+        let (_fixture, popover, cx) = open_email(cx, ("restricted", None), &[]);
+        let team = GeneralAccess::Workspace("w-team".into());
+        for (access, wraps) in [(GeneralAccess::Restricted, false), (team, true)] {
+            popover.update(cx, |popover, cx| {
+                popover.workspaces = Arc::from([ShareWorkspace {
+                    id: "w-team".into(),
+                    name: "Northwind Traders International".into(),
+                }]);
+                popover.optimistic = Some(access);
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let access = cx.debug_bounds("share-general-access").unwrap();
+            let copy = cx.debug_bounds("share-copy-link").unwrap();
+            assert_eq!(
+                copy.top() >= access.bottom(),
+                wraps,
+                "{access:?} beside {copy:?}"
+            );
+        }
     }
 
     #[gpui::test]

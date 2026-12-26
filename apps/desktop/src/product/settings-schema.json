@@ -285,6 +285,14 @@
     "default": false,
     "synced": true
   },
+  "note_full_width": {
+    "type": "boolean",
+    "path": [
+      "general",
+      "note_full_width"
+    ],
+    "default": false
+  },
   "home_upcoming_meetings_only": {
     "type": "boolean",
     "path": [

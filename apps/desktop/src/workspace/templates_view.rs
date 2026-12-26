@@ -26,7 +26,7 @@ use crate::{
         },
     },
     ui::{
-        components::floating,
+        components::{BUTTON_HEIGHT, Button, ButtonVariant, floating},
         input::{InputEvent, TextInput},
         theme::{Theme, is_dark, radius, theme},
     },
@@ -496,11 +496,16 @@ impl TemplatesView {
                     None => _ = crate::log_err!(result.as_ref()),
                 }
                 if let Err(error) = &result {
+                    let (error, _) = crate::i18n::service_error(error, cx);
+                    let (message, locale) = crate::i18n::tf_resolved(
+                        "Could not save the template: {error}",
+                        &[("error", &error)],
+                        cx,
+                    );
                     crate::application::toasts::show(
-                        crate::application::toasts::Toast::error(format!(
-                            "Could not save the template: {error}"
-                        ))
-                        .id(SAVE_FAILED),
+                        crate::application::toasts::Toast::error(message)
+                            .locale(locale)
+                            .id(SAVE_FAILED),
                         cx,
                     );
                 }
@@ -541,10 +546,17 @@ impl TemplatesView {
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(value) => then(this, value, cx),
-                    Err(error) => crate::application::toasts::error(
-                        format!("Could not update templates: {error}"),
-                        cx,
-                    ),
+                    Err(error) => {
+                        let (error, _) = crate::i18n::service_error(&error, cx);
+                        crate::application::toasts::localized_error(
+                            crate::i18n::tf_resolved(
+                                "Could not update templates: {error}",
+                                &[("error", &error)],
+                                cx,
+                            ),
+                            cx,
+                        )
+                    }
                 }
                 cx.notify();
             });
@@ -1108,7 +1120,7 @@ impl TemplatesView {
             .a11y_button(resolved.text)
             .a11y_language(resolved.locale)
             .group(id)
-            .h(px(28.))
+            .h(BUTTON_HEIGHT)
             .px_3()
             .flex_shrink_0()
             .flex()
@@ -1763,27 +1775,11 @@ impl TemplatesView {
                     .child(crate::i18n::t("No templates yet", cx)),
             )
             .child(
-                div()
-                    .id("create-template")
-                    .a11y_button(create.text)
-                    .a11y_language(create.locale)
-                    .h(px(28.))
-                    .px_3()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .rounded(radius::FULL)
-                    .border_1()
-                    .border_color(colors.input)
-                    .bg(colors.background)
-                    .shadow_xs()
-                    .text_xs()
-                    .font_weight(crate::ui::theme::MEDIUM)
-                    .cursor_pointer()
-                    .hover(|style| style.bg(colors.accent))
-                    .on_click(cx.listener(|this, _, _, cx| this.create(cx)))
+                Button::new("create-template", ButtonVariant::Outline, &colors)
                     .child(icon("PlusIcon", 16., colors.foreground))
-                    .child(create.text),
+                    .label(create.text)
+                    .a11y_language(create.locale)
+                    .on_click(cx.listener(|this, _, _, cx| this.create(cx))),
             )
             .into_any_element()
     }
@@ -1930,30 +1926,14 @@ impl TemplatesView {
                                             ),
                                     )
                                     .child(
-                                        div()
-                                            .id("improve-format")
-                                            .flex_shrink_0()
-                                            .h(px(28.))
-                                            .px_3()
-                                            .flex()
-                                            .items_center()
-                                            .gap_2()
-                                            .rounded(radius::FULL)
-                                            .border_1()
-                                            .border_color(colors.input)
-                                            .bg(colors.background)
-                                            .shadow_xs()
-                                            .text_xs()
-                                            .font_weight(crate::ui::theme::MEDIUM)
-                                            .cursor_pointer()
-                                            .hover(|style| style.bg(colors.accent))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                if !account::is_pro(cx) {
-                                                    this.notify_pro(cx);
-                                                }
-                                            }))
-                                            .child(icon("MagicWand01Icon", 16., colors.foreground))
-                                            .child(crate::i18n::t("Improve with examples", cx)),
+                                        Button::new("improve-format", ButtonVariant::Outline, &colors)
+.child(icon("MagicWand01Icon", 16., colors.foreground))
+.label(crate::i18n::t("Improve with examples", cx))
+.on_click(cx.listener(|this, _, _, cx| {
+if !account::is_pro(cx) {
+this.notify_pro(cx);
+}
+})),
                                     ),
                             )
                             .child(

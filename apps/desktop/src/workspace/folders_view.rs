@@ -33,7 +33,6 @@ use crate::{
 pub enum FoldersEvent {
     Back,
     SignIn,
-    HasFolders(bool),
     Navigate(crate::workspace::navigation::Route),
     OpenNote(desktop_runtime::SessionId),
     NewNote(Arc<str>),
@@ -331,9 +330,6 @@ impl FoldersView {
     }
 
     fn apply_library(&mut self, library: Library, cx: &mut Context<Self>) {
-        if library.paths.is_empty() != self.library.paths.is_empty() {
-            cx.emit(FoldersEvent::HasFolders(!library.paths.is_empty()));
-        }
         self.icon_overrides
             .retain(|path, icon| library.icon(path) != *icon);
         self.library = Arc::new(library);
@@ -1635,6 +1631,14 @@ impl FoldersView {
 
     pub(super) fn creating(&self) -> bool {
         matches!(self.dialog, Some(Dialog::Create { .. }))
+    }
+
+    pub(super) fn close_folder_menu(&mut self, cx: &mut Context<Self>) -> bool {
+        let open = self.folder_menu.take().is_some();
+        if open {
+            cx.notify();
+        }
+        open
     }
 
     fn render_dialog(

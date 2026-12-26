@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { z } from "zod";
 
 import { Check, Copy } from "@anlg/ui/components/icons";
+import { buttonVariants } from "@anlg/ui/components/ui/button";
 import { cn } from "@anlg/utils";
 
 import {
@@ -91,10 +92,7 @@ function Component() {
         <div className="flex flex-col gap-4">
           <button
             onClick={handleDeeplink}
-            className={cn([
-              "flex h-12 w-full cursor-pointer items-center justify-center text-base font-medium transition-transform",
-              "rounded-full bg-linear-to-t from-stone-600 to-stone-500 text-white shadow-md hover:scale-[102%] hover:shadow-lg active:scale-[98%]",
-            ])}
+            className={buttonVariants({ size: "lg" })}
           >
             Open Anarlog
           </button>
@@ -102,18 +100,20 @@ function Component() {
           <button
             onClick={handleCopy}
             className={cn([
-              "flex w-full cursor-pointer flex-col items-center gap-3 p-4 text-left transition-[scale,background-color]",
-              "rounded-lg border border-stone-100 bg-stone-50 hover:bg-stone-100 active:scale-[99%]",
+              "group flex w-full cursor-pointer flex-col items-center gap-3 p-4 text-center",
+              "border-border-subtle bg-surface-subtle rounded-2xl border",
+              "focus-visible:outline-brand-dark focus-visible:outline-2 focus-visible:outline-offset-2",
             ])}
           >
             <p className="text-sm text-stone-500">
               Button not working? Copy the link instead
             </p>
             <span
-              className={cn([
-                "flex h-10 w-full items-center justify-center gap-2 text-sm font-medium",
-                "rounded-full bg-linear-to-t from-neutral-200 to-neutral-100 text-neutral-900 shadow-xs",
-              ])}
+              className={buttonVariants({
+                variant: "outline",
+                size: "lg",
+                className: "group-hover:bg-surface-subtle w-full",
+              })}
             >
               {copied ? (
                 <>

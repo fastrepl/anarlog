@@ -1,20 +1,24 @@
 use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
     rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
 
 use gpui::{
-    Animation, AnimationExt, AnyWindowHandle, App, AppContext, Background, BoxShadow, Context,
-    ElementId, Entity, FontWeight, Global, HoverListenerMode, Hsla, InteractiveElement,
-    IntoElement, ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement, Styled,
-    Task, Transformation, WeakEntity, Window, div, ease_out_quint, linear_color_stop,
-    linear_gradient, percentage, point, prelude::FluentBuilder, px, relative, rgb, svg,
+    Animation, AnimationExt, AnyElement, AnyWindowHandle, App, AppContext, Background, Bounds,
+    BoxShadow, Context, ElementId, Entity, FontWeight, Global, HoverListenerMode, Hsla,
+    InteractiveElement, IntoElement, ParentElement, Pixels, Render, SharedString,
+    StatefulInteractiveElement, Styled, Task, TextRun, WeakEntity, Window, WindowId, canvas, div,
+    ease_out_quint, linear_color_stop, linear_gradient, point, prelude::FluentBuilder, px,
+    relative, rgb, size, svg,
 };
 
 use crate::ui::a11y::Accessible;
-use crate::ui::components::floating;
+use crate::ui::components::{BUTTON_HEIGHT, floating};
 use crate::ui::theme::{MEDIUM, Theme, radius, system_font, theme};
+use crate::ui::wrapped_text::wrapped_text;
 
 const SUCCESS: Duration = Duration::from_millis(3_000);
 const INFO: Duration = Duration::from_millis(4_000);
@@ -25,12 +29,18 @@ const EXIT: Duration = Duration::from_millis(220);
 const VISIBLE: usize = 4;
 const STACK_OFFSET: f32 = 10.;
 const STACK_SCALE_STEP: f32 = 0.035;
-const WIDTH: f32 = 320.;
+const WIDTH: Pixels = px(320.);
+const COLLAPSIBLE_WIDTH: Pixels = px(384.);
 const EDGE: Pixels = px(16.);
-const PADDING: Pixels = px(8.);
 const GAP: Pixels = px(8.);
-const ICON: Pixels = px(16.);
-const BUTTON_HEIGHT: Pixels = px(28.);
+const INSET: Pixels = px(16.);
+const BUTTON_PADDING: Pixels = px(10.);
+const CLOSE_SIZE: Pixels = px(32.);
+const TINT: f32 = 0.08;
+const TINT_HEIGHT: Pixels = px(48.);
+const DOT: Pixels = px(2.);
+const HEADROOM: Pixels = px(160.);
+const FOOTPRINT: Pixels = px(108.);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
@@ -42,6 +52,7 @@ pub enum Tone {
 
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 type TimeoutHandler = Rc<dyn Fn(&mut App)>;
+type CountdownHandler = Rc<dyn Fn(bool, &mut App)>;
 
 #[derive(Clone)]
 struct ToastAction {
@@ -61,7 +72,7 @@ struct Countdown {
     automatic: bool,
     duration: Duration,
     label: Rc<dyn Fn(u64) -> (String, &'static str)>,
-    handler: TimeoutHandler,
+    handler: CountdownHandler,
 }
 
 #[derive(Clone)]
@@ -179,7 +190,7 @@ impl Toast {
                 automatic: false,
                 duration,
                 label: Rc::new(counting),
-                handler: Rc::new(handler),
+                handler: Rc::new(move |_, cx| handler(cx)),
             }),
         });
         self
@@ -189,7 +200,7 @@ impl Toast {
         mut self,
         duration: Duration,
         counting: impl Fn(u64) -> (String, &'static str) + 'static,
-        handler: impl Fn(&mut App) + 'static,
+        handler: impl Fn(bool, &mut App) + 'static,
     ) -> Self {
         self.duration = None;
         self.action = Some(ToastAction {
@@ -287,6 +298,7 @@ pub struct Toasts {
     items: Vec<Item>,
     hovered: bool,
     hidden: bool,
+    covered: HashSet<SharedString>,
     ticker: Option<Task<()>>,
 }
 
@@ -299,6 +311,71 @@ struct WindowStacks(Vec<(AnyWindowHandle, WeakEntity<Toasts>)>);
 
 impl Global for WindowStacks {}
 
+#[derive(Default)]
+struct KeptClear(RefCell<HashMap<WindowId, Kept>>);
+
+#[derive(Default)]
+struct Kept {
+    controls: Vec<Bounds<Pixels>>,
+    side_panel: Option<Bounds<Pixels>>,
+}
+
+impl Global for KeptClear {}
+
+#[derive(Default)]
+struct Covered(RefCell<HashMap<WindowId, HashSet<SharedString>>>);
+
+impl Global for Covered {}
+
+pub fn stands_in_for(id: impl Into<SharedString>) -> impl IntoElement {
+    let id = id.into();
+    canvas(
+        move |bounds, window, cx| {
+            if bounds.intersect(&window.content_mask().bounds) == bounds
+                && let Some(covered) = cx.try_global::<Covered>()
+            {
+                covered
+                    .0
+                    .borrow_mut()
+                    .entry(window.window_handle().window_id())
+                    .or_default()
+                    .insert(id);
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+}
+
+pub fn keep_clear() -> impl IntoElement {
+    keep(|kept, bounds| kept.controls.push(bounds))
+}
+
+pub fn keep_beside() -> impl IntoElement {
+    keep(|kept, bounds| kept.side_panel = Some(bounds))
+}
+
+fn keep(record: impl FnOnce(&mut Kept, Bounds<Pixels>) + 'static) -> impl IntoElement {
+    canvas(
+        move |bounds, window, cx| {
+            let bounds = bounds.intersect(&window.content_mask().bounds);
+            if !bounds.is_empty()
+                && let Some(kept) = cx.try_global::<KeptClear>()
+            {
+                let mut kept = kept.0.borrow_mut();
+                record(
+                    kept.entry(window.window_handle().window_id()).or_default(),
+                    bounds,
+                );
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+}
+
 pub fn install(cx: &mut App) -> Entity<Toasts> {
     let toasts = stack(cx);
     cx.set_global(ToastStore(toasts.clone()));
@@ -306,10 +383,13 @@ pub fn install(cx: &mut App) -> Entity<Toasts> {
 }
 
 pub fn stack(cx: &mut App) -> Entity<Toasts> {
+    cx.default_global::<KeptClear>();
+    cx.default_global::<Covered>();
     cx.new(|_| Toasts {
         items: Vec::new(),
         hovered: false,
         hidden: false,
+        covered: HashSet::new(),
         ticker: None,
     })
 }
@@ -363,6 +443,18 @@ pub fn dismiss(id: &str, cx: &mut App) {
     });
 }
 
+pub(crate) fn relabel(id: &str, message: impl Into<Localized>, cx: &mut App) {
+    let Some(store) = cx.try_global::<ToastStore>().map(|store| store.0.clone()) else {
+        return;
+    };
+    store.update(cx, |toasts, cx| {
+        if let Some(item) = toasts.items.iter_mut().find(|item| item.toast.id == id) {
+            (item.toast.message, item.toast.locale) = message.into().parts();
+            cx.notify();
+        }
+    });
+}
+
 pub fn error(message: impl Into<SharedString>, cx: &mut App) {
     let message = message.into();
     show(Toast::error(message.clone()).id(message), cx);
@@ -376,6 +468,50 @@ pub fn success(message: impl Into<SharedString>, cx: &mut App) {
 pub fn info(message: impl Into<SharedString>, cx: &mut App) {
     let message = message.into();
     show(Toast::info(message.clone()).id(message), cx);
+}
+
+pub struct Localized {
+    text: SharedString,
+    locale: &'static str,
+}
+
+impl Localized {
+    pub fn parts(self) -> (SharedString, &'static str) {
+        (self.text, self.locale)
+    }
+}
+
+impl From<crate::i18n::LocalizedText> for Localized {
+    fn from(message: crate::i18n::LocalizedText) -> Self {
+        Self {
+            text: message.text.into(),
+            locale: message.locale,
+        }
+    }
+}
+
+impl From<(String, &'static str)> for Localized {
+    fn from((text, locale): (String, &'static str)) -> Self {
+        Self {
+            text: text.into(),
+            locale,
+        }
+    }
+}
+
+pub fn localized_error(message: impl Into<Localized>, cx: &mut App) {
+    let (text, locale) = message.into().parts();
+    show(Toast::error(text.clone()).id(text).locale(locale), cx);
+}
+
+pub fn localized_success(message: impl Into<Localized>, cx: &mut App) {
+    let (text, locale) = message.into().parts();
+    show(Toast::success(text.clone()).id(text).locale(locale), cx);
+}
+
+pub fn localized_info(message: impl Into<Localized>, cx: &mut App) {
+    let (text, locale) = message.into().parts();
+    show(Toast::info(text.clone()).id(text).locale(locale), cx);
 }
 
 impl Toasts {
@@ -411,14 +547,14 @@ impl Toasts {
         let front = self
             .items
             .iter()
-            .rfind(|item| item.leaving.is_none())
+            .rfind(|item| self.on_screen(item))
             .map(|item| item.toast.id.clone());
         self.items.retain(|item| {
             !item.automatic() || (!self.hidden && Some(&item.toast.id) == front.as_ref())
         });
         let held = self.hovered || self.hidden;
         let live = (0..self.items.len())
-            .filter(|&index| self.items[index].leaving.is_none())
+            .filter(|&index| self.on_screen(&self.items[index]))
             .collect::<Vec<_>>();
         let shown = &live[live.len().saturating_sub(VISIBLE)..];
         let front = shown.last().copied();
@@ -436,6 +572,26 @@ impl Toasts {
                 None if run => item.deadline = item.remaining.map(|remaining| now + remaining),
                 _ => {}
             }
+        }
+    }
+
+    fn on_screen(&self, item: &Item) -> bool {
+        item.leaving.is_none() && !self.covered.contains(&item.toast.id)
+    }
+
+    fn cover(&mut self, covered: HashSet<SharedString>, now: Instant) {
+        self.covered = covered;
+        self.release_hover();
+        self.run_timers(now);
+    }
+
+    fn release_hover(&mut self) {
+        if !self
+            .items
+            .iter()
+            .any(|item| item.leaving.is_some() || self.on_screen(item))
+        {
+            self.hovered = false;
         }
     }
 
@@ -467,15 +623,12 @@ impl Toasts {
     }
 
     fn dismiss(&mut self, id: &str, now: Instant) -> bool {
-        if let Some(index) = self
-            .items
-            .iter()
-            .position(|item| item.toast.id == id && item.automatic())
-        {
+        if let Some(index) = self.items.iter().position(|item| {
+            item.toast.id == id && (item.automatic() || self.covered.contains(&item.toast.id))
+        }) {
             self.items.remove(index);
-            if self.items.is_empty() {
-                self.hovered = false;
-            }
+            self.release_hover();
+            self.run_timers(now);
             return true;
         }
         match self
@@ -514,7 +667,7 @@ impl Toasts {
     }
 
     fn expire_at(&mut self, now: Instant, automatic_now: Instant) -> Vec<TimeoutHandler> {
-        let mut timed_out = Vec::new();
+        let mut timed_out: Vec<TimeoutHandler> = Vec::new();
         for item in self
             .items
             .iter_mut()
@@ -536,7 +689,7 @@ impl Toasts {
                 } else {
                     item.leaving = Some(now);
                 }
-                timed_out.push(handler);
+                timed_out.push(Rc::new(move |cx| handler(false, cx)));
             } else if item.deadline.is_some_and(|deadline| deadline <= now) {
                 item.deadline = None;
                 item.remaining = Some(Duration::ZERO);
@@ -544,10 +697,15 @@ impl Toasts {
                 timed_out.extend(item.toast.on_timeout.clone());
             }
         }
-        self.items
-            .retain(|item| item.leaving.is_none_or(|left| now < left + EXIT));
-        if self.items.is_empty() {
-            self.hovered = false;
+        self.items.retain(|item| {
+            item.leaving
+                .is_none_or(|left| now < left + EXIT && !self.covered.contains(&item.toast.id))
+        });
+        if self.hovered {
+            self.release_hover();
+            if !self.hovered {
+                self.run_timers(now);
+            }
         }
         timed_out
     }
@@ -608,7 +766,7 @@ impl Toasts {
             }
             item.submitted = true;
             let handler = item.countdown().unwrap().handler.clone();
-            cx.defer(move |cx| handler(cx));
+            cx.defer(move |cx| handler(true, cx));
             cx.notify();
             return true;
         }
@@ -658,6 +816,16 @@ pub(crate) fn is_showing(id: &str, cx: &App) -> bool {
 }
 
 #[cfg(test)]
+pub(crate) fn message(id: &str, cx: &App) -> Option<String> {
+    let store = cx.try_global::<ToastStore>()?.0.read(cx);
+    let item = store
+        .items
+        .iter()
+        .find(|item| item.toast.id.as_ref() == id && item.leaving.is_none())?;
+    Some(item.toast.message.to_string())
+}
+
+#[cfg(test)]
 pub(crate) fn trigger_action(id: &str, window: &mut Window, cx: &mut App) -> bool {
     let Some(store) = cx.try_global::<ToastStore>().map(|store| store.0.clone()) else {
         return false;
@@ -689,42 +857,121 @@ pub(crate) fn trigger_action(id: &str, window: &mut Window, cx: &mut App) -> boo
     true
 }
 
-fn tone_icon(toast: &Toast, reduce_motion: bool, colors: &Theme) -> gpui::AnyElement {
-    let (path, color): (&'static str, Hsla) = match toast.tone {
-        _ if toast.loading => ("product/LoaderCircleIcon.svg", colors.muted_foreground),
-        Tone::Info => ("product/InfoIcon.svg", rgb(0x2b7fff).into()),
-        Tone::Success => ("product/CheckmarkCircle02Icon.svg", rgb(0x009966).into()),
-        Tone::Warning => ("product/TriangleAlertIcon.svg", rgb(0xe17100).into()),
-        Tone::Error => ("product/AlertCircleIcon.svg", colors.alert_foreground),
-    };
-    let icon = svg().path(path).size(ICON).flex_none().text_color(color);
-    if toast.loading && !reduce_motion {
-        icon.with_animation(
-            ElementId::Name(format!("toast-spinner-{}", toast.id).into()),
-            Animation::new(Duration::from_secs(1)).repeat(),
-            |icon, delta| icon.with_transformation(Transformation::rotate(percentage(delta))),
-        )
-        .into_any_element()
-    } else {
-        icon.into_any_element()
+fn tone_color(tone: Tone, colors: &Theme) -> Hsla {
+    match tone {
+        Tone::Info => rgb(0x2b7fff).into(),
+        Tone::Success => rgb(0x009966).into(),
+        Tone::Warning => rgb(0xe17100).into(),
+        Tone::Error => colors.alert_foreground,
     }
+}
+
+fn tint(tone: Tone, radius: Pixels, colors: &Theme) -> impl IntoElement {
+    let color = tone_color(tone, colors);
+    canvas(
+        |_, _, _| {},
+        move |bounds, (), window, cx| {
+            let reach = TINT_HEIGHT / bounds.size.height.max(px(1.));
+            let faded = TINT * (1. - 1. / reach).max(0.);
+            window.paint_quad(
+                gpui::fill(
+                    bounds,
+                    linear_gradient(
+                        180.,
+                        linear_color_stop(color.opacity(TINT), 0.),
+                        linear_color_stop(color.opacity(faded), reach.min(1.)),
+                    ),
+                )
+                .corner_radii(radius)
+                .corner_smoothing(cx.corner_smoothing()),
+            );
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
+fn split(filled: f32, fill: Hsla, rest: Hsla) -> Background {
+    linear_gradient(
+        90.,
+        linear_color_stop(fill, filled),
+        linear_color_stop(rest, filled),
+    )
+}
+
+fn dots(filled: f32, phase: f32, color: Hsla) -> impl IntoElement {
+    const THRESHOLDS: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+    canvas(
+        |_, _, _| {},
+        move |bounds, (), window, _| {
+            let radius = bounds.size.height / 2.;
+            let width = bounds.size.width * filled;
+            let columns = (width / DOT).ceil() as usize;
+            for row in 0..(bounds.size.height / DOT).ceil() as usize {
+                let y = DOT * row as f32;
+                let rise = (y + DOT / 2. - radius) / radius;
+                let inset = radius * (1. - (1. - rise * rise).max(0.).sqrt());
+                let end = width.min(bounds.size.width - inset);
+                for column in 0..columns {
+                    let x = DOT * column as f32;
+                    let along = column as f32 / columns as f32;
+                    let ripple = (along * 9. + row as f32 * 0.4 - phase).sin();
+                    let density = 0.95 - 0.45 * along + 0.12 * ripple;
+                    let threshold = (f32::from(THRESHOLDS[row % 4][column % 4]) + 0.5) / 16.;
+                    let (left, right) = (x.max(inset), (x + DOT).min(end));
+                    if threshold <= density && left < right {
+                        window.paint_quad(gpui::fill(
+                            Bounds::new(bounds.origin + point(left, y), size(right - left, DOT)),
+                            color,
+                        ));
+                    }
+                }
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
+fn text_width(
+    text: &SharedString,
+    font_size: Pixels,
+    weight: FontWeight,
+    window: &Window,
+    cx: &App,
+) -> Pixels {
+    let run = TextRun {
+        len: text.len(),
+        font: gpui::Font {
+            weight,
+            ..gpui::font(system_font(cx))
+        },
+        color: gpui::black(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    window
+        .text_system()
+        .shape_line(text.clone(), font_size, &[run], None)
+        .width()
+        .ceil()
 }
 
 fn button(
     id: SharedString,
     label: SharedString,
     primary: bool,
-    gauge: Option<f32>,
     ghost: bool,
     colors: &Theme,
 ) -> gpui::Stateful<gpui::Div> {
-    let button = div()
+    div()
         .id(id)
         .relative()
         .overflow_hidden()
         .h(BUTTON_HEIGHT)
         .min_w_0()
-        .px(px(10.))
+        .px(BUTTON_PADDING)
         .flex()
         .flex_none()
         .items_center()
@@ -736,43 +983,24 @@ fn button(
         .font_weight(MEDIUM)
         .whitespace_nowrap()
         .cursor_pointer()
-        .when(!ghost, |button| button.a11y_button(label.clone()))
-        .when_some(gauge, |button, left| {
-            button.child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left_0()
-                    .w(relative(left))
-                    .bg(colors.foreground.opacity(0.08)),
-            )
+        .text_color(if primary {
+            colors.primary_foreground
+        } else {
+            colors.secondary_foreground
         })
-        .child(
-            div()
-                .relative()
-                .when(primary, |label| {
-                    label.debug_selector(|| "toast-action-label".into())
-                })
-                .child(label),
-        );
-    if primary {
-        button.text_color(colors.primary_foreground)
-    } else {
-        let hover = colors.accent;
-        button
-            .bg(colors.secondary)
-            .text_color(colors.secondary_foreground)
-            .hover(move |style| style.bg(hover))
-    }
+        .when(!ghost, |button| button.a11y_button(label.clone()))
 }
 
-fn radius_for_buttons() -> Pixels {
-    BUTTON_HEIGHT / 2. + PADDING + floating::BORDER
+fn card_radius() -> Pixels {
+    BUTTON_HEIGHT / 2. + GAP + floating::BORDER
+}
+
+fn pill_radius() -> Pixels {
+    CLOSE_SIZE / 2. + GAP + floating::BORDER
 }
 
 impl Toasts {
-    fn shell(&self, item: &Item, depth: usize, peek: f32, colors: &Theme) -> gpui::AnyElement {
+    fn shell(&self, item: &Item, depth: usize, peek: f32, colors: &Theme) -> AnyElement {
         let toast = &item.toast;
         let offset = STACK_OFFSET * depth as f32;
         let inset = (depth as f32 * STACK_SCALE_STEP).min(0.12) / 2.;
@@ -788,10 +1016,11 @@ impl Toasts {
             .bottom(px(offset))
             .left(relative(inset))
             .right(relative(inset))
-            .rounded(radius_for_buttons())
+            .rounded(card_radius())
             .border(floating::BORDER)
             .border_color(colors.border)
             .bg(colors.popover)
+            .child(tint(toast.tone, card_radius() - floating::BORDER, colors))
             .into_any_element()
     }
 
@@ -801,7 +1030,7 @@ impl Toasts {
         now: Instant,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
+    ) -> AnyElement {
         let colors = theme(window);
         let reduce_motion = cx.reduce_motion();
         let toast = &item.toast;
@@ -849,7 +1078,11 @@ impl Toasts {
         let dismiss_text = toast
             .dismiss_label
             .unwrap_or_else(|| crate::i18n::t_resolved("Dismiss", cx));
-        let mut actions = Vec::new();
+        let room = window.viewport_size().width - EDGE * 2.;
+        let mut primary = None;
+        let mut dismiss = None;
+        let mut primary_width = Pixels::ZERO;
+        let mut dismiss_width = Pixels::ZERO;
         if let Some(action) = toast.action.clone() {
             let counting = item
                 .counting
@@ -887,21 +1120,22 @@ impl Toasts {
             let fill = move |opacity: f32| -> Background {
                 let fill = colors.primary.opacity(opacity);
                 match filled {
-                    Some(filled) => linear_gradient(
-                        90.,
-                        linear_color_stop(fill, filled),
-                        linear_color_stop(colors.muted_foreground, filled),
-                    ),
+                    Some(filled) => split(filled, fill, colors.muted_foreground),
                     None => fill.into(),
                 }
             };
+            primary_width = text_width(&label, px(12.), MEDIUM, window, cx) + BUTTON_PADDING * 2.;
             let button = button(
                 format!("toast-action-{id}").into(),
-                label,
+                label.clone(),
                 true,
-                None,
                 ghost,
                 &colors,
+            )
+            .child(
+                div()
+                    .debug_selector(|| "toast-action-label".into())
+                    .child(label),
             )
             .when(item.automatic(), |button| {
                 button.debug_selector(|| "record-countdown".into())
@@ -911,7 +1145,7 @@ impl Toasts {
             .when_some(locale.filter(|_| !ghost), |button, locale| {
                 button.a11y_language(locale)
             });
-            actions.push(match action.press {
+            primary = Some(match action.press {
                 Press::Run(handler) => button
                     .when(!ghost, |button| {
                         button.on_click(run(id.clone(), Some(handler), toast.action_dismisses))
@@ -931,27 +1165,55 @@ impl Toasts {
             });
         }
         if dismiss_button {
+            let label = SharedString::from(dismiss_text.text);
             let seconds = timer.map(|(remaining, total)| {
                 let digits = total.as_secs().max(1).to_string().len();
-                (remaining.as_millis().div_ceil(1_000), digits)
+                let seconds = SharedString::from(remaining.as_millis().div_ceil(1_000).to_string());
+                let width =
+                    text_width(&seconds, px(12.), MEDIUM, window, cx).max(px(7. * digits as f32));
+                (seconds, width)
             });
-            actions.push(
+            dismiss_width = text_width(&label, px(12.), MEDIUM, window, cx)
+                + BUTTON_PADDING * 2.
+                + seconds
+                    .as_ref()
+                    .map_or(Pixels::ZERO, |(_, width)| px(4.) + *width);
+            let rest = colors.secondary;
+            let hovered = rest.blend(colors.foreground.opacity(0.05));
+            let gauge = timer.map(left);
+            let fill = move |rest: Hsla| -> Background {
+                match gauge {
+                    Some(gauge) => split(gauge, rest.blend(colors.foreground.opacity(0.08)), rest),
+                    None => rest.into(),
+                }
+            };
+            dismiss = Some(
                 button(
                     format!("toast-dismiss-{id}").into(),
-                    dismiss_text.text.into(),
+                    label.clone(),
                     false,
-                    timer.map(left),
                     ghost,
                     &colors,
                 )
+                .bg(fill(rest))
+                .hover(move |style| style.bg(fill(hovered)))
+                .when_some(timer, |button, timer| {
+                    let phase = if reduce_motion {
+                        0.
+                    } else {
+                        timer.0.as_secs_f32() * -2.
+                    };
+                    button.child(dots(left(timer), phase, colors.foreground.opacity(0.15)))
+                })
+                .child(div().relative().child(label))
                 .when(!ghost, |button| button.a11y_language(dismiss_text.locale))
-                .when_some(seconds, |button, (seconds, digits)| {
+                .when_some(seconds, |button, (seconds, width)| {
                     button.child(
                         div()
                             .relative()
-                            .min_w(px(7. * digits as f32))
+                            .w(width)
                             .text_color(colors.muted_foreground)
-                            .child(seconds.to_string()),
+                            .child(seconds),
                     )
                 })
                 .when(!item.automatic(), |button| {
@@ -985,7 +1247,7 @@ impl Toasts {
         let close = corner_dismiss.then(|| {
             div()
                 .id(SharedString::from(format!("toast-close-{id}")))
-                .size(px(32.))
+                .size(CLOSE_SIZE)
                 .flex_none()
                 .flex()
                 .items_center()
@@ -1004,83 +1266,146 @@ impl Toasts {
                 .child(
                     svg()
                         .path("product/XIcon.svg")
-                        .size(ICON)
+                        .size(px(16.))
                         .text_color(colors.muted_foreground),
                 )
                 .when(!ghost, |button| {
                     button.on_click(run(id.clone(), toast.on_dismiss.clone(), true))
                 })
         });
+        let title_width = (!toast.message.contains('\n'))
+            .then(|| text_width(&toast.message, px(14.), FontWeight::SEMIBOLD, window, cx));
         let message = div()
-            .flex_1()
             .min_w_0()
             .text_size(px(14.))
             .line_height(px(20.))
             .font_weight(FontWeight::SEMIBOLD)
-            .child(toast.message.clone());
-        let lead = div()
-            .flex()
-            .items_center()
-            .gap(GAP)
-            .min_w_0()
-            .child(tone_icon(toast, reduce_motion, &colors))
-            .child(message)
-            .children(close);
-        let actions = (!actions.is_empty()).then(|| {
-            div()
-                .flex()
-                .flex_wrap()
-                .max_w_full()
-                .items_center()
-                .gap(GAP)
-                .children(actions)
-        });
-        let width = (window.viewport_size().width - px(32.)).min(px(WIDTH));
+            .child(wrapped_text(toast.message.clone()));
+        let frame = (INSET + floating::BORDER) + (GAP + floating::BORDER);
+        let mut radius = card_radius();
         let body = if layout_card {
+            let room_beside = GAP + primary_width;
+            let widest = COLLAPSIBLE_WIDTH.min(room);
+            let one_line = title_width
+                .map(|title| frame + title + room_beside)
+                .filter(|wanted| *wanted <= widest);
+            let width = if primary.is_some() {
+                one_line.map_or(widest, |wanted| wanted.max(WIDTH.min(room)))
+            } else {
+                WIDTH.min(room)
+            };
+            let beside_width = if primary.is_some() && (one_line.is_some() || !expanded) {
+                room_beside
+            } else {
+                GAP
+            };
+            if !expanded {
+                radius = pill_radius();
+            }
+            let (beside, below) = if expanded {
+                (None, primary)
+            } else {
+                (primary, None)
+            };
             div()
-                .w(width)
+                .w(width - floating::BORDER * 2.)
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(GAP)
-                        .p(PADDING)
-                        .when(item.has_details(), |header| header.cursor_pointer())
-                        .child(lead.flex_1()),
+                        .p(GAP)
+                        .pl(INSET)
+                        .cursor_pointer()
+                        .child(message.flex_1().py(px(6.)))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .justify_end()
+                                .w(beside_width)
+                                .children(beside),
+                        ),
                 )
-                .when(expanded || actions.is_some(), |card| {
+                .when(expanded, |card| {
                     card.child(
                         div()
+                            .mt(-GAP)
+                            .px(INSET)
+                            .pb(INSET)
                             .flex()
                             .flex_col()
                             .gap(GAP)
-                            .px(PADDING)
-                            .pb(PADDING)
-                            .when_some(
-                                toast.description.clone().filter(|_| expanded),
-                                |details, description| {
-                                    details.child(
-                                        div()
-                                            .text_size(px(14.))
-                                            .line_height(px(20.))
-                                            .text_color(colors.muted_foreground)
-                                            .child(description),
-                                    )
-                                },
-                            )
-                            .children(actions),
+                            .children(toast.description.clone().map(|description| {
+                                div()
+                                    .text_size(px(14.))
+                                    .line_height(px(20.))
+                                    .text_color(colors.muted_foreground)
+                                    .child(wrapped_text(description))
+                            }))
+                            .when(below.is_some() || dismiss.is_some(), |details| {
+                                details.child(
+                                    div()
+                                        .flex()
+                                        .flex_wrap()
+                                        .items_center()
+                                        .gap(GAP)
+                                        .children(below)
+                                        .children(dismiss),
+                                )
+                            }),
                     )
                 })
         } else {
-            div()
-                .max_w(width)
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap(GAP)
-                .p(PADDING)
-                .child(lead.flex_auto())
-                .children(actions)
+            let widths = [
+                primary.is_some().then(|| GAP + primary_width),
+                dismiss.is_some().then(|| GAP + dismiss_width),
+                close.is_some().then_some(CLOSE_SIZE),
+            ];
+            let trailing = widths
+                .into_iter()
+                .flatten()
+                .fold(Pixels::ZERO, |a, b| a + b);
+            let width = WIDTH.min(room);
+            if title_width.is_some_and(|title| frame + title + trailing <= width) {
+                if close.is_some() {
+                    radius = pill_radius();
+                }
+                div()
+                    .flex()
+                    .items_center()
+                    .p(GAP)
+                    .pl(INSET)
+                    .whitespace_nowrap()
+                    .child(message.flex_none().when(
+                        primary.is_none() && dismiss.is_none() && close.is_none(),
+                        |message| message.py(px(4.)).pr(GAP),
+                    ))
+                    .children(primary.map(|button| div().pl(GAP).child(button)))
+                    .children(dismiss.map(|button| div().pl(GAP).child(button)))
+                    .children(close)
+            } else {
+                div()
+                    .w(width - floating::BORDER * 2.)
+                    .px(INSET)
+                    .pt(px(14.))
+                    .pb(INSET)
+                    .flex()
+                    .flex_col()
+                    .gap(GAP)
+                    .child(message)
+                    .when(trailing > Pixels::ZERO, |body| {
+                        body.child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap(GAP)
+                                .children(primary)
+                                .children(dismiss)
+                                .children(close.map(|close| close.ml(-GAP).my(px(-2.)))),
+                        )
+                    })
+            }
         };
         let card = div()
             .id(SharedString::from(format!("toast-{id}")))
@@ -1097,14 +1422,15 @@ impl Toasts {
             })
             .relative()
             .overflow_hidden()
-            .rounded(radius_for_buttons())
+            .rounded(radius)
             .border(floating::BORDER)
             .border_color(colors.border)
             .bg(colors.popover)
             .text_color(colors.popover_foreground)
             .shadow(toast_shadow(window))
             .when(!ghost, |card| card.on_click(toggle))
-            .child(body);
+            .child(tint(toast.tone, radius - floating::BORDER, &colors))
+            .child(div().relative().child(body));
         let wrapper = div().relative().flex().justify_end().child(card);
         if reduce_motion {
             return wrapper
@@ -1166,7 +1492,10 @@ fn toast_shadow(window: &Window) -> Vec<BoxShadow> {
 impl Render for Toasts {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = Instant::now();
-        if let Some(item) = self.items.last_mut()
+        if let Some(item) = self
+            .items
+            .iter_mut()
+            .rfind(|item| !self.covered.contains(&item.toast.id))
             && item.automatic()
             && item.leaving.is_none()
             && item.counting.is_none()
@@ -1175,15 +1504,13 @@ impl Render for Toasts {
             self.watch(cx);
         }
         let colors = theme(window);
-        if self
-            .items
-            .iter()
-            .any(|item| item.deadline.is_some() || item.counting.is_some())
-        {
+        if self.items.iter().any(|item| {
+            self.on_screen(item) && (item.deadline.is_some() || item.counting.is_some())
+        }) {
             window.request_animation_frame();
         }
         let live = (0..self.items.len())
-            .filter(|&index| self.items[index].leaving.is_none())
+            .filter(|&index| self.on_screen(&self.items[index]))
             .collect::<Vec<_>>();
         let visible = &live[live.len().saturating_sub(VISIBLE)..];
         let first = visible.first().copied().unwrap_or(0);
@@ -1225,13 +1552,10 @@ impl Render for Toasts {
                 .child(self.card(&self.items[index], now, window, cx))
                 .into_any_element()
         }));
-        div()
-            .absolute()
-            .right(EDGE)
-            .bottom(EDGE)
-            .font_family(system_font(cx))
-            .when(!cards.is_empty(), |root| {
-                root.child(
+        let stack = (!cards.is_empty()).then(|| {
+            div()
+                .font_family(system_font(cx))
+                .child(
                     div()
                         .id("toast-stack")
                         .relative()
@@ -1251,19 +1575,99 @@ impl Render for Toasts {
                         }))
                         .children(cards),
                 )
-            })
+                .into_any_element()
+        });
+        let toasts = cx.entity();
+        canvas(
+            move |bounds, window, cx| {
+                let window_id = window.window_handle().window_id();
+                let kept = cx
+                    .global::<KeptClear>()
+                    .0
+                    .borrow_mut()
+                    .remove(&window_id)
+                    .unwrap_or_default();
+                let covered = cx
+                    .global::<Covered>()
+                    .0
+                    .borrow_mut()
+                    .remove(&window_id)
+                    .unwrap_or_default();
+                if toasts.read(cx).covered != covered {
+                    cx.defer(move |cx| {
+                        toasts.update(cx, |toasts, cx| {
+                            toasts.cover(covered, Instant::now());
+                            toasts.watch(cx);
+                            cx.notify();
+                        })
+                    });
+                }
+                stack.map(|mut stack| {
+                    let area = resting_area(bounds, &kept);
+                    let corner = area.bottom_right() - point(EDGE, bottom_gap(area, kept.controls));
+                    let size = stack.layout_as_root(gpui::AvailableSpace::min_size(), window, cx);
+                    stack.prepaint_at(corner - point(size.width, size.height), window, cx);
+                    stack
+                })
+            },
+            |_, stack, window, cx| {
+                if let Some(mut stack) = stack {
+                    stack.paint(window, cx);
+                }
+            },
+        )
+        .absolute()
+        .inset_0()
     }
+}
+
+fn resting_area(area: Bounds<Pixels>, kept: &Kept) -> Bounds<Pixels> {
+    kept.side_panel
+        .map(|panel| Bounds::from_corners(area.origin, point(panel.left(), area.bottom())))
+        .filter(|beside| {
+            beside.size.width >= COLLAPSIBLE_WIDTH + EDGE * 2.
+                && bottom_gap(*beside, kept.controls.clone()) == EDGE
+        })
+        .unwrap_or(area)
+}
+
+fn bottom_gap(area: Bounds<Pixels>, mut kept: Vec<Bounds<Pixels>>) -> Pixels {
+    let reach = area.right() - EDGE - COLLAPSIBLE_WIDTH;
+    kept.retain(|kept| {
+        kept.right() > reach && kept.left() < area.right() && kept.top() < area.bottom()
+    });
+    kept.sort_by(|a, b| f32::from(b.bottom()).total_cmp(&f32::from(a.bottom())));
+    kept.into_iter()
+        .fold(EDGE, |gap, kept| {
+            if kept.bottom() > area.bottom() - gap - FOOTPRINT {
+                gap.max(area.bottom() - kept.top() + GAP)
+            } else {
+                gap
+            }
+        })
+        .min((area.size.height - HEADROOM).max(EDGE))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    struct ToastHost {
+        toasts: Entity<Toasts>,
+    }
+
+    impl Render for ToastHost {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(self.toasts.clone())
+        }
+    }
+
     fn store() -> Toasts {
         Toasts {
             items: Vec::new(),
             hovered: false,
             hidden: false,
+            covered: HashSet::new(),
             ticker: None,
         }
     }
@@ -1380,6 +1784,25 @@ mod tests {
         toasts.insert(Toast::success("Copied").id("copied"), at(64));
         toasts.expire(at(67));
         assert!(showing(&toasts).is_empty());
+    }
+
+    #[gpui::test]
+    fn closing_the_last_toast_on_screen_restarts_the_timers_beside_a_covered_one(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let start = cx.executor().now();
+        let at = |seconds: u64| start + Duration::from_secs(seconds);
+        let mut toasts = store();
+        toasts.insert(Toast::warning("Transcription stopped").id("retry"), start);
+        toasts.insert(Toast::info("Saved").id("saved"), start);
+        toasts.cover(HashSet::from(["retry".into()]), start);
+        toasts.hover(true, at(1));
+        assert!(toasts.dismiss("saved", at(1)));
+        toasts.expire(at(2));
+        toasts.insert(Toast::info("Copied").id("copied"), at(2));
+        toasts.expire(at(7));
+        assert!(!toasts.showing("copied"));
+        assert!(!toasts.showing("retry"));
     }
 
     #[gpui::test]
@@ -1550,23 +1973,65 @@ mod tests {
     }
 
     #[test]
+    fn a_toast_announces_a_translation_only_when_its_whole_message_is_translated() {
+        use anlg_camera_watermark_core::{CameraApp, CameraGuidance, CameraGuidanceKind};
+        use gpui::{Role, size};
+
+        use crate::i18n::LocalizedText;
+        use crate::meeting::{camera, live::join_sentences};
+
+        let window = crate::ui::a11y::TestA11yWindow::open(
+            size(px(800.), px(600.)),
+            |cx| cx.set_global(crate::i18n::LocaleState::default()),
+            |_, cx| ToastHost {
+                toasts: install(cx),
+            },
+        );
+        let announced = |role, text: &str| {
+            let tree = window.draw_tree();
+            tree.find(role, text).raw().language().map(str::to_owned)
+        };
+
+        let guidance = CameraGuidance {
+            session_id: "s1".into(),
+            kind: CameraGuidanceKind::PickCamera,
+            app: CameraApp::Zoom,
+        };
+        for locale in ["ru", "ko"] {
+            window.set_locale(locale);
+            window.update_view(|_, _, cx| camera::show_guidance_toast(&guidance, cx));
+            let (text, language) = camera::guidance_message_for_locale(&guidance, locale);
+            assert_eq!(announced(Role::Status, &text).as_deref(), Some(language));
+        }
+        assert_eq!(camera::guidance_message_for_locale(&guidance, "ru").1, "ru");
+
+        let korean = LocalizedText {
+            text: "합성 문장.",
+            locale: "ko",
+        };
+        let english = LocalizedText::english("Synthetic sentence.");
+        for (first, second, language) in [
+            (korean, korean, "ko"),
+            (korean, english, "en"),
+            (english, korean, "en"),
+        ] {
+            let notice = join_sentences(first, second);
+            window.update_view(|_, _, cx| localized_info(notice.clone(), cx));
+            assert_eq!(
+                announced(Role::Status, &notice.0).as_deref(),
+                Some(language)
+            );
+        }
+    }
+
+    #[test]
     fn interrupted_recovery_toast_only_exposes_discard_action_and_closes_when_activated() {
         use std::sync::{
             Arc,
             atomic::{AtomicBool, Ordering},
         };
 
-        use gpui::{Entity, Role, size};
-
-        struct ToastHost {
-            toasts: Entity<Toasts>,
-        }
-
-        impl Render for ToastHost {
-            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-                div().size_full().child(self.toasts.clone())
-            }
-        }
+        use gpui::{Role, size};
 
         let discarded = Arc::new(AtomicBool::new(false));
         let capture = crate::meeting::recovery::InterruptedCapture {
@@ -1611,10 +2076,16 @@ mod tests {
                 .all(|item| item.remaining(Instant::now()).is_none())),
             "recovery toast must stay sticky without an auto-dismiss timer"
         );
-        let discard = tree.find(Role::Button, "Discard");
-        assert!(discard.clickable());
+        window.update_view(|host, _, cx| {
+            host.toasts.update(cx, |toasts, cx| {
+                toasts.items[0].expanded = false;
+                cx.notify();
+            })
+        });
+        let discard = window.draw_tree().find(Role::Button, "Discard").id;
+        assert!(window.draw_tree().find(Role::Button, "Discard").clickable());
 
-        window.press(discard.id);
+        window.press(discard);
         assert!(
             discarded.load(Ordering::SeqCst),
             "activating Discard must run the discard handler"
@@ -1628,5 +2099,27 @@ mod tests {
         window.platform.dispatcher.run_until_parked();
         let after = window.draw_tree();
         assert!(after.try_find(Role::Button, "Discard").is_none());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_right_to_left_title_shows_every_word_in_a_narrow_toast() {
+        const TITLE: &str = "عنوان تجريبي طويل يحتاج إلى أكثر من سطر واحد داخل إشعار ضيق.";
+        for description in [None, Some("وصف تجريبي.")] {
+            crate::ui::wrapped_text::tests::assert_drawn_whole(
+                TITLE,
+                |cx| gpui::Font {
+                    weight: FontWeight::SEMIBOLD,
+                    ..gpui::font(system_font(cx))
+                },
+                move |_, cx| {
+                    let toasts = stack(cx);
+                    let mut toast = Toast::error(TITLE);
+                    toast.description = description.map(Into::into);
+                    show_in(&toasts, toast, cx);
+                    toasts.into_any_element()
+                },
+            );
+        }
     }
 }

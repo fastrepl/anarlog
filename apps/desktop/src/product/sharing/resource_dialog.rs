@@ -708,31 +708,22 @@ impl ResourceShareDialog {
                 let id = guest.id.clone();
                 let pending = self.pending == Some(Pending::Revoke(id.clone()));
                 row(guest.email.to_string().into()).child(
-                    div()
-                        .id(SharedString::from(format!("resource-guest-{id}")))
-                        .h(px(28.))
-                        .px_3()
-                        .flex()
-                        .items_center()
-                        .rounded(radius::FULL)
-                        .text_xs()
-                        .font_weight(crate::ui::theme::MEDIUM)
-                        .when_else(
-                            pending,
-                            |b| b.opacity(0.5),
-                            |b| {
-                                b.cursor_pointer().hover(|s| s.bg(colors.accent)).on_click(
-                                    cx.listener(move |this, _, _, cx| {
-                                        this.run(
-                                            Pending::Revoke(id.clone()),
-                                            ResourceCommand::Revoke(id.clone()),
-                                            cx,
-                                        )
-                                    }),
-                                )
-                            },
-                        )
-                        .child(i18n::t("Remove", cx)),
+                    Button::new(
+                        SharedString::from(format!("resource-guest-{id}")),
+                        ButtonVariant::Ghost,
+                        &colors,
+                    )
+                    .disabled(pending)
+                    .when(!pending, |b| {
+                        b.on_click(cx.listener(move |this, _, _, cx| {
+                            this.run(
+                                Pending::Revoke(id.clone()),
+                                ResourceCommand::Revoke(id.clone()),
+                                cx,
+                            )
+                        }))
+                    })
+                    .label(i18n::t("Remove", cx)),
                 )
             }))
     }
@@ -751,34 +742,20 @@ impl ResourceShareDialog {
             .child(match &self.owned {
                 Some(owned) => {
                     let share = owned.share_id.clone();
-                    div()
-                        .id("resource-share-stop")
-                        .h(px(28.))
-                        .px_3()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .rounded(radius::FULL)
-                        .text_xs()
-                        .font_weight(crate::ui::theme::MEDIUM)
+                    Button::new("resource-share-stop", ButtonVariant::Ghost, &colors)
                         .text_color(red)
-                        .when_else(
-                            stopping,
-                            |b| b.opacity(0.5),
-                            |b| {
-                                b.cursor_pointer().hover(|s| s.bg(colors.accent)).on_click(
-                                    cx.listener(move |this, _, _, cx| {
-                                        this.run(
-                                            Pending::Stop,
-                                            ResourceCommand::StopSharing(share.clone()),
-                                            cx,
-                                        )
-                                    }),
+                        .disabled(stopping)
+                        .when(!stopping, |b| {
+                            b.on_click(cx.listener(move |this, _, _, cx| {
+                                this.run(
+                                    Pending::Stop,
+                                    ResourceCommand::StopSharing(share.clone()),
+                                    cx,
                                 )
-                            },
-                        )
+                            }))
+                        })
                         .child(icon("sharing/TrashIcon.svg", 16., red.into()))
-                        .child(i18n::t("Stop sharing", cx))
+                        .label(i18n::t("Stop sharing", cx))
                         .into_any_element()
                 }
                 None => div().into_any_element(),
