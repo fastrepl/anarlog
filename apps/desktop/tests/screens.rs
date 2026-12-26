@@ -1335,9 +1335,9 @@ fn toasts(
     right_click(cx, window, 335., 146.);
     type_text(cx, window, &["down", "down", "enter"]);
     capture(cx, window, out, "toast-undo");
-    pointer(cx, window, 734., 510.);
+    pointer(cx, window, 734., 559.);
     capture(cx, window, out, "toast-undo-hover");
-    click(cx, window, 858., 511.);
+    click(cx, window, 858., 559.);
     capture(cx, window, out, "toast-undo-restored");
     past_notes(cx, window);
     modified_click(cx, window, 335., 152.);
@@ -1355,7 +1355,7 @@ fn toasts(
     });
     pointer(cx, window, 600., 30.);
     capture(cx, window, out, "toast-stack");
-    pointer(cx, window, 734., 510.);
+    pointer(cx, window, 734., 559.);
     capture(cx, window, out, "toast-stack-hover");
     cx.update(|cx| {
         toasts::dismiss("copied", cx);

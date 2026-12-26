@@ -1,5 +1,5 @@
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
@@ -9,7 +9,7 @@ use std::{
 use gpui::{
     Animation, AnimationExt, AnyElement, AnyWindowHandle, App, AppContext, Background, Bounds,
     BoxShadow, Context, ElementId, Entity, FontWeight, Global, HoverListenerMode, Hsla,
-    InteractiveElement, IntoElement, ParentElement, Pixels, Render, SharedString,
+    InteractiveElement, IntoElement, ParentElement, Pixels, Render, SharedString, Size,
     StatefulInteractiveElement, Styled, Task, TextRun, WeakEntity, Window, WindowId, canvas, div,
     ease_out_quint, linear_color_stop, linear_gradient, point, prelude::FluentBuilder, px,
     relative, rgb, size, svg,
@@ -30,6 +30,7 @@ const VISIBLE: usize = 4;
 const STACK_OFFSET: f32 = 10.;
 const STACK_SCALE_STEP: f32 = 0.035;
 const WIDTH: Pixels = px(320.);
+const MIN_WIDTH: Pixels = px(240.);
 const COLLAPSIBLE_WIDTH: Pixels = px(384.);
 const EDGE: Pixels = px(16.);
 const GAP: Pixels = px(8.);
@@ -39,8 +40,7 @@ const CLOSE_SIZE: Pixels = px(32.);
 const TINT: f32 = 0.08;
 const TINT_HEIGHT: Pixels = px(48.);
 const DOT: Pixels = px(2.);
-const HEADROOM: Pixels = px(160.);
-const FOOTPRINT: Pixels = px(108.);
+const PILL_HEIGHT: Pixels = px(50.);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
@@ -300,6 +300,8 @@ pub struct Toasts {
     hidden: bool,
     covered: HashSet<SharedString>,
     ticker: Option<Task<()>>,
+    room: Cell<Option<Pixels>>,
+    right: Cell<Option<Pixels>>,
 }
 
 struct ToastStore(Entity<Toasts>);
@@ -391,6 +393,8 @@ pub fn stack(cx: &mut App) -> Entity<Toasts> {
         hidden: false,
         covered: HashSet::new(),
         ticker: None,
+        room: Cell::new(None),
+        right: Cell::new(None),
     })
 }
 
@@ -1079,6 +1083,7 @@ impl Toasts {
             .dismiss_label
             .unwrap_or_else(|| crate::i18n::t_resolved("Dismiss", cx));
         let room = window.viewport_size().width - EDGE * 2.;
+        let room = self.room.get().map_or(room, |clear| room.min(clear));
         let mut primary = None;
         let mut dismiss = None;
         let mut primary_width = Pixels::ZERO;
@@ -1594,6 +1599,7 @@ impl Render for Toasts {
                     .remove(&window_id)
                     .unwrap_or_default();
                 if toasts.read(cx).covered != covered {
+                    let toasts = toasts.clone();
                     cx.defer(move |cx| {
                         toasts.update(cx, |toasts, cx| {
                             toasts.cover(covered, Instant::now());
@@ -1602,11 +1608,30 @@ impl Render for Toasts {
                         })
                     });
                 }
+                let room = clear_spans(bounds, PILL_HEIGHT, &kept.controls)
+                    .into_iter()
+                    .map(|(left, right)| right - left)
+                    .filter(|room| *room >= MIN_WIDTH)
+                    .reduce(Pixels::max)
+                    .filter(|room| *room < bounds.size.width - EDGE * 2.);
+                if toasts.read(cx).room.replace(room) != room && stack.is_some() {
+                    let toasts = toasts.clone();
+                    cx.defer(move |cx| toasts.update(cx, |_, cx| cx.notify()));
+                }
                 stack.map(|mut stack| {
-                    let area = resting_area(bounds, &kept);
-                    let corner = area.bottom_right() - point(EDGE, bottom_gap(area, kept.controls));
                     let size = stack.layout_as_root(gpui::AvailableSpace::min_size(), window, cx);
-                    stack.prepaint_at(corner - point(size.width, size.height), window, cx);
+                    let state = toasts.read(cx);
+                    let right = state
+                        .right
+                        .get()
+                        .filter(|_| state.hovered)
+                        .unwrap_or_else(|| resting_right(bounds, size, &kept))
+                        .max(bounds.left() + EDGE + size.width)
+                        .min(bounds.right() - EDGE);
+                    state.right.set(Some(right));
+                    let origin =
+                        point(right, bounds.bottom() - EDGE) - point(size.width, size.height);
+                    stack.prepaint_at(origin, window, cx);
                     stack
                 })
             },
@@ -1621,31 +1646,51 @@ impl Render for Toasts {
     }
 }
 
-fn resting_area(area: Bounds<Pixels>, kept: &Kept) -> Bounds<Pixels> {
-    kept.side_panel
-        .map(|panel| Bounds::from_corners(area.origin, point(panel.left(), area.bottom())))
-        .filter(|beside| {
-            beside.size.width >= COLLAPSIBLE_WIDTH + EDGE * 2.
-                && bottom_gap(*beside, kept.controls.clone()) == EDGE
-        })
-        .unwrap_or(area)
+fn clear_spans(
+    area: Bounds<Pixels>,
+    height: Pixels,
+    controls: &[Bounds<Pixels>],
+) -> Vec<(Pixels, Pixels)> {
+    let bottom = area.bottom() - EDGE;
+    controls
+        .iter()
+        .filter(|control| control.top() < bottom && control.bottom() > bottom - height)
+        .fold(
+            vec![(area.left() + EDGE, area.right() - EDGE)],
+            |spans, control| {
+                spans
+                    .into_iter()
+                    .flat_map(|(left, right)| {
+                        [
+                            (left, right.min(control.left() - GAP / 2.)),
+                            (left.max(control.right() + GAP / 2.), right),
+                        ]
+                    })
+                    .filter(|(left, right)| left < right)
+                    .collect()
+            },
+        )
 }
 
-fn bottom_gap(area: Bounds<Pixels>, mut kept: Vec<Bounds<Pixels>>) -> Pixels {
-    let reach = area.right() - EDGE - COLLAPSIBLE_WIDTH;
-    kept.retain(|kept| {
-        kept.right() > reach && kept.left() < area.right() && kept.top() < area.bottom()
-    });
-    kept.sort_by(|a, b| f32::from(b.bottom()).total_cmp(&f32::from(a.bottom())));
-    kept.into_iter()
-        .fold(EDGE, |gap, kept| {
-            if kept.bottom() > area.bottom() - gap - FOOTPRINT {
-                gap.max(area.bottom() - kept.top() + GAP)
-            } else {
-                gap
-            }
+fn resting_right(area: Bounds<Pixels>, size: Size<Pixels>, kept: &Kept) -> Pixels {
+    let corner = kept
+        .side_panel
+        .map(|panel| panel.left())
+        .filter(|left| *left >= area.left() + EDGE * 2. + size.width)
+        .unwrap_or(area.right())
+        - EDGE;
+    [size.height, PILL_HEIGHT]
+        .into_iter()
+        .find_map(|height| {
+            clear_spans(area, height, &kept.controls)
+                .into_iter()
+                .filter(|(left, right)| *right - *left >= size.width)
+                .map(|(left, right)| corner.max(left + size.width).min(right))
+                .min_by(|a, b| {
+                    f32::from((*a - corner).abs()).total_cmp(&f32::from((*b - corner).abs()))
+                })
         })
-        .min((area.size.height - HEADROOM).max(EDGE))
+        .unwrap_or(area.right() - EDGE)
 }
 
 #[cfg(test)]
@@ -1669,6 +1714,8 @@ mod tests {
             hidden: false,
             covered: HashSet::new(),
             ticker: None,
+            room: Cell::new(None),
+            right: Cell::new(None),
         }
     }
 
