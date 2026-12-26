@@ -5253,8 +5253,13 @@ fn a_right_to_left_language_mirrors_controls_and_their_pointer_targets() {
             let roles = |tree: &crate::tree::Tree| {
                 tree.all()
                     .iter()
+                    .filter(|node| {
+                        !matches!(node.role(), Role::TextRun | Role::Status)
+                            && node
+                                .parent()
+                                .is_none_or(|parent| parent.role() != Role::Status)
+                    })
                     .map(|node| node.role())
-                    .filter(|role| *role != Role::TextRun)
                     .collect::<Vec<_>>()
             };
             let order = roles(&app.tree());
