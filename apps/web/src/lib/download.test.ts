@@ -7,6 +7,7 @@ import {
   desktopDownloadSections,
   detectDownloadPlatform,
   getOrderedDownloadSections,
+  getPrimaryDownload,
   iphoneDownload,
   isIphoneDownloadAvailable,
 } from "./download.ts";
@@ -64,6 +65,15 @@ test("orders the detected platform first", () => {
   for (const platform of ["ios", "android"] as const) {
     assert.equal(getOrderedDownloadSections(platform)[0].platform, "macos");
   }
+});
+
+test("Android's primary download opens the download page instead of a Mac installer", () => {
+  const platform = detectDownloadPlatform(
+    "Mozilla/5.0 (Linux; Android 16; Pixel 10) AppleWebKit/537.36",
+  );
+  const primary = getPrimaryDownload(platform, true);
+  assert.equal(primary.url, "/download/");
+  assert.equal(primary.trackAsDesktopDownload, false);
 });
 
 test("public desktop downloads use only the stable channel", () => {
