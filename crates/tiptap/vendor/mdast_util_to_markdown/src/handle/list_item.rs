@@ -41,7 +41,9 @@ impl Handle for ListItem {
                 };
 
                 if state.options.increment_list_marker {
-                    if let Some(position_node) = list.children.iter().position(|x| *x == *node) {
+                    if let Some(position_node) =
+                        list.children.iter().position(|x| core::ptr::eq(x, node))
+                    {
                         bullet = format!("{}{}", bullet_number + position_node, bullet);
                     }
                 } else {

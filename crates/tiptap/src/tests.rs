@@ -140,6 +140,14 @@ fn test_tiptap_to_markdown() {
 }
 
 #[test]
+fn test_ordered_list_numbers_repeated_items_in_sequence() {
+    let markdown = "1. Repeat\n2. Repeat\n3. Other\n4. Repeat\n";
+    let document = md_to_tiptap_json(markdown).unwrap();
+
+    assert_eq!(to_md(document), markdown);
+}
+
+#[test]
 fn test_task_list() {
     let json = serde_json::json!({
         "type": "doc",
