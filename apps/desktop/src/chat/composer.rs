@@ -1240,6 +1240,16 @@ fn paint_selection(
         return;
     }
     let color = text_selection(window);
+    if start < end
+        && row.text.contains(crate::i18n::is_rtl_letter)
+        && let (Some(start), Some(end)) = (row.byte(start), row.byte(end))
+    {
+        for rect in crate::ui::selectable_text::layout_byte_rects(&layout.layout, start..end, true)
+        {
+            window.paint_quad(fill(rect, color));
+        }
+        return;
+    }
     let mut y = a.y;
     while y <= b.y {
         let left = if y == a.y { a.x } else { bounds.left() };

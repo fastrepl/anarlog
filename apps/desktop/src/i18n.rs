@@ -46,6 +46,25 @@ static ACTIVE_LOCALE_INDEX: AtomicUsize = AtomicUsize::new(EN_LOCALE_INDEX);
 const COMPRESSED_CATALOGS: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/i18n_catalogs.bin.gz"));
 
+const RIGHT_TO_LEFT_MARK: char = '\u{200f}';
+
+pub(crate) fn is_rtl_letter(character: char) -> bool {
+    matches!(character, '\u{6fd}' | '\u{6fe}')
+        || character.is_alphabetic()
+            && matches!(character, '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{feff}')
+}
+
+fn needs_direction_mark(message: &str) -> bool {
+    !message.starts_with(['<', RIGHT_TO_LEFT_MARK])
+        && message.contains(is_rtl_letter)
+        && message
+            .chars()
+            .find(|character| {
+                *character == '{' || character.is_alphabetic() || is_rtl_letter(*character)
+            })
+            .is_some_and(|character| !is_rtl_letter(character))
+}
+
 struct LocaleCatalog {
     code: String,
     entries: Vec<(u32, String)>,
@@ -106,6 +125,7 @@ impl Catalog {
             let code_len = read_u16(&mut cursor)? as usize;
             let entry_count = read_u32(&mut cursor)? as usize;
             let code = read_str(&mut cursor, code_len)?;
+            let rtl = is_rtl(&code);
             if code == SOURCE_LOCALE {
                 en_index = Some(index);
             }
@@ -113,7 +133,10 @@ impl Catalog {
             for _ in 0..entry_count {
                 let msgid_index = read_u32(&mut cursor)?;
                 let text_len = read_u32(&mut cursor)? as usize;
-                let text = read_str(&mut cursor, text_len)?;
+                let mut text = read_str(&mut cursor, text_len)?;
+                if rtl && needs_direction_mark(&text) {
+                    text.insert(0, RIGHT_TO_LEFT_MARK);
+                }
                 entries.push((msgid_index, text));
             }
             locales.push(LocaleCatalog { code, entries });
@@ -1001,6 +1024,30 @@ mod tests {
             tf_resolved_for("ko", "Remove {0}", &[("0", "Korean")]),
             ("Remove Korean".into(), "en")
         );
+    }
+
+    #[test]
+    fn right_to_left_messages_that_open_with_other_text_carry_their_direction() {
+        for message in [
+            "Pro پر اپ گریڈ کریں",
+            "{name} کے ساتھ جاری رکھیں",
+            "${0} לחודש",
+            "Anarlog جو تعارف",
+            "Anarlog ۾",
+        ] {
+            assert!(needs_direction_mark(message), "{message}");
+        }
+        for message in [
+            "1 دن باقی ہے",
+            "الترقية إلى Pro",
+            "Anarlog",
+            "{0}%",
+            "Remove {0}",
+            "<0>{planLabel}</0> پلان",
+            "\u{200f}Pro پلان",
+        ] {
+            assert!(!needs_direction_mark(message), "{message}");
+        }
     }
 
     #[test]
