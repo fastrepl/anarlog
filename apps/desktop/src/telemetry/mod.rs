@@ -6,7 +6,7 @@ mod schema;
 mod sentry;
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -14,6 +14,7 @@ use anlg_desktop_identity::{Channel, store_json::StoreJson};
 use serde_json::{Map, Value, json};
 
 use crate::product::settings::{self, Snapshot};
+use Consent::{Off, On, Revoked};
 
 pub use reason::{
     coverage_properties, failure_code_properties, failure_properties, failure_properties_text,
@@ -22,10 +23,8 @@ pub use reason::{
 #[cfg(test)]
 pub(crate) use sentry::tests::{capture_sanitized, fingerprints};
 
-static CRASH_REPORTING_ENABLED: AtomicBool = AtomicBool::new(false);
-static TELEMETRY_ENABLED: AtomicBool = AtomicBool::new(false);
-static TELEMETRY_REVOKED: AtomicBool = AtomicBool::new(false);
-static CRASH_REPORTING_REVOKED: AtomicBool = AtomicBool::new(false);
+static TELEMETRY: AtomicU8 = AtomicU8::new(Off as u8);
+static CRASH: AtomicU8 = AtomicU8::new(Off as u8);
 static CRASH_REPORTING_FOLLOWS_TELEMETRY: AtomicBool = AtomicBool::new(true);
 static PROCESS_START: LazyLock<Instant> = LazyLock::new(Instant::now);
 
@@ -37,10 +36,25 @@ pub fn app_start_ms() -> u64 {
     PROCESS_START.elapsed().as_millis() as u64
 }
 
-pub fn set_telemetry_enabled(enabled: bool) {
-    TELEMETRY_ENABLED.store(enabled, Ordering::SeqCst);
-    anlg_host::set_usage_data_shared(enabled);
+#[derive(Clone, Copy, PartialEq)]
+enum Consent {
+    Off,
+    On,
+    Revoked,
+}
+
+fn transition(consent: &AtomicU8, to: Consent, saved: bool) {
+    let _ = consent.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |from| {
+        (to == Revoked || saved == (from == Revoked as u8)).then_some(to as u8)
+    });
+    if std::ptr::eq(consent, &TELEMETRY) {
+        anlg_host::set_usage_data_shared(consent.load(Ordering::SeqCst) == On as u8);
+    }
     sentry::refresh_session();
+}
+
+pub fn set_telemetry_enabled(enabled: bool) {
+    transition(&TELEMETRY, if enabled { On } else { Off }, false);
     if enabled {
         analytics::sync_identity();
         analytics::sync_settings_properties_if_pending();
@@ -48,65 +62,57 @@ pub fn set_telemetry_enabled(enabled: bool) {
 }
 
 pub fn set_crash_reporting_enabled(enabled: bool) {
-    CRASH_REPORTING_ENABLED.store(enabled, Ordering::SeqCst);
-    sentry::refresh_session();
+    transition(&CRASH, if enabled { On } else { Off }, false);
 }
 
 pub fn consent_saving(key: &str, value: &Value) {
-    let Some(enabled) = value.as_bool() else {
-        return;
-    };
-    match key {
-        "telemetry_consent" => {
-            TELEMETRY_REVOKED.store(!enabled, Ordering::SeqCst);
-            if !enabled {
-                set_telemetry_enabled(false);
-                if CRASH_REPORTING_FOLLOWS_TELEMETRY.load(Ordering::SeqCst) {
-                    set_crash_reporting_enabled(false);
-                }
-            }
-        }
-        "crash_reporting_consent" => {
-            CRASH_REPORTING_REVOKED.store(!enabled, Ordering::SeqCst);
-            if !enabled {
+    match (key, value.as_bool()) {
+        ("telemetry_consent", Some(true)) => transition(&TELEMETRY, Off, true),
+        ("telemetry_consent", Some(false)) => {
+            transition(&TELEMETRY, Revoked, true);
+            if CRASH_REPORTING_FOLLOWS_TELEMETRY.load(Ordering::SeqCst) {
                 set_crash_reporting_enabled(false);
             }
         }
+        ("crash_reporting_consent", Some(true)) => transition(&CRASH, Off, true),
+        ("crash_reporting_consent", Some(false)) => transition(&CRASH, Revoked, true),
         _ => {}
     }
 }
 
 pub fn apply_consent(snapshot: &Snapshot) {
-    let telemetry_revoked = TELEMETRY_REVOKED.load(Ordering::SeqCst);
+    let telemetry_revoked = TELEMETRY.load(Ordering::SeqCst) == Revoked as u8;
     let crash_follows_telemetry = snapshot
         .get("crash_reporting_consent")
         .is_none_or(|setting| setting.source == "Default");
     CRASH_REPORTING_FOLLOWS_TELEMETRY.store(crash_follows_telemetry, Ordering::SeqCst);
     let (telemetry, crash) = consent_from_settings(snapshot);
     set_telemetry_enabled(telemetry && !telemetry_revoked);
-    set_crash_reporting_enabled(
-        crash
-            && !(telemetry_revoked && crash_follows_telemetry)
-            && !CRASH_REPORTING_REVOKED.load(Ordering::SeqCst),
-    );
+    set_crash_reporting_enabled(crash && !(telemetry_revoked && crash_follows_telemetry));
 }
 
 #[cfg(test)]
 pub(crate) fn consent_test_guard() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let guard = LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
-    TELEMETRY_REVOKED.store(false, Ordering::SeqCst);
-    CRASH_REPORTING_REVOKED.store(false, Ordering::SeqCst);
+    for consent in [&TELEMETRY, &CRASH] {
+        let (from, to) = (Revoked as u8, Off as u8);
+        let _ = consent.compare_exchange(from, to, Ordering::SeqCst, Ordering::SeqCst);
+    }
     CRASH_REPORTING_FOLLOWS_TELEMETRY.store(true, Ordering::SeqCst);
     guard
 }
 
 pub fn telemetry_enabled() -> bool {
-    TELEMETRY_ENABLED.load(Ordering::SeqCst)
+    #[cfg(test)]
+    if let Some(enabled) = THREAD_TELEMETRY.with(std::cell::Cell::get) {
+        return enabled;
+    }
+    TELEMETRY.load(Ordering::SeqCst) == On as u8
 }
 
 pub fn crash_reporting_enabled() -> bool {
-    CRASH_REPORTING_ENABLED.load(Ordering::SeqCst)
+    CRASH.load(Ordering::SeqCst) == On as u8
 }
 
 pub fn consent_from_settings(snapshot: &Snapshot) -> (bool, bool) {
@@ -136,7 +142,16 @@ pub fn load_startup_consent(database: &Path) -> (bool, bool) {
     };
 
     let mut rows = if database.is_file() {
-        let Some(rows) = read_database_consent_rows(database) else {
+        let Some(rows) = read_stored_settings(
+            database,
+            &[
+                "telemetry_consent",
+                "crash_reporting_consent",
+                "legacy_settings_document",
+                "legacy_main_values_document",
+            ],
+            Duration::from_secs(5),
+        ) else {
             return (false, false);
         };
         rows
@@ -199,7 +214,11 @@ fn consent_rows_valid(rows: &[Value]) -> bool {
     true
 }
 
-fn read_database_consent_rows(database: &Path) -> Option<Vec<Value>> {
+pub(crate) fn read_stored_settings(
+    database: &Path,
+    ids: &[&str],
+    lock_wait: Duration,
+) -> Option<Vec<Value>> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -207,40 +226,48 @@ fn read_database_consent_rows(database: &Path) -> Option<Vec<Value>> {
     runtime.block_on(async move {
         let options = sqlx::sqlite::SqliteConnectOptions::new()
             .filename(database)
-            .read_only(true);
+            .read_only(true)
+            .busy_timeout(lock_wait);
         let pool = sqlx::sqlite::SqlitePoolOptions::new()
             .max_connections(1)
             .connect_with(options)
             .await
             .ok()?;
-        let table_exists: Option<i64> = sqlx::query_scalar(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'app_settings'",
-        )
-        .fetch_optional(&pool)
-        .await
-        .ok()?;
-        if table_exists.is_none() {
-            return Some(Vec::new());
-        }
-        let rows: Vec<(String, String)> = sqlx::query_as(
-            "SELECT id, value_json FROM app_settings WHERE id IN ('telemetry_consent', 'crash_reporting_consent', 'legacy_settings_document', 'legacy_main_values_document')",
-        )
-        .fetch_all(&pool)
-        .await
-        .ok()?;
-        Some(
-            rows.into_iter()
-                .map(|(id, value_json)| {
-                    json!({
-                        "id": id,
-                        "value_json": value_json,
-                        "oversized": 0,
-                        "source_rank": 0,
-                    })
-                })
-                .collect(),
-        )
+        let rows = stored_settings_rows(&pool, ids).await;
+        pool.close().await;
+        rows
     })
+}
+
+async fn stored_settings_rows(pool: &sqlx::SqlitePool, ids: &[&str]) -> Option<Vec<Value>> {
+    let table_exists: Option<i64> = sqlx::query_scalar(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'app_settings'",
+    )
+    .fetch_optional(pool)
+    .await
+    .ok()?;
+    if table_exists.is_none() {
+        return Some(Vec::new());
+    }
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT id, value_json FROM app_settings WHERE id IN (SELECT value FROM json_each(?))",
+    )
+    .bind(json!(ids).to_string())
+    .fetch_all(pool)
+    .await
+    .ok()?;
+    Some(
+        rows.into_iter()
+            .map(|(id, value_json)| {
+                json!({
+                    "id": id,
+                    "value_json": value_json,
+                    "oversized": 0,
+                    "source_rank": 0,
+                })
+            })
+            .collect(),
+    )
 }
 
 pub fn init_sentry(channel: Option<Channel>) -> Option<::sentry::ClientInitGuard> {
@@ -324,7 +351,28 @@ pub fn capture_operational_error_with_status_and_code(
 }
 
 pub fn track(event: impl Into<String>, props: &[(&str, Value)]) {
+    let event = event.into();
+    #[cfg(test)]
+    if telemetry_enabled() {
+        TRACKED.with(|tracked| tracked.borrow_mut().push(event.clone()));
+    }
     analytics::track(event, props);
+}
+
+#[cfg(test)]
+thread_local! {
+    static THREAD_TELEMETRY: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    static TRACKED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+pub(crate) fn set_thread_telemetry(enabled: bool) {
+    THREAD_TELEMETRY.with(|telemetry| telemetry.set(Some(enabled)));
+}
+
+#[cfg(test)]
+pub(crate) fn take_tracked() -> Vec<String> {
+    TRACKED.with(|tracked| std::mem::take(&mut *tracked.borrow_mut()))
 }
 
 pub fn set_properties(set: Map<String, Value>, set_once: Map<String, Value>) {
@@ -478,6 +526,30 @@ mod tests {
         consent_saving("crash_reporting_consent", &json!(true));
         apply_consent(&earlier);
         assert!(crash_reporting_enabled());
+    }
+
+    #[test]
+    fn turning_a_consent_back_on_waits_for_the_next_settings_snapshot() {
+        let _consent = consent_test_guard();
+        let allowed = crate::product::settings::decode(&[]).unwrap();
+        let shared = || {
+            let header_allows_usage_data = anlg_host::usage_data_header().is_none();
+            assert_eq!(header_allows_usage_data, telemetry_enabled());
+            (telemetry_enabled(), crash_reporting_enabled())
+        };
+        for (key, opted_out) in [
+            ("telemetry_consent", (false, false)),
+            ("crash_reporting_consent", (true, false)),
+        ] {
+            apply_consent(&allowed);
+            consent_saving(key, &json!(true));
+            assert_eq!(shared(), (true, true), "{key} saved while on");
+            consent_saving(key, &json!(false));
+            consent_saving(key, &json!(true));
+            assert_eq!(shared(), opted_out, "{key} back on");
+            apply_consent(&allowed);
+            assert_eq!(shared(), (true, true), "{key} snapshot applied");
+        }
     }
 
     #[test]

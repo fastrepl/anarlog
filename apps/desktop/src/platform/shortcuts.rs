@@ -150,8 +150,9 @@ pub fn portal_trigger(key: HotKey) -> Result<String> {
         }
         _ => {
             return Err(ServiceError::Failed(
-                format!(
-                    "The {code} key is not supported for Wayland global shortcuts. Choose another key."
+                crate::i18n::source_message(
+                    crate::i18n::WAYLAND_KEY_UNSUPPORTED,
+                    &[("code", &code)],
                 )
                 .into(),
             ));
@@ -1147,7 +1148,10 @@ mod portal {
                             &state,
                             &outcomes,
                             req.request_id,
-                            format!("Could not listen for global shortcuts: {error}"),
+                            crate::i18n::source_message(
+                                crate::i18n::SHORTCUT_LISTEN_FAILED,
+                                &[("error", &error.to_string())],
+                            ),
                             session_closed,
                         );
                         continue;
@@ -1216,7 +1220,10 @@ mod portal {
                         &state,
                         &outcomes,
                         req.request_id,
-                        format!("Could not create desktop shortcut session: {error}"),
+                        crate::i18n::source_message(
+                            crate::i18n::SHORTCUT_SESSION_CREATE_FAILED,
+                            &[("error", &error.to_string())],
+                        ),
                         session_closed,
                     );
                     continue;
@@ -1285,7 +1292,10 @@ mod portal {
                         &state,
                         &outcomes,
                         req.request_id,
-                        format!("Could not watch desktop shortcut session: {error}"),
+                        crate::i18n::source_message(
+                            crate::i18n::SHORTCUT_SESSION_WATCH_FAILED,
+                            &[("error", &error.to_string())],
+                        ),
                         session_closed,
                     );
                     continue;
@@ -1610,7 +1620,10 @@ mod portal {
                     "Shortcut approval was declined. Retry setup and approve your desktop's shortcut prompt.".into(),
                 )
             } else {
-                BindError::Failed(format!("Wayland global shortcut setup failed: {error}"))
+                BindError::Failed(crate::i18n::source_message(
+                    crate::i18n::WAYLAND_SHORTCUT_SETUP_FAILED,
+                    &[("error", &error.to_string())],
+                ))
             }
         }
 
@@ -1694,10 +1707,12 @@ mod portal {
                 bindings: &'a [PortalBinding],
             ) -> BoxFuture<'a, std::result::Result<Vec<BoundShortcut>, BindError>> {
                 Box::pin(async move {
+                    let locale = crate::i18n::active_locale();
                     let shortcuts: Vec<NewShortcut> = bindings
                         .iter()
                         .map(|binding| {
-                            NewShortcut::new(binding.id.as_ref(), binding.description)
+                            let description = crate::i18n::t_static(locale, binding.description);
+                            NewShortcut::new(binding.id.as_ref(), description)
                                 .preferred_trigger(binding.trigger.as_str())
                         })
                         .collect();

@@ -25,23 +25,37 @@ use transcribe_proxy::{AnarlogRoutingConfig, SttProxyConfig};
 
 const TIMEOUT: Duration = Duration::from_secs(2);
 
-async fn start_soniox_initial_message_capture() -> (String, tokio::sync::oneshot::Receiver<String>)
-{
+#[allow(clippy::result_large_err)]
+async fn start_soniox_start_capture() -> (
+    String,
+    tokio::sync::mpsc::UnboundedReceiver<(Option<String>, serde_json::Value)>,
+) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let (tx, rx) = tokio::sync::oneshot::channel();
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
 
     tokio::spawn(async move {
-        if let Ok((stream, _)) = listener.accept().await
-            && let Ok(mut ws) = accept_async(stream).await
-        {
-            while let Some(Ok(msg)) = ws.next().await {
-                if let Message::Text(text) = msg {
-                    let _ = tx.send(text.to_string());
-                    break;
+        while let Ok((stream, _)) = listener.accept().await {
+            let tx = tx.clone();
+            tokio::spawn(async move {
+                let mut authorization = None;
+                let mut ws = accept_hdr_async(stream, |req: &Request, resp: Response| {
+                    authorization = req
+                        .headers()
+                        .get("authorization")
+                        .map(|value| value.to_str().unwrap().to_string());
+                    Ok(resp)
+                })
+                .await
+                .unwrap();
+                while let Some(Ok(msg)) = ws.next().await {
+                    if let Message::Text(text) = msg {
+                        let _ = tx.send((authorization, serde_json::from_str(&text).unwrap()));
+                        break;
+                    }
                 }
-            }
-            let _ = ws.close(None).await;
+                let _ = ws.close(None).await;
+            });
         }
     });
 
@@ -378,16 +392,15 @@ async fn batch_gladia_preserves_explicit_solaria3_model_for_supported_language()
 #[tokio::test]
 async fn streaming_anarlog_uses_soniox_v6_and_falls_back_to_deepgram_nova3() {
     let dg_mock = start_mock_ws().await;
-    let (sox_url, sox_initial_rx) = start_soniox_initial_message_capture().await;
+    let (sox_url, mut sox_starts) = start_soniox_start_capture().await;
     let proxy = start_proxy(Some(&dg_mock.ws_url()), Some(&sox_url)).await;
 
     send_streaming(proxy, "model=cloud&language=en").await;
-    let initial_text = tokio::time::timeout(TIMEOUT, sox_initial_rx)
+    let (_, initial) = tokio::time::timeout(TIMEOUT, sox_starts.recv())
         .await
         .expect("timed out waiting for Soniox initial config")
         .expect("Soniox capture channel closed");
-    let initial: serde_json::Value = serde_json::from_str(&initial_text).unwrap();
-    assert_eq!(initial["model"], "stt-rt-v6", "{initial_text}");
+    assert_eq!(initial["model"], "stt-rt-v6", "{initial}");
     assert!(
         dg_mock.captured_requests().is_empty(),
         "deepgram should not be used when Soniox succeeds"
@@ -469,6 +482,39 @@ async fn streaming_anarlog_uses_soniox_v6_and_falls_back_to_deepgram_nova3() {
         ),
         "expected stereo fallback transcript in {messages:?}"
     );
+}
+
+#[tokio::test]
+async fn soniox_streams_authenticate_with_the_connection_and_drop_client_credentials() {
+    for (query, client_start_message, upstreams) in [
+        ("provider=anarlog&model=cloud&channels=1", None, 1),
+        ("provider=anarlog&model=cloud&channels=2", None, 2),
+        (
+            "provider=soniox&channels=1",
+            Some(r#"{"api_key":"client-session-token","model":"stt-rt-v6"}"#),
+            1,
+        ),
+    ] {
+        let (soniox_url, mut starts) = start_soniox_start_capture().await;
+        let proxy = start_proxy(None, Some(&soniox_url)).await;
+        let mut ws = connect_to_url(&format!(
+            "ws://{proxy}/listen?{query}&language=en&encoding=linear16&sample_rate=16000"
+        ))
+        .await;
+        if let Some(message) = client_start_message {
+            ws.send(Message::Text(message.into())).await.unwrap();
+        }
+
+        for _ in 0..upstreams {
+            let (authorization, start) = tokio::time::timeout(TIMEOUT, starts.recv())
+                .await
+                .expect("timed out waiting for the Soniox start message")
+                .expect("Soniox capture channel closed");
+            assert_eq!(authorization.as_deref(), Some("Bearer test-key"), "{query}");
+            assert_eq!(start["model"], "stt-rt-v6", "{query}");
+            assert!(start.get("api_key").is_none(), "{query}");
+        }
+    }
 }
 
 #[tokio::test]

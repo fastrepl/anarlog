@@ -69,20 +69,7 @@ impl UiFonts {
             }
         } else {
             Self {
-                sans: resolve_family(
-                    text_system,
-                    &[
-                        if cfg!(target_os = "windows") {
-                            "Segoe UI"
-                        } else {
-                            "sans-serif"
-                        },
-                        "Noto Sans",
-                        "DejaVu Sans",
-                        "Liberation Sans",
-                        "Arial",
-                    ],
-                ),
+                sans: sans_family(text_system),
                 mono: resolve_family(
                     text_system,
                     &[
@@ -96,6 +83,23 @@ impl UiFonts {
         };
         cx.set_global(fonts);
     }
+}
+
+pub(super) fn sans_family(text_system: &TextSystem) -> SharedString {
+    resolve_family(
+        text_system,
+        &[
+            if cfg!(target_os = "windows") {
+                "Segoe UI"
+            } else {
+                "sans-serif"
+            },
+            "Noto Sans",
+            "DejaVu Sans",
+            "Liberation Sans",
+            "Arial",
+        ],
+    )
 }
 
 fn resolve_family(text_system: &TextSystem, families: &[&'static str]) -> SharedString {

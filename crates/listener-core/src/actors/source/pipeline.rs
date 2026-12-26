@@ -28,7 +28,8 @@ const LISTENER_AUDIO_ACK_TIMEOUT: Duration = Duration::from_secs(1);
 const LISTENER_BACKPRESSURE_TIMEOUT: Duration = Duration::from_secs(1);
 const LISTENER_BACKPRESSURE_RETRY_DELAY: Duration = Duration::from_millis(10);
 const MAX_BACKLOG_DISPATCH_PER_FRAME: usize = 2;
-const RECORDER_DISPATCH_CAPACITY: usize = 32;
+const RECORDER_DISPATCH_CAPACITY: usize = 64;
+const RECORDER_CAPTURED_CAPACITY: usize = 32;
 const RECORDER_RPC_TIMEOUT: Duration = Duration::from_millis(100);
 const RECORDER_BACKPRESSURE_TIMEOUT: Duration = Duration::from_secs(2);
 const RECORDER_BACKPRESSURE_RETRY_DELAY: Duration = Duration::from_millis(25);
@@ -144,6 +145,7 @@ impl Pipeline {
             self.dropouts.observe(&frame.capture.raw_mic);
         }
 
+        let captured = frame.captured;
         let (mut processed_mic, processed_spk) = Self::select_tracks(frame, mode);
         self.vad_mask.process(&mut processed_mic);
         let processed_mic = Arc::<[f32]>::from(processed_mic);
@@ -151,7 +153,8 @@ impl Pipeline {
 
         self.complete_item(item.clone(), listener_routing);
         if let Some(actor) = recorder {
-            self.recorder_dispatcher.try_send(actor.clone(), item);
+            self.recorder_dispatcher
+                .try_send(actor.clone(), item, captured);
         }
         Ok(DispatchFrameResult::Complete)
     }
@@ -270,19 +273,31 @@ impl Pipeline {
     }
 }
 
+struct RecorderDispatch {
+    actor: ActorRef<RecMsg>,
+    item: BufferedAudio,
+    captured_slot: Option<tokio::sync::OwnedSemaphorePermit>,
+}
+
 struct RecorderDispatcher {
-    tx: Option<tokio::sync::mpsc::Sender<(ActorRef<RecMsg>, BufferedAudio)>>,
+    tx: Option<tokio::sync::mpsc::Sender<RecorderDispatch>>,
+    captured_slots: Arc<tokio::sync::Semaphore>,
     task: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl RecorderDispatcher {
     fn new() -> Self {
-        let (tx, mut rx) = tokio::sync::mpsc::channel::<(ActorRef<RecMsg>, BufferedAudio)>(
-            RECORDER_DISPATCH_CAPACITY,
-        );
+        let (tx, mut rx) =
+            tokio::sync::mpsc::channel::<RecorderDispatch>(RECORDER_DISPATCH_CAPACITY);
         let task = tokio::spawn(async move {
             let mut failed_actor = None;
-            while let Some((actor, item)) = rx.recv().await {
+            while let Some(RecorderDispatch {
+                actor,
+                item,
+                captured_slot,
+            }) = rx.recv().await
+            {
+                drop(captured_slot);
                 if failed_actor == Some(actor.get_id()) {
                     continue;
                 }
@@ -306,16 +321,27 @@ impl RecorderDispatcher {
         });
         Self {
             tx: Some(tx),
+            captured_slots: Arc::new(tokio::sync::Semaphore::new(RECORDER_CAPTURED_CAPACITY)),
             task: Some(task),
         }
     }
 
-    fn try_send(&self, actor: ActorRef<RecMsg>, item: BufferedAudio) {
-        if self
-            .tx
-            .as_ref()
-            .is_none_or(|tx| tx.try_send((actor.clone(), item)).is_err())
-        {
+    fn try_send(&self, actor: ActorRef<RecMsg>, item: BufferedAudio, captured: bool) {
+        let queued = self.tx.as_ref().is_some_and(|tx| {
+            let Ok(captured_slot) = captured
+                .then(|| Arc::clone(&self.captured_slots).try_acquire_owned())
+                .transpose()
+            else {
+                return false;
+            };
+            tx.try_send(RecorderDispatch {
+                actor: actor.clone(),
+                item,
+                captured_slot,
+            })
+            .is_ok()
+        });
+        if !queued {
             actor.stop(Some("audio_storage_backpressure".into()));
         }
     }
@@ -1468,6 +1494,71 @@ mod tests {
         assert!(rx.try_recv().is_err());
         assert!(!task.is_finished());
         task.abort();
+    }
+
+    #[tokio::test]
+    async fn a_five_second_capture_gap_and_the_audio_after_it_reach_a_busy_recorder() {
+        let mut pipeline = test_pipeline();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let busy = RECORDER_BACKPRESSURE_TIMEOUT / 4;
+        let (recorder, task) = Actor::spawn(None, StalledRecorderProbe(tx, busy), ())
+            .await
+            .unwrap();
+        let chunk = anlg_audio_utils::chunk_size_for_stt(SAMPLE_RATE);
+        let gap = (SAMPLE_RATE as usize * 5).div_ceil(chunk);
+        let resumed = (SAMPLE_RATE as usize * RECORDER_BACKPRESSURE_TIMEOUT.as_secs() as usize)
+            .div_ceil(chunk);
+        for frame in 0..gap + resumed {
+            let captured = frame >= gap;
+            pipeline
+                .dispatch_frame(
+                    SourceFrame {
+                        captured,
+                        ..source_frame_with_speaker_value(f32::from(captured))
+                    },
+                    ChannelMode::SpeakerOnly,
+                    &ListenerRouting::Dropped,
+                    Some(&recorder),
+                )
+                .await
+                .unwrap();
+        }
+        tokio::time::timeout(RECORDER_BACKPRESSURE_TIMEOUT, pipeline.flush_recorder())
+            .await
+            .unwrap();
+        for _ in 0..gap {
+            assert_eq!(rx.try_recv().unwrap(), vec![0.0; 4]);
+        }
+        for _ in 0..resumed {
+            assert_eq!(rx.try_recv().unwrap(), vec![1.0; 4]);
+        }
+        assert!(rx.try_recv().is_err());
+        assert!(!task.is_finished());
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn captured_audio_does_not_use_the_recorder_slots_added_for_gaps() {
+        let mut pipeline = test_pipeline();
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let (recorder, task) = Actor::spawn(None, StalledRecorderProbe(tx, Duration::ZERO), ())
+            .await
+            .unwrap();
+        for _ in 0..=RECORDER_CAPTURED_CAPACITY {
+            pipeline
+                .dispatch_frame(
+                    source_frame_with_speaker_value(1.0),
+                    ChannelMode::SpeakerOnly,
+                    &ListenerRouting::Dropped,
+                    Some(&recorder),
+                )
+                .await
+                .unwrap();
+        }
+        tokio::time::timeout(Duration::from_secs(1), task)
+            .await
+            .unwrap()
+            .unwrap();
     }
 
     #[test]

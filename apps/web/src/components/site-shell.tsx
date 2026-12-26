@@ -2,6 +2,7 @@ import { Link, useRouterState } from "@tanstack/react-router";
 import { useState } from "react";
 
 import { X } from "@anlg/ui/components/icons";
+import { buttonVariants } from "@anlg/ui/components/ui/button";
 import { cn } from "@anlg/utils";
 
 import { AnarlogLogo } from "@/components/anarlog-logo";
@@ -112,7 +113,10 @@ function NavLink({
 
 function SideNav() {
   return (
-    <aside className="wide:w-[160px] relative z-20 hidden w-[120px] shrink-0 xl:block">
+    <aside
+      lang="en"
+      className="wide:w-[160px] relative z-20 hidden w-[120px] shrink-0 xl:block"
+    >
       <div
         className={cn([
           "wide:w-[160px] fixed top-0 flex max-h-dvh w-[120px] flex-col overflow-y-auto px-4 pb-1",
@@ -145,7 +149,10 @@ function MobileBar() {
 
   return (
     <>
-      <header className="fixed inset-x-0 top-0 z-50 border-b border-neutral-100 bg-white/80 backdrop-blur-xs xl:hidden">
+      <header
+        lang="en"
+        className="fixed inset-x-0 top-0 z-50 border-b border-neutral-100 bg-white/80 backdrop-blur-xs xl:hidden"
+      >
         <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-6 px-4">
           <Link to="/" aria-label="Anarlog home" className="inline-flex">
             <AnarlogLogo className="h-6 w-auto" />
@@ -163,10 +170,7 @@ function MobileBar() {
             ))}
           </nav>
           <div className="flex items-center gap-3">
-            <Link
-              to="/download/"
-              className="flex h-8 items-center rounded-full bg-linear-to-t from-stone-600 to-stone-500 px-4 text-sm text-white shadow-md transition-transform active:scale-[98%]"
-            >
+            <Link to="/download/" className={buttonVariants()}>
               Download
             </Link>
             <button
@@ -174,7 +178,11 @@ function MobileBar() {
               onClick={() => setOpen(!open)}
               aria-label={open ? "Close menu" : "Open menu"}
               aria-expanded={open}
-              className="flex h-8 items-center rounded-full bg-linear-to-t from-neutral-200 to-neutral-100 px-3 text-neutral-600 shadow-xs transition-transform active:scale-[98%] md:hidden"
+              className={buttonVariants({
+                variant: "outline",
+                size: "icon",
+                className: "md:hidden",
+              })}
             >
               {open ? (
                 <X size={16} />
@@ -204,7 +212,7 @@ function MobileBar() {
             aria-hidden="true"
           />
           <div className="fixed inset-x-0 top-14 z-50 max-h-[calc(100vh-56px)] overflow-y-auto border-b border-neutral-100 bg-white/80 shadow-lg backdrop-blur-xs md:hidden">
-            <nav className="flex flex-col gap-6 px-4 py-6">
+            <nav lang="en" className="flex flex-col gap-6 px-4 py-6">
               <div className="flex flex-col gap-4">
                 {navLinks.map((link) => (
                   <NavLink
@@ -221,7 +229,7 @@ function MobileBar() {
               <Link
                 to="/download/"
                 onClick={close}
-                className="block w-full rounded-full bg-linear-to-t from-stone-600 to-stone-500 px-4 py-3 text-center text-sm text-white shadow-md"
+                className={buttonVariants({ size: "lg", className: "w-full" })}
               >
                 Download
               </Link>

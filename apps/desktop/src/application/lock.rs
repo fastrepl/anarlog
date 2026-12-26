@@ -1,6 +1,8 @@
 use std::collections::{HashSet, VecDeque};
 
-use desktop_runtime::{QueryWatch, Reply, RuntimeHandle, ServiceError, SessionId};
+use desktop_runtime::{
+    CancellationToken, QueryWatch, Reply, RuntimeHandle, ServiceError, SessionId,
+};
 use gpui::{
     App, ClickEvent, Div, Global, MouseButton, SharedString, Subscription, Task, Window,
     WindowVisibility, div, prelude::*, px, svg,
@@ -11,7 +13,7 @@ use serde_json::Value;
 use crate::meeting::capture::Phase;
 use crate::ui::a11y::Accessible;
 use crate::{
-    meeting::access,
+    meeting::{access, capture::CaptureEvent, live::LiveState, recovery::InterruptedCapture},
     platform::device_auth,
     product::settings,
     ui::theme::{MEDIUM, Theme, radius, theme},
@@ -34,10 +36,11 @@ pub struct AppLock {
     prompt: Option<Prompt>,
     revealed: HashSet<SessionId>,
     pending_recoveries: HashSet<SessionId>,
-    recovery_queue: VecDeque<SessionId>,
+    recovery_queue: VecDeque<(SessionId, CancellationToken)>,
     locked_notes: Option<HashSet<SessionId>>,
     hidden: bool,
     library_failed: bool,
+    times_gated: usize,
 }
 
 impl Global for AppLock {}
@@ -79,6 +82,11 @@ enum Event {
 impl AppLock {
     fn should_lock(&self) -> bool {
         (self.turn_on.is_some() || self.enabled == Some(true)) && self.available
+    }
+
+    fn gated(&self) -> bool {
+        (self.enabled.is_none() && !self.library_failed)
+            || (self.should_lock() && self.gate != Gate::Unlocked)
     }
 
     fn on(&mut self, event: Event) -> bool {
@@ -300,7 +308,9 @@ fn follow(
 
 fn update<R>(cx: &mut App, f: impl FnOnce(&mut AppLock) -> R) -> R {
     let lock = cx.default_global::<AppLock>();
+    let was_gated = lock.gated();
     let result = f(lock);
+    lock.times_gated += usize::from(!was_gated && lock.gated());
     let due = lock.gate == Gate::Due && lock.should_lock() && lock.prompt.is_none() && !lock.hidden;
     cx.refresh_windows();
     if due {
@@ -485,6 +495,17 @@ pub(crate) fn cancel_deferred_recovery(session: &SessionId, cx: &mut App) {
     }
 }
 
+pub(crate) fn stop_recovery(session: &SessionId, cx: &mut App) {
+    cancel_deferred_recovery(session, cx);
+    if cx.has_global::<AppLock>() {
+        for (queued, cancellation) in &cx.global::<AppLock>().recovery_queue {
+            if queued == session {
+                cancellation.cancel();
+            }
+        }
+    }
+}
+
 pub(crate) fn resume_deferred_recoveries(cx: &mut App) {
     if !cx.has_global::<AppLock>() {
         return;
@@ -540,6 +561,14 @@ pub(crate) fn resume_deferred_recovery(session: SessionId, cx: &mut App) {
     }
 }
 
+pub(crate) fn recovering(session: &SessionId, cx: &App) -> bool {
+    read(cx, |lock| {
+        lock.recovery_queue
+            .iter()
+            .any(|(queued, cancellation)| queued == session && !cancellation.is_cancelled())
+    })
+}
+
 pub(super) fn recover_interrupted(runtime: RuntimeHandle, sessions: Vec<SessionId>, cx: &mut App) {
     if sessions.is_empty() {
         return;
@@ -556,18 +585,26 @@ pub(super) fn recover_interrupted(runtime: RuntimeHandle, sessions: Vec<SessionI
     let vault = services.vault.clone();
     let activities = services.capture.activities.clone();
     let resolver = providers.recovery_resolver();
-    let queue = &mut cx.default_global::<AppLock>().recovery_queue;
-    let running = !queue.is_empty();
+    let running = !cx.default_global::<AppLock>().recovery_queue.is_empty();
     for session in sessions {
-        if !queue.contains(&session) {
-            queue.push_back(session);
+        if !recovering(&session, cx) {
+            cx.global_mut::<AppLock>()
+                .recovery_queue
+                .push_back((session, CancellationToken::new()));
         }
     }
     if running {
         return;
     }
     cx.spawn(async move |cx| {
-        while let Some(session) = cx.update(|cx| read(cx, |lock| lock.recovery_queue.front().cloned())) {
+        while let Some((session, cancellation)) = cx.update(|cx| read(cx, |lock| lock.recovery_queue.front().cloned())) {
+            if cancellation.is_cancelled() {
+                cx.update(|cx| {
+                    cx.global_mut::<AppLock>().recovery_queue.pop_front();
+                });
+                continue;
+            }
+            let stop = cancellation.clone();
             let work = runtime.clone();
             let work_vault = vault.clone();
             let resolver = resolver.clone();
@@ -577,12 +614,14 @@ pub(super) fn recover_interrupted(runtime: RuntimeHandle, sessions: Vec<SessionI
                     tokio::select! {
                         _ = services.shutdown_requested.cancelled() => Err(ServiceError::Closed),
                         capture = crate::meeting::recovery::recover_session(
-                            &work, work_vault, activity, resolver,
+                            &work, work_vault, activity, resolver, stop,
                         ) => capture,
                     }
                 })?.receive().await
             }.await;
             match result {
+                Ok(Some(InterruptedCapture { result: Err(_), .. })) | Err(_)
+                    if cancellation.is_cancelled() => {}
                 Ok(Some(capture)) if capture.result.is_err() => {
                     if !cx.update(|cx| defer_recovery(&session, cx)) {
                         let notice = (!capture.retries_next_launch).then(|| capture.transcript.clone());
@@ -591,7 +630,7 @@ pub(super) fn recover_interrupted(runtime: RuntimeHandle, sessions: Vec<SessionI
                         });
                         if let Some(transcript) = notice
                             && let Err(error) = crate::meeting::recovery::acknowledge_notice(
-                                &runtime, &activities, session, transcript,
+                                &runtime, &activities, session.clone(), transcript,
                             ).await
                         {
                             tracing::warn!(%error, "could not acknowledge interrupted recording notice");
@@ -601,6 +640,11 @@ pub(super) fn recover_interrupted(runtime: RuntimeHandle, sessions: Vec<SessionI
                 Ok(Some(_)) => {
                     cx.update(|cx| {
                         super::toasts::dismiss(&super::recovery_toast_id(&session), cx);
+                        if let Some(live) = LiveState::global(cx) {
+                            live.update(cx, |_, cx| {
+                                cx.emit(CaptureEvent::Recovered(session.clone()))
+                            });
+                        }
                         cx.refresh_windows();
                     });
                 }
@@ -611,11 +655,26 @@ pub(super) fn recover_interrupted(runtime: RuntimeHandle, sessions: Vec<SessionI
                 }
                 Err(error) => {
                     tracing::error!(session_id = %session.0, %error, "interrupted capture recovery failed");
-                    cx.update(|cx| super::toasts::error(format!("Interrupted recording recovery failed: {error}"), cx));
+                    cx.update(|cx| {
+                        let (error, _) = crate::i18n::service_error(&error, cx);
+                        super::toasts::localized_error(
+                            crate::i18n::tf_resolved(
+                                "Interrupted recording recovery failed: {error}",
+                                &[("error", &error)],
+                                cx,
+                            ),
+                            cx,
+                        )
+                    });
                 }
             }
             cx.update(|cx| {
                 cx.global_mut::<AppLock>().recovery_queue.pop_front();
+                if !cancellation.is_cancelled() {
+                    crate::meeting::resend::retry_ended(&session);
+                    crate::meeting::upload::Uploads::global(cx)
+                        .update(cx, |uploads, cx| uploads.retried(&session, cx));
+                }
             });
         }
     })
@@ -650,7 +709,11 @@ pub fn main_shown(cx: &mut App) {
 }
 
 pub fn is_gated(cx: &App) -> bool {
-    read(cx, |lock| lock.enabled.is_none() && !lock.library_failed) || app_locked(cx)
+    read(cx, AppLock::gated)
+}
+
+pub fn times_gated(cx: &App) -> usize {
+    read(cx, |lock| lock.times_gated)
 }
 
 pub fn enforced(cx: &App) -> bool {

@@ -14,9 +14,9 @@ use serde_json::Value;
 use super::catalog_icons::{self, TEMPLATE_ICONS};
 use crate::ui::a11y::Accessible;
 use crate::ui::{
-    components::floating,
+    components::{BUTTON_HEIGHT, Button, ButtonVariant, floating},
     input::TextInput,
-    theme::{Theme, is_dark, radius},
+    theme::{Theme, inset, is_dark, radius},
 };
 
 pub fn watch<T: 'static>(
@@ -27,6 +27,16 @@ pub fn watch<T: 'static>(
     apply: impl Fn(&mut T, Result<Vec<Value>, String>, &mut Context<T>) + 'static,
 ) {
     spawn_watch(runtime.watch_query(sql.into(), vec![]), cancel, cx, apply);
+}
+
+pub fn follow<T: 'static>(
+    runtime: &RuntimeHandle,
+    sql: &'static str,
+    cancel: CancellationToken,
+    cx: &mut Context<T>,
+    apply: impl Fn(&mut T, Result<Vec<Value>, String>, &mut Context<T>) + 'static,
+) {
+    spawn_watch(runtime.follow_query(sql.into(), vec![]), cancel, cx, apply);
 }
 
 pub fn watch_changes<T: 'static>(
@@ -462,9 +472,12 @@ pub fn native_context_menu<T: 'static>(
     on_select: impl FnOnce(&mut T, usize, &mut Window, &mut Context<T>) + 'static,
 ) -> bool {
     let factor = crate::zoom::factor(cx);
-    let Some(chosen) =
-        crate::platform::context_menu::show(window, position.map(|value| value * factor), items)
-    else {
+    let Some(chosen) = crate::platform::context_menu::show(
+        window,
+        position.map(|value| value * factor),
+        items,
+        cx,
+    ) else {
         return false;
     };
     let menu = crate::platform::context_menu::NativeMenu::begin(cx);
@@ -491,15 +504,19 @@ pub fn drawn_context_menu(
     on_select: impl Fn(&usize, &mut Window, &mut gpui::App) + 'static,
     on_dismiss: impl Fn(&(), &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
+    const ROW_HEIGHT: gpui::Pixels = px(30.);
     let on_select = std::rc::Rc::new(on_select);
+    let dark = colors.background.l < 0.5;
+    let red: Hsla = rgb(if dark { 0xf87171 } else { 0xdc2626 }).into();
+    let red_hover: Hsla = rgb(if dark { 0x450a0a } else { 0xfef2f2 }).into();
     gpui::deferred(
         gpui::anchored().position(position).snap_to_window().child(
             div()
                 .id(id)
                 .role(gpui::Role::Menu)
                 .w(px(224.))
-                .p_1()
-                .rounded(radius::LG)
+                .p(inset::MENU)
+                .rounded(ROW_HEIGHT / 2. + inset::MENU + floating::BORDER)
                 .bg(colors.card)
                 .border_1()
                 .border_color(colors.border)
@@ -518,18 +535,37 @@ pub fn drawn_context_menu(
                                 .id(index)
                                 .a11y_menu_item(item.label.clone())
                                 .a11y_disabled(item.disabled)
-                                .h(px(30.))
+                                .h(ROW_HEIGHT)
                                 .px_3()
                                 .rounded(radius::FULL)
                                 .flex()
                                 .items_center()
+                                .gap_2()
                                 .text_sm()
+                                .when(item.destructive, |row| row.text_color(red))
+                                .when_some(item.icon, |row, path| {
+                                    row.child(
+                                        svg().path(path).size(px(16.)).flex_shrink_0().text_color(
+                                            if item.destructive {
+                                                red
+                                            } else {
+                                                colors.popover_foreground
+                                            },
+                                        ),
+                                    )
+                                })
                                 .map(|row| {
                                     if item.disabled {
                                         row.opacity(0.5)
                                     } else {
                                         row.cursor_pointer()
-                                            .hover(|style| style.bg(colors.accent))
+                                            .hover(move |style| {
+                                                style.bg(if item.destructive {
+                                                    red_hover
+                                                } else {
+                                                    colors.accent
+                                                })
+                                            })
                                             .on_click(move |_, window, cx| {
                                                 cx.stop_propagation();
                                                 on_select(&index, window, cx)
@@ -643,38 +679,16 @@ pub fn dialog_button(
     label: &'static str,
     destructive: bool,
     colors: Theme,
-) -> Stateful<gpui::Div> {
-    let button = div()
-        .id(id)
-        .h(px(32.))
-        .px_4()
-        .rounded(radius::FULL)
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_xs()
-        .line_height(px(16.))
-        .font_weight(crate::ui::theme::MEDIUM)
-        .cursor_pointer()
-        .shadow_sm()
+) -> Button {
+    let variant = match (id, destructive) {
+        ("dialog-cancel", _) => ButtonVariant::Outline,
+        (_, true) => ButtonVariant::Destructive,
+        _ => ButtonVariant::Primary,
+    };
+    Button::new(id, variant, &colors)
+        .debug_selector(|| id.into())
         .a11y_button(label)
-        .child(label);
-    match (id, destructive) {
-        ("dialog-cancel", _) => button
-            .border_1()
-            .border_color(colors.border.opacity(0.7))
-            .bg(colors.background.opacity(0.5))
-            .text_color(colors.foreground)
-            .hover(|style| style.bg(colors.background.opacity(0.8))),
-        (_, true) => button
-            .bg(colors.destructive)
-            .text_color(colors.destructive_foreground)
-            .hover(|style| style.bg(colors.destructive.opacity(0.9))),
-        _ => button
-            .bg(colors.primary)
-            .text_color(colors.primary_foreground)
-            .hover(|style| style.bg(colors.primary.opacity(0.9))),
-    }
+        .child(div().debug_selector(|| format!("{id}-label")).child(label))
 }
 
 pub fn share_button(id: &'static str, colors: Theme, cx: &gpui::App) -> Stateful<gpui::Div> {
@@ -684,7 +698,7 @@ pub fn share_button(id: &'static str, colors: Theme, cx: &gpui::App) -> Stateful
         .a11y_button(share.text)
         .a11y_language(share.locale)
         .group(id)
-        .h(px(28.))
+        .h(BUTTON_HEIGHT)
         .px_3()
         .rounded(radius::FULL)
         .flex_shrink_0()

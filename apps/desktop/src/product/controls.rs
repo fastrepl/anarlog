@@ -7,6 +7,7 @@ use gpui::{
 };
 
 use crate::ui::a11y::Accessible;
+use crate::ui::components::{Button, ButtonVariant};
 use crate::ui::theme::{Theme, radius};
 
 pub const CONTROL_WIDTH: f32 = 192.;
@@ -335,38 +336,13 @@ pub fn outline_button(
     enabled: bool,
     colors: &Theme,
     on_click: Option<Handler>,
-) -> Stateful<Div> {
-    let label = label.into();
-    div()
-        .id(id)
-        .a11y_button(label.clone())
+) -> Button {
+    Button::new(id, ButtonVariant::Outline, colors)
+        .label(label)
         .a11y_disabled(!enabled)
-        .h(px(28.))
-        .px(px(10.))
-        .flex()
-        .flex_shrink_0()
-        .items_center()
-        .justify_center()
-        .gap_1()
-        .rounded(radius::FULL)
-        .border_1()
-        .border_color(colors.input)
-        .bg(colors.background)
-        .text_xs()
-        .line_height(px(16.))
-        .font_weight(crate::ui::theme::MEDIUM)
-        .whitespace_nowrap()
-        .child(label)
-        .when(!enabled, |view| view.opacity(0.5))
-        .when_some(on_click.filter(|_| enabled), |view, on_click| {
-            let hover = colors.accent;
-            view.tab_index(0)
-                .relative()
-                .cursor_pointer()
-                .hover(move |style| style.bg(hover))
-                .focus_visible(move |style| style.bg(hover))
-                .active(|style| style.top(px(1.)))
-                .on_click(on_click)
+        .disabled(!enabled)
+        .when_some(on_click.filter(|_| enabled), |button, on_click| {
+            button.tab_index(0).on_click(on_click)
         })
 }
 
@@ -376,36 +352,13 @@ pub fn text_button(
     enabled: bool,
     colors: &Theme,
     on_click: Option<Handler>,
-) -> Stateful<Div> {
-    let label = label.into();
-    let (hover, hover_text) = (colors.accent, colors.accent_foreground);
-    div()
-        .id(id)
-        .a11y_button(label.clone())
+) -> Button {
+    Button::new(id, ButtonVariant::Muted, colors)
+        .label(label)
         .a11y_disabled(!enabled)
-        .h(px(28.))
-        .px(px(10.))
-        .flex()
-        .flex_shrink_0()
-        .items_center()
-        .justify_center()
-        .gap_1()
-        .rounded(radius::FULL)
-        .text_xs()
-        .line_height(px(16.))
-        .font_weight(crate::ui::theme::MEDIUM)
-        .whitespace_nowrap()
-        .text_color(colors.muted_foreground)
-        .child(label)
-        .when(!enabled, |view| view.opacity(0.5))
-        .when_some(on_click.filter(|_| enabled), |view, on_click| {
-            view.tab_index(0)
-                .relative()
-                .cursor_pointer()
-                .hover(move |style| style.bg(hover).text_color(hover_text))
-                .focus_visible(move |style| style.bg(hover).text_color(hover_text))
-                .active(|style| style.top(px(1.)))
-                .on_click(on_click)
+        .disabled(!enabled)
+        .when_some(on_click.filter(|_| enabled), |button, on_click| {
+            button.tab_index(0).on_click(on_click)
         })
 }
 

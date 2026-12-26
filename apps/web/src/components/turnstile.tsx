@@ -1,5 +1,8 @@
 import { useRef, useState } from "react";
 
+import { cn } from "@anlg/utils";
+
+import { textActionClassName } from "@/components/controls";
 import { env } from "@/env";
 import { useMountEffect } from "@/hooks/useMountEffect";
 
@@ -92,7 +95,7 @@ export function Turnstile({
             setHasError(false);
             setRetryKey((key) => key + 1);
           }}
-          className="text-color-muted hover:text-color cursor-pointer text-sm underline transition-colors"
+          className={cn([textActionClassName, "underline"])}
         >
           Retry
         </button>

@@ -2141,6 +2141,15 @@ msgstr "無料期間を獲得"
 msgid "Edit"
 msgstr ""
 
+#: src/application/chrome.rs
+#: src/native_events.rs
+msgid "Edit menu"
+msgstr "編集"
+
+#: src/workspace/navigation.rs
+msgid "Edit page title"
+msgstr "編集"
+
 #: src/session/components/outer-header/metadata/date.tsx
 msgid "Edit date"
 msgstr "日付を編集"
@@ -5888,6 +5897,15 @@ msgstr "バージョン履歴"
 #: src/settings/team/invitation-toast.tsx
 msgid "View"
 msgstr ""
+
+#: src/application/chrome.rs
+#: src/native_events.rs
+msgid "View menu"
+msgstr "表示"
+
+#: src/editor/app_link.rs
+msgid "Saved view"
+msgstr "表示"
 
 #: src/lock/gate.tsx
 msgid "View Anarlog"

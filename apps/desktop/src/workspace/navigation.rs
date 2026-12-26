@@ -137,8 +137,8 @@ impl Route {
             | Self::Folder(_)
             | Self::Calendar
             | Self::Settings(_)
-            | Self::Edit(_)
             | Self::Home => crate::i18n::t_resolved(self.label(), cx),
+            Self::Edit(_) => crate::i18n::t_resolved("Edit page title", cx),
             Self::SharedPreview(_)
             | Self::Changelog
             | Self::Onboarding

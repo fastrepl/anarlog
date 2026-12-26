@@ -29,6 +29,7 @@ export const iphoneDownload = {
   actionLabel: "Open in TestFlight",
   url: "https://testflight.apple.com/join/y7WJCXvG",
   availableUntil: "2027-01-05T03:21:31Z",
+  paused: true,
 } as const;
 
 export function isIphoneDownloadAvailable(now: number) {

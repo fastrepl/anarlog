@@ -15,6 +15,17 @@ pub fn bottom_center(visible: Bounds<Pixels>, size: Size<Pixels>) -> Bounds<Pixe
     )
 }
 
+pub fn available_width(cx: &App) -> Option<Pixels> {
+    match pointer_display(cx).or_else(|| cx.primary_display()) {
+        Some(display) => Some(display.visible_bounds().size.width),
+        None => cx
+            .displays()
+            .iter()
+            .map(|display| display.visible_bounds().size.width)
+            .min(),
+    }
+}
+
 pub fn options(size: Size<Pixels>, cx: &App) -> WindowOptions {
     let display = pointer_display(cx).or_else(|| cx.primary_display());
     let bounds = match &display {

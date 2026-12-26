@@ -203,7 +203,10 @@ impl EditReview {
             if let Err(error) = task.await {
                 let _ = this.update(cx, |this, cx| {
                     this.busy = false;
-                    crate::application::toasts::error(error.to_string(), cx);
+                    crate::application::toasts::localized_error(
+                        crate::i18n::service_error(&error, cx),
+                        cx,
+                    );
                     cx.notify();
                 });
             }

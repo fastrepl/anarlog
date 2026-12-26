@@ -2141,6 +2141,15 @@ msgstr "무료 이용 기간 받기"
 msgid "Edit"
 msgstr ""
 
+#: src/application/chrome.rs
+#: src/native_events.rs
+msgid "Edit menu"
+msgstr "편집"
+
+#: src/workspace/navigation.rs
+msgid "Edit page title"
+msgstr "편집"
+
 #: src/session/components/outer-header/metadata/date.tsx
 msgid "Edit date"
 msgstr "날짜 편집"
@@ -5888,6 +5897,15 @@ msgstr "버전 기록"
 #: src/settings/team/invitation-toast.tsx
 msgid "View"
 msgstr ""
+
+#: src/application/chrome.rs
+#: src/native_events.rs
+msgid "View menu"
+msgstr "보기"
+
+#: src/editor/app_link.rs
+msgid "Saved view"
+msgstr "보기"
 
 #: src/lock/gate.tsx
 msgid "View Anarlog"

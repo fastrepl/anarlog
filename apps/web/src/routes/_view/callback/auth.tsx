@@ -302,7 +302,7 @@ function DesktopAuthHandoffActions({ deeplink }: { deeplink: string }) {
         Open Anarlog
       </a>
 
-      <div className="rounded-xl border border-[#e5ddcf] bg-[#fbfaf7] p-4 text-center">
+      <div className={authNoticeClassName}>
         <p className="mb-3 text-sm leading-6 text-[#756b5d]">
           Button not working? Copy the link instead
         </p>

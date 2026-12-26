@@ -2,6 +2,7 @@ import { useMutation } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 
+import { buttonVariants } from "@anlg/ui/components/ui/button";
 import {
   Dialog,
   DialogContent,
@@ -12,11 +13,15 @@ import {
 } from "@anlg/ui/components/ui/dialog";
 import { cn } from "@anlg/utils";
 
+import { fieldClassName } from "@/components/controls";
 import { deleteAccount } from "@/functions/billing";
 import { captureOperationalError } from "@/lib/error-reporting";
 
 import { useAccountSession } from "./-account-session";
-import { accountPillDangerClassName } from "./-account-ui";
+import {
+  accountPillDangerClassName,
+  accountPillSecondaryClassName,
+} from "./-account-ui";
 
 export function DangerAreaSection() {
   const navigate = useNavigate();
@@ -50,7 +55,7 @@ export function DangerAreaSection() {
   return (
     <div
       className={cn([
-        "overflow-hidden rounded-[24px] border border-red-200 bg-red-50",
+        "overflow-hidden rounded-3xl border border-red-200 bg-red-50",
         "shadow-[0_18px_50px_rgba(24,22,19,0.08)]",
         "p-6 sm:p-8",
       ])}
@@ -88,10 +93,7 @@ export function DangerAreaSection() {
               onChange={(e) => setConfirmEmail(e.target.value)}
               placeholder={email ?? "your@email.com"}
               autoComplete="off"
-              className={cn([
-                "h-10 w-full rounded-full border border-neutral-300 bg-white px-4 text-sm",
-                "focus:border-stone-500 focus:outline-none",
-              ])}
+              className={fieldClassName}
             />
             {emailConfirmed && confirmEmail && (
               <p className="text-sm text-green-700">Email matches.</p>
@@ -107,7 +109,7 @@ export function DangerAreaSection() {
             <button
               onClick={() => handleOpenChange(false)}
               disabled={deleteAccountMutation.isPending}
-              className={accountPillDangerClassName}
+              className={accountPillSecondaryClassName}
             >
               Cancel
             </button>
@@ -116,11 +118,7 @@ export function DangerAreaSection() {
               disabled={
                 deleteAccountMutation.isPending || !emailConfirmed || !email
               }
-              className={cn([
-                "flex h-9 cursor-pointer items-center justify-center rounded-full bg-red-700 px-4",
-                "text-sm font-medium text-white transition-colors hover:bg-red-800",
-                "disabled:cursor-not-allowed disabled:opacity-50",
-              ])}
+              className={buttonVariants({ variant: "destructive" })}
             >
               {deleteAccountMutation.isPending
                 ? "Deleting..."
