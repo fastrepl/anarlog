@@ -113,6 +113,16 @@ impl Detection {
         }
     }
 
+    pub fn cooling_down(&self, app_id: &str, now: Instant) -> bool {
+        self.cooldowns
+            .get(app_id)
+            .is_some_and(|fired| now.saturating_duration_since(*fired) < COOLDOWN)
+    }
+
+    pub fn end_cooldown(&mut self, app_id: &str) {
+        self.cooldowns.remove(app_id);
+    }
+
     pub fn next_deadline(&self) -> Option<Instant> {
         self.timers.values().map(|(deadline, _)| *deadline).min()
     }
