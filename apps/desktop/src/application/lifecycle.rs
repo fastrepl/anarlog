@@ -9226,10 +9226,20 @@ mod tests {
                 },
             )
             .unwrap();
-            for _ in 0..if importing { 960_000 } else { 3_200 } {
+            for _ in 0..3_200 {
                 wav.write_sample(0i16).unwrap();
             }
             wav.finalize().unwrap();
+            let (deleted, held) = tokio::sync::oneshot::channel::<()>();
+            if importing {
+                let _ = fixture
+                    .runtime
+                    .submit(move |_| async move {
+                        let _ = held.await;
+                        Ok(())
+                    })
+                    .unwrap();
+            }
             uploads.update(cx, |uploads, cx| {
                 uploads.drop_audio(&fixture.runtime, note.clone(), source, cx)
             });
@@ -9250,6 +9260,7 @@ mod tests {
                     cx,
                 )
             });
+            drop(deleted);
             if importing {
                 wait_until(&mut visual, |_| audio_changed.load(Ordering::SeqCst) == 2);
             }
@@ -9342,7 +9353,7 @@ mod tests {
         for sent_before_delete in [false, true] {
             let fixture = open_app_with_detached_note(cx);
             let (note, runtime) = (fixture.session_id.clone(), fixture.runtime.clone());
-            let capture = install_capture(
+            install_capture(
                 &fixture,
                 Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
                 cx,
@@ -9355,6 +9366,7 @@ mod tests {
             let jobs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
             let requests = Arc::new(std::sync::atomic::AtomicUsize::new(0));
             let transcribed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let finished = Arc::new(std::sync::atomic::AtomicUsize::new(0));
             let stopped = Arc::new(tokio::sync::Semaphore::new(0));
             let answers = Arc::new(tokio::sync::Semaphore::new(0));
             let uploads = cx.update(|cx| {
@@ -9393,12 +9405,14 @@ mod tests {
                         })
                     },
                 )));
-                let transcribed = transcribed.clone();
+                let (transcribed, finished) = (transcribed.clone(), finished.clone());
                 let uploads = Uploads::global(cx);
                 cx.subscribe(&uploads, move |_, event, _| {
-                    if matches!(event, UploadEvent::Transcribed(_)) {
-                        transcribed.fetch_add(1, Ordering::SeqCst);
+                    match event {
+                        UploadEvent::Transcribed(_) => &transcribed,
+                        UploadEvent::AudioChanged(_) => &finished,
                     }
+                    .fetch_add(1, Ordering::SeqCst);
                 })
                 .detach();
                 uploads
@@ -9412,12 +9426,6 @@ mod tests {
                 uploads.update(cx, |uploads, cx| uploads.retry(&runtime, note.clone(), cx))
             };
             let waiting = || futures::executor::block_on(resend::waiting(&runtime, &note)).unwrap();
-            let settle = |cx: &mut gpui::TestAppContext| {
-                for _ in 0..3 {
-                    let mut looked_up = capture.audio_path(note.clone()).unwrap();
-                    wait_until(cx, |_| looked_up.try_recv().is_ok());
-                }
-            };
             transcribe(cx);
             wait_until(cx, |_| jobs.load(Ordering::SeqCst) == 1);
 
@@ -9470,8 +9478,9 @@ mod tests {
                 stopped.add_permits(1);
             }
             answers.add_permits(2);
-            wait_until(&mut visual, |_| transcribed.load(Ordering::SeqCst) == 1);
-            settle(&mut visual);
+            wait_until(&mut visual, |_| {
+                transcribed.load(Ordering::SeqCst) == 1 && finished.load(Ordering::SeqCst) == 2
+            });
             assert_eq!(
                 requests.load(Ordering::SeqCst),
                 if sent_before_delete { 2 } else { 1 }
@@ -9490,6 +9499,60 @@ mod tests {
             });
             let _ = futures::executor::block_on(fixture.runtime.shutdown());
         }
+    }
+
+    #[gpui::test]
+    fn retry_stays_available_when_the_recording_service_has_stopped(cx: &mut gpui::TestAppContext) {
+        use crate::meeting::{capture::CaptureService, resend, upload::Uploads};
+
+        let _capture_lock =
+            futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        let fixture = open_app_with_detached_note(cx);
+        let (note, runtime) = (fixture.session_id.clone(), fixture.runtime.clone());
+        let profile = tempfile::tempdir().unwrap();
+        let (stopped, ready) = desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+            database: profile.path().join("stopped.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        futures::executor::block_on(stopped.shutdown()).unwrap();
+        let vault = cx.read(|cx| cx.global::<crate::meeting::MeetingServices>().vault.clone());
+        let capture = CaptureService::spawn(
+            stopped,
+            Arc::new(anlg_audio_mock::MockAudio::new(1)),
+            Arc::new(super::super::ProfileStorage {
+                root: profile.path().to_path_buf(),
+                vault,
+            }),
+            Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
+        )
+        .unwrap();
+        wait_until(cx, |_| {
+            matches!(capture.audio_path(note.clone()), Err(ServiceError::Closed))
+        });
+        let uploads = cx.update(|cx| {
+            cx.global_mut::<crate::meeting::MeetingServices>().capture = capture;
+            Uploads::global(cx)
+        });
+
+        resend::sent(&note, resend::SAVED_AUDIO);
+        resend::hold(&runtime, &note);
+        uploads.update(cx, |uploads, cx| uploads.retry(&runtime, note.clone(), cx));
+        assert!(uploads.read_with(cx, |uploads, _| uploads.retrying(&note)));
+        wait_until(cx, |cx| {
+            !uploads.read_with(cx, |uploads, _| uploads.retrying(&note))
+                && futures::executor::block_on(resend::waiting(&runtime, &note)).unwrap()
+        });
+        assert!(uploads.read_with(cx, |uploads, _| uploads.job(&note).is_none()));
+        resend::forget(&note);
+        wait_until(cx, |_| {
+            futures::executor::block_on(resend::waiting(&runtime, &note)).unwrap()
+        });
+
+        for window in [fixture.main_window, fixture.detached_window] {
+            let _ = cx.update(|cx| cx.update_window(window, |_, window, _| window.remove_window()));
+        }
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
     }
 
     #[gpui::test]

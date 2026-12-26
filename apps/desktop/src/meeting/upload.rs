@@ -1808,19 +1808,28 @@ impl Uploads {
         self.restarting(&session, cx);
         let (runtime, id) = (runtime.clone(), session.clone());
         let lookup = cx.spawn(async move |this, cx| {
-            let Ok(activity) = capture.activities.acquire_for_recovery(&id).await else {
-                return;
-            };
-            let audio = loop {
-                match capture.audio_path(id.clone()) {
-                    Ok(audio) => break audio,
-                    Err(ServiceError::Closed) => return,
-                    Err(_) => {
-                        cx.background_executor()
-                            .timer(std::time::Duration::from_millis(50))
-                            .await
+            let audio = async {
+                let activity = capture.activities.acquire_for_recovery(&id).await?;
+                loop {
+                    match capture.audio_path(id.clone()) {
+                        Ok(audio) => break Ok((activity, audio)),
+                        Err(ServiceError::Closed) => break Err(ServiceError::Closed),
+                        Err(_) => {
+                            cx.background_executor()
+                                .timer(std::time::Duration::from_millis(50))
+                                .await
+                        }
                     }
                 }
+            }
+            .await;
+            let Ok((activity, audio)) = audio else {
+                let _ = this.update(cx, |this, cx| {
+                    resend::retry_interrupted(&id);
+                    resend::hold(&runtime, &id);
+                    this.retried(&id, cx)
+                });
+                return;
             };
             let audio = audio.await.ok().and_then(Result::ok);
             let _ = this.update(cx, |this, cx| {
