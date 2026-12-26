@@ -416,6 +416,7 @@ impl WorkspaceView {
                     )
             })
             .children(header)
+            .child(crate::application::toasts::keep_clear())
             .child(self.navigation(route, window, cx))
     }
 

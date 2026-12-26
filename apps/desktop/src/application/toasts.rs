@@ -1734,26 +1734,32 @@ fn clear_spans(
 }
 
 impl Kept {
-    fn obstacles(&self) -> [Vec<Bounds<Pixels>>; 3] {
-        let everything = self.controls.iter().chain(&self.fields).chain(&self.draft);
+    fn obstacles(&self, area: Bounds<Pixels>) -> [Vec<Bounds<Pixels>>; 3] {
+        let up_to_fields = self.fields.iter().map(|field| {
+            Bounds::from_corners(point(area.left(), field.top()), field.bottom_right())
+        });
         let field_starts = self.fields.iter().map(|field| {
             let width = field.size.width.min(FIELD_START);
             Bounds::new(field.origin, gpui::size(width, field.size.height))
         });
         [
-            everything.copied().collect(),
+            self.controls
+                .iter()
+                .chain(&self.draft)
+                .copied()
+                .chain(up_to_fields)
+                .collect(),
             self.controls.iter().copied().chain(field_starts).collect(),
             self.controls.clone(),
         ]
     }
 
     fn room(&self, area: Bounds<Pixels>) -> [Option<Pixels>; 3] {
-        self.obstacles().map(|obstacles| {
+        self.obstacles(area).map(|obstacles| {
             clear_spans(area, TALL, &obstacles)
                 .into_iter()
                 .map(|(left, right)| right - left)
-                .reduce(Pixels::max)
-                .filter(|room| *room >= MIN_WIDTH)
+                .rfind(|room| *room >= MIN_WIDTH)
         })
     }
 
@@ -1764,7 +1770,7 @@ impl Kept {
             .filter(|left| *left >= area.left() + EDGE * 2. + size.width)
             .unwrap_or(area.right())
             - EDGE;
-        let [everything, field_starts, controls] = self.obstacles();
+        let [everything, field_starts, controls] = self.obstacles(area);
         [
             (size.height, everything),
             (size.height, field_starts),
