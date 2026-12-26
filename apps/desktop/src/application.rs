@@ -6156,6 +6156,9 @@ mod attachment_pause_tests {
                 ) && capture.saving_in_background().is_empty()
             });
             let _ = futures::executor::block_on(app.runtime.shutdown());
+            let window = cx.read(|cx| app.app_entity.read(cx).window);
+            cx.update_window(window, |_, window, _| window.remove_window())
+                .unwrap();
         }
     }
 
