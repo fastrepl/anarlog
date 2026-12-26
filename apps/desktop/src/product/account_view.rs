@@ -16,6 +16,7 @@ use super::{
 use crate::application::toasts;
 use crate::ui::a11y::Accessible;
 use crate::ui::components::{BUTTON_HEIGHT, Button, ButtonVariant};
+use crate::ui::direction::{Directional, is_rtl};
 use crate::ui::theme::{Theme, radius};
 
 const UNCONFIGURED: &str =
@@ -233,7 +234,7 @@ fn container(
 ) -> Div {
     div()
         .min_w_0()
-        .flex()
+        .row()
         .items_start()
         .justify_between()
         .gap_4()
@@ -636,7 +637,7 @@ impl ProductPane {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .items_start()
+                    .items_leading()
                     .gap_4()
                     .child(
                         div()
@@ -708,7 +709,7 @@ impl ProductPane {
                             .id("account-email")
                             .a11y_button(format!("{email}, {}", edit.text))
                             .a11y_language(edit.locale)
-                            .flex()
+                            .row()
                             .items_center()
                             .gap(px(6.))
                             .text_sm()
@@ -907,7 +908,7 @@ impl ProductPane {
                                 .id("sign-out-remove-recovery-key")
                                 .a11y_checkbox(remove_label.text, remove)
                                 .a11y_disabled_language(pending, remove_label.locale)
-                                .flex()
+                                .row()
                                 .items_start()
                                 .gap_2()
                                 .text_xs()
@@ -1293,7 +1294,7 @@ impl ProductPane {
                 div()
                     .px_4()
                     .py_4()
-                    .flex()
+                    .row()
                     .items_center()
                     .justify_between()
                     .gap_4()
@@ -1373,7 +1374,7 @@ impl ProductPane {
                 .py_3()
                 .child(
                     div()
-                        .flex()
+                        .row()
                         .items_baseline()
                         .justify_between()
                         .gap_4()
@@ -1503,11 +1504,11 @@ impl ProductPane {
             ),
         ];
         let foreground = colors.foreground;
-        div().flex().child(
+        div().row().child(
             div()
                 .mb_4()
                 .p(px(2.))
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(2.))
                 .rounded(radius::FULL)
@@ -1710,7 +1711,7 @@ impl ProductPane {
                         .child(div().flex().flex_col().gap(px(6.)).children(
                             tier.features.iter().map(|feature| {
                                 div()
-                                    .flex()
+                                    .row()
                                     .items_start()
                                     .gap(px(6.))
                                     .child(div().h_4().flex().flex_shrink_0().items_center().child(
@@ -1739,7 +1740,7 @@ impl ProductPane {
                     .child(
                         div()
                             .mb_2()
-                            .flex()
+                            .row()
                             .flex_wrap()
                             .items_center()
                             .gap_2()
@@ -1773,6 +1774,7 @@ impl ProductPane {
                             .child(
                                 div()
                                     .flex()
+                                    .when(is_rtl(), |row| row.flex_wrap().justify_end())
                                     .items_baseline()
                                     .child(div().text_xl().line_height(px(28.)).child(tier.price))
                                     .when(!tier.period.is_empty(), |view| {

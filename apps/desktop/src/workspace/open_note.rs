@@ -44,6 +44,9 @@ use super::{
     templates::{self, Library, Template},
 };
 use crate::ui::a11y::Accessible;
+use crate::ui::direction::{
+    Directional, along_reading, is_rtl, moves_forward, top_leading, top_trailing,
+};
 use crate::{
     application::toasts,
     chat::note_width,
@@ -557,12 +560,13 @@ fn note_submenu(
         gpui::size(px(NOTE_MENU_WIDTH), px(0.)),
     );
     let width = room.map_or(px(preferred), |room| room.min(px(preferred)));
+    let gap = if is_rtl() { -SUBMENU_GAP } else { SUBMENU_GAP };
     div().absolute().top_0().left_0().child(
         gpui::anchored()
             .position_mode(gpui::AnchoredPositionMode::Local)
-            .attach(menu, gpui::Anchor::TopRight)
-            .anchor(gpui::Anchor::TopLeft)
-            .offset(gpui::point(px(SUBMENU_GAP), px(0.)))
+            .attach(menu, top_trailing())
+            .anchor(top_leading())
+            .offset(gpui::point(px(gap), px(0.)))
             .child(div().w(width).child(card)),
     )
 }
@@ -3496,7 +3500,7 @@ impl NoteView {
                     .h(px(24.))
                     .px(px(10.))
                     .rounded(radius::FULL)
-                    .flex()
+                    .row()
                     .when(!shown, |view| view.flex_shrink_0())
                     .items_center()
                     .justify_center()
@@ -3583,11 +3587,11 @@ impl NoteView {
                                 .max(px(full - size - 20.))
                         });
                         let details = div()
-                            .flex()
+                            .row()
                             .min_w_0()
                             .items_center()
                             .gap(px(6.))
-                            .pl(px(6.))
+                            .ps(px(6.))
                             .child(
                                 div()
                                     .min_w_0()
@@ -3600,11 +3604,11 @@ impl NoteView {
                             .children(trailing.map(|path| icon(path, 14., text)));
                         view.child(match width {
                             Some(width) => div()
-                                .flex()
+                                .row()
                                 .min_w_0()
                                 .overflow_hidden()
                                 .w(width * share + px(10.))
-                                .mr(px(-10.))
+                                .me(px(-10.))
                                 .child(
                                     details
                                         .flex_shrink_0()
@@ -3619,9 +3623,12 @@ impl NoteView {
                             self.template_picker(used.clone(), generating, colors, cx),
                             |view, picker| {
                                 view.child(
-                                    div().absolute().top(px(28.)).left_0().child(
+                                    div().absolute().top(px(28.)).start(px(0.)).child(
                                         gpui::deferred(
-                                            gpui::anchored().snap_to_window().child(picker),
+                                            gpui::anchored()
+                                                .anchor(top_leading())
+                                                .snap_to_window()
+                                                .child(picker),
                                         )
                                         .with_priority(1),
                                     ),
@@ -3637,7 +3644,7 @@ impl NoteView {
             .id("note-views")
             .a11y_group(gpui::Role::TabList, views_label.text)
             .a11y_language(views_label.locale)
-            .flex()
+            .row()
             .min_w_0()
             .overflow_x_scroll()
             .h(px(28.))
@@ -3681,7 +3688,7 @@ impl NoteView {
                     .bg(colors.card.opacity(0.8))
                     .when_else(
                         self.full_width,
-                        |pill| pill.pl(px(6.)).pr_4(),
+                        |pill| pill.ps(px(6.)).pe(gpui::rems(1.)),
                         |pill| pill.px_2(),
                     )
                     .child(player),
@@ -3718,7 +3725,7 @@ impl NoteView {
                     .aria_expanded(open)
                     .size(px(28.))
                     .rounded(radius::FULL)
-                    .flex()
+                    .row()
                     .items_center()
                     .justify_center()
                     .text_color(tint)
@@ -3976,7 +3983,7 @@ impl NoteView {
         let switcher = tabs.len() > 1;
         let header = div()
             .relative()
-            .flex()
+            .row()
             .min_w_0()
             .when_else(
                 self.title_bar.is_some(),
@@ -3988,13 +3995,13 @@ impl NoteView {
                 },
             )
             .when(self.standalone, |v| {
-                v.pl(crate::zoom::window_controls_gutter(cx)).child(
+                v.ps(crate::zoom::leading_gutter(cx)).child(
                     super::sidebar::back_home(colors, cx)
                         .flex_shrink_0()
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(NoteEvent::Open(Route::Home)))),
                 )
             })
-            .pr(px(8.))
+            .pe(crate::zoom::trailing_gutter(cx))
             .items_center()
             .gap(px(2.))
             .on_mouse_down(MouseButton::Left, |_, window, cx| window.blur(cx))
@@ -4008,15 +4015,15 @@ impl NoteView {
             }))
             .child(
                 div()
-                    .flex()
+                    .row()
                     .min_w_0()
                     .items_center()
                     .when(switcher, |view| {
                         view.child(
                             div()
-                                .flex()
+                                .row()
                                 .min_w_0()
-                                .mr_2()
+                                .me(gpui::rems(0.5))
                                 .on_children_prepainted({
                                     let room = self.tab_room.clone();
                                     move |tabs, _, _| {
@@ -4043,7 +4050,7 @@ impl NoteView {
                                         .aria_expanded(comments_open)
                                         .h(px(28.))
                                         .rounded(radius::FULL)
-                                        .flex()
+                                        .row()
                                         .items_center()
                                         .when_else(
                                             comment_count > 0,
@@ -4082,7 +4089,7 @@ impl NoteView {
                             .size(px(28.))
                             .flex_shrink_0()
                             .rounded(radius::FULL)
-                            .flex()
+                            .row()
                             .items_center()
                             .justify_center()
                             .text_color(colors.muted_foreground)
@@ -4133,8 +4140,9 @@ impl NoteView {
             .a11y_language(more.locale)
             .absolute()
             .top(super::sidebar::title_bar_height(cx) / 2. + px(16.))
-            .right(px(8.))
+            .end(crate::zoom::trailing_gutter(cx))
             .w(px(NOTE_MENU_WIDTH))
+            .text_leading()
             .occlude()
             .track_focus(&self.menu_focus)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -4163,7 +4171,7 @@ impl NoteView {
                     "escape" => this.close_menu(window, cx),
                     "up" => this.step_menu(false, cx),
                     "down" => this.step_menu(true, cx),
-                    "right" => {
+                    key @ ("left" | "right") if moves_forward(key) => {
                         let items = this.menu_items(cx);
                         if this
                             .menu_index
@@ -4173,7 +4181,7 @@ impl NoteView {
                             this.open_move_to(window, cx);
                         }
                     }
-                    "left" => this.close_move_to(window, cx),
+                    "left" | "right" => this.close_move_to(window, cx),
                     "enter" => {
                         let items = this.menu_items(cx);
                         if let Some(item) = this.menu_index.and_then(|index| items.get(index)) {
@@ -4213,7 +4221,7 @@ impl NoteView {
                         .when(self.menu_index == Some(index), |row| {
                             row.aria_active_descendant()
                         })
-                        .flex()
+                        .row()
                         .items_center()
                         .gap_2()
                         .px_3()
@@ -4267,11 +4275,11 @@ impl NoteView {
                         ))
                         .child(div().flex_1().child(item.label))
                         .when(sub_open.is_some(), |view| {
-                            view.child(icon(
+                            view.child(along_reading(icon(
                                 "editor/ArrowRight01Icon.svg",
                                 16.,
                                 colors.popover_foreground,
-                            ))
+                            )))
                         })
                         .when(item.checked, |view| {
                             view.child(icon("editor/CheckIcon.svg", 16., colors.popover_foreground))
@@ -4320,7 +4328,12 @@ impl NoteView {
         Some(
             gpui::deferred(
                 gpui::anchored()
-                    .position(self.metadata_bounds.get().bottom_left())
+                    .position(if is_rtl() {
+                        self.metadata_bounds.get().bottom_right()
+                    } else {
+                        self.metadata_bounds.get().bottom_left()
+                    })
+                    .anchor(top_leading())
                     .offset(gpui::point(px(0.), px(SUBMENU_GAP)))
                     .snap_to_window_with_margin(px(8.))
                     .child(
@@ -4384,50 +4397,55 @@ impl NoteView {
     ) -> impl IntoElement {
         let items = self.tab_menu_items(&menu, cx);
         gpui::deferred(
-            gpui::anchored().position(position).snap_to_window().child(
-                resource_list::context_menu(colors)
-                    .id("note-tab-menu")
-                    .role(gpui::Role::Menu)
-                    .occlude()
-                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                        this.tab_menu = None;
-                        cx.notify();
-                    }))
-                    .children(items.into_iter().flat_map(|(msgid, disabled, separated)| {
-                        let menu = menu.clone();
-                        let label = crate::i18n::t_resolved(msgid, cx);
-                        let separator = separated
-                            .then(|| div().my_1().h(px(1.)).bg(colors.border).into_any_element());
-                        let row = crate::i18n::locale_scope(
-                            SharedString::from(format!("note-tab-menu-locale-{msgid}")),
-                            label.locale,
-                            div()
-                                .id(SharedString::from(format!("note-tab-menu-{msgid}")))
-                                .a11y_menu_item(label.text)
-                                .a11y_disabled(disabled)
-                                .h(px(30.))
-                                .px_3()
-                                .rounded(radius::FULL)
-                                .flex()
-                                .items_center()
-                                .text_sm()
-                                .when_else(
-                                    disabled,
-                                    |row| row.opacity(0.5),
-                                    |row| {
-                                        row.cursor_pointer()
-                                            .hover(|style| style.bg(colors.accent))
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.choose_tab_menu(menu.clone(), msgid, cx)
-                                            }))
-                                    },
-                                )
-                                .child(label.text),
-                        )
-                        .into_any_element();
-                        separator.into_iter().chain([row])
-                    })),
-            ),
+            gpui::anchored()
+                .position(position)
+                .anchor(top_leading())
+                .snap_to_window()
+                .child(
+                    resource_list::context_menu(colors)
+                        .id("note-tab-menu")
+                        .role(gpui::Role::Menu)
+                        .occlude()
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            this.tab_menu = None;
+                            cx.notify();
+                        }))
+                        .children(items.into_iter().flat_map(|(msgid, disabled, separated)| {
+                            let menu = menu.clone();
+                            let label = crate::i18n::t_resolved(msgid, cx);
+                            let separator = separated.then(|| {
+                                div().my_1().h(px(1.)).bg(colors.border).into_any_element()
+                            });
+                            let row = crate::i18n::locale_scope(
+                                SharedString::from(format!("note-tab-menu-locale-{msgid}")),
+                                label.locale,
+                                div()
+                                    .id(SharedString::from(format!("note-tab-menu-{msgid}")))
+                                    .a11y_menu_item(label.text)
+                                    .a11y_disabled(disabled)
+                                    .h(px(30.))
+                                    .px_3()
+                                    .rounded(radius::FULL)
+                                    .row()
+                                    .items_center()
+                                    .text_sm()
+                                    .when_else(
+                                        disabled,
+                                        |row| row.opacity(0.5),
+                                        |row| {
+                                            row.cursor_pointer()
+                                                .hover(|style| style.bg(colors.accent))
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.choose_tab_menu(menu.clone(), msgid, cx)
+                                                }))
+                                        },
+                                    )
+                                    .child(label.text),
+                            )
+                            .into_any_element();
+                            separator.into_iter().chain([row])
+                        })),
+                ),
         )
         .with_priority(1)
     }
@@ -4687,7 +4705,7 @@ impl Render for NoteView {
                             let restore = crate::i18n::t_resolved("Restore", cx);
                             view.child(
                                 div()
-                                    .flex()
+                                    .row()
                                     .gap_3()
                                     .child(
                                         div()

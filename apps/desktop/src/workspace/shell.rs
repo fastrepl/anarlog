@@ -29,6 +29,7 @@ use super::{
     picker::{NotePicker, PickerEvent},
     templates_view::{TemplatesEvent, TemplatesView},
 };
+use crate::ui::direction::moves_forward;
 use crate::{
     application::toasts,
     chat::{ChatView, state::ChatEvent},
@@ -1928,7 +1929,7 @@ impl WorkspaceView {
             && matches!(event.keystroke.key.as_str(), "left" | "right")
         {
             if matches!(self.current_route(), Route::Session(_)) {
-                let forward = event.keystroke.key == "right";
+                let forward = moves_forward(&event.keystroke.key);
                 self.note.update(cx, |note, cx| note.step_view(forward, cx));
                 cx.stop_propagation();
             }

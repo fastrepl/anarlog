@@ -4,6 +4,7 @@ use gpui::{
 };
 
 use super::{NoteEvent, NoteView, Route, Theme, folder_label, icon};
+use crate::ui::direction::Directional;
 use crate::{
     i18n,
     ui::{
@@ -78,7 +79,7 @@ impl NoteView {
                 .debug_selector(move || id.into())
                 .a11y_button(label)
                 .aria_expanded(info_open)
-                .flex()
+                .row()
                 .min_w_0()
                 .items_center()
                 .gap_1()
@@ -100,7 +101,7 @@ impl NoteView {
         };
         let row = div()
             .debug_selector(|| "note-metadata".into())
-            .flex()
+            .row()
             .flex_wrap()
             .items_center()
             .gap_x_1()
@@ -130,7 +131,7 @@ impl NoteView {
                         let human = human.clone();
                         let name: SharedString = name.clone().into();
                         div()
-                            .flex()
+                            .row()
                             .items_center()
                             .gap_1()
                             .max_w_full()
@@ -142,7 +143,7 @@ impl NoteView {
                                 div()
                                     .id(("note-person", index))
                                     .min_w_0()
-                                    .flex()
+                                    .row()
                                     .items_center()
                                     .gap_1()
                                     .text_color(colors.foreground)

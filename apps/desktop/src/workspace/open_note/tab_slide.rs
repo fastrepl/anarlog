@@ -8,6 +8,7 @@ use gpui::{
 use super::{NoteTab, Theme};
 use crate::ui::{
     components::{raised_fill, raised_shadow},
+    direction::is_rtl,
     theme::{MEDIUM, radius},
 };
 
@@ -105,7 +106,11 @@ impl TabPill {
             let mut left = px(0.);
             let mut right = px(0.);
             let mut before: f32 = 0.;
-            for (tab, share) in tabs.iter().zip(&shares) {
+            let mut across: Vec<_> = tabs.iter().zip(&shares).collect();
+            if is_rtl() {
+                across.reverse();
+            }
+            for (tab, share) in across {
                 let after = (before + share).min(1.);
                 left +=
                     (tab.left() - origin.left()) * ((1. - before).powi(2) - (1. - after).powi(2));
@@ -172,4 +177,33 @@ pub(super) fn label_width(label: &str, window: &Window) -> Pixels {
                 .ceil()
         })
         .fold(px(0.), Pixels::max)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[gpui::test]
+    fn a_right_to_left_interface_mirrors_the_sliding_pill(cx: &mut gpui::TestAppContext) {
+        let cx = cx.add_empty_window();
+        let room = 200.;
+        let pill = |rtl: bool, cx: &mut gpui::VisualTestContext| {
+            let bounds = [(2., 60.), (64., 26.), (92., 90.)].map(|(left, width)| {
+                let left = if rtl { room - left - width } else { left };
+                Bounds::new(point(px(left), px(2.)), size(px(width), px(24.)))
+            });
+            let children = [&[Bounds::default()], &bounds[..]].concat();
+            let pill = TabPill::new(vec![0.3, 0., 0.7], 1.);
+            cx.update(|window, cx| {
+                crate::i18n::set_locale(if rtl { "ar" } else { "en" }, cx);
+                pill.measure()(children, window, cx);
+                crate::i18n::set_locale("en", cx);
+            });
+            pill.bounds.get()
+        };
+        let english = pill(false, cx);
+        let arabic = pill(true, cx);
+        assert!((arabic.left() - (px(room) - english.right())).abs() < px(0.01));
+        assert!((arabic.right() - (px(room) - english.left())).abs() < px(0.01));
+    }
 }

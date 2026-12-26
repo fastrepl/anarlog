@@ -20,6 +20,7 @@ use gpui::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
+use super::direction::is_rtl;
 use super::{
     caret::Caret,
     text::TextBuffer,
@@ -1298,11 +1299,11 @@ impl EntityInputHandler for TextInput {
         let (bounds, line) = self.layout.as_ref()?;
         Some(Bounds::from_corners(
             point(
-                bounds.left() + line.x_for_index(self.buffer.utf8(range.start)),
+                bounds.left() + self.single_line_x(*bounds, line, self.buffer.utf8(range.start)),
                 bounds.top(),
             ),
             point(
-                bounds.left() + line.x_for_index(self.buffer.utf8(range.end)),
+                bounds.left() + self.single_line_x(*bounds, line, self.buffer.utf8(range.end)),
                 bounds.bottom(),
             ),
         ))
@@ -1689,7 +1690,12 @@ impl TextInput {
                     .text_system()
                     .shape_line(text, self.text_size, &runs, None)
             });
-        let origin = point(bounds.left() - self.scroll, bounds.top());
+        let indent = if is_rtl() {
+            (available - line.width).max(px(0.))
+        } else {
+            px(0.)
+        };
+        let origin = point(bounds.left() + indent - self.scroll, bounds.top());
         let line_bounds = Bounds::new(origin, bounds.size);
         {
             let mut a11y = self.a11y_layout.borrow_mut();
@@ -1702,6 +1708,16 @@ impl TextInput {
         }
         self.layout = Some((line_bounds, line));
         origin
+    }
+
+    fn single_line_x(&self, bounds: Bounds<Pixels>, line: &ShapedLine, byte: usize) -> Pixels {
+        if !self.buffer.text.is_empty() {
+            line.x_for_index(byte)
+        } else if is_rtl() {
+            line.width.min((bounds.size.width - px(2.)).max(px(1.)))
+        } else {
+            px(0.)
+        }
     }
 
     fn paint_single_line(
@@ -1724,14 +1740,8 @@ impl TextInput {
                     .as_ref()
                     .is_some_and(|caret| caret.read(cx).visible(window)))
         {
-            let (left, right) = if self.buffer.text.is_empty() {
-                (px(0.), px(0.))
-            } else {
-                (
-                    line.x_for_index(selected.start),
-                    line.x_for_index(selected.end),
-                )
-            };
+            let left = self.single_line_x(bounds, &line, selected.start);
+            let right = self.single_line_x(bounds, &line, selected.end);
             window.paint_quad(fill(
                 Bounds::new(
                     point(origin.x + left, bounds.top()),
@@ -3007,6 +3017,58 @@ mod tests {
             assert!(up2 <= 11);
             cx.notify();
         });
+    }
+
+    #[gpui::test]
+    fn a_right_to_left_interface_leads_short_input_from_the_right(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        cx.update(|cx| crate::i18n::set_locale("ar", cx));
+        let (input, cx) = cx.add_window_view(|_, cx| {
+            let mut field = TextInput::new("", cx);
+            field.set_text("hello".into(), cx);
+            field
+        });
+        cx.simulate_resize(size(px(300.), px(40.)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        input.update_in(cx, |this, window, cx| {
+            let (bounds, line) = this.layout.clone().unwrap();
+            assert!(line.width > px(0.));
+            assert!((bounds.left() + line.width - px(285.)).abs() < px(1.));
+            let y = bounds.center().y;
+            let mut hit = |x| this.character_index_for_point(point(x, y), window, cx);
+            assert_eq!(hit(px(10.)), Some(0));
+            assert_eq!(hit(px(299.)), Some(5));
+            assert_eq!(hit(bounds.left() + line.x_for_index(3)), Some(3));
+        });
+        input.update(cx, |this, cx| {
+            this.set_text("long ".repeat(80), cx);
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        input.read_with(cx, |this, _| {
+            assert_eq!(this.layout.as_ref().unwrap().0.left(), px(13.));
+        });
+        input.update(cx, |this, cx| {
+            this.placeholder = "https://".into();
+            this.set_text(String::new(), cx);
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        input.update_in(cx, |this, window, cx| {
+            let (bounds, line) = this.layout.clone().unwrap();
+            assert!(line.width > px(0.));
+            let caret = this.bounds_for_range(0..0, bounds, window, cx).unwrap();
+            assert_eq!(caret.left(), bounds.left() + line.width);
+        });
+        input.update(cx, |this, cx| {
+            this.placeholder = "names and terms ".repeat(20);
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        input.update_in(cx, |this, window, cx| {
+            let bounds = this.layout.as_ref().unwrap().0;
+            let caret = this.bounds_for_range(0..0, bounds, window, cx).unwrap();
+            assert_eq!(caret.left(), px(285.));
+        });
+        cx.update(|_, cx| crate::i18n::set_locale("en", cx));
     }
 
     #[gpui::test]

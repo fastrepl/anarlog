@@ -24,6 +24,7 @@ use super::{
 use crate::i18n;
 use crate::ui::a11y::Accessible;
 use crate::ui::components::{Button, ButtonVariant, floating};
+use crate::ui::direction::{Directional, top_trailing};
 use crate::{
     contracts::ProductRoute,
     product::{
@@ -903,10 +904,10 @@ pub fn anchor(popover: Entity<SharePopover>) -> impl IntoElement {
             .size_full(),
         )
         .child(
-            div().absolute().top_full().right_0().child(
+            div().absolute().top_full().end(px(0.)).child(
                 deferred(
                     anchored()
-                        .anchor(gpui::Anchor::TopRight)
+                        .anchor(top_trailing())
                         .snap_to_window_with_margin(px(8.))
                         .child(div().pt(px(8.)).child(popover)),
                 )

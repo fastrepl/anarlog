@@ -10,6 +10,7 @@ use sqlx::Row;
 
 use super::controls;
 use crate::ui::{
+    direction::Directional,
     input::{InputEvent, TextInput},
     theme::{Theme, radius, theme},
 };
@@ -408,7 +409,7 @@ impl Render for ProfileCard {
             .child(
                 div()
                     .min_w_0()
-                    .flex()
+                    .row()
                     .items_center()
                     .gap_4()
                     .child(avatar(&label, self.photo.as_ref(), 48., &colors))

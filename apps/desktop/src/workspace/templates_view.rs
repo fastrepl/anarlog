@@ -2,9 +2,8 @@ use std::{sync::Arc, time::Duration};
 
 use desktop_runtime::{CancellationToken, Reply, RuntimeHandle};
 use gpui::{
-    Anchor, AnyElement, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent,
-    MouseButton, Pixels, Point, Render, SharedString, Subscription, Task, Window, div, prelude::*,
-    px, rgb,
+    AnyElement, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, MouseButton,
+    Pixels, Point, Render, SharedString, Subscription, Task, Window, div, prelude::*, px, rgb,
 };
 
 use super::{
@@ -14,6 +13,7 @@ use super::{
     templates::{self, Changes, Library, Section, Selection, Sort},
 };
 use crate::ui::a11y::Accessible;
+use crate::ui::direction::{Directional, is_rtl};
 use crate::{
     contracts::{LaneContext, ProductRoute},
     editor::{EditorPane, comment_anchors::EditorExternalEvent},
@@ -1068,7 +1068,6 @@ impl TemplatesView {
             }))
         };
         dropdown(
-            Anchor::TopRight,
             floating::ring(colors).w(px(128.)).child(
                 floating::menu(colors)
                     .child(option("A to Z", Sort::AToZ, cx))
@@ -1123,7 +1122,7 @@ impl TemplatesView {
             .h(BUTTON_HEIGHT)
             .px_3()
             .flex_shrink_0()
-            .flex()
+            .row()
             .items_center()
             .gap_2()
             .rounded(radius::FULL)
@@ -1174,18 +1173,18 @@ impl TemplatesView {
                 div()
                     .h(px(48.))
                     .flex_shrink_0()
-                    .flex()
+                    .row()
                     .items_center()
                     .justify_between()
                     .gap_3()
-                    .pr_1()
-                    .pl_3()
+                    .pe(gpui::rems(0.25))
+                    .ps(gpui::rems(0.75))
                     .child(
                         self.gate(
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .flex()
+                                .row()
                                 .items_center()
                                 .gap_2()
                                 .child(
@@ -1193,7 +1192,7 @@ impl TemplatesView {
                                         .id("template-icon")
                                         .size(px(28.))
                                         .flex_shrink_0()
-                                        .flex()
+                                        .row()
                                         .items_center()
                                         .justify_center()
                                         .rounded(radius::FULL)
@@ -1223,7 +1222,7 @@ impl TemplatesView {
                     )
                     .child(
                         div()
-                            .flex()
+                            .row()
                             .items_center()
                             .child(list::share_button("template-share", colors, cx).on_click(
                                 cx.listener(|this, _, _, cx| {
@@ -1255,7 +1254,7 @@ impl TemplatesView {
                                     .id("template-favorite")
                                     .group("template-favorite")
                                     .size(px(28.))
-                                    .flex()
+                                    .row()
                                     .items_center()
                                     .justify_center()
                                     .rounded(radius::FULL)
@@ -1310,6 +1309,7 @@ impl TemplatesView {
                     .id("template-body")
                     .flex_1()
                     .min_h_0()
+                    .text_leading()
                     .overflow_y_scroll()
                     .px_6()
                     .pt_3()
@@ -1381,7 +1381,7 @@ impl TemplatesView {
             div()
                 .h(px(24.))
                 .px_2()
-                .flex()
+                .row()
                 .items_center()
                 .gap_1()
                 .rounded(radius::FULL)
@@ -1396,7 +1396,7 @@ impl TemplatesView {
             .mt_2()
             .min_h(px(24.))
             .w_full()
-            .flex()
+            .row()
             .flex_wrap()
             .items_center()
             .gap(px(6.))
@@ -1406,9 +1406,9 @@ impl TemplatesView {
                 chip().child(SharedString::from(target.clone())).child(
                     div()
                         .id(("remove-target", index))
-                        .ml(px(2.))
+                        .ms(px(2.))
                         .size(px(12.))
-                        .flex()
+                        .row()
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
@@ -1525,7 +1525,7 @@ impl TemplatesView {
                                         .id(("template-section-grip", index))
                                         .absolute()
                                         .top(px(10.))
-                                        .left(px(-20.))
+                                        .start(px(-20.))
                                         .cursor_move()
                                         .opacity(0.)
                                         .group_hover(group.clone(), |style| style.opacity(0.3))
@@ -1546,7 +1546,7 @@ impl TemplatesView {
                                     div()
                                         .absolute()
                                         .top_2()
-                                        .right_2()
+                                        .end(gpui::rems(0.5))
                                         .when(!menu_open, |view| {
                                             view.opacity(0.).group_hover(group.clone(), |style| {
                                                 style.opacity(1.)
@@ -1580,11 +1580,11 @@ impl TemplatesView {
                                     .flex()
                                     .flex_col()
                                     .gap_1()
-                                    .pr_9()
+                                    .pe(gpui::rems(2.25))
                                     .child(
                                         div()
                                             .h(px(36.))
-                                            .flex()
+                                            .row()
                                             .items_center()
                                             .text_sm()
                                             .font_weight(crate::ui::theme::MEDIUM)
@@ -1616,13 +1616,13 @@ impl TemplatesView {
             )
             .when(editable, |view| {
                 view.child(
-                    div().flex().child(
+                    div().row().child(
                         div()
                             .id("add-section")
                             .a11y_button("Add Section")
                             .px_4()
                             .py(px(10.))
-                            .flex()
+                            .row()
                             .items_center()
                             .gap_4()
                             .rounded(radius::FULL)
@@ -1666,7 +1666,6 @@ impl TemplatesView {
             )
         };
         dropdown(
-            Anchor::TopRight,
             floating::ring(colors).w(px(160.)).child(
                 floating::menu(colors)
                     .child(item("insert-above", "Insert above", false, false).on_click(
@@ -1724,7 +1723,6 @@ impl TemplatesView {
     ) -> AnyElement {
         let duplicate = id.clone();
         dropdown(
-            Anchor::TopRight,
             floating::ring(colors).w(px(128.)).child(
                 floating::menu(colors)
                     .child(
@@ -1801,15 +1799,15 @@ impl TemplatesView {
                 div()
                     .h(px(48.))
                     .flex_shrink_0()
-                    .flex()
+                    .row()
                     .items_center()
                     .justify_between()
                     .gap_3()
-                    .pr_1()
-                    .pl_3()
+                    .pe(gpui::rems(0.25))
+                    .ps(gpui::rems(0.75))
                     .child(
                         div()
-                            .flex()
+                            .row()
                             .min_w_0()
                             .items_center()
                             .gap_2()
@@ -1826,7 +1824,7 @@ impl TemplatesView {
                     .child(
                         div()
                             .flex_shrink_0()
-                            .flex()
+                            .row()
                             .items_center()
                             .gap_1()
                             .child(
@@ -1853,7 +1851,6 @@ impl TemplatesView {
                                     }))
                                     .when(menu_open, |button| {
                                         button.child(dropdown(
-                                            Anchor::TopRight,
                                             floating::ring(colors).w(px(224.)).child(
                                                 floating::menu(colors).child(
                                                     menu_item(
@@ -1888,24 +1885,26 @@ impl TemplatesView {
                     .id("auto-body")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
+                    .text_leading()
+.overflow_y_scroll()
                     .px_6()
                     .pt_3()
                     .pb_6()
                     .child(
                         div()
                             .max_w(px(896.))
+                            .when(is_rtl(), |page| page.ml_auto())
                             .flex()
                             .flex_col()
                             .gap_5()
                             .child(
                                 div()
-                                    .flex()
+                                    .row()
                                     .items_start()
-                                    .justify_between()
                                     .gap_4()
                                     .child(
                                         div()
+                                            .me(gpui::auto())
                                             .child(
                                                 div()
                                                     .text_lg()
@@ -1961,12 +1960,12 @@ this.notify_pro(cx);
                                                 .child(editor.clone()),
                                         )
                                         .child(
-                                            div().flex().justify_end().child(
+                                            div().row().justify_trailing().child(
                                                 div()
                                                     .id("save-format")
                                                     .h(px(36.))
                                                     .px_4()
-                                                    .flex()
+                                                    .row()
                                                     .items_center()
                                                     .rounded(radius::FULL)
                                                     .bg(colors.primary)
@@ -2043,7 +2042,7 @@ impl Render for TemplatesView {
                     div()
                         .absolute()
                         .bottom_2()
-                        .left_6()
+                        .start(gpui::rems(1.5))
                         .text_xs()
                         .text_color(colors.destructive)
                         .child(self.message.clone()),

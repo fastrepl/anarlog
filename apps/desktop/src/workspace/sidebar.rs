@@ -12,6 +12,7 @@ use super::{
     shell::{Navigate, WorkspaceAction, WorkspaceView},
 };
 use crate::ui::a11y::Accessible;
+use crate::ui::direction::{Directional, along_reading};
 use crate::ui::input::{InputEvent, TextInput};
 use crate::ui::theme::{Theme, radius, theme};
 
@@ -43,7 +44,7 @@ fn chrome_button(id: &'static str, icon: &'static str, colors: Theme) -> gpui::S
         .relative()
         .size(px(CHROME_BUTTON_SIZE))
         .rounded(radius::FULL)
-        .flex()
+        .row()
         .items_center()
         .justify_center()
         .cursor_pointer()
@@ -53,6 +54,7 @@ fn chrome_button(id: &'static str, icon: &'static str, colors: Theme) -> gpui::S
                 .path(icon)
                 .size(px(16.))
                 .text_color(colors.muted_foreground)
+                .when(icon == "workspace/SidebarLeftIcon.svg", along_reading)
                 .group_hover(id, |style| style.text_color(colors.foreground)),
         )
 }
@@ -66,10 +68,11 @@ pub(crate) fn nav_item(
         .id(id)
         .h(px(28.))
         .px_2()
-        .flex()
+        .row()
         .items_center()
         .gap_2()
         .rounded(radius::FULL)
+        .text_leading()
         .text_size(px(13.))
         .line_height(px(20.))
         .text_color(if active {
@@ -286,7 +289,7 @@ impl WorkspaceView {
             .then(|| self.sidebar_toggle(window, cx));
         let upcoming = !expanded && self.library.read(cx).has_upcoming_meeting();
         div()
-            .flex()
+            .row()
             .items_center()
             .gap_1()
             .children(toggle.map(|control| {
@@ -295,11 +298,11 @@ impl WorkspaceView {
                         div()
                             .absolute()
                             .top(px(2.))
-                            .right(px(2.))
+                            .end(px(2.))
                             .size(px(10.))
                             .rounded(radius::FULL)
                             .bg(colors.background)
-                            .flex()
+                            .row()
                             .items_center()
                             .justify_center()
                             .child(
@@ -371,7 +374,7 @@ impl WorkspaceView {
             return None;
         }
         let gutter = if with_control {
-            crate::zoom::window_controls_gutter(cx)
+            crate::zoom::leading_gutter(cx)
         } else {
             px(0.)
         };
@@ -379,8 +382,8 @@ impl WorkspaceView {
             div()
                 .h(title_bar_height(cx))
                 .flex_shrink_0()
-                .pl(gutter - left)
-                .flex()
+                .ps(gutter - left)
+                .row()
                 .items_center()
                 .when(with_control && !self.sidebar_sliding(), |row| {
                     row.child(self.toolbar_leading(window, cx))
@@ -398,7 +401,8 @@ impl WorkspaceView {
         let folders = !route.custom_sidebar();
         let header = self.top_row(true, px(4.), window, cx).map(|row| {
             row.when(folders, |row| {
-                row.pr_1().child(self.new_folder_button(window, cx))
+                row.pe(gpui::rems(0.25))
+                    .child(self.new_folder_button(window, cx))
             })
         });
         div()
@@ -535,14 +539,18 @@ pub(super) fn back_home(colors: crate::ui::theme::Theme, cx: &App) -> gpui::Stat
         .rounded(radius::FULL)
         .border_1()
         .border_color(colors.border)
-        .flex()
+        .row()
         .items_center()
         .gap(px(2.))
         .cursor_pointer()
         .hover(move |style| style.bg(crate::ui::components::raised_fill(colors, true)))
         .a11y_button(home.text)
         .a11y_language(home.locale)
-        .child(icon("workspace/ArrowLeft01Icon.svg").size(px(14.)))
+        .child(
+            icon("workspace/ArrowLeft01Icon.svg")
+                .size(px(14.))
+                .map(along_reading),
+        )
         .child(icon("workspace/Home03Icon.svg").size(px(16.)))
 }
 
@@ -554,7 +562,7 @@ pub(super) struct TitleBarLeading(pub(super) WeakEntity<WorkspaceView>);
 
 impl Render for TitleBarLeading {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let gutter = crate::zoom::window_controls_gutter(cx);
+        let gutter = crate::zoom::leading_gutter(cx);
         let control = self
             .0
             .update(cx, |workspace, cx| {
@@ -566,10 +574,10 @@ impl Render for TitleBarLeading {
         div()
             .flex_shrink_0()
             .h_full()
-            .flex()
+            .row()
             .items_center()
             .when_some(control, |leading, control| {
-                leading.pl(gutter).child(control)
+                leading.ps(gutter).child(control)
             })
             .child(crate::platform::windows::title_area().flex_none().w(inset))
     }
@@ -579,7 +587,7 @@ pub(super) fn title_bar(leading: &AnyView, header: impl IntoElement, cx: &App) -
     div()
         .h(title_bar_height(cx))
         .flex_shrink_0()
-        .flex()
+        .row()
         .items_center()
         .child(leading.clone())
         .child(header)

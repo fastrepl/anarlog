@@ -5221,3 +5221,161 @@ fn upcoming_shows_personal_events_again_as_soon_as_the_meetings_filter_is_turned
         })
     });
 }
+
+#[test]
+fn a_right_to_left_language_mirrors_controls_and_their_pointer_targets() {
+    use desktop_gpui::i18n::t_static;
+
+    let app = Harness::start();
+    let bounds = |role, name: &str| app.tree().find(role, name).raw().bounds().unwrap();
+    let window_controls = app
+        .app
+        .update(|cx| f64::from(desktop_gpui::zoom::window_controls_gutter(cx)) - 8.);
+    let mirrored = |found: gpui::accesskit::Rect, english: gpui::accesskit::Rect, width: f64| {
+        let shifted = width + window_controls;
+        assert!(
+            (found.x0 - (shifted - english.x1)).abs() < 1.
+                && (found.x1 - (shifted - english.x0)).abs() < 1.
+                && (found.y0 - english.y0).abs() < 1.,
+            "{found:?} mirrors {english:?} at {width}"
+        );
+    };
+    for locale in ["ar", "he"] {
+        let name = |label| t_static(locale, label);
+        for width in [500., 910.] {
+            let room = f64::from(width);
+            resize(&app, width, 606.);
+            pin_language(&app, "en");
+            app.open(Route::Home);
+            let toggle = bounds(Role::Button, "Show sidebar");
+            app.open(Route::Session(SessionId("s-sync".into())));
+            let more = bounds(Role::Button, "More");
+            let roles = |tree: &crate::tree::Tree| {
+                tree.all()
+                    .iter()
+                    .map(|node| node.role())
+                    .filter(|role| *role != Role::TextRun)
+                    .collect::<Vec<_>>()
+            };
+            let order = roles(&app.tree());
+
+            pin_language(&app, locale);
+            assert_eq!(roles(&app.tree()), order, "the reading order stays");
+            mirrored(bounds(Role::Button, name("More")), more, room);
+            app.click(center(bounds(Role::Button, name("More"))));
+            let menu = bounds(Role::Menu, name("More"));
+            assert!(menu.x0 >= 0. && menu.x1 < room / 2. + 120., "{menu:?}");
+            app.keys(&["down", "down"]);
+            let entry = app.tree().focus;
+            assert_eq!(app.tree().focused().label(), name("Move to"));
+            app.key_press("right");
+            assert_eq!(app.tree().focus, entry, "right leads out of the submenu");
+            app.key_press("left");
+            assert_ne!(app.tree().focus, entry, "left leads into the submenu");
+            app.key_press("escape");
+            app.key_press("escape");
+
+            app.open(Route::Home);
+            let shown = bounds(Role::Button, name("Show sidebar"));
+            mirrored(shown, toggle, room);
+            app.click(center(shown));
+            let room = f64::from(window_size(&app).0);
+            let navigation = bounds(Role::Navigation, name("Workspace"));
+            assert!(
+                (room - 8. ..=room).contains(&navigation.x1),
+                "{navigation:?} leads from the right of {room}"
+            );
+            for label in ["Open calendar", "Record", "Ask anything"] {
+                let control = bounds(Role::Button, name(label));
+                assert!(
+                    control.x0 >= 0. && control.x1 < navigation.x0,
+                    "{label} {control:?} beside {navigation:?}"
+                );
+            }
+            app.click(center(bounds(Role::Button, name("Hide sidebar"))));
+            assert!(
+                app.tree()
+                    .try_find(Role::Navigation, name("Workspace"))
+                    .is_none()
+            );
+
+            app.open(Route::Folders);
+            let row = app
+                .tree()
+                .find(Role::List, name("Folders"))
+                .find(Role::Button, "Research")
+                .raw()
+                .bounds()
+                .unwrap();
+            app.right_click(center(row));
+            app.click(center(bounds(Role::MenuItem, name("Delete folder"))));
+            let [cancel, delete] = ["Cancel", "Delete folder"].map(|label| {
+                app.tree().root().items(Role::Dialog)[0]
+                    .find(Role::Button, name(label))
+                    .raw()
+                    .bounds()
+                    .unwrap()
+            });
+            assert!(cancel.x0 > delete.x1, "{cancel:?} leads {delete:?}");
+            app.click(center(cancel));
+            assert!(app.tree().root().items(Role::Dialog).is_empty());
+            app.tree()
+                .find(Role::List, name("Folders"))
+                .find(Role::Button, "Research");
+        }
+    }
+}
+
+#[test]
+fn a_right_to_left_language_leads_contacts_and_sign_in_from_the_right() {
+    use desktop_gpui::i18n::t_static;
+
+    let app = Harness::start();
+    let bounds = |role, name: &str| app.tree().find(role, name).raw().bounds().unwrap();
+    for locale in ["ar", "he"] {
+        let name = |label| t_static(locale, label);
+        for width in [500., 910.] {
+            resize(&app, width, 606.);
+            pin_language(&app, locale);
+            app.open(Route::Human("h-taylor".into()));
+            let value = bounds(Role::TextInput, name("Name"));
+            let company = bounds(Role::ComboBox, name("Company"));
+            assert!(
+                (company.x1 - 12. - value.x1).abs() < 1.,
+                "{company:?} leads with {value:?}"
+            );
+            app.click(center(company));
+            let search = bounds(Role::TextInput, name("Company"));
+            assert!(
+                search.x0 >= 0. && search.x1 < company.x1,
+                "{search:?} opens under {company:?}"
+            );
+            let option = app.tree().root().items(Role::ListBoxOption)[0]
+                .raw()
+                .bounds()
+                .unwrap();
+            app.click(center(option));
+            let chosen = bounds(Role::ComboBox, name("Company"));
+            let remove = bounds(Role::Button, "Remove company");
+            assert!(
+                (chosen.x1 - company.x1).abs() < 1. && remove.x1 < center(chosen).x.as_f32().into(),
+                "{remove:?} trails {chosen:?}"
+            );
+            app.click(center(remove));
+            assert!(
+                app.tree()
+                    .try_find(Role::Button, "Remove company")
+                    .is_none()
+            );
+
+            app.open(Route::Settings("plan".into()));
+            let plans = bounds(Role::Heading, name("Plans"));
+            let start = bounds(Role::Button, name("Get started"));
+            assert!(
+                (start.x1 - plans.x1).abs() < 1.,
+                "{start:?} leads with {plans:?}"
+            );
+            app.click(center(bounds(Role::Button, name("Go home"))));
+        }
+    }
+}

@@ -285,6 +285,7 @@ pub fn set_locale(raw: &str, cx: &mut App) -> &'static str {
     let next = resolve_display_locale(raw);
     let previous = cx.try_global::<LocaleState>().map(LocaleState::locale);
     ACTIVE_LOCALE_INDEX.store(locale_index(next), Ordering::Release);
+    crate::ui::direction::follow_locale(next);
     if previous == Some(next) {
         return next;
     }

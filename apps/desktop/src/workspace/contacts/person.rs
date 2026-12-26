@@ -13,6 +13,7 @@ use super::{
 use crate::ui::a11y::Accessible;
 use crate::ui::{
     components::{BUTTON_HEIGHT, Button, ButtonVariant, floating},
+    direction::{Directional, is_rtl},
     input::{InputEvent, TextInput},
     theme::{Theme, radius, theme},
 };
@@ -556,7 +557,7 @@ impl Contacts {
                 field_row(None, colors).child(
                     div()
                         .flex_1()
-                        .flex()
+                        .row()
                         .items_center()
                         .gap_1()
                         .child(input_box(row.input.clone()))
@@ -579,11 +580,11 @@ impl Contacts {
             .child(match &page.new_email {
                 Some(row) => field_row(None, colors).child(input_box(row.input.clone())),
                 None => field_row(None, colors).child(
-                    div().flex_1().flex().child(
+                    div().flex_1().row().child(
                         Button::new("add-email", ButtonVariant::Muted, &colors)
                             .label(add_email.text)
                             .a11y_language(add_email.locale)
-                            .ml(px(-12.))
+                            .ms(px(-12.))
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.add_email(window, cx)),
                             ),
@@ -594,7 +595,8 @@ impl Contacts {
             .child(single(Field::LinkedIn, "LinkedIn"))
             .child(
                 div()
-                    .flex()
+                    .row()
+                    .text_leading()
                     .border_b_1()
                     .border_color(colors.border)
                     .px_4()
@@ -635,11 +637,11 @@ impl Contacts {
                     .map(|o| o.name.clone())
                     .unwrap_or_else(|| "Select company".into()),
             )
-            .ml(px(-12.))
+            .ms(px(-12.))
             .px_3()
             .py_1()
             .rounded(radius::FULL)
-            .flex()
+            .row()
             .items_center()
             .cursor_pointer()
             .hover(move |style| style.bg(colors.accent))
@@ -659,7 +661,7 @@ impl Contacts {
                             div()
                                 .id("remove-company")
                                 .a11y_button("Remove company")
-                                .ml_2()
+                                .ms(gpui::rems(0.5))
                                 .group("remove-company")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     cx.stop_propagation();
@@ -677,7 +679,7 @@ impl Contacts {
                         ),
                     None => trigger.child(
                         text_sm(div())
-                            .flex()
+                            .row()
                             .items_center()
                             .gap_1()
                             .text_color(colors.muted_foreground)
@@ -691,12 +693,12 @@ impl Contacts {
                     ),
                 },
             );
-        div().flex_1().flex().child(
+        div().flex_1().row().child(
             div()
                 .relative()
                 .child(trigger)
                 .when_some(page.picker.as_ref(), |view, picker| {
-                    view.child(dropdown(false, 32., self.picker(picker, colors, cx)))
+                    view.child(dropdown(is_rtl(), 32., self.picker(picker, colors, cx)))
                 }),
         )
     }
@@ -717,7 +719,7 @@ impl Contacts {
                 .w_full()
                 .px_3()
                 .py_2()
-                .flex()
+                .row()
                 .items_center()
                 .text_size(px(14.))
                 .line_height(px(20.))
@@ -756,7 +758,7 @@ impl Contacts {
                     )
                     .child(
                         div()
-                            .mr_2()
+                            .me(gpui::rems(0.5))
                             .size(px(20.))
                             .rounded(radius::FULL)
                             .flex_shrink_0()
@@ -789,7 +791,7 @@ impl Contacts {
                         }))
                         .child(
                             div()
-                                .mr_2()
+                                .me(gpui::rems(0.5))
                                 .size(px(20.))
                                 .rounded(radius::FULL)
                                 .flex_shrink_0()
@@ -831,6 +833,7 @@ impl Contacts {
             .child(
                 floating::menu(colors).p(PICKER_PADDING).child(
                     div()
+                        .text_leading()
                         .flex()
                         .flex_col()
                         .gap_3()
@@ -851,7 +854,7 @@ impl Contacts {
                                         .px_3()
                                         .py(px(4.))
                                         .rounded(radius::FULL)
-                                        .flex()
+                                        .row()
                                         .items_center()
                                         .gap_2()
                                         .border_1()
@@ -1481,7 +1484,7 @@ text_sm(div())
             .max_w(gpui::relative(0.48))
             .px_3()
             .rounded(radius::FULL)
-            .flex()
+            .row()
             .items_center()
             .gap_2()
             .border_1()
@@ -1538,7 +1541,8 @@ text_sm(div())
 
 fn field_row(label: Option<&'static str>, colors: Theme) -> gpui::Div {
     div()
-        .flex()
+        .row()
+        .text_leading()
         .items_center()
         .border_b_1()
         .border_color(colors.border)
