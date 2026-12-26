@@ -53,7 +53,9 @@ use crate::{
     },
     runtime_bridge,
     ui::theme::theme,
-    workspace::{NoteEvent, WorkspaceAction, WorkspaceView, navigation::Route, pins},
+    workspace::{
+        NoteEvent, RECORDING_MISSED, WorkspaceAction, WorkspaceView, navigation::Route, pins,
+    },
 };
 
 struct ProfileStorage {
@@ -2109,7 +2111,7 @@ impl ApplicationView {
         };
         if started.is_some() {
             self.pending_start.clone_from(&started);
-            toasts::dismiss(LOCKED_BEFORE_RECORDING, cx);
+            toasts::dismiss(RECORDING_MISSED, cx);
         }
         cx.spawn(async move |this, cx| {
             let result = host::acknowledged(reply).await;
@@ -2143,10 +2145,10 @@ impl ApplicationView {
             .zip(self.services.as_ref())
             .is_some_and(|(session, services)| services.capture.cancel_start(session));
         if unsent || sent {
-            let message = crate::i18n::t_resolved(LOCKED_BEFORE_RECORDING, cx);
-            let toast = toasts::Toast::error(message.text).locale(message.locale);
             toasts::hide_for_lock(cx);
-            toasts::show(toast.id(LOCKED_BEFORE_RECORDING), cx);
+            self.workspace.update(cx, |workspace, cx| {
+                workspace.recording_missed(LOCKED_BEFORE_RECORDING, cx)
+            });
         }
     }
 
@@ -5764,7 +5766,7 @@ mod attachment_pause_tests {
             reach(ends, cx);
             assert_eq!(capture.active_capture().is_some(), records, "{at:?}");
             assert_eq!(
-                cx.read(|cx| toasts::is_showing(LOCKED_BEFORE_RECORDING, cx)),
+                cx.read(|cx| toasts::is_showing(RECORDING_MISSED, cx)),
                 !records && at != Lock::Deleted,
                 "{at:?}"
             );
@@ -5793,7 +5795,7 @@ mod attachment_pause_tests {
                 assert_eq!(leftovers, 0, "{at:?}");
                 record(cx);
                 reach(Phase::Listening, cx);
-                assert!(!cx.read(|cx| toasts::is_showing(LOCKED_BEFORE_RECORDING, cx)));
+                assert!(!cx.read(|cx| toasts::is_showing(RECORDING_MISSED, cx)));
                 assert_ne!(
                     capture.take_update(u64::MAX).session,
                     Some(kept.clone()),

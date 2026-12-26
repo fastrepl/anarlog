@@ -49,7 +49,7 @@ pub enum WorkspaceAction {
 
 pub(crate) const KEY_CONTEXT: &str = "Workspace";
 const STORE_RETRY: std::time::Duration = std::time::Duration::from_secs(2);
-const RECORDING_MISSED: &str = "Recording didn't start. The new note wasn't ready yet.";
+pub(crate) const RECORDING_MISSED: &str = "Recording didn't start. The new note wasn't ready yet.";
 
 pub(crate) fn shortcut_hint(action: &dyn gpui::Action, window: &Window) -> Option<String> {
     let mut context = gpui::KeyContext::default();
@@ -1179,7 +1179,7 @@ impl WorkspaceView {
 
     pub(super) fn navigate(&mut self, intent: Navigate, cx: &mut Context<Self>) {
         if matches!(self.pending_create.take(), Some((true, ..))) && self.can_record(cx) {
-            self.recording_missed(cx);
+            self.recording_missed(RECORDING_MISSED, cx);
         }
         if self.note.read(cx).is_versions_busy() {
             self.set_status(
@@ -1788,7 +1788,7 @@ impl WorkspaceView {
         );
         if self.visible_session(cx).as_ref() != Some(&id) {
             if self.starting.as_ref() == Some(&id) {
-                self.recording_missed(cx);
+                self.recording_missed(RECORDING_MISSED, cx);
             }
             self.start_answered(&id, cx);
             return;
@@ -1814,8 +1814,8 @@ impl WorkspaceView {
         );
     }
 
-    fn recording_missed(&mut self, cx: &mut Context<Self>) {
-        let message = crate::i18n::t_resolved(RECORDING_MISSED, cx);
+    pub(crate) fn recording_missed(&mut self, message: &'static str, cx: &mut Context<Self>) {
+        let message = crate::i18n::t_resolved(message, cx);
         toasts::show(
             toasts::Toast::error(message.text)
                 .locale(message.locale)
