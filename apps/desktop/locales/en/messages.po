@@ -7877,3 +7877,39 @@ msgstr "Where:"
 #: src/platform/notifications.rs
 msgid "Who:"
 msgstr "Who:"
+
+#: src/workspace/templates_view.rs
+msgid "Auto summary format"
+msgstr "Auto summary format"
+
+#: src/workspace/templates_view.rs
+msgid "Choose template icon"
+msgstr "Choose template icon"
+
+#: src/workspace/templates_view.rs
+msgid "Favorite template"
+msgstr "Favorite template"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} actions"
+msgstr "Section {0} actions"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} content"
+msgstr "Section {0} content"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} title"
+msgstr "Section {0} title"
+
+#: src/workspace/templates_view.rs
+msgid "Sort templates"
+msgstr "Sort templates"
+
+#: src/workspace/templates_view.rs
+msgid "Template actions"
+msgstr "Template actions"
+
+#: src/workspace/templates_view.rs
+msgid "Unfavorite template"
+msgstr "Unfavorite template"

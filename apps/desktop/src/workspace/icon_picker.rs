@@ -102,8 +102,11 @@ impl IconPicker {
     pub fn new(selected: Glyph, cx: &mut Context<Self>) -> Self {
         let icon_placeholder = crate::i18n::t("Search icons...", cx);
         let emoji_placeholder = crate::i18n::t("Search emoji...", cx);
-        let icon_search = cx.new(|cx| TextInput::new(icon_placeholder, cx).inline());
-        let emoji_search = cx.new(|cx| TextInput::new(emoji_placeholder, cx).inline());
+        let search = |placeholder: &'static str, cx: &mut Context<Self>| {
+            cx.new(|cx| TextInput::new(placeholder, cx).inline().label(placeholder))
+        };
+        let icon_search = search(icon_placeholder, cx);
+        let emoji_search = search(emoji_placeholder, cx);
         let subscriptions = [&icon_search, &emoji_search]
             .map(|input| cx.subscribe(input, |_, _, _: &InputEvent, cx| cx.notify()))
             .into();
@@ -122,6 +125,15 @@ impl IconPicker {
             recent: Vec::new(),
             _subscriptions: subscriptions,
         }
+    }
+
+    pub fn focus_search(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let search = if self.emojis {
+            &self.emoji_search
+        } else {
+            &self.icon_search
+        };
+        search.focus_handle(cx).focus(window, cx);
     }
 
     fn change(&mut self, icon: Glyph, close: bool, cx: &mut Context<Self>) {

@@ -1977,6 +1977,18 @@ impl WorkspaceView {
         }
     }
 
+    pub(super) fn tab_into_templates(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.current_route() == Route::Templates && self.focus.is_focused(window) {
+            self.templates
+                .update(cx, |templates, cx| templates.tab(event, window, cx));
+        }
+    }
+
     fn leave_overlay(&mut self, cx: &mut Context<Self>) {
         let Some(current) = self.navigation.current() else {
             return;
