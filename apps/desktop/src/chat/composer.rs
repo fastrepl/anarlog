@@ -436,6 +436,12 @@ impl Composer {
             .find_map(|layout| layout.bounds_for(position..position))
     }
 
+    fn painted_caret(&self) -> Option<Bounds<Pixels>> {
+        self.layouts
+            .iter()
+            .find_map(|layout| layout.caret_bounds(self.model.selection.head, true))
+    }
+
     fn at_start(&self) -> bool {
         self.model.selection.is_empty()
             && self.model.selection.head == self.model.document.edge_caret(false)
@@ -1494,7 +1500,7 @@ impl Render for Composer {
                             if this.reveal_caret(window) {
                                 return;
                             }
-                            if let Some(position) = this.caret_bounds(this.model.selection.head)
+                            if let Some(position) = this.painted_caret()
                                 && let Some(caret) = &this.caret
                             {
                                 let viewport = this.scroll.bounds();
@@ -1615,6 +1621,9 @@ impl EntityInputHandler for Composer {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
+        if range.is_empty() && range.start == self.model.selection.head {
+            return self.painted_caret();
+        }
         self.layouts
             .iter()
             .find_map(|layout| layout.bounds_for(range.clone()))
@@ -1862,6 +1871,30 @@ mod tests {
             let viewport = composer.scroll.bounds();
             assert!(caret.top() >= viewport.top() && caret.bottom() <= viewport.bottom());
             assert!(composer.scroll.offset().y < px(0.));
+        });
+
+        composer.update_in(cx, |composer, window, cx| {
+            let end = composer.model.selection.head;
+            let boundary = (1..end)
+                .find(|position| {
+                    let layout = &composer.layouts[0];
+                    layout
+                        .caret_bounds(*position, true)
+                        .map(|caret| caret.top())
+                        != layout
+                            .caret_bounds(*position, false)
+                            .map(|caret| caret.top())
+                })
+                .unwrap();
+            composer.move_to(boundary, false, cx);
+            let painted = composer.layouts[0]
+                .layout
+                .position_for_index(composer.layouts[0].row.byte(boundary).unwrap())
+                .unwrap();
+            let caret = composer
+                .bounds_for_range(boundary..boundary, Bounds::default(), window, cx)
+                .unwrap();
+            assert_eq!(caret.origin, painted);
         });
     }
 
