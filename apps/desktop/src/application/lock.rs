@@ -619,11 +619,13 @@ pub(super) fn recover_interrupted(runtime: RuntimeHandle, sessions: Vec<SessionI
                     }
                 })?.receive().await
             }.await;
+            let mut deferred = matches!(result, Ok(None));
             match result {
                 Ok(Some(InterruptedCapture { result: Err(_), .. })) | Err(_)
                     if cancellation.is_cancelled() => {}
                 Ok(Some(capture)) if capture.result.is_err() => {
-                    if !cx.update(|cx| defer_recovery(&session, cx)) {
+                    deferred = cx.update(|cx| defer_recovery(&session, cx));
+                    if !deferred {
                         let notice = (!capture.retries_next_launch).then(|| capture.transcript.clone());
                         cx.update(|cx| {
                             super::offer_discard(runtime.clone(), vault.clone(), activities.clone(), capture, cx)
@@ -671,9 +673,14 @@ pub(super) fn recover_interrupted(runtime: RuntimeHandle, sessions: Vec<SessionI
             cx.update(|cx| {
                 cx.global_mut::<AppLock>().recovery_queue.pop_front();
                 if !cancellation.is_cancelled() {
-                    crate::meeting::resend::retry_ended(&session);
-                    crate::meeting::upload::Uploads::global(cx)
-                        .update(cx, |uploads, cx| uploads.retried(&session, cx));
+                    crate::meeting::upload::Uploads::global(cx).update(cx, |uploads, cx| {
+                        if deferred && crate::meeting::resend::retrying(&session) {
+                            uploads.ask_again(&runtime, session, cx);
+                        } else {
+                            crate::meeting::resend::retry_ended(&session);
+                            uploads.retried(&session, cx);
+                        }
+                    });
                 }
             });
         }
