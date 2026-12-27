@@ -3460,7 +3460,7 @@ msgstr "Nýggjar tilmælisinnbjóðingar eru tøkar við eini virknari persónli
 
 #: src/session/components/note-input/raw.tsx
 msgid "New template"
-msgstr ""
+msgstr "Nýggj skabilón"
 
 #: src/contacts/related-notes.tsx
 #: src/contacts/shared.tsx

@@ -3480,7 +3480,7 @@ msgstr "Neue Empfehlungseinladungen sind mit einer aktiven persönlichen Pro-Tes
 
 #: src/session/components/note-input/raw.tsx
 msgid "New template"
-msgstr ""
+msgstr "Neue Vorlage"
 
 #: src/contacts/related-notes.tsx
 #: src/contacts/shared.tsx
