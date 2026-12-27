@@ -77,7 +77,7 @@ export type AuthState = {
   session: Session | null;
   billing: BillingInfo;
   billingReady: boolean;
-  lastSignInMethod: SignInMethod | null;
+  lastSignInMethod: SignInMethod | null | undefined;
   signIn: (method: SignInMethod) => Promise<void>;
   refreshBilling: () => Promise<boolean>;
   signOut: (options?: { removeRecoveryKey?: boolean }) => Promise<void>;
@@ -137,9 +137,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [machineState, setMachineState] = useState<AuthSessionState>(() =>
     machineRef.current!.getState(),
   );
-  const [lastSignInMethod, setLastSignInMethod] = useState<SignInMethod | null>(
-    null,
-  );
+  const [lastSignInMethod, setLastSignInMethod] =
+    useState<SignInMethod | null>();
   const lastCommittedUserIdRef = useRef<string | null>(null);
   const identifiedUserIdRef = useRef<string | null | undefined>(undefined);
   const reportedUndecodableUserIdRef = useRef<string | null>(null);
@@ -468,7 +467,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         });
         throw error;
       }
-      if (!completed) throw new Error("Sign-in was not completed");
+      if (!completed && !machineRef.current!.getState().session)
+        throw new Error("Sign-in was not completed");
     },
     [handleCompletedAuthCallback],
   );

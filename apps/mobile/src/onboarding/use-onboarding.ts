@@ -2,25 +2,26 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { captureOperationalError } from "@/lib/error-reporting";
 import {
-  beginOnboarding,
-  completeOnboarding,
-  isOnboardingPending,
+  readOnboardingProgress,
+  saveOnboardingProgress,
 } from "@/onboarding/progress";
 
-const queryKey = ["onboarding-pending"];
+const queryKey = ["onboarding-progress"];
 
 export function useOnboarding() {
   const client = useQueryClient();
   const progress = useQuery({
     queryKey,
-    queryFn: isOnboardingPending,
+    queryFn: readOnboardingProgress,
     retry: false,
     staleTime: Infinity,
   });
   const save = useMutation({
-    mutationFn: (pending: boolean) =>
-      pending ? beginOnboarding() : completeOnboarding(),
-    onMutate: (pending) => client.setQueryData(queryKey, pending),
+    mutationFn: saveOnboardingProgress,
+    onMutate: async (next) => {
+      await client.cancelQueries({ queryKey });
+      client.setQueryData(queryKey, next);
+    },
     onError: (error) =>
       captureOperationalError(error, {
         operation: "onboarding_progress_write",
@@ -30,8 +31,10 @@ export function useOnboarding() {
 
   return {
     loading: progress.isPending,
-    pending: progress.data ?? false,
-    begin: () => save.mutate(true),
-    complete: () => save.mutate(false),
+    pending: Boolean(progress.data),
+    microphoneSkipped: progress.data === "microphone_skipped",
+    begin: () => save.mutate("started"),
+    skipMicrophone: () => save.mutate("microphone_skipped"),
+    complete: () => save.mutate(null),
   };
 }

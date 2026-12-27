@@ -2,14 +2,17 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 
 const onboardingStorageKey = "anarlog:onboarding:pending";
 
-export async function isOnboardingPending(): Promise<boolean> {
-  return (await AsyncStorage.getItem(onboardingStorageKey)) !== null;
+export type OnboardingProgress = "started" | "microphone_skipped" | null;
+
+export async function readOnboardingProgress(): Promise<OnboardingProgress> {
+  const stored = await AsyncStorage.getItem(onboardingStorageKey);
+  if (stored === null || stored === "microphone_skipped") return stored;
+  return "started";
 }
 
-export async function beginOnboarding(): Promise<void> {
-  await AsyncStorage.setItem(onboardingStorageKey, "true");
-}
-
-export async function completeOnboarding(): Promise<void> {
-  await AsyncStorage.removeItem(onboardingStorageKey);
+export async function saveOnboardingProgress(
+  progress: OnboardingProgress,
+): Promise<void> {
+  if (progress) await AsyncStorage.setItem(onboardingStorageKey, progress);
+  else await AsyncStorage.removeItem(onboardingStorageKey);
 }

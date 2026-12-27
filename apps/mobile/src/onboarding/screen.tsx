@@ -1,6 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
-import { useState } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -23,12 +22,16 @@ export function OnboardingScreen({
   signIn,
   lastSignInMethod,
   trialStarted,
+  microphoneSkipped,
+  onSkipMicrophone,
   onFinish,
 }: {
   signedIn: boolean;
   signIn: (method: SignInMethod) => Promise<void>;
-  lastSignInMethod: SignInMethod | null;
+  lastSignInMethod?: SignInMethod | null;
   trialStarted: boolean;
+  microphoneSkipped: boolean;
+  onSkipMicrophone: () => void;
   onFinish: () => void;
 }) {
   const styles = useStyles();
@@ -61,7 +64,11 @@ export function OnboardingScreen({
             <>
               <CompletedStep label="Signed in" />
               {trialStarted && <CompletedStep label="Pro trial started" />}
-              <SetupSteps onFinish={onFinish} />
+              <SetupSteps
+                microphoneSkipped={microphoneSkipped}
+                onSkipMicrophone={onSkipMicrophone}
+                onFinish={onFinish}
+              />
             </>
           ) : (
             <AccountStep signIn={signIn} lastSignInMethod={lastSignInMethod} />
@@ -72,15 +79,22 @@ export function OnboardingScreen({
   );
 }
 
-function SetupSteps({ onFinish }: { onFinish: () => void }) {
+function SetupSteps({
+  microphoneSkipped,
+  onSkipMicrophone,
+  onFinish,
+}: {
+  microphoneSkipped: boolean;
+  onSkipMicrophone: () => void;
+  onFinish: () => void;
+}) {
   const styles = useStyles();
   const Colors = useColors();
   const { permission, request } = useMicrophonePermission();
-  const [skipped, setSkipped] = useState(false);
 
   if (!permission.data) {
     if (!permission.isError) return null;
-  } else if (!permission.data.granted && !skipped) {
+  } else if (!permission.data.granted && !microphoneSkipped) {
     const answered = permission.data.status !== "undetermined";
     return (
       <ActiveStep
@@ -116,7 +130,7 @@ function SetupSteps({ onFinish }: { onFinish: () => void }) {
           <Button
             label="Skip for now"
             variant="outline"
-            onPress={() => setSkipped(true)}
+            onPress={onSkipMicrophone}
             size="large"
             testID="onboarding-microphone-skip"
           />

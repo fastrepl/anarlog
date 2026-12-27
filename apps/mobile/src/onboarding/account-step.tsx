@@ -92,7 +92,7 @@ export function AccountStep({
   lastSignInMethod,
 }: {
   signIn: (method: SignInMethod) => Promise<void>;
-  lastSignInMethod: SignInMethod | null;
+  lastSignInMethod?: SignInMethod | null;
 }) {
   const styles = useStyles();
   const [showSignInMethods, setShowSignInMethods] = useState(false);
@@ -259,7 +259,7 @@ function SignInMethodButton({
   monochrome: boolean;
   onSignIn: (method: SignInMethod) => void;
   disabled: boolean;
-  lastSignInMethod: SignInMethod | null;
+  lastSignInMethod?: SignInMethod | null;
 }) {
   const styles = useStyles();
   const Colors = useColors();

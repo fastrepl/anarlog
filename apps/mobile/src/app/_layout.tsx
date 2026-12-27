@@ -145,11 +145,13 @@ function Gate() {
         <OnboardingScreen
           signedIn={session !== null}
           signIn={(method) => {
-            if (!auth.lastSignInMethod) onboarding.begin();
+            if (auth.lastSignInMethod === null) onboarding.begin();
             return auth.signIn(method);
           }}
           lastSignInMethod={auth.lastSignInMethod}
           trialStarted={trial.data === true}
+          microphoneSkipped={onboarding.microphoneSkipped}
+          onSkipMicrophone={onboarding.skipMicrophone}
           onFinish={onboarding.complete}
         />
       ) : (

@@ -19,17 +19,20 @@ registerHooks({
   },
 });
 
-const { beginOnboarding, completeOnboarding, isOnboardingPending } =
+const { readOnboardingProgress, saveOnboardingProgress } =
   await import("./progress.ts");
 
 test("an updated install keeps opening home, and only an unfinished first sign-in resumes setup", async () => {
   storage.set("anarlog:auth:last-sign-in-method", "google");
-  assert.equal(await isOnboardingPending(), false);
+  assert.equal(await readOnboardingProgress(), null);
 
-  await beginOnboarding();
-  assert.equal(await isOnboardingPending(), true);
+  await saveOnboardingProgress("started");
+  assert.equal(await readOnboardingProgress(), "started");
 
-  await completeOnboarding();
-  assert.equal(await isOnboardingPending(), false);
+  await saveOnboardingProgress("microphone_skipped");
+  assert.equal(await readOnboardingProgress(), "microphone_skipped");
+
+  await saveOnboardingProgress(null);
+  assert.equal(await readOnboardingProgress(), null);
   assert.equal(storage.get("anarlog:auth:last-sign-in-method"), "google");
 });
