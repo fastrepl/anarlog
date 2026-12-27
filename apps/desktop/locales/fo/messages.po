@@ -10146,6 +10146,46 @@ msgstr "Byrjaður"
 msgid "Starting soon"
 msgstr "Byrjar skjótt"
 
+#: src/workspace/templates_view.rs
+msgid "Auto summary format"
+msgstr "Snið til sjálvvirkandi samandrátt"
+
+#: src/workspace/templates_view.rs
+msgid "Choose template icon"
+msgstr "Vel ímynd til skabilónina"
+
+#: src/workspace/templates_view.rs
+msgid "Favorite template"
+msgstr "Legg skabilónina í yndislistan"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} actions"
+msgstr "Atgerðir fyri part {0}"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} content"
+msgstr "Innihald í parti {0}"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} title"
+msgstr "Heiti á parti {0}"
+
+#: src/workspace/templates_view.rs
+msgid "Sort templates"
+msgstr "Raða skabilónir"
+
+#: src/workspace/templates_view.rs
+msgid "Template actions"
+msgstr "Skabilónatgerðir"
+
+#: src/workspace/templates_view.rs
+msgid "Unfavorite template"
+msgstr "Tak skabilónina úr yndislistanum"
+
+#: src/workspace/icon_picker.rs
+msgid "Choose custom color"
+msgstr "Vel egnan lit"
+
 #: src/application/lifecycle.rs
 msgid "Stop and Quit"
 msgstr "Steðga og gevst"

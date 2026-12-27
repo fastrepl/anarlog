@@ -8008,6 +8008,46 @@ msgstr "Где:"
 msgid "Who:"
 msgstr "Кто:"
 
+#: src/workspace/templates_view.rs
+msgid "Auto summary format"
+msgstr "Формат автоматического конспекта"
+
+#: src/workspace/templates_view.rs
+msgid "Choose template icon"
+msgstr "Выбрать значок шаблона"
+
+#: src/workspace/templates_view.rs
+msgid "Favorite template"
+msgstr "Добавить шаблон в избранное"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} actions"
+msgstr "Действия с разделом {0}"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} content"
+msgstr "Содержимое раздела {0}"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} title"
+msgstr "Заголовок раздела {0}"
+
+#: src/workspace/templates_view.rs
+msgid "Sort templates"
+msgstr "Сортировать шаблоны"
+
+#: src/workspace/templates_view.rs
+msgid "Template actions"
+msgstr "Действия с шаблоном"
+
+#: src/workspace/templates_view.rs
+msgid "Unfavorite template"
+msgstr "Убрать шаблон из избранного"
+
+#: src/workspace/icon_picker.rs
+msgid "Choose custom color"
+msgstr "Выбрать свой цвет"
+
 #: src/editor/document.rs:412
 msgid "A local attachment has no catalogued attachmentId. Draft retained; catalog the attachment before saving."
 msgstr "У локального вложения нет зарегистрированного attachmentId. Черновик сохранён; зарегистрируйте вложение перед сохранением."

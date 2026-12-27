@@ -10353,6 +10353,46 @@ msgstr "Hat begonnen"
 msgid "Starting soon"
 msgstr "Beginnt bald"
 
+#: src/workspace/templates_view.rs
+msgid "Auto summary format"
+msgstr "Format der automatischen Zusammenfassung"
+
+#: src/workspace/templates_view.rs
+msgid "Choose template icon"
+msgstr "Icon der Vorlage auswählen"
+
+#: src/workspace/templates_view.rs
+msgid "Favorite template"
+msgstr "Vorlage als Favorit markieren"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} actions"
+msgstr "Aktionen für Abschnitt {0}"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} content"
+msgstr "Inhalt von Abschnitt {0}"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} title"
+msgstr "Titel von Abschnitt {0}"
+
+#: src/workspace/templates_view.rs
+msgid "Sort templates"
+msgstr "Vorlagen sortieren"
+
+#: src/workspace/templates_view.rs
+msgid "Template actions"
+msgstr "Vorlagenaktionen"
+
+#: src/workspace/templates_view.rs
+msgid "Unfavorite template"
+msgstr "Vorlage aus Favoriten entfernen"
+
+#: src/workspace/icon_picker.rs
+msgid "Choose custom color"
+msgstr "Eigene Farbe auswählen"
+
 #: src/product/onboarding/view/sections.rs
 msgid "System Audio"
 msgstr "Systemaudio"

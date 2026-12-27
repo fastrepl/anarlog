@@ -9938,6 +9938,46 @@ msgstr "Já começou"
 msgid "Starting soon"
 msgstr "Começa em breve"
 
+#: src/workspace/templates_view.rs
+msgid "Auto summary format"
+msgstr "Formato do resumo automático"
+
+#: src/workspace/templates_view.rs
+msgid "Choose template icon"
+msgstr "Escolher ícone do template"
+
+#: src/workspace/templates_view.rs
+msgid "Favorite template"
+msgstr "Favoritar template"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} actions"
+msgstr "Ações da seção {0}"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} content"
+msgstr "Conteúdo da seção {0}"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} title"
+msgstr "Título da seção {0}"
+
+#: src/workspace/templates_view.rs
+msgid "Sort templates"
+msgstr "Ordenar templates"
+
+#: src/workspace/templates_view.rs
+msgid "Template actions"
+msgstr "Ações do template"
+
+#: src/workspace/templates_view.rs
+msgid "Unfavorite template"
+msgstr "Remover template dos favoritos"
+
+#: src/workspace/icon_picker.rs
+msgid "Choose custom color"
+msgstr "Escolher cor personalizada"
+
 #: src/platform/permissions.rs
 msgid "Allow calendar access in System Settings"
 msgstr "Permita o acesso ao calendário nos Ajustes do Sistema"

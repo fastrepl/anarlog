@@ -11033,6 +11033,46 @@ msgstr "장소:"
 msgid "Who:"
 msgstr "참석자:"
 
+#: src/workspace/templates_view.rs
+msgid "Auto summary format"
+msgstr "자동 요약 형식"
+
+#: src/workspace/templates_view.rs
+msgid "Choose template icon"
+msgstr "템플릿 아이콘 선택"
+
+#: src/workspace/templates_view.rs
+msgid "Favorite template"
+msgstr "템플릿을 즐겨찾기에 추가"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} actions"
+msgstr "섹션 {0} 작업"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} content"
+msgstr "섹션 {0} 내용"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} title"
+msgstr "섹션 {0} 제목"
+
+#: src/workspace/templates_view.rs
+msgid "Sort templates"
+msgstr "템플릿 정렬"
+
+#: src/workspace/templates_view.rs
+msgid "Template actions"
+msgstr "템플릿 작업"
+
+#: src/workspace/templates_view.rs
+msgid "Unfavorite template"
+msgstr "템플릿을 즐겨찾기에서 제거"
+
+#: src/workspace/icon_picker.rs
+msgid "Choose custom color"
+msgstr "사용자 지정 색상 선택"
+
 #: src/dictation/insertion/windows.rs
 msgid "Windows blocked the dictation. Elevated apps may block text insertion. Copy your last dictation from Settings > Dictation."
 msgstr "Windows에서 받아쓰기를 차단했어요. 관리자 권한으로 실행된 앱은 텍스트 입력을 차단할 수 있어요. 설정 > 받아쓰기에서 마지막 받아쓰기를 복사하세요."
