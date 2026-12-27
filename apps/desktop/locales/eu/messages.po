@@ -9196,7 +9196,7 @@ msgstr "Erabili Adimenako gakoa"
 
 #: src/product/providers.rs
 msgid "Set up"
-msgstr "Konfiguratu"
+msgstr "Ezarri"
 
 #: src/product/providers.rs
 msgid "Cleanup required"
