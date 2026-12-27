@@ -9510,6 +9510,12 @@ msgstr "제공업체 응답이 차단되었거나 잘렸어요."
 msgid "Provider returned an unexpected tool call."
 msgstr "제공업체가 예기치 않은 도구 호출을 반환했어요."
 
+msgid "Provider returned HTTP {status}."
+msgstr "제공업체에서 오류를 반환했어요(HTTP {status})."
+
+msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
+msgstr "제공업체에서 오류를 반환했어요(HTTP {status}). 설정 → AI에서 {provider}에 다시 연결하세요."
+
 #: src/product/providers.rs
 msgid "Provider saved. API keys are stored in the system keyring."
 msgstr "제공업체를 저장했어요. API 키는 시스템 키링에 보관돼요."

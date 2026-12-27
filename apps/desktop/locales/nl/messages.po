@@ -11995,6 +11995,12 @@ msgstr "Prompt overschrijdt de maximale invoer voor de provider."
 msgid "Provider returned an unexpected tool call."
 msgstr "De provider gaf een onverwachte toolaanroep terug."
 
+msgid "Provider returned HTTP {status}."
+msgstr "De provider gaf een fout terug (HTTP {status})."
+
+msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
+msgstr "De provider gaf een fout terug (HTTP {status}). Verbind {provider} opnieuw in Instellingen → Intelligentie."
+
 #: src/meeting/ai.rs
 msgid "Malformed tool input."
 msgstr "Onjuist opgemaakte toolinvoer."

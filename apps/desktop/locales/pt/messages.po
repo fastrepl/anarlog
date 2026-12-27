@@ -9327,6 +9327,12 @@ msgstr "A saída do provedor excede os limites seguros da transmissão."
 msgid "Provider returned an unexpected tool call."
 msgstr "O provedor retornou uma chamada de ferramenta inesperada."
 
+msgid "Provider returned HTTP {status}."
+msgstr "O provedor retornou um erro (HTTP {status})."
+
+msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
+msgstr "O provedor retornou um erro (HTTP {status}). Reconecte {provider} em Configurações → Inteligência."
+
 #: src/meeting/ai.rs
 msgid "Summary context exceeds the bounded provider input."
 msgstr "O contexto do resumo excede o limite de entrada do provedor."

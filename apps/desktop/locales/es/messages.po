@@ -10817,6 +10817,12 @@ msgstr "La respuesta del proveedor se bloqueó o se truncó."
 msgid "Provider returned an unexpected tool call."
 msgstr "El proveedor devolvió una llamada a herramienta inesperada."
 
+msgid "Provider returned HTTP {status}."
+msgstr "El proveedor devolvió un error (HTTP {status})."
+
+msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
+msgstr "El proveedor devolvió un error (HTTP {status}). Vuelve a conectar {provider} en Ajustes → Inteligencia."
+
 #: src/meeting/provider.rs
 msgid "Provider stopped before completing its response."
 msgstr "El proveedor se detuvo antes de completar su respuesta."

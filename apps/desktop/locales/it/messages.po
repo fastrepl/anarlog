@@ -9327,6 +9327,12 @@ msgstr "L'output del provider supera i limiti sicuri dello streaming."
 msgid "Provider returned an unexpected tool call."
 msgstr "Il provider ha restituito una chiamata a uno strumento imprevista."
 
+msgid "Provider returned HTTP {status}."
+msgstr "Il provider ha restituito un errore (HTTP {status})."
+
+msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
+msgstr "Il provider ha restituito un errore (HTTP {status}). Ricollega {provider} in Impostazioni → Intelligenza."
+
 #: src/meeting/ai.rs
 msgid "Summary context exceeds the bounded provider input."
 msgstr "Il contesto del riepilogo supera il limite di input del provider."

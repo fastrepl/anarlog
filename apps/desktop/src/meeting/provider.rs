@@ -494,9 +494,15 @@ impl ProviderAdapter for HttpProvider {
                 if matches!(code, 401 | 403)
                     && let Some(provider) = subscription_provider.as_deref()
                 {
-                    return Err(failure(format!(
-                        "Provider returned HTTP {code}. Reconnect {} in Settings → Intelligence.",
-                        super::subscription::provider_display_name(provider)
+                    return Err(failure(crate::i18n::source_message(
+                        crate::i18n::PROVIDER_RECONNECT_NEEDED,
+                        &[
+                            ("status", &code.to_string()),
+                            (
+                                "provider",
+                                super::subscription::provider_display_name(provider),
+                            ),
+                        ],
                     )));
                 }
                 if openrouter {
@@ -515,7 +521,10 @@ impl ProviderAdapter for HttpProvider {
                         error_type.as_deref(),
                     )));
                 }
-                return Err(failure(format!("Provider returned HTTP {code}.")));
+                return Err(failure(crate::i18n::source_message(
+                    crate::i18n::PROVIDER_REQUEST_FAILED,
+                    &[("status", &code.to_string())],
+                )));
             }
             let state = StreamState {
                 source: response

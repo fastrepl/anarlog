@@ -7279,6 +7279,12 @@ msgstr "Odpowiedź dostawcy została zablokowana lub ucięta."
 msgid "Provider returned an unexpected tool call."
 msgstr "Dostawca zwrócił nieoczekiwane wywołanie narzędzia."
 
+msgid "Provider returned HTTP {status}."
+msgstr "Dostawca zwrócił błąd (HTTP {status})."
+
+msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
+msgstr "Dostawca zwrócił błąd (HTTP {status}). Połącz ponownie {provider} w Ustawieniach → Modele AI."
+
 #: src/product/providers.rs
 msgid "Provider saved. API keys are stored in the system keyring."
 msgstr "Zapisano dostawcę. Klucze API są przechowywane w systemowym pęku kluczy."

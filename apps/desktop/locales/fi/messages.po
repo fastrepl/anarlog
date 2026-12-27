@@ -9430,6 +9430,12 @@ msgstr "Palveluntarjoajan vastaus estettiin tai katkaistiin."
 msgid "Provider returned an unexpected tool call."
 msgstr "Palveluntarjoaja palautti odottamattoman työkalukutsun."
 
+msgid "Provider returned HTTP {status}."
+msgstr "Palveluntarjoaja palautti virheen (HTTP {status})."
+
+msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
+msgstr "Palveluntarjoaja palautti virheen (HTTP {status}). Yhdistä {provider} uudelleen kohdassa Asetukset → Tekoäly."
+
 #: src/product/providers.rs
 msgid "Provider saved. API keys are stored in the system keyring."
 msgstr "Palveluntarjoaja tallennettu. API-avaimet säilytetään järjestelmän avainnipussa."

@@ -10822,6 +10822,12 @@ msgstr "Teikėjo atsakymas užblokuotas arba nukirptas."
 msgid "Provider returned an unexpected tool call."
 msgstr "Teikėjas grąžino netikėtą įrankio iškvietimą."
 
+msgid "Provider returned HTTP {status}."
+msgstr "Teikėjas grąžino klaidą (HTTP {status})."
+
+msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
+msgstr "Teikėjas grąžino klaidą (HTTP {status}). Iš naujo prijunkite „{provider}“ skiltyje Nustatymai → Intelektas."
+
 #: src/meeting/provider.rs
 msgid "Provider stopped before completing its response."
 msgstr "Teikėjas sustojo neužbaigęs atsakymo."

@@ -9515,6 +9515,12 @@ msgstr "Lokað var á svar þjónustuveitunnar eða það stytt."
 msgid "Provider returned an unexpected tool call."
 msgstr "Þjónustuveitan skilaði óvæntu verkfærakalli."
 
+msgid "Provider returned HTTP {status}."
+msgstr "Þjónustuveitan skilaði villu (HTTP {status})."
+
+msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
+msgstr "Þjónustuveitan skilaði villu (HTTP {status}). Tengdu {provider} aftur í Stillingar → Gervigreind."
+
 #: src/product/providers.rs
 msgid "Provider saved. API keys are stored in the system keyring."
 msgstr "Þjónustuveita vistuð. API-lyklar eru geymdir í lyklakippu kerfisins."
