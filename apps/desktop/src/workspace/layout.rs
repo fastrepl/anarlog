@@ -102,15 +102,17 @@ impl WorkspaceView {
 }
 
 impl WorkspaceView {
-    fn home(&mut self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+    fn home(&mut self, bottom_inset: Pixels, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let colors = theme(window);
         let column = div().size_full().flex().justify_center();
         let timeline = self.home_shows_timeline(cx);
         let card = timeline
             .then(|| self.star_prompt_card(window, cx))
             .flatten();
-        self.library
-            .update(cx, |library, _| library.set_banner(card));
+        self.library.update(cx, |library, _| {
+            library.set_banner(card);
+            library.set_bottom_inset(bottom_inset);
+        });
         if !timeline {
             let header = div()
                 .absolute()
@@ -155,7 +157,6 @@ impl WorkspaceView {
                     .flex()
                     .flex_col()
                     .px_2()
-                    .pb(px(crate::chat::home_inset(&self.chat, window, cx)))
                     .child(
                         div()
                             .flex_1()
@@ -468,6 +469,11 @@ impl Render for WorkspaceView {
             window,
             cx,
         );
+        let home_inset = px(if overlay.is_some() {
+            crate::chat::HOME_INSET
+        } else {
+            0.
+        });
         let folder_dialog = (!matches!(route, Route::Folders | Route::Folder(_)))
             .then(|| {
                 self.folders
@@ -527,7 +533,7 @@ impl Render for WorkspaceView {
                         Route::DailySummary(_) => view,
                         Route::Edit(id) => view.child(self.edit_review(id.clone(), cx)),
                         Route::Changelog => view.child(self.changelog(window, cx)),
-                        Route::Home => view.child(self.home(window, cx)),
+                        Route::Home => view.child(self.home(home_inset, window, cx)),
                         Route::Settings(_) => match self.native_startup.clone() {
                             Some(Err(error)) => {
                                 if self.focus.is_focused(window) {

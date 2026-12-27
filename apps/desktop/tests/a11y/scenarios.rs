@@ -2506,8 +2506,8 @@ fn home_starts_in_the_title_row_only_clear_of_its_controls() {
     );
     let record = bounds(Role::Button, "Record");
     assert!(
-        timeline.y0 >= f64::from(row) && timeline.y1 < record.y0,
-        "{timeline:?} scrolls between the {row}px row and {record:?}"
+        timeline.y0 >= f64::from(row) && timeline.y1 > record.y1,
+        "{timeline:?} scrolls from under the {row}px row to behind {record:?}"
     );
 
     show_sidebar(&app);

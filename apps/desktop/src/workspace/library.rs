@@ -6,8 +6,8 @@ use chrono::{Datelike, Utc};
 use chrono_tz::Tz;
 use desktop_runtime::{LibraryPage, MeetingKind, SessionId};
 use gpui::{
-    Context, EventEmitter, FocusHandle, Hsla, ListAlignment, ListOffset, ListState, Pixels, Render,
-    Window, canvas, div, linear_color_stop, linear_gradient, list, prelude::*, px, svg,
+    Bounds, Context, EventEmitter, FocusHandle, Hsla, ListAlignment, ListOffset, ListState, Pixels,
+    Render, Window, canvas, div, linear_color_stop, linear_gradient, list, prelude::*, px, svg,
 };
 
 use super::resource_list::{MenuItem, native_context_menu};
@@ -26,6 +26,7 @@ use marquee::{Marquee, UpcomingRows};
 const LABEL_HEIGHT: f32 = 16.;
 const SECTION_GAP: f32 = 24.;
 const FADE_HEIGHT: f32 = 28.;
+const BAR_VEIL: f32 = 0.75;
 const SCROLL_TOP_DURATION: std::time::Duration = std::time::Duration::from_millis(250);
 const NOTE_ROW_HEIGHT: f32 = 54.;
 const ICON_SIZE: f32 = 16.;
@@ -47,6 +48,7 @@ pub struct LibraryView {
     focus: FocusHandle,
     title_row: Option<(Pixels, Pixels)>,
     banner: Option<gpui::AnyElement>,
+    bottom_inset: Pixels,
     top_focus: FocusHandle,
     calendar_focus: FocusHandle,
     scrolling_to_top: Option<(std::time::Instant, Pixels)>,
@@ -234,6 +236,7 @@ impl LibraryView {
             focus: cx.focus_handle(),
             title_row: None,
             banner: None,
+            bottom_inset: px(0.),
             top_focus: cx.focus_handle().tab_stop(true),
             calendar_focus: cx.focus_handle().tab_stop(true),
             scrolling_to_top: None,
@@ -284,6 +287,10 @@ impl LibraryView {
             self.title_row = title_row;
             cx.notify();
         }
+    }
+
+    pub(super) fn set_bottom_inset(&mut self, inset: Pixels) {
+        self.bottom_inset = inset;
     }
 
     pub(super) fn set_banner(&mut self, banner: Option<gpui::AnyElement>) {
@@ -428,7 +435,7 @@ impl LibraryView {
     }
 
     fn reveal_row(&mut self, row: usize) {
-        let viewport = self.scroll.viewport_bounds();
+        let viewport = self.viewport();
         let margin = px(12.);
         let visible = self.scroll.bounds_for_item(row).is_some_and(|item| {
             item.top() >= viewport.top() && item.bottom() <= viewport.bottom() - margin
@@ -539,7 +546,7 @@ impl LibraryView {
             }
             Some((row, ratio, true)) => {
                 if let Some(bounds) = self.scroll.bounds_for_item(row) {
-                    let viewport = self.scroll.viewport_bounds();
+                    let viewport = self.viewport();
                     self.scroll.scroll_by(
                         bounds.top() + bounds.size.height * 0.5
                             - viewport.top()
@@ -551,9 +558,23 @@ impl LibraryView {
         }
     }
 
+    fn viewport(&self) -> Bounds<Pixels> {
+        let mut viewport = self.scroll.viewport_bounds();
+        viewport.size.height = (viewport.size.height - self.bottom_inset).max(px(0.));
+        viewport
+    }
+
     fn remaining_scroll(&self) -> Pixels {
+        let last = self
+            .keys
+            .len()
+            .checked_sub(1)
+            .and_then(|row| self.scroll.bounds_for_item(row));
+        if let Some(last) = last {
+            return last.bottom() - self.viewport().bottom();
+        }
         let offset = -self.scroll.scroll_px_offset_for_scrollbar().y;
-        self.scroll.max_offset_for_scrollbar().y - offset
+        self.scroll.max_offset_for_scrollbar().y + self.bottom_inset - offset
     }
 
     fn render_row(
@@ -1397,7 +1418,7 @@ impl LibraryView {
     }
 
     fn shows_scroll_top(&self) -> bool {
-        let screen = self.scroll.viewport_bounds().size.height;
+        let screen = self.viewport().size.height;
         screen > px(0.) && -self.scroll.scroll_px_offset_for_scrollbar().y > screen
     }
 
@@ -1684,7 +1705,8 @@ impl Render for LibraryView {
                         this.render_row(row, window, cx)
                     }),
                 )
-                .size_full(),
+                .size_full()
+                .pb(self.bottom_inset),
             )
             .child(
                 canvas(
@@ -1714,7 +1736,8 @@ impl Render for LibraryView {
             )
             .when(remaining > px(12.), |view| {
                 view.child(
-                    fade(colors.card, false)
+                    fade(colors.card.opacity(BAR_VEIL), false)
+                        .h(px(FADE_HEIGHT) + self.bottom_inset)
                         .absolute()
                         .left_0()
                         .right_0()
