@@ -9214,6 +9214,46 @@ msgstr "Ya empezó"
 msgid "Starting soon"
 msgstr "Empieza pronto"
 
+#: src/workspace/templates_view.rs
+msgid "Auto summary format"
+msgstr "Formato del resumen automático"
+
+#: src/workspace/templates_view.rs
+msgid "Choose template icon"
+msgstr "Elegir el icono de la plantilla"
+
+#: src/workspace/templates_view.rs
+msgid "Favorite template"
+msgstr "Añadir la plantilla a favoritos"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} actions"
+msgstr "Acciones de la sección {0}"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} content"
+msgstr "Contenido de la sección {0}"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} title"
+msgstr "Título de la sección {0}"
+
+#: src/workspace/templates_view.rs
+msgid "Sort templates"
+msgstr "Ordenar plantillas"
+
+#: src/workspace/templates_view.rs
+msgid "Template actions"
+msgstr "Acciones de la plantilla"
+
+#: src/workspace/templates_view.rs
+msgid "Unfavorite template"
+msgstr "Quitar la plantilla de favoritos"
+
+#: src/workspace/icon_picker.rs
+msgid "Choose custom color"
+msgstr "Elegir un color personalizado"
+
 #: src/editor/model.rs
 msgid "Table cell has no paragraph"
 msgstr "La celda de la tabla no tiene ningún párrafo"

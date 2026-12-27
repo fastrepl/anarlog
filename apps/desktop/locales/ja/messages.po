@@ -10960,6 +10960,46 @@ msgstr "場所："
 msgid "Who:"
 msgstr "参加者："
 
+#: src/workspace/templates_view.rs
+msgid "Auto summary format"
+msgstr "自動要約の形式"
+
+#: src/workspace/templates_view.rs
+msgid "Choose template icon"
+msgstr "テンプレートのアイコンを選択"
+
+#: src/workspace/templates_view.rs
+msgid "Favorite template"
+msgstr "テンプレートをお気に入りに追加"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} actions"
+msgstr "セクション{0}の操作"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} content"
+msgstr "セクション{0}の内容"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} title"
+msgstr "セクション{0}のタイトル"
+
+#: src/workspace/templates_view.rs
+msgid "Sort templates"
+msgstr "テンプレートを並べ替え"
+
+#: src/workspace/templates_view.rs
+msgid "Template actions"
+msgstr "テンプレートの操作"
+
+#: src/workspace/templates_view.rs
+msgid "Unfavorite template"
+msgstr "テンプレートをお気に入りから削除"
+
+#: src/workspace/icon_picker.rs
+msgid "Choose custom color"
+msgstr "カスタムカラーを選択"
+
 #: src/dictation/insertion/windows.rs
 msgid "Windows blocked the dictation. Elevated apps may block text insertion. Copy your last dictation from Settings > Dictation."
 msgstr "Windowsが音声入力をブロックしました。管理者権限で実行されているアプリでは、テキストの挿入がブロックされることがあります。「設定」>「音声入力」から前回の音声入力をコピーしてください。"

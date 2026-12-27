@@ -9955,6 +9955,46 @@ msgstr "Har börjat"
 msgid "Starting soon"
 msgstr "Börjar snart"
 
+#: src/workspace/templates_view.rs
+msgid "Auto summary format"
+msgstr "Format för automatisk sammanfattning"
+
+#: src/workspace/templates_view.rs
+msgid "Choose template icon"
+msgstr "Välj mallikon"
+
+#: src/workspace/templates_view.rs
+msgid "Favorite template"
+msgstr "Lägg till mallen i favoriter"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} actions"
+msgstr "Åtgärder för avsnitt {0}"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} content"
+msgstr "Innehåll i avsnitt {0}"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} title"
+msgstr "Titel på avsnitt {0}"
+
+#: src/workspace/templates_view.rs
+msgid "Sort templates"
+msgstr "Sortera mallar"
+
+#: src/workspace/templates_view.rs
+msgid "Template actions"
+msgstr "Mallåtgärder"
+
+#: src/workspace/templates_view.rs
+msgid "Unfavorite template"
+msgstr "Ta bort mallen från favoriter"
+
+#: src/workspace/icon_picker.rs
+msgid "Choose custom color"
+msgstr "Välj egen färg"
+
 msgid "Stop recording and finish saving before closing the window."
 msgstr "Stoppa inspelningen och vänta tills allt har sparats innan du stänger fönstret."
 

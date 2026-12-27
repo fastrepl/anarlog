@@ -10244,6 +10244,46 @@ msgstr "Er begyndt"
 msgid "Starting soon"
 msgstr "Begynder snart"
 
+#: src/workspace/templates_view.rs
+msgid "Auto summary format"
+msgstr "Format for automatisk opsummering"
+
+#: src/workspace/templates_view.rs
+msgid "Choose template icon"
+msgstr "Vælg skabelonikon"
+
+#: src/workspace/templates_view.rs
+msgid "Favorite template"
+msgstr "Føj skabelonen til favoritter"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} actions"
+msgstr "Handlinger for afsnit {0}"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} content"
+msgstr "Indhold i afsnit {0}"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} title"
+msgstr "Titel på afsnit {0}"
+
+#: src/workspace/templates_view.rs
+msgid "Sort templates"
+msgstr "Sortér skabeloner"
+
+#: src/workspace/templates_view.rs
+msgid "Template actions"
+msgstr "Skabelonhandlinger"
+
+#: src/workspace/templates_view.rs
+msgid "Unfavorite template"
+msgstr "Fjern skabelonen fra favoritter"
+
+#: src/workspace/icon_picker.rs
+msgid "Choose custom color"
+msgstr "Vælg egen farve"
+
 msgid "Stop recording and finish saving before closing the window."
 msgstr "Stop optagelsen, og vent, til alt er gemt, før du lukker vinduet."
 

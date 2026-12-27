@@ -10625,6 +10625,46 @@ msgstr "Har startet"
 msgid "Starting soon"
 msgstr "Starter snart"
 
+#: src/workspace/templates_view.rs
+msgid "Auto summary format"
+msgstr "Format for automatisk sammendrag"
+
+#: src/workspace/templates_view.rs
+msgid "Choose template icon"
+msgstr "Velg malikon"
+
+#: src/workspace/templates_view.rs
+msgid "Favorite template"
+msgstr "Legg til malen i favoritter"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} actions"
+msgstr "Handlinger for seksjon {0}"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} content"
+msgstr "Innhold i seksjon {0}"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} title"
+msgstr "Tittel på seksjon {0}"
+
+#: src/workspace/templates_view.rs
+msgid "Sort templates"
+msgstr "Sorter maler"
+
+#: src/workspace/templates_view.rs
+msgid "Template actions"
+msgstr "Malhandlinger"
+
+#: src/workspace/templates_view.rs
+msgid "Unfavorite template"
+msgstr "Fjern malen fra favoritter"
+
+#: src/workspace/icon_picker.rs
+msgid "Choose custom color"
+msgstr "Velg egen farge"
+
 msgid "Stop recording and finish saving before closing the window."
 msgstr "Stopp opptaket og vent til lagringen er ferdig før du lukker vinduet."
 
