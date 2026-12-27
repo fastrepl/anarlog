@@ -6333,6 +6333,7 @@ mod attachment_pause_tests {
             Kept,
             UndoneRightBeforeQuitting,
             Refused,
+            StoredButReportedFailed,
         }
 
         let _capture_lock = block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
@@ -6340,6 +6341,7 @@ mod attachment_pause_tests {
             Deletion::Kept,
             Deletion::UndoneRightBeforeQuitting,
             Deletion::Refused,
+            Deletion::StoredButReportedFailed,
         ] {
             let app = start_pause_test_app(cx);
             let capture = install_saving_capture(&app, cx);
@@ -6366,6 +6368,28 @@ mod attachment_pause_tests {
                     "CREATE TRIGGER refuse BEFORE UPDATE OF deleted_at ON sessions BEGIN SELECT RAISE(ABORT, 'refused'); END",
                 );
             }
+            if deletion == Deletion::StoredButReportedFailed {
+                sql("UPDATE sessions SET event_json = '{\"tracking_id\":\"event\"}'");
+                sql(
+                    "CREATE TRIGGER refuse BEFORE INSERT ON app_settings WHEN NEW.id = 'ignored_events' BEGIN SELECT RAISE(ABORT, 'refused'); END",
+                );
+            }
+            let hold_runtime = || {
+                (0..4)
+                    .map(|_| {
+                        let (release, held) = oneshot::channel::<()>();
+                        drop(
+                            app.runtime
+                                .submit(move |_| async move {
+                                    let _ = held.await;
+                                    Ok(())
+                                })
+                                .unwrap(),
+                        );
+                        release
+                    })
+                    .collect::<Vec<_>>()
+            };
             wait_until(cx.executor(), "the transcript writers", || {
                 capture.persistence_group().is_some()
             });
@@ -6377,12 +6401,22 @@ mod attachment_pause_tests {
             )
             .unwrap();
             let workspace = cx.read(|cx| app.app_entity.read(cx).workspace.clone());
+            let late = (deletion == Deletion::StoredButReportedFailed).then(hold_runtime);
             workspace.update(cx, |workspace, cx| {
                 workspace.handle_note(
                     &crate::workspace::OpenNote::Delete(Arc::from([app.session_id.clone()])),
                     cx,
                 )
             });
+            if let Some(late) = late {
+                workspace.update(cx, |workspace, cx| workspace.confirm_pending_deletions(cx));
+                drop(late);
+                wait_until(cx.executor(), "the failed deletion", || {
+                    cx.read(|cx| {
+                        toasts::is_showing("Could not delete this note. Please try again.", cx)
+                    })
+                });
+            }
             wait_until(cx.executor(), "the open notes to save", || {
                 cx.read(|cx| {
                     let app = app.app_entity.read(cx);
@@ -6415,18 +6449,7 @@ mod attachment_pause_tests {
             drop(lease);
             let mut busy = Vec::new();
             if deletion == Deletion::UndoneRightBeforeQuitting {
-                for _ in 0..4 {
-                    let (release, held) = oneshot::channel::<()>();
-                    drop(
-                        app.runtime
-                            .submit(move |_| async move {
-                                let _ = held.await;
-                                Ok(())
-                            })
-                            .unwrap(),
-                    );
-                    busy.push(release);
-                }
+                busy = hold_runtime();
                 let window = cx.read(|cx| app.app_entity.read(cx).window);
                 assert!(
                     cx.update_window(window, |_, window, cx| toasts::trigger_action(
@@ -6448,11 +6471,12 @@ mod attachment_pause_tests {
                 cx.executor().advance_clock(Duration::from_millis(5));
                 cx.read(|cx| app.app_entity.read(cx).drained)
             });
-            assert!(
+            assert_eq!(
                 matches!(
                     *app.runtime.state().borrow(),
                     desktop_runtime::RuntimeState::Closed(Ok(()))
                 ),
+                deletion != Deletion::StoredButReportedFailed,
                 "{deletion:?}"
             );
 
@@ -6477,7 +6501,11 @@ mod attachment_pause_tests {
                     .receive(),
             )
             .unwrap();
-            assert_eq!(kept.is_empty(), deletion == Deletion::Kept, "{deletion:?}");
+            assert_eq!(
+                kept.is_empty(),
+                matches!(deletion, Deletion::Kept | Deletion::StoredButReportedFailed),
+                "{deletion:?}"
+            );
             block_on(runtime.shutdown()).unwrap();
         }
     }

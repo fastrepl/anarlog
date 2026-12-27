@@ -395,6 +395,9 @@ impl WorkspaceView {
                     this.forget_processing(id, cx);
                 }
                 if !failed.is_empty() {
+                    if let Some(services) = cx.try_global::<crate::meeting::MeetingServices>() {
+                        services.capture.set_discarded(&failed, None);
+                    }
                     for id in &failed {
                         this.resume_processing(id.clone(), cx);
                     }
