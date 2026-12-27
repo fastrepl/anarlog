@@ -1,9 +1,15 @@
-import { BottomSheet, Host, RNHostView } from "@expo/ui";
 import { useMutation } from "@tanstack/react-query";
-import { ActivityIndicator, FlatList, Text, View } from "react-native";
+import {
+  ActivityIndicator,
+  FlatList,
+  Platform,
+  Text,
+  View,
+} from "react-native";
 
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
+import { NativeSheet } from "@/components/ui/native-sheet";
 import { Spacing, Typography } from "@/constants/theme";
 import {
   restoreHistoryEntry,
@@ -12,11 +18,7 @@ import {
   type VersionHistoryEntry,
 } from "@/data/conflicts";
 import { relativeLabel } from "@/data/timeline-model";
-import {
-  createStyleHook,
-  useAppColorScheme,
-  useColors,
-} from "@/settings/theme-provider";
+import { createStyleHook, useColors } from "@/settings/theme-provider";
 
 export function VersionHistorySheet({
   sessionId,
@@ -31,33 +33,16 @@ export function VersionHistorySheet({
   onClose: () => void;
   onRestored: (restored: RestoredNote) => void;
 }) {
-  const colorScheme = useAppColorScheme();
   return (
-    <Host
-      colorScheme={colorScheme}
-      style={{ position: "absolute" }}
-      pointerEvents="none"
-    >
-      <BottomSheet
-        isPresented={visible}
-        onDismiss={onClose}
-        snapPoints={["half", "full"]}
-      >
-        <RNHostView>
-          {visible ? (
-            <VersionHistory
-              key={sessionId}
-              sessionId={sessionId}
-              onBeforeRestore={onBeforeRestore}
-              onClose={onClose}
-              onRestored={onRestored}
-            />
-          ) : (
-            <View />
-          )}
-        </RNHostView>
-      </BottomSheet>
-    </Host>
+    <NativeSheet visible={visible} onClose={onClose}>
+      <VersionHistory
+        key={sessionId}
+        sessionId={sessionId}
+        onBeforeRestore={onBeforeRestore}
+        onClose={onClose}
+        onRestored={onRestored}
+      />
+    </NativeSheet>
   );
 }
 
@@ -170,5 +155,11 @@ const useStyles = createStyleHook((Colors) => ({
     color: Colors.muted,
     paddingVertical: Spacing.md,
   },
-  error: { ...Typography.caption, color: Colors.destructive },
+  error: {
+    ...Typography.caption,
+    color: Platform.select({
+      android: Colors.alertForeground,
+      default: Colors.destructive,
+    }),
+  },
 }));
