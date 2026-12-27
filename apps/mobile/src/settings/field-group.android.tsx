@@ -85,7 +85,7 @@ function Section({
                   ]}
                   style={{
                     paddingHorizontal: Spacing.md,
-                    paddingVertical: Spacing.xs,
+                    paddingVertical: Spacing.sm,
                   }}
                 >
                   <Column spacing={Spacing.xs} modifiers={[fillMaxWidth()]}>
