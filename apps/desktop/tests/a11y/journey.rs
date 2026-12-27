@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use desktop_gpui::{
+    i18n,
     meeting::{MeetingServices, ai, ai_view::AiViewServices, config, context, tools},
     product::{
         account::{self, Account, Claims, User},
@@ -239,6 +240,36 @@ fn new_note_saves_a_pending_title_and_opens_while_the_stopped_note_is_summarized
 }
 
 #[test]
+fn a_failed_summary_explains_itself_in_the_display_language() {
+    const REFUSED: &str = "Your ChatGPT subscription session expired (PROVIDER TEXT). Reconnect ChatGPT in Settings → Intelligence.";
+    let app = Harness::start();
+    use_model(&app, Arc::new(RefusingModel(REFUSED)));
+    save(&app.runtime, &[("ai_language", json!("ko"))]);
+    app.app.update(|cx| i18n::set_locale("ko", cx));
+    app.open(Route::Session(desktop_runtime::SessionId(
+        "s-vendor".into(),
+    )));
+    let generate = i18n::t_static("ko", "Generate summary");
+    app.press(app.tree().find(Role::Button, generate).id);
+
+    let failed = i18n::t_static("ko", "Summary generation failed");
+    let shown = app.until("the failed summary", |tree| {
+        tree.try_find(Role::Alert, failed)
+            .and_then(|alert| alert.raw().description().map(str::to_owned))
+    });
+    assert_eq!(
+        shown,
+        i18n::tf_for(
+            "ko",
+            "Your {provider} subscription session expired. Reconnect {provider} in Settings → Intelligence.",
+            &[("provider", "ChatGPT")],
+        )
+    );
+    app.tree()
+        .find(Role::Button, i18n::t_static("ko", "Open Settings"));
+}
+
+#[test]
 fn record_on_home_opens_one_new_note_at_once_and_captures_in_it_when_repeated() {
     let _capture_lock = futures::executor::block_on(CAPTURE_TEST_LOCK.lock());
     let stt = FakeStt::start();
@@ -436,7 +467,7 @@ fn home_hides_record_while_a_capture_runs_and_restores_it_after_stop() {
     assert_eq!(bounds(&tree, "Ask anything"), ask);
 }
 
-fn use_model(app: &Harness, model: Arc<FakeModel>) {
+fn use_model(app: &Harness, model: Arc<dyn ai::ProviderAdapter>) {
     assert!(
         (0..50).any(|_| {
             app.settle();
@@ -452,7 +483,7 @@ fn use_model(app: &Harness, model: Arc<FakeModel>) {
                     app.runtime.clone(),
                     Arc::new(move |_| {
                         let model = model.clone();
-                        Box::pin(async move { Ok(model as Arc<dyn ai::ProviderAdapter>) })
+                        Box::pin(async move { Ok(model) })
                     }),
                     tools::executor(app.runtime.clone(), approvals.clone(), None),
                     Arc::new(|_| false),
@@ -676,6 +707,23 @@ impl FakeModel {
                 release: release.shared(),
             }),
         )
+    }
+}
+
+struct RefusingModel(&'static str);
+
+impl ai::ProviderAdapter for RefusingModel {
+    fn stream(
+        &self,
+        _: ai::Request,
+    ) -> futures::future::BoxFuture<
+        'static,
+        desktop_runtime::Result<
+            futures::stream::BoxStream<'static, desktop_runtime::Result<ai::ProviderEvent>>,
+        >,
+    > {
+        let error = ServiceError::Failed(self.0.into());
+        Box::pin(async move { Err(error) })
     }
 }
 

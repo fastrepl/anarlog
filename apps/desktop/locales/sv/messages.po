@@ -9549,6 +9549,48 @@ msgstr "Leverantören returnerade ett fel (HTTP {status})."
 msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
 msgstr "Leverantören returnerade ett fel (HTTP {status}). Återanslut {provider} i Inställningar → Intelligens."
 
+msgid "LiteLLM returned HTTP {status}."
+msgstr "LiteLLM returnerade HTTP {status}."
+
+msgid "The LiteLLM gateway or its upstream provider failed (HTTP {status}). Try again, or check the gateway's logs."
+msgstr "Fel i LiteLLM-gatewayen eller hos dess underliggande leverantör (HTTP {status}). Försök igen eller kontrollera gatewayens loggar."
+
+msgid "ChatGPT returned HTTP {status}."
+msgstr "ChatGPT returnerade HTTP {status}."
+
+msgid "You've reached the ChatGPT plan limit for Anarlog. Check usage in ChatGPT Settings → Usage ({url})."
+msgstr "Du har nått ChatGPT-planens gräns för Anarlog. Kontrollera användningen i ChatGPT under Inställningar → Användning ({url})."
+
+msgid "ChatGPT plan usage doesn't support this request."
+msgstr "ChatGPT-planen stöder inte den här begäran."
+
+msgid "{provider} subscription changed while refreshing. Try again."
+msgstr "Prenumerationen på {provider} ändrades medan sessionen förnyades. Försök igen."
+
+msgid "{provider} subscription was disconnected."
+msgstr "Prenumerationen på {provider} kopplades från."
+
+msgid "{provider} subscription is disconnected."
+msgstr "Prenumerationen på {provider} är frånkopplad."
+
+msgid "Could not reach {provider} to refresh your subscription. Check your connection and try again."
+msgstr "Det gick inte att nå {provider} för att förnya sessionen för din prenumeration. Kontrollera anslutningen och försök igen."
+
+msgid "{provider} subscription refresh failed (HTTP {status}). Try again."
+msgstr "Det gick inte att förnya sessionen för din prenumeration på {provider} (HTTP {status}). Försök igen."
+
+msgid "Your {provider} subscription session expired. Reconnect {provider} in Settings → Intelligence."
+msgstr "Sessionen för din prenumeration på {provider} har gått ut. Återanslut {provider} i Inställningar → Intelligens."
+
+msgid "Google Antigravity ended the reply without finishing it."
+msgstr "Google Antigravity avslutade svaret innan det var klart."
+
+msgid "Couldn't prepare Google Antigravity: {detail}"
+msgstr "Det gick inte att förbereda Google Antigravity: {detail}"
+
+msgid "Couldn't delete Google Antigravity's copy of the conversation: {detail}"
+msgstr "Det gick inte att radera Google Antigravitys kopia av konversationen: {detail}"
+
 #: src/product/providers.rs
 msgid "Provider saved. API keys are stored in the system keyring."
 msgstr "Leverantören sparades. API-nycklar lagras i systemets nyckelring."

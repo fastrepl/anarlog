@@ -9521,6 +9521,48 @@ msgstr "Þjónustuveitan skilaði villu (HTTP {status})."
 msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
 msgstr "Þjónustuveitan skilaði villu (HTTP {status}). Tengdu {provider} aftur í Stillingar → Gervigreind."
 
+msgid "LiteLLM returned HTTP {status}."
+msgstr "LiteLLM skilaði HTTP {status}."
+
+msgid "The LiteLLM gateway or its upstream provider failed (HTTP {status}). Try again, or check the gateway's logs."
+msgstr "LiteLLM-gáttin eða þjónustuveitan á bak við hana brást (HTTP {status}). Reyndu aftur eða athugaðu annála gáttarinnar."
+
+msgid "ChatGPT returned HTTP {status}."
+msgstr "ChatGPT skilaði HTTP {status}."
+
+msgid "You've reached the ChatGPT plan limit for Anarlog. Check usage in ChatGPT Settings → Usage ({url})."
+msgstr "Þú hefur náð hámarki ChatGPT-áskriftarinnar fyrir Anarlog. Athugaðu notkunina í ChatGPT undir Settings → Usage ({url})."
+
+msgid "ChatGPT plan usage doesn't support this request."
+msgstr "ChatGPT-áskriftin styður ekki þessa beiðni."
+
+msgid "{provider} subscription changed while refreshing. Try again."
+msgstr "{provider}-áskriftin breyttist á meðan upplýsingar um hana voru endurnýjaðar. Reyndu aftur."
+
+msgid "{provider} subscription was disconnected."
+msgstr "{provider}-áskriftin var aftengd."
+
+msgid "{provider} subscription is disconnected."
+msgstr "{provider}-áskriftin er ekki tengd."
+
+msgid "Could not reach {provider} to refresh your subscription. Check your connection and try again."
+msgstr "Ekki náðist samband við {provider} til að endurnýja upplýsingar um áskriftina þína. Athugaðu tenginguna og reyndu aftur."
+
+msgid "{provider} subscription refresh failed (HTTP {status}). Try again."
+msgstr "Ekki tókst að endurnýja upplýsingar um {provider}-áskrift (HTTP {status}). Reyndu aftur."
+
+msgid "Your {provider} subscription session expired. Reconnect {provider} in Settings → Intelligence."
+msgstr "Innskráning {provider}-áskriftarinnar þinnar er útrunnin. Tengdu {provider} aftur í Stillingar → Gervigreind."
+
+msgid "Google Antigravity ended the reply without finishing it."
+msgstr "Google Antigravity hætti við svarið án þess að ljúka því."
+
+msgid "Couldn't prepare Google Antigravity: {detail}"
+msgstr "Ekki tókst að undirbúa Google Antigravity: {detail}"
+
+msgid "Couldn't delete Google Antigravity's copy of the conversation: {detail}"
+msgstr "Ekki tókst að eyða afriti Google Antigravity af samtalinu: {detail}"
+
 #: src/product/providers.rs
 msgid "Provider saved. API keys are stored in the system keyring."
 msgstr "Þjónustuveita vistuð. API-lyklar eru geymdir í lyklakippu kerfisins."

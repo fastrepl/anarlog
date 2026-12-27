@@ -9436,6 +9436,48 @@ msgstr "Teenusepakkuja tagastas tõrke (HTTP {status})."
 msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
 msgstr "Teenusepakkuja tagastas tõrke (HTTP {status}). Ühendage {provider} uuesti jaotises Seaded → Tehisaru."
 
+msgid "LiteLLM returned HTTP {status}."
+msgstr "LiteLLM tagastas HTTP oleku {status}."
+
+msgid "The LiteLLM gateway or its upstream provider failed (HTTP {status}). Try again, or check the gateway's logs."
+msgstr "LiteLLM-i lüüsis või selle taga olevas teenuses tekkis tõrge (HTTP {status}). Proovige uuesti või kontrollige lüüsi logisid."
+
+msgid "ChatGPT returned HTTP {status}."
+msgstr "ChatGPT tagastas HTTP oleku {status}."
+
+msgid "You've reached the ChatGPT plan limit for Anarlog. Check usage in ChatGPT Settings → Usage ({url})."
+msgstr "Olete jõudnud ChatGPT paketi kasutuspiirini Anarlogis. Kontrollige kasutust ChatGPT-s jaotises Seaded → Kasutus ({url})."
+
+msgid "ChatGPT plan usage doesn't support this request."
+msgstr "ChatGPT paketiga ei saa seda päringut teha."
+
+msgid "{provider} subscription changed while refreshing. Try again."
+msgstr "Teenuse {provider} tellimus muutus värskendamise ajal. Proovige uuesti."
+
+msgid "{provider} subscription was disconnected."
+msgstr "Teenuse {provider} tellimuse ühendus katkestati."
+
+msgid "{provider} subscription is disconnected."
+msgstr "Teenuse {provider} tellimus pole ühendatud."
+
+msgid "Could not reach {provider} to refresh your subscription. Check your connection and try again."
+msgstr "Teie tellimuse värskendamiseks ei saanud teenusega {provider} ühendust. Kontrollige ühendust ja proovige uuesti."
+
+msgid "{provider} subscription refresh failed (HTTP {status}). Try again."
+msgstr "Teenuse {provider} tellimuse värskendamine ebaõnnestus (HTTP {status}). Proovige uuesti."
+
+msgid "Your {provider} subscription session expired. Reconnect {provider} in Settings → Intelligence."
+msgstr "Teie teenuse {provider} tellimuse seanss on aegunud. Ühendage {provider} uuesti jaotises Seaded → Tehisaru."
+
+msgid "Google Antigravity ended the reply without finishing it."
+msgstr "Google Antigravity katkestas vastuse enne selle lõppu."
+
+msgid "Couldn't prepare Google Antigravity: {detail}"
+msgstr "Google Antigravityt ei saanud ette valmistada: {detail}"
+
+msgid "Couldn't delete Google Antigravity's copy of the conversation: {detail}"
+msgstr "Google Antigravity koopiat vestlusest ei saanud kustutada: {detail}"
+
 #: src/product/providers.rs
 msgid "Provider saved. API keys are stored in the system keyring."
 msgstr "Teenusepakkuja on salvestatud. API-võtmeid hoitakse süsteemi võtmehoidlas."
