@@ -69,10 +69,8 @@ pub struct Contacts {
     crm: crate::product::crm::Enrichment,
     scroll: ScrollHandle,
     focus: FocusHandle,
-    message: SharedString,
-    load_error_owner: Option<u64>,
-    notes_watch_id: Option<u64>,
-    next_watch_id: u64,
+    contacts_failed: bool,
+    notes_failed: bool,
     watching: bool,
     watch_cancel: CancellationToken,
     notes_cancel: CancellationToken,
@@ -233,10 +231,8 @@ impl Contacts {
             crm: Default::default(),
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
-            message: SharedString::default(),
-            load_error_owner: None,
-            notes_watch_id: None,
-            next_watch_id: 0,
+            contacts_failed: false,
+            notes_failed: false,
             watching: false,
             watch_cancel: CancellationToken::new(),
             notes_cancel: CancellationToken::new(),
@@ -266,10 +262,11 @@ impl Contacts {
         let cancel = self.watch_cancel.clone();
         self.watch(
             data::CONTACTS_CHANGES_SQL,
-            Some(data::CONTACTS_SQL),
+            data::CONTACTS_SQL,
             vec![],
             cancel,
             cx,
+            |this| &mut this.contacts_failed,
             |this, rows, cx| {
                 let data = Arc::new(data::decode(&rows));
                 if data != this.data {
@@ -424,11 +421,7 @@ impl Contacts {
 
     fn cancel_notes_watch(&mut self, cx: &mut Context<Self>) {
         self.notes_cancel.cancel();
-        if let Some(id) = self.notes_watch_id.take()
-            && self.load_error_owner == Some(id)
-        {
-            self.load_error_owner = None;
-            self.message = SharedString::default();
+        if std::mem::take(&mut self.notes_failed) {
             cx.notify();
         }
     }
@@ -437,12 +430,13 @@ impl Contacts {
         self.cancel_notes_watch(cx);
         self.notes_cancel = CancellationToken::new();
         let cancel = self.notes_cancel.clone();
-        self.notes_watch_id = Some(self.watch(
+        self.watch(
+            data::NOTES_CHANGES_SQL,
             data::NOTES_SQL,
-            None,
             vec![Value::from(id.to_string())],
             cancel,
             cx,
+            |this| &mut this.notes_failed,
             move |this, rows, cx| {
                 let notes = data::decode_notes(&rows);
                 if let Page::Person(page) = &mut this.page
@@ -453,48 +447,43 @@ impl Contacts {
                     cx.notify();
                 }
             },
-        ));
+        );
     }
 
     fn watch(
         &mut self,
         sql: &'static str,
-        read: Option<&'static str>,
+        read: &'static str,
         params: Vec<Value>,
         cancel: CancellationToken,
         cx: &mut Context<Self>,
+        failed: fn(&mut Self) -> &mut bool,
         apply: impl Fn(&mut Self, Arc<[Value]>, &mut Context<Self>) + 'static,
-    ) -> u64 {
-        const LOAD_ERROR_PREFIX: &str = "Could not load contacts: ";
+    ) {
         const READ_RETRY: Duration = Duration::from_millis(500);
         const READ_RETRY_MAX: Duration = Duration::from_secs(30);
 
-        let owner = self.next_watch_id;
-        self.next_watch_id = self.next_watch_id.wrapping_add(1);
-        let reply = match read {
-            Some(_) => self.runtime.watch_changes(sql.into(), params.clone()),
-            None => self.runtime.watch_query(sql.into(), params.clone()),
-        };
+        let reply = self.runtime.watch_changes(sql.into(), vec![]);
         let runtime = self.runtime.clone();
         cx.spawn(async move |this, cx| {
-            let fail = |this: &mut Self, error: String, cx: &mut Context<Self>| {
-                this.load_error_owner = Some(owner);
-                this.message = format!("{LOAD_ERROR_PREFIX}{error}").into();
-                cx.notify();
+            let set_failed = |this: &mut Self, value: bool, cx: &mut Context<Self>| {
+                if std::mem::replace(failed(this), value) != value {
+                    cx.notify();
+                }
             };
             let mut watch = match reply {
                 Ok(reply) => match reply.receive().await {
                     Ok(watch) => watch,
-                    Err(error) => {
+                    Err(_) => {
                         if !cancel.is_cancelled() {
-                            let _ = this.update(cx, |this, cx| fail(this, error.to_string(), cx));
+                            let _ = this.update(cx, |this, cx| set_failed(this, true, cx));
                         }
                         return;
                     }
                 },
-                Err(error) => {
+                Err(_) => {
                     if !cancel.is_cancelled() {
-                        let _ = this.update(cx, |this, cx| fail(this, error.to_string(), cx));
+                        let _ = this.update(cx, |this, cx| set_failed(this, true, cx));
                     }
                     return;
                 }
@@ -504,74 +493,42 @@ impl Contacts {
                 if cancel.is_cancelled() {
                     break;
                 }
-                let mut rows = watch.snapshots.borrow_and_update().rows.clone();
-                let mut transient = None;
-                while let Ok(error) = watch.errors.try_recv() {
-                    transient = Some(error);
-                }
+                watch.snapshots.mark_unchanged();
+                while watch.errors.try_recv().is_ok() {}
                 let terminal = watch.terminal_error();
-                let mut error = if read.is_some() {
-                    terminal.clone()
-                } else {
-                    terminal.clone().or(transient)
+                let result = match terminal.clone() {
+                    Some(error) => Err(error),
+                    None => {
+                        async {
+                            runtime
+                                .read_rows(read.into(), params.clone())?
+                                .receive()
+                                .await
+                        }
+                        .await
+                    }
                 };
-                if let (Some(read), None) = (read, &error) {
-                    match async {
-                        runtime
-                            .read_rows(read.into(), params.clone())?
-                            .receive()
-                            .await
-                    }
-                    .await
-                    {
-                        Ok(read) => {
-                            rows = read.into();
-                            retry = None;
-                        }
-                        Err(failed) => {
-                            retry =
-                                if matches!(
-                                    failed,
-                                    desktop_runtime::ServiceError::Unsupported(_)
-                                        | desktop_runtime::ServiceError::Closed
-                                        | desktop_runtime::ServiceError::Cancelled
-                                ) {
-                                    None
-                                } else {
-                                    Some(retry.map_or(READ_RETRY, |delay| {
-                                        (delay * 2).min(READ_RETRY_MAX)
-                                    }))
-                                };
-                            error = Some(failed);
-                        }
-                    }
-                } else if error.is_none() {
-                    retry = None;
-                }
-                let non_retryable = matches!(
-                    error,
-                    Some(
+                retry = match &result {
+                    Ok(_)
+                    | Err(
                         desktop_runtime::ServiceError::Unsupported(_)
-                            | desktop_runtime::ServiceError::Closed
-                    )
-                );
+                        | desktop_runtime::ServiceError::Closed
+                        | desktop_runtime::ServiceError::Cancelled,
+                    ) => None,
+                    Err(_) => {
+                        Some(retry.map_or(READ_RETRY, |delay| (delay * 2).min(READ_RETRY_MAX)))
+                    }
+                };
                 let updated = this.update(cx, |this, cx| {
                     if cancel.is_cancelled() {
                         return;
                     }
-                    match error {
-                        Some(error) => fail(this, error.to_string(), cx),
-                        None => {
-                            if this.load_error_owner == Some(owner) {
-                                this.load_error_owner = None;
-                                this.message = SharedString::default();
-                                cx.notify();
-                            }
-                            apply(this, rows, cx);
-                        }
+                    set_failed(this, result.is_err(), cx);
+                    if let Ok(rows) = result {
+                        apply(this, rows.into(), cx);
                     }
                 });
-                if updated.is_err() || terminal.is_some() || non_retryable && read.is_none() {
+                if updated.is_err() || terminal.is_some() {
                     break;
                 }
                 let next = select(
@@ -595,7 +552,6 @@ impl Contacts {
             let _ = watch.unsubscribe().await;
         })
         .detach();
-        owner
     }
 
     fn sync_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -977,17 +933,31 @@ impl Render for Contacts {
                 }
             }))
             .child(content)
-            .when(!self.message.is_empty(), |view| {
-                view.child(
-                    text_xs(div())
-                        .debug_selector(|| "contacts-load-error".into())
-                        .px_3()
-                        .py_1()
-                        .text_color(colors.alert_foreground)
-                        .child(self.message.clone()),
-                )
+            .when(self.contacts_failed, |view| {
+                view.child(load_error("contacts-load-error", "Contacts", colors, cx))
+            })
+            .when(self.notes_failed, |view| {
+                view.child(load_error("notes-load-error", "Related Notes", colors, cx))
             })
     }
+}
+
+fn load_error(
+    id: &'static str,
+    source: &'static str,
+    colors: Theme,
+    cx: &App,
+) -> gpui::Stateful<gpui::Div> {
+    let problem = crate::i18n::t_resolved("Something went wrong", cx);
+    let text = format!("{} · {}", crate::i18n::t(source, cx), problem.text);
+    text_xs(div())
+        .id(id)
+        .debug_selector(move || id.into())
+        .a11y_status_language(text.clone(), true, problem.locale)
+        .px_3()
+        .py_1()
+        .text_color(colors.alert_foreground)
+        .child(text)
 }
 
 pub(super) fn related_note_label(note: &RelatedNote, cx: &App) -> SharedString {
@@ -1072,9 +1042,7 @@ mod tests {
         insert("INSERT INTO humans (id, name) VALUES ('h-new', 'Newcomer')");
         settle(cx, 1002);
         assert_eq!(humans(cx), 1002);
-        view.read_with(cx, |view, _| {
-            assert!(view.message.is_empty(), "{}", view.message)
-        });
+        view.read_with(cx, |view, _| assert!(!view.contacts_failed));
         drop(view);
         block_on(runtime.shutdown()).unwrap();
     }
@@ -1152,10 +1120,11 @@ mod tests {
         view.update(cx, |contacts, cx| {
             contacts.watch(
                 "SELECT EXISTS(SELECT 1 FROM humans) AS humans",
-                Some("SELECT id, name FROM contacts_retry_probe"),
+                "SELECT id, name FROM contacts_retry_probe",
                 vec![],
                 watch_cancel,
                 cx,
+                |this| &mut this.contacts_failed,
                 |this, rows, cx| {
                     this.data = Arc::new(data::ContactsData {
                         humans: rows
@@ -1175,12 +1144,12 @@ mod tests {
 
         for _ in 0..400 {
             cx.run_until_parked();
-            if view.read_with(cx, |view, _| !view.message.is_empty()) {
+            if view.read_with(cx, |view, _| view.contacts_failed) {
                 break;
             }
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(view.read_with(cx, |view, _| !view.message.is_empty()));
+        assert!(view.read_with(cx, |view, _| view.contacts_failed));
 
         block_on(
             runtime
@@ -1218,7 +1187,7 @@ mod tests {
         for step in 0..400 {
             cx.run_until_parked();
             if view.read_with(cx, |view, _| {
-                view.message.is_empty() && view.data.humans.len() == 1
+                !view.contacts_failed && view.data.humans.len() == 1
             }) {
                 break;
             }
@@ -1228,7 +1197,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         view.read_with(cx, |view, _| {
-            assert!(view.message.is_empty(), "{}", view.message);
+            assert!(!view.contacts_failed);
             assert_eq!(view.data.humans.len(), 1);
             assert_eq!(view.data.humans[0].name, "Recovered");
         });
@@ -1292,12 +1261,12 @@ mod tests {
         });
         for _ in 0..400 {
             cx.run_until_parked();
-            if view.read_with(cx, |contacts, _| !contacts.message.is_empty()) {
+            if view.read_with(cx, |contacts, _| contacts.notes_failed) {
                 break;
             }
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(view.read_with(cx, |contacts, _| !contacts.message.is_empty()));
+        assert!(view.read_with(cx, |contacts, _| contacts.notes_failed));
 
         run_sql("ALTER TABLE session_participants_hidden RENAME TO session_participants");
         view.update_in(cx, |contacts, window, cx| {
@@ -1310,15 +1279,14 @@ mod tests {
                 matches!(
                     &contacts.page,
                     Page::Person(page) if page.id.as_ref() == "p2" && page.notes.is_some()
-                ) && contacts.message.is_empty()
+                ) && !contacts.notes_failed
             }) {
                 break;
             }
             std::thread::sleep(Duration::from_millis(5));
         }
         view.read_with(cx, |contacts, _| {
-            assert!(contacts.message.is_empty(), "{}", contacts.message);
-            assert_eq!(contacts.load_error_owner, None);
+            assert!(!contacts.notes_failed);
             assert!(matches!(
                 &contacts.page,
                 Page::Person(page) if page.id.as_ref() == "p2" && page.notes.is_some()

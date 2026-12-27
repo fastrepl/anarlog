@@ -1411,7 +1411,9 @@ text_sm(div())
                     .child(self.notes_search(&search, focused, colors, cx)),
             )
             .map(|view| {
-                if visible.is_empty() {
+                if notes.is_empty() && self.notes_failed {
+                    view
+                } else if visible.is_empty() {
                     view.child(
                         text_sm(div())
                             .px_2()

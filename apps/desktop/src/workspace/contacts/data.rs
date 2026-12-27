@@ -473,6 +473,9 @@ pub fn decode(rows: &[Value]) -> ContactsData {
     data
 }
 
+pub const NOTES_CHANGES_SQL: &str = "SELECT EXISTS(SELECT 1 FROM sessions) AS sessions,
+    EXISTS(SELECT 1 FROM session_participants) AS session_participants";
+
 pub const NOTES_SQL: &str = "SELECT sessions.id, sessions.title, sessions.created_at
   FROM sessions
   WHERE sessions.deleted_at IS NULL AND EXISTS (

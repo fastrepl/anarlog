@@ -4300,6 +4300,76 @@ fn contacts_list_people_and_open_a_named_profile() {
 }
 
 #[test]
+fn contacts_announces_each_load_failure_until_that_load_recovers() {
+    use desktop_gpui::i18n;
+
+    let app = Harness::start();
+    app.app.update(|cx| i18n::set_locale("ko", cx));
+    let sql = |statement: &'static str| {
+        let reply = app
+            .runtime
+            .submit(move |services| async move {
+                sqlx::raw_sql(statement)
+                    .execute(services.db.pool())
+                    .await
+                    .map_err(|error| {
+                        desktop_runtime::ServiceError::Failed(error.to_string().into())
+                    })?;
+                Ok(())
+            })
+            .unwrap();
+        futures::executor::block_on(reply.receive()).unwrap();
+    };
+    let failures = |tree: &crate::tree::Tree| {
+        ["Contacts", "Related Notes"].map(|source| {
+            let label = format!(
+                "{} · {}",
+                i18n::t_for("ko", source),
+                i18n::t_for("ko", "Something went wrong")
+            );
+            tree.try_find(Role::Alert, &label).map(|alert| {
+                assert_eq!(alert.effective_language(), Some("ko"));
+                assert_eq!(alert.raw().live(), Some(gpui::accesskit::Live::Assertive));
+            })
+        })
+    };
+    let shows = |contacts: bool, notes: bool| {
+        app.until("the expected load failures", |tree| {
+            (failures(tree).map(|failure| failure.is_some()) == [contacts, notes]).then_some(())
+        })
+    };
+
+    app.open(Route::Human("h-maya".into()));
+    shows(false, false);
+    sql(
+        "ALTER TABLE humans RENAME COLUMN linkedin_username TO linkedin_gone;
+         UPDATE humans SET memo = memo || ' ' WHERE id = 'h-taylor';",
+    );
+    shows(true, false);
+    sql("ALTER TABLE session_participants RENAME TO session_participants_gone;");
+    app.open(Route::Human("h-taylor".into()));
+    shows(true, true);
+    sql("ALTER TABLE session_participants_gone RENAME TO session_participants;");
+    shows(true, false);
+
+    sql("ALTER TABLE session_participants RENAME TO session_participants_gone;");
+    app.open(Route::Human("h-maya".into()));
+    shows(true, true);
+    app.open(Route::Organization("org-northwind".into()));
+    assert_eq!(
+        failures(&app.tree()).map(|failure| failure.is_some()),
+        [true, false],
+        "{}",
+        app.tree().outline()
+    );
+
+    app.open(Route::Home);
+    sql("ALTER TABLE humans RENAME COLUMN linkedin_gone TO linkedin_username;");
+    app.open(Route::Human("h-maya".into()));
+    shows(false, true);
+}
+
+#[test]
 fn open_note_dialog_is_a_dialog_whose_highlight_is_read() {
     let app = Harness::start();
     app.keys(&[if cfg!(target_os = "macos") {
