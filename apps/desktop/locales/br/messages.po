@@ -3696,7 +3696,7 @@ msgstr "N'eo ket kefluniet"
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "Not shared with a Team"
-msgstr "N'eo ket rannet da skipailh ebet"
+msgstr "Rannet da skipailh ebet"
 
 #: src/sidebar/toast/undo-delete-toast.tsx
 msgid "note"
