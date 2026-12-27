@@ -2200,6 +2200,72 @@ fn toasts_rest_near_the_bottom_edge_without_getting_in_the_way_of_chat() {
     }
 }
 
+#[test]
+fn a_pinned_toast_keeps_the_window_corner_over_chat_until_another_toast_joins_it() {
+    use desktop_gpui::{
+        application::toasts::{self, Toast},
+        chat::state::ChatEvent,
+    };
+    use std::time::Duration;
+
+    const PINNED: &str = "Updated to Anarlog 2.0.14";
+    const HEIGHT: f32 = 606.;
+    let app = Harness::start();
+    app.until("the startup notice", |tree| {
+        tree.try_find(Role::Status, "Transcription provider needed")
+            .map(|_| ())
+    });
+    app.app.update(|cx| toasts::dismiss("missing-stt", cx));
+    let show = |toast: Toast| app.app.update(|cx| toasts::show(toast, cx));
+    let hide = |id: &str| app.app.update(|cx| toasts::dismiss(id, cx));
+    let bounds = |role, name| app.tree().find(role, name).raw().bounds().unwrap();
+    let covers = |toast: gpui::accesskit::Rect, control: gpui::accesskit::Rect| {
+        toast.x0 < control.x1 && control.x0 < toast.x1 && toast.y0 < control.y1
+    };
+
+    app.open(Route::Session(SessionId("s-critique".into())));
+    for width in [500., 1280.] {
+        resize(&app, width, HEIGHT);
+        for event in [ChatEvent::Open, ChatEvent::OpenRightPanel] {
+            app.chat(|chat, window, cx| {
+                chat.new_chat(cx);
+                chat.event(event, window, cx)
+            });
+            app.keys(&["x"]);
+            app.settle();
+            let send = bounds(Role::Button, "Send message");
+            app.hover(center(send));
+            show(
+                Toast::info(PINNED)
+                    .id("pinned")
+                    .duration(Duration::from_secs(600))
+                    .action("What's new", |_, _| {})
+                    .pinned(),
+            );
+            app.settle();
+            let pinned = bounds(Role::Status, PINNED);
+            assert_eq!(
+                (pinned.x1, pinned.y1),
+                (f64::from(width) - 16., f64::from(HEIGHT) - 16.),
+            );
+            assert_eq!(bounds(Role::Button, "Send message"), send, "{width}");
+
+            show(
+                Toast::info("Note deleted")
+                    .id("undo")
+                    .duration(Duration::from_secs(600))
+                    .action("Undo", |_, _| {}),
+            );
+            app.settle();
+            let undo = bounds(Role::Status, "Note deleted");
+            assert!(!covers(undo, send), "{width}: {undo:?} {send:?}");
+            hide("undo");
+            hide("pinned");
+            app.settle();
+        }
+    }
+}
+
 fn assert_clear_of_draft(app: &Harness, notice: gpui::accesskit::Rect) {
     let tree = app.tree();
     let field = tree

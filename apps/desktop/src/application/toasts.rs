@@ -94,6 +94,7 @@ pub struct Toast {
     dismissible: bool,
     dismiss_label: Option<crate::i18n::LocalizedText>,
     action_dismisses: bool,
+    pinned: bool,
     on_dismiss: Option<Handler>,
     on_timeout: Option<TimeoutHandler>,
 }
@@ -113,6 +114,7 @@ impl Toast {
             dismissible: true,
             dismiss_label: None,
             action_dismisses: true,
+            pinned: false,
             on_dismiss: None,
             on_timeout: None,
         }
@@ -248,6 +250,11 @@ impl Toast {
 
     pub fn keep_on_action(mut self) -> Self {
         self.action_dismisses = false;
+        self
+    }
+
+    pub fn pinned(mut self) -> Self {
+        self.pinned = true;
         self
     }
 
@@ -647,6 +654,15 @@ impl Toasts {
 
     fn on_screen(&self, item: &Item) -> bool {
         item.leaving.is_none() && !self.covered.contains(&item.toast.id)
+    }
+
+    fn pinned(&self) -> bool {
+        !self.items.is_empty()
+            && self
+                .items
+                .iter()
+                .filter(|item| !self.covered.contains(&item.toast.id))
+                .all(|item| item.toast.pinned)
     }
 
     fn live(&self) -> Vec<usize> {
@@ -1968,6 +1984,7 @@ impl Render for Toasts {
                 let room = beside
                     .or(past_field_start)
                     .or(past_controls)
+                    .filter(|_| kept.draft.is_none() || !toasts.read(cx).pinned())
                     .filter(|room| *room < bounds.size.width - EDGE * 2.);
                 if toasts.read(cx).room.replace(room) != room && stack.is_some() {
                     toasts.read(cx).moved.set(None);
@@ -1991,7 +2008,13 @@ impl Render for Toasts {
                         .right
                         .get()
                         .filter(|_| state.hovered && state.pointer.get() != state.rested.get())
-                        .unwrap_or_else(|| kept.resting_right(bounds, size))
+                        .unwrap_or_else(|| {
+                            if state.pinned() {
+                                bounds.right() - EDGE
+                            } else {
+                                kept.resting_right(bounds, size)
+                            }
+                        })
                         .max(bounds.left() + EDGE + size.width)
                         .min(bounds.right() - EDGE);
                     let last = state.right.replace(Some(right));
