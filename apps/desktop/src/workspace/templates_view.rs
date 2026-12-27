@@ -2164,7 +2164,6 @@ impl TemplatesView {
             .save_format
             .clone()
             .tab_stop(dirty && account::is_pro(cx));
-        let improve = crate::i18n::t("Improve with examples", cx);
         div()
             .size_full()
             .flex()
@@ -2277,23 +2276,6 @@ impl TemplatesView {
                                                     ))),
                                             ),
                                     )
-                                    .child(
-                                        Button::new("improve-format", ButtonVariant::Outline, &colors)
-.h_auto()
-.min_h(BUTTON_HEIGHT)
-.max_w_full()
-.py_1()
-.whitespace_normal()
-.child(icon("MagicWand01Icon", 16., colors.foreground).flex_shrink_0())
-.a11y_button(improve)
-.tab_index(0)
-.child(div().min_w_0().text_center().child(wrapped_text(improve)))
-.on_click(cx.listener(|this, _, _, cx| {
-if !account::is_pro(cx) {
-this.notify_pro(cx);
-}
-})),
-                                    ),
                             )
                             .child(
                                 self.gate(
@@ -2882,13 +2864,36 @@ mod tests {
         block_until("the template library", || {
             window.update_view(|view, _, _| !view.library.templates.is_empty())
         });
-        let improve = window
-            .draw_tree()
-            .find(Role::Button, "Improve with examples")
-            .raw()
-            .bounds()
-            .unwrap();
-        assert!(improve.x1 <= 251.);
+        for pro in [false, true] {
+            window.app.update(|cx| {
+                let entitlements = pro.then(|| "hyprnote_pro".into()).into_iter().collect();
+                account::set(
+                    account::Account {
+                        user: Some(account::User {
+                            id: "user".into(),
+                            email: None,
+                            created_at: None,
+                        }),
+                        claims: Some(account::Claims {
+                            entitlements,
+                            ..account::Claims::default()
+                        }),
+                        ..account::Account::default()
+                    },
+                    cx,
+                );
+                assert_eq!(account::is_pro(cx), pro);
+            });
+            let tree = window.draw_tree();
+            assert!(
+                tree.all()
+                    .iter()
+                    .all(|node| node.label() != "Improve with examples"),
+                "the action stays hidden until it works"
+            );
+            let actions = tree.find(Role::Button, "Template actions").raw().bounds();
+            assert!(actions.unwrap().x1 <= 275.);
+        }
         window.update_view(|view, _, cx| {
             let id = view.library.templates[0].id.clone();
             view.select(Selection::Mine(id), cx);
