@@ -8007,6 +8007,14 @@ msgstr "Pred vymazaním prepisu dokončite alebo zahoďte čakajúcu nahrávku."
 msgid "Finish pending work before starting capture."
 msgstr "Pred spustením nahrávania dokončite prebiehajúce úlohy."
 
+#: src/application.rs
+msgid "Anarlog is still saving your changes and will quit when it's done."
+msgstr "Anarlog ešte ukladá vaše zmeny a po dokončení sa ukončí."
+
+#: src/application.rs
+msgid "Some recent changes may not be saved. Quit and reopen Anarlog to keep working."
+msgstr "Niektoré nedávne zmeny nemusia byť uložené. Ak chcete pokračovať v práci, ukončite Anarlog a znova ho otvorte."
+
 msgid "Finish resolving or restoring this note before changing tabs."
 msgstr "Pred prepnutím karty dokončite riešenie konfliktu alebo obnovenie tejto poznámky."
 

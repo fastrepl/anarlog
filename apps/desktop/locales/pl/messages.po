@@ -4157,6 +4157,14 @@ msgstr "Zakończ lub odrzuć oczekujące nagranie, zanim wyczyścisz jego transk
 msgid "Finish pending work before starting capture."
 msgstr "Zakończ trwające operacje przed rozpoczęciem nagrywania."
 
+#: src/application.rs
+msgid "Anarlog is still saving your changes and will quit when it's done."
+msgstr "Anarlog wciąż zapisuje Twoje zmiany i zamknie się po zakończeniu zapisu."
+
+#: src/application.rs
+msgid "Some recent changes may not be saved. Quit and reopen Anarlog to keep working."
+msgstr "Niektóre ostatnie zmiany mogły nie zostać zapisane. Aby pracować dalej, zakończ Anarlog i otwórz go ponownie."
+
 msgid "Finish resolving or restoring this note before changing tabs."
 msgstr "Zakończ rozwiązywanie konfliktu lub przywracanie tej notatki przed zmianą karty."
 
