@@ -9038,6 +9038,86 @@ msgstr "Usuń szablon z ulubionych"
 msgid "Choose custom color"
 msgstr "Wybierz własny kolor"
 
+#: src/workspace/format_examples.rs
+msgid "Improve summary format"
+msgstr "Ulepsz format podsumowania"
+
+#: src/workspace/format_examples.rs
+msgid "Attach up to three past summaries you like. Anarlog will learn how you prefer meeting notes to be structured and written."
+msgstr "Dołącz maksymalnie trzy wcześniejsze podsumowania, które Ci się podobają. Anarlog nauczy się, jaką strukturę i jaki styl notatek ze spotkań preferujesz."
+
+#: src/workspace/format_examples.rs
+msgid "Improve format sends these examples to {provider}, the provider you use for summaries. Model: {model}."
+msgstr "Po kliknięciu „Ulepsz format” te przykłady zostaną wysłane do dostawcy {provider}, którego używasz do podsumowań. Model: {model}."
+
+#: src/workspace/format_examples.rs
+msgid "Examples are not added to your notes or templates."
+msgstr "Przykłady nie są dodawane do Twoich notatek ani szablonów."
+
+#: src/workspace/format_examples.rs
+msgid "Choose an AI model before generating a format."
+msgstr "Zanim wygenerujesz format, wybierz model AI."
+
+#: src/workspace/format_examples.rs
+msgid "Example summary {number}"
+msgstr "Przykładowe podsumowanie {number}"
+
+#: src/workspace/format_examples.rs
+msgid "Remove example {number}"
+msgstr "Usuń przykład {number}"
+
+#: src/workspace/format_examples.rs
+msgid "Paste a past summary you like..."
+msgstr "Wklej wcześniejsze podsumowanie, które Ci się podoba..."
+
+#: src/workspace/format_examples.rs
+msgid "Add example"
+msgstr "Dodaj przykład"
+
+#: src/workspace/format_examples.rs
+msgid "Attach Markdown or text"
+msgstr "Dołącz Markdown lub tekst"
+
+#: src/workspace/format_examples.rs
+msgid "Improve format"
+msgstr "Ulepsz format"
+
+#: src/workspace/format_examples.rs
+msgid "You can use up to three example summaries."
+msgstr "Możesz użyć maksymalnie trzech przykładowych podsumowań."
+
+#: src/workspace/format_examples.rs
+msgid "Examples must be Markdown or plain text files."
+msgstr "Przykłady muszą być plikami Markdown lub zwykłymi plikami tekstowymi."
+
+#: src/workspace/format_examples.rs
+msgid "Each example must be 12,000 characters or fewer."
+msgstr "Każdy przykład może mieć maksymalnie 12 000 znaków."
+
+#: src/workspace/format_examples.rs
+msgid "Could not read any text in that file."
+msgstr "Nie udało się odczytać tekstu z tego pliku."
+
+#: src/workspace/format_examples.rs
+msgid "The model did not return a usable format. Try again."
+msgstr "Model nie zwrócił formatu, którego można użyć. Spróbuj ponownie."
+
+#: src/workspace/format_examples.rs
+msgid "Improving the format took too long. Try again."
+msgstr "Ulepszanie formatu trwało zbyt długo. Spróbuj ponownie."
+
+#: src/workspace/format_examples.rs
+msgid "Your summary provider or model changed. Check where your examples will go, then try again."
+msgstr "Dostawca lub model używany do podsumowań się zmienił. Sprawdź, dokąd trafią Twoje przykłady, i spróbuj ponownie."
+
+#: src/workspace/templates_view.rs
+msgid "New format from your examples. It is not used until you save it."
+msgstr "Nowy format na podstawie Twoich przykładów. Nie będzie używany, dopóki go nie zapiszesz."
+
+#: src/workspace/templates_view.rs
+msgid "Restore previous format"
+msgstr "Przywróć poprzedni format"
+
 #: src/chat/components/input/index.tsx
 msgid "Starting voice input"
 msgstr "Uruchamianie wprowadzania głosowego"

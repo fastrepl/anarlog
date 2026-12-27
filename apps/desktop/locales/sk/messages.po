@@ -10013,6 +10013,86 @@ msgstr "Odstrániť šablónu z obľúbených"
 msgid "Choose custom color"
 msgstr "Vybrať vlastnú farbu"
 
+#: src/workspace/format_examples.rs
+msgid "Improve summary format"
+msgstr "Vylepšiť formát súhrnu"
+
+#: src/workspace/format_examples.rs
+msgid "Attach up to three past summaries you like. Anarlog will learn how you prefer meeting notes to be structured and written."
+msgstr "Priložte najviac tri staršie súhrny, ktoré sa vám páčia. Anarlog sa naučí, akú štruktúru a štýl poznámok zo stretnutí uprednostňujete."
+
+#: src/workspace/format_examples.rs
+msgid "Improve format sends these examples to {provider}, the provider you use for summaries. Model: {model}."
+msgstr "Po kliknutí na „Vylepšiť formát“ sa tieto príklady odošlú poskytovateľovi {provider}, ktorého používate na súhrny. Model: {model}."
+
+#: src/workspace/format_examples.rs
+msgid "Examples are not added to your notes or templates."
+msgstr "Príklady sa nepridajú do vašich poznámok ani šablón."
+
+#: src/workspace/format_examples.rs
+msgid "Choose an AI model before generating a format."
+msgstr "Skôr než vygenerujete formát, vyberte model AI."
+
+#: src/workspace/format_examples.rs
+msgid "Example summary {number}"
+msgstr "Ukážkový súhrn {number}"
+
+#: src/workspace/format_examples.rs
+msgid "Remove example {number}"
+msgstr "Odstrániť príklad {number}"
+
+#: src/workspace/format_examples.rs
+msgid "Paste a past summary you like..."
+msgstr "Vložte starší súhrn, ktorý sa vám páči..."
+
+#: src/workspace/format_examples.rs
+msgid "Add example"
+msgstr "Pridať príklad"
+
+#: src/workspace/format_examples.rs
+msgid "Attach Markdown or text"
+msgstr "Priložiť Markdown alebo text"
+
+#: src/workspace/format_examples.rs
+msgid "Improve format"
+msgstr "Vylepšiť formát"
+
+#: src/workspace/format_examples.rs
+msgid "You can use up to three example summaries."
+msgstr "Môžete použiť najviac tri ukážkové súhrny."
+
+#: src/workspace/format_examples.rs
+msgid "Examples must be Markdown or plain text files."
+msgstr "Príklady musia byť súbory Markdown alebo obyčajné textové súbory."
+
+#: src/workspace/format_examples.rs
+msgid "Each example must be 12,000 characters or fewer."
+msgstr "Každý príklad môže mať najviac 12 000 znakov."
+
+#: src/workspace/format_examples.rs
+msgid "Could not read any text in that file."
+msgstr "Z tohto súboru sa nepodarilo načítať žiadny text."
+
+#: src/workspace/format_examples.rs
+msgid "The model did not return a usable format. Try again."
+msgstr "Model nevrátil použiteľný formát. Skúste to znova."
+
+#: src/workspace/format_examples.rs
+msgid "Improving the format took too long. Try again."
+msgstr "Vylepšovanie formátu trvalo príliš dlho. Skúste to znova."
+
+#: src/workspace/format_examples.rs
+msgid "Your summary provider or model changed. Check where your examples will go, then try again."
+msgstr "Poskytovateľ alebo model na súhrny sa zmenil. Skontrolujte, kam sa vaše príklady odošlú, a skúste to znova."
+
+#: src/workspace/templates_view.rs
+msgid "New format from your examples. It is not used until you save it."
+msgstr "Nový formát podľa vašich príkladov. Nepoužije sa, kým ho neuložíte."
+
+#: src/workspace/templates_view.rs
+msgid "Restore previous format"
+msgstr "Obnoviť predchádzajúci formát"
+
 #: src/application/lifecycle.rs
 msgid "Stop and Quit"
 msgstr "Zastaviť a ukončiť"
