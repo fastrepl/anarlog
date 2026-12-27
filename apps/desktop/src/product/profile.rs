@@ -400,11 +400,19 @@ impl Render for ProfileCard {
         }
         let label = self.label(cx);
         let edit = crate::i18n::t_resolved("Edit in Contacts", cx);
+        let name = crate::i18n::t_resolved("Name", cx);
+        self.name.update(cx, |input, _| {
+            input.set_placeholder(name.text);
+            input.set_label(name.text);
+        });
         div()
             .flex()
             .flex_col()
             .gap_4()
-            .child(controls::section_title(crate::i18n::t("Your info", cx)))
+            .child(controls::section_title(crate::i18n::t_resolved(
+                "Your info",
+                cx,
+            )))
             .child(
                 div()
                     .min_w_0()
@@ -425,7 +433,11 @@ impl Render for ProfileCard {
                             .border_1()
                             .border_color(colors.input)
                             .text_sm()
-                            .child(div().w_full().child(self.name.clone())),
+                            .child(
+                                div()
+                                    .w_full()
+                                    .child(controls::localized_input(&self.name, name.locale)),
+                            ),
                     )
                     .child(crate::i18n::locale_scope(
                         "locale:profile-edit-in-contacts",

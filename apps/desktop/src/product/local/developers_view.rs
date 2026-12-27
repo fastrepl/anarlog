@@ -984,7 +984,7 @@ impl DevelopersView {
                     .items_center()
                     .justify_between()
                     .gap_4()
-                    .child(controls::section_title(i18n::t("CLI & MCP", cx)))
+                    .child(controls::section_title(i18n::t_resolved("CLI & MCP", cx)))
                     .child(
                         Button::new("developers-guide", ButtonVariant::Outline, colors)
                             .a11y_button(guide.text)
@@ -1114,7 +1114,7 @@ impl DevelopersView {
     fn cloud_heading(error: Option<String>, colors: &Theme, cx: &gpui::App) -> Div {
         div()
             .min_w_0()
-            .child(controls::section_title(i18n::t(
+            .child(controls::section_title(i18n::t_resolved(
                 "Cloud API & Connectors",
                 cx,
             )))
@@ -1457,7 +1457,7 @@ impl DevelopersView {
             .flex()
             .flex_col()
             .gap_4()
-            .child(controls::section_title(i18n::t("Webhooks", cx)))
+            .child(controls::section_title(i18n::t_resolved("Webhooks", cx)))
             .child(
                 div()
                     .child(

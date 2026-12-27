@@ -15,17 +15,14 @@ use crate::{
 };
 
 use super::{
-    controls, locale,
+    controls::{self, section_title},
+    locale,
     preferences_view::{PreferencesView, SelectOption, ShortcutCapture},
 };
 use crate::ui::a11y::Accessible;
 
 fn page(gap: f32) -> Div {
     div().flex().flex_col().gap(px(gap))
-}
-
-fn section_title(title: i18n::LocalizedText) -> gpui::Stateful<Div> {
-    controls::section_title(title.text).a11y_language(title.locale)
 }
 
 fn setting_row(
@@ -1298,8 +1295,9 @@ impl PreferencesView {
             .as_f64()
             .map(|value| (value as i64).to_string())
             .unwrap_or_default();
+        let delay_label = i18n::t_resolved("Ask after the microphone is in use for", cx);
         let delay = setting_row(
-            i18n::t_resolved("Ask after the microphone is in use for", cx),
+            delay_label,
             None,
             true,
             self.dropdown_select(
@@ -1316,7 +1314,7 @@ impl PreferencesView {
                 .map(|(value, label)| SelectOption::localized(value, label))
                 .collect(),
                 &threshold,
-                i18n::LocalizedText::english(""),
+                delay_label,
                 enabled && self.writable("mic_active_threshold"),
                 false,
                 controls::CONTROL_WIDTH,
@@ -2032,8 +2030,9 @@ impl PreferencesView {
             ),
         ]
         .map(|row| (row, None));
+        let keep_label = i18n::t_resolved("Keep recordings", cx);
         let keep_recordings = locked_setting_row(
-            i18n::t_resolved("Keep recordings", cx),
+            keep_label,
             None,
             retention_keys
                 .into_iter()
@@ -2053,7 +2052,7 @@ impl PreferencesView {
                 .map(|(value, label)| SelectOption::localized(value, label))
                 .collect(),
                 &retention,
-                i18n::LocalizedText::english(""),
+                keep_label,
                 retention_keys.into_iter().all(|key| self.writable(key)),
                 false,
                 controls::CONTROL_WIDTH,
@@ -2213,7 +2212,14 @@ impl PreferencesView {
                                     .border_1()
                                     .border_color(colors.input)
                                     .shadow_xs()
-                                    .child(self.dictation_try.clone()),
+                                    .child(controls::localized_input(
+                                        &self.dictation_try,
+                                        i18n::t_resolved(
+                                            "Click here, then use your dictation shortcut.",
+                                            cx,
+                                        )
+                                        .locale,
+                                    )),
                             )
                     })
                     .children(self.last_dictation(&colors, cx)),
@@ -2735,7 +2741,14 @@ impl PreferencesView {
                                     .line_height(px(20.))
                                     .flex()
                                     .items_center()
-                                    .child(self.dictionary_input.clone()),
+                                    .child(controls::localized_input(
+                                        &self.dictionary_input,
+                                        i18n::t_resolved(
+                                            "Add names, jargon, or product terms to prefer",
+                                            cx,
+                                        )
+                                        .locale,
+                                    )),
                             )
                             .child({
                                 let add_label = i18n::t_resolved("Add", cx);

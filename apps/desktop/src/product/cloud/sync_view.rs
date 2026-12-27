@@ -1089,7 +1089,7 @@ impl SyncView {
             .justify_between()
             .gap_4()
             .child(
-                controls::section_title(i18n::t("Devices", cx))
+                controls::section_title(i18n::t_resolved("Devices", cx))
                     .flex()
                     .items_baseline()
                     .gap_2()
