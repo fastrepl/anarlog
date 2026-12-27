@@ -22,8 +22,10 @@ export function Button({
   label,
   accessibilityLabel,
   leading,
+  trailing,
   loading = false,
   disabled = false,
+  maxFontSizeMultiplier,
   onPress,
   size = "default",
   style,
@@ -33,8 +35,10 @@ export function Button({
   label: string;
   accessibilityLabel?: string;
   leading?: ReactNode;
+  trailing?: ReactNode;
   loading?: boolean;
   disabled?: boolean;
+  maxFontSizeMultiplier?: number;
   onPress: () => void;
   size?: "small" | "default" | "large";
   style?: StyleProp<ViewStyle>;
@@ -70,6 +74,7 @@ export function Button({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
+      accessibilityState={{ busy: loading }}
       disabled={disabled || loading}
       onPress={onPress}
       testID={testID}
@@ -85,14 +90,24 @@ export function Button({
         style,
       ]}
     >
-      {loading ? (
-        <ActivityIndicator size="small" color={foreground} />
-      ) : (
-        <View style={styles.content}>
-          {leading}
-          <Text style={[styles.label, { color: foreground }]}>{label}</Text>
-        </View>
-      )}
+      <View style={[styles.content, trailing ? styles.fullWidth : null]}>
+        {loading ? (
+          <ActivityIndicator size="small" color={foreground} />
+        ) : (
+          leading
+        )}
+        <Text
+          maxFontSizeMultiplier={maxFontSizeMultiplier}
+          style={[
+            styles.label,
+            trailing ? styles.labelFill : styles.labelCentered,
+            { color: foreground },
+          ]}
+        >
+          {label}
+        </Text>
+        {trailing}
+      </View>
     </Pressable>
   );
 }
@@ -102,6 +117,7 @@ const useStyles = createStyleHook((Colors) => ({
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.xs,
     borderRadius: Radius.pill,
     borderCurve: CornerCurve.squircle,
   },
@@ -109,6 +125,9 @@ const useStyles = createStyleHook((Colors) => ({
     flexDirection: "row",
     alignItems: "center",
     gap: Spacing.sm,
+  },
+  fullWidth: {
+    width: "100%",
   },
   primary: {
     backgroundColor: Colors.primary,
@@ -128,26 +147,35 @@ const useStyles = createStyleHook((Colors) => ({
     backgroundColor: Colors.destructive,
   },
   small: {
-    height: ControlSize.compact,
+    minHeight: ControlSize.compact,
     paddingHorizontal: Spacing.compact,
   },
   default: {
-    height: ControlSize.default,
+    minHeight: ControlSize.default,
   },
   large: {
-    height: ControlSize.large,
+    minHeight: ControlSize.large,
     paddingHorizontal: Spacing.lg,
   },
   pressed: {
     backgroundColor: Colors.accentSurface,
+    transform: [{ translateY: 1 }],
   },
   pressedFilled: {
-    opacity: 0.9,
+    opacity: 0.8,
+    transform: [{ translateY: 1 }],
   },
   disabled: {
     opacity: 0.5,
   },
   label: {
     ...Typography.label,
+  },
+  labelCentered: {
+    flexShrink: 1,
+    textAlign: "center",
+  },
+  labelFill: {
+    flex: 1,
   },
 }));

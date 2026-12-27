@@ -1,5 +1,5 @@
 import * as Sentry from "@sentry/react-native";
-import { useMutation, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { type ErrorBoundaryProps, Stack, usePathname } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
@@ -13,7 +13,6 @@ import {
 } from "@/audio/capture-lifecycle";
 import { recoverInterruptedRecordings } from "@/audio/recover-recordings";
 import { AuthProvider, useAuth } from "@/auth/context";
-import { SignInScreen } from "@/auth/screens";
 import { useTrial } from "@/auth/use-trial";
 import { AiConsentHost } from "@/components/ai-consent-sheet";
 import { BrandLoadingView } from "@/components/brand-loading-view";
@@ -30,6 +29,8 @@ import {
 } from "@/lib/error-reporting";
 import { queryClient } from "@/lib/query-client";
 import { useMountEffect } from "@/lib/use-mount-effect";
+import { OnboardingScreen } from "@/onboarding/screen";
+import { useOnboarding } from "@/onboarding/use-onboarding";
 import { QuickActionLifecycle } from "@/quick-actions/quick-action-lifecycle";
 import { AppLock } from "@/settings/app-lock";
 import { createStyleHook, useColors } from "@/settings/theme-provider";
@@ -105,13 +106,13 @@ function Screens({ accountUserId }: { accountUserId: string | null }) {
 
 function Gate() {
   const auth = useAuth();
-  useTrial();
+  const trial = useTrial();
+  const onboarding = useOnboarding();
   const captureActive = useSyncExternalStore(
     subscribeMobileCapture,
     getMobileCaptureActive,
     getMobileCaptureActive,
   );
-  const signIn = useMutation({ mutationFn: auth.signIn });
   const cloudSyncEnabled = useCloudSyncOptIn(auth.session?.user.id ?? null);
 
   if (auth.bypass) return <Screens accountUserId={null} />;
@@ -119,19 +120,11 @@ function Gate() {
   if (
     !captureActive &&
     (auth.status === "loading" ||
-      (auth.status === "signed_in" && !auth.billingReady))
+      (auth.status === "signed_in"
+        ? !auth.billingReady || onboarding.loading
+        : auth.lastSignInMethod === undefined))
   ) {
     return <BrandLoadingView />;
-  }
-
-  if (!captureActive && auth.status === "signed_out") {
-    return (
-      <SignInScreen
-        busy={signIn.isPending}
-        lastSignInMethod={auth.lastSignInMethod}
-        onSignIn={(method) => signIn.mutate(method)}
-      />
-    );
   }
 
   const session = auth.session;
@@ -149,7 +142,22 @@ function Gate() {
       {session && isOnDeviceTranscriptionAvailable() && (
         <OnDeviceTranscriptionLifecycle key={session.user.id} />
       )}
-      <Screens accountUserId={session?.user.id ?? null} />
+      {!captureActive && (!session || onboarding.pending) ? (
+        <OnboardingScreen
+          signedIn={session !== null}
+          signIn={(method) => {
+            if (auth.lastSignInMethod === null) onboarding.begin();
+            return auth.signIn(method);
+          }}
+          lastSignInMethod={auth.lastSignInMethod}
+          trialStarted={trial.data === true}
+          microphoneSkipped={onboarding.microphoneSkipped}
+          onSkipMicrophone={onboarding.skipMicrophone}
+          onFinish={onboarding.complete}
+        />
+      ) : (
+        <Screens accountUserId={session?.user.id ?? null} />
+      )}
     </>
   );
 }

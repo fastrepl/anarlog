@@ -4,6 +4,13 @@ Lofi mockups for Anarlog mobile v1 (originals were hand-drawn wireframes, 2026-0
 
 Linear project: https://linear.app/fastrepl-inc/project/anarlog-mobile-3ccc6cca38c1
 
+## Onboarding
+
+- Follows desktop onboarding: a Geist Mono "Welcome to Anarlog", finished steps as small checked lines, one active step, and later steps hidden, over the same landscape art. Actions sit at the bottom, within thumb reach.
+- Steps: account (send the desktop link, or sign in), microphone, ready. Only a first sign-in on a device opens the last two, and an interrupted setup resumes there.
+- The microphone step has no Skip until the system prompt is answered. After a refusal it offers Skip, and Settings once the system no longer shows its prompt.
+- Sheets, browser sign-in, permission prompts and switches stay native.
+
 ## Home — session timeline (`home.svg`)
 
 - Follows desktop Home: flat muted header icons, Geist Mono day labels, and rows that lead with a calendar or note icon. Home draws no glass of its own; context menus, sheets and pull-to-refresh stay native.
