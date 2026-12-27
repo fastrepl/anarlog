@@ -976,6 +976,9 @@ impl FoldersView {
                 return;
             }
             _ if event.keystroke.modifiers.modified() => return,
+            "escape" => {
+                self.dismiss_folder_menu(window, cx);
+            }
             key @ ("up" | "down") => {
                 let items = folder_menu_items(cx);
                 let enabled = (0..items.len())
@@ -1748,17 +1751,13 @@ impl FoldersView {
         matches!(self.dialog, Some(Dialog::Create { .. }))
     }
 
-    pub(super) fn dismiss_folder_menu(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    fn dismiss_folder_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.menu_focus.is_focused(window)
             && let Some(focus) = self.return_focus.take()
         {
             focus.focus(window, cx);
         }
-        self.close_folder_menu(cx)
+        self.close_folder_menu(cx);
     }
 
     pub(super) fn close_folder_menu(&mut self, cx: &mut Context<Self>) -> bool {

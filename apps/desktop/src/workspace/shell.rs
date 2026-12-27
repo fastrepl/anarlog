@@ -1961,7 +1961,7 @@ impl WorkspaceView {
                 .update(cx, |note, cx| note.dismiss_live_transcript(cx))
                 || self
                     .folders
-                    .update(cx, |folders, cx| folders.dismiss_folder_menu(window, cx))
+                    .update(cx, |folders, cx| folders.close_folder_menu(cx))
                 || (self.current_route() == Route::Templates
                     && self
                         .templates
