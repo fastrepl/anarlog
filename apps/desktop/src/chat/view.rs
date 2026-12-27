@@ -1654,7 +1654,7 @@ impl ChatView {
                             .py_1()
                             .text_sm()
                             .line_height(px(20.))
-                            .text_color(rgb(0xdc2626))
+                            .text_color(rgb(0xb91c1c))
                             .child(SharedString::from(error.clone()))
                             .when(context_length_error(error), |view| {
                                 let help_label =

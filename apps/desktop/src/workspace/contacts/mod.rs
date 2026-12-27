@@ -84,7 +84,6 @@ pub(super) const BLUE_600: u32 = 0x155dfc;
 pub(super) const BLUE_700: u32 = 0x1447e6;
 const RED_50: u32 = 0xfef2f2;
 const RED_600: u32 = 0xe7000b;
-const RED_700: u32 = 0xc10007;
 const RED_800: u32 = 0x9f0712;
 const RED_900: u32 = 0x82181a;
 
@@ -737,16 +736,15 @@ impl Contacts {
         };
         let item = |id: &'static str, icon: &'static str, label: &'static str, danger: bool| {
             let resolved = crate::i18n::t_resolved(label, cx);
-            let color = if danger {
-                red(600)
+            let (color, hover) = if danger {
+                (colors.alert_foreground, colors.alert)
             } else {
-                colors.popover_foreground
+                (colors.popover_foreground, colors.accent)
             };
             div()
                 .id(id)
                 .a11y_menu_item(resolved.text)
                 .a11y_language(resolved.locale)
-                .group(id)
                 .h(px(32.))
                 .px_3()
                 .rounded(floating::inner_radius(floating::MENU_PADDING))
@@ -757,22 +755,13 @@ impl Contacts {
                 .line_height(px(20.))
                 .text_color(color)
                 .cursor_pointer()
-                .hover(move |style| {
-                    if danger {
-                        style.bg(red(50)).text_color(red(700))
-                    } else {
-                        style.bg(colors.accent)
-                    }
-                })
+                .hover(move |style| style.bg(hover))
                 .child(
                     svg()
                         .path(icon)
                         .size(px(16.))
                         .flex_shrink_0()
-                        .text_color(color)
-                        .when(danger, |icon| {
-                            icon.group_hover(id, |style| style.text_color(red(700)))
-                        }),
+                        .text_color(color),
                 )
                 .child(resolved.text)
         };
@@ -1000,7 +989,6 @@ pub(super) fn related_note_label(note: &RelatedNote, cx: &App) -> SharedString {
 pub(super) fn red(shade: u32) -> Hsla {
     rgb(match shade {
         50 => RED_50,
-        700 => RED_700,
         800 => RED_800,
         900 => RED_900,
         _ => RED_600,

@@ -810,7 +810,7 @@ impl Render for ExportModal {
                         .a11y_status(error_text.text, true)
                         .text_xs()
                         .text_center()
-                        .text_color(rgba(0xef4444ff))
+                        .text_color(colors.alert_foreground)
                         .child(error_text.text),
                 ))
             })

@@ -2282,8 +2282,8 @@ impl TranscriptView {
             .when(self.edit_mode && stored, |bar| {
                 bar.child(
                     action("transcript-selection-delete")
-                        .text_color(colors.destructive)
-                        .child(icon("editor/TrashIcon.svg", colors.destructive))
+                        .text_color(colors.alert_foreground)
+                        .child(icon("editor/TrashIcon.svg", colors.alert_foreground))
                         .child(crate::i18n::t("Delete", cx))
                         .when_else(
                             busy,

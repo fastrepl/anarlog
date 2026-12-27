@@ -945,7 +945,7 @@ impl LibraryView {
                                 .child(dancing_sticks(
                                     "upcoming-live",
                                     amplitude,
-                                    colors.destructive,
+                                    colors.alert_foreground,
                                     (13., 14.),
                                     (2., 2.),
                                 )),
@@ -959,7 +959,7 @@ impl LibraryView {
                                     svg()
                                         .path("meeting/SquareIcon.svg")
                                         .size(px(10.))
-                                        .text_color(colors.destructive),
+                                        .text_color(colors.alert_foreground),
                                 ),
                         ),
                 )

@@ -1435,10 +1435,9 @@ impl DevelopersView {
                                     .child(
                                         Button::new(
                                             SharedString::from(format!("revoke-{}", key.id)),
-                                            ButtonVariant::Ghost,
+                                            ButtonVariant::GhostDestructive,
                                             colors,
                                         )
-                                        .text_color(colors.destructive)
                                         .child(i18n::t("Revoke", cx))
                                         .on_click(
                                             cx.listener(move |this, _, _, cx| {
@@ -1588,7 +1587,7 @@ impl DevelopersView {
                             .child(controls::icon(
                                 "sharing/TrashIcon.svg",
                                 14.,
-                                colors.destructive,
+                                colors.alert_foreground,
                             ))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.webhook_action(id.clone(), WebhookAction::Delete, cx)

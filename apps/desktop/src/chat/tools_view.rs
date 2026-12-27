@@ -339,7 +339,7 @@ impl ChatView {
                     })
                     .when(tool.failed(), |view| {
                         view.child(
-                            div().text_color(rgb(0xef4444)).child(
+                            div().text_color(colors.alert_foreground).child(
                                 tool.error.clone().unwrap_or_else(|| unknown_error_text(cx)),
                             ),
                         )
@@ -399,7 +399,7 @@ impl ChatView {
                 div()
                     .text_sm()
                     .line_height(px(20.))
-                    .text_color(rgb(0xef4444))
+                    .text_color(colors.alert_foreground)
                     .child(format!("Error: {}", tool.error.clone().unwrap_or_default())),
             ),
             _ => detail_lines,
@@ -631,7 +631,7 @@ impl ChatView {
                     div()
                         .text_size(px(13.))
                         .line_height(px(19.5))
-                        .text_color(rgb(0xdc2626))
+                        .text_color(rgb(0xb91c1c))
                         .child(text),
                 )
         };

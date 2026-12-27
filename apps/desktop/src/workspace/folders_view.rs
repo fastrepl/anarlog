@@ -1438,7 +1438,6 @@ impl FoldersView {
                                                             crate::i18n::t("New note", cx),
                                                             false,
                                                             false,
-                                                            window,
                                                             colors,
                                                         )
                                                         .on_click(cx.listener({
@@ -1458,7 +1457,6 @@ impl FoldersView {
                                                             crate::i18n::t("Delete", cx),
                                                             true,
                                                             false,
-                                                            window,
                                                             colors,
                                                         )
                                                         .on_click(cx.listener(

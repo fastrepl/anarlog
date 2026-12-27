@@ -1,7 +1,7 @@
 use std::{sync::Arc, time::Duration};
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, Entity, Focusable, Global, Hsla, SharedString,
+    AnyElement, App, ClickEvent, Context, Div, Entity, Focusable, Global, SharedString,
     Subscription, Transformation, Window, div, img, percentage, prelude::*, px,
 };
 use serde_json::Value;
@@ -622,7 +622,6 @@ impl PreferencesView {
         if authorized {
             return div().child(trouble);
         }
-        let red: Hsla = gpui::rgb(0xfb2c36).into();
         let status = self.ticket.reminders;
         div()
             .flex()
@@ -639,8 +638,12 @@ impl PreferencesView {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .text_color(red)
-                            .child(icon("product/AlertCircleIcon.svg", 16., red))
+                            .text_color(colors.alert_foreground)
+                            .child(icon(
+                                "product/AlertCircleIcon.svg",
+                                16.,
+                                colors.alert_foreground,
+                            ))
                             .child(
                                 div()
                                     .text_sm()

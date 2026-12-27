@@ -1660,10 +1660,10 @@ fn menu_item(
     destructive: bool,
     colors: &Theme,
 ) -> Stateful<Div> {
-    let color = if destructive {
-        colors.destructive
+    let (color, hover) = if destructive {
+        (colors.alert_foreground, colors.alert)
     } else {
-        colors.popover_foreground
+        (colors.popover_foreground, colors.accent)
     };
     div()
         .id(id)
@@ -1677,7 +1677,7 @@ fn menu_item(
         .text_sm()
         .text_color(color)
         .cursor_pointer()
-        .hover(|style| style.bg(colors.accent))
+        .hover(|style| style.bg(hover))
         .when_some(icon, |view, icon| {
             view.child(controls::icon(icon, 16., color))
         })

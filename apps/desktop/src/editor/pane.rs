@@ -4193,7 +4193,7 @@ impl EditorPane {
             ),
             super::AttachmentBackupStatus::Failed => (
                 "product/AlertCircleIcon.svg",
-                colors.destructive,
+                colors.alert_foreground,
                 if backup.removal_failed() {
                     crate::i18n::t("Removal failed", cx)
                 } else {

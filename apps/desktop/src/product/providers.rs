@@ -3978,7 +3978,7 @@ impl ProviderView {
                             .child(div().pt(px(2.)).child(controls::icon(
                                 "product/TriangleAlertIcon.svg",
                                 16.,
-                                colors.destructive,
+                                colors.alert_foreground,
                             )))
                             .child(
                                 div()
@@ -4297,7 +4297,7 @@ impl ProviderView {
                                     div().pt(px(2.)).child(controls::icon(
                                         "product/TriangleAlertIcon.svg",
                                         14.,
-                                        colors.destructive,
+                                        colors.alert_foreground,
                                     )),
                                 )
                                 .child(

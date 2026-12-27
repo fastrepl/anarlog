@@ -1168,7 +1168,6 @@ impl AutomationsView {
         &self,
         label: &'static str,
         selection: Selection,
-        window: &Window,
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1204,7 +1203,6 @@ impl AutomationsView {
                                                     label,
                                                     false,
                                                     false,
-                                                    window,
                                                     colors,
                                                 )
                                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -1306,7 +1304,6 @@ impl AutomationsView {
             .child(self.actions_menu(
                 crate::i18n::t("Delete automation", cx),
                 selection.clone(),
-                window,
                 colors,
                 cx,
             ))
@@ -3213,7 +3210,6 @@ impl AutomationsView {
         let actions = self.actions_menu(
             crate::i18n::t("Remove automation", cx),
             Selection::Starter(id),
-            window,
             colors,
             cx,
         );

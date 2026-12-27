@@ -16,7 +16,7 @@ use crate::ui::a11y::Accessible;
 use crate::ui::{
     components::{BUTTON_HEIGHT, Button, ButtonVariant, floating},
     input::TextInput,
-    theme::{Theme, inset, is_dark, radius},
+    theme::{Theme, inset, radius},
 };
 
 pub fn watch<T: 'static>(
@@ -406,14 +406,8 @@ pub fn menu_item(
     label: &'static str,
     destructive: bool,
     disabled: bool,
-    window: &Window,
     colors: Theme,
 ) -> Stateful<gpui::Div> {
-    let red: Hsla = if is_dark(window) {
-        rgb(0xf87171).into()
-    } else {
-        rgb(0xdc2626).into()
-    };
     div()
         .id(id)
         .a11y_menu_item(label)
@@ -425,11 +419,19 @@ pub fn menu_item(
         .items_center()
         .text_sm()
         .line_height(px(20.))
-        .when(destructive, |item| item.text_color(red))
+        .when(destructive, |item| item.text_color(colors.alert_foreground))
         .when_else(
             disabled,
             |item| item.opacity(0.5),
-            |item| item.cursor_pointer().hover(|style| style.bg(colors.accent)),
+            |item| {
+                item.cursor_pointer().hover(|style| {
+                    style.bg(if destructive {
+                        colors.alert
+                    } else {
+                        colors.accent
+                    })
+                })
+            },
         )
         .child(label)
 }
@@ -519,9 +521,6 @@ pub fn drawn_context_menu(
 ) -> impl IntoElement {
     const ROW_HEIGHT: gpui::Pixels = px(30.);
     let on_select = std::rc::Rc::new(on_select);
-    let dark = colors.background.l < 0.5;
-    let red: Hsla = rgb(if dark { 0xf87171 } else { 0xdc2626 }).into();
-    let red_hover: Hsla = rgb(if dark { 0x450a0a } else { 0xfef2f2 }).into();
     gpui::deferred(
         gpui::anchored().position(position).snap_to_window().child(
             div()
@@ -555,12 +554,14 @@ pub fn drawn_context_menu(
                                 .items_center()
                                 .gap_2()
                                 .text_sm()
-                                .when(item.destructive, |row| row.text_color(red))
+                                .when(item.destructive, |row| {
+                                    row.text_color(colors.alert_foreground)
+                                })
                                 .when_some(item.icon, |row, path| {
                                     row.child(
                                         svg().path(path).size(px(16.)).flex_shrink_0().text_color(
                                             if item.destructive {
-                                                red
+                                                colors.alert_foreground
                                             } else {
                                                 colors.popover_foreground
                                             },
@@ -574,7 +575,7 @@ pub fn drawn_context_menu(
                                         row.cursor_pointer()
                                             .hover(move |style| {
                                                 style.bg(if item.destructive {
-                                                    red_hover
+                                                    colors.alert
                                                 } else {
                                                     colors.accent
                                                 })
