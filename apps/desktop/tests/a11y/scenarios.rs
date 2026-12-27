@@ -5795,3 +5795,99 @@ fn templates_are_edited_from_the_keyboard_only_with_pro() {
     assert_ne!(template(), shared);
     assert_eq!(current_route(&app), Route::Templates);
 }
+
+#[test]
+fn default_models_are_chosen_with_the_keyboard_unless_managed() {
+    let app = Harness::start();
+    let sql = |statement: &'static str| {
+        let reply = app
+            .runtime
+            .submit(move |services| async move {
+                sqlx::raw_sql(statement)
+                    .execute(services.db.pool())
+                    .await
+                    .map_err(|error| {
+                        desktop_runtime::ServiceError::Failed(error.to_string().into())
+                    })?;
+                Ok(())
+            })
+            .unwrap();
+        futures::executor::block_on(reply.receive()).unwrap();
+    };
+    let saved = |key: &'static str| {
+        let reply = app
+            .runtime
+            .submit(move |services| async move {
+                sqlx::query_scalar::<_, String>("SELECT value_json FROM app_settings WHERE id = ?1")
+                    .bind(key)
+                    .fetch_one(services.db.pool())
+                    .await
+                    .map_err(|error| {
+                        desktop_runtime::ServiceError::Failed(error.to_string().into())
+                    })
+            })
+            .unwrap();
+        futures::executor::block_on(reply.receive()).unwrap()
+    };
+    let press = |keys: &[&'static str]| {
+        for key in keys {
+            app.key_press(key);
+        }
+        let tree = app.tree();
+        let node = tree.focused();
+        (node.role(), node.label().to_owned())
+    };
+    let control = (Role::ComboBox, "Default model".to_owned());
+    sql(r#"
+        INSERT OR REPLACE INTO app_settings (id, value_json) VALUES
+            ('ai_provider:stt:deepgram', '{"type":"stt","base_url":"http://127.0.0.1:1/v1","api_key":"synthetic"}'),
+            ('ai_provider:stt:custom', '{"type":"stt","base_url":"http://127.0.0.1:1/v1","api_key":""}'),
+            ('current_stt_provider', '"deepgram"'),
+            ('current_stt_model', '"nova-3-general"'),
+            ('ai_provider:llm:openai', '{"type":"llm","base_url":"http://127.0.0.1:1/v1","api_key":"synthetic"}'),
+            ('ai_provider:llm:anthropic', '{"type":"llm","base_url":"http://127.0.0.1:1/v1","api_key":"synthetic"}'),
+            ('current_llm_provider', '"openai"'),
+            ('current_llm_model', '"gpt-synthetic"');
+    "#);
+    for (page, key) in [
+        ("transcription", "current_stt_model"),
+        ("intelligence", "current_llm_model"),
+    ] {
+        app.open(Route::Settings(page.into()));
+        let before = saved(key);
+        assert_eq!(press(&["tab"]), control, "{page}");
+        assert_eq!(press(&["enter"]).0, Role::TextInput, "{page}");
+        assert_eq!(press(&["down", "escape"]), control, "{page}");
+        assert_eq!(press(&["space", "down", "tab", "shift-tab"]), control);
+        assert_eq!(saved(key), before, "{page}");
+        assert_eq!(
+            press(&["enter", "down", "down", "enter"]),
+            control,
+            "{page}"
+        );
+        assert_ne!(saved(key), before, "{page}");
+    }
+
+    app.open(Route::Settings("transcription".into()));
+    let before = saved("current_stt_model");
+    assert_eq!(
+        press(&["tab", "enter", "down", "down", "down", "down", "enter"]),
+        (Role::TextInput, "Model".into())
+    );
+    assert_eq!(press(&["x", "escape"]), control);
+    assert_eq!(saved("current_stt_model"), before);
+
+    sql(r#"
+        INSERT OR REPLACE INTO managed_app_settings (id, value_json)
+        SELECT id, value_json FROM app_settings
+        WHERE id IN ('current_llm_provider', 'current_llm_model');
+    "#);
+    app.open(Route::Settings("intelligence".into()));
+    assert_ne!(press(&["tab", "enter"]), control);
+    assert!(
+        app.tree()
+            .all()
+            .iter()
+            .all(|node| node.role() != Role::ListBoxOption)
+    );
+}

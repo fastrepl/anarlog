@@ -748,6 +748,14 @@ impl ApplicationView {
                 }
             });
         }));
+        subscriptions.push(cx.observe_keystrokes(|this, event, window, cx| {
+            if window.window_handle() == this.window
+                && !this.gate_active
+                && let Some(product) = &this.product
+            {
+                product.update(cx, |product, cx| product.tab(&event.keystroke, window, cx));
+            }
+        }));
         Self {
             window: window.window_handle(),
             focus: cx.focus_handle(),

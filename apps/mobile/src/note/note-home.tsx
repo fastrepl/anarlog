@@ -61,9 +61,9 @@ const useStyles = createStyleHook((Colors) => ({
   chip: {
     flexDirection: "row",
     alignItems: "center",
-    alignSelf: "center",
     gap: Spacing.xs,
-    marginBottom: Spacing.xs,
+    marginHorizontal: Spacing.md,
+    marginTop: Spacing.xs,
   },
   label: {
     ...Typography.caption,

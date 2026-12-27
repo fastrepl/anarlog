@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { createNoteDraft } from "./note-draft.ts";
+import { createNoteDraft, resetTitleEditor } from "./note-draft.ts";
 
 const note = {
   document: { id: "session", body: "", bodyFormat: "prosemirror_json" },
@@ -220,4 +220,21 @@ test("synced content replaces a saved draft and becomes the next edit base", asy
   draft.edit({ body: "Next edit" });
   await draft.flush();
   assert.deepEqual(bases, ["", "Synced edit"]);
+});
+
+test("a title typed over several lines shows as saved once editing ends", () => {
+  assert.deepEqual(resetTitleEditor(null, "Alpha Beta", "Alpha Beta"), {
+    title: undefined,
+    titleToken: 1,
+    bodyToken: 0,
+  });
+  assert.equal(resetTitleEditor(null, "Gamma Delta", "Alpha Beta"), null);
+  assert.deepEqual(
+    resetTitleEditor(
+      { title: "Restored", titleToken: 1, bodyToken: 1 },
+      "Gamma Delta",
+      "Restored",
+    ),
+    { title: "Gamma Delta", titleToken: 2, bodyToken: 1 },
+  );
 });

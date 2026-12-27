@@ -3130,7 +3130,7 @@ mod tests {
                 self.tokens
                     .lock()
                     .unwrap()
-                    .insert(request.session.clone(), cancel.clone());
+                    .insert(request.session.clone().unwrap(), cancel.clone());
                 Box::pin(async move {
                     let stream = futures::stream::once(async move {
                         cancel.cancelled().await;

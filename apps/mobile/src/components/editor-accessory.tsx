@@ -3,7 +3,6 @@ import { SymbolView } from "expo-symbols";
 import type { ReactNode } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 
-import { GlassSurface } from "@/components/ui/glass-surface";
 import { ControlSize, CornerCurve, Radius, Spacing } from "@/constants/theme";
 import type { EditorFormat } from "@/lib/editor-format";
 import { createStyleHook, useColors } from "@/settings/theme-provider";
@@ -56,10 +55,7 @@ export function EditorAccessory({
   const Colors = useColors();
   return (
     <View style={styles.toolbar}>
-      <GlassSurface
-        radius={ControlSize.editorAccessory / 2}
-        style={styles.formatting}
-      >
+      <View style={[styles.bar, styles.formatting]}>
         <ScrollView
           horizontal
           style={styles.formattingScroll}
@@ -79,7 +75,7 @@ export function EditorAccessory({
               pressed && styles.buttonPressed,
             ]}
           >
-            <Ionicons name="attach-outline" size={24} color={Colors.ink} />
+            <Ionicons name="attach-outline" size={22} color={Colors.muted} />
           </Pressable>
           <FormatButton
             accessibilityLabel="Heading"
@@ -87,7 +83,9 @@ export function EditorAccessory({
             format="heading"
             onPress={onFormat}
           >
-            <Text style={styles.heading}>H</Text>
+            <Text allowFontScaling={false} style={styles.glyph}>
+              H
+            </Text>
           </FormatButton>
           <FormatButton
             accessibilityLabel="Bold"
@@ -95,7 +93,9 @@ export function EditorAccessory({
             format="bold"
             onPress={onFormat}
           >
-            <Text style={styles.bold}>B</Text>
+            <Text allowFontScaling={false} style={styles.glyph}>
+              B
+            </Text>
           </FormatButton>
           <FormatButton
             accessibilityLabel="Italic"
@@ -103,7 +103,12 @@ export function EditorAccessory({
             format="italic"
             onPress={onFormat}
           >
-            <Text style={styles.italic}>I</Text>
+            <Text
+              allowFontScaling={false}
+              style={[styles.glyph, { fontStyle: "italic" }]}
+            >
+              I
+            </Text>
           </FormatButton>
           <FormatButton
             accessibilityLabel="Bulleted list"
@@ -111,7 +116,7 @@ export function EditorAccessory({
             format="bullet"
             onPress={onFormat}
           >
-            <Ionicons name="list-outline" size={23} color={Colors.ink} />
+            <Ionicons name="list-outline" size={22} color={Colors.muted} />
           </FormatButton>
           <FormatButton
             accessibilityLabel="Checklist"
@@ -119,11 +124,11 @@ export function EditorAccessory({
             format="checklist"
             onPress={onFormat}
           >
-            <Ionicons name="checkbox-outline" size={22} color={Colors.ink} />
+            <Ionicons name="checkbox-outline" size={22} color={Colors.muted} />
           </FormatButton>
         </ScrollView>
-      </GlassSurface>
-      <GlassSurface radius={ControlSize.editorAccessory / 2}>
+      </View>
+      <View style={styles.bar}>
         <Pressable
           accessibilityLabel="Hide keyboard"
           accessibilityRole="button"
@@ -140,14 +145,14 @@ export function EditorAccessory({
               android: "keyboard_hide",
               web: "keyboard_hide",
             }}
-            size={26}
-            tintColor={Colors.ink}
+            size={22}
+            tintColor={Colors.muted}
             fallback={
-              <Ionicons name="chevron-down" size={24} color={Colors.ink} />
+              <Ionicons name="chevron-down" size={22} color={Colors.muted} />
             }
           />
         </Pressable>
-      </GlassSurface>
+      </View>
     </View>
   );
 }
@@ -161,10 +166,15 @@ const useStyles = createStyleHook((Colors) => ({
     paddingHorizontal: Spacing.sm,
     paddingVertical: Spacing.xs,
   },
-  formatting: {
-    flex: 1,
-    height: ControlSize.editorAccessory,
+  bar: {
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: Radius.pill,
+    borderCurve: CornerCurve.squircle,
+    backgroundColor: Colors.popover,
+    boxShadow: `0px 2px 8px ${Colors.shadow}`,
   },
+  formatting: { flex: 1 },
   formattingScroll: {
     borderRadius: Radius.pill,
   },
@@ -172,7 +182,7 @@ const useStyles = createStyleHook((Colors) => ({
     flexGrow: 1,
     alignItems: "center",
     justifyContent: "space-evenly",
-    paddingHorizontal: Spacing.xs,
+    padding: Spacing.xs - 1,
   },
   button: {
     width: 44,
@@ -188,25 +198,14 @@ const useStyles = createStyleHook((Colors) => ({
   buttonDisabled: {
     opacity: 0.45,
   },
-  heading: {
-    fontSize: 20,
+  glyph: {
+    fontSize: 19,
     fontWeight: "700",
-    color: Colors.ink,
-  },
-  bold: {
-    fontSize: 21,
-    fontWeight: "800",
-    color: Colors.ink,
-  },
-  italic: {
-    fontSize: 21,
-    fontStyle: "italic",
-    fontWeight: "600",
-    color: Colors.ink,
+    color: Colors.muted,
   },
   dismissButton: {
-    width: ControlSize.editorAccessory,
-    height: ControlSize.editorAccessory,
+    width: ControlSize.editorAccessory - 2,
+    height: ControlSize.editorAccessory - 2,
     alignItems: "center",
     justifyContent: "center",
     borderRadius: Radius.pill,

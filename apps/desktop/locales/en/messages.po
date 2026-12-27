@@ -7925,3 +7925,83 @@ msgstr "Unfavorite template"
 #: src/workspace/icon_picker.rs
 msgid "Choose custom color"
 msgstr "Choose custom color"
+
+#: src/workspace/format_examples.rs
+msgid "Improve summary format"
+msgstr "Improve summary format"
+
+#: src/workspace/format_examples.rs
+msgid "Attach up to three past summaries you like. Anarlog will learn how you prefer meeting notes to be structured and written."
+msgstr "Attach up to three past summaries you like. Anarlog will learn how you prefer meeting notes to be structured and written."
+
+#: src/workspace/format_examples.rs
+msgid "Improve format sends these examples to {provider}, the provider you use for summaries. Model: {model}."
+msgstr "Improve format sends these examples to {provider}, the provider you use for summaries. Model: {model}."
+
+#: src/workspace/format_examples.rs
+msgid "Examples are not added to your notes or templates."
+msgstr "Examples are not added to your notes or templates."
+
+#: src/workspace/format_examples.rs
+msgid "Choose an AI model before generating a format."
+msgstr "Choose an AI model before generating a format."
+
+#: src/workspace/format_examples.rs
+msgid "Example summary {number}"
+msgstr "Example summary {number}"
+
+#: src/workspace/format_examples.rs
+msgid "Remove example {number}"
+msgstr "Remove example {number}"
+
+#: src/workspace/format_examples.rs
+msgid "Paste a past summary you like..."
+msgstr "Paste a past summary you like..."
+
+#: src/workspace/format_examples.rs
+msgid "Add example"
+msgstr "Add example"
+
+#: src/workspace/format_examples.rs
+msgid "Attach Markdown or text"
+msgstr "Attach Markdown or text"
+
+#: src/workspace/format_examples.rs
+msgid "Improve format"
+msgstr "Improve format"
+
+#: src/workspace/format_examples.rs
+msgid "You can use up to three example summaries."
+msgstr "You can use up to three example summaries."
+
+#: src/workspace/format_examples.rs
+msgid "Examples must be Markdown or plain text files."
+msgstr "Examples must be Markdown or plain text files."
+
+#: src/workspace/format_examples.rs
+msgid "Each example must be 12,000 characters or fewer."
+msgstr "Each example must be 12,000 characters or fewer."
+
+#: src/workspace/format_examples.rs
+msgid "Could not read any text in that file."
+msgstr "Could not read any text in that file."
+
+#: src/workspace/format_examples.rs
+msgid "The model did not return a usable format. Try again."
+msgstr "The model did not return a usable format. Try again."
+
+#: src/workspace/format_examples.rs
+msgid "Improving the format took too long. Try again."
+msgstr "Improving the format took too long. Try again."
+
+#: src/workspace/format_examples.rs
+msgid "Your summary provider or model changed. Check where your examples will go, then try again."
+msgstr "Your summary provider or model changed. Check where your examples will go, then try again."
+
+#: src/workspace/templates_view.rs
+msgid "New format from your examples. It is not used until you save it."
+msgstr "New format from your examples. It is not used until you save it."
+
+#: src/workspace/templates_view.rs
+msgid "Restore previous format"
+msgstr "Restore previous format"

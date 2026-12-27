@@ -6,6 +6,29 @@ export type NoteDraft = {
   bodyFormat?: SessionDetail["bodyFormat"];
 };
 
+export type EditorReset = {
+  title?: string;
+  titleToken: number;
+  bodyToken: number;
+};
+
+export function singleLineTitle(text: string) {
+  return text.replace(/\s*\n\s*/g, " ");
+}
+
+export function resetTitleEditor(
+  current: EditorReset | null,
+  title: string,
+  savedTitle: string | undefined,
+): EditorReset | null {
+  if (current?.title === undefined && title !== savedTitle) return current;
+  return {
+    title: current?.title === undefined ? undefined : title,
+    titleToken: (current?.titleToken ?? 0) + 1,
+    bodyToken: current?.bodyToken ?? 0,
+  };
+}
+
 export function createNoteDraft({
   getNote,
   saveNote,

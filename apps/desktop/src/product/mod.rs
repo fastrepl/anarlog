@@ -77,6 +77,8 @@ pub struct ProductPane {
     preferences: Option<Entity<PreferencesView>>,
     preferences_root: Option<Entity<crate::i18n::LocalizedRoot<PreferencesView>>>,
     providers: Vec<Entity<providers::ProviderView>>,
+    content_scroll: gpui::ScrollHandle,
+    _model_focus_subscriptions: Vec<gpui::Subscription>,
     service: Option<Entity<SurfaceView>>,
     permissions: Option<(Entity<SurfaceView>, Subscription)>,
     local_models: Option<(Entity<local::view::LocalSettingsView>, [Subscription; 2])>,
@@ -195,8 +197,23 @@ impl ProductPane {
                 )
             })
             .collect();
+        let content_scroll = gpui::ScrollHandle::new();
+        let model_focus_subscriptions = providers
+            .iter()
+            .map(|view| {
+                let focus = view.read(cx).model_focus.clone();
+                let view = view.clone();
+                cx.on_focus(&focus, window, move |this, window, cx| {
+                    if window.last_input_was_keyboard() {
+                        this.reveal_model(&view, cx);
+                    }
+                })
+            })
+            .collect();
         let mut this = Self {
             context,
+            content_scroll,
+            _model_focus_subscriptions: model_focus_subscriptions,
             route: route.clone(),
             services,
             cloud,
@@ -486,6 +503,45 @@ impl ProductPane {
         let page = navigation::AiPage::of(self.active)?;
         let index = navigation::AiPage::ALL.iter().position(|ai| *ai == page)?;
         self.providers.get(index)
+    }
+
+    pub(crate) fn tab(
+        &mut self,
+        stroke: &gpui::Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let modifiers = stroke.modifiers;
+        if stroke.key != "tab"
+            || modifiers.control
+            || modifiers.alt
+            || modifiers.platform
+            || modifiers.function
+            || self.add_model
+            || self.service.is_some()
+        {
+            return;
+        }
+        let Some(providers) = self.ai_providers().cloned() else {
+            return;
+        };
+        providers.update(cx, |view, cx| view.leave_picker(window, cx));
+        if modifiers.shift {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
+        }
+        if providers.read(cx).model_focus.is_focused(window) {
+            self.reveal_model(&providers, cx);
+        }
+    }
+
+    fn reveal_model(&self, view: &Entity<providers::ProviderView>, cx: &mut Context<Self>) {
+        let scroll = self.content_scroll.clone();
+        view.update(cx, |view, cx| {
+            view.reveal_model = Some(scroll);
+            cx.notify();
+        });
     }
 
     fn drop_drafts(&mut self, cx: &mut Context<Self>) {
@@ -1532,6 +1588,7 @@ impl Render for ProductPane {
                             .child(
                                 div()
                                     .id("product-content")
+                                    .track_scroll(&self.content_scroll)
                                     .flex_1()
                                     .min_h_0()
                                     .overflow_y_scroll()
