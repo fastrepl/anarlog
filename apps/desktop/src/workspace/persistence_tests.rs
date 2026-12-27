@@ -5113,7 +5113,7 @@ fn scheduled_brief_sql_deadline_guard_aborts_write_after_meeting_start() {
 fn selecting_a_template_for_a_note_keeps_its_memo() {
     block_on(async {
         let (_directory, runtime) = start().await;
-        let template = templates::create(&runtime)
+        let template = templates::create(&runtime, "New Template")
             .unwrap()
             .receive()
             .await
@@ -5651,7 +5651,7 @@ fn a_folder_rename_that_fails_before_its_transaction_leaves_the_files_in_place()
 fn template_route_writes_keep_stored_json_and_settings_consistent() {
     block_on(async {
         let (_directory, runtime) = start().await;
-        let id = templates::create(&runtime)
+        let id = templates::create(&runtime, "New Template")
             .unwrap()
             .receive()
             .await

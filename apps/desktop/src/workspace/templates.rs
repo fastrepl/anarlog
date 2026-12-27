@@ -439,7 +439,7 @@ pub fn save(runtime: &RuntimeHandle, id: Arc<str>, changes: Changes) -> Result<R
     })
 }
 
-pub fn create(runtime: &RuntimeHandle) -> Result<Reply<Arc<str>>> {
+pub fn create(runtime: &RuntimeHandle, title: &'static str) -> Result<Reply<Arc<str>>> {
     runtime.submit(move |services| async move {
         let id: Arc<str> = Uuid::new_v4().to_string().into();
         transaction(
@@ -447,9 +447,13 @@ pub fn create(runtime: &RuntimeHandle) -> Result<Reply<Arc<str>>> {
             vec![statement(
                 format!(
                     "INSERT INTO templates (id,title,description,pinned,icon_json,targets_json,sections_json,created_at,updated_at)
-                    VALUES (?,'New Template','',0,?,NULL,'[]',{NOW},{NOW})"
+                    VALUES (?,?,'',0,?,NULL,'[]',{NOW},{NOW})"
                 ),
-                vec![json!(id), json!(Glyph::template_default().to_json())],
+                vec![
+                    json!(id),
+                    json!(title),
+                    json!(Glyph::template_default().to_json()),
+                ],
                 Some(1),
             )],
         )
