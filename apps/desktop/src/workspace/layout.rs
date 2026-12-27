@@ -553,7 +553,7 @@ impl Render for WorkspaceView {
                                             div()
                                                 .id("native-startup-error")
                                                 .a11y_status(message.clone(), true)
-                                                .text_color(colors.destructive)
+                                                .text_color(colors.alert_foreground)
                                                 .child(message),
                                         )
                                         .child(

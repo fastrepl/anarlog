@@ -1584,7 +1584,7 @@ pub(super) fn confirm_dialog(
                             div()
                                 .w_full()
                                 .line_height(px(17.7))
-                                .text_color(colors.destructive)
+                                .text_color(colors.alert_foreground)
                                 .child(error),
                         )
                     }),
@@ -1596,7 +1596,7 @@ pub(super) fn confirm_dialog(
                             .pt_2()
                             .text_center()
                             .text_xs()
-                            .text_color(colors.destructive)
+                            .text_color(colors.alert_foreground)
                             .child(error),
                     )
                 }))
@@ -1922,7 +1922,7 @@ impl TeamsView {
             .children(self.create_error.as_ref().map(|error| {
                 div()
                     .text_xs()
-                    .text_color(colors.destructive)
+                    .text_color(colors.alert_foreground)
                     .child(error.clone())
             }));
         plan_gate(pro, form, cx.listener(|_, _, _, cx| cx.emit(PlanRequired)))
@@ -2620,9 +2620,12 @@ impl TeamsView {
             .gap_4()
             .child(switch_row)
             .children(domains)
-            .children(
-                error.map(|error| div().text_sm().text_color(colors.destructive).child(error)),
-            )
+            .children(error.map(|error| {
+                div()
+                    .text_sm()
+                    .text_color(colors.alert_foreground)
+                    .child(error)
+            }))
     }
 
     fn render_table(
@@ -3226,7 +3229,7 @@ impl TeamsView {
                     )
                     .when(busy.is_none(), |view| view.on_click(cx.listener(|this, _, _, cx| this.save_policy(cx)))),
                 ))
-                .children(panel.policy_error.as_ref().map(|error| div().text_xs().text_color(colors.destructive).child(error.clone())))
+                .children(panel.policy_error.as_ref().map(|error| div().text_xs().text_color(colors.alert_foreground).child(error.clone())))
         });
 
         let domain = caps.custom_subdomain.then(|| {
@@ -3291,10 +3294,10 @@ impl TeamsView {
                     let (text, color) = match status {
                         SlugStatus::Checking => ("Checking availability…", colors.muted_foreground),
                         SlugStatus::Available => ("Available", emerald.into()),
-                        SlugStatus::Taken => ("Already taken", colors.destructive),
+                        SlugStatus::Taken => ("Already taken", colors.alert_foreground),
                         SlugStatus::Invalid => (
                             "Use 3–63 lowercase letters, numbers, or hyphens.",
-                            colors.destructive,
+                            colors.alert_foreground,
                         ),
                         SlugStatus::Current => ("Current domain", colors.muted_foreground),
                         SlugStatus::Error => (
@@ -3324,10 +3327,12 @@ impl TeamsView {
                         }),
                     ),
                 )
-                .children(
-                    slug.and_then(|slug| slug.error.clone())
-                        .map(|error| div().text_xs().text_color(colors.destructive).child(error)),
-                )
+                .children(slug.and_then(|slug| slug.error.clone()).map(|error| {
+                    div()
+                        .text_xs()
+                        .text_color(colors.alert_foreground)
+                        .child(error)
+                }))
         });
 
         let usage = panel.usage.as_ref().filter(|_| caps.view_usage).map(|usage| {

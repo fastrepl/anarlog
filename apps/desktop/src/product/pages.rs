@@ -2573,7 +2573,7 @@ impl PreferencesView {
                         .a11y_text(line.text)
                         .a11y_language(line.locale)
                         .mt_2()
-                        .text_color(colors.destructive)
+                        .text_color(colors.alert_foreground)
                         .child(line.text)
                 }))
                 .child(i18n::locale_scope(

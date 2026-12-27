@@ -1351,7 +1351,7 @@ impl ProductPane {
                 .debug_selector(|| "settings-notice".into())
                 .a11y_status(self.notice.clone(), true)
                 .text_sm()
-                .text_color(colors.destructive)
+                .text_color(colors.alert_foreground)
                 .child(self.notice.clone())
         })
     }

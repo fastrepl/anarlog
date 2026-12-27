@@ -1913,7 +1913,7 @@ impl TemplatesView {
                                         div()
                                             .mt_2()
                                             .text_xs()
-                                            .text_color(colors.destructive)
+                                            .text_color(colors.alert_foreground)
                                             .child(SharedString::from(warning.clone()))
                                     }))
                                 })
@@ -2645,7 +2645,7 @@ impl Render for TemplatesView {
                         .bottom_2()
                         .left_6()
                         .text_xs()
-                        .text_color(colors.destructive)
+                        .text_color(colors.alert_foreground)
                         .child(self.message.clone()),
                 )
             })

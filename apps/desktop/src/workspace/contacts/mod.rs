@@ -982,7 +982,7 @@ impl Render for Contacts {
                     text_xs(div())
                         .px_3()
                         .py_1()
-                        .text_color(colors.destructive)
+                        .text_color(colors.alert_foreground)
                         .child(self.message.clone()),
                 )
             })

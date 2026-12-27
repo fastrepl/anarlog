@@ -1873,7 +1873,7 @@ impl SharedNoteView {
                     div()
                         .mb_2()
                         .text_xs()
-                        .text_color(colors.destructive)
+                        .text_color(colors.alert_foreground)
                         .child(error),
                 )
             })
@@ -2718,7 +2718,7 @@ impl Render for SharedNoteView {
                                 .child(
                                     div()
                                         .text_xs()
-                                        .text_color(colors.destructive)
+                                        .text_color(colors.alert_foreground)
                                         .child(format!("Could not save edit: {error}")),
                                 )
                                 .child({

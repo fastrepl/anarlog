@@ -1733,7 +1733,7 @@ impl CalendarSidebar {
                                     .text_xs()
                                     .line_height(px(16.))
                                     .text_color(if dialog.failed {
-                                        colors.destructive
+                                        colors.alert_foreground
                                     } else {
                                         colors.muted_foreground
                                     })

@@ -1021,7 +1021,7 @@ impl ImportsView {
                         .mt_1()
                         .text_xs()
                         .line_height(px(16.))
-                        .text_color(colors.destructive)
+                        .text_color(colors.alert_foreground)
                         .child(error),
                 )
             })
@@ -1132,11 +1132,21 @@ impl Render for ImportsView {
                     _ => None,
                 },
                 |view, error| {
-                    view.child(div().text_xs().text_color(colors.destructive).child(error))
+                    view.child(
+                        div()
+                            .text_xs()
+                            .text_color(colors.alert_foreground)
+                            .child(error),
+                    )
                 },
             )
             .when_some(connections_error, |view, error| {
-                view.child(div().text_sm().text_color(colors.destructive).child(error))
+                view.child(
+                    div()
+                        .text_sm()
+                        .text_color(colors.alert_foreground)
+                        .child(error),
+                )
             })
             .when(settled, |view| {
                 view.child(

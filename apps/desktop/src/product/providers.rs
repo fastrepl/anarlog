@@ -4370,7 +4370,7 @@ impl ProviderView {
                         div()
                             .text_xs()
                             .line_height(px(16.))
-                            .text_color(colors.destructive)
+                            .text_color(colors.alert_foreground)
                             .child(err),
                     )
                 })
@@ -4469,7 +4469,7 @@ impl ProviderView {
                             div()
                                 .text_xs()
                                 .line_height(px(16.))
-                                .text_color(colors.destructive)
+                                .text_color(colors.alert_foreground)
                                 .child(err),
                         )
                     })
@@ -4574,7 +4574,7 @@ impl ProviderView {
                             div()
                                 .text_xs()
                                 .line_height(px(16.))
-                                .text_color(colors.destructive)
+                                .text_color(colors.alert_foreground)
                                 .child(err),
                         )
                     })
@@ -4645,7 +4645,7 @@ impl ProviderView {
                             div()
                                 .text_xs()
                                 .line_height(px(16.))
-                                .text_color(colors.destructive)
+                                .text_color(colors.alert_foreground)
                                 .child(err),
                         )
                     })
@@ -4735,7 +4735,7 @@ impl ProviderView {
                         div()
                             .text_xs()
                             .line_height(px(16.))
-                            .text_color(colors.destructive)
+                            .text_color(colors.alert_foreground)
                             .child(err),
                     )
                 })
@@ -5367,7 +5367,7 @@ impl ProviderView {
                                         })
                                         .text_xs()
                                         .text_color(if alert {
-                                            colors.destructive
+                                            colors.alert_foreground
                                         } else {
                                             colors.muted_foreground
                                         })

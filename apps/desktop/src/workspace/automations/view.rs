@@ -1867,7 +1867,7 @@ impl AutomationsView {
                                     div()
                                         .text_xs()
                                         .line_height(px(16.))
-                                        .text_color(colors.destructive)
+                                        .text_color(colors.alert_foreground)
                                         .child(crate::i18n::t(
                                             "Choose at least one section to export.",
                                             cx,
@@ -2797,7 +2797,7 @@ impl AutomationsView {
                             div()
                                 .text_xs()
                                 .line_height(px(16.))
-                                .text_color(colors.destructive)
+                                .text_color(colors.alert_foreground)
                                 .child(crate::i18n::t(
                                     "Your Google account changed. Choose a folder again.",
                                     cx,
@@ -2832,7 +2832,7 @@ impl AutomationsView {
                         .on_click(move |_, _, cx| cx.open_url(&url)),
                     ),
                     None => view
-                        .child(div().text_color(colors.destructive).child(
+                        .child(div().text_color(colors.alert_foreground).child(
                             if run.detail.is_empty() {
                                 crate::i18n::t("Google Drive export did not finish.", cx).to_owned()
                             } else {
@@ -3717,7 +3717,7 @@ fn last_run_line(
             .text_color(if run.success {
                 colors.muted_foreground
             } else {
-                colors.destructive
+                colors.alert_foreground
             })
             .child(if run.success {
                 crate::i18n::tf(

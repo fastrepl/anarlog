@@ -420,7 +420,7 @@ impl Render for SharedLibrary {
                             view.child(
                                 div()
                                     .text_xs()
-                                    .text_color(colors.destructive)
+                                    .text_color(colors.alert_foreground)
                                     .child(error),
                             )
                         })

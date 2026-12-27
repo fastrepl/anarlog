@@ -739,7 +739,7 @@ impl ResourceShareDialog {
                             .a11y_status(error.clone(), true)
                             .text_xs()
                             .line_height(px(16.))
-                            .text_color(colors.destructive)
+                            .text_color(colors.alert_foreground)
                             .child(error),
                     )
                 },

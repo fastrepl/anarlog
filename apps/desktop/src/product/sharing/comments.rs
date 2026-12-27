@@ -815,7 +815,7 @@ impl Render for CommentsPopover {
                         .border_color(colors.destructive.opacity(0.3))
                         .bg(colors.destructive.opacity(0.1))
                         .text_xs()
-                        .text_color(colors.destructive)
+                        .text_color(colors.alert_foreground)
                         .child(error),
                 )
             })

@@ -1682,7 +1682,7 @@ impl FoldersView {
                                 .pt_2()
                                 .text_center()
                                 .text_xs()
-                                .text_color(colors.destructive)
+                                .text_color(colors.alert_foreground)
                                 .child(crate::i18n::t(error, cx)),
                         )
                     })
@@ -1842,7 +1842,7 @@ impl Render for FoldersView {
                         .bottom_2()
                         .left_3()
                         .text_xs()
-                        .text_color(colors.destructive)
+                        .text_color(colors.alert_foreground)
                         .child(self.message.clone()),
                 )
             })
