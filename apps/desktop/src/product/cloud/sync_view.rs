@@ -733,6 +733,8 @@ impl SyncView {
             )
         });
         let waiting = block == Some(&SyncBlock::ApprovalPending);
+        let cloud_sync = i18n::t_resolved("Cloud sync", cx);
+        let sync_now = i18n::t_resolved("Sync now", cx);
         let code = approval_code.filter(|_| waiting);
         let idle = self.pending.is_none();
         let approval_button = |id: &'static str,
@@ -886,7 +888,8 @@ impl SyncView {
                                 this.set_enabled(!switch_checked, cx)
                             }),
                         )
-                        .aria_label(i18n::t("Cloud sync", cx)),
+                        .aria_label(cloud_sync.text)
+                        .a11y_disabled_language(!switch_enabled, cloud_sync.locale),
                     ),
             )
             .when(keychain, |view| {
@@ -928,8 +931,9 @@ impl SyncView {
                             Button::new("sync-now", ButtonVariant::Outline, colors)
                                 .icon("product/RefreshIcon.svg", 14.)
                                 .disabled(!sync_now_enabled),
-                            i18n::t("Sync now", cx),
+                            sync_now.text,
                         )
+                        .a11y_language(sync_now.locale)
                         .when(sync_now_enabled, |view| {
                             view.on_click(cx.listener(|this, _, _, cx| {
                                 this.run(
@@ -1081,6 +1085,7 @@ impl SyncView {
         let can_review = self
             .state()
             .is_some_and(|state| state.block.is_none() && state.status.running);
+        let add_device = i18n::t_resolved("Add device", cx);
         let header = div()
             .mb_4()
             .flex()
@@ -1103,8 +1108,9 @@ impl SyncView {
                 controls::wrapping_label(
                     Button::new("add-device", ButtonVariant::Outline, colors)
                         .icon("product/PlusIcon.svg", 14.),
-                    i18n::t("Add device", cx),
+                    add_device.text,
                 )
+                .a11y_language(add_device.locale)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.add_device = true;
                     cx.notify();
@@ -1147,9 +1153,10 @@ impl SyncView {
                 .when(spinning, |view| {
                     view.child(spinner(14., colors.muted_foreground))
                 });
-            controls::wrapping_label(button, i18n::t("Disconnect", cx))
+            let label = i18n::t_resolved("Disconnect", cx);
+            controls::wrapping_label(button, label.text)
                 .disabled(any_pending)
-                .a11y_disabled(any_pending)
+                .a11y_disabled_language(any_pending, label.locale)
                 .when(!any_pending, |view| {
                     view.on_click(
                         cx.listener(move |this, _, _, cx| this.disconnect(device.clone(), cx)),
@@ -1167,7 +1174,8 @@ impl SyncView {
                     .child(spinner(16., colors.muted_foreground))
                     .into_any_element(),
             ),
-            Some(Err(_)) => rows.push(
+            Some(Err(_)) => rows.push({
+                let retry = i18n::t_resolved("Retry", cx);
                 div()
                     .px_4()
                     .py_3()
@@ -1184,12 +1192,13 @@ impl SyncView {
                     .child(
                         controls::wrapping_label(
                             Button::new("devices-retry", ButtonVariant::Outline, colors),
-                            i18n::t("Retry", cx),
+                            retry.text,
                         )
+                        .a11y_language(retry.locale)
                         .on_click(cx.listener(|this, _, _, cx| this.load_devices(cx))),
                     )
-                    .into_any_element(),
-            ),
+                    .into_any_element()
+            }),
             Some(Ok(list)) => {
                 for device in &list.devices {
                     let current = fingerprint.as_ref() == Some(&device.fingerprint);
@@ -1438,6 +1447,7 @@ impl SyncView {
                         .text_xs(),
                 )
         } else {
+            let cancel = i18n::t_resolved("Cancel", cx);
             div()
                 .grid()
                 .gap_2()
@@ -1490,7 +1500,8 @@ impl SyncView {
                     div().flex().justify_center().child(
                         div()
                             .id("setup-cancel")
-                            .a11y_button(i18n::t("Cancel", cx))
+                            .a11y_button(cancel.text)
+                            .a11y_language(cancel.locale)
                             .h(px(24.))
                             .px_3()
                             .flex()
@@ -1499,7 +1510,7 @@ impl SyncView {
                             .text_color(colors.muted_foreground)
                             .cursor_pointer()
                             .hover(|style| style.text_color(colors.foreground))
-                            .child(i18n::t("Cancel", cx))
+                            .child(cancel.text)
                             .on_click(cx.listener(|this, _, _, cx| this.close_setup(cx))),
                     ),
                 )

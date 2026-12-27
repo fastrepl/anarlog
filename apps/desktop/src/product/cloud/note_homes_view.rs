@@ -6,7 +6,7 @@ use gpui::{Context, Render, SharedString, Task, Window, div, prelude::*, px};
 use crate::{
     i18n,
     product::{account, controls},
-    ui::theme::theme,
+    ui::{a11y::Accessible, theme::theme},
 };
 
 const ACCOUNTS_SQL: &str = "SELECT account, MIN(provider) AS provider,
@@ -256,8 +256,7 @@ impl NoteHomesView {
                     }
                     Err(error) => {
                         tracing::error!(%error, "note home settings failed to load");
-                        this.error =
-                            Some(i18n::t_shared("Couldn't load where notes are kept.", cx));
+                        this.error = Some("Couldn't load where notes are kept.".into());
                     }
                 }
                 cx.notify();
@@ -341,9 +340,11 @@ impl NoteHomesView {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let colors = theme(window);
+        let detail =
+            (!calendar.active).then(|| i18n::t_resolved("Disabled or removed calendar", cx));
         controls::setting_row(
             SharedString::from(calendar.name.to_string()),
-            (!calendar.active).then(|| i18n::t_shared("Disabled or removed calendar", cx)),
+            detail.map(|detail| detail.text.into()),
             true,
             self.picker(
                 Menu::Calendar(calendar.id.clone()),
@@ -354,14 +355,18 @@ impl NoteHomesView {
             ),
             &colors,
         )
+        .when_some(detail, |row, detail| row.a11y_language(detail.locale))
     }
 
-    fn home_label(home: Option<Home>, unset: &'static str, cx: &gpui::App) -> SharedString {
-        match home {
-            None => i18n::t_shared(unset, cx),
-            Some(Home::Personal) => i18n::t_shared("Personal", cx),
-            Some(Home::Device) => i18n::t_shared(device_name(), cx),
-        }
+    fn home_label(home: Option<Home>, unset: &'static str, cx: &gpui::App) -> i18n::LocalizedText {
+        i18n::t_resolved(
+            match home {
+                None => unset,
+                Some(Home::Personal) => "Personal",
+                Some(Home::Device) => device_name(),
+            },
+            cx,
+        )
     }
 
     fn picker(
@@ -387,26 +392,22 @@ impl NoteHomesView {
             .chain([Some(Home::Personal), Some(Home::Device)])
             .filter(move |home| device_allowed || *home != Some(Home::Device));
         let toggle = menu.clone();
+        let label = Self::home_label(current, unset.unwrap_or_default(), cx);
         div()
             .relative()
             .w(px(controls::CONTROL_WIDTH))
             .child(
-                controls::select_trigger(
-                    id.clone(),
-                    Some(Self::home_label(current, unset.unwrap_or_default(), cx)),
-                    "",
-                    true,
-                    &colors,
-                )
-                .aria_expanded(open)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.menu = if this.menu.as_ref() == Some(&toggle) {
-                        None
-                    } else {
-                        Some(toggle.clone())
-                    };
-                    cx.notify();
-                })),
+                controls::select_trigger(id.clone(), Some(label.text.into()), "", true, &colors)
+                    .aria_expanded(open)
+                    .a11y_language(label.locale)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.menu = if this.menu.as_ref() == Some(&toggle) {
+                            None
+                        } else {
+                            Some(toggle.clone())
+                        };
+                        cx.notify();
+                    })),
             )
             .child(controls::dropdown(
                 SharedString::from(format!("{id}-menu")),
@@ -414,13 +415,15 @@ impl NoteHomesView {
                     controls::menu_panel(&colors).children(options.enumerate().map(
                         |(index, home)| {
                             let menu = menu.clone();
+                            let label = Self::home_label(home, unset.unwrap_or_default(), cx);
                             controls::menu_item(
                                 SharedString::from(format!("{id}-{index}")),
-                                Self::home_label(home, unset.unwrap_or_default(), cx),
+                                label.text,
                                 None,
                                 home == current,
                                 &colors,
                             )
+                            .a11y_language(label.locale)
                             .on_click(cx.listener(
                                 move |this, _, _, cx| this.choose(menu.clone(), home, cx),
                             ))
@@ -438,30 +441,32 @@ impl NoteHomesView {
 impl Render for NoteHomesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme(window);
+        let error = self.error.as_ref().map(|error| {
+            let (text, locale) = i18n::message_resolved(error, cx);
+            controls::description(text, &colors).a11y_language(locale)
+        });
         let Some(settings) = self.settings.clone() else {
-            return div().children(
-                self.error
-                    .clone()
-                    .map(|error| controls::description(error, &colors)),
-            );
+            return div().children(error);
         };
         if !account::is_pro(cx) && !settings.keeps_device() {
             return div();
         }
         let device = i18n::t(this_device(), cx);
-        let description = if account::is_pro(cx) {
-            i18n::tf(
+        let (description, description_locale) = if account::is_pro(cx) {
+            i18n::tf_resolved(
                 "Personal notes sync to your devices, end-to-end encrypted, while sync is on. Notes kept only on {device} aren't synced or backed up, though AI, transcription and integrations you've turned on still use them. Changing these doesn't move existing notes.",
                 &[("device", device)],
                 cx,
             )
         } else {
-            i18n::tf(
+            i18n::tf_resolved(
                 "Your plan doesn't include sync. Notes kept only on {device} aren't synced or backed up. You can set new notes back to Personal; this doesn't turn on sync or move existing notes.",
                 &[("device", device)],
                 cx,
             )
         };
+        let new_notes = i18n::t_resolved("New notes", cx);
+        let folders = i18n::t_resolved("Folders", cx);
         div()
             .debug_selector(|| "note-homes".into())
             .flex()
@@ -471,24 +476,30 @@ impl Render for NoteHomesView {
                 "Where notes are kept",
                 cx,
             )))
-            .child(controls::description(description, &colors))
-            .child(controls::setting_row(
-                i18n::t("New notes", cx),
-                Some(i18n::t_shared(
-                    "Notes and recordings you start yourself.",
-                    cx,
-                )),
-                true,
-                self.picker(Menu::Default, Some(settings.default), None, window, cx),
-                &colors,
-            ))
+            .child(controls::description(description, &colors).a11y_language(description_locale))
+            .child(
+                controls::setting_row(
+                    new_notes.text,
+                    Some(i18n::t_shared(
+                        "Notes and recordings you start yourself.",
+                        cx,
+                    )),
+                    true,
+                    self.picker(Menu::Default, Some(settings.default), None, window, cx),
+                    &colors,
+                )
+                .a11y_language(new_notes.locale),
+            )
             .children(settings.accounts.iter().map(|account| {
-                let provider: SharedString = match account.provider.as_ref() {
-                    "google" => i18n::t_shared("Meetings from Google Calendar", cx),
-                    "outlook" => i18n::t_shared("Meetings from Outlook", cx),
-                    "apple" => i18n::t_shared("Meetings from Apple Calendar", cx),
-                    _ => i18n::t_shared("Meetings from this calendar", cx),
-                };
+                let provider = i18n::t_resolved(
+                    match account.provider.as_ref() {
+                        "google" => "Meetings from Google Calendar",
+                        "outlook" => "Meetings from Outlook",
+                        "apple" => "Meetings from Apple Calendar",
+                        _ => "Meetings from this calendar",
+                    },
+                    cx,
+                );
                 let calendars = settings
                     .calendars
                     .iter()
@@ -499,19 +510,22 @@ impl Render for NoteHomesView {
                     .flex()
                     .flex_col()
                     .gap_4()
-                    .child(controls::setting_row(
-                        SharedString::from(account.label.to_string()),
-                        Some(provider),
-                        true,
-                        self.picker(
-                            Menu::Account(account.key.clone()),
-                            account.home,
-                            Some("Same as new notes"),
-                            window,
-                            cx,
-                        ),
-                        &colors,
-                    ))
+                    .child(
+                        controls::setting_row(
+                            SharedString::from(account.label.to_string()),
+                            Some(provider.text.into()),
+                            true,
+                            self.picker(
+                                Menu::Account(account.key.clone()),
+                                account.home,
+                                Some("Same as new notes"),
+                                window,
+                                cx,
+                            ),
+                            &colors,
+                        )
+                        .a11y_language(provider.locale),
+                    )
                     .when(!calendars.is_empty(), |view| {
                         view.child(controls::nested(&colors).children(calendars))
                     })
@@ -534,7 +548,7 @@ impl Render for NoteHomesView {
                 view.child(controls::disclosure_section(
                     controls::disclosure(
                         "note-home-folders",
-                        i18n::t("Folders", cx),
+                        folders.text,
                         open,
                         &colors,
                         cx.listener(|this, _, _, cx| {
@@ -542,19 +556,21 @@ impl Render for NoteHomesView {
                             cx.notify();
                         }),
                     )
+                    .a11y_language(folders.locale)
                     .into_any_element(),
                     open.then(|| {
+                        let detail = i18n::t_resolved(
+                            "Notes you create inside a folder or its subfolders.",
+                            cx,
+                        );
                         div()
                             .flex()
                             .flex_col()
                             .gap_4()
-                            .child(controls::description(
-                                i18n::t_shared(
-                                    "Notes you create inside a folder or its subfolders.",
-                                    cx,
-                                ),
-                                &colors,
-                            ))
+                            .child(
+                                controls::description(detail.text, &colors)
+                                    .a11y_language(detail.locale),
+                            )
                             .children(settings.folders.iter().map(|folder| {
                                 controls::setting_row(
                                     SharedString::from(folder.path.to_string()),
@@ -577,11 +593,7 @@ impl Render for NoteHomesView {
                     }),
                 ))
             })
-            .children(
-                self.error
-                    .clone()
-                    .map(|error| controls::description(error, &colors)),
-            )
+            .children(error)
     }
 }
 
