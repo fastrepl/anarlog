@@ -3460,7 +3460,7 @@ msgstr "Uued soovituskutsed on saadaval kehtiva isikliku Pro prooviperioodi või
 
 #: src/session/components/note-input/raw.tsx
 msgid "New template"
-msgstr ""
+msgstr "Uus mall"
 
 #: src/contacts/related-notes.tsx
 #: src/contacts/shared.tsx

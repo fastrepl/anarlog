@@ -3468,7 +3468,7 @@ msgstr "Nauji rekomendacijų kvietimai galimi turint aktyvų asmeninį „Pro“
 
 #: src/session/components/note-input/raw.tsx
 msgid "New template"
-msgstr ""
+msgstr "Naujas šablonas"
 
 #: src/contacts/related-notes.tsx
 #: src/contacts/shared.tsx

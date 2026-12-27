@@ -3468,7 +3468,7 @@ msgstr "Jauni ieteikuma ielūgumi ir pieejami, ja jums ir aktīvs personīgais P
 
 #: src/session/components/note-input/raw.tsx
 msgid "New template"
-msgstr ""
+msgstr "Jauna veidne"
 
 #: src/contacts/related-notes.tsx
 #: src/contacts/shared.tsx
