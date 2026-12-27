@@ -945,6 +945,33 @@ fn the_share_dialog_keeps_tab_inside_and_returns_to_its_button() {
     assert_eq!(press("enter"), library);
     assert_eq!(team(), "Lumen");
     press("enter");
+    let seed = app
+        .runtime
+        .submit(|services| async move {
+            for sql in [
+                "INSERT INTO workspaces (id, kind, name) VALUES ('ws-cedar', 'shared', 'Cedar')",
+                "INSERT INTO workspace_memberships (id, workspace_id, user_id)
+                 VALUES ('m-cedar', 'ws-cedar', '7f1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b')",
+            ] {
+                services
+                    .executor
+                    .execute(sql.into(), vec![])
+                    .await
+                    .map_err(|error| {
+                        desktop_runtime::ServiceError::Failed(error.to_string().into())
+                    })?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    futures::executor::block_on(seed.receive()).unwrap();
+    sign_in(vec!["hyprnote_pro".into(), "refreshed".into()]);
+    app.until("the new Team", |tree| {
+        tree.try_find(Role::MenuItemCheckBox, "Cedar").map(|_| ())
+    });
+    press("enter");
+    assert_eq!(team(), "Lumen", "a new Team does not move the highlight");
+    press("enter");
     sign_in(Vec::new());
     assert_eq!(press("escape"), share, "the open list goes with the form");
     assert_eq!(current_route(&app), route);

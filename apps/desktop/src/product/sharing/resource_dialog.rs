@@ -168,6 +168,11 @@ impl ResourceShareDialog {
                 };
                 if let Ok(rows) = reply.receive().await {
                     let _ = this.update(cx, |this, cx| {
+                        let highlighted = this
+                            .select_index
+                            .checked_sub(1)
+                            .and_then(|index| this.workspaces.get(index))
+                            .map(|workspace| workspace.id.clone());
                         this.workspaces = rows
                             .iter()
                             .map(|row| ShareWorkspace {
@@ -175,7 +180,11 @@ impl ResourceShareDialog {
                                 name: row["name"].as_str().unwrap_or_default().into(),
                             })
                             .collect();
-                        this.select_index = this.select_index.min(this.workspaces.len());
+                        this.select_index = this
+                            .workspaces
+                            .iter()
+                            .position(|workspace| Some(&workspace.id) == highlighted.as_ref())
+                            .map_or(0, |index| index + 1);
                         cx.notify();
                     });
                 }
