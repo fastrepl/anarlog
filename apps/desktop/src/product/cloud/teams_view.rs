@@ -1557,6 +1557,7 @@ pub(super) fn confirm_dialog(
     confirm: &'static str,
     destructive: bool,
     pending: bool,
+    can_confirm: bool,
     on_cancel: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_confirm: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     body: Option<AnyElement>,
@@ -1567,6 +1568,7 @@ pub(super) fn confirm_dialog(
     let description = description.into();
     let cancel = i18n::t_resolved("Cancel", cx);
     let confirm = i18n::t_resolved(confirm, cx);
+    let can_confirm = can_confirm && !pending;
     list::modal(
         window,
         list::glass_dialog(*colors)
@@ -1626,11 +1628,11 @@ pub(super) fn confirm_dialog(
                     )
                     .child(
                         list::dialog_button("dialog-confirm", confirm.text, destructive, *colors)
-                            .a11y_disabled_language(pending, confirm.locale)
+                            .a11y_disabled_language(!can_confirm, confirm.locale)
                             .flex_grow_1()
                             .flex_basis(gpui::relative(0.25))
-                            .when(pending, |view| view.opacity(0.5))
-                            .when(!pending, |view| view.on_click(on_confirm)),
+                            .when(!can_confirm, |view| view.opacity(0.5))
+                            .when(can_confirm, |view| view.on_click(on_confirm)),
                     ),
             )
             .into_any_element(),
@@ -3426,14 +3428,15 @@ impl TeamsView {
         let error = panel.dialog_error.clone();
         Some(match dialog {
             Dialog::Invite => {
-                let email = panel.invite_email.read(cx).buffer.text.trim().is_empty();
+                let has_email = !panel.invite_email.read(cx).buffer.text.trim().is_empty();
                 confirm_dialog(
                     i18n::tf_resolved("Add members", &[], cx),
                     "",
                     error,
                     "Add members",
                     false,
-                    pending || email,
+                    pending,
+                    has_email,
                     cancel,
                     confirm,
                     Some(
@@ -3463,6 +3466,7 @@ impl TeamsView {
                 "Remove member",
                 true,
                 pending,
+                true,
                 cancel,
                 confirm,
                 None,
@@ -3481,6 +3485,7 @@ impl TeamsView {
                 "Cancel invitation",
                 true,
                 pending,
+                true,
                 cancel,
                 confirm,
                 None,
@@ -3499,6 +3504,7 @@ impl TeamsView {
                 "Request transfer",
                 false,
                 pending,
+                true,
                 cancel,
                 confirm,
                 None,
@@ -3517,6 +3523,7 @@ impl TeamsView {
                 "Accept ownership",
                 false,
                 pending,
+                true,
                 cancel,
                 confirm,
                 None,
@@ -3538,6 +3545,7 @@ impl TeamsView {
                 "Delete workspace",
                 true,
                 pending,
+                true,
                 cancel,
                 confirm,
                 None,
@@ -3556,6 +3564,7 @@ impl TeamsView {
                 "Leave workspace",
                 true,
                 pending,
+                true,
                 cancel,
                 confirm,
                 None,
@@ -3963,6 +3972,71 @@ mod tests {
                 cx.notify();
             });
         }
+    }
+
+    #[test]
+    fn add_members_can_be_cancelled_with_or_without_an_email_but_not_while_sending() {
+        use crate::ui::a11y::TestA11yWindow;
+        use gpui::Role as Kind;
+
+        let cloud = Cloud::holding(&["create_workspace_invitation"]);
+        let calls = cloud.clone();
+        let window = TestA11yWindow::open(
+            gpui::size(px(900.), px(900.)),
+            |cx| {
+                cx.set_global(i18n::LocaleState::new("en"));
+                cx.set_global(Account {
+                    user: Some(User {
+                        id: VIEWER.into(),
+                        email: Some("alex@acme.co".into()),
+                        created_at: None,
+                    }),
+                    ..Account::default()
+                });
+            },
+            |_, cx| TeamsView::new(calls, cx),
+        );
+        let sending = || cloud.held.lock().unwrap().len();
+        let shown = || {
+            let tree = window.draw_tree();
+            tree.try_find(Kind::Dialog, "Add members").is_some()
+        };
+        let press = |name: &str, enabled: bool| {
+            let tree = window.draw_tree();
+            let dialog = tree.find(Kind::Dialog, "Add members");
+            let button = dialog.find(Kind::Button, name);
+            assert_eq!(button.disabled(), !enabled, "{name}");
+            window.press(button.id);
+        };
+        let open = |email: &str| {
+            window.press(window.draw_tree().find(Kind::Button, "Add members").id);
+            window.update_view(|view, _, cx| {
+                let input = view.panel.as_ref().unwrap().invite_email.clone();
+                input.update(cx, |input, cx| input.set_text(email.into(), cx));
+            });
+        };
+
+        for email in ["", "  ", "sam@example.invalid"] {
+            open(email);
+            if email.trim().is_empty() {
+                press("Add members", false);
+            }
+            press("Cancel", true);
+            assert!(!shown(), "{email:?} keeps the dialog open");
+            assert_eq!(sending(), 0, "{email:?} was sent");
+        }
+
+        open("sam@example.invalid");
+        press("Add members", true);
+        press("Add members", false);
+        press("Cancel", false);
+        assert!(shown());
+        assert_eq!(sending(), 1);
+        drop(cloud.take("create_workspace_invitation"));
+        window.platform.dispatcher.run_until_parked();
+        press("Cancel", true);
+        assert!(!shown());
+        assert_eq!(sending(), 0);
     }
 
     #[test]
