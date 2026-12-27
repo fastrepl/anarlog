@@ -4313,6 +4313,60 @@ fn retry_in_transcript_reads_out_why_the_audio_was_not_sent_again() {
 }
 
 #[test]
+fn a_notice_does_not_cover_retry_on_an_empty_transcript_in_a_short_window() {
+    use desktop_gpui::{application::toasts, meeting::upload::RETRY_DESCRIPTION};
+
+    let app = Harness::start();
+    let reply = app
+        .runtime
+        .submit(|services| async move {
+            sqlx::raw_sql(
+                r#"INSERT INTO sessions (id, title) VALUES ('retry-empty', 'Empty');
+                INSERT INTO app_settings (id, value_json) VALUES ('capture_retry:retry-empty', '["saved"]');"#,
+            )
+            .execute(services.db.pool())
+            .await
+            .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))?;
+            Ok(())
+        })
+        .unwrap();
+    futures::executor::block_on(reply.receive()).unwrap();
+    app.open(Route::Session(SessionId("retry-empty".into())));
+    let tab = app
+        .tree()
+        .find(Role::TabList, "Session note views")
+        .find(Role::Tab, "Transcript")
+        .id;
+    app.press(tab);
+    let retry = |tree: &crate::tree::Tree| {
+        tree.try_find(Role::List, "Transcript")?
+            .try_find(Role::Button, "Retry")?
+            .raw()
+            .bounds()
+    };
+    app.until("Retry", retry);
+    app.app.update(|cx| {
+        toasts::show(
+            toasts::Toast::warning("Audio stopped")
+                .description(RETRY_DESCRIPTION)
+                .sticky(),
+            cx,
+        )
+    });
+    for width in [420., 500.] {
+        resize(&app, width, 500.);
+        let tree = app.tree();
+        let notice = tree
+            .find(Role::Status, "Audio stopped")
+            .raw()
+            .bounds()
+            .unwrap();
+        let retry = retry(&tree).unwrap();
+        assert!(retry.y1 <= notice.y0, "{width}: {retry:?} {notice:?}");
+    }
+}
+
+#[test]
 fn a_standalone_note_window_locks_with_the_app() {
     use desktop_gpui::{application::lock, platform::device_auth, product::settings};
 
