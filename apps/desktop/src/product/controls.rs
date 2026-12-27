@@ -189,7 +189,7 @@ pub fn lock_note(
             12.,
             colors.muted_foreground,
         ))
-        .child(lock.text)
+        .child(div().min_w_0().child(wrapped_text(lock.text)))
 }
 
 pub fn lock_banner(text: impl Into<SharedString>, colors: &Theme) -> Stateful<Div> {
