@@ -94,6 +94,7 @@ pub struct Toast {
     dismissible: bool,
     dismiss_label: Option<crate::i18n::LocalizedText>,
     action_dismisses: bool,
+    pinned: bool,
     on_dismiss: Option<Handler>,
     on_timeout: Option<TimeoutHandler>,
 }
@@ -113,6 +114,7 @@ impl Toast {
             dismissible: true,
             dismiss_label: None,
             action_dismisses: true,
+            pinned: false,
             on_dismiss: None,
             on_timeout: None,
         }
@@ -251,6 +253,11 @@ impl Toast {
         self
     }
 
+    pub fn pinned(mut self) -> Self {
+        self.pinned = true;
+        self
+    }
+
     pub fn on_dismiss(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_dismiss = Some(Rc::new(handler));
         self
@@ -320,6 +327,7 @@ pub struct Toasts {
     early: Cell<bool>,
     pointer: Cell<Option<Point<Pixels>>>,
     rested: Cell<Option<Point<Pixels>>>,
+    parked: bool,
     settling: Option<Task<()>>,
 }
 
@@ -437,6 +445,7 @@ pub fn stack(cx: &mut App) -> Entity<Toasts> {
         early: Cell::new(false),
         pointer: Cell::new(None),
         rested: Cell::new(None),
+        parked: false,
         settling: None,
     })
 }
@@ -496,6 +505,10 @@ pub fn show_in(stack: &Entity<Toasts>, toast: Toast, cx: &mut App) {
     stack.update(cx, |toasts, cx| {
         if !toasts.showing(&toast.id) {
             toasts.moved.set(None);
+            if toast.pinned {
+                toasts.parked = true;
+                toasts.rested.set(toasts.pointer.get());
+            }
         }
         toasts.insert(toast, Instant::now());
         toasts.watch(cx);
@@ -624,7 +637,8 @@ impl Toasts {
         self.items.retain(|item| {
             !item.automatic() || (!self.hidden && Some(&item.toast.id) == front.as_ref())
         });
-        let held = self.hovered || self.hidden;
+        let parked = self.parked && self.pinned();
+        let held = (self.hovered && !parked) || self.hidden;
         let live = self.live();
         let shown = &live[live.len().saturating_sub(VISIBLE)..];
         let front = shown.last().copied();
@@ -647,6 +661,15 @@ impl Toasts {
 
     fn on_screen(&self, item: &Item) -> bool {
         item.leaving.is_none() && !self.covered.contains(&item.toast.id)
+    }
+
+    fn pinned(&self) -> bool {
+        !self.items.is_empty()
+            && self
+                .items
+                .iter()
+                .filter(|item| !self.covered.contains(&item.toast.id))
+                .all(|item| item.toast.pinned)
     }
 
     fn live(&self) -> Vec<usize> {
@@ -811,6 +834,19 @@ impl Toasts {
         })
     }
 
+    fn point(&mut self, pointer: Point<Pixels>, now: Instant) {
+        self.pointer.set(Some(pointer));
+        if self.parked
+            && self
+                .rested
+                .get()
+                .is_none_or(|rested| (rested - pointer).magnitude() >= f64::from(GAP))
+        {
+            self.parked = false;
+            self.run_timers(now);
+        }
+    }
+
     fn hover(&mut self, hovered: bool, now: Instant) {
         self.hovered = hovered;
         self.run_timers(now);
@@ -919,9 +955,7 @@ impl Toasts {
         });
         if self.hovered {
             self.release_hover();
-            if !self.hovered {
-                self.run_timers(now);
-            }
+            self.run_timers(now);
         }
         timed_out
     }
@@ -1968,6 +2002,7 @@ impl Render for Toasts {
                 let room = beside
                     .or(past_field_start)
                     .or(past_controls)
+                    .filter(|_| kept.draft.is_none() || !toasts.read(cx).pinned())
                     .filter(|room| *room < bounds.size.width - EDGE * 2.);
                 if toasts.read(cx).room.replace(room) != room && stack.is_some() {
                     toasts.read(cx).moved.set(None);
@@ -1991,7 +2026,13 @@ impl Render for Toasts {
                         .right
                         .get()
                         .filter(|_| state.hovered && state.pointer.get() != state.rested.get())
-                        .unwrap_or_else(|| kept.resting_right(bounds, size))
+                        .unwrap_or_else(|| {
+                            if state.pinned() {
+                                bounds.right() - EDGE
+                            } else {
+                                kept.resting_right(bounds, size)
+                            }
+                        })
                         .max(bounds.left() + EDGE + size.width)
                         .min(bounds.right() - EDGE);
                     let last = state.right.replace(Some(right));
@@ -2029,10 +2070,12 @@ impl Render for Toasts {
             move |_, stack, window, cx| {
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
                     if phase == DispatchPhase::Capture {
-                        watched.read(cx).pointer.set(Some(event.position));
-                        if watched.read(cx).settling.is_some() {
-                            watched.update(cx, |_, cx| cx.notify());
-                        }
+                        watched.update(cx, |this, cx| {
+                            this.point(event.position, Instant::now());
+                            if this.settling.is_some() {
+                                cx.notify();
+                            }
+                        });
                     }
                 });
                 if let Some(mut stack) = stack {
@@ -2159,6 +2202,7 @@ mod tests {
             early: Cell::new(false),
             pointer: Cell::new(None),
             rested: Cell::new(None),
+            parked: false,
             settling: None,
         }
     }
@@ -2590,6 +2634,84 @@ mod tests {
         window.platform.dispatcher.run_until_parked();
         let after = window.draw_tree();
         assert!(after.try_find(Role::Button, "Discard").is_none());
+    }
+
+    #[gpui::test]
+    fn a_pinned_toast_times_out_under_a_parked_pointer_but_waits_for_one_that_moves_in(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        cx.update(|cx| cx.set_global(crate::i18n::LocaleState::default()));
+        let (host, cx) = cx.add_window_view(|_, cx| ToastHost {
+            toasts: install(cx),
+        });
+        let corner = cx.update(|window, _| {
+            let size = window.viewport_size();
+            point(size.width - EDGE * 3., size.height - EDGE * 2.)
+        });
+        let nudge = point(GAP / 2., px(0.));
+        let settle = |at, cx: &mut gpui::VisualTestContext| {
+            cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+            cx.executor().advance_clock(SETTLE * 2);
+            cx.run_until_parked();
+        };
+        let runs = |cx: &mut gpui::VisualTestContext| {
+            host.read_with(cx, |host, cx| {
+                let toasts = host.toasts.read(cx);
+                assert!(toasts.hovered);
+                let front = toasts.items.last().unwrap();
+                front.deadline.is_some()
+            })
+        };
+        let finish = |cx: &mut gpui::VisualTestContext| {
+            let toasts = host.read_with(cx, |host, _| host.toasts.clone());
+            toasts.update(cx, |toasts, cx| {
+                let front = toasts.items.last().unwrap();
+                let end = front.leaving.or(front.deadline).unwrap();
+                toasts.expire(end);
+                toasts.expire(end + EXIT);
+                cx.notify();
+                toasts.items.len()
+            })
+        };
+        let notice = || {
+            Toast::info("Updated to Anarlog 2.0.14")
+                .id("notice")
+                .duration(Duration::from_secs(600))
+                .pinned()
+        };
+        let other = || {
+            Toast::info("Joined the team")
+                .id("other")
+                .duration(Duration::from_secs(600))
+        };
+        let away = point(px(8.), px(8.));
+
+        settle(corner, cx);
+        cx.update(|_, cx| show(notice(), cx));
+        settle(corner, cx);
+        settle(corner + nudge, cx);
+        assert!(runs(cx), "a parked pointer");
+
+        cx.update(|_, cx| show(other(), cx));
+        settle(corner, cx);
+        assert!(!runs(cx), "another toast waits");
+        cx.update(|_, cx| dismiss("other", cx));
+        assert_eq!(finish(cx), 1);
+        assert!(runs(cx), "the notice alone again");
+        assert_eq!(finish(cx), 0, "the notice closes");
+
+        settle(away, cx);
+        cx.update(|_, cx| show(notice(), cx));
+        settle(away, cx);
+        settle(corner, cx);
+        assert!(!runs(cx), "a pointer entering the notice");
+        cx.update(|_, cx| dismiss("notice", cx));
+        cx.update(|_, cx| show(notice().id("next"), cx));
+        settle(corner, cx);
+        assert!(runs(cx), "a notice replacing a hovered one");
+        settle(corner - point(EDGE, px(0.)), cx);
+        assert!(!runs(cx), "a pointer moving on the notice");
     }
 
     #[cfg(target_os = "linux")]
