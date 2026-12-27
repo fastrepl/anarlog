@@ -142,7 +142,7 @@ impl ProductPane {
         let search = cx.new(|cx| {
             TextInput::new(crate::i18n::t("Search settings...", cx), cx)
                 .inline()
-                .label("Search settings")
+                .label(search_settings(cx).text)
         });
         let subscription = cx.subscribe(&search, |this, _, event, cx| {
             if matches!(event, InputEvent::Changed | InputEvent::Rejected) {
@@ -153,7 +153,7 @@ impl ProductPane {
         let shortcut_search = cx.new(|cx| {
             TextInput::new(crate::i18n::t("Search shortcuts", cx), cx)
                 .inline()
-                .label("Search shortcuts")
+                .label(crate::i18n::t("Search shortcuts", cx))
         });
         let shortcut_search_subscriptions = [
             cx.subscribe(&shortcut_search, |this, input, _, cx| {
@@ -169,11 +169,16 @@ impl ProductPane {
             cx.observe_global::<account::Account>(|_, cx| cx.notify()),
             cx.observe_global::<crate::i18n::LocaleState>(|this, cx| {
                 let placeholder = crate::i18n::t("Search settings...", cx);
-                this.search
-                    .update(cx, |input, _| input.set_placeholder(placeholder));
+                let label = search_settings(cx).text;
+                this.search.update(cx, |input, _| {
+                    input.set_placeholder(placeholder);
+                    input.set_label(label);
+                });
                 let placeholder = crate::i18n::t("Search shortcuts", cx);
-                this.shortcut_search
-                    .update(cx, |input, _| input.set_placeholder(placeholder));
+                this.shortcut_search.update(cx, |input, _| {
+                    input.set_placeholder(placeholder);
+                    input.set_label(placeholder);
+                });
                 cx.notify();
             }),
         ];
@@ -776,6 +781,14 @@ pub(crate) fn navigation_width() -> Pixels {
     SIDEBAR_WIDTH + DIVIDER_WIDTH
 }
 
+fn search_settings(cx: &gpui::App) -> crate::i18n::LocalizedText {
+    let label = crate::i18n::t_resolved("Search settings...", cx);
+    crate::i18n::LocalizedText {
+        text: label.text.trim_end_matches(['.', '…', ' ']),
+        ..label
+    }
+}
+
 fn nav_item(
     id: &'static str,
     active: bool,
@@ -879,8 +892,9 @@ impl ProductPane {
                     ),
             )
             .child(crate::platform::windows::title_area());
+        let search_input = controls::localized_input(&self.search, search_settings(cx).locale);
         let search = div().pb_3().flex_shrink_0().child(
-            controls::search_field(focused, self.search.clone(), colors)
+            controls::search_field(focused, search_input, colors)
                 .when(!focused, |view| view.bg(gpui::transparent_black()))
                 .w_full()
                 .h(px(32.))
@@ -1276,7 +1290,10 @@ impl ProductPane {
                     .flex()
                     .items_center()
                     .overflow_hidden()
-                    .child(self.shortcut_search.clone()),
+                    .child(controls::localized_input(
+                        &self.shortcut_search,
+                        label.locale,
+                    )),
             )
             .when(searching, |field| {
                 field.child(
@@ -1431,6 +1448,8 @@ impl ProductPane {
             .map(|(view, _)| view.read(cx).addable_models())
             .unwrap_or_default();
         let title = crate::i18n::t_resolved("Add model", cx);
+        let subtitle = crate::i18n::t_resolved(page.subtitle(), cx);
+        let cancel = crate::i18n::t_resolved("Cancel", cx);
         let group = |label: &'static str, cx: &mut Context<Self>| {
             div()
                 .px_2()
@@ -1447,6 +1466,7 @@ impl ProductPane {
                 .id(SharedString::from(id.clone()))
                 .debug_selector(move || id.clone())
                 .a11y_button(name.clone())
+                .a11y_language(crate::i18n::SOURCE_LOCALE)
                 .h(px(32.))
                 .px_2()
                 .flex()
@@ -1460,10 +1480,8 @@ impl ProductPane {
                 .child(name)
         };
         let empty = models.is_empty().then(|| {
-            controls::description(
-                crate::i18n::t("No on-device models to add.", cx).to_owned(),
-                colors,
-            )
+            let text = crate::i18n::t_resolved("No on-device models to add.", cx);
+            controls::description(text.text, colors).a11y_language(text.locale)
         });
         let model_group = (!models.is_empty()).then(|| group("On-device models", cx));
         let model_entries = models
@@ -1497,10 +1515,9 @@ impl ProductPane {
                             .font(crate::ui::theme::heading_font())
                             .child(title.text),
                     )
-                    .child(controls::description(
-                        crate::i18n::t(page.subtitle(), cx).to_owned(),
-                        colors,
-                    )),
+                    .child(
+                        controls::description(subtitle.text, colors).a11y_language(subtitle.locale),
+                    ),
             )
             .child(
                 div()
@@ -1514,14 +1531,16 @@ impl ProductPane {
                     .children(model_group)
                     .children(model_entries),
             )
-            .child(div().flex().justify_end().child(
-                workspace_list::dialog_button("dialog-cancel", "Cancel", false, *colors).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        this.add_model = false;
-                        cx.notify();
-                    }),
+            .child(
+                div().flex().justify_end().child(
+                    workspace_list::dialog_button("dialog-cancel", cancel.text, false, *colors)
+                        .a11y_language(cancel.locale)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.add_model = false;
+                            cx.notify();
+                        })),
                 ),
-            ));
+            );
         Some(workspace_list::modal(window, dialog.into_any_element()))
     }
 }

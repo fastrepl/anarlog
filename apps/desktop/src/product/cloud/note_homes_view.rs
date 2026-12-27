@@ -467,7 +467,10 @@ impl Render for NoteHomesView {
             .flex()
             .flex_col()
             .gap_4()
-            .child(controls::section_title(i18n::t("Where notes are kept", cx)))
+            .child(controls::section_title(i18n::t_resolved(
+                "Where notes are kept",
+                cx,
+            )))
             .child(controls::description(description, &colors))
             .child(controls::setting_row(
                 i18n::t("New notes", cx),

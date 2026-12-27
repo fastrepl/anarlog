@@ -190,7 +190,7 @@ impl LibraryView {
     }
 
     fn is_blank(&self, position: Point<Pixels>) -> bool {
-        let list = self.scroll.viewport_bounds();
+        let list = self.viewport();
         if position.x < list.left() || position.x >= list.right() {
             return true;
         }
@@ -206,7 +206,7 @@ impl LibraryView {
     }
 
     fn offset_at(&self, y: Pixels) -> Option<ListOffset> {
-        let list = self.scroll.viewport_bounds();
+        let list = self.viewport();
         let y = y.clamp(list.top(), list.bottom());
         let mut end = list.top();
         for item_ix in self.scroll.logical_scroll_top().item_ix..self.keys.len() {
@@ -226,7 +226,7 @@ impl LibraryView {
     }
 
     fn position_of(&self, at: ListOffset) -> Pixels {
-        let list = self.scroll.viewport_bounds();
+        let list = self.viewport();
         if at.item_ix < self.scroll.logical_scroll_top().item_ix {
             return list.top();
         }
@@ -245,7 +245,7 @@ impl LibraryView {
 
     fn marquee_area(&self, layer: Bounds<Pixels>) -> Option<Bounds<Pixels>> {
         let marquee = self.marquee.as_ref().filter(|marquee| marquee.dragging)?;
-        let list = self.scroll.viewport_bounds();
+        let list = self.viewport();
         let origin = self.position_of(marquee.origin);
         let pointer = marquee.pointer.y.clamp(list.top(), list.bottom());
         let inside = |x: Pixels| x.clamp(layer.left(), layer.right());
@@ -266,7 +266,7 @@ impl LibraryView {
         };
         let (start, end) = (marquee.start.x, marquee.pointer.x);
         let across = start.min(end)..start.max(end);
-        let list = self.scroll.viewport_bounds();
+        let list = self.viewport();
         let on_rows = overlaps(&across, list.left()..list.right());
         let last = to.item_ix + usize::from(to.offset_in_item > px(0.));
         let mut hits = Vec::new();
@@ -334,7 +334,7 @@ impl LibraryView {
     }
 
     fn autoscroll(&self, marquee: &mut Marquee, window: &Window, cx: &gpui::App) {
-        let list = self.scroll.viewport_bounds();
+        let list = self.viewport();
         let y = marquee.pointer.y;
         let past = (y - list.bottom().max(marquee.start.y)).max(px(0.))
             + (y - list.top().min(marquee.start.y)).min(px(0.));
@@ -645,6 +645,49 @@ mod tests {
         redraw(cx);
         let selected = home.selected(cx);
         assert_eq!((selected[0].as_str(), selected.len()), ("note-1", 58));
+        home.close();
+    }
+
+    #[gpui::test]
+    fn notes_pass_behind_the_home_bar_without_getting_in_its_way(cx: &mut gpui::TestAppContext) {
+        let (home, cx) = open(cx, past(60), 980.);
+        let bar = cx.debug_bounds("chat-cta").unwrap();
+        let below = point(bar.center().x, bar.bottom() + px(6.));
+        let behind = (0..60)
+            .map(|index| format!("note-{index}"))
+            .find(|id| {
+                let row = home.row(id, cx);
+                row.top() <= below.y && row.bottom() > below.y
+            })
+            .expect("a note behind the bar");
+        cx.simulate_click(below, Modifiers::none());
+        assert!(home.events.borrow().is_empty(), "the bar keeps its clicks");
+
+        press(
+            point(px(60.), home.row("note-1", cx).center().y),
+            Modifiers::none(),
+            cx,
+        );
+        drag(bar.center(), cx);
+        assert!(!home.selected(cx).contains(&behind), "stops at the bar");
+        cx.simulate_keystrokes("escape");
+
+        home.library.update(cx, |library, cx| {
+            library.set_active(Some(SessionId(behind.as_str().into())), cx)
+        });
+        cx.run_until_parked();
+        redraw(cx);
+        assert!(home.row(&behind, cx).bottom() <= bar.top(), "revealed");
+
+        cx.simulate_event(gpui::ScrollEvent {
+            position: bar.center(),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-9000.))),
+            ..Default::default()
+        });
+        assert!(
+            home.row("note-59", cx).bottom() <= bar.top(),
+            "the last note clears it"
+        );
         home.close();
     }
 

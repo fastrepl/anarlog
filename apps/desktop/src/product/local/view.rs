@@ -546,7 +546,10 @@ impl Render for LocalSettingsView {
                 .flex()
                 .flex_col()
                 .gap_4()
-                .child(controls::section_title(i18n::t("System permissions", cx)))
+                .child(controls::section_title(i18n::t_resolved(
+                    "System permissions",
+                    cx,
+                )))
                 .when(!self.error.is_empty(), |view| {
                     view.child(
                         div()
@@ -599,7 +602,10 @@ impl Render for LocalSettingsView {
                 .cloned()
                 .collect();
             if self.model_tab.is_some() && !rows.is_empty() {
-                view = view.child(controls::section_title(i18n::t("On-device models", cx)));
+                view = view.child(controls::section_title(i18n::t_resolved(
+                    "On-device models",
+                    cx,
+                )));
             }
             for row in rows.iter() {
                 let draft = self
@@ -660,15 +666,19 @@ impl Render for LocalSettingsView {
                     );
                 }
                 if draft {
-                    line = line.child(crate::product::controls::text_button(
-                        "cancel-model-draft",
-                        i18n::t("Cancel", cx),
-                        !busy,
-                        &colors,
-                        Some(Box::new(
-                            cx.listener(|this, _, _, cx| this.drop_model_draft(cx)),
-                        )),
-                    ));
+                    let cancel = i18n::t_resolved("Cancel", cx);
+                    line = line.child(
+                        crate::product::controls::text_button(
+                            "cancel-model-draft",
+                            cancel.text,
+                            !busy,
+                            &colors,
+                            Some(Box::new(
+                                cx.listener(|this, _, _, cx| this.drop_model_draft(cx)),
+                            )),
+                        )
+                        .a11y_disabled_language(busy, cancel.locale),
+                    );
                 }
                 view = view.child(line);
             }

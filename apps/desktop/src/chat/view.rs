@@ -42,6 +42,7 @@ const MIN_DRAFT_WIDTH: f32 = 120.;
 const HOME_LIFT: f32 = 6.;
 const DOCK_TOP: f32 = 8.;
 const OVERLAY_INSET: f32 = 80.;
+pub const HOME_INSET: f32 = DOCK_TOP + FIELD_HEIGHT + FLOATING_BOTTOM + HOME_LIFT;
 const RIGHT_PANEL_MIN_WIDTH: f32 = 320.;
 const REVEAL: Duration = Duration::from_millis(70);
 
@@ -435,14 +436,6 @@ pub fn note_width(content: impl IntoElement, full_width: bool) -> AnyElement {
         .into_any_element()
 }
 
-pub fn home_inset(chat: &Entity<ChatView>, window: &Window, cx: &App) -> f32 {
-    if reserved_width(chat, window, cx) > 0. {
-        0.
-    } else {
-        FLOATING_BOTTOM + HOME_LIFT + FIELD_HEIGHT + DOCK_TOP
-    }
-}
-
 pub fn overlay_inset(
     chat: &Entity<ChatView>,
     overlay: &Option<AnyElement>,
@@ -484,11 +477,8 @@ pub fn overlay(
         theme(window)
     };
     let mode = shown_mode(chat, window, cx);
-    let lift = if matches!(route, Route::Home) {
-        px(HOME_LIFT)
-    } else {
-        px(0.)
-    };
+    let on_home = matches!(route, Route::Home);
+    let lift = if on_home { px(HOME_LIFT) } else { px(0.) };
     match mode {
         ChatMode::FloatingClosed | ChatMode::RightPanelOpen
             if state::shows_cta(route)
@@ -537,7 +527,7 @@ pub fn overlay(
             };
             Some(
                 div()
-                    .when(with_field, |dock| dock.absolute().inset_0())
+                    .when(with_field || on_home, |dock| dock.absolute().inset_0())
                     .flex_shrink_0()
                     .flex()
                     .flex_col()
@@ -552,6 +542,7 @@ pub fn overlay(
                             .flex()
                             .gap_1()
                             .when(!with_field, |bar| bar.justify_center())
+                            .when(with_field || on_home, |bar| bar.block_mouse_except_scroll())
                             .children(popover.map(|popover| {
                                 deferred(
                                     div()
@@ -568,7 +559,7 @@ pub fn overlay(
                             }))
                             .children(button)
                             .when(with_field, |bar| {
-                                bar.block_mouse_except_scroll().child(
+                                bar.child(
                                     field
                                         .rounded_r(radius::FULL)
                                         .when(!with_button, |field| field.rounded_l(radius::FULL))

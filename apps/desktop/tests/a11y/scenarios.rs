@@ -2522,8 +2522,8 @@ fn home_starts_in_the_title_row_only_clear_of_its_controls() {
     );
     let record = bounds(Role::Button, "Record");
     assert!(
-        timeline.y0 >= f64::from(row) && timeline.y1 < record.y0,
-        "{timeline:?} scrolls between the {row}px row and {record:?}"
+        timeline.y0 >= f64::from(row) && timeline.y1 > record.y1,
+        "{timeline:?} scrolls from under the {row}px row to behind {record:?}"
     );
 
     show_sidebar(&app);
@@ -6027,6 +6027,49 @@ fn default_models_are_chosen_with_the_keyboard_unless_managed() {
             .iter()
             .all(|node| node.role() != Role::ListBoxOption)
     );
+}
+
+#[test]
+fn model_settings_are_tagged_with_the_language_they_are_shown_in() {
+    use desktop_gpui::i18n;
+
+    let app = Harness::start();
+    pin_language(&app, "en");
+    app.open(Route::Settings("intelligence".into()));
+    let check = |locale: &str, controls: &[(Role, &str, &'static str)]| {
+        let tree = app.tree();
+        for (role, prefix, msgid) in controls {
+            let text = i18n::t_resolved_for(locale, msgid);
+            let name = format!("{prefix}{}", text.text);
+            assert_eq!(
+                tree.find(*role, &name).effective_language(),
+                Some(text.locale),
+                "{name}"
+            );
+        }
+    };
+    for locale in ["ko", "ar"] {
+        pin_language(&app, locale);
+        check(
+            locale,
+            &[
+                (Role::Heading, "", "Model"),
+                (Role::ComboBox, "", "Default model"),
+                (Role::TextInput, "", "Search providers..."),
+                (Role::Button, "", "Base URL"),
+                (Role::PasswordInput, "OpenAI ", "API key"),
+            ],
+        );
+        app.press(app.tree().root().items(Role::ComboBox)[0].id);
+        check(locale, &[(Role::Button, "", "Enter a model ID…")]);
+        let tree = app.tree();
+        let search = i18n::t_resolved_for(locale, "Search models");
+        assert!(tree.root().items(Role::TextInput).iter().any(|input| {
+            input.raw().placeholder() == Some(search.text)
+                && input.effective_language() == Some(search.locale)
+        }));
+        app.keys(&["escape"]);
+    }
 }
 
 #[test]

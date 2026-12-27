@@ -1704,7 +1704,7 @@ impl TeamsView {
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(controls::section_title(i18n::t("Invitations", cx)))
+                .child(controls::section_title(i18n::t_resolved("Invitations", cx)))
                 .children(self.invitations.iter().map(|invitation| {
                     let responding = self.responding.as_ref() == Some(&invitation.invitation_id);
                     let accept = invitation.clone();
@@ -1881,7 +1881,7 @@ impl TeamsView {
             .flex()
             .flex_col()
             .gap_4()
-            .child(controls::section_title(i18n::t(
+            .child(controls::section_title(i18n::t_resolved(
                 "Create a shared workspace",
                 cx,
             )))
@@ -2210,7 +2210,7 @@ impl TeamsView {
             .items_center()
             .justify_between()
             .gap_3()
-            .child(controls::section_title(i18n::t("Members", cx)))
+            .child(controls::section_title(i18n::t_resolved("Members", cx)))
             .when(caps.manage_members, |view| {
                 view.child(
                     button(
@@ -3371,7 +3371,7 @@ impl TeamsView {
                 .flex()
                 .flex_col()
                 .gap_8()
-                .child(controls::section_title(i18n::t("Policies", cx)))
+                .child(controls::section_title(i18n::t_resolved("Policies", cx)))
                 .children(policy)
                 .children(domain)
                 .children(usage),
