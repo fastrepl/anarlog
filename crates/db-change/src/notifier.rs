@@ -16,22 +16,27 @@ pub struct ChangeNotifier {
 
 impl ChangeNotifier {
     pub fn new() -> (Self, SqlitePoolOptions) {
-        Self::build(Some(false), None)
+        Self::build(Some(false), None, false)
+    }
+
+    pub fn new_with_wal() -> (Self, SqlitePoolOptions) {
+        Self::build(Some(false), None, true)
     }
 
     pub fn new_with_cloudsync(
         initializer: anlg_cloudsync::CloudsyncConnectionInitializer,
     ) -> (Self, SqlitePoolOptions) {
-        Self::build(Some(true), Some(initializer))
+        Self::build(Some(true), Some(initializer), true)
     }
 
     pub fn disabled() -> (Self, SqlitePoolOptions) {
-        Self::build(None, None)
+        Self::build(None, None, false)
     }
 
     fn build(
         cloudsync_enabled: Option<bool>,
         cloudsync_initializer: Option<anlg_cloudsync::CloudsyncConnectionInitializer>,
+        opened_as_wal: bool,
     ) -> (Self, SqlitePoolOptions) {
         let (table_change_tx, _) = broadcast::channel(256);
         let change_tracker = Arc::new(ChangeTracker::default());
@@ -54,7 +59,7 @@ impl ChangeNotifier {
             let cloudsync_initializer = cloudsync_initializer.clone();
 
             Box::pin(async move {
-                let notify_from_wal = cloudsync_enabled || uses_wal(conn).await;
+                let notify_from_wal = cloudsync_enabled || (opened_as_wal && uses_wal(conn).await);
                 let mut handle = conn.lock_handle().await?;
                 let hook_state = Arc::new(HookState::new(callback_tx, callback_tracker));
 
