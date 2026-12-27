@@ -24,6 +24,7 @@ use super::{
     caret::Caret,
     text::TextBuffer,
     theme::{is_dark, radius, text_selection, theme},
+    wrapped_text::wrapped_text,
 };
 
 /// A finished dictation for the field it was dictated into, or without text, the question
@@ -471,6 +472,7 @@ pub struct TextInput {
     layout: Option<(Bounds<Pixels>, ShapedLine)>,
     ellipsized: Option<ShapedLine>,
     placeholder: String,
+    wrap_placeholder: bool,
     label: Option<SharedString>,
     title_date: Option<TitleDate>,
     scroll: Pixels,
@@ -513,6 +515,7 @@ impl TextInput {
             layout: None,
             ellipsized: None,
             placeholder: placeholder.into(),
+            wrap_placeholder: false,
             label: None,
             title_date: None,
             scroll: px(0.),
@@ -576,6 +579,15 @@ impl TextInput {
     pub fn inline(mut self) -> Self {
         self.inline = true;
         self
+    }
+
+    pub fn wrap_placeholder(mut self) -> Self {
+        self.wrap_placeholder = true;
+        self
+    }
+
+    fn shows_wrapped_placeholder(&self) -> bool {
+        self.wrap_placeholder && self.buffer.text.is_empty()
     }
 
     pub fn breadcrumb(mut self) -> Self {
@@ -1547,7 +1559,18 @@ impl Render for TextInput {
             })
             .when(!self.multiline, |view| {
                 let input_prepaint = input.clone();
-                view.child(
+                let wrapped = self.shows_wrapped_placeholder();
+                view.when(wrapped, |view| {
+                    view.relative().child(
+                        div()
+                            .py(px(2.))
+                            .text_size(self.text_size)
+                            .line_height(px(20.))
+                            .text_color(colors.muted_foreground)
+                            .child(wrapped_text(self.placeholder.clone())),
+                    )
+                })
+                .child(
                     canvas(
                         move |bounds, window, cx| {
                             input_prepaint.update(cx, |this, cx| {
@@ -1570,6 +1593,7 @@ impl Render for TextInput {
                             });
                         },
                     )
+                    .when(wrapped, |line| line.absolute().top_0().left_0())
                     .w_full()
                     .min_w_0()
                     .h(px(24.)),
@@ -1751,14 +1775,16 @@ impl TextInput {
                 },
             ));
         }
-        if let Err(error) = painted.paint(
-            origin,
-            bounds.size.height,
-            TextAlign::Left,
-            None,
-            window,
-            cx,
-        ) {
+        if !self.shows_wrapped_placeholder()
+            && let Err(error) = painted.paint(
+                origin,
+                bounds.size.height,
+                TextAlign::Left,
+                None,
+                window,
+                cx,
+            )
+        {
             tracing::error!(%error, "input text paint failed");
         }
         self.handle_input(bounds, window, cx);
