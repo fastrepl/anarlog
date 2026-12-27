@@ -6073,7 +6073,7 @@ msgstr "Upłynął limit czasu logowania {name}. Spróbuj ponownie."
 #: src/settings/general/account-profile.tsx
 #: src/settings/team/index.tsx
 msgid "Name"
-msgstr "Imię i nazwisko"
+msgstr "Imię lub nazwa"
 
 #: src/billing/trial-payment-reminder-dialog.tsx
 msgid "Need more time? Refer a friend."
