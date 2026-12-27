@@ -66,6 +66,7 @@ export const Radius = {
   control: DesignRadius.pill,
   panel: DesignRadius.panel,
   sheet: DesignRadius.sheet,
+  group: 32,
   pill: DesignRadius.pill,
 } as const;
 
@@ -86,6 +87,7 @@ const heading = {
   fontWeight: "500",
 } as const;
 export const HEADING_MAX_SCALE = 2;
+export const PAGE_TITLE_MAX_SCALE = 1.6;
 
 function withSans<T extends Record<string, object>>(styles: T) {
   return Object.fromEntries(
