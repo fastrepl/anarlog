@@ -873,7 +873,8 @@ fn tabbing_through_a_long_folder_list_keeps_the_focused_row_in_view() {
                 .executor
                 .execute(
                     "WITH RECURSIVE n(i) AS (SELECT 10 UNION ALL SELECT i + 1 FROM n WHERE i < 49)
-                     INSERT INTO folders (id, path) SELECT 'f-' || i, 'Project ' || i FROM n"
+                     INSERT INTO folders (id, path) SELECT 'f-' || i, 'Project ' || i FROM n
+                     UNION ALL SELECT 'f-actions', 'actions-Project 10'"
                         .into(),
                     vec![],
                 )
@@ -899,17 +900,24 @@ fn tabbing_through_a_long_folder_list_keeps_the_focused_row_in_view() {
         );
         tree.focused().label().to_owned()
     };
-    for step in 0..60 {
+    for folder in ["actions-Project 10", "Project 10"] {
         app.key_press("tab");
-        assert_ne!(focused(), "", "{step}");
+        assert_eq!(focused(), folder);
+        app.key_press("tab");
+        assert_eq!(focused(), "Folder actions");
+        let tree = app.tree();
+        assert_eq!(tree.focused().parent().unwrap().label(), folder);
     }
-    app.key_press("tab");
+    for _ in 0..59 {
+        app.key_press("tab");
+        focused();
+    }
     assert_eq!(focused(), "Project 40");
-    for _ in 0..60 {
+    for _ in 0..62 {
         app.key_press("shift-tab");
         focused();
     }
-    assert_eq!(focused(), "Project 10");
+    assert_eq!(focused(), "actions-Project 10");
 }
 
 #[test]

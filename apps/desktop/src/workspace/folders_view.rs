@@ -1040,7 +1040,7 @@ impl FoldersView {
                             .is_some_and(|id| *route == Route::Folder(id.clone())),
                         None => open.as_ref() == Some(&path),
                     };
-                    let group = SharedString::from(format!("nav-folder-{path}"));
+                    let group = SharedString::from(format!("nav-folder:{path}"));
                     let name = SharedString::from(if flat {
                         path.to_string()
                     } else {
