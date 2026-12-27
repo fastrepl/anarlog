@@ -1169,6 +1169,7 @@ impl TemplatesView {
             && !modifiers.control
             && !modifiers.shift
             && matches!(key, "up" | "down")
+            && self.sharing.is_none()
             && !self.typing(window, cx)
         {
             self.step(key == "down", window, cx);

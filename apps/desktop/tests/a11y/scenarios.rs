@@ -5296,5 +5296,17 @@ fn templates_are_edited_from_the_keyboard_only_with_pro() {
         press(&["enter", "up", "enter"]),
         button(&format!("Section {} actions", last - 1))
     );
+    focus("Share");
+    let template = || {
+        app.tree()
+            .find(Role::TextInput, "Enter template title")
+            .value()
+            .map(str::to_owned)
+    };
+    let shared = template();
+    press(&["enter", "alt-down"]);
+    assert_eq!(template(), shared, "Share keeps its template");
+    press(&["escape", "alt-down"]);
+    assert_ne!(template(), shared);
     assert_eq!(current_route(&app), Route::Templates);
 }

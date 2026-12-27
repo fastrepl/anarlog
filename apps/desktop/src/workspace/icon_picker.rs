@@ -129,7 +129,7 @@ impl IconPicker {
             .map(|input| {
                 cx.subscribe(input, |this, _, event, cx| {
                     if matches!(event, InputEvent::Changed) {
-                        this.highlighted = 0;
+                        this.reset_results();
                     }
                     cx.notify();
                 })
@@ -287,6 +287,11 @@ impl IconPicker {
             }
             _ => {}
         }
+    }
+
+    fn reset_results(&mut self) {
+        self.highlighted = 0;
+        self.scroll.set_offset(gpui::Point::default());
     }
 
     fn highlight(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -622,7 +627,7 @@ impl Render for IconPicker {
                 .hover(|style| style.text_color(colors.foreground))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.emojis = emojis;
-                    this.highlighted = 0;
+                    this.reset_results();
                     cx.notify();
                 }))
                 .child(crate::i18n::t(label, cx))
