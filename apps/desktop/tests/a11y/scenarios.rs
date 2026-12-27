@@ -944,7 +944,9 @@ fn the_share_dialog_keeps_tab_inside_and_returns_to_its_button() {
     press("down");
     assert_eq!(press("enter"), library);
     assert_eq!(team(), "Lumen");
-    assert_eq!(press("escape"), share);
+    press("enter");
+    sign_in(Vec::new());
+    assert_eq!(press("escape"), share, "the open list goes with the form");
     assert_eq!(current_route(&app), route);
 }
 

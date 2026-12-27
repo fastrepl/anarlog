@@ -175,6 +175,7 @@ impl ResourceShareDialog {
                                 name: row["name"].as_str().unwrap_or_default().into(),
                             })
                             .collect();
+                        this.select_index = this.select_index.min(this.workspaces.len());
                         cx.notify();
                     });
                 }
@@ -413,6 +414,7 @@ impl Render for ResourceShareDialog {
         let colors = theme(window);
         let account = account::current(cx);
         let paid = account.is_paid(account::now());
+        self.select_open &= account.signed_in() && (paid || self.owned.is_some());
         let folder = self.kind == ResourceKind::Folder;
         let (title, title_locale) = if folder {
             i18n::tf_resolved("Share this folder", &[], cx)
