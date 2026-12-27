@@ -1063,6 +1063,65 @@ fn the_folders_header_creates_a_folder_and_takes_focus_back() {
 }
 
 #[test]
+fn the_new_folder_dialog_is_named_and_keeps_tab_inside() {
+    let app = Harness::start();
+    app.open(Route::Folders);
+    app.keys(&["tab", "tab"]);
+    let press = |key| {
+        app.key_press(key);
+        let tree = app.tree();
+        (tree.focused().role(), tree.focused().label().to_owned())
+    };
+    let field = (Role::TextInput, "Folder name".to_owned());
+    let button = |label: &str| (Role::Button, label.to_owned());
+    let open = || app.tree().try_find(Role::Dialog, "New folder").is_some();
+
+    assert_eq!(press("enter"), field);
+    assert!(open());
+    assert_eq!(press("tab"), button("Cancel"));
+    assert_eq!(press("tab"), button("Create"));
+    assert_eq!(press("tab"), field);
+    assert_eq!(press("shift-tab"), button("Create"));
+    press("enter");
+    assert!(open(), "an empty name is refused");
+    assert_eq!(press("shift-tab"), button("Cancel"));
+    let cancel = app.tree().focus;
+    assert_eq!(press("enter"), button("New folder"));
+    assert!(!open());
+
+    app.app
+        .update(|cx| cx.set_global(desktop_gpui::i18n::LocaleState::new("ar")));
+    assert_eq!(press("space"), field);
+    let tree = app.tree();
+    let dialog = tree.find(Role::Dialog, "New folder");
+    for (role, name) in [
+        (Role::TextInput, "Folder name"),
+        (Role::Button, "Cancel"),
+        (Role::Button, "Create"),
+    ] {
+        assert_eq!(dialog.find(role, name).effective_language(), Some("en"));
+    }
+    assert_eq!(dialog.effective_language(), Some("en"));
+    assert_ne!(
+        dialog.find(Role::Button, "Cancel").id,
+        cancel,
+        "Orca stays silent on a control that returns under its old ID"
+    );
+
+    app.compose(Some("\u{314e}"));
+    assert_eq!(press("tab"), field, "Tab belongs to the input method");
+    app.compose(None);
+    press("tab");
+    press("tab");
+    press("space");
+    app.until("the created folder", |tree| {
+        tree.root().try_find(Role::Button, "\u{314e}").map(|_| ())
+    });
+    assert!(!open());
+    assert_eq!(app.tree().focused().label(), "New folder");
+}
+
+#[test]
 fn tabbing_through_a_long_folder_list_keeps_the_focused_row_in_view() {
     let app = Harness::start();
     let seed = app

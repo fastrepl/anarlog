@@ -2819,8 +2819,6 @@ mod tests {
             "call-hidden",
             Some("summary-1"),
         );
-        wait(cx, |_| status(&runtime, "call-hidden").is_some());
-        assert_eq!(status(&runtime, "call-hidden").as_deref(), Some("pending"));
         assert!(approvals.resolve("call-hidden", false));
         assert_eq!(
             outcome(cx, &result),
@@ -3330,7 +3328,10 @@ mod tests {
     ) -> std::sync::mpsc::Receiver<Result<Value>> {
         let approvals = cx.update(|cx| cx.global::<AiViewServices>().approvals.clone());
         let result = edit_summary(cx, chat, runtime, session, call, request);
-        wait(cx, |_| approvals.is_pending(call));
+        wait(cx, |_| {
+            status(runtime, call).is_some() && approvals.is_pending(call)
+        });
+        assert_eq!(status(runtime, call).as_deref(), Some("pending"));
         assert!(approvals.is_pending(call), "{call} waits for review");
         assert_eq!(summary_body(runtime, session), ORIGINAL_SUMMARY);
         result
