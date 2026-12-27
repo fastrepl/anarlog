@@ -9250,6 +9250,14 @@ msgstr "Vis tiek išeiti"
 msgid "Quit paused: {error}"
 msgstr "Išėjimas pristabdytas: {error}"
 
+#: src/application.rs
+msgid "Anarlog is still saving your changes and will quit when it's done."
+msgstr "Anarlog vis dar išsaugo jūsų pakeitimus ir baigusi bus uždaryta."
+
+#: src/application.rs
+msgid "Some recent changes may not be saved. Quit and reopen Anarlog to keep working."
+msgstr "Kai kurie naujausi pakeitimai gali būti neišsaugoti. Norėdami tęsti darbą, išeikite iš Anarlog ir vėl atidarykite programą."
+
 msgid "Recording check timed out. Click Record to start manually."
 msgstr "Baigėsi įrašymo patikros laikas. Spustelėkite „Įrašyti“, kad pradėtumėte rankiniu būdu."
 

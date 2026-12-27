@@ -9477,6 +9477,14 @@ msgstr "Välju ikkagi"
 msgid "Quit paused: {error}"
 msgstr "Väljumine peatati: {error}"
 
+#: src/application.rs
+msgid "Anarlog is still saving your changes and will quit when it's done."
+msgstr "Anarlog salvestab veel teie muudatusi ja sulgub pärast salvestamist."
+
+#: src/application.rs
+msgid "Some recent changes may not be saved. Quit and reopen Anarlog to keep working."
+msgstr "Osa hiljutistest muudatustest ei pruugi olla salvestatud. Töö jätkamiseks väljuge Anarlogist ja avage see uuesti."
+
 #: src/batch/mod.rs
 msgid "Rate limit exceeded. Wait a few minutes or check your provider plan's quota, then try again."
 msgstr "Päringute piirarv on ületatud. Oodake mõni minut või kontrollige oma teenusepaketi kvooti ja proovige seejärel uuesti."
