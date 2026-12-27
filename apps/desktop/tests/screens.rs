@@ -4657,11 +4657,11 @@ type Point = (f32, f32);
 
 const TEAMS_CLICKS: [(&str, f32, Point, Option<Point>); 6] = [
     ("invite", 0., (826., 391.), None),
-    ("role-menu", 453., (725., 118.), None),
-    ("transfer", 453., (725., 118.), Some((725., 158.))),
-    ("member-menu", 453., (853., 118.), None),
-    ("remove", 453., (853., 118.), Some((773., 158.))),
-    ("cancel-invitation", 453., (853., 232.), Some((773., 304.))),
+    ("role-menu", 453., (725., 101.), None),
+    ("transfer", 453., (725., 101.), Some((725., 141.))),
+    ("member-menu", 453., (853., 101.), None),
+    ("remove", 453., (853., 101.), Some((773., 141.))),
+    ("cancel-invitation", 453., (853., 215.), Some((773., 287.))),
 ];
 const TEAMS_CONTOSO_TAB: Point = (435., 110.);
 const TEAMS_ADVANCED: Point = (275., 478.);
