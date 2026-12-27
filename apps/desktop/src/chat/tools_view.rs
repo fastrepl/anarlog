@@ -1102,13 +1102,16 @@ impl ChatView {
     }
 
     pub(super) fn narrow(&self, window: &Window) -> bool {
+        self.panel_width(window) < NARROW_PANEL
+    }
+
+    pub(super) fn panel_width(&self, window: &Window) -> f32 {
         let docked = self.docked_width(window);
-        let width = if docked > 0. {
+        if docked > 0. {
             docked
         } else {
             f32::from(self.panel_bounds.get().size.width)
-        };
-        width < NARROW_PANEL
+        }
     }
 
     fn takes_summary_edit(&self, session: &str, summary: &str, cx: &App) -> bool {

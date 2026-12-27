@@ -21,6 +21,12 @@ Linear project: https://linear.app/fastrepl-inc/project/anarlog-mobile-3ccc6cca3
 - Pinned bottom: large "Start listening" pill in desktop's gold Record fill with a microphone icon, the same in light and dark. The list fades out beneath it. Starts a new session and opens the note screen in listening mode.
 - Empty: "No meetings yet" with a line pointing at Start listening. A failed load shows Retry in the same place.
 
+## Search and rename
+
+- One solid panel in desktop's search and dialog style, with no glass: Search hangs from the top of the screen, and Rename note sits above the keyboard. Pull the handle or the header down to close, or use Cancel, a tap outside, or Android back.
+- Search: the field with Clear and Cancel, monospaced uppercase group headings, and the same rows as Home. Clear empties the query and keeps the keyboard.
+- Rename: a centered Geist Mono title, a pill field that darkens its border when focused, then Cancel (outline) and Rename (filled) side by side. Pulling down springs back while the title has unsaved edits or is saving.
+
 ## Note — session detail (`note.svg`)
 
 - Header: flat muted back arrow (left) and overflow menu (right). Below them, desktop's large editable title, which wraps up to three lines, then the note body.

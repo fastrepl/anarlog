@@ -9978,6 +9978,86 @@ msgstr "Remover template dos favoritos"
 msgid "Choose custom color"
 msgstr "Escolher cor personalizada"
 
+#: src/workspace/format_examples.rs
+msgid "Improve summary format"
+msgstr "Melhorar formato do resumo"
+
+#: src/workspace/format_examples.rs
+msgid "Attach up to three past summaries you like. Anarlog will learn how you prefer meeting notes to be structured and written."
+msgstr "Anexe até três resumos anteriores de que você goste. O Anarlog vai aprender como você prefere que as notas de reunião sejam estruturadas e escritas."
+
+#: src/workspace/format_examples.rs
+msgid "Improve format sends these examples to {provider}, the provider you use for summaries. Model: {model}."
+msgstr "Ao clicar em Melhorar formato, estes exemplos são enviados para {provider}, o provedor que você usa para resumos. Modelo: {model}."
+
+#: src/workspace/format_examples.rs
+msgid "Examples are not added to your notes or templates."
+msgstr "Os exemplos não são adicionados às suas notas nem aos seus templates."
+
+#: src/workspace/format_examples.rs
+msgid "Choose an AI model before generating a format."
+msgstr "Escolha um modelo de IA antes de gerar um formato."
+
+#: src/workspace/format_examples.rs
+msgid "Example summary {number}"
+msgstr "Resumo de exemplo {number}"
+
+#: src/workspace/format_examples.rs
+msgid "Remove example {number}"
+msgstr "Remover exemplo {number}"
+
+#: src/workspace/format_examples.rs
+msgid "Paste a past summary you like..."
+msgstr "Cole um resumo anterior de que você goste..."
+
+#: src/workspace/format_examples.rs
+msgid "Add example"
+msgstr "Adicionar exemplo"
+
+#: src/workspace/format_examples.rs
+msgid "Attach Markdown or text"
+msgstr "Anexar Markdown ou texto"
+
+#: src/workspace/format_examples.rs
+msgid "Improve format"
+msgstr "Melhorar formato"
+
+#: src/workspace/format_examples.rs
+msgid "You can use up to three example summaries."
+msgstr "Você pode usar até três resumos de exemplo."
+
+#: src/workspace/format_examples.rs
+msgid "Examples must be Markdown or plain text files."
+msgstr "Os exemplos devem ser arquivos Markdown ou de texto simples."
+
+#: src/workspace/format_examples.rs
+msgid "Each example must be 12,000 characters or fewer."
+msgstr "Cada exemplo deve ter no máximo 12.000 caracteres."
+
+#: src/workspace/format_examples.rs
+msgid "Could not read any text in that file."
+msgstr "Não foi possível ler nenhum texto nesse arquivo."
+
+#: src/workspace/format_examples.rs
+msgid "The model did not return a usable format. Try again."
+msgstr "O modelo não retornou um formato utilizável. Tente de novo."
+
+#: src/workspace/format_examples.rs
+msgid "Improving the format took too long. Try again."
+msgstr "A melhoria do formato demorou demais. Tente de novo."
+
+#: src/workspace/format_examples.rs
+msgid "Your summary provider or model changed. Check where your examples will go, then try again."
+msgstr "Seu provedor ou modelo de resumos mudou. Confira para onde seus exemplos serão enviados e tente de novo."
+
+#: src/workspace/templates_view.rs
+msgid "New format from your examples. It is not used until you save it."
+msgstr "Novo formato criado a partir dos seus exemplos. Ele só será usado depois que você salvar."
+
+#: src/workspace/templates_view.rs
+msgid "Restore previous format"
+msgstr "Restaurar formato anterior"
+
 #: src/platform/permissions.rs
 msgid "Allow calendar access in System Settings"
 msgstr "Permita o acesso ao calendário nos Ajustes do Sistema"

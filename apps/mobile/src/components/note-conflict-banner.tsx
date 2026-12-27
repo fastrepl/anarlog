@@ -104,7 +104,7 @@ const useStyles = createStyleHook((Colors) => ({
   error: {
     marginTop: Spacing.xs,
     ...Typography.caption,
-    color: Colors.destructive,
+    color: Colors.alertForeground,
   },
   actions: {
     flexDirection: "row",

@@ -114,6 +114,7 @@ pub struct TemplatesView {
     runtime: RuntimeHandle,
     library: Arc<Library>,
     selected: Option<Selection>,
+    created: Option<Arc<str>>,
     search: Entity<TextInput>,
     sort: Sort,
     menu: Option<Menu>,
@@ -217,6 +218,7 @@ impl TemplatesView {
             runtime,
             library: Arc::default(),
             selected: None,
+            created: None,
             search,
             sort: Sort::default(),
             menu: None,
@@ -869,6 +871,7 @@ impl TemplatesView {
 
     pub(super) fn select(&mut self, selection: Selection, cx: &mut Context<Self>) {
         self.selected = Some(selection);
+        self.created = None;
         self.menu = None;
         self.sync_form(cx);
         cx.notify();
@@ -923,7 +926,13 @@ impl TemplatesView {
             self.notify_pro(cx);
             return;
         }
-        let reply = templates::create(&self.runtime);
+        let default_title = crate::i18n::t_resolved("New template", cx);
+        let title = if default_title.locale == crate::i18n::SOURCE_LOCALE {
+            "New Template"
+        } else {
+            default_title.text
+        };
+        let reply = templates::create(&self.runtime, title);
         self.run(
             reply,
             |this, id, cx| {
@@ -935,7 +944,8 @@ impl TemplatesView {
                         ("target_count", serde_json::json!(0)),
                     ],
                 );
-                this.select(Selection::Mine(id), cx);
+                this.select(Selection::Mine(id.clone()), cx);
+                this.created = Some(id);
             },
             cx,
         );
@@ -1453,6 +1463,8 @@ impl TemplatesView {
             .use_keyed_state(key.clone(), cx, |_, cx| cx.focus_handle().tab_stop(true))
             .read(cx)
             .clone();
+        let created = context_id.is_some() && context_id == self.created;
+        let view = cx.weak_entity();
         list::list_row(key, label, selected, subtitle.is_some(), colors)
             .relative()
             .px(px(7.))
@@ -1462,6 +1474,17 @@ impl TemplatesView {
             .track_focus(&focus)
             .focus_visible(move |style| style.border_color(colors.ring))
             .children(self.revealed(&[focus], &self.list_scroll, cx))
+            .when(created, |row| {
+                row.child(list::scroll_into_view(
+                    self.list_scroll.clone(),
+                    move |cx| {
+                        let _ = view.update(cx, |this, cx| {
+                            this.created = None;
+                            cx.notify();
+                        });
+                    },
+                ))
+            })
             .on_click(
                 cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                     if !event.is_keyboard() {
@@ -2578,7 +2601,14 @@ mod tests {
         .unwrap();
         block_on(ready.receive()).unwrap();
         cx.update(crate::application::toasts::install);
-        let create = || block_on(templates::create(&runtime).unwrap().receive()).unwrap();
+        let create = || {
+            block_on(
+                templates::create(&runtime, "New Template")
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
         let (first, second) = (create(), create());
         let sql = |sql: &'static str, params: Vec<serde_json::Value>| {
             let reply = runtime
@@ -2623,7 +2653,12 @@ mod tests {
         })
         .unwrap();
         block_on(ready.receive()).unwrap();
-        let id = block_on(templates::create(&runtime).unwrap().receive()).unwrap();
+        let id = block_on(
+            templates::create(&runtime, "New Template")
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
         let sql = |sql: &'static str, params: Vec<serde_json::Value>| {
             let reply = runtime
                 .submit(move |services| async move {
@@ -2701,7 +2736,12 @@ mod tests {
         })
         .unwrap();
         block_on(ready.receive()).unwrap();
-        let id = block_on(templates::create(&runtime).unwrap().receive()).unwrap();
+        let id = block_on(
+            templates::create(&runtime, "New Template")
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
         let sql = |sql: &'static str| {
             let id = id.clone();
             let reply = runtime
@@ -2989,7 +3029,12 @@ mod tests {
         })
         .unwrap();
         block_on(ready.receive()).unwrap();
-        block_on(templates::create(&runtime).unwrap().receive()).unwrap();
+        block_on(
+            templates::create(&runtime, "New Template")
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
         let view_runtime = runtime.clone();
         let window = TestA11yWindow::open(
             gpui::size(px(275.), px(900.)),
@@ -3029,7 +3074,12 @@ mod tests {
 
         let directory = tempfile::tempdir().unwrap();
         let (runtime, workspace, _, cx) = shortcut_workspace(cx, directory.path());
-        let id = block_on(templates::create(&runtime).unwrap().receive()).unwrap();
+        let id = block_on(
+            templates::create(&runtime, "New Template")
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
         let view = workspace.update(cx, |workspace, cx| {
             workspace.open_route(Route::Templates, false, cx);
             workspace.templates.clone()
