@@ -9056,6 +9056,11 @@ mod tests {
         seed(
             &fixture,
             vec![
+                ("current_stt_provider", json!("custom")),
+                (
+                    "current_stt_model",
+                    json!("team-whisper-large-v3-turbo-swedish-2026-12-01"),
+                ),
                 ("current_llm_provider", json!("custom")),
                 (
                     "current_llm_model",
@@ -9067,6 +9072,9 @@ mod tests {
         let services = fixture.services.clone();
         let (view, cx) = cx.add_window_view(|_, cx| ProviderView::new(services, cx));
         cx.simulate_resize(gpui::size(px(240.), px(2000.)));
+        crate::test_support::wait_until(cx.executor(), "the saved models", || {
+            view.read_with(cx, |view, _| view.snapshot.is_some())
+        });
         for kind in [ProviderKind::Stt, ProviderKind::Llm] {
             view.update(cx, |view, cx| view.select_kind(kind, cx));
             draw_until(cx, "model-select");
