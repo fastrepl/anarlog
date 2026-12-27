@@ -455,7 +455,7 @@ impl Render for DeviceApproval {
                     div()
                         .text_xs()
                         .line_height(px(16.))
-                        .text_color(colors.destructive)
+                        .text_color(colors.alert_foreground)
                         .child(error)
                 }))
                 .child(div().flex().justify_end().gap_2().children(buttons))

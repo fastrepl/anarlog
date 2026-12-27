@@ -848,7 +848,7 @@ impl DevelopersView {
                     .mt_1()
                     .text_xs()
                     .line_height(px(16.))
-                    .text_color(colors.destructive)
+                    .text_color(colors.alert_foreground)
                     .child(i18n::tf(
                         "Could not check the CLI: {0}",
                         &[("0", error)],
@@ -1132,7 +1132,7 @@ impl DevelopersView {
                         .mt_2()
                         .text_xs()
                         .line_height(px(16.))
-                        .text_color(colors.destructive)
+                        .text_color(colors.alert_foreground)
                         .child(error),
                 )
             })

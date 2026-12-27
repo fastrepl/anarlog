@@ -1474,7 +1474,12 @@ impl Render for PreferencesView {
                 }
             }))
             .when_some(self.status.clone(), |view, status| {
-                view.child(div().text_sm().text_color(colors.destructive).child(status))
+                view.child(
+                    div()
+                        .text_sm()
+                        .text_color(colors.alert_foreground)
+                        .child(status),
+                )
             })
             .child(page)
     }

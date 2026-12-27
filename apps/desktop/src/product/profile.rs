@@ -462,13 +462,9 @@ impl Render for ProfileCard {
                         .items_center()
                         .gap_3()
                         .child(
-                            div()
-                                .text_sm()
-                                .text_color(colors.destructive)
-                                .child(crate::i18n::t(
-                                    "Couldn't save your profile. Try again.",
-                                    cx,
-                                )),
+                            div().text_sm().text_color(colors.alert_foreground).child(
+                                crate::i18n::t("Couldn't save your profile. Try again.", cx),
+                            ),
                         )
                         .child(crate::i18n::locale_scope(
                             "locale:profile-retry",

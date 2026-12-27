@@ -1098,7 +1098,7 @@ ButtonVariant::Primary,
         };
         let body = match result {
             Err(error) => text_xs(div())
-                .text_color(colors.destructive)
+                .text_color(colors.alert_foreground)
                 .child(error.clone())
                 .into_any_element(),
             Ok(outcome) => {
