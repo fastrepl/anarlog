@@ -1816,7 +1816,7 @@ msgstr "Loo „{folderName}”"
 
 #: src/session/components/note-input/create-brief-suggestion.tsx
 msgid "Create a brief to prepare this meeting"
-msgstr "Selleks koosolekuks valmistumiseks looge lühiülevaade"
+msgstr "Looge selleks koosolekuks lühiülevaade"
 
 #: src/settings/general/e2ee-setup.tsx
 msgid "Create a recovery key"

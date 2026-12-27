@@ -1824,7 +1824,7 @@ msgstr "Sukurti „{folderName}“"
 
 #: src/session/components/note-input/create-brief-suggestion.tsx
 msgid "Create a brief to prepare this meeting"
-msgstr "Sukurkite apžvalgą, kad pasiruoštumėte šiam susitikimui"
+msgstr "Sukurkite apžvalgą šiam susitikimui"
 
 #: src/settings/general/e2ee-setup.tsx
 msgid "Create a recovery key"
@@ -1895,7 +1895,7 @@ msgstr "Dabartinis"
 #: src/settings/general/audio-settings.tsx
 #: src/templates/auto-form.tsx
 msgid "Current default"
-msgstr "Dabartinis numatytasis"
+msgstr "Esamas numatytasis"
 
 #: src/settings/team/index.tsx
 msgid "Current domain"
@@ -4018,7 +4018,7 @@ msgstr "Prisegti"
 
 #: src/product/navigation.rs
 msgid "Plan and billing"
-msgstr "Planas ir atsiskaitymas"
+msgstr "Planas ir mokėjimai"
 
 #: src/settings/general/billing.tsx
 msgid "Plan limits"
@@ -4120,7 +4120,7 @@ msgstr "Privatumas"
 
 #: src/product/pages.rs
 msgid "Privacy and data"
-msgstr "Privatumas ir duomenys"
+msgstr "Privatumas, duomenys"
 
 #: src/settings/ai/stt/select.tsx
 msgid "Pro"
@@ -4745,7 +4745,7 @@ msgstr "Pasirinkite arba įveskite, kad pridėtumėte kalbėtoją"
 
 #: src/settings/general/timezone.tsx
 msgid "Select timezone"
-msgstr "Pasirinkite laiko juostą"
+msgstr "Pasirinkite juostą"
 
 #: src/session-sharing/delivery-panel.tsx
 msgid "Send"
@@ -6622,7 +6622,7 @@ msgstr "Aktyvus laukas pasikeitė. Nukopijuokite paskutinį diktavimą skiltyje 
 
 #: src/dictation/mod.rs
 msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
-msgstr "Prieš diktuodami įjunkite mikrofono leidimą skiltyje Nustatymai > Privatumas ir duomenys > Sistemos leidimai."
+msgstr "Prieš diktuodami įjunkite mikrofono leidimą skiltyje Nustatymai > Privatumas, duomenys > Sistemos leidimai."
 
 #: src/dictation/overlay.rs
 msgid "Press {key} to finish"

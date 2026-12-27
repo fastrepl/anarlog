@@ -1895,7 +1895,7 @@ msgstr "Pašreizējais"
 #: src/settings/general/audio-settings.tsx
 #: src/templates/auto-form.tsx
 msgid "Current default"
-msgstr "Pašreizējais noklusējums"
+msgstr "Esošais noklusējums"
 
 #: src/settings/team/index.tsx
 msgid "Current domain"
