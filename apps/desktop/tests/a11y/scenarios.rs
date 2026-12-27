@@ -747,6 +747,77 @@ fn escape_closes_a_folder_menu_before_the_chat_and_leaves_the_sidebar() {
 }
 
 #[test]
+fn folder_actions_are_chosen_from_the_keyboard_and_return_focus() {
+    let app = Harness::start();
+    let press = |keys: &[&'static str]| {
+        for key in keys {
+            app.key_press(key);
+        }
+        let tree = app.tree();
+        (tree.focused().role(), tree.focused().label().to_owned())
+    };
+    let open_menu = || {
+        let actions = app
+            .tree()
+            .find(Role::List, "Folders")
+            .find(Role::Button, "Research")
+            .find(Role::Button, "Folder actions")
+            .id;
+        app.focus(actions);
+        assert_eq!(press(&["enter"]), (Role::Menu, "Folder actions".into()));
+    };
+    let button = (Role::Button, "Folder actions".to_owned());
+    let settings = (Role::MenuItem, "Folder settings".to_owned());
+    let delete = (Role::MenuItem, "Delete folder".to_owned());
+    let closed = || app.tree().try_find(Role::Menu, "Folder actions").is_none();
+
+    app.open(Route::Folders);
+    open_menu();
+    assert_eq!(press(&["enter"]).0, Role::Menu, "nothing is preselected");
+    assert_eq!(press(&["down"]), settings);
+    assert_eq!(press(&["down"]), delete);
+    assert_eq!(press(&["down"]), settings);
+    assert_eq!(press(&["up"]), delete);
+    assert_eq!(press(&["escape"]), button);
+    assert!(closed());
+    assert!(app.tree().try_find(Role::Dialog, "").is_none());
+
+    open_menu();
+    assert_eq!(press(&["shift-tab"]), (Role::Button, "Research".into()));
+    assert!(closed());
+
+    open_menu();
+    assert_eq!(press(&["down", "enter"]), button);
+    assert!(closed());
+    app.until("the folder's settings", |tree| {
+        tree.all()
+            .iter()
+            .any(|node| node.role() == Role::TextInput && node.value() == Some("Research"))
+            .then_some(())
+    });
+
+    open_menu();
+    press(&["up", "enter", "enter"]);
+    app.tree().find(Role::Dialog, "");
+    app.key_press("escape");
+    assert!(app.tree().try_find(Role::Dialog, "").is_none());
+    app.tree()
+        .find(Role::List, "Folders")
+        .find(Role::Button, "Research");
+
+    app.open(Route::Home);
+    show_sidebar(&app);
+    open_menu();
+    assert_eq!(press(&["escape"]), button);
+    open_menu();
+    assert_eq!(press(&["shift-tab"]), (Role::Button, "Research".into()));
+    assert!(closed());
+    open_menu();
+    press(&["down", "enter"]);
+    assert_eq!(current_route(&app), Route::Folder("f-research".into()));
+}
+
+#[test]
 fn closing_the_sidebar_from_the_keyboard_drops_its_folder_menu() {
     let app = Harness::start();
     show_sidebar(&app);
@@ -4674,6 +4745,60 @@ fn contacts_announces_each_load_failure_until_that_load_recovers() {
 }
 
 #[test]
+fn a_failed_library_watch_is_announced_without_database_text_and_recovers() {
+    use desktop_gpui::i18n;
+
+    let app = Harness::start();
+    app.app.update(|cx| i18n::set_locale("ko", cx));
+    app.open(Route::Home);
+    let sql = |statement: &'static str| {
+        let reply = app
+            .runtime
+            .submit(move |services| async move {
+                sqlx::raw_sql(statement)
+                    .execute(services.db.pool())
+                    .await
+                    .map_err(|error| {
+                        desktop_runtime::ServiceError::Failed(error.to_string().into())
+                    })?;
+                Ok(())
+            })
+            .unwrap();
+        futures::executor::block_on(reply.receive()).unwrap();
+    };
+    let notice = format!(
+        "{} · {}",
+        i18n::t_for("ko", "Library"),
+        i18n::t_for("ko", "Something went wrong")
+    );
+
+    sql(
+        "ALTER TABLE session_participants RENAME TO session_participants_gone;
+         UPDATE sessions SET title = 'Renamed while failing' WHERE id = 's-standup';",
+    );
+    app.until("the library failure", |tree| {
+        assert!(
+            !tree.outline().contains("session_participants"),
+            "{}",
+            tree.outline()
+        );
+        tree.try_find(Role::Alert, &notice).map(|alert| {
+            assert_eq!(alert.effective_language(), Some("ko"));
+        })
+    });
+
+    sql(
+        "ALTER TABLE session_participants_gone RENAME TO session_participants;
+         UPDATE sessions SET title = 'Renamed after recovery' WHERE id = 's-standup';",
+    );
+    app.until("the recovered library", |tree| {
+        (tree.outline().contains("Renamed after recovery")
+            && tree.try_find(Role::Alert, &notice).is_none())
+        .then_some(())
+    });
+}
+
+#[test]
 fn open_note_dialog_is_a_dialog_whose_highlight_is_read() {
     let app = Harness::start();
     app.keys(&[if cfg!(target_os = "macos") {
@@ -6554,4 +6679,121 @@ fn a_new_template_is_named_in_the_display_language_and_scrolled_into_the_list() 
 
     pin_language(&app, "en");
     app.tree().find(Role::Button, title);
+}
+
+#[test]
+fn a_press_on_a_covered_settings_control_never_reaches_what_covers_it() {
+    use desktop_gpui::product::account::{self, Account, User};
+
+    let app = Harness::start();
+    pin_language(&app, "en");
+    app.app.update(|cx| {
+        account::set(
+            Account {
+                user: Some(User {
+                    id: "user-covered".into(),
+                    email: Some("alex@acme.invalid".into()),
+                    created_at: None,
+                }),
+                ..Account::default()
+            },
+            cx,
+        )
+    });
+    let covered = |target: &str, front: Role, label: Option<&str>| {
+        let tree = app.tree();
+        let fronts = tree
+            .root()
+            .items(front)
+            .into_iter()
+            .filter(|node| !node.disabled() && label.is_none_or(|label| node.label() == label))
+            .filter_map(|node| node.raw().bounds())
+            .collect::<Vec<_>>();
+        let menu = tree
+            .root()
+            .items(Role::ListBox)
+            .pop()
+            .and_then(|menu| menu.raw().bounds());
+        tree.root()
+            .items(Role::Button)
+            .into_iter()
+            .filter(|node| node.label() == target)
+            .find(|node| {
+                let at = node.raw().bounds().unwrap();
+                let (x, y) = ((at.x0 + at.x1) / 2., (at.y0 + at.y1) / 2.);
+                let over = |b: &gpui::accesskit::Rect| {
+                    b.x0 + 4. < x && x < b.x1 - 4. && b.y0 + 4. < y && y < b.y1 - 4.
+                };
+                fronts.iter().any(over) && menu.as_ref().is_none_or(over)
+            })
+            .map(|node| node.id)
+    };
+
+    app.open(Route::Settings("profile".into()));
+    app.press(app.tree().find(Role::Button, "Sign out").id);
+    let edit = (0..40)
+        .find_map(|step| {
+            resize(&app, 500., 500. + step as f32 * 6.);
+            covered(
+                "alex@acme.invalid, Edit",
+                Role::CheckBox,
+                Some("Also remove this device's recovery key. You'll need it, or another signed-in device, to sync again."),
+            )
+        })
+        .expect("Edit behind the sign-out dialog's checkbox");
+    app.press(edit);
+    let tree = app.tree();
+    let dialog = tree.find(Role::Dialog, "Sign out of Anarlog?");
+    assert_eq!(
+        dialog.items(Role::CheckBox)[0].toggled(),
+        Some(gpui::Toggled::False)
+    );
+    app.press(dialog.find(Role::Button, "Cancel").id);
+
+    app.open(Route::Settings("notifications".into()));
+    let picker = |label: &str| {
+        let tree = app.tree();
+        let picker = tree.find(Role::ComboBox, label);
+        (
+            picker.id,
+            picker.value().map(str::to_owned),
+            picker.expanded(),
+        )
+    };
+    app.press(picker("Select sound").0);
+    let open = picker("Select sound");
+    assert_eq!(open.2, Some(true));
+    let advanced = (0..40)
+        .find_map(|step| {
+            resize(&app, 500., 700. + step as f32 * 10.);
+            covered("Advanced", Role::ListBoxOption, None)
+        })
+        .expect("Advanced behind the open sound menu");
+    app.press(advanced);
+    assert_eq!(picker("Select sound"), open);
+    app.keys(&["escape"]);
+    app.press(app.tree().find(Role::Button, "Advanced").id);
+    assert_eq!(
+        app.tree().find(Role::Button, "Advanced").expanded(),
+        Some(true)
+    );
+
+    app.open(Route::Settings("intelligence".into()));
+    app.press(picker("Default model").0);
+    let open = picker("Default model");
+    assert_eq!(open.2, Some(true));
+    let base_url = (0..40)
+        .find_map(|step| {
+            resize(&app, 910., 500. + step as f32 * 10.);
+            covered("Base URL", Role::ListBoxOption, None)
+        })
+        .expect("Base URL behind the open model menu");
+    app.press(base_url);
+    assert_eq!(picker("Default model"), open);
+    app.keys(&["escape"]);
+    app.press(app.tree().find(Role::Button, "Base URL").id);
+    assert_eq!(
+        app.tree().find(Role::Button, "Base URL").expanded(),
+        Some(true)
+    );
 }

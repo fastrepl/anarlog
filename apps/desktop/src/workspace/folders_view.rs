@@ -85,6 +85,9 @@ pub struct FoldersView {
     reading_notes: bool,
     expanded: std::collections::HashSet<Arc<str>>,
     folder_menu: Option<(Point<Pixels>, Arc<str>)>,
+    menu_index: Option<usize>,
+    menu_focus: FocusHandle,
+    return_focus: Option<FocusHandle>,
     selected: Option<Arc<str>>,
     route: Option<Arc<str>>,
     title_bar: Option<AnyView>,
@@ -153,6 +156,9 @@ impl FoldersView {
             reading_notes: false,
             expanded: std::collections::HashSet::new(),
             folder_menu: None,
+            menu_index: None,
+            menu_focus: cx.focus_handle(),
+            return_focus: None,
             selected: None,
             route: None,
             title_bar: None,
@@ -946,6 +952,9 @@ impl FoldersView {
             move |this, index, window, cx| this.choose_from_menu(chosen, index, in_nav, window, cx),
         ) {
             self.folder_menu = Some((position, path));
+            self.menu_index = None;
+            self.return_focus = window.focused(cx);
+            self.menu_focus.focus(window, cx);
         }
         cx.notify();
     }
@@ -958,10 +967,45 @@ impl FoldersView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.dismiss_folder_menu(window, cx);
         self.choose_folder_action(path, index, in_nav, cx);
         if self.dialog.is_some() {
             self.dialog_focus.focus(window, cx);
         }
+    }
+
+    fn menu_key(
+        &mut self,
+        event: &KeyDownEvent,
+        in_nav: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event.keystroke.key.as_str() {
+            "tab" => {
+                self.dismiss_folder_menu(window, cx);
+                return;
+            }
+            _ if event.keystroke.modifiers.modified() => return,
+            "escape" => {
+                self.dismiss_folder_menu(window, cx);
+            }
+            key @ ("up" | "down") => {
+                let items = folder_menu_items(cx);
+                let enabled = (0..items.len())
+                    .filter(|index| !items[*index].disabled)
+                    .collect::<Vec<_>>();
+                self.menu_index = list::step_menu(self.menu_index, &enabled, key == "down");
+            }
+            "enter" => {
+                if let Some(((_, path), index)) = self.folder_menu.clone().zip(self.menu_index) {
+                    self.choose_from_menu(path, index, in_nav, window, cx);
+                }
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
+        cx.notify();
     }
 
     fn choose_folder_action(
@@ -971,7 +1015,6 @@ impl FoldersView {
         in_nav: bool,
         cx: &mut Context<Self>,
     ) {
-        self.folder_menu = None;
         match (index, self.library.ids.get(&path).cloned()) {
             (0, Some(id)) if !in_nav => cx.emit(FoldersEvent::Navigate(Route::Folder(id))),
             (0, _) => {
@@ -1163,12 +1206,6 @@ impl FoldersView {
                             let open = match event.keystroke.key.as_str() {
                                 "right" => true,
                                 "left" => false,
-                                "escape" if this.folder_menu.is_some() => {
-                                    this.folder_menu = None;
-                                    cx.stop_propagation();
-                                    cx.notify();
-                                    return;
-                                }
                                 _ => return,
                             };
                             cx.stop_propagation();
@@ -1259,18 +1296,27 @@ impl FoldersView {
             })
             .collect::<Vec<_>>();
         if let Some((position, path)) = self.folder_menu.clone() {
+            let actions = crate::i18n::t_resolved("Folder actions", cx);
             elements.push(
-                list::drawn_context_menu(
-                    "folder-context-menu",
+                list::drawn_menu(
+                    div()
+                        .id("folder-context-menu")
+                        .aria_label(actions.text)
+                        .a11y_language(actions.locale)
+                        .track_focus(&self.menu_focus)
+                        .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                            this.menu_key(event, in_nav, window, cx)
+                        }))
+                        .when(!in_nav, |menu| menu.on_key_down(step_focus)),
                     position,
                     folder_menu_items(cx),
+                    self.menu_index,
                     colors,
                     cx.listener(move |this, index: &usize, window, cx| {
                         this.choose_from_menu(path.clone(), *index, in_nav, window, cx)
                     }),
-                    cx.listener(|this, _: &(), _, cx| {
-                        this.folder_menu = None;
-                        cx.notify();
+                    cx.listener(|this, _: &(), window, cx| {
+                        this.dismiss_folder_menu(window, cx);
                     }),
                 )
                 .into_any_element(),
@@ -1730,6 +1776,15 @@ impl FoldersView {
 
     pub(super) fn creating(&self) -> bool {
         matches!(self.dialog, Some(Dialog::Create { .. }))
+    }
+
+    fn dismiss_folder_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.menu_focus.is_focused(window)
+            && let Some(focus) = self.return_focus.take()
+        {
+            focus.focus(window, cx);
+        }
+        self.close_folder_menu(cx);
     }
 
     pub(super) fn close_folder_menu(&mut self, cx: &mut Context<Self>) -> bool {
