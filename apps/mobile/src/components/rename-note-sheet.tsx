@@ -61,9 +61,7 @@ export function RenameNoteSheet({
       }
       onClose={close}
       placement="bottom"
-      swipeToClose={
-        !rename.isPending && renamedTitle(title, session.title) === null
-      }
+      swipeToClose={!rename.isPending && title === session.title}
     >
       <ScrollView
         bounces={false}
