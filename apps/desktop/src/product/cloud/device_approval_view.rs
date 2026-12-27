@@ -85,6 +85,10 @@ fn update(cx: &mut App, update: impl FnOnce(&mut DeviceApproval, &mut Context<De
 }
 
 impl DeviceApproval {
+    pub fn is_open(&self) -> bool {
+        self.prompt.is_some()
+    }
+
     pub fn set_clock(&mut self, use_24_hour_time: bool, timezone: Option<Tz>) {
         self.use_24_hour_time = use_24_hour_time;
         self.timezone = timezone;
