@@ -4631,6 +4631,60 @@ fn contacts_list_people_and_open_a_named_profile() {
 }
 
 #[test]
+fn escape_closes_a_right_click_menu_before_leaving_contacts_or_automations() {
+    let app = Harness::start();
+    let open_menus = || app.tree().root().items(Role::Menu).len();
+    let search = || {
+        let tree = app.tree();
+        let input = tree.root().items(Role::TextInput)[0];
+        (input.id, input.value().map(str::to_owned))
+    };
+    for (route, row, action) in [
+        (Route::Contacts, "Fabrikam Studio", "Delete Organization"),
+        (Route::Automations, "Post standup recaps, Enabled", "Delete"),
+    ] {
+        app.open(route.clone());
+        let right_click = || {
+            let bounds = app.tree().find(Role::Button, row).raw().bounds().unwrap();
+            app.right_click(center(bounds));
+            app.tree().find(Role::MenuItem, action);
+        };
+
+        right_click();
+        app.key_press("escape");
+        assert_eq!(open_menus(), 0, "{row}");
+        assert_eq!(current_route(&app), route);
+        app.key_press("escape");
+        assert_ne!(current_route(&app), route);
+        app.open(route.clone());
+
+        app.focus(search().0);
+        app.keys(&["s", "t"]);
+        let typed = search();
+        assert_eq!(typed.1.as_deref(), Some("st"));
+        right_click();
+        app.key_press("escape");
+        assert_eq!(open_menus(), 0, "{row}");
+        assert_eq!(current_route(&app), route);
+        assert_eq!(search(), typed, "the menu's Escape leaves the search alone");
+        assert_eq!(app.tree().focused().id, typed.0);
+
+        right_click();
+        assert_eq!(app.tree().focused().role(), Role::Menu, "{row}");
+        app.key_press("enter");
+        app.key_press("tab");
+        assert_eq!(open_menus(), 0, "{row}");
+        assert_eq!(app.tree().focused().id, typed.0);
+
+        right_click();
+        app.open(Route::Home);
+        app.open(route.clone());
+        assert_eq!(open_menus(), 0, "a menu does not outlive its page");
+        app.tree().find(Role::Button, row);
+    }
+}
+
+#[test]
 fn contacts_announces_each_load_failure_until_that_load_recovers() {
     use desktop_gpui::i18n;
 
