@@ -11,13 +11,19 @@ import { useMicrophonePermission } from "@/audio/microphone-permission";
 import { DancingSticks } from "@/components/dancing-sticks";
 import { IPhoneDeviceFrame } from "@/components/iphone-device-frame";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { IconButton } from "@/components/ui/icon-button";
-import { ControlSize, Radius, Spacing, Typography } from "@/constants/theme";
+import {
+  ControlSize,
+  HEADING_MAX_SCALE,
+  Radius,
+  Spacing,
+  Typography,
+} from "@/constants/theme";
 import {
   dismissActionButtonCard,
   useActionButtonSetup,
 } from "@/quick-actions/action-button-setup";
+import { SettingsHeader } from "@/settings/components";
+import { SettingsMenuGroup } from "@/settings/menu";
 import { createStyleHook, useColors } from "@/settings/theme-provider";
 
 import { AnarlogShortcutsButton } from "../../modules/quick-actions";
@@ -32,29 +38,15 @@ export default function ActionButtonScreen() {
   const microphoneAllowed = permission.data?.granted === true;
   const shortcutRan = setup.data?.shortcutRan === true;
 
-  const handleBack = () => {
+  const handleDone = () => {
+    void dismissActionButtonCard();
     if (router.canGoBack()) router.back();
     else router.replace("/");
   };
 
-  const handleDone = () => {
-    void dismissActionButtonCard();
-    handleBack();
-  };
-
   return (
     <SafeAreaView edges={["top", "left", "right"]} style={styles.safeArea}>
-      <View style={styles.header}>
-        <IconButton
-          accessibilityLabel="Back"
-          icon="back"
-          iconSize={22}
-          onPress={handleBack}
-          variant="glass"
-        />
-        <Text style={styles.headerTitle}>Action Button</Text>
-        <View style={styles.headerSpacer} />
-      </View>
+      <SettingsHeader title="Action Button" />
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={[
@@ -80,14 +72,18 @@ export default function ActionButtonScreen() {
               />
             }
           />
-          <Text style={styles.title}>Start listening in one press</Text>
+        </View>
+        <View style={styles.intro}>
+          <Text accessibilityRole="header" style={styles.title}>
+            Start listening in one press
+          </Text>
           <Text style={styles.description}>
             Your iPhone Action Button can start a new Anarlog recording or stop
             the one already in progress.
           </Text>
         </View>
 
-        <Card style={styles.stepsCard}>
+        <SettingsMenuGroup>
           <SetupStep
             number={1}
             done={microphoneAllowed}
@@ -131,7 +127,7 @@ export default function ActionButtonScreen() {
                 : "Press and hold the Action Button. Anarlog opens and starts listening; press and hold again to stop."
             }
           />
-        </Card>
+        </SettingsMenuGroup>
 
         <View style={styles.usage}>
           <Ionicons
@@ -189,7 +185,12 @@ function SetupStep({
             color={Colors.primaryForeground}
           />
         ) : (
-          <Text style={styles.stepNumberLabel}>{number}</Text>
+          <Text
+            maxFontSizeMultiplier={HEADING_MAX_SCALE}
+            style={styles.stepNumberLabel}
+          >
+            {number}
+          </Text>
         )}
       </View>
       <View style={styles.stepCopy}>
@@ -206,47 +207,29 @@ const useStyles = createStyleHook((Colors) => ({
     flex: 1,
     backgroundColor: Colors.background,
   },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: Spacing.lg,
-    paddingVertical: Spacing.md,
-  },
-  headerTitle: {
-    ...Typography.section,
-    color: Colors.ink,
-  },
-  headerSpacer: {
-    width: ControlSize.default,
-    height: ControlSize.default,
-  },
   scroll: {
     flex: 1,
   },
   content: {
-    paddingHorizontal: Spacing.lg,
+    paddingHorizontal: Spacing.md,
+    paddingTop: Spacing.md,
   },
   hero: {
     alignItems: "center",
-    paddingTop: Spacing.lg,
+  },
+  intro: {
+    marginTop: Spacing.lg,
+    marginBottom: Spacing.md,
+    paddingHorizontal: Spacing.md,
+    gap: Spacing.xs,
   },
   title: {
-    marginTop: Spacing.lg,
-    ...Typography.title,
+    ...Typography.section,
     color: Colors.ink,
-    textAlign: "center",
   },
   description: {
-    marginTop: Spacing.sm,
-    ...Typography.body,
+    ...Typography.caption,
     color: Colors.muted,
-    textAlign: "center",
-  },
-  stepsCard: {
-    marginTop: Spacing.xl,
-    padding: Spacing.md,
-    gap: Spacing.md,
   },
   shortcutsButton: {
     height: ControlSize.default,
@@ -254,11 +237,14 @@ const useStyles = createStyleHook((Colors) => ({
     marginTop: Spacing.sm,
   },
   stepAction: {
+    minHeight: ControlSize.default,
     alignSelf: "flex-start",
     marginTop: Spacing.sm,
   },
   step: {
     flexDirection: "row",
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.compact,
     gap: Spacing.sm,
   },
   stepNumber: {
@@ -267,7 +253,7 @@ const useStyles = createStyleHook((Colors) => ({
     alignItems: "center",
     justifyContent: "center",
     borderRadius: Radius.pill,
-    backgroundColor: Colors.accentSurface,
+    backgroundColor: Colors.background,
   },
   stepNumberDone: {
     backgroundColor: Colors.primary,
@@ -280,7 +266,7 @@ const useStyles = createStyleHook((Colors) => ({
     flex: 1,
   },
   stepTitle: {
-    ...Typography.bodyStrong,
+    ...Typography.label,
     color: Colors.ink,
   },
   stepDescription: {
@@ -305,7 +291,7 @@ const useStyles = createStyleHook((Colors) => ({
     right: 0,
     bottom: 0,
     left: 0,
-    paddingHorizontal: Spacing.lg,
+    paddingHorizontal: Spacing.md,
     paddingTop: Spacing.sm,
     backgroundColor: Colors.background,
   },
