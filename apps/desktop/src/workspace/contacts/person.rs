@@ -488,6 +488,7 @@ impl Contacts {
         );
         div()
             .size_full()
+            .min_h_0()
             .flex()
             .flex_col()
             .child(header)
