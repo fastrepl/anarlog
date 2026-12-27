@@ -2,9 +2,9 @@ use std::{future::Future, sync::Arc, time::Duration};
 
 use desktop_runtime::Result;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, Entity, EntityInputHandler, EventEmitter,
-    FocusHandle, Focusable, KeyDownEvent, MouseButton, Render, SharedString, Stateful,
-    Subscription, Task, Window, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
+    KeyDownEvent, MouseButton, Render, SharedString, Stateful, Subscription, Task, Window, div,
+    prelude::*, px,
 };
 use serde_json::json;
 
@@ -1426,7 +1426,10 @@ impl TeamsView {
         };
         let email = panel.invite_email.clone();
         if !email.focus_handle(cx).is_focused(window) && email.read(cx).buffer.marked.is_some() {
-            email.update(cx, |input, cx| input.unmark_text(window, cx));
+            email.update(cx, |input, cx| {
+                input.buffer.unmark();
+                cx.notify();
+            });
         }
     }
 
@@ -4150,7 +4153,8 @@ mod tests {
     fn team_dialogs_keep_the_keyboard_inside_and_return_it_when_they_close() {
         use crate::ui::a11y::TestA11yWindow;
         use gpui::{
-            KeyUpEvent, Keystroke, MouseDownEvent, MouseUpEvent, PlatformInput, Role as Kind,
+            EntityInputHandler, KeyUpEvent, Keystroke, MouseDownEvent, MouseUpEvent, PlatformInput,
+            Role as Kind,
         };
 
         let cloud = Cloud::holding(&["delete_workspace", "create_workspace_invitation"]);
@@ -4299,6 +4303,14 @@ mod tests {
         drop(cloud.take("create_workspace_invitation"));
         window.platform.dispatcher.run_until_parked();
         assert_eq!(focused(), button("Add members"));
+        let failed = window.update_view(|view, _, _| {
+            let panel = view.panel.as_ref().unwrap();
+            panel.dialog_error.is_some()
+        });
+        assert!(
+            failed,
+            "ending a composition hides why the invitation failed"
+        );
         assert_eq!(press("tab"), field);
         assert_eq!(press("tab"), button("Cancel"));
         press("escape");
