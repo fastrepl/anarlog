@@ -13,7 +13,8 @@ export function useOnboarding() {
   const progress = useQuery({
     queryKey,
     queryFn: readOnboardingProgress,
-    retry: false,
+    retry: 2,
+    retryDelay: 250,
     staleTime: Infinity,
   });
   const save = useMutation({
