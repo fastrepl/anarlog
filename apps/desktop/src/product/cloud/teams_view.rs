@@ -1428,7 +1428,7 @@ fn logo_data_url(bytes: &[u8]) -> anyhow::Result<String> {
 
 pub(super) fn button(
     id: impl Into<gpui::ElementId>,
-    label: impl Into<SharedString>,
+    label: i18n::LocalizedText,
     variant: Variant,
     small: bool,
     icon: Option<&'static str>,
@@ -1440,8 +1440,10 @@ pub(super) fn button(
         .when_some(icon, |button, icon| {
             button.icon(icon, if small { 14. } else { 16. })
         })
-        .child(label.into())
+        .label(label.text)
+        .a11y_disabled_language(!enabled, label.locale)
         .disabled(!enabled)
+        .when(enabled, Accessible::a11y_press_when_uncovered)
 }
 
 fn waiting_record<'a>(
@@ -1503,7 +1505,7 @@ fn domain_record(
             .child(
                 button(
                     id,
-                    i18n::t("Copy", cx),
+                    i18n::t_resolved("Copy", cx),
                     Variant::Ghost,
                     true,
                     None,
@@ -1549,7 +1551,7 @@ pub(super) fn spinner(size: f32, color: gpui::Hsla) -> gpui::Svg {
 }
 
 pub(super) fn confirm_dialog(
-    title: impl Into<SharedString>,
+    title: (String, &'static str),
     description: impl Into<SharedString>,
     error: Option<String>,
     confirm: &'static str,
@@ -1568,6 +1570,7 @@ pub(super) fn confirm_dialog(
     list::modal(
         window,
         list::glass_dialog(*colors)
+            .a11y_dialog_language(title.0.clone(), title.1)
             .bg(colors.card)
             .child(
                 div()
@@ -1581,7 +1584,7 @@ pub(super) fn confirm_dialog(
                         div()
                             .line_height(px(20.))
                             .font(crate::ui::theme::heading_font())
-                            .child(title.into()),
+                            .child(title.0),
                     )
                     .when(!description.is_empty(), |view| {
                         view.child(div().w_full().line_height(px(17.7)).child(description))
@@ -1615,7 +1618,7 @@ pub(super) fn confirm_dialog(
                     .gap_2()
                     .child(
                         list::dialog_button("dialog-cancel", cancel.text, false, *colors)
-                            .a11y_language(cancel.locale)
+                            .a11y_disabled_language(pending, cancel.locale)
                             .flex_grow_1()
                             .flex_basis(gpui::relative(0.25))
                             .when(pending, |view| view.opacity(0.5))
@@ -1623,7 +1626,7 @@ pub(super) fn confirm_dialog(
                     )
                     .child(
                         list::dialog_button("dialog-confirm", confirm.text, destructive, *colors)
-                            .a11y_language(confirm.locale)
+                            .a11y_disabled_language(pending, confirm.locale)
                             .flex_grow_1()
                             .flex_basis(gpui::relative(0.25))
                             .when(pending, |view| view.opacity(0.5))
@@ -1749,7 +1752,7 @@ impl TeamsView {
                                             "accept-{}",
                                             invitation.invitation_id
                                         )),
-                                        i18n::t("Accept", cx),
+                                        i18n::t_resolved("Accept", cx),
                                         Variant::Primary,
                                         true,
                                         responding.then_some("product/LoaderCircleIcon.svg"),
@@ -1768,7 +1771,7 @@ impl TeamsView {
                                             "decline-{}",
                                             invitation.invitation_id
                                         )),
-                                        i18n::t("Decline", cx),
+                                        i18n::t_resolved("Decline", cx),
                                         Variant::Ghost,
                                         true,
                                         None,
@@ -1906,7 +1909,7 @@ impl TeamsView {
                     .child(
                         button(
                             "create-workspace",
-                            i18n::t("Create", cx),
+                            i18n::t_resolved("Create", cx),
                             Variant::Primary,
                             true,
                             Some(if self.create_busy {
@@ -1988,6 +1991,7 @@ impl TeamsView {
 
         let billing = caps.manager.then(|| {
             let pending = panel.access.is_none();
+            let loading = i18n::t_resolved("Loading...", cx);
             div()
                 .max_w(px(576.))
                 .flex()
@@ -2025,11 +2029,11 @@ impl TeamsView {
                         button(
                             "team-billing",
                             if pending {
-                                SharedString::from("")
+                                i18n::LocalizedText::english("")
                             } else if caps.paid {
-                                i18n::t_shared("Manage workspace billing", cx)
+                                i18n::t_resolved("Manage workspace billing", cx)
                             } else {
-                                i18n::t_shared("Continue to Pro checkout", cx)
+                                i18n::t_resolved("Continue to Pro checkout", cx)
                             },
                             Variant::Primary,
                             true,
@@ -2038,6 +2042,10 @@ impl TeamsView {
                             !pending && busy.is_none(),
                             colors,
                         )
+                        .when(pending, |view| {
+                            view.a11y_button(loading.text)
+                                .a11y_disabled_language(true, loading.locale)
+                        })
                         .when(!pending && busy.is_none(), |view| {
                             view.on_click(cx.listener(|this, _, _, cx| this.open_billing(cx)))
                         }),
@@ -2078,7 +2086,7 @@ impl TeamsView {
             .child(
                 button(
                     "leave-or-delete-workspace",
-                    i18n::t(
+                    i18n::t_resolved(
                         if primary {
                             "Delete workspace"
                         } else {
@@ -2218,7 +2226,7 @@ impl TeamsView {
                 view.child(
                     button(
                         "add-members",
-                        i18n::t("Add members", cx),
+                        i18n::t_resolved("Add members", cx),
                         Variant::Primary,
                         true,
                         Some("product/PlusIcon.svg"),
@@ -2259,17 +2267,17 @@ impl TeamsView {
                 ))
                 .when(target, |view| {
                     view.child(
-                        button("review-transfer", i18n::t("Review transfer", cx), Variant::Primary, true, None, enabled, colors)
+                        button("review-transfer", i18n::t_resolved("Review transfer", cx), Variant::Primary, true, None, enabled, colors)
                             .when(enabled, |view| view.on_click(cx.listener(|this, _, _, cx| this.open_dialog(Dialog::AcceptTransfer, cx)))),
                     )
                     .child(
-                        button("decline-transfer", i18n::t("Decline", cx), Variant::Outline, true, None, enabled, colors)
+                        button("decline-transfer", i18n::t_resolved("Decline", cx), Variant::Outline, true, None, enabled, colors)
                             .when(enabled, |view| view.on_click(cx.listener(move |this, _, _, cx| this.respond_transfer(&decline, "decline", cx)))),
                     )
                 })
                 .when(!target && owner, |view| {
                     view.child(
-                        button("cancel-transfer", i18n::t("Cancel transfer", cx), Variant::Outline, true, None, enabled, colors)
+                        button("cancel-transfer", i18n::t_resolved("Cancel transfer", cx), Variant::Outline, true, None, enabled, colors)
                             .when(enabled, |view| view.on_click(cx.listener(move |this, _, _, cx| this.respond_transfer(&request, "cancel", cx)))),
                     )
                 })
@@ -2291,7 +2299,7 @@ impl TeamsView {
                 .child(
                     button(
                         "members-retry",
-                        i18n::t("Try again", cx),
+                        i18n::t_resolved("Try again", cx),
                         Variant::Outline,
                         true,
                         None,
@@ -2426,7 +2434,7 @@ impl TeamsView {
                     .child(
                         button(
                             "domains-retry",
-                            i18n::t("Try again", cx),
+                            i18n::t_resolved("Try again", cx),
                             Variant::Outline,
                             true,
                             None,
@@ -2494,7 +2502,7 @@ impl TeamsView {
                                     view.child(
                                         button(
                                             SharedString::from(format!("verify-domain-{name}")),
-                                            i18n::t(
+                                            i18n::t_resolved(
                                                 if record.is_some() { "Check again" } else { "Verify" },
                                                 cx,
                                             ),
@@ -2516,7 +2524,7 @@ impl TeamsView {
                                 .child(
                                     button(
                                         SharedString::from(format!("remove-domain-{name}")),
-                                        i18n::t("Remove", cx),
+                                        i18n::t_resolved("Remove", cx),
                                         Variant::Ghost,
                                         true,
                                         None,
@@ -2545,7 +2553,6 @@ impl TeamsView {
             };
             let typed = !panel.new_domain.read(cx).buffer.text.trim().is_empty();
             let add = typed && idle;
-            let add_domain = i18n::t_resolved("Add domain", cx);
             div()
                 .flex()
                 .flex_col()
@@ -2600,15 +2607,13 @@ impl TeamsView {
                                 .child(
                                     button(
                                         "add-domain",
-                                        add_domain.text,
+                                        i18n::t_resolved("Add domain", cx),
                                         Variant::Outline,
                                         false,
                                         Some("product/PlusIcon.svg"),
                                         add,
                                         colors,
                                     )
-                                    .a11y_button(add_domain.text)
-                                    .a11y_disabled_language(!add, add_domain.locale)
                                     .when(add, |view| {
                                         view.on_click(cx.listener(|this, _, _, cx| this.add_domain(cx)))
                                     }),
@@ -3120,6 +3125,8 @@ impl TeamsView {
             let domain = form.domain.read(cx).buffer.text.trim().to_owned();
             let domain_claim = panel.domain_claim.clone();
             let token = form.scim.read(cx).buffer.text.trim().len();
+            let claim = !domain.is_empty() && busy.is_none();
+            let save_scim = !domain.is_empty() && token >= 32 && busy.is_none();
             let allow_link = form.allow_link;
             let allow_public = form.allow_public;
             let require_sso = form.require_sso;
@@ -3168,8 +3175,9 @@ impl TeamsView {
                                 .gap_2()
                                 .child(div().flex().flex_col().gap_1().text_sm().child(i18n::t("Claim email domain", cx)).child(field(&form.domain, colors)))
                                 .child(div().flex().child(
-                                    button("verify-domain", i18n::t("Verify domain", cx), Variant::Outline, true, None, !domain.is_empty() && busy != Some(Busy::Domain), colors)
-                                        .when(!domain.is_empty() && busy.is_none(), |view| view.on_click(cx.listener(|this, _, _, cx| this.claim_domain(cx)))),
+                                    button("verify-domain", i18n::t_resolved("Verify domain", cx), Variant::Outline, true, None, claim, colors)
+                                        .disabled(domain.is_empty() || busy == Some(Busy::Domain))
+                                        .when(claim, |view| view.on_click(cx.listener(|this, _, _, cx| this.claim_domain(cx)))),
                                 )),
                         )
                         .child(
@@ -3178,11 +3186,11 @@ impl TeamsView {
                                 .flex_col()
                                 .gap_2()
                                 .child(div().flex().flex_col().gap_1().text_sm().child(i18n::t("SCIM bearer token", cx)).child(field(&form.scim, colors)))
-                                .child(div().flex().child({
-                                    let enabled = !domain.is_empty() && token >= 32 && busy != Some(Busy::Scim);
-                                    button("save-scim", i18n::t("Save SCIM token", cx), Variant::Outline, true, None, enabled, colors)
-                                        .when(enabled && busy.is_none(), |view| view.on_click(cx.listener(|this, _, _, cx| this.save_scim(cx))))
-                                })),
+                                .child(div().flex().child(
+                                    button("save-scim", i18n::t_resolved("Save SCIM token", cx), Variant::Outline, true, None, save_scim, colors)
+                                        .disabled(domain.is_empty() || token < 32 || busy == Some(Busy::Scim))
+                                        .when(save_scim, |view| view.on_click(cx.listener(|this, _, _, cx| this.save_scim(cx)))),
+                                )),
                         ),
                 )
                 .when_some(domain_claim, |enterprise, claim| {
@@ -3233,7 +3241,7 @@ impl TeamsView {
                 .child(div().flex().child(
                     button(
                         "save-policies",
-                        i18n::t("Save policies", cx),
+                        i18n::t_resolved("Save policies", cx),
                         Variant::Primary,
                         true,
                         (busy == Some(Busy::Policy)).then_some("product/LoaderCircleIcon.svg"),
@@ -3328,7 +3336,7 @@ impl TeamsView {
                     div().flex().child(
                         button(
                             "save-subdomain",
-                            i18n::t("Save subdomain", cx),
+                            i18n::t_resolved("Save subdomain", cx),
                             Variant::Outline,
                             true,
                             (busy == Some(Busy::Slug)).then_some("product/LoaderCircleIcon.svg"),
@@ -3420,7 +3428,7 @@ impl TeamsView {
             Dialog::Invite => {
                 let email = panel.invite_email.read(cx).buffer.text.trim().is_empty();
                 confirm_dialog(
-                    i18n::t("Add members", cx),
+                    i18n::tf_resolved("Add members", &[], cx),
                     "",
                     error,
                     "Add members",
@@ -3429,9 +3437,12 @@ impl TeamsView {
                     cancel,
                     confirm,
                     Some(
-                        field(&panel.invite_email, colors)
-                            .bg(colors.background)
-                            .into_any_element(),
+                        i18n::locale_scope(
+                            "locale:invite-email",
+                            i18n::SOURCE_LOCALE,
+                            field(&panel.invite_email, colors).bg(colors.background),
+                        )
+                        .into_any_element(),
                     ),
                     window,
                     colors,
@@ -3439,7 +3450,7 @@ impl TeamsView {
                 )
             }
             Dialog::Remove(member) => confirm_dialog(
-                i18n::t("Remove member?", cx),
+                i18n::tf_resolved("Remove member?", &[], cx),
                 i18n::tf(
                     "Remove {0} from {workspaceName}? They will lose access to this workspace.",
                     &[
@@ -3460,7 +3471,7 @@ impl TeamsView {
                 cx,
             ),
             Dialog::CancelInvite(invitation) => confirm_dialog(
-                i18n::t("Cancel invitation?", cx),
+                i18n::tf_resolved("Cancel invitation?", &[], cx),
                 i18n::tf(
                     "Cancel the invitation for {0}? They will no longer be able to join using this invitation.",
                     &[("0", invitation.email.as_ref())],
@@ -3478,7 +3489,7 @@ impl TeamsView {
                 cx,
             ),
             Dialog::Transfer(member) => confirm_dialog(
-                i18n::t("Request ownership transfer?", cx),
+                i18n::tf_resolved("Request ownership transfer?", &[], cx),
                 i18n::tf(
                     "{0} must accept before becoming Primary owner. Until then, ownership and permissions stay the same. After acceptance, you remain an Owner and they can delete the workspace.",
                     &[("0", member.email.as_ref())],
@@ -3496,7 +3507,7 @@ impl TeamsView {
                 cx,
             ),
             Dialog::AcceptTransfer => confirm_dialog(
-                i18n::t("Accept workspace ownership?", cx),
+                i18n::tf_resolved("Accept workspace ownership?", &[], cx),
                 i18n::tf(
                     "You will become the Primary owner of {workspaceName}, with control over its members, billing, and deletion. The current Primary owner will remain an Owner.",
                     &[("workspaceName", name.as_str())],
@@ -3514,7 +3525,7 @@ impl TeamsView {
                 cx,
             ),
             Dialog::Delete => confirm_dialog(
-                i18n::tf(
+                i18n::tf_resolved(
                     "Delete {workspaceName} for everyone?",
                     &[("workspaceName", name.as_str())],
                     cx,
@@ -3535,7 +3546,7 @@ impl TeamsView {
                 cx,
             ),
             Dialog::Leave => confirm_dialog(
-                i18n::tf(
+                i18n::tf_resolved(
                     "Leave {workspaceName}?",
                     &[("workspaceName", name.as_str())],
                     cx,
@@ -3589,11 +3600,16 @@ impl Render for TeamsView {
         };
         let dialog = self.render_dialog(window, &colors, cx);
         div()
-            .flex()
-            .flex_col()
-            .gap_8()
-            .children(self.render_invitations(&colors, cx))
-            .children(content)
+            .child(
+                div()
+                    .id("team-page")
+                    .when(dialog.is_some(), Accessible::a11y_hidden)
+                    .flex()
+                    .flex_col()
+                    .gap_8()
+                    .children(self.render_invitations(&colors, cx))
+                    .children(content),
+            )
             .children(dialog)
     }
 }
@@ -3908,6 +3924,9 @@ mod tests {
                     (Kind::Group, "Join automatically with a work email"),
                     (Kind::TextInput, "Email domain"),
                     (Kind::Button, "Add domain"),
+                    (Kind::Button, "Add members"),
+                    (Kind::Button, "Manage workspace billing"),
+                    (Kind::Button, "Delete workspace"),
                 ],
             );
             window.update_view(|view, _, cx| view.open_dialog(Dialog::Delete, cx));
@@ -3915,12 +3934,107 @@ mod tests {
                 locale,
                 &[(Kind::Button, "Cancel"), (Kind::Button, "Delete workspace")],
             );
+            let (title, title_locale) = i18n::tf_resolved_for(
+                locale,
+                "Delete {workspaceName} for everyone?",
+                &[("workspaceName", "Acme")],
+            );
+            let tree = window.draw_tree();
+            let dialog = tree.find(Kind::Dialog, &title);
+            assert_eq!(dialog.effective_language(), Some(title_locale));
+            let hidden = |mut node: crate::ui::a11y::test_tree::Node| loop {
+                if node.raw().is_hidden() {
+                    break true;
+                }
+                match node.parent() {
+                    Some(parent) => node = parent,
+                    None => break false,
+                }
+            };
+            assert!(!hidden(dialog));
+            assert!(hidden(tree.find(
+                Kind::Button,
+                i18n::t_resolved_for(locale, "Add members").text
+            )));
             window.update_view(|view, _, cx| {
                 if let Some(panel) = &mut view.panel {
                     panel.dialog = None;
                 }
                 cx.notify();
             });
+        }
+    }
+
+    #[test]
+    fn accessibility_presses_reach_a_button_once_and_never_what_covers_it() {
+        use crate::ui::a11y::TestA11yWindow;
+
+        #[derive(Default)]
+        struct Page {
+            covered: bool,
+            disabled: bool,
+            saved: usize,
+            deleted: usize,
+        }
+
+        impl Render for Page {
+            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let colors = theme(window);
+                let enabled = !self.disabled;
+                div()
+                    .size_full()
+                    .child(
+                        button(
+                            "save",
+                            i18n::LocalizedText::english("Save"),
+                            Variant::Primary,
+                            true,
+                            None,
+                            enabled,
+                            &colors,
+                        )
+                        .when(enabled, |view| {
+                            view.on_click(cx.listener(|this, _, _, _| this.saved += 1))
+                        }),
+                    )
+                    .when(self.covered, |view| {
+                        view.child(
+                            div()
+                                .id("delete")
+                                .absolute()
+                                .inset_0()
+                                .occlude()
+                                .on_click(cx.listener(|this, _, _, _| this.deleted += 1)),
+                        )
+                    })
+            }
+        }
+
+        let window = TestA11yWindow::open(
+            gpui::size(px(200.), px(100.)),
+            |cx| cx.set_global(i18n::LocaleState::new("en")),
+            |_, _| Page::default(),
+        );
+        for (covered, disabled, saved) in [
+            (false, false, 1),
+            (true, false, 1),
+            (false, true, 1),
+            (false, false, 2),
+        ] {
+            window.update_view(|page, _, cx| {
+                page.covered = covered;
+                page.disabled = disabled;
+                cx.notify();
+            });
+            let tree = window.draw_tree();
+            let save = tree.find(gpui::Role::Button, "Save");
+            assert_eq!(save.disabled(), disabled);
+            assert_eq!(save.clickable(), !disabled);
+            window.press(save.id);
+            assert_eq!(
+                window.update_view(|page, _, _| (page.saved, page.deleted)),
+                (saved, 0)
+            );
         }
     }
 
