@@ -2758,6 +2758,26 @@ mod tests {
         block_on(runtime.shutdown()).unwrap();
     }
 
+    fn sign_in_with_pro(cx: &mut gpui::App) {
+        use crate::product::account::{Account, Claims, User};
+        account::set(
+            Account {
+                user: Some(User {
+                    id: "user".into(),
+                    email: None,
+                    created_at: None,
+                }),
+                claims: Some(Claims {
+                    entitlements: vec!["hyprnote_pro".into()],
+                    subscription_status: Some("active".into()),
+                    ..Claims::default()
+                }),
+                ..Account::default()
+            },
+            cx,
+        );
+    }
+
     #[gpui::test]
     fn prompts_in_the_note_editor_save_back_unchanged_until_edited(cx: &mut gpui::TestAppContext) {
         let directory = tempfile::tempdir().unwrap();
@@ -2804,26 +2824,7 @@ mod tests {
         let before = stored();
         let library = templates::decode_library(&sql(templates::LIBRARY_SQL, vec![]));
         cx.update(crate::ui::theme::UiFonts::init);
-        cx.update(|cx| {
-            use crate::product::account::{self, Account, Claims, User};
-            let claims = Claims {
-                entitlements: vec!["hyprnote_pro".into()],
-                subscription_status: Some("active".into()),
-                ..Claims::default()
-            };
-            account::set(
-                Account {
-                    user: Some(User {
-                        id: "user".into(),
-                        email: None,
-                        created_at: None,
-                    }),
-                    claims: Some(claims),
-                    ..Account::default()
-                },
-                cx,
-            );
-        });
+        cx.update(sign_in_with_pro);
         let (view, cx) = cx.add_window_view(|_, cx| TemplatesView::new(runtime.clone(), cx));
         let draw = |cx: &mut gpui::VisualTestContext| {
             cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -3008,6 +3009,7 @@ mod tests {
             |view, window, cx| view.open_picker(window, cx),
             |view, window, cx| view.share(window, cx),
         ];
+        cx.update(|_, cx| sign_in_with_pro(cx));
         view.update(cx, |view, cx| view.select(Selection::Mine(id), cx));
         for open in open {
             view.update_in(cx, |view, window, cx| {
