@@ -30,6 +30,7 @@ const FIELDS: [(Field, &str, &str); 6] = [
     (Field::Memo, "Notes", "Add notes about this contact..."),
 ];
 
+const FIELD_MIN_WIDTH: Pixels = px(140.);
 const PICKER_PADDING: Pixels = px(12.);
 const SUMMARY_PLACEHOLDER: &str = "AI-generated summary of all interactions and notes with this contact will appear here. This will synthesize key discussion points, action items, and relationship context across all meetings and notes.";
 
@@ -468,8 +469,9 @@ impl Contacts {
                 .into_any_element();
             let enrich = (!own_card).then(|| self.enrich(&human, colors, cx).into_any_element());
             div()
+                .mb_2()
                 .flex()
-                .items_center()
+                .flex_wrap()
                 .gap_1()
                 .child(self_toggle)
                 .children(enrich)
@@ -557,10 +559,11 @@ impl Contacts {
                 field_row(None, colors).child(
                     div()
                         .flex_1()
+                        .min_w(FIELD_MIN_WIDTH)
                         .flex()
                         .items_center()
                         .gap_1()
-                        .child(input_box(row.input.clone()))
+                        .child(input_box(row.input.clone()).min_w_0())
                         .child(
                             icon_button(
                                 SharedString::from(format!("remove-email-{index}")),
@@ -580,7 +583,7 @@ impl Contacts {
             .child(match &page.new_email {
                 Some(row) => field_row(None, colors).child(input_box(row.input.clone())),
                 None => field_row(None, colors).child(
-                    div().flex_1().flex().child(
+                    div().flex_auto().min_w(FIELD_MIN_WIDTH).flex().child(
                         Button::new("add-email", ButtonVariant::Muted, &colors)
                             .label(add_email.text)
                             .a11y_language(add_email.locale)
@@ -596,6 +599,7 @@ impl Contacts {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .border_b_1()
                     .border_color(colors.border)
                     .px_4()
@@ -611,7 +615,7 @@ impl Contacts {
                     .child(
                         text_sm(div())
                             .flex_1()
-                            .min_w_0()
+                            .min_w(FIELD_MIN_WIDTH)
                             .h(px(80.))
                             .py_2()
                             .child(input(Field::Memo)),
@@ -627,6 +631,7 @@ impl Contacts {
         let company_label = crate::i18n::t_resolved("Company", cx);
         let trigger = div()
             .id("company-trigger")
+            .debug_selector(|| "company-trigger".into())
             .role(gpui::Role::ComboBox)
             .aria_label(company_label.text)
             .a11y_language(company_label.locale)
@@ -636,7 +641,7 @@ impl Contacts {
                     .map(|o| o.name.clone())
                     .unwrap_or_else(|| "Select company".into()),
             )
-            .ml(px(-12.))
+            .mx(px(-12.))
             .px_3()
             .py_1()
             .rounded(radius::FULL)
@@ -655,12 +660,18 @@ impl Contacts {
             .map(
                 |trigger| match organization.filter(|o| !o.name.is_empty()) {
                     Some(organization) => trigger
-                        .child(text_sm(div()).child(organization.name.clone()))
+                        .child(
+                            text_sm(div())
+                                .min_w_0()
+                                .truncate()
+                                .child(organization.name.clone()),
+                        )
                         .child(
                             div()
                                 .id("remove-company")
                                 .a11y_button("Remove company")
                                 .ml_2()
+                                .flex_shrink_0()
                                 .group("remove-company")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     cx.stop_propagation();
@@ -678,6 +689,7 @@ impl Contacts {
                         ),
                     None => trigger.child(
                         text_sm(div())
+                            .min_w_0()
                             .flex()
                             .items_center()
                             .gap_1()
@@ -686,15 +698,21 @@ impl Contacts {
                                 svg()
                                     .path("workspace/PlusIcon.svg")
                                     .size(px(16.))
+                                    .flex_shrink_0()
                                     .text_color(colors.muted_foreground),
                             )
-                            .child(crate::i18n::t("Add organization", cx)),
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .child(crate::i18n::t("Add organization", cx)),
+                            ),
                     ),
                 },
             );
-        div().flex_1().flex().child(
+        div().flex_auto().min_w(FIELD_MIN_WIDTH).flex().child(
             div()
                 .relative()
+                .min_w_0()
                 .child(trigger)
                 .when_some(page.picker.as_ref(), |view, picker| {
                     view.child(dropdown(false, 32., self.picker(picker, colors, cx)))
@@ -941,21 +959,26 @@ impl Contacts {
                     .p_2()
                     .rounded(radius::LG)
                     .flex()
+                    .flex_wrap()
                     .items_center()
-                    .justify_between()
+                    .gap_2()
                     .border_1()
                     .border_color(colors.border)
                     .bg(colors.muted)
                     .child(
                         div()
+                            .flex_auto()
+                            .min_w_0()
                             .flex()
                             .items_center()
                             .gap_2()
                             .child(avatar::person(duplicate.avatar.as_ref(), &duplicate.avatar_name(), 32.))
                             .child(
                                 div()
+                                    .min_w_0()
                                     .child(
                                         text_sm(div())
+                                            .truncate()
                                             .font_weight(crate::ui::theme::MEDIUM)
                                             .text_color(colors.foreground)
                                             .child(if duplicate.name.is_empty() {
@@ -966,6 +989,7 @@ impl Contacts {
                                     )
                                     .child(
                                         text_xs(div())
+                                            .truncate()
                                             .text_color(colors.muted_foreground)
                                             .child(duplicate.email.clone()),
                                     ),
@@ -1209,6 +1233,7 @@ ButtonVariant::Primary,
         let human = human.clone();
         div()
             .id("enrich-contact")
+            .debug_selector(|| "enrich-contact".into())
             .relative()
             .flex()
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
@@ -1370,8 +1395,9 @@ text_sm(div())
                                         false,
                                         32.,
                                         floating::ring(colors)
-                                            .w(px(128.))
+                                            .min_w(px(128.))
                                             .id("related-sort-menu")
+                                            .debug_selector(|| "related-sort-menu".into())
                                             .occlude()
                                             .on_mouse_down_out(cx.listener(|this, event, _, cx| {
                                                 if let Some(page) = this.person_page() {
@@ -1548,6 +1574,7 @@ text_sm(div())
 fn field_row(label: Option<&'static str>, colors: Theme) -> gpui::Div {
     div()
         .flex()
+        .flex_wrap()
         .items_center()
         .border_b_1()
         .border_color(colors.border)
@@ -1565,7 +1592,7 @@ fn field_row(label: Option<&'static str>, colors: Theme) -> gpui::Div {
 fn input_box(input: Entity<TextInput>) -> gpui::Div {
     div()
         .flex_1()
-        .min_w_0()
+        .min_w(FIELD_MIN_WIDTH)
         .h(px(28.))
         .flex()
         .items_center()
@@ -1636,7 +1663,10 @@ mod tests {
 
     use desktop_runtime::{Profile, RuntimeHandle};
 
-    use super::{super::data::ContactsData, super::data::Selection, *};
+    use super::{
+        super::data::{ContactsData, Organization, Selection},
+        *,
+    };
 
     #[gpui::test]
     fn a_refreshed_contact_replaces_untouched_inputs_and_keeps_edits(
@@ -1791,6 +1821,90 @@ mod tests {
             }
             let search = cx.debug_bounds("related-notes-search").unwrap();
             assert!(search.size.width >= px(136.), "{width}: {search:?}");
+        }
+    }
+
+    #[gpui::test]
+    fn narrow_contacts_keep_actions_clear_of_the_name_and_sort_labels_whole(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+        cx.update(|cx| cx.set_global(crate::i18n::LocaleState::new("el")));
+        let (view, cx) = cx.add_window_view(|_, cx| Contacts::new(runtime.clone(), cx));
+        cx.update(|window, cx| {
+            view.update(cx, |contacts, cx| {
+                contacts.data = Arc::new(ContactsData {
+                    humans: vec![Human {
+                        id: "ada".into(),
+                        name: "Ada".into(),
+                        organization_id: "northwind".into(),
+                        ..Human::default()
+                    }],
+                    organizations: vec![Organization {
+                        id: "northwind".into(),
+                        name: "Northwind Traders".into(),
+                        ..Organization::default()
+                    }],
+                    ..ContactsData::default()
+                });
+                contacts.selected = Some(Selection::Person("ada".into()));
+                contacts.sync_page(window, cx);
+                let Page::Person(page) = &mut contacts.page else {
+                    panic!("the person page is shown");
+                };
+                page.notes = Some(
+                    ["first", "second"]
+                        .map(|id| RelatedNote {
+                            id: id.into(),
+                            title: id.into(),
+                            created_at: "2026-12-01T09:00:00Z".into(),
+                        })
+                        .into(),
+                );
+                page.notes_menu = true;
+            })
+        });
+        for width in [218., 291., 500.] {
+            cx.simulate_resize(gpui::size(px(width), px(1200.)));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let identity = cx.debug_bounds("contact-identity").unwrap();
+            for part in [
+                "contact-this-is-me",
+                "enrich-contact",
+                "contact-options",
+                "company-trigger",
+                "related-sort-menu",
+            ] {
+                let bounds = cx.debug_bounds(part).unwrap();
+                assert!(
+                    bounds.left() >= px(0.) && bounds.right() <= px(width),
+                    "{part} at {width}: {bounds:?}"
+                );
+                assert!(
+                    !bounds.intersects(&identity),
+                    "{part} at {width}: {bounds:?} covers {identity:?}"
+                );
+            }
+            let newest = cx.update(|window, cx| {
+                let label = crate::i18n::t("Newest", cx);
+                let run = window.text_style().to_run(label.len());
+                window
+                    .text_system()
+                    .shape_line(label.into(), px(14.), &[run], None)
+                    .width
+            });
+            let menu = cx.debug_bounds("related-sort-menu").unwrap();
+            assert!(
+                menu.size.width >= newest + px(44.),
+                "{width}: {menu:?} cuts a {newest:?} label"
+            );
         }
     }
 }
