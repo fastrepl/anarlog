@@ -2412,15 +2412,29 @@ fn a_notice_without_room_stays_reachable_from_chat_and_runs_only_when_asked() {
 #[test]
 fn the_front_toast_stays_under_the_pointer_when_a_wider_one_fans_out_behind_it() {
     use desktop_gpui::{application::toasts, chat::state::ChatEvent};
-    use std::sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
+    use std::{
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+        time::Duration,
     };
 
+    const WIDER: &str = "Synthetic provider still needed";
     let app = Harness::start();
     app.until("the startup notice", |tree| {
         tree.try_find(Role::Status, "Transcription provider needed")
             .map(|_| ())
+    });
+    app.app.update(|cx| {
+        toasts::dismiss("missing-stt", cx);
+        toasts::show(
+            toasts::Toast::info(WIDER)
+                .duration(Duration::from_secs(600))
+                .dismissible(false)
+                .action("Add", |_, _| {}),
+            cx,
+        );
     });
     resize(&app, 1280., 800.);
     app.chat(|chat, window, cx| chat.event(ChatEvent::Open, window, cx));
@@ -2444,7 +2458,9 @@ fn the_front_toast_stays_under_the_pointer_when_a_wider_one_fans_out_behind_it()
         bounds(Role::Button, "Undo"),
     );
     app.hover(center(undo));
-    assert!(bounds(Role::Status, "Transcription provider needed").y1 <= front.y0);
+    let wider = bounds(Role::Status, WIDER);
+    assert!(wider.y1 <= front.y0);
+    assert!(wider.width() > front.width());
     assert_eq!(bounds(Role::Status, "Note deleted"), front);
     app.click(center(undo));
     assert_eq!(undone.load(Ordering::SeqCst), 1);
