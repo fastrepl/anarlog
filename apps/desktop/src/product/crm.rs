@@ -646,7 +646,7 @@ impl CrmView {
                     SharedString::from(format!("crm-menu-{id}")),
                     open.then(|| {
                         menu_panel(colors)
-                            .w(px(160.))
+                            .min_w(px(160.))
                             .child(
                                 menu_entry(
                                     SharedString::from(format!("crm-menu-test-{id}")),

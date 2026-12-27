@@ -925,7 +925,7 @@ impl ImportsView {
             .child(group.child(caret))
             .child(dropdown(
                 SharedString::from(format!("import-menu-{id}")),
-                menu_open.then(|| menu_panel(colors).w(px(160.)).children(items)),
+                menu_open.then(|| menu_panel(colors).min_w(px(160.)).children(items)),
                 true,
                 |this: &mut Self| this.menu = None,
                 window,
