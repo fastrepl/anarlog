@@ -40,6 +40,17 @@ pub enum FoldersEvent {
 
 impl EventEmitter<FoldersEvent> for FoldersView {}
 
+fn step_focus(event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
+    if event.keystroke.key == "tab" {
+        if event.keystroke.modifiers.shift {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
+        }
+        cx.stop_propagation();
+    }
+}
+
 fn capture(cx: &App) -> Option<CaptureService> {
     cx.try_global::<crate::meeting::MeetingServices>()
         .map(|services| services.capture.clone())
@@ -159,14 +170,15 @@ impl FoldersView {
         }
     }
 
-    fn share(&mut self, cx: &mut Context<Self>) {
+    fn share(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self.editor.as_ref().map(|editor| editor.path.clone()) else {
             return;
         };
         let title = folders::display_name(&path).into();
         let runtime = self.runtime.clone();
-        let dialog =
-            cx.new(|cx| ResourceShareDialog::new(runtime, ResourceKind::Folder, path, title, cx));
+        let dialog = cx.new(|cx| {
+            ResourceShareDialog::new(runtime, ResourceKind::Folder, path, title, window, cx)
+        });
         let subscription = cx.subscribe(&dialog, |this, _, event, cx| {
             this.sharing = None;
             if let ResourceDialogEvent::Navigate(route) = event {
@@ -953,16 +965,7 @@ impl FoldersView {
                 .border_1()
                 .border_color(gpui::transparent_black())
                 .focus_visible(|style| style.border_color(colors.ring))
-                .on_key_down(|event: &KeyDownEvent, window, cx| {
-                    if event.keystroke.key == "tab" {
-                        if event.keystroke.modifiers.shift {
-                            window.focus_prev(cx);
-                        } else {
-                            window.focus_next(cx);
-                        }
-                        cx.stop_propagation();
-                    }
-                })
+                .on_key_down(step_focus)
         };
         let mut elements = rows
             .into_iter()
@@ -1404,8 +1407,11 @@ impl FoldersView {
                                 ghost_icon_button("folder-share", "Share08Icon", colors)
                                     .a11y_button(share.text)
                                     .a11y_language(share.locale)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.share(cx);
+                                    .tab_index(0)
+                                    .focus_visible(move |style| style.bg(colors.accent))
+                                    .on_key_down(step_focus)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.share(window, cx);
                                     })),
                             )
                             .child(

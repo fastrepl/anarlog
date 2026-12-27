@@ -160,10 +160,17 @@ impl AutomationsView {
         }
     }
 
-    fn share(&mut self, id: Arc<str>, title: Arc<str>, cx: &mut Context<Self>) {
+    fn share(
+        &mut self,
+        id: Arc<str>,
+        title: Arc<str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let runtime = self.runtime.clone();
-        let dialog =
-            cx.new(|cx| ResourceShareDialog::new(runtime, ResourceKind::Automation, id, title, cx));
+        let dialog = cx.new(|cx| {
+            ResourceShareDialog::new(runtime, ResourceKind::Automation, id, title, window, cx)
+        });
         let subscription = cx.subscribe(&dialog, |this, _, event, cx| {
             this.sharing = None;
             if let ResourceDialogEvent::Navigate(route) = event {
@@ -1262,7 +1269,9 @@ impl AutomationsView {
                         workflow.id.clone(),
                         workflow.localized_display_title(cx).into(),
                     );
-                    cx.listener(move |this, _, _, cx| this.share(id.clone(), title.clone(), cx))
+                    cx.listener(move |this, _, window, cx| {
+                        this.share(id.clone(), title.clone(), window, cx)
+                    })
                 }),
             )
             .child(if enabled {

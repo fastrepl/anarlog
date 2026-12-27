@@ -247,8 +247,9 @@ impl TemplatesView {
             Selection::Auto => ("auto".into(), "Auto".into()),
         };
         let runtime = self.runtime.clone();
-        let dialog = cx
-            .new(|cx| ResourceShareDialog::new(runtime, ResourceKind::Template, source, title, cx));
+        let dialog = cx.new(|cx| {
+            ResourceShareDialog::new(runtime, ResourceKind::Template, source, title, window, cx)
+        });
         let subscription = cx.subscribe_in(&dialog, window, |this, _, event, window, cx| {
             this.sharing = None;
             if this.focus.is_rendered(window) {
