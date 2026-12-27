@@ -88,7 +88,8 @@ export function SessionTranscript({
 const useStyles = createStyleHook((Colors) => ({
   list: { flex: 1 },
   content: {
-    paddingHorizontal: Spacing.lg,
+    paddingHorizontal: Spacing.md,
+    paddingTop: Spacing.sm,
     paddingBottom: Spacing.lg,
   },
   turn: { paddingVertical: Spacing.sm, gap: Spacing.xs },

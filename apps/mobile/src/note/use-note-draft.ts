@@ -7,7 +7,11 @@ import { captureOperationalError } from "@/lib/error-reporting";
 import { showToast } from "@/lib/toast";
 import { useMountEffect } from "@/lib/use-mount-effect";
 
-import { createNoteDraft } from "./note-draft";
+import {
+  createNoteDraft,
+  type EditorReset,
+  resetTitleEditor,
+} from "./note-draft";
 
 export function useNoteDraft(sessionId: string, data: SessionDetail | null) {
   const dataRef = useRef(data);
@@ -43,9 +47,7 @@ export function useNoteDraft(sessionId: string, data: SessionDetail | null) {
     }),
   );
   useSyncExternalStore(draft.subscribe, draft.revision);
-  const [restored, setRestored] = useState<
-    (RestoredNote & { titleToken: number; bodyToken: number }) | null
-  >(null);
+  const [editorReset, setEditorReset] = useState<EditorReset | null>(null);
   draft.observeTitle(data?.title);
   useMountEffect(() => () => {
     void draft.flush();
@@ -53,12 +55,17 @@ export function useNoteDraft(sessionId: string, data: SessionDetail | null) {
 
   return {
     ...draft,
-    restored,
+    editorReset,
     bodyDraft: draft.body(),
+    resetTitle(title: string) {
+      setEditorReset((current) =>
+        resetTitleEditor(current, title, dataRef.current?.title),
+      );
+    },
     onRestored(note: RestoredNote) {
       draft.restore(note.title);
-      setRestored((current) => ({
-        ...note,
+      setEditorReset((current) => ({
+        title: note.title,
         titleToken: (current?.titleToken ?? 0) + 1,
         bodyToken: (current?.bodyToken ?? 0) + (note.bodyText === null ? 0 : 1),
       }));
