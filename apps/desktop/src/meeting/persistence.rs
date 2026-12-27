@@ -17,7 +17,12 @@ pub const FLUSH_TIMEOUT: Duration = Duration::from_secs(20);
 const CHANNEL_LAG_MS: i64 = 90_000;
 
 type FinalEnds = Arc<Mutex<BTreeMap<i32, i64>>>;
-type Discarded = Arc<Mutex<HashMap<SessionId, Arc<str>>>>;
+type Discarded = Arc<Mutex<HashMap<SessionId, Deletion>>>;
+
+struct Deletion {
+    at: Arc<str>,
+    confirmed: bool,
+}
 
 struct Entry {
     delta: LiveTranscriptDelta,
@@ -496,9 +501,27 @@ impl PersistenceGroup {
             .unwrap_or_else(|poison| poison.into_inner());
         for session in sessions {
             if let Some(deleted_at) = &deleted_at {
-                discarded.insert(session.clone(), deleted_at.clone());
+                discarded.insert(
+                    session.clone(),
+                    Deletion {
+                        at: deleted_at.clone(),
+                        confirmed: false,
+                    },
+                );
             } else {
                 discarded.remove(session);
+            }
+        }
+    }
+
+    pub fn confirm_discarded(&self, sessions: &[SessionId]) {
+        let mut discarded = self
+            .discarded
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        for session in sessions {
+            if let Some(deletion) = discarded.get_mut(session) {
+                deletion.confirmed = true;
             }
         }
     }
@@ -628,7 +651,8 @@ async fn given_up_at_quit(
         .lock()
         .unwrap_or_else(|poison| poison.into_inner())
         .get(session)
-        .cloned();
+        .filter(|deletion| deletion.confirmed)
+        .map(|deletion| deletion.at.clone());
     let Some(deleted_at) = deleted_at else {
         return false;
     };

@@ -535,6 +535,11 @@ impl WorkspaceView {
         recovery_holds: Vec<(SessionId, anlg_db_app::PendingDeletionHold)>,
         cx: &mut Context<Self>,
     ) {
+        if let Some(services) = cx.try_global::<crate::meeting::MeetingServices>() {
+            services
+                .capture
+                .set_discarded(&ids, Some(tombstone.clone()));
+        }
         let toast_id = Pending::toast_id(&key);
         let timeout = {
             let key = key.clone();
@@ -670,14 +675,14 @@ impl WorkspaceView {
     fn confirm_deletion(&mut self, key: &str, cx: &mut Context<Self>) {
         let Some(Pending {
             ids,
-            phase: DeletionPhase::UndoWindow { tombstone, .. },
+            phase: DeletionPhase::UndoWindow { .. },
             ..
         }) = self.advance(key, Event::Confirm, cx)
         else {
             return;
         };
         if let Some(services) = cx.try_global::<crate::meeting::MeetingServices>() {
-            services.capture.set_discarded(&ids, Some(tombstone));
+            services.capture.confirm_discarded(&ids);
         }
         for id in &ids {
             toasts::dismiss(&crate::application::recovery_toast_id(id), cx);

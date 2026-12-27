@@ -7545,6 +7545,7 @@ async fn quitting_gives_up_only_on_a_deleted_notes_unsaved_words() {
         std::slice::from_ref(&fixture.session),
         Some("deleted".into()),
     );
+    group.confirm_discarded(std::slice::from_ref(&fixture.session));
     lease
         .push(delta("deleted", "unwanted", 2_000))
         .await
@@ -7572,6 +7573,7 @@ async fn quitting_reports_unsaved_words_unless_their_note_was_deleted_here() {
             std::slice::from_ref(&fixture.session),
             confirmed.map(Into::into),
         );
+        group.confirm_discarded(std::slice::from_ref(&fixture.session));
         lease.push(delta("word", "kept", 1_000)).await.unwrap();
         fixture.runtime.shutdown().await
     };
@@ -7606,23 +7608,30 @@ async fn quitting_reports_unsaved_words_unless_their_note_was_deleted_here() {
 
 #[tokio::test]
 async fn quitting_reports_words_recorded_after_a_deleted_note_came_back() {
-    let fixture = Fixture::new().await;
-    let group = super::persistence::PersistenceGroup::install(&fixture.runtime)
-        .await
-        .unwrap();
-    group.set_discarded(
-        std::slice::from_ref(&fixture.session),
-        Some("deleted".into()),
-    );
-    let lease = group
-        .transcript(&fixture.runtime, fixture.transcript.clone())
-        .await
-        .unwrap();
-    fixture
-        .sql("UPDATE sessions SET deleted_at = 'deleted'", Vec::new())
-        .await;
-    lease.push(delta("word", "kept", 1_000)).await.unwrap();
-    assert!(fixture.runtime.shutdown().await.is_err());
+    let quit = async |confirmed_before_recording: bool| {
+        let fixture = Fixture::new().await;
+        let group = super::persistence::PersistenceGroup::install(&fixture.runtime)
+            .await
+            .unwrap();
+        let session = std::slice::from_ref(&fixture.session);
+        group.set_discarded(session, Some("deleted".into()));
+        if confirmed_before_recording {
+            group.confirm_discarded(session);
+        }
+        let lease = group
+            .transcript(&fixture.runtime, fixture.transcript.clone())
+            .await
+            .unwrap();
+        group.confirm_discarded(session);
+        fixture
+            .sql("UPDATE sessions SET deleted_at = 'deleted'", Vec::new())
+            .await;
+        lease.push(delta("word", "kept", 1_000)).await.unwrap();
+        fixture.runtime.shutdown().await
+    };
+    let (confirmed_first, recorded_first) = tokio::join!(quit(true), quit(false));
+    assert!(confirmed_first.is_err());
+    assert!(recorded_first.is_err());
 }
 
 #[tokio::test]

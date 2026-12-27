@@ -7443,6 +7443,12 @@ impl CaptureService {
         }
     }
 
+    pub fn confirm_discarded(&self, sessions: &[SessionId]) {
+        if let Some(group) = self.persistence_group() {
+            group.confirm_discarded(sessions);
+        }
+    }
+
     pub(crate) fn persistence_group(&self) -> Option<PersistenceGroup> {
         self.state
             .lock()
