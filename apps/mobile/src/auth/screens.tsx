@@ -1,7 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
 import * as WebBrowser from "expo-web-browser";
 import { useState } from "react";
-import { Text, View } from "react-native";
+import { ScrollView, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import type { BillingInfo } from "@/auth/billing";
@@ -10,24 +10,23 @@ import {
   parseBillingCallbackUrl,
 } from "@/auth/billing-handoff";
 import { Button } from "@/components/ui/button";
-import { IconButton } from "@/components/ui/icon-button";
-import { CornerCurve, Spacing, Typography } from "@/constants/theme";
+import { ControlSize, Spacing, Typography } from "@/constants/theme";
 import { captureAnalytics } from "@/lib/analytics";
 import { env } from "@/lib/env";
 import { captureOperationalError } from "@/lib/error-reporting";
 import { useMountEffect } from "@/lib/use-mount-effect";
+import { SettingsHeader } from "@/settings/components";
+import { SettingsMenuGroup } from "@/settings/menu";
 import { createStyleHook } from "@/settings/theme-provider";
 
 export function ProScreen({
   billing,
   email,
   onRefreshBilling,
-  onClose,
 }: {
   billing: BillingInfo;
   email: string;
   onRefreshBilling: () => Promise<boolean>;
-  onClose: () => void;
 }) {
   const styles = useStyles();
   const [accessPending, setAccessPending] = useState(false);
@@ -103,50 +102,50 @@ export function ProScreen({
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      <IconButton
-        accessibilityLabel="Back"
-        icon="back"
-        onPress={onClose}
-        variant="glass"
-      />
-      <View style={styles.body}>
-        <View style={styles.titleRow}>
-          <Text style={styles.paywallTitle}>More with Anarlog Pro</Text>
-          <View style={styles.accentDot} />
-        </View>
-        <Text style={styles.copy}>
-          Sync across your devices and use Anarlog models for transcription and
-          summaries. New users get a free two-week trial, shared with desktop.
-        </Text>
-        <Text style={styles.trialLine}>
-          After your trial, your notes and recordings stay on this device.
-          Subscribe to keep sync and Anarlog models, or use your own API keys.
-        </Text>
-        {accessPending && (
-          <Text style={styles.pendingCopy}>
-            Your plan changed. Sync and model access are still updating.
-          </Text>
-        )}
-        {billing.plan === "trial" && billing.trialDaysRemaining !== null && (
-          <Text style={styles.trialLine}>
-            Trial: {billing.trialDaysRemaining} days left
-          </Text>
-        )}
-      </View>
-
-      <Button
-        label={accessPending ? "Refresh access" : "View plans"}
-        onPress={() => {
-          if (!checkout.isPending) checkout.mutate();
-        }}
-        disabled={checkout.isPending}
-        loading={checkout.isPending}
-        size="large"
-        style={styles.cta}
-      />
-
+      <SettingsHeader title="More with Anarlog Pro" />
+      <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
+        <SettingsMenuGroup>
+          <View style={styles.row}>
+            <Text style={styles.copy}>
+              Sync across your devices and use Anarlog models for transcription
+              and summaries. New users get a free two-week trial, shared with
+              desktop.
+            </Text>
+          </View>
+          <View style={styles.row}>
+            <Text style={styles.detail}>
+              After your trial, your notes and recordings stay on this device.
+              Subscribe to keep sync and Anarlog models, or use your own API
+              keys.
+            </Text>
+          </View>
+          {accessPending && (
+            <View style={styles.row}>
+              <Text style={styles.pending}>
+                Your plan changed. Sync and model access are still updating.
+              </Text>
+            </View>
+          )}
+          {billing.plan === "trial" && billing.trialDaysRemaining !== null && (
+            <View style={styles.row}>
+              <Text style={styles.trial}>
+                Trial: {billing.trialDaysRemaining} days left
+              </Text>
+            </View>
+          )}
+        </SettingsMenuGroup>
+      </ScrollView>
       <View style={styles.footer}>
-        <Text style={styles.footerEmail} numberOfLines={1}>
+        <Button
+          label={accessPending ? "Refresh access" : "View plans"}
+          onPress={() => {
+            if (!checkout.isPending) checkout.mutate();
+          }}
+          disabled={checkout.isPending}
+          loading={checkout.isPending}
+          size="large"
+        />
+        <Text style={styles.email} numberOfLines={1}>
           {email}
         </Text>
       </View>
@@ -158,57 +157,46 @@ const useStyles = createStyleHook((Colors) => ({
   safeArea: {
     flex: 1,
     backgroundColor: Colors.background,
-    paddingHorizontal: Spacing.lg,
   },
-  body: {
+  scroll: {
     flex: 1,
+  },
+  content: {
+    paddingHorizontal: Spacing.md,
+    paddingTop: Spacing.sm,
+    paddingBottom: Spacing.lg,
+  },
+  row: {
     justifyContent: "center",
-  },
-  titleRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: Spacing.sm,
-  },
-  paywallTitle: {
-    flexShrink: 1,
-    ...Typography.title,
-    color: Colors.ink,
-  },
-  accentDot: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    borderCurve: CornerCurve.squircle,
-    backgroundColor: Colors.accent,
+    minHeight: ControlSize.row,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.compact,
   },
   copy: {
-    marginTop: Spacing.md,
     ...Typography.body,
-    color: Colors.muted,
+    color: Colors.ink,
   },
-  trialLine: {
-    marginTop: Spacing.md,
+  detail: {
     ...Typography.caption,
     color: Colors.muted,
   },
-  pendingCopy: {
-    marginTop: Spacing.md,
+  pending: {
     ...Typography.caption,
     color: Colors.alertForeground,
   },
-  cta: {
-    marginBottom: Spacing.md,
+  trial: {
+    ...Typography.label,
+    color: Colors.ink,
   },
   footer: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
+    paddingHorizontal: Spacing.md,
+    paddingTop: Spacing.sm,
+    paddingBottom: Spacing.lg,
     gap: Spacing.md,
-    marginBottom: Spacing.lg,
   },
-  footerEmail: {
-    flexShrink: 1,
+  email: {
     ...Typography.caption,
     color: Colors.muted,
+    textAlign: "center",
   },
 }));

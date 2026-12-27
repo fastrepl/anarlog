@@ -40,6 +40,7 @@ Linear project: https://linear.app/fastrepl-inc/project/anarlog-mobile-3ccc6cca3
 - The first screen lists pages in desktop's sidebar order under its monospaced uppercase group labels. The account row comes first with the avatar and email, unlabeled like desktop's identity row.
 - Android draws desktop's outlined groups. iOS keeps the native grouped form, filled with the muted surface because SwiftUI rows can't take an outline, and the first screen matches it.
 - The Action Button guide, opened from Home or Recording, uses the same title and groups. Its steps are one group, with the illustration above and Done pinned at the bottom.
+- The Android Pro page uses the same title and one group, scrolling above the pinned View plans button. iOS opens Account instead.
 - Switches, pickers, alerts, the keyboard and swipe back stay native, in desktop's neutral colors. A switch acts only on its own control, as on desktop's privacy page.
 
 ## Direction
