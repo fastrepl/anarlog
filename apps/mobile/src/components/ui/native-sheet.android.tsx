@@ -25,6 +25,7 @@ export function NativeSheet({
   const colorScheme = useAppColorScheme();
   const sheet = useRef<ModalBottomSheetRef>(null);
   const [mounted, setMounted] = useState(visible);
+  const [opening, setOpening] = useState(0);
   if (visible && !mounted) setMounted(true);
   if (!mounted) return null;
 
@@ -34,7 +35,7 @@ export function NativeSheet({
       style={{ position: "absolute" }}
       pointerEvents="none"
     >
-      <ModalBottomSheet ref={sheet} onDismissRequest={onClose}>
+      <ModalBottomSheet key={opening} ref={sheet} onDismissRequest={onClose}>
         <Column
           modifiers={[padding(Spacing.md, 0, Spacing.md, 0), fillMaxHeight()]}
         >
@@ -44,7 +45,10 @@ export function NativeSheet({
             ) : (
               <ClosingSheet
                 hide={async () => sheet.current?.hide()}
-                onHidden={() => setMounted(false)}
+                onHidden={() => {
+                  setMounted(false);
+                  setOpening((count) => count + 1);
+                }}
               />
             )}
           </RNHostView>
@@ -62,13 +66,7 @@ function ClosingSheet({
   onHidden: () => void;
 }) {
   useMountEffect(() => {
-    let cancelled = false;
-    void hide().then(() => {
-      if (!cancelled) onHidden();
-    });
-    return () => {
-      cancelled = true;
-    };
+    void hide().then(onHidden);
   });
   return <View />;
 }
