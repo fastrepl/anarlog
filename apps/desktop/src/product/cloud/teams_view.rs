@@ -2765,13 +2765,33 @@ impl TeamsView {
                 .flex_col()
                 .justify_center()
         };
+        let narrow = window.viewport_size().width < px(880.);
         let row = |cells: [Div; 4]| {
             let [name, email, permissions, actions] = cells;
-            div()
-                .flex()
-                .items_stretch()
-                .child(name.flex_1().border_r_1().border_color(border))
-                .child(email.flex_1().border_r_1().border_color(border))
+            let actions = actions.w(px(64.)).flex_shrink_0();
+            let row = div().flex().items_stretch();
+            if narrow {
+                return row
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .border_r_1()
+                            .border_color(border)
+                            .child(name.pb_0())
+                            .child(email.pt_2())
+                            .child(permissions.pt_0().whitespace_normal()),
+                    )
+                    .child(actions);
+            }
+            row.child(name.flex_auto().min_w_0().border_r_1().border_color(border))
+                .child(
+                    email
+                        .flex_auto()
+                        .min_w_0()
+                        .border_r_1()
+                        .border_color(border),
+                )
                 .child(
                     permissions
                         .w(px(192.))
@@ -2780,7 +2800,7 @@ impl TeamsView {
                         .border_r_1()
                         .border_color(border),
                 )
-                .child(actions.w(px(64.)).flex_shrink_0())
+                .child(actions)
         };
         let head = |label: &'static str| {
             cell()
@@ -2792,8 +2812,13 @@ impl TeamsView {
         let transfer_disabled = panel.ownership.as_ref().is_none_or(|value| value.is_err())
             || ownership.is_some()
             || panel.busy == Some(Busy::Transfer);
-        let mut rows = vec![
+        let headings = if narrow {
+            div().child(head("Name"))
+        } else {
             row([head("Name"), head("Email"), head("Permissions"), cell()])
+        };
+        let mut rows = vec![
+            headings
                 .bg(colors.muted.opacity(0.4))
                 .text_color(colors.muted_foreground)
                 .border_b_1()
@@ -2825,7 +2850,7 @@ impl TeamsView {
                                     .text_sm()
                                     .line_height(px(20.))
                                     .font_weight(MEDIUM)
-                                    .whitespace_nowrap()
+                                    .truncate()
                                     .child(member.name.as_deref().unwrap_or("—").to_owned()),
                             )
                             .when(is_viewer, |view| {
@@ -2843,7 +2868,7 @@ impl TeamsView {
                 .text_sm()
                 .line_height(px(20.))
                 .text_color(colors.muted_foreground)
-                .child(member.email.to_string());
+                .child(div().truncate().child(member.email.to_string()));
             let permissions = cell()
                 .child(self.render_role(
                     panel,
@@ -2956,8 +2981,9 @@ impl TeamsView {
                             .child(facehash(&invitation.email, 32.))
                             .child(
                                 div()
+                                    .min_w_0()
                                     .text_sm()
-                                    .whitespace_nowrap()
+                                    .whitespace_normal()
                                     .text_color(colors.muted_foreground)
                                     .child(i18n::t("Invitation pending", cx)),
                             ),
@@ -2966,7 +2992,7 @@ impl TeamsView {
                         .text_sm()
                         .line_height(px(20.))
                         .text_color(colors.muted_foreground)
-                        .child(invitation.email.to_string()),
+                        .child(div().truncate().child(invitation.email.to_string())),
                     cell()
                         .text_sm()
                         .text_color(colors.muted_foreground)
@@ -3115,6 +3141,7 @@ impl TeamsView {
         div()
             .relative()
             .w(px(160.))
+            .max_w_full()
             .child(
                 controls::select_trigger(
                     SharedString::from(format!("role-select-{}", member.user_id)),

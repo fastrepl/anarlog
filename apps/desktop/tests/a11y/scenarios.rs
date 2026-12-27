@@ -6863,3 +6863,112 @@ fn a_press_on_a_covered_settings_control_never_reaches_what_covers_it() {
         Some(true)
     );
 }
+
+fn team_settings(app: &Harness, server: &wiremock::MockServer) {
+    use desktop_gpui::product::{
+        account::{self, Account, User, Workspace, WorkspaceTier},
+        cloud::calls::AccountCloud,
+    };
+    use wiremock::{
+        Mock, ResponseTemplate,
+        matchers::{any, path},
+    };
+
+    const ALEX: &str = "7f1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b";
+    const NORTHWIND: &str = "5d8f2c1a-7b3e-4f6a-9c2d-1e0b7a6f5c4d";
+    futures::executor::block_on(async {
+        for (at, body) in [
+            (
+                "/rest/v1/workspaces",
+                serde_json::json!([{"id": NORTHWIND, "name": "Northwind", "kind": "shared",
+                    "owner_user_id": ALEX, "share_slug": null, "logo_data": null,
+                    "workspace_memberships": [{"role": "owner"}]}]),
+            ),
+            (
+                "/rest/v1/rpc/get_workspace_access",
+                serde_json::json!([{"workspace_role": "owner", "workspace_tier": "team",
+                    "used_seats": 2, "seat_limit": 9,
+                    "capabilities": ["team.manage_members", "team.manage_workspace"]}]),
+            ),
+            (
+                "/rest/v1/rpc/list_workspace_members_with_profiles",
+                serde_json::json!([
+                    {"user_id": ALEX, "user_email": "alex@example.invalid",
+                        "user_name": "Alex Rivera", "role": "owner"},
+                    {"user_id": "9f1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b", "role": "admin",
+                        "user_email": "maximiliana.featherstonehaugh@research.example.invalid",
+                        "user_name": LONG_MEMBER},
+                ]),
+            ),
+            (
+                "/rest/v1/rpc/list_workspace_invitations",
+                serde_json::json!([{"invitation_id": "bf1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b",
+                    "invitee_email": "priya@example.invalid", "accepted_at": null,
+                    "revoked_at": null, "expires_at": "2099-12-01T00:00:00Z"}]),
+            ),
+        ] {
+            Mock::given(path(at))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .mount(server)
+                .await;
+        }
+        Mock::given(any())
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([])))
+            .with_priority(9)
+            .mount(server)
+            .await;
+    });
+    let cloud = crate::cloud::signed_in(&app.runtime, &server.uri(), ALEX);
+    app.app.update(|cx| {
+        cx.set_global(AccountCloud(std::sync::Arc::new(cloud)));
+        account::set(
+            Account {
+                user: Some(User {
+                    id: ALEX.into(),
+                    email: Some("alex@example.invalid".into()),
+                    created_at: None,
+                }),
+                workspaces: Some(
+                    [Workspace {
+                        id: NORTHWIND.into(),
+                        name: "Northwind".into(),
+                        tier: WorkspaceTier::Team,
+                        seat_limit: Some(9),
+                        used_seats: 2,
+                    }]
+                    .into_iter()
+                    .collect(),
+                ),
+                ..Account::default()
+            },
+            cx,
+        );
+    });
+    pin_language(app, "en");
+    app.open(Route::Settings("team".into()));
+    app.until("the members", |tree| {
+        (tree.root().items(Role::ComboBox).len() == 2).then_some(())
+    });
+}
+
+const LONG_MEMBER: &str = "Maximiliana Wolfeschlegelsteinhausenbergerdorff-Featherstonehaugh";
+
+#[test]
+fn a_long_member_name_never_pushes_the_role_and_actions_off_the_team_page() {
+    let app = Harness::start();
+    let tokio = tokio::runtime::Runtime::new().unwrap();
+    let server = tokio.block_on(wiremock::MockServer::start());
+    team_settings(&app, &server);
+    const ACTIONS: f64 = 64.;
+    for width in [910., 725., 500.] {
+        resize(&app, width, 900.);
+        let tree = app.tree();
+        for role in tree.root().items(Role::ComboBox) {
+            let bounds = role.raw().bounds().unwrap();
+            assert!(
+                bounds.x1 + ACTIONS <= f64::from(width),
+                "{width}: {bounds:?}"
+            );
+        }
+    }
+}
