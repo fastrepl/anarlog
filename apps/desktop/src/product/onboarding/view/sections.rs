@@ -143,6 +143,7 @@ fn offer_card(
     colors: &Theme,
 ) -> Div {
     let amber = Hsla::from(rgb(AMBER_800));
+    let ink = Theme::light().foreground;
     div()
         .w_full()
         .max_w(px(400.))
@@ -220,7 +221,7 @@ fn offer_card(
                         .items_center()
                         .gap(px(6.))
                         .font(crate::ui::theme::heading_font())
-                        .text_color(colors.foreground)
+                        .text_color(ink)
                         .when_some(icon_path, |row, path| {
                             row.child(icon(path, 16., rgb(EMERALD_600).into()))
                         })
@@ -230,7 +231,7 @@ fn offer_card(
                     column.child(
                         text(13., 19.5)
                             .truncate()
-                            .text_color(colors.muted_foreground)
+                            .text_color(ink.opacity(0.7))
                             .child(subtitle),
                     )
                 }),
