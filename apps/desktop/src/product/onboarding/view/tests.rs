@@ -305,6 +305,31 @@ fn a_long_welcome_title_wraps_instead_of_leaving_the_window() {
 }
 
 #[test]
+fn a_long_community_line_wraps_instead_of_leaving_the_window() {
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("library.sqlite"),
+    })
+    .unwrap();
+    futures::executor::block_on(ready.receive()).unwrap();
+    let height = |width| {
+        let window = permissions_window(&runtime, width, 600.);
+        window.set_locale("de");
+        window.update_view(|view, _, _| view.current = Step::Final);
+        window
+            .draw_tree()
+            .find(Role::Heading, "Startklar")
+            .raw()
+            .bounds()
+            .unwrap()
+            .height()
+    };
+    assert!(height(300.) > height(500.));
+
+    futures::executor::block_on(runtime.shutdown()).unwrap();
+}
+
+#[test]
 fn the_next_step_scrolls_to_the_top_of_a_short_window() {
     let directory = tempfile::tempdir().unwrap();
     let (runtime, ready) = RuntimeHandle::start(Profile {

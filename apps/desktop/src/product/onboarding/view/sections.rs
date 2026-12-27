@@ -50,6 +50,15 @@ fn text(size: f32, line: f32) -> Div {
     div().text_size(px(size)).line_height(px(line))
 }
 
+fn error_text(size: f32, line: f32, colors: &Theme) -> Div {
+    text(size, line)
+        .px_2()
+        .py_1()
+        .rounded(radius::MD)
+        .bg(colors.alert)
+        .text_color(colors.alert_foreground)
+}
+
 pub(super) fn settings_label(pane: &str, locale: &str) -> (String, &'static str) {
     let template = i18n::t_resolved_for(locale, "Open {pane} in System Settings");
     let pane = i18n::t_for(template.locale, pane);
@@ -521,15 +530,13 @@ impl OnboardingView {
                 })
                 .when(on_device == Some(OnDevice::Failed), |column| {
                     column.child(
-                        text(12., 16.)
-                            .text_color(colors.alert_foreground)
+                        error_text(12., 16., colors)
                             .child(i18n::t("Couldn't set up on-device AI. Please try again.", cx)),
                     )
                 })
                 .when(self.state.switch_failed, |column| {
                     column.child(
-                        text(12., 16.)
-                            .text_color(colors.alert_foreground)
+                        error_text(12., 16., colors)
                             .child(i18n::t("Couldn't switch accounts. Please try again.", cx)),
                     )
                 })
@@ -610,8 +617,7 @@ impl OnboardingView {
                 )
                 .when(self.state.switch_failed, |column| {
                     column.child(
-                        text(12., 16.)
-                            .text_color(colors.alert_foreground)
+                        error_text(12., 16., colors)
                             .child(i18n::t("Couldn't switch accounts. Please try again.", cx)),
                     )
                 })
@@ -1328,7 +1334,11 @@ impl OnboardingView {
             .items_center()
             .gap_x_3()
             .gap_y_2()
-            .child(i18n::t("Join our community and stay updated:", cx))
+            .child(
+                div()
+                    .min_w_0()
+                    .child(i18n::t("Join our community and stay updated:", cx)),
+            )
             .child(
                 div()
                     .flex()
@@ -1379,8 +1389,7 @@ impl OnboardingView {
             )
             .when(self.state.finish_failed, |column| {
                 column.child(
-                    text(14., 20.)
-                        .text_color(colors.alert_foreground)
+                    error_text(14., 20., colors)
                         .child(i18n::t("Couldn't open Anarlog. Please try again.", cx)),
                 )
             })

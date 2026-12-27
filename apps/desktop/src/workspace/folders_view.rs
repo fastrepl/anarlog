@@ -85,10 +85,16 @@ pub struct FoldersView {
     reading_notes: bool,
     expanded: std::collections::HashSet<Arc<str>>,
     folder_menu: Option<(Point<Pixels>, Arc<str>)>,
+    menu_index: Option<usize>,
+    menu_focus: FocusHandle,
+    return_focus: Option<FocusHandle>,
     selected: Option<Arc<str>>,
     route: Option<Arc<str>>,
     title_bar: Option<AnyView>,
     search: Entity<TextInput>,
+    create_focus: FocusHandle,
+    list_scroll: gpui::ScrollHandle,
+    reveal: Option<FocusHandle>,
     editor: Option<Editor>,
     editor_generation: u64,
     dialog: Option<Dialog>,
@@ -110,7 +116,8 @@ pub struct FoldersView {
 impl FoldersView {
     pub fn new(runtime: RuntimeHandle, cx: &mut Context<Self>) -> Self {
         let placeholder = crate::i18n::t("Search folders...", cx);
-        let search = cx.new(|cx| list::sidebar_input(placeholder, cx));
+        let search = cx.new(|cx| list::sidebar_input(placeholder, cx).label(placeholder));
+        search.focus_handle(cx).tab_stop(true);
         let subscription = cx.subscribe(&search, |_, _, event, cx| {
             if matches!(event, InputEvent::Changed) {
                 cx.notify();
@@ -120,6 +127,7 @@ impl FoldersView {
             let search_placeholder = crate::i18n::t("Search folders...", cx);
             this.search.update(cx, |input, cx| {
                 input.set_placeholder(search_placeholder);
+                input.set_label(search_placeholder);
                 cx.notify();
             });
             if let Some(editor) = &this.editor {
@@ -148,10 +156,16 @@ impl FoldersView {
             reading_notes: false,
             expanded: std::collections::HashSet::new(),
             folder_menu: None,
+            menu_index: None,
+            menu_focus: cx.focus_handle(),
+            return_focus: None,
             selected: None,
             route: None,
             title_bar: None,
             search,
+            create_focus: cx.focus_handle().tab_stop(true),
+            list_scroll: gpui::ScrollHandle::new(),
+            reveal: None,
             editor: None,
             editor_generation: 0,
             dialog: None,
@@ -169,6 +183,45 @@ impl FoldersView {
             _subscriptions: vec![subscription],
             _locale_subscription: locale_subscription,
         }
+    }
+
+    pub(super) fn tab(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let modifiers = event.keystroke.modifiers;
+        if event.keystroke.key != "tab"
+            || modifiers.control
+            || modifiers.alt
+            || modifiers.platform
+            || modifiers.function
+            || self.dialog.is_some()
+            || self.sharing.is_some()
+            || self.search.read(cx).buffer.marked.is_some()
+        {
+            return;
+        }
+        step_focus(event, window, cx);
+        self.reveal = window.focused(cx);
+        cx.notify();
+    }
+
+    fn revealed(
+        &self,
+        focus: &FocusHandle,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        self.reveal.as_ref().filter(|reveal| *reveal == focus)?;
+        let view = cx.weak_entity();
+        let scroll = list::scroll_into_view(self.list_scroll.clone(), move |cx| {
+            let _ = view.update(cx, |this, cx| {
+                this.reveal = None;
+                cx.notify();
+            });
+        });
+        Some(div().absolute().inset(px(-5.)).child(scroll))
     }
 
     fn share(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -761,16 +814,17 @@ impl FoldersView {
 
     fn open_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let input = cx.new(|cx| TextInput::new("", cx).inline());
-        let subscription = cx.subscribe(&input, |this, _, event, cx| match event {
-            InputEvent::Submitted => this.submit_create(cx),
-            InputEvent::Changed => {
-                if let Some(Dialog::Create { error, .. }) = &mut this.dialog {
-                    *error = None;
+        let subscription =
+            cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
+                InputEvent::Submitted => this.submit_create(window, cx),
+                InputEvent::Changed => {
+                    if let Some(Dialog::Create { error, .. }) = &mut this.dialog {
+                        *error = None;
+                    }
+                    cx.notify();
                 }
-                cx.notify();
-            }
-            InputEvent::Rejected => {}
-        });
+                InputEvent::Rejected => {}
+            });
         input.focus_handle(cx).focus(window, cx);
         self._subscriptions.truncate(1);
         self._subscriptions.push(subscription);
@@ -778,7 +832,7 @@ impl FoldersView {
         cx.notify();
     }
 
-    fn submit_create(&mut self, cx: &mut Context<Self>) {
+    fn submit_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Dialog::Create { input, error }) = &mut self.dialog else {
             return;
         };
@@ -793,13 +847,13 @@ impl FoldersView {
         }
         self.busy = true;
         let reply = folders::create(&self.runtime, name.into());
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let result = async { reply?.receive().await }.await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 this.busy = false;
                 match result {
                     Ok(path) => {
-                        this.dialog = None;
+                        this.dismiss_dialog(window, cx);
                         this.select(path, cx);
                     }
                     Err(_) => {
@@ -856,11 +910,18 @@ impl FoldersView {
         .detach();
     }
 
-    fn close_dialog(&mut self, cx: &mut Context<Self>) {
+    fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.busy {
-            self.dialog = None;
+            self.dismiss_dialog(window, cx);
             cx.notify();
         }
+    }
+
+    fn dismiss_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.creating() && self.dialog_focus.contains_focused(window, cx) {
+            self.create_focus.focus(window, cx);
+        }
+        self.dialog = None;
     }
 
     fn set_expanded(&mut self, path: Arc<str>, expanded: bool, cx: &mut Context<Self>) {
@@ -891,6 +952,9 @@ impl FoldersView {
             move |this, index, window, cx| this.choose_from_menu(chosen, index, in_nav, window, cx),
         ) {
             self.folder_menu = Some((position, path));
+            self.menu_index = None;
+            self.return_focus = window.focused(cx);
+            self.menu_focus.focus(window, cx);
         }
         cx.notify();
     }
@@ -903,10 +967,45 @@ impl FoldersView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.dismiss_folder_menu(window, cx);
         self.choose_folder_action(path, index, in_nav, cx);
         if self.dialog.is_some() {
             self.dialog_focus.focus(window, cx);
         }
+    }
+
+    fn menu_key(
+        &mut self,
+        event: &KeyDownEvent,
+        in_nav: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event.keystroke.key.as_str() {
+            "tab" => {
+                self.dismiss_folder_menu(window, cx);
+                return;
+            }
+            _ if event.keystroke.modifiers.modified() => return,
+            "escape" => {
+                self.dismiss_folder_menu(window, cx);
+            }
+            key @ ("up" | "down") => {
+                let items = folder_menu_items(cx);
+                let enabled = (0..items.len())
+                    .filter(|index| !items[*index].disabled)
+                    .collect::<Vec<_>>();
+                self.menu_index = list::step_menu(self.menu_index, &enabled, key == "down");
+            }
+            "enter" => {
+                if let Some(((_, path), index)) = self.folder_menu.clone().zip(self.menu_index) {
+                    self.choose_from_menu(path, index, in_nav, window, cx);
+                }
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
+        cx.notify();
     }
 
     fn choose_folder_action(
@@ -916,7 +1015,6 @@ impl FoldersView {
         in_nav: bool,
         cx: &mut Context<Self>,
     ) {
-        self.folder_menu = None;
         match (index, self.library.ids.get(&path).cloned()) {
             (0, Some(id)) if !in_nav => cx.emit(FoldersEvent::Navigate(Route::Folder(id))),
             (0, _) => {
@@ -936,7 +1034,7 @@ impl FoldersView {
         query: &str,
         route: Option<&Route>,
         reveal: Option<&Arc<str>>,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (Vec<AnyElement>, Option<usize>) {
         let colors = theme(window);
@@ -961,12 +1059,24 @@ impl FoldersView {
         });
         let open = self.active();
         let indent = |depth: usize| px(7. + FOLDER_INDENT * depth as f32);
+        let mut tab_stop = |element: gpui::Stateful<gpui::Div>, cx: &mut Context<Self>| {
+            let focus = gpui::Element::id(&element).map(|id| {
+                window
+                    .use_keyed_state(id, cx, |_, cx| cx.focus_handle().tab_stop(true))
+                    .read(cx)
+                    .clone()
+            });
+            element.relative().when_some(focus, |element, focus| {
+                element
+                    .track_focus(&focus)
+                    .children(self.revealed(&focus, cx))
+            })
+        };
         let focus_ring = |row: gpui::Stateful<gpui::Div>| {
-            row.tab_index(0)
-                .border_1()
+            row.border_1()
                 .border_color(gpui::transparent_black())
                 .focus_visible(|style| style.border_color(colors.ring))
-                .on_key_down(step_focus)
+                .when(!in_nav, |row| row.on_key_down(step_focus))
         };
         let mut elements = rows
             .into_iter()
@@ -984,7 +1094,7 @@ impl FoldersView {
                             .is_some_and(|id| *route == Route::Folder(id.clone())),
                         None => open.as_ref() == Some(&path),
                     };
-                    let group = SharedString::from(format!("nav-folder-{path}"));
+                    let group = SharedString::from(format!("nav-folder:{path}"));
                     let name = SharedString::from(if flat {
                         path.to_string()
                     } else {
@@ -1042,6 +1152,7 @@ impl FoldersView {
                     let keyed = path.clone();
                     let context = path.clone();
                     focus_ring(super::nav_item(group.clone(), active, colors))
+                        .map(|row| tab_stop(row, cx))
                         .group(group.clone())
                         .a11y_row(name.clone(), active)
                         .aria_level(depth + 1)
@@ -1055,7 +1166,7 @@ impl FoldersView {
                                 .id(SharedString::from(format!("nav-folder-actions-{path}")))
                                 .a11y_button(actions.text)
                                 .a11y_language(actions.locale)
-                                .tab_index(0)
+                                .map(|button| tab_stop(button, cx))
                                 .size(px(20.))
                                 .flex_shrink_0()
                                 .flex()
@@ -1095,12 +1206,6 @@ impl FoldersView {
                             let open = match event.keystroke.key.as_str() {
                                 "right" => true,
                                 "left" => false,
-                                "escape" if this.folder_menu.is_some() => {
-                                    this.folder_menu = None;
-                                    cx.stop_propagation();
-                                    cx.notify();
-                                    return;
-                                }
                                 _ => return,
                             };
                             cx.stop_propagation();
@@ -1133,6 +1238,7 @@ impl FoldersView {
                         active,
                         colors,
                     ))
+                    .map(|row| tab_stop(row, cx))
                     .a11y_row(title.clone(), active)
                     .aria_level(depth + 1)
                     .pl(indent(depth))
@@ -1158,6 +1264,7 @@ impl FoldersView {
                         false,
                         colors,
                     ))
+                    .map(|row| tab_stop(row, cx))
                     .a11y_button(label.clone())
                     .pl(indent(depth))
                     .text_color(colors.muted_foreground)
@@ -1189,18 +1296,27 @@ impl FoldersView {
             })
             .collect::<Vec<_>>();
         if let Some((position, path)) = self.folder_menu.clone() {
+            let actions = crate::i18n::t_resolved("Folder actions", cx);
             elements.push(
-                list::drawn_context_menu(
-                    "folder-context-menu",
+                list::drawn_menu(
+                    div()
+                        .id("folder-context-menu")
+                        .aria_label(actions.text)
+                        .a11y_language(actions.locale)
+                        .track_focus(&self.menu_focus)
+                        .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                            this.menu_key(event, in_nav, window, cx)
+                        }))
+                        .when(!in_nav, |menu| menu.on_key_down(step_focus)),
                     position,
                     folder_menu_items(cx),
+                    self.menu_index,
                     colors,
                     cx.listener(move |this, index: &usize, window, cx| {
                         this.choose_from_menu(path.clone(), *index, in_nav, window, cx)
                     }),
-                    cx.listener(|this, _: &(), _, cx| {
-                        this.folder_menu = None;
-                        cx.notify();
+                    cx.listener(|this, _: &(), window, cx| {
+                        this.dismiss_folder_menu(window, cx);
                     }),
                 )
                 .into_any_element(),
@@ -1223,6 +1339,8 @@ impl FoldersView {
         let search = self.search.read(cx).buffer.text.clone();
         let (rows, _) = self.render_outline(&search, None, None, window, cx);
         let focused = self.search.focus_handle(cx).is_focused(window);
+        let composing = self.search.read(cx).buffer.marked.is_some();
+        let new_folder = crate::i18n::t_resolved("New folder", cx);
         div()
             .id("folders-nav")
             .track_focus(&self.focus)
@@ -1235,6 +1353,7 @@ impl FoldersView {
                     cx.stop_propagation();
                 }
             }))
+            .on_key_down(cx.listener(Self::tab))
             .size_full()
             .flex()
             .flex_col()
@@ -1245,20 +1364,29 @@ impl FoldersView {
                 colors,
                 cx.listener(|_, _, _, cx| cx.emit(FoldersEvent::Back)),
                 [ghost_icon_button("folders-new", "PlusIcon", colors)
+                    .a11y_button(new_folder.text)
+                    .a11y_language(new_folder.locale)
+                    .a11y_press_when_uncovered()
+                    .track_focus(&self.create_focus)
+                    .focus_visible(move |style| style.bg(colors.accent))
                     .on_click(cx.listener(|this, _, window, cx| this.open_create(window, cx)))
                     .into_any_element()],
                 cx,
             ))
-            .child(list::search_field(
-                &self.search,
-                focused,
-                !search.is_empty(),
-                colors,
-                cx.listener(|this, _, _, cx| {
-                    this.search
-                        .update(cx, |input, cx| input.set_text(String::new(), cx));
-                }),
-                cx,
+            .child(crate::i18n::locale_scope(
+                "folders-search-locale",
+                crate::i18n::t_resolved("Search folders...", cx).locale,
+                list::search_field(
+                    &self.search,
+                    focused,
+                    !search.is_empty(),
+                    colors,
+                    cx.listener(|this, _, _, cx| {
+                        this.search
+                            .update(cx, |input, cx| input.set_text(String::new(), cx));
+                    }),
+                    cx,
+                ),
             ))
             .child({
                 let folders_label = crate::i18n::t_resolved("Folders", cx);
@@ -1269,21 +1397,27 @@ impl FoldersView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .track_scroll(&self.list_scroll)
                     .child(
                         list::list_rows()
                             .map(|view| {
-                                if rows.is_empty() {
+                                if !rows.is_empty() {
+                                    view.children(rows)
+                                } else if search.is_empty() {
                                     view.child(list::empty_list(
                                         "Folder01Icon",
-                                        if search.is_empty() {
-                                            crate::i18n::t("No folders yet", cx)
-                                        } else {
-                                            crate::i18n::t("No folders found", cx)
-                                        },
+                                        crate::i18n::t("No folders yet", cx),
                                         colors,
                                     ))
+                                } else if self.shared_library.read(cx).has_matches(cx) {
+                                    view
                                 } else {
-                                    view.children(rows)
+                                    view.child(list::empty_results(
+                                        "Folder01Icon",
+                                        crate::i18n::t_resolved("No folders found", cx),
+                                        !composing,
+                                        colors,
+                                    ))
                                 }
                             })
                             .child(self.shared_library.clone()),
@@ -1644,6 +1778,15 @@ impl FoldersView {
         matches!(self.dialog, Some(Dialog::Create { .. }))
     }
 
+    fn dismiss_folder_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.menu_focus.is_focused(window)
+            && let Some(focus) = self.return_focus.take()
+        {
+            focus.focus(window, cx);
+        }
+        self.close_folder_menu(cx);
+    }
+
     pub(super) fn close_folder_menu(&mut self, cx: &mut Context<Self>) -> bool {
         let open = self.folder_menu.take().is_some();
         if open {
@@ -1712,13 +1855,13 @@ impl FoldersView {
         let mut body = Some(body);
         list::glass_dialog(colors)
             .track_focus(&self.dialog_focus)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
-                    this.close_dialog(cx);
+                    this.close_dialog(window, cx);
                     cx.stop_propagation();
                 }
             }))
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_dialog(cx)))
+            .on_mouse_down_out(cx.listener(|this, _, window, cx| this.close_dialog(window, cx)))
             .child(
                 div()
                     .flex()
@@ -1747,14 +1890,14 @@ impl FoldersView {
                             false,
                             colors,
                         )
-                        .on_click(cx.listener(|this, _, _, cx| this.close_dialog(cx))),
+                        .on_click(cx.listener(|this, _, window, cx| this.close_dialog(window, cx))),
                     )
                     .child(
                         list::dialog_button("dialog-confirm", confirm, destructive, colors)
                             .when(self.busy, |button| button.opacity(0.5))
-                            .on_click(cx.listener(|this, _, _, cx| {
+                            .on_click(cx.listener(|this, _, window, cx| {
                                 if matches!(this.dialog, Some(Dialog::Create { .. })) {
-                                    this.submit_create(cx)
+                                    this.submit_create(window, cx)
                                 } else {
                                     this.confirm_delete(cx)
                                 }
@@ -2597,6 +2740,48 @@ mod tests {
             "{label:?} in {tile:?}"
         );
         drop(view);
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn tab_stays_in_the_folder_search_while_an_input_method_composes(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::EntityInputHandler as _;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, _, cx) =
+            crate::workspace::shell::tests::shortcut_workspace(cx, directory.path());
+        workspace.update(cx, |workspace, cx| {
+            workspace.open_route(Route::Folders, false, cx)
+        });
+        let search = workspace.read_with(cx, |workspace, cx| {
+            workspace.folders.read(cx).search.clone()
+        });
+        search.update_in(cx, |search, window, cx| {
+            search.focus_handle(cx).focus(window, cx);
+            search.replace_and_mark_text_in_range(None, "ㅎ", None, window, cx);
+        });
+        let mut tab = || {
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.dispatch_event(
+                    gpui::PlatformInput::KeyDown(KeyDownEvent {
+                        keystroke: gpui::Keystroke::parse("tab").unwrap(),
+                        is_held: false,
+                        prefer_character_input: false,
+                    }),
+                    cx,
+                );
+            });
+            search.update_in(cx, |search, window, cx| {
+                let composing = search.buffer.marked.is_some();
+                search.unmark_text(window, cx);
+                (composing, search.focus_handle(cx).is_focused(window))
+            })
+        };
+        assert_eq!(tab(), (true, true));
+        assert_eq!(tab(), (false, false));
         block_on(runtime.shutdown()).unwrap();
     }
 

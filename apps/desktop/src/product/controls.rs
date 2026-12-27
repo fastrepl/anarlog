@@ -259,6 +259,7 @@ pub fn disclosure(
         .text_color(colors.muted_foreground)
         .hover(|style| style.text_color(colors.foreground))
         .on_click(on_toggle)
+        .a11y_press_when_uncovered()
         .child(icon(
             if open {
                 "product/ArrowDown01Icon.svg"

@@ -21,6 +21,7 @@ use gpui::{
 
 #[derive(Default)]
 pub struct WindowState {
+    pub input_handler: Option<PlatformInputHandler>,
     #[cfg(target_os = "macos")]
     pub title_bar_double_clicks: usize,
     pub tree: Option<accesskit::TreeUpdate>,
@@ -200,7 +201,6 @@ impl Platform for A11yPlatform {
             resized: Rc::default(),
             screen: self.screen.clone(),
             state,
-            input_handler: None,
             atlas: Arc::new(gpui::HeadlessAtlas::default()),
             appearance: self.appearance.clone(),
         }))
@@ -355,7 +355,6 @@ struct Window {
     resized: Resized,
     screen: Rc<Cell<Size<Pixels>>>,
     state: Rc<RefCell<WindowState>>,
-    input_handler: Option<PlatformInputHandler>,
     atlas: Arc<dyn PlatformAtlas>,
     appearance: Rc<Cell<WindowAppearance>>,
 }
@@ -430,11 +429,11 @@ impl PlatformWindow for Window {
     }
 
     fn set_input_handler(&mut self, input_handler: PlatformInputHandler) {
-        self.input_handler = Some(input_handler);
+        self.state.borrow_mut().input_handler = Some(input_handler);
     }
 
     fn take_input_handler(&mut self) -> Option<PlatformInputHandler> {
-        self.input_handler.take()
+        self.state.borrow_mut().input_handler.take()
     }
 
     fn prompt(

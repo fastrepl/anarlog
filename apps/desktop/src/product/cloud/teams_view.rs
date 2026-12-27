@@ -1557,6 +1557,7 @@ pub(super) fn confirm_dialog(
     confirm: &'static str,
     destructive: bool,
     pending: bool,
+    can_confirm: bool,
     on_cancel: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_confirm: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     body: Option<AnyElement>,
@@ -1567,6 +1568,7 @@ pub(super) fn confirm_dialog(
     let description = description.into();
     let cancel = i18n::t_resolved("Cancel", cx);
     let confirm = i18n::t_resolved(confirm, cx);
+    let can_confirm = can_confirm && !pending;
     list::modal(
         window,
         list::glass_dialog(*colors)
@@ -1626,11 +1628,11 @@ pub(super) fn confirm_dialog(
                     )
                     .child(
                         list::dialog_button("dialog-confirm", confirm.text, destructive, *colors)
-                            .a11y_disabled_language(pending, confirm.locale)
+                            .a11y_disabled_language(!can_confirm, confirm.locale)
                             .flex_grow_1()
                             .flex_basis(gpui::relative(0.25))
-                            .when(pending, |view| view.opacity(0.5))
-                            .when(!pending, |view| view.on_click(on_confirm)),
+                            .when(!can_confirm, |view| view.opacity(0.5))
+                            .when(can_confirm, |view| view.on_click(on_confirm)),
                     ),
             )
             .into_any_element(),
@@ -3025,7 +3027,7 @@ impl TeamsView {
                 .a11y_disabled_language(!enabled, role_aria.locale)
                 .h(px(32.))
                 .when(enabled, |view| {
-                    view.on_click(
+                    view.a11y_press_when_uncovered().on_click(
                         cx.listener(move |this, _, _, cx| this.open_menu(menu.clone(), cx)),
                     )
                 }),
@@ -3426,14 +3428,15 @@ impl TeamsView {
         let error = panel.dialog_error.clone();
         Some(match dialog {
             Dialog::Invite => {
-                let email = panel.invite_email.read(cx).buffer.text.trim().is_empty();
+                let has_email = !panel.invite_email.read(cx).buffer.text.trim().is_empty();
                 confirm_dialog(
                     i18n::tf_resolved("Add members", &[], cx),
                     "",
                     error,
                     "Add members",
                     false,
-                    pending || email,
+                    pending,
+                    has_email,
                     cancel,
                     confirm,
                     Some(
@@ -3463,6 +3466,7 @@ impl TeamsView {
                 "Remove member",
                 true,
                 pending,
+                true,
                 cancel,
                 confirm,
                 None,
@@ -3481,6 +3485,7 @@ impl TeamsView {
                 "Cancel invitation",
                 true,
                 pending,
+                true,
                 cancel,
                 confirm,
                 None,
@@ -3499,6 +3504,7 @@ impl TeamsView {
                 "Request transfer",
                 false,
                 pending,
+                true,
                 cancel,
                 confirm,
                 None,
@@ -3517,6 +3523,7 @@ impl TeamsView {
                 "Accept ownership",
                 false,
                 pending,
+                true,
                 cancel,
                 confirm,
                 None,
@@ -3538,6 +3545,7 @@ impl TeamsView {
                 "Delete workspace",
                 true,
                 pending,
+                true,
                 cancel,
                 confirm,
                 None,
@@ -3556,6 +3564,7 @@ impl TeamsView {
                 "Leave workspace",
                 true,
                 pending,
+                true,
                 cancel,
                 confirm,
                 None,
@@ -3966,6 +3975,71 @@ mod tests {
     }
 
     #[test]
+    fn add_members_can_be_cancelled_with_or_without_an_email_but_not_while_sending() {
+        use crate::ui::a11y::TestA11yWindow;
+        use gpui::Role as Kind;
+
+        let cloud = Cloud::holding(&["create_workspace_invitation"]);
+        let calls = cloud.clone();
+        let window = TestA11yWindow::open(
+            gpui::size(px(900.), px(900.)),
+            |cx| {
+                cx.set_global(i18n::LocaleState::new("en"));
+                cx.set_global(Account {
+                    user: Some(User {
+                        id: VIEWER.into(),
+                        email: Some("alex@acme.co".into()),
+                        created_at: None,
+                    }),
+                    ..Account::default()
+                });
+            },
+            |_, cx| TeamsView::new(calls, cx),
+        );
+        let sending = || cloud.held.lock().unwrap().len();
+        let shown = || {
+            let tree = window.draw_tree();
+            tree.try_find(Kind::Dialog, "Add members").is_some()
+        };
+        let press = |name: &str, enabled: bool| {
+            let tree = window.draw_tree();
+            let dialog = tree.find(Kind::Dialog, "Add members");
+            let button = dialog.find(Kind::Button, name);
+            assert_eq!(button.disabled(), !enabled, "{name}");
+            window.press(button.id);
+        };
+        let open = |email: &str| {
+            window.press(window.draw_tree().find(Kind::Button, "Add members").id);
+            window.update_view(|view, _, cx| {
+                let input = view.panel.as_ref().unwrap().invite_email.clone();
+                input.update(cx, |input, cx| input.set_text(email.into(), cx));
+            });
+        };
+
+        for email in ["", "  ", "sam@example.invalid"] {
+            open(email);
+            if email.trim().is_empty() {
+                press("Add members", false);
+            }
+            press("Cancel", true);
+            assert!(!shown(), "{email:?} keeps the dialog open");
+            assert_eq!(sending(), 0, "{email:?} was sent");
+        }
+
+        open("sam@example.invalid");
+        press("Add members", true);
+        press("Add members", false);
+        press("Cancel", false);
+        assert!(shown());
+        assert_eq!(sending(), 1);
+        drop(cloud.take("create_workspace_invitation"));
+        window.platform.dispatcher.run_until_parked();
+        press("Cancel", true);
+        assert!(!shown());
+        assert_eq!(sending(), 0);
+    }
+
+    #[test]
     fn accessibility_presses_reach_a_button_once_and_never_what_covers_it() {
         use crate::ui::a11y::TestA11yWindow;
 
@@ -4036,6 +4110,88 @@ mod tests {
                 (saved, 0)
             );
         }
+    }
+
+    #[test]
+    fn pressing_a_covered_role_picker_never_changes_another_members_role() {
+        use crate::{test_support::block_until, ui::a11y::TestA11yWindow};
+        use gpui::Role as Kind;
+
+        let cloud = Cloud::holding(&[
+            "list_workspace_members_with_profiles",
+            "set_workspace_membership_role",
+        ]);
+        let calls = cloud.clone();
+        let window = TestA11yWindow::open(
+            gpui::size(px(900.), px(1600.)),
+            |cx| {
+                cx.set_global(i18n::LocaleState::new("en"));
+                cx.set_global(Account {
+                    user: Some(User {
+                        id: VIEWER.into(),
+                        email: Some("alex@acme.co".into()),
+                        created_at: None,
+                    }),
+                    ..Account::default()
+                });
+            },
+            |_, cx| TeamsView::new(calls, cx),
+        );
+        let waiting = |name: &str| {
+            cloud
+                .held
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(held, _)| *held == name)
+        };
+        block_until("the member list request", || {
+            window.draw_tree();
+            waiting("list_workspace_members_with_profiles")
+        });
+        let members = (1..=4)
+            .map(|index| {
+                json!({"user_id": format!("member-{index}"), "user_email": format!("{index}@acme.co"),
+                    "user_name": format!("Member {index}"), "role": "member"})
+            })
+            .collect::<Vec<_>>();
+        cloud
+            .take("list_workspace_members_with_profiles")
+            .send(json!(members))
+            .unwrap();
+        block_until("the role pickers", || {
+            window.draw_tree().root().items(Kind::ComboBox).len() == 4
+        });
+
+        window.press(window.draw_tree().root().items(Kind::ComboBox)[0].id);
+        let open = Some(Menu::Role("member-1".into()));
+        let menu = |view: &TeamsView| view.panel.as_ref().unwrap().menu.clone();
+        assert!(window.update_view(|view, _, _| menu(view)) == open);
+        let tree = window.draw_tree();
+        let covered = tree
+            .root()
+            .items(Kind::ComboBox)
+            .into_iter()
+            .filter(|picker| {
+                let at = picker.raw().bounds().unwrap();
+                let (x, y) = ((at.x0 + at.x1) / 2., (at.y0 + at.y1) / 2.);
+                tree.root()
+                    .items(Kind::ListBoxOption)
+                    .iter()
+                    .filter_map(|option| option.raw().bounds())
+                    .any(|b| b.x0 < x && x < b.x1 && b.y0 < y && y < b.y1)
+            })
+            .map(|picker| picker.id)
+            .collect::<Vec<_>>();
+        assert!(!covered.is_empty(), "{}", tree.outline());
+        for picker in covered {
+            window.press(picker);
+            assert!(window.update_view(|view, _, _| menu(view)) == open);
+        }
+        assert!(!waiting("set_workspace_membership_role"));
+
+        window.press(window.draw_tree().find(Kind::ListBoxOption, "Admin").id);
+        assert!(waiting("set_workspace_membership_role"));
     }
 
     fn access(tier: WorkspaceTier, capabilities: &[&str]) -> Access {
