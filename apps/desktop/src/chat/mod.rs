@@ -38,7 +38,7 @@ use search::MentionKind;
 use state::{ChatEvent, ChatMode, SentHistory};
 use store::{ChatGroup, ChatMessage, Display, ToolPart};
 pub use view::{
-    LiveDock, dock_button, dock_shown, home_inset, note_width, overlay, overlay_inset,
+    HOME_INSET, LiveDock, dock_button, dock_shown, note_width, overlay, overlay_inset,
     reserved_width, right_panel,
 };
 
