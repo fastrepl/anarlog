@@ -7244,6 +7244,48 @@ msgstr "Постачальник повернув помилку (HTTP {status})
 msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
 msgstr "Постачальник повернув помилку (HTTP {status}). Підключіть {provider} знову в розділі «Налаштування» → «Моделі ШІ»."
 
+msgid "LiteLLM returned HTTP {status}."
+msgstr "LiteLLM повернув помилку HTTP {status}."
+
+msgid "The LiteLLM gateway or its upstream provider failed (HTTP {status}). Try again, or check the gateway's logs."
+msgstr "Стався збій шлюзу LiteLLM або постачальника, до якого він звертається (HTTP {status}). Спробуйте ще раз або перевірте журнали шлюзу."
+
+msgid "ChatGPT returned HTTP {status}."
+msgstr "ChatGPT повернув помилку HTTP {status}."
+
+msgid "You've reached the ChatGPT plan limit for Anarlog. Check usage in ChatGPT Settings → Usage ({url})."
+msgstr "Досягнуто ліміту плану ChatGPT для Anarlog. Перевірте використання в ChatGPT: «Налаштування» → «Використання» ({url})."
+
+msgid "ChatGPT plan usage doesn't support this request."
+msgstr "У межах плану ChatGPT цей запит не підтримується."
+
+msgid "{provider} subscription changed while refreshing. Try again."
+msgstr "Підписка {provider} змінилася під час оновлення. Спробуйте ще раз."
+
+msgid "{provider} subscription was disconnected."
+msgstr "Підписку {provider} від’єднано."
+
+msgid "{provider} subscription is disconnected."
+msgstr "Підписку {provider} не підключено."
+
+msgid "Could not reach {provider} to refresh your subscription. Check your connection and try again."
+msgstr "Не вдалося зв’язатися з {provider}, щоб оновити дані підписки. Перевірте з’єднання та спробуйте ще раз."
+
+msgid "{provider} subscription refresh failed (HTTP {status}). Try again."
+msgstr "Не вдалося оновити дані підписки {provider} (HTTP {status}). Спробуйте ще раз."
+
+msgid "Your {provider} subscription session expired. Reconnect {provider} in Settings → Intelligence."
+msgstr "Сеанс підписки {provider} завершився. Підключіть {provider} знову в розділі «Налаштування» → «Моделі ШІ»."
+
+msgid "Google Antigravity ended the reply without finishing it."
+msgstr "Google Antigravity обірвав відповідь, не завершивши її."
+
+msgid "Couldn't prepare Google Antigravity: {detail}"
+msgstr "Не вдалося підготувати Google Antigravity: {detail}"
+
+msgid "Couldn't delete Google Antigravity's copy of the conversation: {detail}"
+msgstr "Не вдалося видалити копію розмови в Google Antigravity: {detail}"
+
 #: src/product/providers.rs
 msgid "Provider choice saved. Credentials are checked when the provider is used."
 msgstr "Вибір постачальника збережено. Облікові дані перевіряються під час його використання."
