@@ -4499,6 +4499,60 @@ fn contacts_announces_each_load_failure_until_that_load_recovers() {
 }
 
 #[test]
+fn a_failed_library_watch_is_announced_without_database_text_and_recovers() {
+    use desktop_gpui::i18n;
+
+    let app = Harness::start();
+    app.app.update(|cx| i18n::set_locale("ko", cx));
+    app.open(Route::Home);
+    let sql = |statement: &'static str| {
+        let reply = app
+            .runtime
+            .submit(move |services| async move {
+                sqlx::raw_sql(statement)
+                    .execute(services.db.pool())
+                    .await
+                    .map_err(|error| {
+                        desktop_runtime::ServiceError::Failed(error.to_string().into())
+                    })?;
+                Ok(())
+            })
+            .unwrap();
+        futures::executor::block_on(reply.receive()).unwrap();
+    };
+    let notice = format!(
+        "{} · {}",
+        i18n::t_for("ko", "Library"),
+        i18n::t_for("ko", "Something went wrong")
+    );
+
+    sql(
+        "ALTER TABLE session_participants RENAME TO session_participants_gone;
+         UPDATE sessions SET title = 'Renamed while failing' WHERE id = 's-standup';",
+    );
+    app.until("the library failure", |tree| {
+        assert!(
+            !tree.outline().contains("session_participants"),
+            "{}",
+            tree.outline()
+        );
+        tree.try_find(Role::Alert, &notice).map(|alert| {
+            assert_eq!(alert.effective_language(), Some("ko"));
+        })
+    });
+
+    sql(
+        "ALTER TABLE session_participants_gone RENAME TO session_participants;
+         UPDATE sessions SET title = 'Renamed after recovery' WHERE id = 's-standup';",
+    );
+    app.until("the recovered library", |tree| {
+        (tree.outline().contains("Renamed after recovery")
+            && tree.try_find(Role::Alert, &notice).is_none())
+        .then_some(())
+    });
+}
+
+#[test]
 fn open_note_dialog_is_a_dialog_whose_highlight_is_read() {
     let app = Harness::start();
     app.keys(&[if cfg!(target_os = "macos") {

@@ -1399,20 +1399,14 @@ impl WorkspaceView {
                     break;
                 }
                 watch.snapshots.borrow_and_update();
-                let error = watch
-                    .terminal_error()
-                    .or_else(|| watch.errors.try_recv().ok());
+                let failed = watch.terminal_error().is_some() || watch.errors.try_recv().is_ok();
                 if this
                     .update(cx, |this, cx| {
-                        if let Some(error) = error {
-                            this.set_status(
-                                crate::i18n::tf_resolved(
-                                    "Library watch failed: {error}",
-                                    &[("error", &crate::i18n::service_error(&error, cx).0)],
-                                    cx,
-                                ),
-                                cx,
-                            );
+                        if failed {
+                            let problem = crate::i18n::t_resolved("Something went wrong", cx);
+                            let text =
+                                format!("{} · {}", crate::i18n::t("Library", cx), problem.text);
+                            this.set_status((text, problem.locale), cx);
                         } else {
                             this.reload(cx);
                         }
