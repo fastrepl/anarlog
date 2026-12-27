@@ -6208,6 +6208,14 @@ msgstr "附加 Markdown 或文本"
 msgid "Attach up to three past summaries you like. Anarlog will learn how you prefer meeting notes to be structured and written."
 msgstr "最多可附上三份你喜欢的往期摘要。Anarlog 会学习你整理和撰写会议记录的方式。"
 
+#: src/workspace/format_examples.rs
+msgid "Improve format sends these examples to {provider}, the provider you use for summaries. Model: {model}."
+msgstr "点击“改进格式”后，这些示例会发送给 {provider}，即你用于生成摘要的服务商。模型：{model}。"
+
+#: src/workspace/format_examples.rs
+msgid "Examples are not added to your notes or templates."
+msgstr "示例不会添加到你的笔记或模板中。"
+
 #: src/session-sharing/attachment-management.ts
 msgid "Attachment settings updated."
 msgstr "附件设置已更新。"
@@ -6303,6 +6311,14 @@ msgstr "选择转录模型，开始接收音频。"
 #: src/templates/auto-format-examples-dialog.tsx
 msgid "Choose an AI model before generating a format."
 msgstr "在生成格式之前选择 AI 模型。"
+
+#: src/workspace/format_examples.rs
+msgid "Example summary {number}"
+msgstr "示例摘要 {number}"
+
+#: src/workspace/format_examples.rs
+msgid "Remove example {number}"
+msgstr "移除示例 {number}"
 
 #: src/settings/automations/index.tsx
 msgid "Choose an export folder first."
@@ -6572,6 +6588,30 @@ msgstr "正在下载模型"
 #: src/templates/auto-format-examples-dialog.tsx
 msgid "Each example must be 12,000 characters or fewer."
 msgstr "每个示例不得超过 12,000 个字符。"
+
+#: src/workspace/format_examples.rs
+msgid "Could not read any text in that file."
+msgstr "无法读取该文件中的文本。"
+
+#: src/workspace/format_examples.rs
+msgid "The model did not return a usable format. Try again."
+msgstr "模型未返回可用的格式。请重试。"
+
+#: src/workspace/format_examples.rs
+msgid "Improving the format took too long. Try again."
+msgstr "改进格式耗时过长。请重试。"
+
+#: src/workspace/format_examples.rs
+msgid "Your summary provider or model changed. Check where your examples will go, then try again."
+msgstr "你的摘要服务商或模型已更改。请先确认示例的发送目标，然后重试。"
+
+#: src/workspace/templates_view.rs
+msgid "New format from your examples. It is not used until you save it."
+msgstr "根据你的示例生成的新格式。保存后才会使用。"
+
+#: src/workspace/templates_view.rs
+msgid "Restore previous format"
+msgstr "恢复之前的格式"
 
 #: src/settings/dictation-engine.tsx
 msgid "Edit selected text by voice"
