@@ -2,6 +2,7 @@ export type TimelineSession = {
   id: string;
   title: string;
   startedAt: string;
+  hasEvent: boolean;
   folderPath: string;
   tags: string[];
 };
@@ -155,6 +156,7 @@ export function mapTimelineRows(rows: TimelineRow[]): TimelineSession[] {
     id: row.id,
     title: row.title,
     startedAt: sessionStartedAt(row),
+    hasEvent: Boolean(row.event_json),
     folderPath: row.folder_path?.trim() ?? "",
     tags: parseTagNames(row.tags_json),
   }));

@@ -8,8 +8,6 @@ import {
   getProviderProfileName,
 } from "@anlg/supabase/profile";
 
-import { useGlass } from "@/components/ui/glass";
-import { GlassSurface } from "@/components/ui/glass-surface";
 import { NativeIcon } from "@/components/ui/native-icon";
 import {
   ControlSize,
@@ -34,12 +32,10 @@ function profileInitials(name: string | null): string {
 }
 
 export function UserAvatar({
-  onGlass = false,
-  size = 40,
+  size,
   user,
 }: {
-  onGlass?: boolean;
-  size?: number;
+  size: number;
   user: User | null;
 }) {
   const styles = useStyles();
@@ -51,12 +47,14 @@ export function UserAvatar({
     <View
       style={[
         styles.avatar,
-        !onGlass && styles.avatarSurface,
         { borderRadius: size / 2, height: size, width: size },
       ]}
     >
       {initials ? (
-        <Text style={[styles.initials, { fontSize: size * 0.36 }]}>
+        <Text
+          allowFontScaling={false}
+          style={[styles.initials, { fontSize: size * 0.36 }]}
+        >
           {initials}
         </Text>
       ) : (
@@ -87,32 +85,13 @@ export function UserAvatarButton({
   onPress,
   testID,
   user,
-  variant = "plain",
 }: {
   accessibilityLabel: string;
   onPress: () => void;
   testID?: string;
   user: User | null;
-  variant?: "plain" | "glass";
 }) {
   const styles = useStyles();
-  const glass = useGlass();
-
-  if (variant === "glass" && glass) {
-    return (
-      <GlassSurface radius={ControlSize.default / 2} style={styles.glass}>
-        <Pressable
-          accessibilityLabel={accessibilityLabel}
-          accessibilityRole="button"
-          onPress={onPress}
-          testID={testID}
-          style={({ pressed }) => [styles.button, pressed && styles.pressed]}
-        >
-          <UserAvatar onGlass size={ControlSize.default} user={user} />
-        </Pressable>
-      </GlassSurface>
-    );
-  }
 
   return (
     <Pressable
@@ -122,10 +101,7 @@ export function UserAvatarButton({
       testID={testID}
       style={({ pressed }) => [styles.button, pressed && styles.pressed]}
     >
-      <UserAvatar
-        size={process.env.EXPO_OS === "android" ? 32 : undefined}
-        user={user}
-      />
+      <UserAvatar size={32} user={user} />
     </Pressable>
   );
 }
@@ -136,14 +112,9 @@ const useStyles = createStyleHook((Colors) => ({
     justifyContent: "center",
     overflow: "hidden",
     borderCurve: CornerCurve.squircle,
-  },
-  avatarSurface: {
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: Colors.border,
     backgroundColor: Colors.accentSurface,
-  },
-  glass: {
-    overflow: "hidden",
   },
   initials: {
     ...Typography.captionStrong,

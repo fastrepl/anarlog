@@ -8,6 +8,7 @@ use gpui::{
 };
 
 use super::{
+    format_examples::{FormatExamplesDialog, FormatExamplesEvent},
     icon_picker::{IconPicker, IconPickerEvent},
     resource_list::{self as list, Glyph, MenuOwner, dropdown, ghost_icon_button, icon, menu_item},
     template_text,
@@ -125,6 +126,7 @@ pub struct TemplatesView {
     picker: Option<(Entity<IconPicker>, Subscription)>,
     signed_in: bool,
     sharing: Option<(Entity<ResourceShareDialog>, Subscription)>,
+    improving: Option<(Entity<FormatExamplesDialog>, Subscription)>,
     shared_library: Entity<SharedLibrary>,
     message: String,
     cancel: CancellationToken,
@@ -154,6 +156,7 @@ struct AutoEditor {
     initial: String,
     text: String,
     editor: Entity<EditorPane>,
+    previous: Vec<String>,
     _subscription: Subscription,
 }
 
@@ -226,6 +229,7 @@ impl TemplatesView {
             picker: None,
             signed_in: false,
             sharing: None,
+            improving: None,
             shared_library,
             message: String::new(),
             auto: None,
@@ -251,6 +255,9 @@ impl TemplatesView {
     pub fn activate(&mut self, cx: &mut Context<Self>) {
         self.cancel.cancel();
         self.cancel = CancellationToken::new();
+        if let Some((dialog, _)) = &self.improving {
+            dialog.update(cx, |dialog, cx| dialog.refresh(cx));
+        }
         list::watch(
             &self.runtime,
             templates::LIBRARY_SQL,
@@ -275,6 +282,8 @@ impl TemplatesView {
     pub(super) fn dismiss_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if let Some((dialog, _)) = &self.sharing {
             dialog.update(cx, |dialog, cx| dialog.close(cx));
+        } else if let Some((dialog, _)) = &self.improving {
+            dialog.update(cx, |dialog, cx| dialog.dismiss(window, cx));
         } else if self.menu.is_some() || self.picker.is_some() || self.context.is_some() {
             self.close_menu();
             self.restore_focus(window, cx);
@@ -418,7 +427,7 @@ impl TemplatesView {
                     cx,
                 );
             }
-            MenuAction::ResetFormat => self.save_auto_format(Self::default_format().into(), cx),
+            MenuAction::ResetFormat => self.save_auto_format(default_format().into(), cx),
         }
     }
 
@@ -459,6 +468,11 @@ impl TemplatesView {
             || modifiers.function
             || self.sharing.is_some()
         {
+            return;
+        }
+        if let Some((dialog, _)) = &self.improving {
+            dialog.update(cx, |dialog, cx| dialog.tab(modifiers.shift, window, cx));
+            cx.stop_propagation();
             return;
         }
         if self.picker.is_none() {
@@ -530,6 +544,48 @@ impl TemplatesView {
         self.return_focus = window.focused(cx);
         self.sharing = Some((dialog, subscription));
         cx.notify();
+    }
+
+    fn improve(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !account::is_pro(cx) {
+            self.notify_pro(cx);
+            return;
+        }
+        self.return_focus = window.focused(cx);
+        let dialog = cx.new(|cx| FormatExamplesDialog::new(window, cx));
+        let subscription = cx.subscribe_in(&dialog, window, |this, _, event, window, cx| {
+            this.improving = None;
+            this.restore_focus(window, cx);
+            match event {
+                FormatExamplesEvent::Close => {}
+                FormatExamplesEvent::Generated(format) => {
+                    let mut previous = Vec::new();
+                    this.read_editors(cx);
+                    if let Some(auto) = this.auto.take() {
+                        previous = auto.previous;
+                        if auto.text != *format {
+                            previous.push(auto.text);
+                        }
+                    }
+                    this.set_auto_text(format.clone(), previous, window, cx);
+                }
+                FormatExamplesEvent::OpenSettings(route) => {
+                    cx.emit(TemplatesEvent::Navigate(route.clone()))
+                }
+            }
+            cx.notify();
+        });
+        self.improving = Some((dialog, subscription));
+        cx.notify();
+    }
+
+    fn restore_format(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(auto) = &mut self.auto else { return };
+        if let Some(text) = auto.previous.pop() {
+            let previous = std::mem::take(&mut auto.previous);
+            self.set_auto_text(text, previous, window, cx);
+            cx.notify();
+        }
     }
 
     fn current(&self) -> Selection {
@@ -832,7 +888,7 @@ impl TemplatesView {
         })
     }
 
-    fn select(&mut self, selection: Selection, cx: &mut Context<Self>) {
+    pub(super) fn select(&mut self, selection: Selection, cx: &mut Context<Self>) {
         self.selected = Some(selection);
         self.menu = None;
         self.sync_form(cx);
@@ -969,23 +1025,31 @@ impl TemplatesView {
         if let Some(auto) = self.auto.as_ref().filter(|auto| auto.stored == stored) {
             return auto.editor.clone();
         }
-        let initial = templates::auto_format(&stored, Self::default_format());
-        let editor = self.prompt_editor(&initial, None, window, cx);
+        let text = templates::auto_format(&stored, default_format());
+        self.set_auto_text(text, Vec::new(), window, cx)
+    }
+
+    fn set_auto_text(
+        &mut self,
+        text: String,
+        previous: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<EditorPane> {
+        let stored = self.library.auto_format.clone();
+        let editor = self.prompt_editor(&text, None, window, cx);
         let subscription = cx.subscribe(&editor, |this, _, _: &EditorExternalEvent, cx| {
             this.read_editors(cx)
         });
         self.auto = Some(AutoEditor {
+            initial: templates::auto_format(&stored, default_format()),
             stored,
-            text: initial.clone(),
-            initial,
+            text,
             editor: editor.clone(),
+            previous,
             _subscription: subscription,
         });
         editor
-    }
-
-    fn default_format() -> &'static str {
-        anlg_template_app::template_source(anlg_template_app::EditableTemplate::EnhanceFormat)
     }
 
     fn save_auto_format(&mut self, source: String, cx: &mut Context<Self>) {
@@ -995,7 +1059,7 @@ impl TemplatesView {
         }
         match templates::stored_format_for_locale(
             &source,
-            Self::default_format(),
+            default_format(),
             crate::i18n::current_locale(cx),
         ) {
             Ok(stored) => {
@@ -1192,6 +1256,7 @@ impl TemplatesView {
             && !modifiers.shift
             && matches!(key, "up" | "down")
             && self.sharing.is_none()
+            && self.improving.is_none()
             && !self.typing(window, cx)
         {
             self.step(key == "down", window, cx);
@@ -2226,6 +2291,13 @@ impl TemplatesView {
         editor.update(cx, |editor, _| editor.set_label(label.text));
         let save = crate::i18n::t_resolved("Save", cx);
         let save_focus = self.save_format.clone().tab_stop(can_save);
+        let drafted = account::is_pro(cx)
+            && self
+                .auto
+                .as_ref()
+                .is_some_and(|auto| !auto.previous.is_empty());
+        let improve = crate::i18n::t_resolved("Improve with examples", cx);
+        let restore = crate::i18n::t_resolved("Restore previous format", cx);
         div()
             .size_full()
             .flex()
@@ -2338,6 +2410,30 @@ impl TemplatesView {
                                                     ))),
                                             ),
                                     )
+                                    .child(
+                                        Button::new("improve-format", ButtonVariant::Outline, &colors)
+                                            .h_auto()
+                                            .min_h(BUTTON_HEIGHT)
+                                            .max_w_full()
+                                            .py_1()
+                                            .whitespace_normal()
+                                            .child(
+                                                icon("MagicWand01Icon", 16., colors.foreground)
+                                                    .flex_shrink_0(),
+                                            )
+                                            .a11y_button(improve.text)
+                                            .a11y_language(improve.locale)
+                                            .tab_index(0)
+                                            .child(
+                                                div()
+                                                    .min_w_0()
+                                                    .text_center()
+                                                    .child(wrapped_text(improve.text)),
+                                            )
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.improve(window, cx)
+                                            })),
+                                    ),
                             )
                             .child(
                                 self.gate(
@@ -2345,10 +2441,47 @@ impl TemplatesView {
                                         .flex()
                                         .flex_col()
                                         .gap_5()
+                                        .when(drafted, |view| {
+                                            view.child(
+                                                div()
+                                                    .p_3()
+                                                    .flex()
+                                                    .flex_wrap()
+                                                    .items_center()
+                                                    .gap_3()
+                                                    .rounded(radius::LG)
+                                                    .bg(colors.accent.opacity(0.45))
+                                                    .text_sm()
+                                                    .line_height(px(20.))
+                                                    .child(
+                                                        div().flex_1().min_w(px(160.)).when(can_save, |view| {
+                                                            view.child(wrapped_text(crate::i18n::t(
+                                                                "New format from your examples. It is not used until you save it.",
+                                                                cx,
+                                                            )))
+                                                        }),
+                                                    )
+                                                    .child(
+                                                        Button::new(
+                                                            "restore-format",
+                                                            ButtonVariant::Outline,
+                                                            &colors,
+                                                        )
+                                                        .label(restore.text)
+                                                        .a11y_language(restore.locale)
+                                                        .tab_index(0)
+                                                        .on_click(cx.listener(
+                                                            |this, _, window, cx| {
+                                                                this.restore_format(window, cx)
+                                                            },
+                                                        )),
+                                                    ),
+                                            )
+                                        })
                                         .child(
                                             div()
                                                 .id("auto-format")
-                                                .h(px(448.))
+                                                .h(px(if drafted { 372. } else { 448. }))
                                                 .px_1()
                                                 .pb_2()
                                                 .rounded(radius::LG)
@@ -2429,6 +2562,10 @@ impl MenuOwner for TemplatesView {
     }
 }
 
+pub(super) fn default_format() -> &'static str {
+    anlg_template_app::template_source(anlg_template_app::EditableTemplate::EnhanceFormat)
+}
+
 fn icon_button(
     id: impl Into<SharedString>,
     icon_name: &'static str,
@@ -2490,6 +2627,9 @@ impl Render for TemplatesView {
                 )
             })
             .when_some(self.sharing.as_ref(), |view, (dialog, _)| {
+                view.child(list::modal(window, dialog.clone().into_any_element()))
+            })
+            .when_some(self.improving.as_ref(), |view, (dialog, _)| {
                 view.child(list::modal(window, dialog.clone().into_any_element()))
             })
     }
@@ -2856,7 +2996,7 @@ mod tests {
             .unwrap()
         };
         assert_eq!(
-            prompt(&templates::stored_format(&text, TemplatesView::default_format()).unwrap()),
+            prompt(&templates::stored_format(&text, default_format()).unwrap()),
             prompt(format)
         );
         view.update(cx, |view, cx| view.save_auto_format(text, cx));
@@ -2944,36 +3084,13 @@ mod tests {
         block_until("the template library", || {
             window.update_view(|view, _, _| !view.library.templates.is_empty())
         });
-        for pro in [false, true] {
-            window.app.update(|cx| {
-                let entitlements = pro.then(|| "hyprnote_pro".into()).into_iter().collect();
-                account::set(
-                    account::Account {
-                        user: Some(account::User {
-                            id: "user".into(),
-                            email: None,
-                            created_at: None,
-                        }),
-                        claims: Some(account::Claims {
-                            entitlements,
-                            ..account::Claims::default()
-                        }),
-                        ..account::Account::default()
-                    },
-                    cx,
-                );
-                assert_eq!(account::is_pro(cx), pro);
-            });
-            let tree = window.draw_tree();
-            assert!(
-                tree.all()
-                    .iter()
-                    .all(|node| node.label() != "Improve with examples"),
-                "the action stays hidden until it works"
-            );
-            let actions = tree.find(Role::Button, "Template actions").raw().bounds();
-            assert!(actions.unwrap().x1 <= 275.);
-        }
+        let improve = window
+            .draw_tree()
+            .find(Role::Button, "Improve with examples")
+            .raw()
+            .bounds()
+            .unwrap();
+        assert!(improve.x1 <= 251.);
         window.update_view(|view, _, cx| {
             let id = view.library.templates[0].id.clone();
             view.select(Selection::Mine(id), cx);

@@ -3488,7 +3488,7 @@ msgstr "Nieuwe uitnodigingen zijn beschikbaar met een actieve persoonlijke Pro-p
 
 #: src/session/components/note-input/raw.tsx
 msgid "New template"
-msgstr ""
+msgstr "Nieuw sjabloon"
 
 #: src/contacts/related-notes.tsx
 #: src/contacts/shared.tsx

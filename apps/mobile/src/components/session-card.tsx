@@ -4,7 +4,14 @@ import MenuView, {
 } from "@expo/ui/community/menu";
 import { Ionicons } from "@expo/vector-icons";
 import { useRef, useState } from "react";
-import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import {
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
   useAnimatedStyle,
@@ -48,6 +55,8 @@ const ACCESSIBILITY_ACTIONS = MENU_ACTIONS.map(({ id, title }) => ({
 }));
 
 const SWIPE_TAP_GUARD_MS = 300;
+const ICON_SIZE = 16;
+const LARGE_TEXT_SCALE = 1.3;
 
 export function SessionCard({
   session,
@@ -66,6 +75,7 @@ export function SessionCard({
 }) {
   const styles = useStyles();
   const Colors = useColors();
+  const { fontScale } = useWindowDimensions();
   const [width, setWidth] = useState<number>();
   const menuRef = useRef<MenuComponentRef>(null);
   const translateX = useSharedValue(0);
@@ -127,12 +137,22 @@ export function SessionCard({
           </Text>
         </View>
       )}
-      <Text
-        style={[styles.title, !session.title && styles.titleEmpty]}
-        numberOfLines={1}
-      >
-        {title}
-      </Text>
+      <View style={styles.titleRow}>
+        <Ionicons
+          name={session.hasEvent ? "calendar-outline" : "document-text-outline"}
+          size={ICON_SIZE}
+          color={Colors.muted}
+          style={{
+            marginTop: (Typography.body.lineHeight * fontScale - ICON_SIZE) / 2,
+          }}
+        />
+        <Text
+          style={styles.title}
+          numberOfLines={fontScale > LARGE_TEXT_SCALE ? 2 : 1}
+        >
+          {title}
+        </Text>
+      </View>
       <Text style={styles.time}>{relativeLabel(session.startedAt)}</Text>
       {tags && (
         <Text style={styles.tags} numberOfLines={1}>
@@ -336,11 +356,17 @@ const useStyles = createStyleHook((Colors) => ({
   swipeActionLabel: {
     ...Typography.caption,
   },
+  titleRow: {
+    flexDirection: "row",
+    gap: Spacing.sm,
+  },
   title: {
+    flex: 1,
     ...Typography.body,
     color: Colors.ink,
   },
   folderRow: {
+    marginLeft: ICON_SIZE + Spacing.sm,
     flexDirection: "row",
     alignItems: "center",
     gap: Spacing.xs,
@@ -350,14 +376,13 @@ const useStyles = createStyleHook((Colors) => ({
     ...Typography.caption,
     color: Colors.muted,
   },
-  titleEmpty: {
-    color: Colors.muted,
-  },
   time: {
+    marginLeft: ICON_SIZE + Spacing.sm,
     ...Typography.meta,
     color: Colors.muted,
   },
   tags: {
+    marginLeft: ICON_SIZE + Spacing.sm,
     ...Typography.caption,
     color: Colors.muted,
   },

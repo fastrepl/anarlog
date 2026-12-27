@@ -58,7 +58,7 @@ async fn condense_all(
     let mut notes = Vec::with_capacity(total);
     for (index, part) in parts.into_iter().enumerate() {
         let request = Request {
-            session: session.clone(),
+            session: Some(session.clone()),
             messages: vec![
                 Message {
                     id: "system".into(),

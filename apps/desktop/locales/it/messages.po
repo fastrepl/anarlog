@@ -3480,7 +3480,7 @@ msgstr "I nuovi inviti referral sono disponibili con una prova di Pro o un abbon
 
 #: src/session/components/note-input/raw.tsx
 msgid "New template"
-msgstr ""
+msgstr "Nuovo template"
 
 #: src/contacts/related-notes.tsx
 #: src/contacts/shared.tsx

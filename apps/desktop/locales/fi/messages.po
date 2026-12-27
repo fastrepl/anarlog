@@ -3460,7 +3460,7 @@ msgstr "Saat uusia suosittelukutsuja, kun sinulla on voimassa oleva henkilökoht
 
 #: src/session/components/note-input/raw.tsx
 msgid "New template"
-msgstr ""
+msgstr "Uusi mallipohja"
 
 #: src/contacts/related-notes.tsx
 #: src/contacts/shared.tsx

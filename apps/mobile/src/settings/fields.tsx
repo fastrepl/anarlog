@@ -78,10 +78,15 @@ export function Switch({
   modifiers,
   ...props
 }: ComponentProps<typeof NativeSwitch>) {
+  const Colors = useColors();
   return (
     <NativeSwitch
       {...props}
-      modifiers={[variants.label.font, ...(modifiers ?? [])]}
+      modifiers={[
+        variants.label.font,
+        tint(Colors.switchTint),
+        ...(modifiers ?? []),
+      ]}
     />
   );
 }

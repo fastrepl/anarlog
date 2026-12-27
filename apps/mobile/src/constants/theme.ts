@@ -19,11 +19,13 @@ function palette(mode: keyof typeof DesignColors) {
     popover: tokens.popover,
     ink: tokens.foreground,
     inkInverse: tokens.background,
-    primary: tokens.foreground,
+    primary: dark ? tokens.foreground : tokens.primary,
     primaryForeground: tokens.background,
     secondary: tokens.secondary,
     mutedSurface: tokens.muted,
     muted: dark ? "#A19A95" : "#756F6A",
+    primaryOverlay: dark ? "rgba(31, 27, 25, 0.1)" : "rgba(250, 250, 249, 0.1)",
+    success: "#00A63E",
     accentSurface: tokens.accent,
     border: tokens.border,
     input: tokens.input,
@@ -38,6 +40,7 @@ function palette(mode: keyof typeof DesignColors) {
     shadow: dark ? "rgba(0, 0, 0, 0.32)" : "rgba(0, 0, 0, 0.1)",
     segmentTrack: dark ? "rgba(250, 250, 249, 0.1)" : "rgba(28, 25, 23, 0.1)",
     segmentSelected: dark ? tokens.accent : tokens.card,
+    switchTint: dark ? tokens.mutedForeground : tokens.primary,
     scrim: tokens.scrim,
   } as const;
 }
@@ -45,10 +48,6 @@ function palette(mode: keyof typeof DesignColors) {
 export const Colors = palette("light");
 export const DarkColors = palette("dark");
 export type ColorPalette = { [K in keyof typeof Colors]: string };
-
-export const ArtOpacity = { light: 0.28, dark: 0.16 } as const;
-
-export const WordmarkSize = { width: 80, height: 22 } as const;
 
 export const Spacing = {
   xxs: 2,
@@ -79,6 +78,14 @@ export const MonoFont = Platform.select({
   android: "GeistMono",
   default: "ui-monospace",
 });
+const heading = {
+  fontFamily: Platform.select({
+    android: "GeistMono",
+    default: "GeistMono-Medium",
+  }),
+  fontWeight: "500",
+} as const;
+export const HEADING_MAX_SCALE = 2;
 
 function withSans<T extends Record<string, object>>(styles: T) {
   return Object.fromEntries(
@@ -91,6 +98,9 @@ function withSans<T extends Record<string, object>>(styles: T) {
 
 export const Typography = {
   ...withSans(DesignTypography),
+  display: { ...heading, fontSize: 28, lineHeight: 34 },
+  heading: { ...heading, fontSize: 20, lineHeight: 28 },
+  stepLabel: { ...heading, fontSize: 12, lineHeight: 16 },
   meta: { ...DesignTypography.caption, fontFamily: MonoFont },
   code: {
     ...DesignTypography.largeTitle,
@@ -99,7 +109,7 @@ export const Typography = {
     letterSpacing: 0,
   },
 };
-export const ControlSize = DesignControl;
+export const ControlSize = { ...DesignControl, icon: 28 } as const;
 
 export const LISTENING_CONTROL_HEIGHT = DesignControl.listening;
 export const LISTENING_CONTROL_RADIUS = DesignRadius.pill;

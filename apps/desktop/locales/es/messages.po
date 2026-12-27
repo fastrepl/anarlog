@@ -3452,7 +3452,7 @@ msgstr "Las nuevas invitaciones de referidos están disponibles con una prueba d
 
 #: src/session/components/note-input/raw.tsx
 msgid "New template"
-msgstr ""
+msgstr "Nueva plantilla"
 
 #: src/contacts/related-notes.tsx
 #: src/contacts/shared.tsx

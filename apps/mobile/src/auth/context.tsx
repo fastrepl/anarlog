@@ -77,7 +77,7 @@ export type AuthState = {
   session: Session | null;
   billing: BillingInfo;
   billingReady: boolean;
-  lastSignInMethod: SignInMethod | null;
+  lastSignInMethod: SignInMethod | null | undefined;
   signIn: (method: SignInMethod) => Promise<void>;
   refreshBilling: () => Promise<boolean>;
   signOut: (options?: { removeRecoveryKey?: boolean }) => Promise<void>;
@@ -137,9 +137,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [machineState, setMachineState] = useState<AuthSessionState>(() =>
     machineRef.current!.getState(),
   );
-  const [lastSignInMethod, setLastSignInMethod] = useState<SignInMethod | null>(
-    null,
-  );
+  const [lastSignInMethod, setLastSignInMethod] =
+    useState<SignInMethod | null>();
   const lastCommittedUserIdRef = useRef<string | null>(null);
   const identifiedUserIdRef = useRef<string | null | undefined>(undefined);
   const reportedUndecodableUserIdRef = useRef<string | null>(null);
@@ -341,6 +340,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           operation: "auth_last_sign_in_method_read",
           level: "warning",
         });
+        if (active) setLastSignInMethod(null);
       },
     );
     return () => {
@@ -420,6 +420,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         sign_in_method: signInMethod,
         entry_point: "mobile_sign_in",
       });
+      let completed = true;
       try {
         const state = randomUUID();
         const codeVerifier = codeVerifierFromBytes(getRandomBytes(43));
@@ -444,7 +445,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           `${env.appScheme}://auth/callback`,
         );
         if (result.type === "success") {
-          await handleCompletedAuthCallback(result.url, signInMethod);
+          completed = await handleCompletedAuthCallback(
+            result.url,
+            signInMethod,
+          );
         } else {
           captureAnalytics("auth_failed", {
             method: "browser_handoff",
@@ -464,6 +468,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         });
         throw error;
       }
+      if (!completed && !machineRef.current!.getState().session)
+        throw new Error("Sign-in was not completed");
     },
     [handleCompletedAuthCallback],
   );

@@ -23,8 +23,14 @@ tags:
     commands:
       - extendedWaitUntil:
           visible:
-            id: start-listening
+            id: onboarding-finish
           timeout: 30000
+- tapOn:
+    id: onboarding-finish
+- extendedWaitUntil:
+    visible:
+      id: start-listening
+    timeout: 10000
 - assertVisible:
     id: note-list-empty
 - takeScreenshot: free-home
