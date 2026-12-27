@@ -1,6 +1,12 @@
 import { Host, Icon, type IconName } from "@expo/ui";
 import { Children, type ReactNode } from "react";
-import { Platform, Pressable, Text, View } from "react-native";
+import {
+  Platform,
+  Pressable,
+  Text,
+  useWindowDimensions,
+  View,
+} from "react-native";
 
 import {
   ControlSize,
@@ -12,6 +18,7 @@ import {
 import { createStyleHook, useColors } from "@/settings/theme-provider";
 
 const LEADING_SIZE = 28;
+const STACKED_WIDTH_PER_SCALE = 125;
 
 export function SettingsMenuGroup({
   title,
@@ -53,19 +60,28 @@ export function SettingsMenuLink({
 }) {
   const styles = useStyles();
   const Colors = useColors();
+  const { width, fontScale } = useWindowDimensions();
+  const stacked = width / fontScale < STACKED_WIDTH_PER_SCALE;
+  const copy = (
+    <View style={[styles.copy, stacked ? styles.fullWidth : styles.fill]}>
+      <Text style={styles.title}>{title}</Text>
+      {detail && <Text style={styles.detail}>{detail}</Text>}
+    </View>
+  );
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={title}
       accessibilityValue={detail ? { text: detail } : undefined}
       onPress={onPress}
-      style={({ pressed }) => [styles.row, pressed && styles.pressed]}
+      style={({ pressed }) => [
+        styles.row,
+        stacked && styles.rowStacked,
+        pressed && styles.pressed,
+      ]}
     >
       {leading}
-      <View style={styles.copy}>
-        <Text style={styles.title}>{title}</Text>
-        {detail && <Text style={styles.detail}>{detail}</Text>}
-      </View>
+      {!stacked && copy}
       <Host style={styles.chevron} pointerEvents="none">
         <Icon
           name={Icon.select({
@@ -76,6 +92,7 @@ export function SettingsMenuLink({
           color={Colors.muted}
         />
       </Host>
+      {stacked && copy}
     </Pressable>
   );
 }
@@ -115,10 +132,18 @@ const useStyles = createStyleHook((Colors) => ({
     paddingVertical: Spacing.sm,
     gap: Spacing.sm,
   },
+  rowStacked: {
+    flexWrap: "wrap",
+    justifyContent: "space-between",
+    paddingHorizontal: Spacing.sm,
+    rowGap: Spacing.xs,
+  },
   pressed: { backgroundColor: Colors.accentSurface },
   icon: { width: LEADING_SIZE, height: LEADING_SIZE },
   chevron: { width: 12, height: 20 },
-  copy: { flex: 1, gap: Spacing.xxs },
+  copy: { gap: Spacing.xxs },
+  fill: { flex: 1 },
+  fullWidth: { width: "100%" },
   title: { ...Typography.label, color: Colors.ink },
   detail: { ...Typography.caption, color: Colors.muted },
   separator: { height: 1, backgroundColor: Colors.border },
