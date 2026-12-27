@@ -9516,6 +9516,48 @@ msgstr "제공업체에서 오류를 반환했어요(HTTP {status})."
 msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
 msgstr "제공업체에서 오류를 반환했어요(HTTP {status}). 설정 → AI에서 {provider}에 다시 연결하세요."
 
+msgid "LiteLLM returned HTTP {status}."
+msgstr "LiteLLM에서 HTTP {status} 응답을 받았어요."
+
+msgid "The LiteLLM gateway or its upstream provider failed (HTTP {status}). Try again, or check the gateway's logs."
+msgstr "LiteLLM 게이트웨이 또는 업스트림 제공업체에서 오류가 발생했어요(HTTP {status}). 다시 시도하거나 게이트웨이 로그를 확인하세요."
+
+msgid "ChatGPT returned HTTP {status}."
+msgstr "ChatGPT에서 HTTP {status} 응답을 받았어요."
+
+msgid "You've reached the ChatGPT plan limit for Anarlog. Check usage in ChatGPT Settings → Usage ({url})."
+msgstr "Anarlog에서 사용할 수 있는 ChatGPT 플랜 한도에 도달했어요. ChatGPT 설정 → 사용량({url})에서 사용량을 확인하세요."
+
+msgid "ChatGPT plan usage doesn't support this request."
+msgstr "ChatGPT 플랜으로는 이 요청을 처리할 수 없어요."
+
+msgid "{provider} subscription changed while refreshing. Try again."
+msgstr "새로고침하는 동안 {provider} 구독이 변경됐어요. 다시 시도해 주세요."
+
+msgid "{provider} subscription was disconnected."
+msgstr "{provider} 구독 연결이 해제됐어요."
+
+msgid "{provider} subscription is disconnected."
+msgstr "{provider} 구독 연결이 해제되어 있어요."
+
+msgid "Could not reach {provider} to refresh your subscription. Check your connection and try again."
+msgstr "구독을 새로고침하기 위해 {provider}에 연결하지 못했어요. 연결을 확인하고 다시 시도해 주세요."
+
+msgid "{provider} subscription refresh failed (HTTP {status}). Try again."
+msgstr "{provider} 구독을 새로고침하지 못했어요(HTTP {status}). 다시 시도해 주세요."
+
+msgid "Your {provider} subscription session expired. Reconnect {provider} in Settings → Intelligence."
+msgstr "{provider} 구독 세션이 만료됐어요. 설정 → AI에서 {provider}에 다시 연결하세요."
+
+msgid "Google Antigravity ended the reply without finishing it."
+msgstr "Google Antigravity가 답변을 끝내지 않고 종료했어요."
+
+msgid "Couldn't prepare Google Antigravity: {detail}"
+msgstr "Google Antigravity를 준비하지 못했어요: {detail}"
+
+msgid "Couldn't delete Google Antigravity's copy of the conversation: {detail}"
+msgstr "Google Antigravity에 저장된 대화 사본을 삭제하지 못했어요: {detail}"
+
 #: src/product/providers.rs
 msgid "Provider saved. API keys are stored in the system keyring."
 msgstr "제공업체를 저장했어요. API 키는 시스템 키링에 보관돼요."

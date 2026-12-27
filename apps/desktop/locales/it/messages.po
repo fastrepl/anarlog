@@ -9333,6 +9333,48 @@ msgstr "Il provider ha restituito un errore (HTTP {status})."
 msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
 msgstr "Il provider ha restituito un errore (HTTP {status}). Ricollega {provider} in Impostazioni → Intelligenza."
 
+msgid "LiteLLM returned HTTP {status}."
+msgstr "LiteLLM ha restituito HTTP {status}."
+
+msgid "The LiteLLM gateway or its upstream provider failed (HTTP {status}). Try again, or check the gateway's logs."
+msgstr "Errore del gateway LiteLLM o del provider a cui si collega (HTTP {status}). Riprova o controlla i log del gateway."
+
+msgid "ChatGPT returned HTTP {status}."
+msgstr "ChatGPT ha restituito HTTP {status}."
+
+msgid "You've reached the ChatGPT plan limit for Anarlog. Check usage in ChatGPT Settings → Usage ({url})."
+msgstr "Hai raggiunto il limite del piano ChatGPT per Anarlog. Controlla l'utilizzo nelle impostazioni di ChatGPT, in Settings → Usage ({url})."
+
+msgid "ChatGPT plan usage doesn't support this request."
+msgstr "Il piano ChatGPT non supporta questa richiesta."
+
+msgid "{provider} subscription changed while refreshing. Try again."
+msgstr "L'abbonamento {provider} è cambiato durante l'aggiornamento. Riprova."
+
+msgid "{provider} subscription was disconnected."
+msgstr "L'abbonamento {provider} è stato disconnesso."
+
+msgid "{provider} subscription is disconnected."
+msgstr "L'abbonamento {provider} è disconnesso."
+
+msgid "Could not reach {provider} to refresh your subscription. Check your connection and try again."
+msgstr "Impossibile raggiungere {provider} per aggiornare l'abbonamento. Controlla la connessione e riprova."
+
+msgid "{provider} subscription refresh failed (HTTP {status}). Try again."
+msgstr "Aggiornamento dell'abbonamento {provider} non riuscito (HTTP {status}). Riprova."
+
+msgid "Your {provider} subscription session expired. Reconnect {provider} in Settings → Intelligence."
+msgstr "La sessione del tuo abbonamento {provider} è scaduta. Ricollega {provider} in Impostazioni → Intelligenza."
+
+msgid "Google Antigravity ended the reply without finishing it."
+msgstr "Google Antigravity ha terminato la risposta senza completarla."
+
+msgid "Couldn't prepare Google Antigravity: {detail}"
+msgstr "Impossibile preparare Google Antigravity: {detail}"
+
+msgid "Couldn't delete Google Antigravity's copy of the conversation: {detail}"
+msgstr "Impossibile eliminare la copia della conversazione in Google Antigravity: {detail}"
+
 #: src/meeting/ai.rs
 msgid "Summary context exceeds the bounded provider input."
 msgstr "Il contesto del riepilogo supera il limite di input del provider."
