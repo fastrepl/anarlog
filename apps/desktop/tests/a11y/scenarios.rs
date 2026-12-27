@@ -6380,3 +6380,120 @@ fn a_new_template_is_named_in_the_display_language_and_scrolled_into_the_list() 
     pin_language(&app, "en");
     app.tree().find(Role::Button, title);
 }
+
+#[test]
+fn a_press_on_a_covered_settings_control_never_reaches_what_covers_it() {
+    use desktop_gpui::product::account::{self, Account, User};
+
+    let app = Harness::start();
+    pin_language(&app, "en");
+    app.app.update(|cx| {
+        account::set(
+            Account {
+                user: Some(User {
+                    id: "user-covered".into(),
+                    email: Some("alex@acme.invalid".into()),
+                    created_at: None,
+                }),
+                ..Account::default()
+            },
+            cx,
+        )
+    });
+    let covered = |target: &str, front: Role, label: Option<&str>| {
+        let tree = app.tree();
+        let fronts = tree
+            .root()
+            .items(front)
+            .into_iter()
+            .filter(|node| !node.disabled() && label.is_none_or(|label| node.label() == label))
+            .filter_map(|node| node.raw().bounds())
+            .collect::<Vec<_>>();
+        let menu = tree
+            .root()
+            .items(Role::ListBox)
+            .pop()
+            .and_then(|menu| menu.raw().bounds());
+        tree.root()
+            .items(Role::Button)
+            .into_iter()
+            .filter(|node| node.label() == target)
+            .find(|node| {
+                let at = node.raw().bounds().unwrap();
+                let (x, y) = ((at.x0 + at.x1) / 2., (at.y0 + at.y1) / 2.);
+                let over = |b: &gpui::accesskit::Rect| {
+                    b.x0 + 4. < x && x < b.x1 - 4. && b.y0 + 4. < y && y < b.y1 - 4.
+                };
+                fronts.iter().any(over) && menu.as_ref().is_none_or(over)
+            })
+            .map(|node| node.id)
+    };
+
+    app.open(Route::Settings("profile".into()));
+    app.press(app.tree().find(Role::Button, "Sign out").id);
+    let edit = (0..40)
+        .find_map(|step| {
+            resize(&app, 500., 500. + step as f32 * 6.);
+            covered(
+                "alex@acme.invalid, Edit",
+                Role::CheckBox,
+                Some("Also remove this device's recovery key. You'll need it, or another signed-in device, to sync again."),
+            )
+        })
+        .expect("Edit behind the sign-out dialog's checkbox");
+    app.press(edit);
+    let tree = app.tree();
+    let dialog = tree.find(Role::Dialog, "Sign out of Anarlog?");
+    assert_eq!(
+        dialog.items(Role::CheckBox)[0].toggled(),
+        Some(gpui::Toggled::False)
+    );
+    app.press(dialog.find(Role::Button, "Cancel").id);
+
+    app.open(Route::Settings("notifications".into()));
+    let picker = |label: &str| {
+        let tree = app.tree();
+        let picker = tree.find(Role::ComboBox, label);
+        (
+            picker.id,
+            picker.value().map(str::to_owned),
+            picker.expanded(),
+        )
+    };
+    app.press(picker("Select sound").0);
+    let open = picker("Select sound");
+    assert_eq!(open.2, Some(true));
+    let advanced = (0..40)
+        .find_map(|step| {
+            resize(&app, 500., 700. + step as f32 * 10.);
+            covered("Advanced", Role::ListBoxOption, None)
+        })
+        .expect("Advanced behind the open sound menu");
+    app.press(advanced);
+    assert_eq!(picker("Select sound"), open);
+    app.keys(&["escape"]);
+    app.press(app.tree().find(Role::Button, "Advanced").id);
+    assert_eq!(
+        app.tree().find(Role::Button, "Advanced").expanded(),
+        Some(true)
+    );
+
+    app.open(Route::Settings("intelligence".into()));
+    app.press(picker("Default model").0);
+    let open = picker("Default model");
+    assert_eq!(open.2, Some(true));
+    let base_url = (0..40)
+        .find_map(|step| {
+            resize(&app, 910., 500. + step as f32 * 10.);
+            covered("Base URL", Role::ListBoxOption, None)
+        })
+        .expect("Base URL behind the open model menu");
+    app.press(base_url);
+    assert_eq!(picker("Default model"), open);
+    app.keys(&["escape"]);
+    app.press(app.tree().find(Role::Button, "Base URL").id);
+    assert_eq!(
+        app.tree().find(Role::Button, "Base URL").expanded(),
+        Some(true)
+    );
+}

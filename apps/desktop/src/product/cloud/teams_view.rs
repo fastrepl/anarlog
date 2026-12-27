@@ -3025,7 +3025,7 @@ impl TeamsView {
                 .a11y_disabled_language(!enabled, role_aria.locale)
                 .h(px(32.))
                 .when(enabled, |view| {
-                    view.on_click(
+                    view.a11y_press_when_uncovered().on_click(
                         cx.listener(move |this, _, _, cx| this.open_menu(menu.clone(), cx)),
                     )
                 }),
@@ -4036,6 +4036,88 @@ mod tests {
                 (saved, 0)
             );
         }
+    }
+
+    #[test]
+    fn pressing_a_covered_role_picker_never_changes_another_members_role() {
+        use crate::{test_support::block_until, ui::a11y::TestA11yWindow};
+        use gpui::Role as Kind;
+
+        let cloud = Cloud::holding(&[
+            "list_workspace_members_with_profiles",
+            "set_workspace_membership_role",
+        ]);
+        let calls = cloud.clone();
+        let window = TestA11yWindow::open(
+            gpui::size(px(900.), px(1600.)),
+            |cx| {
+                cx.set_global(i18n::LocaleState::new("en"));
+                cx.set_global(Account {
+                    user: Some(User {
+                        id: VIEWER.into(),
+                        email: Some("alex@acme.co".into()),
+                        created_at: None,
+                    }),
+                    ..Account::default()
+                });
+            },
+            |_, cx| TeamsView::new(calls, cx),
+        );
+        let waiting = |name: &str| {
+            cloud
+                .held
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(held, _)| *held == name)
+        };
+        block_until("the member list request", || {
+            window.draw_tree();
+            waiting("list_workspace_members_with_profiles")
+        });
+        let members = (1..=4)
+            .map(|index| {
+                json!({"user_id": format!("member-{index}"), "user_email": format!("{index}@acme.co"),
+                    "user_name": format!("Member {index}"), "role": "member"})
+            })
+            .collect::<Vec<_>>();
+        cloud
+            .take("list_workspace_members_with_profiles")
+            .send(json!(members))
+            .unwrap();
+        block_until("the role pickers", || {
+            window.draw_tree().root().items(Kind::ComboBox).len() == 4
+        });
+
+        window.press(window.draw_tree().root().items(Kind::ComboBox)[0].id);
+        let open = Some(Menu::Role("member-1".into()));
+        let menu = |view: &TeamsView| view.panel.as_ref().unwrap().menu.clone();
+        assert!(window.update_view(|view, _, _| menu(view)) == open);
+        let tree = window.draw_tree();
+        let covered = tree
+            .root()
+            .items(Kind::ComboBox)
+            .into_iter()
+            .filter(|picker| {
+                let at = picker.raw().bounds().unwrap();
+                let (x, y) = ((at.x0 + at.x1) / 2., (at.y0 + at.y1) / 2.);
+                tree.root()
+                    .items(Kind::ListBoxOption)
+                    .iter()
+                    .filter_map(|option| option.raw().bounds())
+                    .any(|b| b.x0 < x && x < b.x1 && b.y0 < y && y < b.y1)
+            })
+            .map(|picker| picker.id)
+            .collect::<Vec<_>>();
+        assert!(!covered.is_empty(), "{}", tree.outline());
+        for picker in covered {
+            window.press(picker);
+            assert!(window.update_view(|view, _, _| menu(view)) == open);
+        }
+        assert!(!waiting("set_workspace_membership_role"));
+
+        window.press(window.draw_tree().find(Kind::ListBoxOption, "Admin").id);
+        assert!(waiting("set_workspace_membership_role"));
     }
 
     fn access(tier: WorkspaceTier, capabilities: &[&str]) -> Access {

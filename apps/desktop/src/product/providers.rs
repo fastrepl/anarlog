@@ -4972,6 +4972,7 @@ impl ProviderView {
                 .debug_selector(move || format!("provider-address-{id}"))
                 .a11y_button(base_url.text)
                 .a11y_language(base_url.locale)
+                .a11y_press_when_uncovered()
                 .aria_expanded(open)
                 .size(px(28.))
                 .flex_shrink_0()
@@ -6159,6 +6160,7 @@ impl ProviderView {
             .when(!enabled, |view| view.opacity(0.5))
             .when(enabled, |view| {
                 view.track_focus(&self.model_focus)
+                    .a11y_press_when_uncovered()
                     .cursor_pointer()
                     .hover(|style| style.bg(colors.accent))
                     .focus_visible(|style| style.bg(colors.accent).border_color(colors.ring))
