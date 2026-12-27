@@ -83,7 +83,7 @@ const useStyles = createStyleHook((Colors) => ({
   error: {
     marginTop: Spacing.sm,
     ...Typography.caption,
-    color: Colors.destructive,
+    color: Colors.alertForeground,
   },
   action: {
     alignSelf: "flex-start",
