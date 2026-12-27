@@ -493,6 +493,7 @@ pub(crate) fn connect_group(
     div()
         .relative()
         .w(px(160.))
+        .max_w_full()
         .h(BUTTON_HEIGHT)
         .flex_none()
         .flex()
@@ -688,6 +689,7 @@ impl ImportsView {
             return div()
                 .id(SharedString::from(format!("import-files-{}", provider.id)))
                 .w(px(160.))
+                .max_w_full()
                 .h(BUTTON_HEIGHT)
                 .flex_none()
                 .flex()
@@ -719,7 +721,12 @@ impl ImportsView {
                 } else {
                     icon("product/Download01Icon.svg", 14., colors.foreground).into_any_element()
                 })
-                .child(i18n::t("Choose files", cx))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .child(i18n::t("Choose files", cx)),
+                )
                 .into_any_element();
         }
         let id = provider.id;
@@ -827,6 +834,7 @@ impl ImportsView {
                     return button.child(
                         div()
                             .relative()
+                            .min_w_0()
                             .flex()
                             .items_center()
                             .justify_center()
@@ -852,7 +860,7 @@ impl ImportsView {
                                     .justify_center()
                                     .invisible()
                                     .group_hover(label_group.clone(), |style| style.visible())
-                                    .child(sign_in_to_connect),
+                                    .child(div().min_w_0().truncate().child(sign_in_to_connect)),
                             ),
                     );
                 }
@@ -907,15 +915,17 @@ impl ImportsView {
             )
         });
         div()
+            .debug_selector(|| format!("import-control-{id}"))
             .relative()
             .flex_none()
+            .max_w_full()
             .flex()
             .items_center()
             .gap_1()
             .child(group.child(caret))
             .child(dropdown(
                 SharedString::from(format!("import-menu-{id}")),
-                menu_open.then(|| menu_panel(colors).w(px(160.)).children(items)),
+                menu_open.then(|| menu_panel(colors).min_w(px(160.)).children(items)),
                 true,
                 |this: &mut Self| this.menu = None,
                 window,
@@ -1032,6 +1042,7 @@ impl ImportsView {
                 div()
                     .min_h(px(64.))
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap_3()
                     .px_4()
@@ -1043,6 +1054,7 @@ impl ImportsView {
                                 provider.id
                             )))
                             .flex_1()
+                            .flex_basis(px(160.))
                             .min_w_0()
                             .flex()
                             .items_center()
@@ -1054,8 +1066,8 @@ impl ImportsView {
                             .child(provider_icon(provider.name, provider.icon(), colors))
                             .child(
                                 div()
+                                    .debug_selector(|| format!("import-name-{}", provider.id))
                                     .min_w_0()
-                                    .truncate()
                                     .text_sm()
                                     .line_height(px(20.))
                                     .font_weight(MEDIUM)
@@ -1423,5 +1435,34 @@ mod tests {
         view.read_with(cx, |view, _| {
             assert!(view.rows["google-meet"].error.is_none())
         });
+    }
+
+    #[gpui::test]
+    fn narrow_import_settings_keep_provider_names_and_controls_in_view(cx: &mut TestAppContext) {
+        struct Page(gpui::Entity<ImportsView>);
+        impl Render for Page {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .pl(crate::product::navigation_width() + px(20.))
+                    .pr(px(20.))
+                    .child(self.0.clone())
+            }
+        }
+
+        cx.update(|cx| {
+            crate::ui::theme::UiFonts::init(cx);
+            cx.set_global(i18n::LocaleState::new("de"));
+        });
+        let view = signed_in_view(Arc::new(GatedIntegrations::default()), cx);
+        cx.run_until_parked();
+        let (_, cx) = cx.add_window_view(|_, _| Page(view));
+        for width in [427., 500., 725., 910.] {
+            cx.simulate_resize(gpui::size(px(width), px(900.)));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let name = cx.debug_bounds("import-name-google-meet").unwrap();
+            let control = cx.debug_bounds("import-control-google-meet").unwrap();
+            assert!(name.size.width >= px(40.), "{width}: {name:?}");
+            assert!(control.right() <= px(width - 36.), "{width}: {control:?}");
+        }
     }
 }
