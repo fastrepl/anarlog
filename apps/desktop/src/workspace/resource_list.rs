@@ -519,13 +519,31 @@ pub fn drawn_context_menu(
     on_select: impl Fn(&usize, &mut Window, &mut gpui::App) + 'static,
     on_dismiss: impl Fn(&(), &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
+    drawn_menu(
+        div().id(id),
+        position,
+        items,
+        None,
+        colors,
+        on_select,
+        on_dismiss,
+    )
+}
+
+pub fn drawn_menu(
+    menu: Stateful<gpui::Div>,
+    position: gpui::Point<gpui::Pixels>,
+    items: impl IntoIterator<Item = MenuItem>,
+    selected: Option<usize>,
+    colors: Theme,
+    on_select: impl Fn(&usize, &mut Window, &mut gpui::App) + 'static,
+    on_dismiss: impl Fn(&(), &mut Window, &mut gpui::App) + 'static,
+) -> impl IntoElement {
     const ROW_HEIGHT: gpui::Pixels = px(30.);
     let on_select = std::rc::Rc::new(on_select);
     gpui::deferred(
         gpui::anchored().position(position).snap_to_window().child(
-            div()
-                .id(id)
-                .role(gpui::Role::Menu)
+            menu.role(gpui::Role::Menu)
                 .w(px(224.))
                 .p(inset::MENU)
                 .rounded(ROW_HEIGHT / 2. + inset::MENU + floating::BORDER)
@@ -538,6 +556,11 @@ pub fn drawn_context_menu(
                 .on_mouse_down_out(move |_, window, cx| on_dismiss(&(), window, cx))
                 .children(items.into_iter().enumerate().map(|(index, item)| {
                     let on_select = on_select.clone();
+                    let highlight = if item.destructive {
+                        colors.alert
+                    } else {
+                        colors.accent
+                    };
                     div()
                         .when(item.separator, |row| {
                             row.child(div().my_1().h(px(1.)).bg(colors.border))
@@ -557,6 +580,9 @@ pub fn drawn_context_menu(
                                 .when(item.destructive, |row| {
                                     row.text_color(colors.alert_foreground)
                                 })
+                                .when(selected == Some(index), |row| {
+                                    row.bg(highlight).aria_active_descendant()
+                                })
                                 .when_some(item.icon, |row, path| {
                                     row.child(
                                         svg().path(path).size(px(16.)).flex_shrink_0().text_color(
@@ -573,13 +599,7 @@ pub fn drawn_context_menu(
                                         row.opacity(0.5)
                                     } else {
                                         row.cursor_pointer()
-                                            .hover(move |style| {
-                                                style.bg(if item.destructive {
-                                                    colors.alert
-                                                } else {
-                                                    colors.accent
-                                                })
-                                            })
+                                            .hover(move |style| style.bg(highlight))
                                             .on_click(move |_, window, cx| {
                                                 cx.stop_propagation();
                                                 on_select(&index, window, cx)
