@@ -583,6 +583,11 @@ pub fn coalesce(deltas: impl IntoIterator<Item = LiveTranscriptDelta>) -> LiveTr
     }
 }
 
+async fn deleted_at_quit(services: &Services, transcript: &str) -> bool {
+    services.shutdown_requested.is_cancelled()
+        && matches!(store::is_deleted(services, transcript).await, Ok(true))
+}
+
 async fn run(
     services: Services,
     transcript: Arc<str>,
@@ -592,6 +597,7 @@ async fn run(
     pending_entries: Arc<AtomicUsize>,
     final_ends: FinalEnds,
 ) {
+    let mut quitting = false;
     while let Some(first) = receiver.recv().await {
         let mut entries = Vec::new();
         let mut barrier = None;
@@ -648,10 +654,22 @@ async fn run(
                         }
                         break;
                     }
+                    Err(_) if deleted_at_quit(&services, &transcript).await => {
+                        tracing::info!("stopped saving words for a deleted note at quit");
+                        pending_entries.fetch_sub(entry_count, Ordering::Release);
+                        break;
+                    }
                     Err(error) => {
                         errors.send_replace(Some(error));
-                        tokio::time::sleep(backoff).await;
-                        backoff = (backoff * 2).min(Duration::from_secs(5));
+                        tokio::select! {
+                            _ = tokio::time::sleep(backoff) => {
+                                backoff = (backoff * 2).min(Duration::from_secs(5));
+                            }
+                            _ = services.shutdown_requested.cancelled(), if !quitting => {
+                                quitting = true;
+                                backoff = Duration::from_millis(250);
+                            }
+                        }
                     }
                 }
             }
@@ -669,6 +687,10 @@ async fn run(
                 Err(ServiceError::Conflict)
             }
             .await;
+            let result = match result {
+                Err(_) if deleted_at_quit(&services, &transcript).await => Ok(()),
+                result => result,
+            };
             if let Err(error) = &result {
                 errors.send_replace(Some(error.clone()));
             } else if admission.phase() == Phase::Retired

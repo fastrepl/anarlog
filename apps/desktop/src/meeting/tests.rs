@@ -7506,6 +7506,51 @@ async fn timed_out_retirement_frees_active_cap_and_still_drains_on_shutdown() {
 }
 
 #[tokio::test]
+async fn quitting_gives_up_only_on_a_deleted_notes_unsaved_words() {
+    let fixture = Fixture::new().await;
+    let group = super::persistence::PersistenceGroup::install(&fixture.runtime)
+        .await
+        .unwrap();
+    let lease = group
+        .transcript(&fixture.runtime, fixture.transcript.clone())
+        .await
+        .unwrap();
+    let mut error = lease.handle().error.clone();
+    let set_deleted = async |deleted: Option<&str>| {
+        fixture
+            .sql(
+                "UPDATE sessions SET deleted_at = ? WHERE id = ?",
+                vec![json!(deleted), json!(fixture.session)],
+            )
+            .await;
+    };
+
+    set_deleted(Some("deleted")).await;
+    lease.push(delta("undone", "kept", 1_000)).await.unwrap();
+    error.wait_for(Option::is_some).await.unwrap();
+    set_deleted(None).await;
+    lease.flush().await.unwrap();
+    let saved = fixture
+        .store
+        .snapshot(fixture.transcript.clone())
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(saved.words.len(), 1);
+
+    error.mark_unchanged();
+    set_deleted(Some("deleted")).await;
+    lease
+        .push(delta("deleted", "unwanted", 2_000))
+        .await
+        .unwrap();
+    error.wait_for(Option::is_some).await.unwrap();
+    drop(lease);
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn live_flush_never_acquires_admission_or_blocks_try_push_with_busy() {
     use std::sync::atomic::AtomicUsize;
 

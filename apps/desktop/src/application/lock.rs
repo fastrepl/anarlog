@@ -444,7 +444,12 @@ fn sync_access(closing: &[SessionId], cx: &App) {
         return;
     };
     for id in closing.iter().chain(lock.locked_notes.iter().flatten()) {
-        if !lock.revealed.contains(id) && !capturing(id, cx) {
+        if lock.revealed.contains(id) {
+            continue;
+        }
+        if capturing(id, cx) {
+            access::open(&id.0);
+        } else {
             access::close(&id.0);
         }
     }

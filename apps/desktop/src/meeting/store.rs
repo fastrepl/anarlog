@@ -2094,6 +2094,18 @@ pub(super) async fn journal(
     Ok(())
 }
 
+pub(super) async fn is_deleted(services: &Services, id: &str) -> Result<bool> {
+    let rows = services
+        .executor
+        .execute(
+            "SELECT 1 FROM transcripts t JOIN sessions s ON s.id = t.session_id WHERE t.id = ? AND t.deleted_at IS NULL AND s.deleted_at IS NULL".into(),
+            vec![json!(id)],
+        )
+        .await
+        .map_err(failure)?;
+    Ok(rows.is_empty())
+}
+
 pub(super) async fn load(services: &Services, id: Arc<str>) -> Result<Transcript> {
     load_snapshot(services, id, true).await
 }

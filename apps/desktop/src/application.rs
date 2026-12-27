@@ -6295,6 +6295,31 @@ mod attachment_pause_tests {
     }
 
     #[gpui::test]
+    fn locking_a_note_while_it_records_keeps_saving_until_the_recording_ends(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let _capture_lock =
+            futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        let app = start_pause_test_app(cx);
+        let capture = install_saving_capture(&app, cx);
+        cx.update(|cx| lock::install_for_test(app.runtime.clone(), Default::default(), cx));
+        futures::executor::block_on(capture.start(app.session_id.clone()).unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(settled(&capture).0, Phase::Listening);
+
+        cx.update(|cx| lock::note_lock_changed(app.session_id.clone(), true, cx));
+        assert!(open_to_meeting_work(&app.session_id));
+
+        stop_and_settle(&capture);
+        cx.update(|cx| app.app_entity.update(cx, |app, cx| app.native_tick(cx)));
+        crate::test_support::wait_until(cx.executor(), "the locked note to close", || {
+            !open_to_meeting_work(&app.session_id)
+        });
+        let _ = futures::executor::block_on(app.runtime.shutdown());
+    }
+
+    #[gpui::test]
     fn a_failed_start_followed_by_a_start_in_the_same_tick_reports_the_failure(
         cx: &mut gpui::TestAppContext,
     ) {
