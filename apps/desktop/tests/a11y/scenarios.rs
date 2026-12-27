@@ -800,6 +800,7 @@ fn folders_are_filtered_and_opened_from_the_keyboard() {
     let search = || {
         let tree = app.tree();
         assert_eq!(tree.focused().role(), Role::TextInput, "{}", tree.outline());
+        assert_eq!(tree.focused().label(), "Search folders...");
         tree.focused().value().unwrap_or_default().to_owned()
     };
     let expanded = |label: &str| {
@@ -811,6 +812,7 @@ fn folders_are_filtered_and_opened_from_the_keyboard() {
     let row = |label: &str| (Role::Button, label.to_owned());
 
     assert_eq!(press("tab"), row("Go home"));
+    assert_eq!(press("tab"), row("New folder"));
     press("tab");
     assert_eq!(search(), "");
     app.keys(&["r", "e", "s"]);
@@ -842,18 +844,29 @@ fn folders_are_filtered_and_opened_from_the_keyboard() {
     }
     assert_eq!(search(), "res", "Shift-Tab returns to the same search");
     app.keys(&["x"]);
-    let tree = app.tree();
-    assert!(
-        tree.find(Role::List, "Folders")
-            .items(Role::Label)
-            .iter()
-            .any(|label| label.value() == Some("No folders found")),
-        "{}",
-        tree.outline()
+    assert_eq!(
+        app.tree()
+            .find(Role::List, "Folders")
+            .find(Role::Status, "No folders found")
+            .raw()
+            .live(),
+        Some(gpui::accesskit::Live::Polite)
     );
     press("escape");
     assert_eq!(search(), "", "Escape clears the search and keeps its focus");
     assert_eq!(current_route(&app), Route::Folders);
+
+    let announced = || {
+        app.tree()
+            .try_find(Role::Status, "No folders found")
+            .is_some()
+    };
+    app.compose(Some("\u{314e}"));
+    assert_eq!(search(), "\u{314e}");
+    assert!(!announced(), "nothing is announced while text is composed");
+    app.compose(None);
+    assert!(announced());
+    press("escape");
 
     app.keys(&["r", "e", "s"]);
     for _ in 0..3 {
@@ -861,6 +874,121 @@ fn folders_are_filtered_and_opened_from_the_keyboard() {
     }
     press("enter");
     assert!(matches!(current_route(&app), Route::Session(_)));
+}
+
+#[test]
+fn a_shared_folder_that_matches_is_never_reported_as_no_folders_found() {
+    use desktop_gpui::product::{
+        account::{self, Account, User},
+        sharing::SharingCloud,
+    };
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
+
+    const ACCOUNT: &str = "7f1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b";
+    let app = Harness::start();
+    let tokio = tokio::runtime::Runtime::new().unwrap();
+    let server = tokio.block_on(MockServer::start());
+    tokio.block_on(
+        Mock::given(path("/rest/v1/rpc/list_shared_resources"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!([{
+                    "access_kind": "guest",
+                    "share_id": "share-vendor",
+                    "source_id": "Vendor 회의",
+                    "resource_title": "Vendor 회의",
+                    "owner_email": "maya@northwind.example",
+                    "payload": { "version": 1, "path": "Vendor 회의", "notes": [] },
+                }])),
+            )
+            .mount(&server),
+    );
+    let cloud = crate::cloud::signed_in(&app.runtime, &server.uri(), ACCOUNT);
+    let sign_in = |signed_in: bool| {
+        app.app.update(|cx| {
+            cx.set_global(SharingCloud(cloud.clone()));
+            account::set(
+                Account {
+                    user: signed_in.then(|| User {
+                        id: ACCOUNT.into(),
+                        email: None,
+                        created_at: None,
+                    }),
+                    ..Account::default()
+                },
+                cx,
+            )
+        });
+    };
+    let shows = |matched: bool| {
+        let what = if matched {
+            "the shared match"
+        } else {
+            "no results"
+        };
+        app.until(what, |tree| {
+            let list = tree.find(Role::List, "Folders");
+            let announced = list.try_find(Role::Status, "No folders found").is_some();
+            let claimed = announced
+                || list
+                    .items(Role::Label)
+                    .iter()
+                    .any(|label| label.value() == Some("No folders found"));
+            let row = list
+                .try_find(Role::Button, "Vendor 회의, maya@northwind.example")
+                .is_some();
+            assert!(!(row && claimed), "{}", tree.outline());
+            (row == matched && announced != matched).then_some(())
+        });
+    };
+
+    app.open(Route::Folders);
+    app.keys(&["tab", "tab", "tab", "v", "e", "n"]);
+    shows(false);
+    sign_in(true);
+    shows(true);
+    app.keys(&["x"]);
+    shows(false);
+    app.keys(&["backspace"]);
+    shows(true);
+    app.key_press("escape");
+    app.compose(Some("회"));
+    shows(true);
+    app.compose(None);
+    shows(true);
+    sign_in(false);
+    shows(false);
+}
+
+#[test]
+fn the_folders_header_creates_a_folder_and_takes_focus_back() {
+    let app = Harness::start();
+    app.open(Route::Folders);
+    app.keys(&["tab", "tab"]);
+    let on_button = || {
+        let tree = app.tree();
+        let button = tree.find(Role::Button, "New folder").id;
+        assert_eq!(tree.focus, button, "{}", tree.outline());
+        button
+    };
+    let button = on_button();
+    app.key_press("enter");
+    app.press(button);
+    let tree = app.tree();
+    assert_eq!(tree.focused().role(), Role::TextInput, "a covered press");
+    app.key_press("escape");
+    on_button();
+    assert!(app.tree().root().items(Role::Dialog).is_empty());
+
+    app.key_press("space");
+    app.keys(&["w", "o", "r", "k"]);
+    app.key_press("enter");
+    app.until("the created folder", |tree| {
+        tree.find(Role::List, "Folders")
+            .try_find(Role::Button, "work")
+            .map(|_| ())
+    });
+    on_button();
+    assert_eq!(current_route(&app), Route::Folders);
 }
 
 #[test]
@@ -888,7 +1016,7 @@ fn tabbing_through_a_long_folder_list_keeps_the_focused_row_in_view() {
         tree.try_find(Role::Button, "Project 49").map(|_| ())
     });
     resize(&app, 709., 500.);
-    app.keys(&["tab", "tab", "p", "r", "o", "j", "e", "c", "t"]);
+    app.keys(&["tab", "tab", "tab", "p", "r", "o", "j", "e", "c", "t"]);
     let focused = || {
         let tree = app.tree();
         let bounds = tree.focused().raw().bounds().unwrap();

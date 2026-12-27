@@ -89,6 +89,7 @@ pub struct FoldersView {
     route: Option<Arc<str>>,
     title_bar: Option<AnyView>,
     search: Entity<TextInput>,
+    create_focus: FocusHandle,
     list_scroll: gpui::ScrollHandle,
     reveal: Option<FocusHandle>,
     editor: Option<Editor>,
@@ -112,7 +113,7 @@ pub struct FoldersView {
 impl FoldersView {
     pub fn new(runtime: RuntimeHandle, cx: &mut Context<Self>) -> Self {
         let placeholder = crate::i18n::t("Search folders...", cx);
-        let search = cx.new(|cx| list::sidebar_input(placeholder, cx));
+        let search = cx.new(|cx| list::sidebar_input(placeholder, cx).label(placeholder));
         search.focus_handle(cx).tab_stop(true);
         let subscription = cx.subscribe(&search, |_, _, event, cx| {
             if matches!(event, InputEvent::Changed) {
@@ -123,6 +124,7 @@ impl FoldersView {
             let search_placeholder = crate::i18n::t("Search folders...", cx);
             this.search.update(cx, |input, cx| {
                 input.set_placeholder(search_placeholder);
+                input.set_label(search_placeholder);
                 cx.notify();
             });
             if let Some(editor) = &this.editor {
@@ -155,6 +157,7 @@ impl FoldersView {
             route: None,
             title_bar: None,
             search,
+            create_focus: cx.focus_handle().tab_stop(true),
             list_scroll: gpui::ScrollHandle::new(),
             reveal: None,
             editor: None,
@@ -805,16 +808,17 @@ impl FoldersView {
 
     fn open_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let input = cx.new(|cx| TextInput::new("", cx).inline());
-        let subscription = cx.subscribe(&input, |this, _, event, cx| match event {
-            InputEvent::Submitted => this.submit_create(cx),
-            InputEvent::Changed => {
-                if let Some(Dialog::Create { error, .. }) = &mut this.dialog {
-                    *error = None;
+        let subscription =
+            cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
+                InputEvent::Submitted => this.submit_create(window, cx),
+                InputEvent::Changed => {
+                    if let Some(Dialog::Create { error, .. }) = &mut this.dialog {
+                        *error = None;
+                    }
+                    cx.notify();
                 }
-                cx.notify();
-            }
-            InputEvent::Rejected => {}
-        });
+                InputEvent::Rejected => {}
+            });
         input.focus_handle(cx).focus(window, cx);
         self._subscriptions.truncate(1);
         self._subscriptions.push(subscription);
@@ -822,7 +826,7 @@ impl FoldersView {
         cx.notify();
     }
 
-    fn submit_create(&mut self, cx: &mut Context<Self>) {
+    fn submit_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Dialog::Create { input, error }) = &mut self.dialog else {
             return;
         };
@@ -837,13 +841,13 @@ impl FoldersView {
         }
         self.busy = true;
         let reply = folders::create(&self.runtime, name.into());
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let result = async { reply?.receive().await }.await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 this.busy = false;
                 match result {
                     Ok(path) => {
-                        this.dialog = None;
+                        this.dismiss_dialog(window, cx);
                         this.select(path, cx);
                     }
                     Err(_) => {
@@ -900,11 +904,18 @@ impl FoldersView {
         .detach();
     }
 
-    fn close_dialog(&mut self, cx: &mut Context<Self>) {
+    fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.busy {
-            self.dialog = None;
+            self.dismiss_dialog(window, cx);
             cx.notify();
         }
+    }
+
+    fn dismiss_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.creating() && self.dialog_focus.contains_focused(window, cx) {
+            self.create_focus.focus(window, cx);
+        }
+        self.dialog = None;
     }
 
     fn set_expanded(&mut self, path: Arc<str>, expanded: bool, cx: &mut Context<Self>) {
@@ -1282,6 +1293,8 @@ impl FoldersView {
         let search = self.search.read(cx).buffer.text.clone();
         let (rows, _) = self.render_outline(&search, None, None, window, cx);
         let focused = self.search.focus_handle(cx).is_focused(window);
+        let composing = self.search.read(cx).buffer.marked.is_some();
+        let new_folder = crate::i18n::t_resolved("New folder", cx);
         div()
             .id("folders-nav")
             .track_focus(&self.focus)
@@ -1305,20 +1318,29 @@ impl FoldersView {
                 colors,
                 cx.listener(|_, _, _, cx| cx.emit(FoldersEvent::Back)),
                 [ghost_icon_button("folders-new", "PlusIcon", colors)
+                    .a11y_button(new_folder.text)
+                    .a11y_language(new_folder.locale)
+                    .a11y_press_when_uncovered()
+                    .track_focus(&self.create_focus)
+                    .focus_visible(move |style| style.bg(colors.accent))
                     .on_click(cx.listener(|this, _, window, cx| this.open_create(window, cx)))
                     .into_any_element()],
                 cx,
             ))
-            .child(list::search_field(
-                &self.search,
-                focused,
-                !search.is_empty(),
-                colors,
-                cx.listener(|this, _, _, cx| {
-                    this.search
-                        .update(cx, |input, cx| input.set_text(String::new(), cx));
-                }),
-                cx,
+            .child(crate::i18n::locale_scope(
+                "folders-search-locale",
+                crate::i18n::t_resolved("Search folders...", cx).locale,
+                list::search_field(
+                    &self.search,
+                    focused,
+                    !search.is_empty(),
+                    colors,
+                    cx.listener(|this, _, _, cx| {
+                        this.search
+                            .update(cx, |input, cx| input.set_text(String::new(), cx));
+                    }),
+                    cx,
+                ),
             ))
             .child({
                 let folders_label = crate::i18n::t_resolved("Folders", cx);
@@ -1333,18 +1355,23 @@ impl FoldersView {
                     .child(
                         list::list_rows()
                             .map(|view| {
-                                if rows.is_empty() {
+                                if !rows.is_empty() {
+                                    view.children(rows)
+                                } else if search.is_empty() {
                                     view.child(list::empty_list(
                                         "Folder01Icon",
-                                        if search.is_empty() {
-                                            crate::i18n::t("No folders yet", cx)
-                                        } else {
-                                            crate::i18n::t("No folders found", cx)
-                                        },
+                                        crate::i18n::t("No folders yet", cx),
                                         colors,
                                     ))
+                                } else if self.shared_library.read(cx).has_matches(cx) {
+                                    view
                                 } else {
-                                    view.children(rows)
+                                    view.child(list::empty_results(
+                                        "Folder01Icon",
+                                        crate::i18n::t_resolved("No folders found", cx),
+                                        !composing,
+                                        colors,
+                                    ))
                                 }
                             })
                             .child(self.shared_library.clone()),
@@ -1773,13 +1800,13 @@ impl FoldersView {
         let mut body = Some(body);
         list::glass_dialog(colors)
             .track_focus(&self.dialog_focus)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
-                    this.close_dialog(cx);
+                    this.close_dialog(window, cx);
                     cx.stop_propagation();
                 }
             }))
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_dialog(cx)))
+            .on_mouse_down_out(cx.listener(|this, _, window, cx| this.close_dialog(window, cx)))
             .child(
                 div()
                     .flex()
@@ -1808,14 +1835,14 @@ impl FoldersView {
                             false,
                             colors,
                         )
-                        .on_click(cx.listener(|this, _, _, cx| this.close_dialog(cx))),
+                        .on_click(cx.listener(|this, _, window, cx| this.close_dialog(window, cx))),
                     )
                     .child(
                         list::dialog_button("dialog-confirm", confirm, destructive, colors)
                             .when(self.busy, |button| button.opacity(0.5))
-                            .on_click(cx.listener(|this, _, _, cx| {
+                            .on_click(cx.listener(|this, _, window, cx| {
                                 if matches!(this.dialog, Some(Dialog::Create { .. })) {
-                                    this.submit_create(cx)
+                                    this.submit_create(window, cx)
                                 } else {
                                     this.confirm_delete(cx)
                                 }
