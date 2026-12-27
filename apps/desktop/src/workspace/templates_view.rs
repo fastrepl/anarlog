@@ -2459,6 +2459,11 @@ impl Render for TemplatesView {
         let colors = theme(window);
         if !account::is_pro(cx) {
             self.read_editors(cx);
+            let tagging = self.form.as_ref().is_some_and(|form| form.tag.is_some());
+            if tagging | self.picker.take().is_some() {
+                self.submit_tag(cx);
+                self.focus.focus(window, cx);
+            }
         }
         let content = match self.current() {
             Selection::Auto => self.render_auto(window, cx),

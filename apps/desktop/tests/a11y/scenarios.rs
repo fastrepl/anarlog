@@ -5715,7 +5715,7 @@ fn template_fields_use_the_app_language_and_are_read_only_without_pro() {
     let app = Harness::start();
     pin_language(&app, "de");
     app.open(Route::Templates);
-    for pro in [false, true] {
+    let set_plan = |pro: bool| {
         app.app.update(|cx| {
             account::set(
                 Account {
@@ -5733,6 +5733,10 @@ fn template_fields_use_the_app_language_and_are_read_only_without_pro() {
                 cx,
             )
         });
+        app.settle();
+    };
+    for pro in [false, true] {
+        set_plan(pro);
         let edits = |role: Role, label: &str| {
             let tree = app.tree();
             let field = tree.find(role, label);
@@ -5764,6 +5768,27 @@ fn template_fields_use_the_app_language_and_are_read_only_without_pro() {
         );
         assert_eq!(app.tree().find(Role::Button, "Speichern").disabled(), !pro);
     }
+
+    app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+    app.press(
+        app.tree()
+            .find(Role::Button, "Icon der Vorlage auswählen")
+            .id,
+    );
+    app.tree().find(Role::Button, "Eigene Farbe auswählen");
+    set_plan(false);
+    let tree = app.tree();
+    assert!(
+        tree.try_find(Role::Button, "Eigene Farbe auswählen")
+            .is_none()
+    );
+    set_plan(true);
+    app.press(app.tree().find(Role::Button, "Add tag").id);
+    app.set_value(app.tree().find(Role::TextInput, "Add tag").id, "Kunde");
+    set_plan(false);
+    let tree = app.tree();
+    assert!(tree.try_find(Role::TextInput, "Add tag").is_none());
+    assert!(tree.find(Role::Button, "Kunde entfernen").disabled());
 }
 
 #[test]
