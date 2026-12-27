@@ -1466,6 +1466,7 @@ impl ProductPane {
                 .id(SharedString::from(id.clone()))
                 .debug_selector(move || id.clone())
                 .a11y_button(name.clone())
+                .a11y_language(crate::i18n::SOURCE_LOCALE)
                 .h(px(32.))
                 .px_2()
                 .flex()
