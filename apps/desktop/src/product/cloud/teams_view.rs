@@ -2,9 +2,9 @@ use std::{future::Future, sync::Arc, time::Duration};
 
 use desktop_runtime::Result;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    KeyDownEvent, MouseButton, Render, SharedString, Stateful, Subscription, Task, Window, div,
-    prelude::*, px,
+    AnyElement, App, ClickEvent, Context, Div, Entity, EntityInputHandler, EventEmitter,
+    FocusHandle, Focusable, KeyDownEvent, MouseButton, Render, SharedString, Stateful,
+    Subscription, Task, Window, div, prelude::*, px,
 };
 use serde_json::json;
 
@@ -225,7 +225,7 @@ struct Panel {
     busy: Option<Busy>,
     dialog_error: Option<String>,
     subscriptions: Vec<Subscription>,
-    blur: Option<Subscription>,
+    blur: Option<[Subscription; 2]>,
 }
 
 impl Panel {
@@ -1408,7 +1408,9 @@ impl TeamsView {
         if modifiers.control || modifiers.alt || modifiers.platform || modifiers.function {
             return;
         }
-        let composing = panel.invite_email.read(cx).buffer.marked.is_some();
+        let email = &panel.invite_email;
+        let composing =
+            email.focus_handle(cx).is_focused(window) && email.read(cx).buffer.marked.is_some();
         match event.keystroke.key.as_str() {
             "escape" | "tab" if composing => {}
             "escape" => self.cancel_dialog(cx),
@@ -1416,6 +1418,16 @@ impl TeamsView {
             _ => return,
         }
         cx.stop_propagation();
+    }
+
+    fn end_composition(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(panel) = &self.panel else {
+            return;
+        };
+        let email = panel.invite_email.clone();
+        if !email.focus_handle(cx).is_focused(window) && email.read(cx).buffer.marked.is_some() {
+            email.update(cx, |input, cx| input.unmark_text(window, cx));
+        }
     }
 
     fn step_dialog_focus(&self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -3667,8 +3679,12 @@ impl Render for TeamsView {
         if let Some(panel) = &self.panel
             && panel.blur.is_none()
         {
-            let focus = panel.name.focus_handle(cx);
-            let blur = cx.on_blur(&focus, window, |this, _, cx| this.submit_rename(cx));
+            let name = panel.name.focus_handle(cx);
+            let email = panel.invite_email.focus_handle(cx);
+            let blur = [
+                cx.on_blur(&name, window, |this, _, cx| this.submit_rename(cx)),
+                cx.on_blur(&email, window, Self::end_composition),
+            ];
             if let Some(panel) = &mut self.panel {
                 panel.blur = Some(blur);
             }
@@ -4133,7 +4149,9 @@ mod tests {
     #[test]
     fn team_dialogs_keep_the_keyboard_inside_and_return_it_when_they_close() {
         use crate::ui::a11y::TestA11yWindow;
-        use gpui::{EntityInputHandler, KeyUpEvent, Keystroke, PlatformInput, Role as Kind};
+        use gpui::{
+            KeyUpEvent, Keystroke, MouseDownEvent, MouseUpEvent, PlatformInput, Role as Kind,
+        };
 
         let cloud = Cloud::holding(&["delete_workspace", "create_workspace_invitation"]);
         let calls = cloud.clone();
@@ -4211,6 +4229,80 @@ mod tests {
         let typed = window.update_view(|_, _, cx| email.read(cx).buffer.text.clone());
         assert_eq!(typed, "sam@example.invalidに");
         assert_eq!(sent(), 0);
+
+        let dialog_button = |name: &str| {
+            let tree = window.draw_tree();
+            let dialog = tree.root().items(Kind::Dialog)[0];
+            let button = dialog.find(Kind::Button, name);
+            (button.id, button.raw().bounds().unwrap())
+        };
+        let click = |name: &str| {
+            let (_, bounds) = dialog_button(name);
+            let position = gpui::point(
+                px(((bounds.x0 + bounds.x1) / 2.) as f32),
+                px(((bounds.y0 + bounds.y1) / 2.) as f32),
+            );
+            window.app.update(|cx| {
+                cx.update_window(window.window.into(), |_, window, cx| {
+                    let down = MouseDownEvent {
+                        position,
+                        click_count: 1,
+                        ..Default::default()
+                    };
+                    window.dispatch_event(PlatformInput::MouseDown(down), cx);
+                    let up = MouseUpEvent {
+                        position,
+                        click_count: 1,
+                        ..Default::default()
+                    };
+                    window.dispatch_event(PlatformInput::MouseUp(up), cx);
+                })
+                .unwrap()
+            });
+            window.platform.dispatcher.run_until_parked();
+        };
+        let compose = || {
+            window.update_view(|_, window, cx| {
+                email.update(cx, |input, cx| {
+                    input.set_text("sam@example.invalid".into(), cx);
+                    input.replace_and_mark_text_in_range(None, "に", None, window, cx);
+                })
+            })
+        };
+        for pointer in [true, false] {
+            window.update_view(|view, _, cx| view.open_dialog(Dialog::Invite, cx));
+            assert_eq!(focused(), field);
+            compose();
+            if pointer {
+                click("Cancel");
+            } else {
+                window.press(dialog_button("Cancel").0);
+            }
+            assert!(!shown());
+            window.update_view(|view, _, cx| view.open_dialog(Dialog::Delete, cx));
+            focused();
+            assert_eq!(press("tab"), button("Cancel"));
+            press("escape");
+            assert!(!shown(), "an abandoned composition holds another dialog");
+            window.update_view(|view, _, cx| view.open_dialog(Dialog::Invite, cx));
+            assert_eq!(focused(), field);
+            assert_eq!(press("tab"), button("Cancel"));
+            assert_eq!(press("shift-tab"), field);
+            press("escape");
+            assert!(!shown() && name_has_focus());
+        }
+
+        window.update_view(|view, _, cx| view.open_dialog(Dialog::Invite, cx));
+        assert_eq!(focused(), field);
+        compose();
+        window.press(dialog_button("Add members").0);
+        drop(cloud.take("create_workspace_invitation"));
+        window.platform.dispatcher.run_until_parked();
+        assert_eq!(focused(), button("Add members"));
+        assert_eq!(press("tab"), field);
+        assert_eq!(press("tab"), button("Cancel"));
+        press("escape");
+        assert!(!shown() && name_has_focus());
 
         window.update_view(|view, _, cx| view.open_dialog(Dialog::Delete, cx));
         let dialog = (Kind::Dialog, "Delete Acme for everyone?".to_owned());
