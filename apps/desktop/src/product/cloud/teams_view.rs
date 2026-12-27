@@ -293,6 +293,12 @@ impl TeamsView {
                     let keep_forever = i18n::t("Keep forever", cx);
                     retention.update(cx, |input, _| input.set_placeholder(keep_forever));
                 }
+                if let Some(panel) = &this.panel {
+                    let domain_label = i18n::t("Email domain", cx);
+                    panel
+                        .new_domain
+                        .update(cx, |input, _| input.set_label(domain_label));
+                }
                 cx.notify();
             }),
             cx.observe_global::<account::Account>(|this, cx| {
@@ -1557,7 +1563,8 @@ pub(super) fn confirm_dialog(
     cx: &App,
 ) -> AnyElement {
     let description = description.into();
-    let locale = i18n::current_locale(cx);
+    let cancel = i18n::t_resolved("Cancel", cx);
+    let confirm = i18n::t_resolved(confirm, cx);
     list::modal(
         window,
         list::glass_dialog(*colors)
@@ -1607,28 +1614,20 @@ pub(super) fn confirm_dialog(
                     .flex_wrap()
                     .gap_2()
                     .child(
-                        list::dialog_button(
-                            "dialog-cancel",
-                            i18n::t_static(locale, "Cancel"),
-                            false,
-                            *colors,
-                        )
-                        .flex_grow_1()
-                        .flex_basis(gpui::relative(0.25))
-                        .when(pending, |view| view.opacity(0.5))
-                        .when(!pending, |view| view.on_click(on_cancel)),
+                        list::dialog_button("dialog-cancel", cancel.text, false, *colors)
+                            .a11y_language(cancel.locale)
+                            .flex_grow_1()
+                            .flex_basis(gpui::relative(0.25))
+                            .when(pending, |view| view.opacity(0.5))
+                            .when(!pending, |view| view.on_click(on_cancel)),
                     )
                     .child(
-                        list::dialog_button(
-                            "dialog-confirm",
-                            i18n::t_static(locale, confirm),
-                            destructive,
-                            *colors,
-                        )
-                        .flex_grow_1()
-                        .flex_basis(gpui::relative(0.25))
-                        .when(pending, |view| view.opacity(0.5))
-                        .when(!pending, |view| view.on_click(on_confirm)),
+                        list::dialog_button("dialog-confirm", confirm.text, destructive, *colors)
+                            .a11y_language(confirm.locale)
+                            .flex_grow_1()
+                            .flex_basis(gpui::relative(0.25))
+                            .when(pending, |view| view.opacity(0.5))
+                            .when(!pending, |view| view.on_click(on_confirm)),
                     ),
             )
             .into_any_element(),
@@ -1899,7 +1898,11 @@ impl TeamsView {
                 div()
                     .flex()
                     .gap_2()
-                    .child(div().w(px(320.)).child(field(&self.create_name, colors)))
+                    .child(div().w(px(320.)).child(i18n::locale_scope(
+                        "locale:create-workspace-name",
+                        i18n::t_resolved("Acme", cx).locale,
+                        field(&self.create_name, colors),
+                    )))
                     .child(
                         button(
                             "create-workspace",
@@ -2378,7 +2381,8 @@ impl TeamsView {
             .aria_label(label.text)
             .a11y_disabled_language(!allowed, label.locale),
             colors,
-        );
+        )
+        .a11y_language(label.locale);
 
         let dark = colors.background.l < 0.5;
         let emerald: gpui::Hsla = gpui::rgb(if dark { 0x34d399 } else { 0x059669 }).into();
@@ -2444,6 +2448,17 @@ impl TeamsView {
                     };
                     let verify = name.clone();
                     let remove = name.clone();
+                    let (verify_name, verify_locale) = i18n::tf_resolved(
+                        if record.is_some() {
+                            "Check {domain} again"
+                        } else {
+                            "Verify {domain}"
+                        },
+                        &[("domain", &name)],
+                        cx,
+                    );
+                    let (remove_name, remove_locale) =
+                        i18n::tf_resolved("Remove {domain}", &[("domain", &name)], cx);
                     div()
                         .px_4()
                         .py_3()
@@ -2489,16 +2504,8 @@ impl TeamsView {
                                             idle,
                                             colors,
                                         )
-                                        .a11y_button(i18n::tf(
-                                            if record.is_some() {
-                                                "Check {domain} again"
-                                            } else {
-                                                "Verify {domain}"
-                                            },
-                                            &[("domain", &name)],
-                                            cx,
-                                        ))
-                                        .a11y_disabled(!idle)
+                                        .a11y_button(verify_name)
+                                        .a11y_disabled_language(!idle, verify_locale)
                                         .when(idle, |view| {
                                             view.on_click(cx.listener(move |this, _, _, cx| {
                                                 this.verify_auto_join_domain(verify.clone(), cx)
@@ -2516,12 +2523,8 @@ impl TeamsView {
                                         idle,
                                         colors,
                                     )
-                                    .a11y_button(i18n::tf(
-                                        "Remove {domain}",
-                                        &[("domain", &name)],
-                                        cx,
-                                    ))
-                                    .a11y_disabled(!idle)
+                                    .a11y_button(remove_name)
+                                    .a11y_disabled_language(!idle, remove_locale)
                                     .when(idle, |view| {
                                         view.on_click(cx.listener(move |this, _, _, cx| {
                                             this.remove_domain(remove.clone(), cx)
@@ -2542,6 +2545,7 @@ impl TeamsView {
             };
             let typed = !panel.new_domain.read(cx).buffer.text.trim().is_empty();
             let add = typed && idle;
+            let add_domain = i18n::t_resolved("Add domain", cx);
             div()
                 .flex()
                 .flex_col()
@@ -2588,19 +2592,23 @@ impl TeamsView {
                                 .items_center()
                                 .gap_2()
                                 .bg(colors.muted.opacity(0.4))
-                                .child(div().flex_1().min_w_0().child(field(&panel.new_domain, colors)))
+                                .child(div().flex_1().min_w_0().child(i18n::locale_scope(
+                                    "locale:new-domain",
+                                    i18n::t_resolved("Email domain", cx).locale,
+                                    field(&panel.new_domain, colors),
+                                )))
                                 .child(
                                     button(
                                         "add-domain",
-                                        i18n::t("Add domain", cx),
+                                        add_domain.text,
                                         Variant::Outline,
                                         false,
                                         Some("product/PlusIcon.svg"),
                                         add,
                                         colors,
                                     )
-                                    .a11y_button(i18n::t("Add domain", cx))
-                                    .a11y_disabled(!add)
+                                    .a11y_button(add_domain.text)
+                                    .a11y_disabled_language(!add, add_domain.locale)
                                     .when(add, |view| {
                                         view.on_click(cx.listener(|this, _, _, cx| this.add_domain(cx)))
                                     }),
@@ -2938,15 +2946,16 @@ impl TeamsView {
                           action: Option<Role>| {
             let user = member.user_id.clone();
             let target = member.clone();
-            let label = i18n::t(label, cx);
+            let label = i18n::t_resolved(label, cx);
             items.push(
                 controls::menu_item(
                     SharedString::from(format!("role-{key}")),
-                    label,
+                    label.text,
                     None,
                     selected,
                     colors,
                 )
+                .a11y_language(label.locale)
                 .when(disabled, |view| view.opacity(0.5))
                 .when(!disabled, |view| {
                     view.on_click(cx.listener(move |this, _, _, cx| {
@@ -3132,7 +3141,7 @@ impl TeamsView {
                         }
                     })).aria_label(require_sso_label.text).a11y_language(require_sso_label.locale),
                     colors,
-                ))
+                ).a11y_language(require_sso_label.locale))
                 .child(
                     div()
                         .max_w(px(384.))
@@ -3141,7 +3150,11 @@ impl TeamsView {
                         .gap_1()
                         .text_sm()
                         .child(i18n::t("Keep shared notes for (days)", cx))
-                        .child(field(&form.retention, colors)),
+                        .child(i18n::locale_scope(
+                            "locale:retention",
+                            i18n::t_resolved("Keep forever", cx).locale,
+                            field(&form.retention, colors),
+                        )),
                 )
                 .child(
                     div()
@@ -3203,7 +3216,7 @@ impl TeamsView {
                         }
                     })).aria_label(allow_link_label.text).a11y_language(allow_link_label.locale),
                     colors,
-                ))
+                ).a11y_language(allow_link_label.locale))
                 .child(controls::setting_row(
                     allow_public_label.text,
                     None,
@@ -3215,7 +3228,7 @@ impl TeamsView {
                         }
                     })).aria_label(allow_public_label.text).a11y_language(allow_public_label.locale),
                     colors,
-                ))
+                ).a11y_language(allow_public_label.locale))
                 .child(plan_gate(gated, enterprise, cx.listener(|_, _, _, cx| cx.emit(PlanRequired))))
                 .child(div().flex().child(
                     button(
@@ -3841,6 +3854,73 @@ mod tests {
                 "{locale}: {label:?} leaves {confirm:?}"
             );
             assert_eq!(confirm.top() >= cancel.bottom(), wraps, "{locale}");
+        }
+    }
+
+    #[test]
+    fn signed_in_team_settings_are_tagged_with_the_language_they_are_shown_in() {
+        use crate::{test_support::block_until, ui::a11y::TestA11yWindow};
+        use gpui::Role as Kind;
+
+        let window = TestA11yWindow::open(
+            gpui::size(px(900.), px(1600.)),
+            |cx| {
+                cx.set_global(i18n::LocaleState::new("en"));
+                cx.set_global(Account {
+                    user: Some(User {
+                        id: VIEWER.into(),
+                        email: Some("alex@acme.co".into()),
+                        created_at: None,
+                    }),
+                    ..Account::default()
+                });
+            },
+            |_, cx| {
+                let mut view = TeamsView::new(Cloud::holding(&[]), cx);
+                view.open_advanced(cx);
+                view
+            },
+        );
+        block_until("the domain list", || {
+            window
+                .draw_tree()
+                .try_find(Kind::Button, "Add domain")
+                .is_some()
+        });
+        let check = |locale: &str, controls: &[(Kind, &'static str)]| {
+            let tree = window.draw_tree();
+            for &(role, msgid) in controls {
+                let text = i18n::t_resolved_for(locale, msgid);
+                let node = tree.find(role, text.text);
+                assert_eq!(
+                    node.effective_language(),
+                    Some(text.locale),
+                    "{msgid} in {locale}"
+                );
+                assert_eq!(node.disabled(), msgid == "Add domain", "{msgid}");
+            }
+        };
+        for locale in ["ko", "ar", "en"] {
+            window.set_locale(locale);
+            check(
+                locale,
+                &[
+                    (Kind::Group, "Join automatically with a work email"),
+                    (Kind::TextInput, "Email domain"),
+                    (Kind::Button, "Add domain"),
+                ],
+            );
+            window.update_view(|view, _, cx| view.open_dialog(Dialog::Delete, cx));
+            check(
+                locale,
+                &[(Kind::Button, "Cancel"), (Kind::Button, "Delete workspace")],
+            );
+            window.update_view(|view, _, cx| {
+                if let Some(panel) = &mut view.panel {
+                    panel.dialog = None;
+                }
+                cx.notify();
+            });
         }
     }
 
