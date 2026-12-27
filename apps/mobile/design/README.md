@@ -6,12 +6,13 @@ Linear project: https://linear.app/fastrepl-inc/project/anarlog-mobile-3ccc6cca3
 
 ## Home — session timeline (`home.svg`)
 
-- Header: profile avatar (left, opens the account sheet), search (right).
-- Above the Start-listening pill: "New note" and "Import memo" outline buttons — creating notes and pulling in voice memos are first-class home actions.
+- Follows desktop Home: flat muted header icons, Geist Mono day labels, and rows that lead with a calendar or note icon. Home draws no glass of its own; context menus, sheets and pull-to-refresh stay native.
+- Header: profile avatar (left, opens settings), new note and search (right).
 - Sessions grouped by day, reverse chronological: Tomorrow above Today above Yesterday.
 - Within Today, upcoming sessions render above a red "now" divider (dot + full-bleed line); past sessions render below it. The upcoming row shows a relative time label ("10 mins later").
-- Session rows, like the desktop library: borderless, filled while pressed, under a muted day label. Each row shows the title, an overflow ellipsis and a relative time subtitle. Untitled sessions show a placeholder title.
-- Pinned bottom: large "Start listening" pill in the primary fill (dark in light mode, light in dark mode) with a red recording dot. Starts a new session and opens the note screen in listening mode.
+- Session rows, like the desktop library: borderless, filled while pressed, under a muted day label. Each row shows the title, an overflow ellipsis and a relative time subtitle; large text gives the title a second line. Untitled sessions show a placeholder title.
+- Pinned bottom: large "Start listening" pill in desktop's gold Record fill with a microphone icon, the same in light and dark. The list fades out beneath it. Starts a new session and opens the note screen in listening mode.
+- Empty: "No meetings yet" with a line pointing at Start listening. A failed load shows Retry in the same place.
 
 ## Note — session detail (`note.svg`)
 
