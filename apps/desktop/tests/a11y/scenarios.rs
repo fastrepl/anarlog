@@ -4339,21 +4339,18 @@ fn contacts_announces_each_load_failure_until_that_load_recovers() {
         })
     };
 
+    sql("ALTER TABLE session_participants RENAME TO session_participants_gone;");
     app.open(Route::Human("h-maya".into()));
+    shows(false, true);
+    sql("ALTER TABLE session_participants_gone RENAME TO session_participants;");
     shows(false, false);
+
+    sql("ALTER TABLE session_participants RENAME TO session_participants_gone;");
     sql(
         "ALTER TABLE humans RENAME COLUMN linkedin_username TO linkedin_gone;
          UPDATE humans SET memo = memo || ' ' WHERE id = 'h-taylor';",
     );
-    shows(true, false);
-    sql("ALTER TABLE session_participants RENAME TO session_participants_gone;");
     app.open(Route::Human("h-taylor".into()));
-    shows(true, true);
-    sql("ALTER TABLE session_participants_gone RENAME TO session_participants;");
-    shows(true, false);
-
-    sql("ALTER TABLE session_participants RENAME TO session_participants_gone;");
-    app.open(Route::Human("h-maya".into()));
     shows(true, true);
     app.open(Route::Organization("org-northwind".into()));
     assert_eq!(

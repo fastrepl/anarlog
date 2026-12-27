@@ -9,10 +9,10 @@ mod person;
 
 use std::{sync::Arc, time::Duration};
 
-use desktop_runtime::{CancellationToken, RuntimeHandle, SessionId};
+use desktop_runtime::{CancellationToken, QueryWatch, RuntimeHandle, SessionId};
 use futures::{
     FutureExt,
-    future::{Either, select},
+    future::{Either, pending, select},
 };
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Hsla, KeyDownEvent, Render,
@@ -463,51 +463,28 @@ impl Contacts {
         const READ_RETRY: Duration = Duration::from_millis(500);
         const READ_RETRY_MAX: Duration = Duration::from_secs(30);
 
-        let reply = self.runtime.watch_changes(sql.into(), vec![]);
         let runtime = self.runtime.clone();
         cx.spawn(async move |this, cx| {
-            let set_failed = |this: &mut Self, value: bool, cx: &mut Context<Self>| {
-                if std::mem::replace(failed(this), value) != value {
-                    cx.notify();
-                }
-            };
-            let mut watch = match reply {
-                Ok(reply) => match reply.receive().await {
-                    Ok(watch) => watch,
-                    Err(_) => {
-                        if !cancel.is_cancelled() {
-                            let _ = this.update(cx, |this, cx| set_failed(this, true, cx));
-                        }
-                        return;
-                    }
-                },
-                Err(_) => {
-                    if !cancel.is_cancelled() {
-                        let _ = this.update(cx, |this, cx| set_failed(this, true, cx));
-                    }
-                    return;
-                }
-            };
+            let mut watch: Option<QueryWatch> = None;
             let mut retry: Option<Duration> = None;
-            loop {
-                if cancel.is_cancelled() {
-                    break;
-                }
-                watch.snapshots.mark_unchanged();
-                while watch.errors.try_recv().is_ok() {}
-                let terminal = watch.terminal_error();
-                let result = match terminal.clone() {
-                    Some(error) => Err(error),
-                    None => {
-                        async {
-                            runtime
-                                .read_rows(read.into(), params.clone())?
-                                .receive()
-                                .await
-                        }
-                        .await
+            while !cancel.is_cancelled() {
+                let result = async {
+                    let watch = match &mut watch {
+                        Some(watch) => watch,
+                        None => watch
+                            .insert(runtime.watch_changes(sql.into(), vec![])?.receive().await?),
+                    };
+                    watch.snapshots.mark_unchanged();
+                    while watch.errors.try_recv().is_ok() {}
+                    if let Some(error) = watch.terminal_error() {
+                        return Err(error);
                     }
-                };
+                    runtime
+                        .read_rows(read.into(), params.clone())?
+                        .receive()
+                        .await
+                }
+                .await;
                 retry = match &result {
                     Ok(_)
                     | Err(
@@ -523,18 +500,31 @@ impl Contacts {
                     if cancel.is_cancelled() {
                         return;
                     }
-                    set_failed(this, result.is_err(), cx);
+                    let error = result.is_err();
+                    if std::mem::replace(failed(this), error) != error {
+                        cx.notify();
+                    }
                     if let Ok(rows) = result {
                         apply(this, rows.into(), cx);
                     }
                 });
-                if updated.is_err() || terminal.is_some() {
+                if updated.is_err() {
                     break;
                 }
-                let next = select(
-                    watch.snapshots.changed().boxed(),
-                    cancel.cancelled().boxed(),
-                );
+                let changed = async {
+                    let open = match &mut watch {
+                        Some(watch) => watch.snapshots.changed().await.is_ok(),
+                        None => false,
+                    };
+                    if !open {
+                        watch = None;
+                        if retry.is_some() {
+                            pending::<()>().await;
+                        }
+                    }
+                    open
+                };
+                let next = select(changed.boxed(), cancel.cancelled().boxed());
                 let woke = match retry {
                     Some(delay) => {
                         match select(next, cx.background_executor().timer(delay)).await {
@@ -544,12 +534,10 @@ impl Contacts {
                     }
                     None => next.await,
                 };
-                match woke {
-                    Either::Left((Ok(()), _)) => {}
-                    _ => break,
+                if !matches!(woke, Either::Left((true, _))) {
+                    break;
                 }
             }
-            let _ = watch.unsubscribe().await;
         })
         .detach();
     }
