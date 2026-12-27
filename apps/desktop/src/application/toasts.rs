@@ -1,5 +1,5 @@
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
@@ -8,11 +8,12 @@ use std::{
 
 use gpui::{
     Animation, AnimationExt, AnyElement, AnyWindowHandle, App, AppContext, Background, Bounds,
-    BoxShadow, Context, ElementId, Entity, FontWeight, Global, HoverListenerMode, Hsla,
-    InteractiveElement, IntoElement, ParentElement, Pixels, Render, SharedString,
-    StatefulInteractiveElement, Styled, Task, TextRun, WeakEntity, Window, WindowId, canvas, div,
-    ease_out_quint, linear_color_stop, linear_gradient, point, prelude::FluentBuilder, px,
-    relative, rgb, size, svg,
+    BoxShadow, Context, DispatchPhase, ElementId, Entity, FocusHandle, FontWeight, Global,
+    HitboxBehavior, HoverListenerMode, Hsla, InteractiveElement, IntoElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point, Render,
+    SharedString, Size, StatefulInteractiveElement, Styled, Task, TextRun, WeakEntity, Window,
+    WindowId, canvas, div, ease_out_quint, linear_color_stop, linear_gradient, point,
+    prelude::FluentBuilder, px, relative, rgb, size, svg,
 };
 
 use crate::ui::a11y::Accessible;
@@ -30,6 +31,7 @@ const VISIBLE: usize = 4;
 const STACK_OFFSET: f32 = 10.;
 const STACK_SCALE_STEP: f32 = 0.035;
 const WIDTH: Pixels = px(320.);
+const MIN_WIDTH: Pixels = px(200.);
 const COLLAPSIBLE_WIDTH: Pixels = px(384.);
 const EDGE: Pixels = px(16.);
 const GAP: Pixels = px(8.);
@@ -39,8 +41,12 @@ const CLOSE_SIZE: Pixels = px(32.);
 const TINT: f32 = 0.08;
 const TINT_HEIGHT: Pixels = px(48.);
 const DOT: Pixels = px(2.);
-const HEADROOM: Pixels = px(160.);
-const FOOTPRINT: Pixels = px(108.);
+const PILL_HEIGHT: Pixels = px(50.);
+const COMPACT: Pixels = px(36.);
+const TALL: Pixels = px(180.);
+const FIELD_START: Pixels = px(64.);
+const REACTION: Duration = Duration::from_millis(250);
+const SETTLE: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
@@ -265,6 +271,7 @@ struct Item {
     remaining: Option<Duration>,
     deadline: Option<Instant>,
     expanded: bool,
+    opened: bool,
     leaving: Option<Instant>,
     counting: Option<Instant>,
     submitted: bool,
@@ -289,6 +296,10 @@ impl Item {
         }
     }
 
+    fn waits(&self) -> bool {
+        self.toast.duration.is_none() && !self.toast.dismissible && !self.automatic()
+    }
+
     fn automatic(&self) -> bool {
         self.countdown().is_some_and(|action| action.automatic)
     }
@@ -300,6 +311,16 @@ pub struct Toasts {
     hidden: bool,
     covered: HashSet<SharedString>,
     ticker: Option<Task<()>>,
+    tight: bool,
+    notice_focus: Option<[FocusHandle; 2]>,
+    return_focus: Option<FocusHandle>,
+    room: Cell<Option<Pixels>>,
+    right: Cell<Option<Pixels>>,
+    moved: Cell<Option<Instant>>,
+    early: Cell<bool>,
+    pointer: Cell<Option<Point<Pixels>>>,
+    rested: Cell<Option<Point<Pixels>>>,
+    settling: Option<Task<()>>,
 }
 
 struct ToastStore(Entity<Toasts>);
@@ -317,10 +338,17 @@ struct KeptClear(RefCell<HashMap<WindowId, Kept>>);
 #[derive(Default)]
 struct Kept {
     controls: Vec<Bounds<Pixels>>,
+    fields: Vec<Bounds<Pixels>>,
+    draft: Option<Bounds<Pixels>>,
     side_panel: Option<Bounds<Pixels>>,
 }
 
 impl Global for KeptClear {}
+
+#[derive(Default)]
+struct DraftInset(RefCell<HashMap<WindowId, Pixels>>);
+
+impl Global for DraftInset {}
 
 #[derive(Default)]
 struct Covered(RefCell<HashMap<WindowId, HashSet<SharedString>>>);
@@ -350,6 +378,14 @@ pub fn stands_in_for(id: impl Into<SharedString>) -> impl IntoElement {
 
 pub fn keep_clear() -> impl IntoElement {
     keep(|kept, bounds| kept.controls.push(bounds))
+}
+
+pub fn keep_field_clear() -> impl IntoElement {
+    keep(|kept, bounds| kept.fields.push(bounds))
+}
+
+pub fn keep_draft_clear() -> impl IntoElement {
+    keep(|kept, bounds| kept.draft = Some(bounds))
 }
 
 pub fn keep_beside() -> impl IntoElement {
@@ -385,12 +421,23 @@ pub fn install(cx: &mut App) -> Entity<Toasts> {
 pub fn stack(cx: &mut App) -> Entity<Toasts> {
     cx.default_global::<KeptClear>();
     cx.default_global::<Covered>();
+    cx.default_global::<DraftInset>();
     cx.new(|_| Toasts {
         items: Vec::new(),
         hovered: false,
         hidden: false,
         covered: HashSet::new(),
         ticker: None,
+        tight: false,
+        notice_focus: None,
+        return_focus: None,
+        room: Cell::new(None),
+        right: Cell::new(None),
+        moved: Cell::new(None),
+        early: Cell::new(false),
+        pointer: Cell::new(None),
+        rested: Cell::new(None),
+        settling: None,
     })
 }
 
@@ -402,15 +449,37 @@ pub fn window_stack(window: AnyWindowHandle, cx: &mut App) -> Entity<Toasts> {
     toasts
 }
 
+fn stack_of(window: AnyWindowHandle, cx: &App) -> Option<Entity<Toasts>> {
+    cx.try_global::<WindowStacks>()?
+        .0
+        .iter()
+        .find(|(handle, _)| *handle == window)
+        .and_then(|(_, stack)| stack.upgrade())
+}
+
+pub(crate) fn draft_inset(window: &Window, cx: &App) -> Pixels {
+    cx.try_global::<DraftInset>()
+        .and_then(|insets| {
+            insets
+                .0
+                .borrow()
+                .get(&window.window_handle().window_id())
+                .copied()
+        })
+        .unwrap_or_default()
+}
+
+pub(crate) fn focus_notice(window: &mut Window, cx: &mut App) -> bool {
+    let Some(stack) = stack_of(window.window_handle(), cx)
+        .or_else(|| cx.try_global::<ToastStore>().map(|store| store.0.clone()))
+    else {
+        return false;
+    };
+    stack.update(cx, |toasts, cx| toasts.focus_notice(window, cx))
+}
+
 pub fn show_for(window: AnyWindowHandle, toast: Toast, cx: &mut App) {
-    let stack = cx.try_global::<WindowStacks>().and_then(|stacks| {
-        stacks
-            .0
-            .iter()
-            .find(|(handle, _)| *handle == window)
-            .and_then(|(_, stack)| stack.upgrade())
-    });
-    match stack {
+    match stack_of(window, cx) {
         Some(stack) => show_in(&stack, toast, cx),
         None => show(toast, cx),
     }
@@ -425,6 +494,9 @@ pub fn show(toast: Toast, cx: &mut App) {
 
 pub fn show_in(stack: &Entity<Toasts>, toast: Toast, cx: &mut App) {
     stack.update(cx, |toasts, cx| {
+        if !toasts.showing(&toast.id) {
+            toasts.moved.set(None);
+        }
         toasts.insert(toast, Instant::now());
         toasts.watch(cx);
         cx.notify();
@@ -520,6 +592,7 @@ impl Toasts {
             remaining: toast.duration,
             deadline: None,
             expanded: true,
+            opened: false,
             leaving: None,
             counting: None,
             submitted: false,
@@ -545,17 +618,14 @@ impl Toasts {
 
     fn run_timers(&mut self, now: Instant) {
         let front = self
-            .items
-            .iter()
-            .rfind(|item| self.on_screen(item))
-            .map(|item| item.toast.id.clone());
+            .live()
+            .last()
+            .map(|&index| self.items[index].toast.id.clone());
         self.items.retain(|item| {
             !item.automatic() || (!self.hidden && Some(&item.toast.id) == front.as_ref())
         });
         let held = self.hovered || self.hidden;
-        let live = (0..self.items.len())
-            .filter(|&index| self.on_screen(&self.items[index]))
-            .collect::<Vec<_>>();
+        let live = self.live();
         let shown = &live[live.len().saturating_sub(VISIBLE)..];
         let front = shown.last().copied();
         let stacked = shown.len() > 1 && !self.hovered;
@@ -579,8 +649,131 @@ impl Toasts {
         item.leaving.is_none() && !self.covered.contains(&item.toast.id)
     }
 
+    fn live(&self) -> Vec<usize> {
+        let mut live = (0..self.items.len())
+            .filter(|&index| self.on_screen(&self.items[index]))
+            .collect::<Vec<_>>();
+        self.sort(&mut live);
+        live
+    }
+
+    fn sort(&self, items: &mut [usize]) {
+        if self.items.iter().any(|item| self.compact(item)) {
+            items.sort_by_key(|&index| {
+                let item = &self.items[index];
+                item.toast.duration.is_some() || item.automatic()
+            });
+        }
+    }
+
+    fn squeezed(&self, item: &Item) -> bool {
+        self.tight && item.waits()
+    }
+
+    fn compact(&self, item: &Item) -> bool {
+        self.squeezed(item) && !item.opened
+    }
+
+    fn front_notice(&self) -> Option<&Item> {
+        self.live()
+            .last()
+            .map(|&index| &self.items[index])
+            .filter(|item| self.squeezed(item))
+    }
+
+    fn toggle(&mut self, id: &str, cx: &mut Context<Self>) {
+        let tight = self.tight;
+        let Some(item) = self.items.iter_mut().find(|item| item.toast.id == id) else {
+            return;
+        };
+        if tight && item.waits() {
+            item.opened = !item.opened;
+            self.right.set(None);
+            self.moved.set(None);
+        } else if item.has_details() {
+            item.expanded = !item.expanded;
+        }
+        cx.notify();
+    }
+
+    fn focus_notice(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(index) = self
+            .live()
+            .into_iter()
+            .rfind(|&index| self.squeezed(&self.items[index]))
+        else {
+            return false;
+        };
+        let notice = self.items.remove(index);
+        self.items.push(notice);
+        let Some([toggle, _]) = self
+            .notice_focus
+            .clone()
+            .filter(|_| self.front_notice().is_some())
+        else {
+            return false;
+        };
+        self.return_focus = window.focused(cx);
+        toggle.focus(window, cx);
+        cx.notify();
+        true
+    }
+
+    fn leave_notice(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .notice_focus
+            .iter()
+            .flatten()
+            .any(|focus| focus.is_focused(window))
+        {
+            match self.return_focus.take() {
+                Some(focus) => focus.focus(window, cx),
+                None => window.blur(cx),
+            }
+        }
+    }
+
+    fn notice_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let modifiers = event.keystroke.modifiers;
+        if modifiers.control || modifiers.alt || modifiers.platform || modifiers.function {
+            return;
+        }
+        let Some((id, opened)) = self
+            .front_notice()
+            .map(|item| (item.toast.id.clone(), item.opened))
+        else {
+            return;
+        };
+        let Some([toggle, action]) = self.notice_focus.clone() else {
+            return;
+        };
+        let on_action = action.is_focused(window);
+        match event.keystroke.key.as_str() {
+            "escape" if opened => {
+                self.toggle(&id, cx);
+                toggle.focus(window, cx);
+            }
+            "tab" if modifiers.shift && on_action => toggle.focus(window, cx),
+            "tab" if !modifiers.shift && opened && !on_action => action.focus(window, cx),
+            "escape" | "tab" => self.leave_notice(window, cx),
+            _ => return,
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn tighten(&mut self, tight: bool, now: Instant) {
+        self.tight = tight;
+        self.moved.set(None);
+        for item in &mut self.items {
+            item.opened = false;
+        }
+        self.run_timers(now);
+    }
+
     fn cover(&mut self, covered: HashSet<SharedString>, now: Instant) {
         self.covered = covered;
+        self.moved.set(None);
         self.release_hover();
         self.run_timers(now);
     }
@@ -593,6 +786,29 @@ impl Toasts {
         {
             self.hovered = false;
         }
+    }
+
+    fn still_at(
+        &self,
+        spot: &Cell<Option<Point<Pixels>>>,
+        pointer: Point<Pixels>,
+        within: Duration,
+        now: Instant,
+    ) -> bool {
+        self.moved.get().is_some_and(|moved| now < moved + within)
+            && spot
+                .get()
+                .is_some_and(|spot| (spot - pointer).magnitude() < f64::from(GAP))
+    }
+
+    fn strays(&self, click: &gpui::ClickEvent) -> bool {
+        self.early.get() && !click.is_keyboard()
+    }
+
+    fn landed_under(&self, area: Bounds<Pixels>, now: Instant) -> bool {
+        self.pointer.get().is_some_and(|pointer| {
+            area.contains(&pointer) && self.still_at(&self.rested, pointer, SETTLE, now)
+        })
     }
 
     fn hover(&mut self, hovered: bool, now: Instant) {
@@ -933,7 +1149,7 @@ fn dots(filled: f32, phase: f32, color: Hsla) -> impl IntoElement {
     .inset_0()
 }
 
-fn text_width(
+pub(crate) fn text_width(
     text: &SharedString,
     font_size: Pixels,
     weight: FontWeight,
@@ -991,6 +1207,27 @@ fn button(
         .when(!ghost, |button| button.a11y_button(label.clone()))
 }
 
+fn pressable(
+    element: gpui::Stateful<gpui::Div>,
+    toasts: &WeakEntity<Toasts>,
+    press: Handler,
+) -> gpui::Stateful<gpui::Div> {
+    let (toasts, pressed) = (toasts.clone(), press.clone());
+    element
+        .on_click(move |click, window, cx| {
+            if !toasts
+                .read_with(cx, |this, _| this.strays(click))
+                .unwrap_or(false)
+            {
+                cx.stop_propagation();
+                press(window, cx);
+            }
+        })
+        .on_a11y_action(gpui::AccessibleAction::Click, move |_, window, cx| {
+            pressed(window, cx)
+        })
+}
+
 fn card_radius() -> Pixels {
     BUTTON_HEIGHT / 2. + GAP + floating::BORDER
 }
@@ -1037,7 +1274,9 @@ impl Toasts {
         let id = toast.id.clone();
         let ghost = item.leaving.is_some();
         let layout_card = toast.description.is_some();
-        let expanded = item.expanded || !item.has_details();
+        let compact = self.compact(item);
+        let squeezed = self.squeezed(item);
+        let expanded = !compact && (squeezed || item.expanded || !item.has_details());
         let timer = item
             .remaining(now)
             .zip(toast.duration)
@@ -1046,31 +1285,32 @@ impl Toasts {
         let dismiss_button =
             toast.dismissible && (layout_card || has_actions || toast.dismiss_label.is_some());
         let corner_dismiss = toast.dismissible && !dismiss_button;
-        let toggle = {
-            let id = id.clone();
-            cx.listener(move |this: &mut Self, _, _, cx| {
-                if let Some(item) = this
-                    .items
-                    .iter_mut()
-                    .find(|item| item.toast.id == id && item.has_details())
-                {
-                    item.expanded = !item.expanded;
-                    cx.notify();
-                }
+        let focus = self.notice_focus.clone().filter(|_| {
+            !ghost
+                && self
+                    .front_notice()
+                    .is_some_and(|front| front.toast.id == id)
+        });
+        let store = cx.entity().downgrade();
+        let toggle: Handler = {
+            let (store, id) = (store.clone(), id.clone());
+            Rc::new(move |_, cx| {
+                let _ = store.update(cx, |this, cx| this.toggle(&id, cx));
             })
         };
-        let store = cx.entity().downgrade();
-        let run = move |id: SharedString, handler: Option<Handler>, close: bool| {
-            let store = store.clone();
-            move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
-                cx.stop_propagation();
+        let run = |handler: Option<Handler>, close: bool| -> Handler {
+            let (store, id) = (store.clone(), id.clone());
+            Rc::new(move |window, cx| {
                 if let Some(handler) = &handler {
                     handler(window, cx);
                 }
                 if close {
-                    let _ = store.update(cx, |this, cx| this.close(id.clone(), cx));
+                    let _ = store.update(cx, |this, cx| {
+                        this.leave_notice(window, cx);
+                        this.close(id.clone(), cx)
+                    });
                 }
-            }
+            })
         };
         let left = |(remaining, total): (Duration, Duration)| {
             (remaining.as_secs_f32() / total.as_secs_f32().max(f32::EPSILON)).clamp(0., 1.)
@@ -1079,6 +1319,7 @@ impl Toasts {
             .dismiss_label
             .unwrap_or_else(|| crate::i18n::t_resolved("Dismiss", cx));
         let room = window.viewport_size().width - EDGE * 2.;
+        let room = self.room.get().map_or(room, |clear| room.min(clear));
         let mut primary = None;
         let mut dismiss = None;
         let mut primary_width = Pixels::ZERO;
@@ -1148,17 +1389,29 @@ impl Toasts {
             primary = Some(match action.press {
                 Press::Run(handler) => button
                     .when(!ghost, |button| {
-                        button.on_click(run(id.clone(), Some(handler), toast.action_dismisses))
+                        pressable(button, &store, run(Some(handler), toast.action_dismisses))
+                    })
+                    .when_some(focus.clone(), |button, [_, action]| {
+                        button
+                            .track_focus(&action)
+                            .on_mouse_down(MouseButton::Left, |_, window, _| {
+                                window.prevent_default()
+                            })
+                            .focus_visible(move |style| style.bg(fill(0.8)))
                     })
                     .into_any_element(),
                 Press::Countdown(_) => {
-                    let id = id.clone();
+                    let (countdown, id) = (store.clone(), id.clone());
                     button
                         .when(!ghost, |button| {
-                            button.on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.press_countdown(&id, cx);
-                            }))
+                            pressable(
+                                button,
+                                &store,
+                                Rc::new(move |_, cx| {
+                                    let _ = countdown
+                                        .update(cx, |this, cx| this.press_countdown(&id, cx));
+                                }),
+                            )
                         })
                         .into_any_element()
                 }
@@ -1239,7 +1492,7 @@ impl Toasts {
                     )
                 })
                 .when(!ghost, |button| {
-                    button.on_click(run(id.clone(), toast.on_dismiss.clone(), true))
+                    pressable(button, &store, run(toast.on_dismiss.clone(), true))
                 })
                 .into_any_element(),
             );
@@ -1270,12 +1523,36 @@ impl Toasts {
                         .text_color(colors.muted_foreground),
                 )
                 .when(!ghost, |button| {
-                    button.on_click(run(id.clone(), toast.on_dismiss.clone(), true))
+                    pressable(button, &store, run(toast.on_dismiss.clone(), true))
                 })
         });
         let title_width = (!toast.message.contains('\n'))
             .then(|| text_width(&toast.message, px(14.), FontWeight::SEMIBOLD, window, cx));
+        let heading = |element: gpui::Stateful<gpui::Div>| {
+            let (press, pressed) = (toggle.clone(), toggle.clone());
+            element
+                .a11y_button(toast.message.clone())
+                .a11y_language(toast.locale)
+                .aria_expanded(expanded)
+                .when_some(focus.clone(), |element, [toggle, _]| {
+                    element
+                        .track_focus(&toggle)
+                        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                        .focus_visible(move |style| style.bg(colors.accent))
+                })
+                .on_click(move |click, window, cx| {
+                    if click.is_keyboard() {
+                        press(window, cx);
+                    }
+                })
+                .on_a11y_action(gpui::AccessibleAction::Click, move |_, window, cx| {
+                    pressed(window, cx)
+                })
+        };
+        let heading_id = SharedString::from(format!("toast-heading-{id}"));
         let message = div()
+            .id(heading_id.clone())
+            .when(squeezed && !compact && !ghost, heading)
             .min_w_0()
             .text_size(px(14.))
             .line_height(px(20.))
@@ -1283,7 +1560,27 @@ impl Toasts {
             .child(wrapped_text(toast.message.clone()));
         let frame = (INSET + floating::BORDER) + (GAP + floating::BORDER);
         let mut radius = card_radius();
-        let body = if layout_card {
+        let body = if compact {
+            radius = COMPACT / 2.;
+            div().child(
+                div()
+                    .id(heading_id)
+                    .when(!ghost, heading)
+                    .rounded(radius::FULL)
+                    .size(COMPACT - floating::BORDER * 2.)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .debug_selector(|| "toast-compact".into())
+                    .child(
+                        svg()
+                            .path("product/TriangleAlertIcon.svg")
+                            .size(px(18.))
+                            .text_color(colors.foreground),
+                    ),
+            )
+        } else if layout_card {
             let room_beside = GAP + primary_width;
             let widest = COLLAPSIBLE_WIDTH.min(room);
             let one_line = title_width
@@ -1418,7 +1715,15 @@ impl Toasts {
                 .when_some(toast.description.clone(), |card, text| {
                     card.aria_description(text)
                 })
-                .when(item.has_details(), |card| card.aria_expanded(expanded))
+                .when(!squeezed && item.has_details(), |card| {
+                    card.aria_expanded(expanded)
+                })
+                .when(compact, |card| {
+                    card.tooltip(crate::ui::components::tooltip(toast.message.clone()))
+                })
+                .when(focus.is_some(), |card| {
+                    card.on_key_down(cx.listener(Self::notice_key))
+                })
             })
             .relative()
             .overflow_hidden()
@@ -1428,7 +1733,9 @@ impl Toasts {
             .bg(colors.popover)
             .text_color(colors.popover_foreground)
             .shadow(toast_shadow(window))
-            .when(!ghost, |card| card.on_click(toggle))
+            .when(!ghost && (squeezed || item.has_details()), |card| {
+                pressable(card, &store, toggle)
+            })
             .child(tint(toast.tone, radius - floating::BORDER, &colors))
             .child(div().relative().child(body));
         let wrapper = div().relative().flex().justify_end().child(card);
@@ -1492,6 +1799,11 @@ fn toast_shadow(window: &Window) -> Vec<BoxShadow> {
 impl Render for Toasts {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = Instant::now();
+        self.notice_focus
+            .get_or_insert_with(|| [cx.focus_handle(), cx.focus_handle()]);
+        if self.front_notice().is_none() {
+            self.leave_notice(window, cx);
+        }
         if let Some(item) = self
             .items
             .iter_mut()
@@ -1509,11 +1821,9 @@ impl Render for Toasts {
         }) {
             window.request_animation_frame();
         }
-        let live = (0..self.items.len())
-            .filter(|&index| self.on_screen(&self.items[index]))
-            .collect::<Vec<_>>();
+        let live = self.live();
         let visible = &live[live.len().saturating_sub(VISIBLE)..];
-        let first = visible.first().copied().unwrap_or(0);
+        let first = visible.iter().copied().min().unwrap_or(0);
         let count = visible.len();
         let stacked = count > 1 && !self.hovered;
         let peek = STACK_OFFSET * count.saturating_sub(1) as f32;
@@ -1536,11 +1846,15 @@ impl Render for Toasts {
             cards.push(self.card(&self.items[front], now, window, cx));
             cards
         } else {
-            (first..self.items.len())
+            let mut shown = (first..self.items.len())
                 .filter(|&index| {
                     visible.contains(&index)
                         || (self.items[index].leaving.is_some() && !overlays.contains(&index))
                 })
+                .collect::<Vec<_>>();
+            self.sort(&mut shown);
+            shown
+                .into_iter()
                 .map(|index| self.card(&self.items[index], now, window, cx))
                 .collect()
         };
@@ -1564,7 +1878,20 @@ impl Render for Toasts {
                         .items_end()
                         .when(!stacked, |stack| stack.gap(GAP))
                         .when(stacked, |stack| stack.pt(px(peek)))
-                        .occlude()
+                        .capture_any_mouse_down(cx.listener(
+                            |this, press: &MouseDownEvent, _, cx| {
+                                let now = cx.background_executor().now();
+                                this.early.set(
+                                    this.still_at(&this.rested, press.position, SETTLE, now)
+                                        || this.still_at(
+                                            &this.pointer,
+                                            press.position,
+                                            REACTION,
+                                            now,
+                                        ),
+                                );
+                            },
+                        ))
                         .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
                         .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                             if this.hovered != *hovered {
@@ -1578,22 +1905,58 @@ impl Render for Toasts {
                 .into_any_element()
         });
         let toasts = cx.entity();
+        let watched = toasts.clone();
         canvas(
             move |bounds, window, cx| {
                 let window_id = window.window_handle().window_id();
+                let pointer = &toasts.read(cx).pointer;
+                pointer.set(pointer.get().or(Some(window.mouse_position())));
                 let kept = cx
                     .global::<KeptClear>()
                     .0
                     .borrow_mut()
                     .remove(&window_id)
                     .unwrap_or_default();
+                let [beside, past_field_start, past_controls] = kept.room(bounds);
                 let covered = cx
                     .global::<Covered>()
                     .0
                     .borrow_mut()
                     .remove(&window_id)
                     .unwrap_or_default();
+                let tight = kept.draft.is_some() && beside.is_none();
+                let inset =
+                    kept.draft
+                        .filter(|_| {
+                            toasts.read(cx).items.iter().any(|item| {
+                                item.leaving.is_none() && toasts.read(cx).squeezed(item)
+                            })
+                        })
+                        .map(|draft| {
+                            let right = kept.resting_right(bounds, size(COMPACT, COMPACT));
+                            draft.right() - (right - COMPACT)
+                        })
+                        .filter(|inset| *inset > Pixels::ZERO)
+                        .unwrap_or_default();
+                if draft_inset(window, cx) != inset {
+                    cx.global::<DraftInset>()
+                        .0
+                        .borrow_mut()
+                        .insert(window_id, inset);
+                    cx.defer(|cx| cx.refresh_windows());
+                }
+                if toasts.read(cx).tight != tight {
+                    let toasts = toasts.clone();
+                    cx.defer(move |cx| {
+                        toasts.update(cx, |toasts, cx| {
+                            toasts.tighten(tight, Instant::now());
+                            toasts.watch(cx);
+                            cx.notify();
+                        })
+                    });
+                }
                 if toasts.read(cx).covered != covered {
+                    let toasts = toasts.clone();
                     cx.defer(move |cx| {
                         toasts.update(cx, |toasts, cx| {
                             toasts.cover(covered, Instant::now());
@@ -1602,15 +1965,76 @@ impl Render for Toasts {
                         })
                     });
                 }
+                let room = beside
+                    .or(past_field_start)
+                    .or(past_controls)
+                    .filter(|room| *room < bounds.size.width - EDGE * 2.);
+                if toasts.read(cx).room.replace(room) != room && stack.is_some() {
+                    toasts.read(cx).moved.set(None);
+                    let toasts = toasts.clone();
+                    cx.defer(move |cx| toasts.update(cx, |_, cx| cx.notify()));
+                }
+                if stack.is_none() && toasts.read(cx).hovered {
+                    let toasts = toasts.clone();
+                    cx.defer(move |cx| {
+                        toasts.update(cx, |toasts, cx| {
+                            toasts.hover(false, Instant::now());
+                            toasts.watch(cx);
+                            cx.notify();
+                        })
+                    });
+                }
                 stack.map(|mut stack| {
-                    let area = resting_area(bounds, &kept);
-                    let corner = area.bottom_right() - point(EDGE, bottom_gap(area, kept.controls));
                     let size = stack.layout_as_root(gpui::AvailableSpace::min_size(), window, cx);
-                    stack.prepaint_at(corner - point(size.width, size.height), window, cx);
+                    let state = toasts.read(cx);
+                    let right = state
+                        .right
+                        .get()
+                        .filter(|_| state.hovered && state.pointer.get() != state.rested.get())
+                        .unwrap_or_else(|| kept.resting_right(bounds, size))
+                        .max(bounds.left() + EDGE + size.width)
+                        .min(bounds.right() - EDGE);
+                    let last = state.right.replace(Some(right));
+                    if state.moved.get().is_none()
+                        || last.is_none_or(|last| (last - right).abs() > px(1.))
+                    {
+                        state.moved.set(Some(cx.background_executor().now()));
+                        state.rested.set(state.pointer.get());
+                        let toasts = toasts.clone();
+                        cx.defer(move |cx| {
+                            toasts.update(cx, |toasts, cx| {
+                                toasts.settling = Some(cx.spawn(async move |this, cx| {
+                                    cx.background_executor().timer(SETTLE).await;
+                                    let _ = this.update(cx, |this, cx| {
+                                        this.settling = None;
+                                        cx.notify();
+                                    });
+                                }));
+                            })
+                        });
+                    }
+                    let origin =
+                        point(right, bounds.bottom() - EDGE) - point(size.width, size.height);
+                    let area = Bounds::new(origin, size);
+                    if !toasts
+                        .read(cx)
+                        .landed_under(area, cx.background_executor().now())
+                    {
+                        window.insert_hitbox(area, HitboxBehavior::BlockMouse);
+                    }
+                    stack.prepaint_at(origin, window, cx);
                     stack
                 })
             },
-            |_, stack, window, cx| {
+            move |_, stack, window, cx| {
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture {
+                        watched.read(cx).pointer.set(Some(event.position));
+                        if watched.read(cx).settling.is_some() {
+                            watched.update(cx, |_, cx| cx.notify());
+                        }
+                    }
+                });
                 if let Some(mut stack) = stack {
                     stack.paint(window, cx);
                 }
@@ -1621,31 +2045,88 @@ impl Render for Toasts {
     }
 }
 
-fn resting_area(area: Bounds<Pixels>, kept: &Kept) -> Bounds<Pixels> {
-    kept.side_panel
-        .map(|panel| Bounds::from_corners(area.origin, point(panel.left(), area.bottom())))
-        .filter(|beside| {
-            beside.size.width >= COLLAPSIBLE_WIDTH + EDGE * 2.
-                && bottom_gap(*beside, kept.controls.clone()) == EDGE
-        })
-        .unwrap_or(area)
+fn clear_spans(
+    area: Bounds<Pixels>,
+    height: Pixels,
+    controls: &[Bounds<Pixels>],
+) -> Vec<(Pixels, Pixels)> {
+    let bottom = area.bottom() - EDGE;
+    controls
+        .iter()
+        .filter(|control| control.top() < bottom && control.bottom() > bottom - height)
+        .fold(
+            vec![(area.left() + EDGE, area.right() - EDGE)],
+            |spans, control| {
+                spans
+                    .into_iter()
+                    .flat_map(|(left, right)| {
+                        [
+                            (left, right.min(control.left() - GAP / 2.)),
+                            (left.max(control.right() + GAP / 2.), right),
+                        ]
+                    })
+                    .filter(|(left, right)| left < right)
+                    .collect()
+            },
+        )
 }
 
-fn bottom_gap(area: Bounds<Pixels>, mut kept: Vec<Bounds<Pixels>>) -> Pixels {
-    let reach = area.right() - EDGE - COLLAPSIBLE_WIDTH;
-    kept.retain(|kept| {
-        kept.right() > reach && kept.left() < area.right() && kept.top() < area.bottom()
-    });
-    kept.sort_by(|a, b| f32::from(b.bottom()).total_cmp(&f32::from(a.bottom())));
-    kept.into_iter()
-        .fold(EDGE, |gap, kept| {
-            if kept.bottom() > area.bottom() - gap - FOOTPRINT {
-                gap.max(area.bottom() - kept.top() + GAP)
-            } else {
-                gap
-            }
+impl Kept {
+    fn obstacles(&self, area: Bounds<Pixels>) -> [Vec<Bounds<Pixels>>; 3] {
+        let up_to_fields = self.fields.iter().map(|field| {
+            Bounds::from_corners(point(area.left(), field.top()), field.bottom_right())
+        });
+        let field_starts = self.fields.iter().map(|field| {
+            let width = field.size.width.min(FIELD_START);
+            Bounds::new(field.origin, gpui::size(width, field.size.height))
+        });
+        [
+            self.controls
+                .iter()
+                .chain(&self.draft)
+                .copied()
+                .chain(up_to_fields)
+                .collect(),
+            self.controls.iter().copied().chain(field_starts).collect(),
+            self.controls.clone(),
+        ]
+    }
+
+    fn room(&self, area: Bounds<Pixels>) -> [Option<Pixels>; 3] {
+        self.obstacles(area).map(|obstacles| {
+            clear_spans(area, TALL, &obstacles)
+                .into_iter()
+                .map(|(left, right)| right - left)
+                .rfind(|room| *room >= MIN_WIDTH)
         })
-        .min((area.size.height - HEADROOM).max(EDGE))
+    }
+
+    fn resting_right(&self, area: Bounds<Pixels>, size: Size<Pixels>) -> Pixels {
+        let corner = self
+            .side_panel
+            .map(|panel| panel.left())
+            .filter(|left| *left >= area.left() + EDGE * 2. + size.width)
+            .unwrap_or(area.right())
+            - EDGE;
+        let [everything, field_starts, controls] = self.obstacles(area);
+        [
+            (size.height, everything),
+            (size.height, field_starts),
+            (size.height, controls.clone()),
+            (PILL_HEIGHT, controls),
+        ]
+        .into_iter()
+        .find_map(|(height, obstacles)| {
+            clear_spans(area, height, &obstacles)
+                .into_iter()
+                .filter(|(left, right)| *right - *left >= size.width)
+                .map(|(left, right)| corner.max(left + size.width).min(right))
+                .min_by(|a, b| {
+                    f32::from((*a - corner).abs()).total_cmp(&f32::from((*b - corner).abs()))
+                })
+        })
+        .unwrap_or(area.right() - EDGE)
+    }
 }
 
 #[cfg(test)]
@@ -1669,6 +2150,16 @@ mod tests {
             hidden: false,
             covered: HashSet::new(),
             ticker: None,
+            tight: false,
+            notice_focus: None,
+            return_focus: None,
+            room: Cell::new(None),
+            right: Cell::new(None),
+            moved: Cell::new(None),
+            early: Cell::new(false),
+            pointer: Cell::new(None),
+            rested: Cell::new(None),
+            settling: None,
         }
     }
 

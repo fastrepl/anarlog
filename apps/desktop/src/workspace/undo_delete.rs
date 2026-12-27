@@ -1050,6 +1050,16 @@ mod tests {
                     .iter()
                     .all(|node| !node.label().contains("Private title"))
             );
+            if let Some(dismiss) = tree.try_find(Role::Button, i18n::t_static(locale, "Dismiss")) {
+                window.press(dismiss.id);
+                block_until("the toast in front to close", || {
+                    window
+                        .draw_tree()
+                        .try_find(Role::Button, i18n::t_static(locale, "Undo"))
+                        .is_some()
+                });
+            }
+            let tree = window.draw_tree();
             window.press(tree.find(Role::Button, i18n::t_static(locale, "Undo")).id);
             block_until("the restored notes", || {
                 window.platform.dispatcher.run_until_parked();
