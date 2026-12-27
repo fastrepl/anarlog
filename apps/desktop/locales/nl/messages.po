@@ -9220,6 +9220,11 @@ msgstr "Kan sjablonen niet bijwerken: {error}"
 msgid "Did your meeting end?"
 msgstr "Is je vergadering afgelopen?"
 
+#: src/meeting/schedule/auto_stop.rs
+#: src/platform/notifications.rs
+msgid "Anarlog will stop listening in {seconds} seconds."
+msgstr "Over {seconds} sec. stopt Anarlog met luisteren."
+
 #: src/editor/transcript.rs
 msgid "Draft copied to clipboard"
 msgstr "Concept gekopieerd naar klembord"

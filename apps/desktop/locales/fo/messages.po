@@ -7757,6 +7757,11 @@ msgstr "Gloymdi tú at taka upp?"
 msgid "Did your meeting end?"
 msgstr "Er fundurin liðugur?"
 
+#: src/meeting/schedule/auto_stop.rs
+#: src/platform/notifications.rs
+msgid "Anarlog will stop listening in {seconds} seconds."
+msgstr "Um {seconds} sek. heldur Anarlog uppat at lurta."
+
 #: src/product/cloud/note_homes_view.rs
 msgid "Disabled or removed calendar"
 msgstr "Kalendari, sum er sligin frá ella tikin burtur"

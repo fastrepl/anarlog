@@ -8230,6 +8230,11 @@ msgstr "Den dikterade texten är tom eller för lång"
 msgid "Did your meeting end?"
 msgstr "Är mötet slut?"
 
+#: src/meeting/schedule/auto_stop.rs
+#: src/platform/notifications.rs
+msgid "Anarlog will stop listening in {seconds} seconds."
+msgstr "Om {seconds} sek. slutar Anarlog lyssna."
+
 #: src/product/providers.rs
 msgid "Disconnected {name} in Anarlog, but {name} didn't confirm the sign-out. You can remove Anarlog in {name} Settings."
 msgstr "{name} kopplades från i Anarlog, men {name} bekräftade inte utloggningen. Du kan ta bort Anarlog i inställningarna för {name}."
