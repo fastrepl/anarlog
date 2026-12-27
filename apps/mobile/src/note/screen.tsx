@@ -53,6 +53,7 @@ import { useMountEffect } from "@/lib/use-mount-effect";
 import { createStyleHook, useColors } from "@/settings/theme-provider";
 
 import { BodyEditor } from "./body-editor";
+import { singleLineTitle } from "./note-draft";
 import { NoteFiles } from "./note-files";
 import {
   keepOnDeviceConfirmation,
@@ -101,7 +102,8 @@ export function NoteScreen({
     flush,
     remove,
     snapshot,
-    restored,
+    editorReset,
+    resetTitle,
     bodyDraft,
     onRestored: handleRestored,
   } = useNoteDraft(id, data);
@@ -112,6 +114,7 @@ export function NoteScreen({
     null,
   );
   const mountedRef = useRef(true);
+  const multilineTitleRef = useRef<string | null>(null);
   const listeningRequestRef = useRef(false);
   const startedRecordingRef = useRef(false);
   const closeSheet = (name: typeof sheet) =>
@@ -394,10 +397,10 @@ export function NoteScreen({
         </View>
         {!isLoading && data ? (
           <TextInput
-            key={`${data.id}:${restored?.titleToken ?? 0}`}
+            key={`${data.id}:${editorReset?.titleToken ?? 0}`}
             accessibilityLabel="Note title"
             style={styles.title}
-            defaultValue={restored?.title ?? data.title}
+            defaultValue={editorReset?.title ?? data.title}
             placeholder="Untitled"
             placeholderTextColor={Colors.muted}
             maxFontSizeMultiplier={TITLE_MAX_SCALE}
@@ -407,10 +410,16 @@ export function NoteScreen({
             onBlur={() => {
               setEditorFocused(false);
               void flush();
+              if (multilineTitleRef.current !== null) {
+                resetTitle(multilineTitleRef.current);
+                multilineTitleRef.current = null;
+              }
             }}
-            onChangeText={(title) =>
-              onEdit({ title: title.replace(/\s*\n\s*/g, " ") })
-            }
+            onChangeText={(text) => {
+              const title = singleLineTitle(text);
+              multilineTitleRef.current = title === text ? null : title;
+              onEdit({ title });
+            }}
             onFocus={() => setEditorFocused(true)}
           />
         ) : (
@@ -517,7 +526,7 @@ export function NoteScreen({
                       </Text>
                     ) : (
                       <BodyEditor
-                        key={`${data.id}:${restored?.bodyToken ?? 0}`}
+                        key={`${data.id}:${editorReset?.bodyToken ?? 0}`}
                         accessoryId={`note-editor-controls-${data.id}`}
                         bodyFormat={bodyDraft?.format ?? data.bodyFormat}
                         value={bodyDraft?.text ?? data.noteText}
