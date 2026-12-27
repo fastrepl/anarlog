@@ -769,41 +769,49 @@ impl ChatView {
                 let (decline, apply) = (id.clone(), id.clone());
                 card.child(
                     div()
-                        .relative()
-                        .child(crate::application::toasts::keep_clear())
                         .flex()
                         .justify_end()
-                        .gap_2()
                         .border_t_1()
                         .border_color(colors.border.opacity(0.8))
                         .px(px(14.))
                         .py(px(10.))
                         .child(
-                            Button::new(
-                                format!("chat-edit-decline-{id}"),
-                                ButtonVariant::Outline,
-                                colors,
-                            )
-                            .text_color(colors.foreground)
-                            .label(crate::i18n::t("Decline", cx))
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| this.review_edit(decline.clone(), false, cx),
-                            )),
-                        )
-                        .child(
-                            Button::new(
-                                format!("chat-edit-apply-{id}"),
-                                ButtonVariant::Primary,
-                                colors,
-                            )
-                            .label(if memo {
-                                crate::i18n::t("Apply to memo", cx)
-                            } else {
-                                crate::i18n::t("Apply to summary", cx)
-                            })
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| this.review_edit(apply.clone(), true, cx),
-                            )),
+                            div()
+                                .relative()
+                                .flex()
+                                .gap_2()
+                                .child(crate::application::toasts::keep_clear())
+                                .child(
+                                    Button::new(
+                                        format!("chat-edit-decline-{id}"),
+                                        ButtonVariant::Outline,
+                                        colors,
+                                    )
+                                    .text_color(colors.foreground)
+                                    .label(crate::i18n::t("Decline", cx))
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
+                                            this.review_edit(decline.clone(), false, cx)
+                                        },
+                                    )),
+                                )
+                                .child(
+                                    Button::new(
+                                        format!("chat-edit-apply-{id}"),
+                                        ButtonVariant::Primary,
+                                        colors,
+                                    )
+                                    .label(if memo {
+                                        crate::i18n::t("Apply to memo", cx)
+                                    } else {
+                                        crate::i18n::t("Apply to summary", cx)
+                                    })
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
+                                            this.review_edit(apply.clone(), true, cx)
+                                        },
+                                    )),
+                                ),
                         ),
                 )
             })

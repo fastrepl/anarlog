@@ -526,7 +526,7 @@ impl Composer {
         );
     }
 
-    fn key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
         let modifiers = event.keystroke.modifiers;
         let secondary = modifiers.secondary(cx);
@@ -568,6 +568,7 @@ impl Composer {
         }
         let shift = modifiers.shift;
         let handled = match key {
+            "tab" if !modifiers.modified() => crate::application::toasts::focus_notice(window, cx),
             "enter" if shift => {
                 self.apply(EditorModel::split_block, cx);
                 true

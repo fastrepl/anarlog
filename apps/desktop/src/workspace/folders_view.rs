@@ -1423,6 +1423,7 @@ impl FoldersView {
                                     .when(self.actions_open, |button| {
                                         button.child(dropdown(
                                             Anchor::TopRight,
+                                            (more.text.to_owned(), more.locale),
                                             floating::ring(colors).w(px(128.)).child(
                                                 floating::menu(colors)
                                                     .child(

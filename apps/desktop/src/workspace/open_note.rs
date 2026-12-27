@@ -2856,17 +2856,7 @@ impl NoteView {
         let enabled: Vec<usize> = (0..items.len())
             .filter(|index| !items[*index].disabled)
             .collect();
-        let position = self
-            .menu_index
-            .and_then(|index| enabled.iter().position(|candidate| *candidate == index));
-        self.menu_index = match position {
-            Some(position) if forward => enabled.get((position + 1) % enabled.len()).copied(),
-            Some(position) => enabled
-                .get((position + enabled.len() - 1) % enabled.len())
-                .copied(),
-            None if forward => enabled.first().copied(),
-            None => enabled.last().copied(),
-        };
+        self.menu_index = super::resource_list::step_menu(self.menu_index, &enabled, forward);
     }
 
     fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {

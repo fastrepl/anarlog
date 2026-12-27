@@ -3,8 +3,8 @@ use std::{sync::Arc, time::Duration};
 use desktop_runtime::{CancellationToken, Reply, RuntimeHandle};
 use gpui::{
     Anchor, AnyElement, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent,
-    MouseButton, Pixels, Point, Render, SharedString, Subscription, Task, Window, div, prelude::*,
-    px, rgb,
+    MouseButton, Pixels, Point, Render, ScrollHandle, SharedString, Subscription, Task, Window,
+    div, prelude::*, px, rgb,
 };
 
 use super::{
@@ -52,10 +52,44 @@ enum Menu {
     AutoActions,
 }
 
+impl Menu {
+    fn label(self, cx: &gpui::App) -> (String, &'static str) {
+        match self {
+            Self::Sort => crate::i18n::tf_resolved("Sort templates", &[], cx),
+            Self::Section(index) => {
+                let number = (index + 1).to_string();
+                crate::i18n::tf_resolved("Section {0} actions", &[("0", &number)], cx)
+            }
+            Self::Actions | Self::AutoActions => {
+                crate::i18n::tf_resolved("Template actions", &[], cx)
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum MenuAction {
+    Sort(Sort),
+    Duplicate,
+    Delete,
+    InsertSection(usize),
+    SwapSections(usize, usize),
+    DeleteSection(usize),
+    ResetFormat,
+}
+
+struct MenuRow {
+    id: &'static str,
+    label: &'static str,
+    action: MenuAction,
+    disabled: bool,
+}
+
 struct SectionInputs {
     title: Entity<TextInput>,
     description: Arc<str>,
     editor: Option<(Entity<EditorPane>, Subscription)>,
+    actions: FocusHandle,
 }
 
 struct Form {
@@ -82,6 +116,9 @@ pub struct TemplatesView {
     search: Entity<TextInput>,
     sort: Sort,
     menu: Option<Menu>,
+    menu_index: Option<usize>,
+    menu_focus: FocusHandle,
+    return_focus: Option<FocusHandle>,
     context: Option<(Point<Pixels>, Arc<str>)>,
     form: Option<Form>,
     saves: u64,
@@ -92,6 +129,13 @@ pub struct TemplatesView {
     message: String,
     cancel: CancellationToken,
     focus: FocusHandle,
+    add_tag: FocusHandle,
+    add_section: FocusHandle,
+    save_format: FocusHandle,
+    reveal: Option<FocusHandle>,
+    list_scroll: ScrollHandle,
+    form_scroll: ScrollHandle,
+    auto_scroll: ScrollHandle,
     auto: Option<AutoEditor>,
     dragged_section: Option<usize>,
     _subscriptions: Vec<Subscription>,
@@ -115,8 +159,8 @@ struct AutoEditor {
 
 impl TemplatesView {
     pub fn new(runtime: RuntimeHandle, cx: &mut Context<Self>) -> Self {
-        let search =
-            cx.new(|cx| list::sidebar_input(crate::i18n::t("Search templates...", cx), cx));
+        let search_label = crate::i18n::t("Search templates...", cx);
+        let search = cx.new(|cx| list::sidebar_input(search_label, cx).label(search_label));
         let subscription = cx.subscribe(&search, |this, _, event, cx| {
             if matches!(event, InputEvent::Changed) {
                 this.context = None;
@@ -127,6 +171,7 @@ impl TemplatesView {
             let search_placeholder = crate::i18n::t("Search templates...", cx);
             this.search.update(cx, |input, cx| {
                 input.set_placeholder(search_placeholder);
+                input.set_label(search_placeholder);
                 cx.notify();
             });
             if let Some(form) = &this.form {
@@ -139,10 +184,12 @@ impl TemplatesView {
                 );
                 form.title.update(cx, |input, cx| {
                     input.set_placeholder(title_placeholder);
+                    input.set_label(title_placeholder);
                     cx.notify();
                 });
                 form.description.update(cx, |input, cx| {
                     input.set_placeholder(desc_placeholder);
+                    input.set_label(desc_placeholder);
                     cx.notify();
                 });
                 for section in &form.sections {
@@ -170,6 +217,9 @@ impl TemplatesView {
             search,
             sort: Sort::default(),
             menu: None,
+            menu_index: None,
+            menu_focus: cx.focus_handle(),
+            return_focus: None,
             context: None,
             form: None,
             saves: 0,
@@ -182,6 +232,13 @@ impl TemplatesView {
             dragged_section: None,
             cancel: CancellationToken::new(),
             focus: cx.focus_handle(),
+            add_tag: cx.focus_handle().tab_stop(true),
+            add_section: cx.focus_handle().tab_stop(true),
+            save_format: cx.focus_handle(),
+            reveal: None,
+            list_scroll: ScrollHandle::new(),
+            form_scroll: ScrollHandle::new(),
+            auto_scroll: ScrollHandle::new(),
             _subscriptions: vec![subscription, locale_subscription],
         }
     }
@@ -220,12 +277,224 @@ impl TemplatesView {
             dialog.update(cx, |dialog, cx| dialog.close(cx));
         } else if self.menu.is_some() || self.picker.is_some() || self.context.is_some() {
             self.close_menu();
-            self.focus.focus(window, cx);
+            self.restore_focus(window, cx);
         } else {
             return false;
         }
         cx.notify();
         true
+    }
+
+    fn restore_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let focus = self
+            .return_focus
+            .take()
+            .into_iter()
+            .chain([self.focus.clone()])
+            .find(|focus| focus.is_rendered(window));
+        if let Some(focus) = focus {
+            focus.focus(window, cx);
+        }
+    }
+
+    fn toggle_menu(&mut self, menu: Menu, window: &mut Window, cx: &mut Context<Self>) {
+        if self.menu == Some(menu) {
+            self.dismiss_overlay(window, cx);
+            return;
+        }
+        self.return_focus = window.focused(cx);
+        self.menu = Some(menu);
+        self.menu_index = None;
+        self.menu_focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn menu_rows(&self, menu: Menu, cx: &gpui::App) -> Vec<MenuRow> {
+        let row = |id, label, action| MenuRow {
+            id,
+            label,
+            action,
+            disabled: false,
+        };
+        match menu {
+            Menu::Sort => vec![
+                row(
+                    "a-to-z",
+                    crate::i18n::t("A to Z", cx),
+                    MenuAction::Sort(Sort::AToZ),
+                ),
+                row(
+                    "z-to-a",
+                    crate::i18n::t("Z to A", cx),
+                    MenuAction::Sort(Sort::ZToA),
+                ),
+            ],
+            Menu::Actions => vec![
+                row(
+                    "duplicate",
+                    crate::i18n::t("Duplicate", cx),
+                    MenuAction::Duplicate,
+                ),
+                row("delete", crate::i18n::t("Delete", cx), MenuAction::Delete),
+            ],
+            Menu::Section(index) => {
+                let total = self.form.as_ref().map_or(0, |form| form.sections.len());
+                vec![
+                    row(
+                        "insert-above",
+                        crate::i18n::t("Insert above", cx),
+                        MenuAction::InsertSection(index),
+                    ),
+                    row(
+                        "insert-below",
+                        crate::i18n::t("Insert below", cx),
+                        MenuAction::InsertSection(index + 1),
+                    ),
+                    MenuRow {
+                        disabled: index == 0,
+                        ..row(
+                            "move-up",
+                            crate::i18n::t("Move up", cx),
+                            MenuAction::SwapSections(index, index.saturating_sub(1)),
+                        )
+                    },
+                    MenuRow {
+                        disabled: index + 1 >= total,
+                        ..row(
+                            "move-down",
+                            crate::i18n::t("Move down", cx),
+                            MenuAction::SwapSections(index, index + 1),
+                        )
+                    },
+                    row(
+                        "delete-section",
+                        crate::i18n::t("Delete", cx),
+                        MenuAction::DeleteSection(index),
+                    ),
+                ]
+            }
+            Menu::AutoActions => vec![MenuRow {
+                disabled: !self.library.auto_customized,
+                ..row(
+                    "reset-format",
+                    crate::i18n::t("Reset to default format", cx),
+                    MenuAction::ResetFormat,
+                )
+            }],
+        }
+    }
+
+    fn choose(&mut self, action: MenuAction, window: &mut Window, cx: &mut Context<Self>) {
+        self.dismiss_overlay(window, cx);
+        let template = self.form.as_ref().map(|form| form.id.clone());
+        match action {
+            MenuAction::Sort(sort) => self.sort = sort,
+            MenuAction::Duplicate => {
+                if let Some(id) = template {
+                    self.duplicate(id, cx);
+                }
+            }
+            MenuAction::Delete => {
+                if let Some(id) = template {
+                    self.focus.focus(window, cx);
+                    self.delete(id, cx);
+                }
+            }
+            MenuAction::InsertSection(index) => self.insert_section(index, cx),
+            MenuAction::SwapSections(from, to) => {
+                self.change_sections(move |sections, _| sections.swap(from, to), cx)
+            }
+            MenuAction::DeleteSection(index) => {
+                let sections = self.form.as_ref().map_or(&[][..], |form| &form.sections);
+                sections
+                    .get(index + 1)
+                    .or_else(|| sections.get(index.checked_sub(1)?))
+                    .map_or(&self.add_section, |section| &section.actions)
+                    .focus(window, cx);
+                self.change_sections(
+                    move |sections, _| {
+                        sections.remove(index);
+                    },
+                    cx,
+                );
+            }
+            MenuAction::ResetFormat => self.save_auto_format(Self::default_format().into(), cx),
+        }
+    }
+
+    fn menu_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(menu) = self.menu.filter(|_| !event.keystroke.modifiers.modified()) else {
+            return;
+        };
+        let rows = self.menu_rows(menu, cx);
+        match event.keystroke.key.as_str() {
+            key @ ("up" | "down") => {
+                let enabled = (0..rows.len())
+                    .filter(|index| !rows[*index].disabled)
+                    .collect::<Vec<_>>();
+                self.menu_index = list::step_menu(self.menu_index, &enabled, key == "down");
+            }
+            "enter" => {
+                if let Some(row) = self.menu_index.and_then(|index| rows.get(index)) {
+                    self.choose(row.action, window, cx);
+                }
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    pub(super) fn tab(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let modifiers = event.keystroke.modifiers;
+        if event.keystroke.key != "tab"
+            || modifiers.control
+            || modifiers.alt
+            || modifiers.platform
+            || modifiers.function
+            || self.sharing.is_some()
+        {
+            return;
+        }
+        if self.picker.is_none() {
+            self.dismiss_overlay(window, cx);
+        }
+        if modifiers.shift {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
+        }
+        if let Some((picker, _)) = &self.picker
+            && !picker.focus_handle(cx).contains_focused(window, cx)
+        {
+            self.dismiss_overlay(window, cx);
+        }
+        self.reveal = window.focused(cx);
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn revealed(
+        &self,
+        stops: &[FocusHandle],
+        scroll: &ScrollHandle,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        self.reveal
+            .as_ref()
+            .filter(|reveal| stops.contains(reveal))?;
+        let view = cx.weak_entity();
+        Some(list::scroll_into_view(scroll.clone(), move |cx| {
+            let _ = view.update(cx, |this, cx| {
+                this.reveal = None;
+                cx.notify();
+            });
+        }))
     }
 
     fn apply(&mut self, library: Library, cx: &mut Context<Self>) {
@@ -251,14 +520,13 @@ impl TemplatesView {
             .new(|cx| ResourceShareDialog::new(runtime, ResourceKind::Template, source, title, cx));
         let subscription = cx.subscribe_in(&dialog, window, |this, _, event, window, cx| {
             this.sharing = None;
-            if this.focus.is_rendered(window) {
-                this.focus.focus(window, cx);
-            }
+            this.restore_focus(window, cx);
             if let ResourceDialogEvent::Navigate(route) = event {
                 cx.emit(TemplatesEvent::Navigate(route.clone()));
             }
             cx.notify();
         });
+        self.return_focus = window.focused(cx);
         self.sharing = Some((dialog, subscription));
         cx.notify();
     }
@@ -289,7 +557,9 @@ impl TemplatesView {
     fn build_form(&self, template: templates::Template, cx: &mut Context<Self>) -> Form {
         let input = |placeholder: &str, text: &str, muted: bool, cx: &mut Context<Self>| {
             cx.new(|cx| {
-                let mut input = TextInput::new(placeholder, cx).inline();
+                let mut input = TextInput::new(placeholder, cx)
+                    .inline()
+                    .label(placeholder.to_owned());
                 if muted {
                     input = input.muted();
                 }
@@ -362,6 +632,7 @@ impl TemplatesView {
             }),
             description: section.description.clone(),
             editor: None,
+            actions: cx.focus_handle(),
         }
     }
 
@@ -419,6 +690,15 @@ impl TemplatesView {
                 .and_then(|form| form.sections.get_mut(index))
             {
                 section.editor = Some((editor, subscription));
+            }
+        }
+        for (index, section) in self.form.iter().flat_map(|form| &form.sections).enumerate() {
+            let number = (index + 1).to_string();
+            let title = crate::i18n::tf("Section {0} title", &[("0", &number)], cx);
+            section.title.update(cx, |input, _| input.set_label(title));
+            if let Some((editor, _)) = &section.editor {
+                let content = crate::i18n::tf("Section {0} content", &[("0", &number)], cx);
+                editor.update(cx, |editor, _| editor.set_label(content));
             }
         }
     }
@@ -775,11 +1055,23 @@ impl TemplatesView {
             tag.focus_handle(cx).focus(window, cx);
             return;
         }
-        let tag = cx.new(|cx| TextInput::new("", cx).inline().muted().text_size(px(12.)));
-        let subscription = cx.subscribe(&tag, |this, input, event, cx| match event {
-            InputEvent::Submitted => this.submit_tag(cx),
-            InputEvent::Changed if input.read(cx).buffer.text.contains(',') => this.submit_tag(cx),
-            _ => {}
+        let tag = cx.new(|cx| {
+            TextInput::new("", cx)
+                .inline()
+                .muted()
+                .text_size(px(12.))
+                .label("Add tag")
+        });
+        let subscription = cx.subscribe_in(&tag, window, |this, input, event, window, cx| {
+            let submitted = match event {
+                InputEvent::Submitted => true,
+                InputEvent::Changed => input.read(cx).buffer.text.contains(','),
+                _ => false,
+            };
+            if submitted {
+                this.submit_tag(cx);
+                this.add_tag.focus(window, cx);
+            }
         });
         tag.focus_handle(cx).focus(window, cx);
         form.tag = Some((tag, subscription));
@@ -806,21 +1098,24 @@ impl TemplatesView {
         cx.notify();
     }
 
-    fn open_picker(&mut self, cx: &mut Context<Self>) {
+    fn open_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(form) = &self.form else { return };
-        if self.picker.take().is_some() {
-            cx.notify();
+        if self.picker.is_some() {
+            self.dismiss_overlay(window, cx);
             return;
         }
         let picker = cx.new(|cx| IconPicker::new(form.icon.clone(), cx));
-        let subscription = cx.subscribe(&picker, |this, _, event, cx| match event {
-            IconPickerEvent::Changed { icon, close } => {
-                this.set_icon(icon.clone(), cx);
-                if *close {
-                    this.picker = None;
+        let subscription =
+            cx.subscribe_in(&picker, window, |this, _, event, window, cx| match event {
+                IconPickerEvent::Changed { icon, close } => {
+                    this.set_icon(icon.clone(), cx);
+                    if *close {
+                        this.dismiss_overlay(window, cx);
+                    }
                 }
-            }
-        });
+            });
+        self.return_focus = window.focused(cx);
+        picker.update(cx, |picker, cx| picker.focus_search(window, cx));
         self.picker = Some((picker, subscription));
         cx.notify();
     }
@@ -837,7 +1132,52 @@ impl TemplatesView {
         );
     }
 
-    fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
+    fn typing(&self, window: &Window, cx: &gpui::App) -> bool {
+        let mut fields = vec![self.search.focus_handle(cx)];
+        if let Some(form) = &self.form {
+            fields.extend([
+                form.title.focus_handle(cx),
+                form.description.focus_handle(cx),
+            ]);
+            fields.extend(form.tag.iter().map(|(tag, _)| tag.focus_handle(cx)));
+            for section in &form.sections {
+                fields.push(section.title.focus_handle(cx));
+                fields.extend(
+                    section
+                        .editor
+                        .iter()
+                        .map(|(editor, _)| editor.focus_handle(cx)),
+                );
+            }
+        }
+        fields.extend(self.auto.iter().map(|auto| auto.editor.focus_handle(cx)));
+        fields.extend(
+            self.picker
+                .iter()
+                .map(|(picker, _)| picker.focus_handle(cx)),
+        );
+        fields
+            .iter()
+            .any(|field| field.contains_focused(window, cx))
+    }
+
+    fn step_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let modifiers = event.keystroke.modifiers;
+        let key = event.keystroke.key.as_str();
+        if modifiers.alt
+            && !modifiers.platform
+            && !modifiers.control
+            && !modifiers.shift
+            && matches!(key, "up" | "down")
+            && self.sharing.is_none()
+            && !self.typing(window, cx)
+        {
+            self.step(key == "down", window, cx);
+            cx.stop_propagation();
+        }
+    }
+
+    fn step(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
         let search = self.search.read(cx).buffer.text.clone();
         let items = templates::visible(&self.library, &search, self.sort);
         if items.is_empty() {
@@ -851,6 +1191,7 @@ impl TemplatesView {
             Some(index) => index.saturating_sub(1),
         };
         if items[next] != current {
+            self.focus.focus(window, cx);
             self.select(items[next].clone(), cx);
         }
     }
@@ -864,45 +1205,47 @@ impl TemplatesView {
         let mut actions = Vec::new();
         if self.library.templates.len() > 1 {
             actions.push(
-                ghost_icon_button("templates-sort", "ArrowUpDownIcon", colors)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.menu = (this.menu != Some(Menu::Sort)).then_some(Menu::Sort);
-                        cx.notify();
-                    }))
-                    .when(self.menu == Some(Menu::Sort), |button| {
-                        button.child(self.sort_menu(window, colors, cx))
-                    })
-                    .into_any_element(),
+                self.menu_button(
+                    "templates-sort",
+                    "ArrowUpDownIcon",
+                    Menu::Sort,
+                    window,
+                    colors,
+                    cx,
+                )
+                .tab_index(0)
+                .into_any_element(),
             );
         }
         actions.push(
-            ghost_icon_button("templates-new", "PlusIcon", colors)
-                .on_click(cx.listener(|this, _, _, cx| this.create(cx)))
-                .into_any_element(),
+            icon_button(
+                "templates-new",
+                "PlusIcon",
+                crate::i18n::tf_resolved("New template", &[], cx),
+                colors,
+            )
+            .tab_index(0)
+            .on_click(cx.listener(|this, _, _, cx| this.create(cx)))
+            .into_any_element(),
         );
-        let focused = self.search.focus_handle(cx).is_focused(window);
+        let focused = self
+            .search
+            .focus_handle(cx)
+            .tab_stop(true)
+            .is_focused(window);
         div()
             .id("templates-nav")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                let modifiers = event.keystroke.modifiers;
-                let key = event.keystroke.key.as_str();
                 let searching = this.search.focus_handle(cx).is_focused(window);
-                if key == "escape" && searching {
+                if event.keystroke.key == "escape" && searching {
                     this.search
                         .update(cx, |input, cx| input.set_text(String::new(), cx));
                     cx.stop_propagation();
-                } else if modifiers.alt
-                    && !modifiers.platform
-                    && !modifiers.control
-                    && !modifiers.shift
-                    && matches!(key, "up" | "down")
-                    && !searching
-                {
-                    this.step(key == "down", cx);
-                    cx.stop_propagation();
                 }
             }))
+            .on_key_down(cx.listener(Self::step_key))
+            .on_key_down(cx.listener(Self::tab))
             .size_full()
             .flex()
             .flex_col()
@@ -932,6 +1275,7 @@ impl TemplatesView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .track_scroll(&self.list_scroll)
                     .child(
                         list::list_rows()
                             .map(|view| {
@@ -970,7 +1314,13 @@ impl TemplatesView {
                                     )
                                 } else {
                                     view.children(items.into_iter().map(|item| {
-                                        self.list_item(item.clone(), item == current, colors, cx)
+                                        self.list_item(
+                                            item.clone(),
+                                            item == current,
+                                            colors,
+                                            window,
+                                            cx,
+                                        )
                                     }))
                                 }
                             })
@@ -1000,6 +1350,7 @@ impl TemplatesView {
         item: Selection,
         selected: bool,
         colors: Theme,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (key, glyph, title, subtitle): (SharedString, AnyElement, SharedString, Option<&str>) =
@@ -1032,11 +1383,27 @@ impl TemplatesView {
             Some(subtitle) => SharedString::from(format!("{title}, {subtitle}")),
             None => title.clone(),
         };
+        let focus = window
+            .use_keyed_state(key.clone(), cx, |_, cx| cx.focus_handle().tab_stop(true))
+            .read(cx)
+            .clone();
         list::list_row(key, label, selected, subtitle.is_some(), colors)
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.focus.focus(window, cx);
-                this.select(item.clone(), cx);
-            }))
+            .relative()
+            .px(px(7.))
+            .when(subtitle.is_some(), |row| row.py(px(3.)))
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .track_focus(&focus)
+            .focus_visible(move |style| style.border_color(colors.ring))
+            .children(self.revealed(&[focus], &self.list_scroll, cx))
+            .on_click(
+                cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    if !event.is_keyboard() {
+                        this.focus.focus(window, cx);
+                    }
+                    this.select(item.clone(), cx);
+                }),
+            )
             .when_some(context_id, |row, id| {
                 row.on_mouse_down(
                     MouseButton::Right,
@@ -1067,29 +1434,58 @@ impl TemplatesView {
             .into_any_element()
     }
 
-    fn sort_menu(&self, window: &Window, colors: Theme, cx: &mut Context<Self>) -> AnyElement {
-        let option = |label: &'static str, sort: Sort, cx: &mut Context<Self>| {
-            menu_item(
-                label,
-                crate::i18n::t(label, cx),
-                false,
-                false,
-                window,
-                colors,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.sort = sort;
-                this.menu = None;
-                cx.notify();
-            }))
-        };
+    fn menu_button(
+        &self,
+        id: impl Into<SharedString>,
+        icon_name: &'static str,
+        menu: Menu,
+        window: &Window,
+        colors: Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let open = self.menu == Some(menu);
+        icon_button(id, icon_name, menu.label(cx), colors)
+            .aria_expanded(open)
+            .on_click(cx.listener(move |this, _, window, cx| this.toggle_menu(menu, window, cx)))
+            .when(open, |button| {
+                button.child(self.render_menu(menu, window, colors, cx))
+            })
+    }
+
+    fn render_menu(
+        &self,
+        menu: Menu,
+        window: &Window,
+        colors: Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let rows = self.menu_rows(menu, cx).into_iter().enumerate();
         dropdown(
             Anchor::TopRight,
-            floating::ring(colors).w(px(128.)).child(
-                floating::menu(colors)
-                    .child(option("A to Z", Sort::AToZ, cx))
-                    .child(option("Z to A", Sort::ZToA, cx)),
-            ),
+            menu.label(cx),
+            floating::ring(colors)
+                .map(|ring| match menu {
+                    Menu::Sort | Menu::Actions => ring.w(px(128.)),
+                    Menu::Section(_) => ring.w(px(160.)),
+                    Menu::AutoActions => ring.min_w(px(224.)),
+                })
+                .track_focus(&self.menu_focus)
+                .on_key_down(cx.listener(Self::menu_key))
+                .child(floating::menu(colors).children(rows.map(|(index, row)| {
+                    let destructive = matches!(
+                        row.action,
+                        MenuAction::Delete | MenuAction::DeleteSection(_)
+                    );
+                    menu_item(row.id, row.label, destructive, row.disabled, window, colors)
+                        .when(self.menu_index == Some(index), |item| {
+                            item.bg(colors.accent).aria_active_descendant()
+                        })
+                        .when(!row.disabled, |item| {
+                            item.on_click(cx.listener(move |this, _, window, cx| {
+                                this.choose(row.action, window, cx)
+                            }))
+                        })
+                }))),
             cx,
         )
     }
@@ -1150,6 +1546,7 @@ impl TemplatesView {
                 if default {
                     button
                         .text_color(emerald)
+                        .focus_visible(move |style| style.bg(colors.accent))
                         .child(icon("CheckIconBold", 14., emerald))
                         .child(div().min_w_0().truncate().child(resolved.text))
                 } else {
@@ -1162,6 +1559,7 @@ impl TemplatesView {
                         .cursor_pointer()
                         .text_color(colors.muted_foreground)
                         .hover(move |style| style.bg(colors.accent).text_color(hover))
+                        .focus_visible(move |style| style.bg(colors.accent).text_color(hover))
                         .child(div().min_w_0().truncate().child(resolved.text))
                 }
             })
@@ -1179,9 +1577,17 @@ impl TemplatesView {
         let is_default = self.library.default_id == id;
         let pinned = template.pinned;
         let rose: gpui::Hsla = rgb(0xf43f5e).into();
-        let sections_editable = account::is_pro(cx) && template.warnings.is_empty();
-        let actions_open = self.menu == Some(Menu::Actions);
-        let (default_id, favorite_id) = (id.clone(), id.clone());
+        let pro = account::is_pro(cx);
+        let sections_editable = pro && template.warnings.is_empty();
+        let (default_id, favorite_id) = (id.clone(), id);
+        let choose_icon = crate::i18n::t_resolved("Choose template icon", cx);
+        let favorite = if pinned {
+            crate::i18n::t_resolved("Unfavorite template", cx)
+        } else {
+            crate::i18n::t_resolved("Favorite template", cx)
+        };
+        let description = form.description.focus_handle(cx).tab_stop(pro);
+        form.title.focus_handle(cx).tab_stop(pro);
         div()
             .size_full()
             .flex()
@@ -1209,6 +1615,10 @@ impl TemplatesView {
                                 .child(
                                     div()
                                         .id("template-icon")
+                                        .a11y_button(choose_icon.text)
+                                        .a11y_language(choose_icon.locale)
+                                        .aria_expanded(self.picker.is_some())
+                                        .when(pro, |button| button.tab_index(0))
                                         .size(px(28.))
                                         .flex_shrink_0()
                                         .flex()
@@ -1217,9 +1627,10 @@ impl TemplatesView {
                                         .rounded(radius::FULL)
                                         .cursor_pointer()
                                         .hover(|style| style.bg(colors.accent))
-                                        .on_click(
-                                            cx.listener(|this, _, _, cx| this.open_picker(cx)),
-                                        )
+                                        .focus_visible(|style| style.bg(colors.accent))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.open_picker(window, cx)
+                                        }))
                                         .child(form.icon.render(16.))
                                         .when_some(self.picker.as_ref(), |trigger, (picker, _)| {
                                             trigger.child(list::popover(
@@ -1247,11 +1658,16 @@ impl TemplatesView {
                             .flex_wrap()
                             .items_center()
                             .justify_end()
-                            .child(list::share_button("template-share", colors, cx).on_click(
-                                cx.listener(|this, _, window, cx| {
-                                    this.share(window, cx);
-                                }),
-                            ))
+                            .child(
+                                list::share_button("template-share", colors, cx)
+                                    .tab_index(0)
+                                    .focus_visible(|style| {
+                                        style.bg(colors.accent).text_color(colors.foreground)
+                                    })
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.share(window, cx);
+                                    })),
+                            )
                             .child(
                                 Self::header_button(
                                     "template-default",
@@ -1261,6 +1677,7 @@ impl TemplatesView {
                                     window,
                                     cx,
                                 )
+                                .tab_index(0)
                                 .on_click(cx.listener(
                                     move |this, _, _, cx| {
                                         let next = if is_default {
@@ -1275,6 +1692,9 @@ impl TemplatesView {
                             .child(
                                 div()
                                     .id("template-favorite")
+                                    .a11y_button(favorite.text)
+                                    .a11y_language(favorite.locale)
+                                    .tab_index(0)
                                     .group("template-favorite")
                                     .size(px(28.))
                                     .flex_shrink_0()
@@ -1284,6 +1704,7 @@ impl TemplatesView {
                                     .rounded(radius::FULL)
                                     .cursor_pointer()
                                     .hover(|style| style.bg(colors.accent))
+                                    .focus_visible(|style| style.bg(colors.accent))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.toggle_favorite(favorite_id.clone(), cx)
                                     }))
@@ -1310,21 +1731,18 @@ impl TemplatesView {
                                     ),
                             )
                             .child(
-                                ghost_icon_button("template-actions", "MoreHorizontalIcon", colors)
-                                    .when(actions_open, |button| button.bg(colors.muted))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.menu = (this.menu != Some(Menu::Actions))
-                                            .then_some(Menu::Actions);
-                                        cx.notify();
-                                    }))
-                                    .when(actions_open, |button| {
-                                        button.child(self.actions_menu(
-                                            id.clone(),
-                                            window,
-                                            colors,
-                                            cx,
-                                        ))
-                                    }),
+                                self.menu_button(
+                                    "template-actions",
+                                    "MoreHorizontalIcon",
+                                    Menu::Actions,
+                                    window,
+                                    colors,
+                                    cx,
+                                )
+                                .tab_index(0)
+                                .when(self.menu == Some(Menu::Actions), |button| {
+                                    button.bg(colors.muted)
+                                }),
                             ),
                     ),
             )
@@ -1334,6 +1752,7 @@ impl TemplatesView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .track_scroll(&self.form_scroll)
                     .px_6()
                     .pt_3()
                     .pb_6()
@@ -1344,6 +1763,12 @@ impl TemplatesView {
                                 .flex_col()
                                 .child(
                                     div()
+                                        .relative()
+                                        .children(self.revealed(
+                                            &[description],
+                                            &self.form_scroll,
+                                            cx,
+                                        ))
                                         .h(px(24.))
                                         .overflow_hidden()
                                         .text_sm()
@@ -1414,8 +1839,11 @@ impl TemplatesView {
                 .text_xs()
                 .line_height(px(16.))
         };
+        let pro = account::is_pro(cx);
         div()
             .id("template-targets")
+            .relative()
+            .children(self.revealed(std::slice::from_ref(&self.add_tag), &self.form_scroll, cx))
             .mt_2()
             .min_h(px(24.))
             .w_full()
@@ -1426,20 +1854,32 @@ impl TemplatesView {
             .cursor_text()
             .on_click(cx.listener(|this, _, window, cx| this.start_tag(window, cx)))
             .children(form.targets.iter().enumerate().map(|(index, target)| {
+                let (remove, locale) =
+                    crate::i18n::tf_resolved("Remove {0}", &[("0", target.as_ref())], cx);
                 chip().child(SharedString::from(target.clone())).child(
                     div()
                         .id(("remove-target", index))
+                        .a11y_button(remove)
+                        .a11y_language(locale)
+                        .when(pro, |button| button.tab_index(0))
+                        .rounded(radius::FULL)
+                        .border_1()
+                        .border_color(gpui::transparent_black())
+                        .focus_visible(|style| style.border_color(colors.ring))
                         .ml(px(2.))
                         .size(px(12.))
                         .flex()
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
                             let Some(form) = &this.form else { return };
                             let mut targets = form.targets.clone();
                             targets.remove(index);
+                            if index == targets.len() {
+                                this.add_tag.focus(window, cx);
+                            }
                             this.set_targets(targets, cx);
                         }))
                         .child(icon("XIcon", 10., colors.foreground)),
@@ -1451,7 +1891,7 @@ impl TemplatesView {
                         .flex_1()
                         .min_w(px(84.))
                         .text_xs()
-                        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                        .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                             let Some(form) = &mut this.form else { return };
                             let empty = form
                                 .tag
@@ -1460,11 +1900,14 @@ impl TemplatesView {
                             match event.keystroke.key.as_str() {
                                 "escape" => {
                                     form.tag = None;
+                                    this.add_tag.focus(window, cx);
                                     cx.stop_propagation();
                                     cx.notify();
                                 }
-                                "tab" if !empty => {
+                                "tab" if empty => form.tag = None,
+                                "tab" => {
                                     this.submit_tag(cx);
+                                    this.add_tag.focus(window, cx);
                                     cx.stop_propagation();
                                 }
                                 "backspace" if empty && !form.targets.is_empty() => {
@@ -1483,6 +1926,8 @@ impl TemplatesView {
                     chip()
                         .id("add-tag")
                         .a11y_button("Add tag")
+                        .when(pro, |button| button.track_focus(&self.add_tag))
+                        .focus_visible(|style| style.border_color(colors.ring))
                         .text_color(colors.muted_foreground)
                         .cursor_pointer()
                         .hover(|style| style.bg(colors.muted.opacity(0.8)))
@@ -1519,12 +1964,17 @@ impl TemplatesView {
                     .children(form.sections.iter().enumerate().map(|(index, inputs)| {
                         let group: SharedString = format!("template-section-{index}").into();
                         let menu_open = self.menu == Some(Menu::Section(index));
+                        let stops = [
+                            inputs.title.focus_handle(cx).tab_stop(editable),
+                            inputs.actions.clone().tab_stop(editable),
+                        ];
                         let view_entity = cx.entity().downgrade();
                         div()
                             .group(group.clone())
                             .relative()
                             .rounded(radius::LG)
                             .bg(colors.card)
+                            .children(self.revealed(&stops, &self.form_scroll, cx))
                             .on_drag_move(cx.listener(
                                 move |this, event: &gpui::DragMoveEvent<SectionDrag>, _, cx| {
                                     if let Some(from) = this.dragged_section
@@ -1566,36 +2016,30 @@ impl TemplatesView {
                                         )),
                                 )
                                 .child(
-                                    div()
-                                        .absolute()
-                                        .top_2()
-                                        .right_2()
-                                        .when(!menu_open, |view| {
-                                            view.opacity(0.).group_hover(group.clone(), |style| {
-                                                style.opacity(1.)
-                                            })
-                                        })
-                                        .child(
-                                            ghost_icon_button(
-                                                format!("section-actions-{index}"),
-                                                "MoreHorizontalIcon",
-                                                colors,
-                                            )
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.menu = (this.menu
-                                                    != Some(Menu::Section(index)))
-                                                .then_some(Menu::Section(index));
-                                                cx.notify();
-                                            }))
-                                            .when(
-                                                menu_open,
-                                                |button| {
-                                                    button.child(self.section_menu(
-                                                        index, total, window, colors, cx,
-                                                    ))
-                                                },
-                                            ),
+                                    div().absolute().top_2().right_2().child(
+                                        self.menu_button(
+                                            format!("section-actions-{index}"),
+                                            "MoreHorizontalIcon",
+                                            Menu::Section(index),
+                                            window,
+                                            colors,
+                                            cx,
+                                        )
+                                        .track_focus(&inputs.actions)
+                                        .when(
+                                            !menu_open,
+                                            |button| {
+                                                button
+                                                    .opacity(0.)
+                                                    .group_hover(group.clone(), |style| {
+                                                        style.opacity(1.)
+                                                    })
+                                                    .focus_visible(|style| {
+                                                        style.opacity(1.).bg(colors.accent)
+                                                    })
+                                            },
                                         ),
+                                    ),
                                 )
                             })
                             .child(
@@ -1643,6 +2087,14 @@ impl TemplatesView {
                         div()
                             .id("add-section")
                             .a11y_button("Add Section")
+                            .track_focus(&self.add_section)
+                            .focus_visible(|style| style.border_color(colors.ring))
+                            .relative()
+                            .children(self.revealed(
+                                std::slice::from_ref(&self.add_section),
+                                &self.form_scroll,
+                                cx,
+                            ))
                             .px_4()
                             .py(px(10.))
                             .flex()
@@ -1668,117 +2120,6 @@ impl TemplatesView {
                 )
             })
             .into_any_element()
-    }
-
-    fn section_menu(
-        &self,
-        index: usize,
-        total: usize,
-        window: &Window,
-        colors: Theme,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let item = |id: &'static str, label: &'static str, destructive, disabled| {
-            menu_item(
-                id,
-                crate::i18n::t(label, cx),
-                destructive,
-                disabled,
-                window,
-                colors,
-            )
-        };
-        dropdown(
-            Anchor::TopRight,
-            floating::ring(colors).w(px(160.)).child(
-                floating::menu(colors)
-                    .child(item("insert-above", "Insert above", false, false).on_click(
-                        cx.listener(move |this, _, _, cx| this.insert_section(index, cx)),
-                    ))
-                    .child(item("insert-below", "Insert below", false, false).on_click(
-                        cx.listener(move |this, _, _, cx| this.insert_section(index + 1, cx)),
-                    ))
-                    .child(
-                        item("move-up", "Move up", false, index == 0).when(index > 0, |item| {
-                            item.on_click(cx.listener(move |this, _, _, cx| {
-                                this.change_sections(
-                                    move |sections, _| sections.swap(index, index - 1),
-                                    cx,
-                                )
-                            }))
-                        }),
-                    )
-                    .child(
-                        item("move-down", "Move down", false, index + 1 == total).when(
-                            index + 1 < total,
-                            |item| {
-                                item.on_click(cx.listener(move |this, _, _, cx| {
-                                    this.change_sections(
-                                        move |sections, _| sections.swap(index, index + 1),
-                                        cx,
-                                    )
-                                }))
-                            },
-                        ),
-                    )
-                    .child(
-                        item("delete-section", "Delete", true, false).on_click(cx.listener(
-                            move |this, _, _, cx| {
-                                this.change_sections(
-                                    move |sections, _| {
-                                        sections.remove(index);
-                                    },
-                                    cx,
-                                )
-                            },
-                        )),
-                    ),
-            ),
-            cx,
-        )
-    }
-
-    fn actions_menu(
-        &self,
-        id: Arc<str>,
-        window: &Window,
-        colors: Theme,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let duplicate = id.clone();
-        dropdown(
-            Anchor::TopRight,
-            floating::ring(colors).w(px(128.)).child(
-                floating::menu(colors)
-                    .child(
-                        menu_item(
-                            "duplicate",
-                            crate::i18n::t("Duplicate", cx),
-                            false,
-                            false,
-                            window,
-                            colors,
-                        )
-                        .on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                this.duplicate(duplicate.clone(), cx)
-                            }),
-                        ),
-                    )
-                    .child(
-                        menu_item(
-                            "delete",
-                            crate::i18n::t("Delete", cx),
-                            true,
-                            false,
-                            window,
-                            colors,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| this.delete(id.clone(), cx))),
-                    ),
-            ),
-            cx,
-        )
     }
 
     fn render_empty(&self, colors: Theme, cx: &mut Context<Self>) -> AnyElement {
@@ -1815,7 +2156,13 @@ impl TemplatesView {
             .auto
             .as_ref()
             .is_some_and(|auto| auto.text != auto.initial);
-        let menu_open = self.menu == Some(Menu::AutoActions);
+        let label = crate::i18n::t("Auto summary format", cx);
+        editor.update(cx, |editor, _| editor.set_label(label));
+        let save = crate::i18n::t_resolved("Save", cx);
+        let save_focus = self
+            .save_format
+            .clone()
+            .tab_stop(dirty && account::is_pro(cx));
         let improve = crate::i18n::t("Improve with examples", cx);
         div()
             .size_full()
@@ -1862,47 +2209,21 @@ impl TemplatesView {
                                     cx,
                                 )
                                 .when(!is_default, |button| {
-                                    button.on_click(
+                                    button.tab_index(0).on_click(
                                         cx.listener(|this, _, _, cx| this.set_default("".into(), cx)),
                                     )
                                 }),
                             )
                             .child(
-                                ghost_icon_button("auto-actions", "MoreHorizontalIcon", colors)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.menu = (this.menu != Some(Menu::AutoActions))
-                                            .then_some(Menu::AutoActions);
-                                        cx.notify();
-                                    }))
-                                    .when(menu_open, |button| {
-                                        button.child(dropdown(
-                                            Anchor::TopRight,
-                                            floating::ring(colors).min_w(px(224.)).child(
-                                                floating::menu(colors).child(
-                                                    menu_item(
-                                                        "reset-format",
-                                                        crate::i18n::t(
-                                                            "Reset to default format",
-                                                            cx,
-                                                        ),
-                                                        false,
-                                                        !self.library.auto_customized,
-                                                        window,
-                                                        colors,
-                                                    )
-                                                    .when(self.library.auto_customized, |item| {
-                                                        item.on_click(cx.listener(|this, _, _, cx| {
-                                                            this.save_auto_format(
-                                                                Self::default_format().into(),
-                                                                cx,
-                                                            )
-                                                        }))
-                                                    }),
-                                                ),
-                                            ),
-                                            cx,
-                                        ))
-                                    }),
+                                self.menu_button(
+                                    "auto-actions",
+                                    "MoreHorizontalIcon",
+                                    Menu::AutoActions,
+                                    window,
+                                    colors,
+                                    cx,
+                                )
+                                .tab_index(0),
                             ),
                     ),
             )
@@ -1912,6 +2233,7 @@ impl TemplatesView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .track_scroll(&self.auto_scroll)
                     .px_6()
                     .pt_3()
                     .pb_6()
@@ -1963,6 +2285,7 @@ impl TemplatesView {
 .whitespace_normal()
 .child(icon("MagicWand01Icon", 16., colors.foreground).flex_shrink_0())
 .a11y_button(improve)
+.tab_index(0)
 .child(div().min_w_0().text_center().child(wrapped_text(improve)))
 .on_click(cx.listener(|this, _, _, cx| {
 if !account::is_pro(cx) {
@@ -1999,6 +2322,15 @@ this.notify_pro(cx);
                                             div().flex().justify_end().child(
                                                 div()
                                                     .id("save-format")
+                                                    .a11y_button(save.text)
+                                                    .a11y_disabled_language(!dirty, save.locale)
+                                                    .track_focus(&save_focus)
+                                                    .relative()
+                                                    .children(self.revealed(
+                                                        std::slice::from_ref(&save_focus),
+                                                        &self.auto_scroll,
+                                                        cx,
+                                                    ))
                                                     .h(px(36.))
                                                     .px_4()
                                                     .flex()
@@ -2015,6 +2347,7 @@ this.notify_pro(cx);
                                                             button
                                                                 .cursor_pointer()
                                                                 .hover(|style| style.bg(colors.primary.opacity(0.9)))
+                                                                .focus_visible(|style| style.bg(colors.primary.opacity(0.8)))
                                                                 .on_click(cx.listener(move |this, _, _, cx| {
                                                                     this.read_editors(cx);
                                                                     let source = this
@@ -2027,7 +2360,7 @@ this.notify_pro(cx);
                                                         },
                                                         |button| button.opacity(0.5),
                                                     )
-                                                    .child(crate::i18n::t("Save", cx)),
+                                                    .child(save.text),
                                             ),
                                         ),
                                     cx,
@@ -2045,6 +2378,18 @@ impl MenuOwner for TemplatesView {
         self.picker = None;
         self.context = None;
     }
+}
+
+fn icon_button(
+    id: impl Into<SharedString>,
+    icon_name: &'static str,
+    (label, locale): (String, &'static str),
+    colors: Theme,
+) -> gpui::Stateful<gpui::Div> {
+    ghost_icon_button(id, icon_name, colors)
+        .a11y_button(label)
+        .a11y_language(locale)
+        .focus_visible(move |style| style.bg(colors.accent))
 }
 
 async fn receive<T>(reply: desktop_runtime::Result<Reply<T>>) -> desktop_runtime::Result<T> {
@@ -2073,6 +2418,8 @@ impl Render for TemplatesView {
         div()
             .relative()
             .size_full()
+            .on_key_down(cx.listener(Self::step_key))
+            .on_key_down(cx.listener(Self::tab))
             .child(content)
             .when(!self.message.is_empty(), |view| {
                 view.child(
@@ -2570,10 +2917,10 @@ mod tests {
         let route =
             |cx: &mut gpui::VisualTestContext| workspace.read_with(cx, |w, _| w.current_route());
         let open: [fn(&mut TemplatesView, &mut Window, &mut Context<TemplatesView>); 5] = [
-            |view, _, _| view.menu = Some(Menu::Sort),
-            |view, _, _| view.menu = Some(Menu::Actions),
+            |view, window, cx| view.toggle_menu(Menu::Sort, window, cx),
+            |view, window, cx| view.toggle_menu(Menu::Actions, window, cx),
             |view, _, _| view.context = Some((Point::default(), "template".into())),
-            |view, _, cx| view.open_picker(cx),
+            |view, window, cx| view.open_picker(window, cx),
             |view, window, cx| view.share(window, cx),
         ];
         view.update(cx, |view, cx| view.select(Selection::Mine(id), cx));

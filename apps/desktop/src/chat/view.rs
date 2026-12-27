@@ -406,6 +406,14 @@ fn cta_column() -> Div {
         .px(px(CTA_MARGIN))
 }
 
+fn at_rest(away: f32) -> Div {
+    div()
+        .absolute()
+        .top(px(-OVERLAY_INSET * away))
+        .left_0()
+        .size_full()
+}
+
 pub fn note_width(content: impl IntoElement, full_width: bool) -> AnyElement {
     if full_width {
         return content.into_any_element();
@@ -509,6 +517,11 @@ pub fn overlay(
             } else {
                 0.
             };
+            let button = button.map(|button| {
+                button.when(with_field, |button| {
+                    button.child(at_rest(away).child(crate::application::toasts::keep_clear()))
+                })
+            });
             if slides && chat.read(cx).is_dock_moving(cx) {
                 window.request_animation_frame();
             }
@@ -527,15 +540,6 @@ pub fn overlay(
                     .flex_col()
                     .justify_end()
                     .items_center()
-                    .when(with_field, |dock| {
-                        dock.child(
-                            cta_column()
-                                .absolute()
-                                .bottom_0()
-                                .h(px(FLOATING_BOTTOM + FIELD_HEIGHT) + lift)
-                                .child(crate::application::toasts::keep_clear()),
-                        )
-                    })
                     .child(
                         cta_column()
                             .relative()
@@ -599,6 +603,11 @@ pub fn overlay(
                                                     });
                                                 }
                                             },
+                                        )
+                                        .child(
+                                            at_rest(away).child(
+                                                crate::application::toasts::keep_field_clear(),
+                                            ),
                                         )
                                         .child(div().flex_1().min_w_0().truncate().child(cta.text))
                                         .children(
@@ -1897,6 +1906,7 @@ impl ChatView {
                         .active(|style| style.bg(colors.primary.opacity(0.8)))
                 })
                 .on_click(cx.listener(|this, _, _, cx| this.submit_draft(cx)))
+                .child(crate::application::toasts::keep_clear())
                 .child(icon(
                     "chat/ArrowUp02Icon.svg",
                     15.,
@@ -1922,6 +1932,7 @@ impl ChatView {
             .cursor_pointer()
             .hover(|style| style.bg(colors.accent))
             .on_click(cx.listener(|this, _, _, cx| this.stop(cx)))
+            .child(crate::application::toasts::keep_clear())
             .child(icon("chat/SquareIcon.svg", 14., colors.foreground));
         let voice = !matches!(self.voice, VoicePhase::Idle);
         let edit_summary =
@@ -1956,6 +1967,20 @@ impl ChatView {
                 )
                 .into_any_element()
             });
+        let edit_room = match self.summary_edit_target(cx).is_some() {
+            true if self.narrow(window) => px(32.),
+            true => {
+                px(43.)
+                    + crate::application::toasts::text_width(
+                        &crate::i18n::t("Edit summary", cx).into(),
+                        px(12.),
+                        gpui::FontWeight::NORMAL,
+                        window,
+                        cx,
+                    )
+            }
+            false => px(0.),
+        };
         let edit_width = match &edit_summary {
             Some(_) if self.narrow(window) => 32.,
             Some(_) => 112.,
@@ -1969,6 +1994,10 @@ impl ChatView {
                 .flex_none()
                 .items_center()
                 .gap_1()
+                .relative()
+                .min_w(px(60.) + edit_room)
+                .justify_end()
+                .child(crate::application::toasts::keep_clear())
                 .when(!busy, |view| view.child(mic))
                 .when(busy, |view| view.child(stop))
                 .children(edit_summary)
@@ -2001,9 +2030,14 @@ impl ChatView {
         } else {
             42.
         };
+        let notice = f32::from(crate::application::toasts::draft_inset(window, cx)) - PANEL_INSET;
         self.composer.update(cx, |composer, _| {
             composer.max_height = max_height;
-            composer.padding_right = padding;
+            composer.padding_right = if right || voice {
+                padding
+            } else {
+                padding.max(notice)
+            };
             composer.paragraph_gap = if right { 4. } else { 0. };
         });
         let (field, _) = raised_field(is_dark(window));
@@ -2070,7 +2104,7 @@ impl ChatView {
                 let padding = px(PANEL_INSET - 1.);
                 view.px(padding).pb(padding)
             })
-            .child(crate::application::toasts::keep_clear())
+            .child(crate::application::toasts::keep_draft_clear())
             .children(indicator)
             .child(surface)
     }
@@ -2159,6 +2193,7 @@ impl ChatView {
                     view.cursor_pointer()
                         .on_click(cx.listener(|this, _, _, cx| this.stop_voice(cx)))
                 })
+                .child(crate::application::toasts::keep_clear())
                 .child(match recording {
                     Some(_) => {
                         icon("chat/SquareIcon.svg", 12., colors.foreground).into_any_element()

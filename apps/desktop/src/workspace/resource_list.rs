@@ -240,6 +240,8 @@ pub fn sidebar_header(
                 ghost_icon_button(id, "ArrowLeft02Icon", colors)
                     .a11y_button(go_home.text)
                     .a11y_language(go_home.locale)
+                    .tab_index(0)
+                    .focus_visible(move |style| style.bg(colors.accent))
                     .on_click(on_back),
             ),
         )
@@ -432,6 +434,17 @@ pub fn menu_item(
         .child(label)
 }
 
+pub fn step_menu(current: Option<usize>, enabled: &[usize], forward: bool) -> Option<usize> {
+    let position = current.and_then(|index| enabled.iter().position(|row| *row == index));
+    let next = match position {
+        Some(position) if forward => (position + 1) % enabled.len(),
+        Some(position) => (position + enabled.len() - 1) % enabled.len(),
+        None if forward => 0,
+        None => enabled.len().checked_sub(1)?,
+    };
+    enabled.get(next).copied()
+}
+
 pub fn context_menu(colors: Theme) -> gpui::Div {
     div()
         .w(px(224.))
@@ -584,8 +597,32 @@ pub trait MenuOwner {
     fn close_menu(&mut self);
 }
 
+pub fn scroll_into_view(
+    scroll: gpui::ScrollHandle,
+    done: impl FnOnce(&mut gpui::App) + 'static,
+) -> impl IntoElement {
+    gpui::canvas(
+        move |bounds, window, cx| {
+            window.defer(cx, move |_, cx| {
+                let visible = scroll.bounds();
+                let shift = if bounds.top() < visible.top() {
+                    visible.top() - bounds.top()
+                } else {
+                    (visible.bottom() - bounds.bottom()).min(px(0.))
+                };
+                scroll.set_offset(scroll.offset() + gpui::point(px(0.), shift));
+                done(cx);
+            });
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .size_full()
+}
+
 pub fn dropdown<T: MenuOwner + 'static>(
     corner: gpui::Anchor,
+    (label, locale): (String, &'static str),
     menu: gpui::Div,
     cx: &mut Context<T>,
 ) -> AnyElement {
@@ -596,7 +633,8 @@ pub fn dropdown<T: MenuOwner + 'static>(
         .child(gpui::deferred(
             gpui::anchored().anchor(corner).snap_to_window().child(
                 menu.id("dropdown")
-                    .role(gpui::Role::Menu)
+                    .a11y_group(gpui::Role::Menu, label)
+                    .a11y_language(locale)
                     .occlude()
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_mouse_down_out(cx.listener(|this: &mut T, _, _, cx| {

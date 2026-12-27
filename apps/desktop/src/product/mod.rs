@@ -944,6 +944,7 @@ impl ProductPane {
             .flex()
             .flex_col()
             .child(header)
+            .child(crate::application::toasts::keep_clear())
             .child(search)
             .child(
                 div()
