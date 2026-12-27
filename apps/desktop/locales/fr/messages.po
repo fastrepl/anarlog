@@ -9246,6 +9246,86 @@ msgstr "Retirer le modèle des favoris"
 msgid "Choose custom color"
 msgstr "Choisir une couleur personnalisée"
 
+#: src/workspace/format_examples.rs
+msgid "Improve summary format"
+msgstr "Améliorer le format du résumé"
+
+#: src/workspace/format_examples.rs
+msgid "Attach up to three past summaries you like. Anarlog will learn how you prefer meeting notes to be structured and written."
+msgstr "Joignez jusqu'à trois anciens résumés qui vous plaisent. Anarlog apprendra comment vous préférez que les notes de réunion soient structurées et rédigées."
+
+#: src/workspace/format_examples.rs
+msgid "Improve format sends these examples to {provider}, the provider you use for summaries. Model: {model}."
+msgstr "Lorsque vous cliquez sur Améliorer le format, ces exemples sont envoyés à {provider}, le fournisseur que vous utilisez pour les résumés. Modèle d'IA : {model}."
+
+#: src/workspace/format_examples.rs
+msgid "Examples are not added to your notes or templates."
+msgstr "Les exemples ne sont ajoutés ni à vos notes ni à vos modèles."
+
+#: src/workspace/format_examples.rs
+msgid "Choose an AI model before generating a format."
+msgstr "Choisissez un modèle d'IA avant de générer un format."
+
+#: src/workspace/format_examples.rs
+msgid "Example summary {number}"
+msgstr "Exemple de résumé {number}"
+
+#: src/workspace/format_examples.rs
+msgid "Remove example {number}"
+msgstr "Retirer l'exemple {number}"
+
+#: src/workspace/format_examples.rs
+msgid "Paste a past summary you like..."
+msgstr "Collez un ancien résumé qui vous plaît..."
+
+#: src/workspace/format_examples.rs
+msgid "Add example"
+msgstr "Ajouter un exemple"
+
+#: src/workspace/format_examples.rs
+msgid "Attach Markdown or text"
+msgstr "Joindre du Markdown ou du texte"
+
+#: src/workspace/format_examples.rs
+msgid "Improve format"
+msgstr "Améliorer le format"
+
+#: src/workspace/format_examples.rs
+msgid "You can use up to three example summaries."
+msgstr "Vous pouvez utiliser jusqu'à trois exemples de résumés."
+
+#: src/workspace/format_examples.rs
+msgid "Examples must be Markdown or plain text files."
+msgstr "Les exemples doivent être des fichiers Markdown ou de texte brut."
+
+#: src/workspace/format_examples.rs
+msgid "Each example must be 12,000 characters or fewer."
+msgstr "Chaque exemple doit comporter au maximum 12 000 caractères."
+
+#: src/workspace/format_examples.rs
+msgid "Could not read any text in that file."
+msgstr "Aucun texte n'a pu être lu dans ce fichier."
+
+#: src/workspace/format_examples.rs
+msgid "The model did not return a usable format. Try again."
+msgstr "Le modèle d'IA n'a pas renvoyé de format utilisable. Réessayez."
+
+#: src/workspace/format_examples.rs
+msgid "Improving the format took too long. Try again."
+msgstr "L'amélioration du format a pris trop de temps. Réessayez."
+
+#: src/workspace/format_examples.rs
+msgid "Your summary provider or model changed. Check where your examples will go, then try again."
+msgstr "Votre fournisseur ou votre modèle d'IA pour les résumés a changé. Vérifiez où vos exemples seront envoyés, puis réessayez."
+
+#: src/workspace/templates_view.rs
+msgid "New format from your examples. It is not used until you save it."
+msgstr "Nouveau format créé à partir de vos exemples. Il ne sera pas utilisé tant que vous ne l'aurez pas enregistré."
+
+#: src/workspace/templates_view.rs
+msgid "Restore previous format"
+msgstr "Rétablir le format précédent"
+
 #: src/editor/model.rs
 msgid "Table cell has no paragraph"
 msgstr "La cellule du tableau ne contient aucun paragraphe"

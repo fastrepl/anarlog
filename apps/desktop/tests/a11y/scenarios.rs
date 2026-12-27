@@ -2282,6 +2282,32 @@ fn assert_clear_of_draft(app: &Harness, notice: gpui::accesskit::Rect) {
 }
 
 #[test]
+fn a_long_edit_summary_label_never_covers_the_draft() {
+    use desktop_gpui::{chat::state::ChatEvent, i18n};
+    let app = Harness::start();
+    app.app.update(|cx| i18n::set_locale("de", cx));
+    app.open(Route::Session(SessionId("s-critique".into())));
+    app.chat(|chat, window, cx| chat.event(ChatEvent::Open, window, cx));
+    for (width, labeled) in [(420., false), (500., true), (910., true)] {
+        resize(&app, width, 606.);
+        app.chat(|chat, _, cx| chat.new_chat(cx));
+        app.settle();
+        app.keys(&["x"]);
+        let bounds = |role, name| app.tree().find(role, name).raw().bounds().unwrap();
+        let button = |name| bounds(Role::Button, i18n::t_static("de", name));
+        let (voice, edit) = (button("Start voice input"), button("Edit summary"));
+        let draft = bounds(Role::MultilineTextInput, "Chat draft");
+        let mut reserved = 0.;
+        app.chat(|chat, _, cx| reserved = f64::from(chat.composer().read(cx).padding_right));
+        let end = draft.x1 - reserved;
+        assert!(end <= voice.x0, "{width}: {end} {voice:?}");
+        assert!(end - draft.x0 >= 120., "{width}: {end} {draft:?}");
+        assert!(voice.x1 <= edit.x0, "{width}: {voice:?} {edit:?}");
+        assert_eq!(edit.width() > 28., labeled, "{width}: {edit:?}");
+    }
+}
+
+#[test]
 fn a_notice_without_room_stays_reachable_from_chat_and_runs_only_when_asked() {
     use desktop_gpui::{
         application::toasts::{self, Toast},
@@ -5774,6 +5800,90 @@ fn upcoming_shows_personal_events_again_as_soon_as_the_meetings_filter_is_turned
 }
 
 #[test]
+fn template_fields_use_the_app_language_and_are_read_only_without_pro() {
+    use desktop_gpui::product::account::{self, Account, Claims, User};
+    use gpui::accesskit::Action;
+
+    let app = Harness::start();
+    pin_language(&app, "de");
+    app.open(Route::Templates);
+    let set_plan = |pro: bool| {
+        app.app.update(|cx| {
+            account::set(
+                Account {
+                    user: Some(User {
+                        id: "user".into(),
+                        email: None,
+                        created_at: None,
+                    }),
+                    claims: Some(Claims {
+                        entitlements: pro.then(|| "hyprnote_pro".into()).into_iter().collect(),
+                        ..Claims::default()
+                    }),
+                    ..Account::default()
+                },
+                cx,
+            )
+        });
+        app.settle();
+    };
+    for pro in [false, true] {
+        set_plan(pro);
+        let edits = |role: Role, label: &str| {
+            let tree = app.tree();
+            let field = tree.find(role, label);
+            assert_eq!(field.effective_language(), Some("de"), "{label}");
+            assert_eq!(field.raw().is_read_only(), !pro, "{label}");
+            let before = field.value().map(str::to_owned);
+            app.set_value(field.id, "Entscheidungen");
+            assert_eq!(
+                app.tree().find(role, label).value() != before.as_deref(),
+                pro
+            );
+        };
+
+        app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+        edits(Role::TextInput, "Titel von Abschnitt 1");
+        edits(Role::MultilineTextInput, "Inhalt von Abschnitt 1");
+        let tree = app.tree();
+        for label in ["Icon der Vorlage auswählen", "Product entfernen", "Add tag"] {
+            let button = tree.find(Role::Button, label).raw();
+            assert_eq!(button.is_disabled(), !pro, "{label}");
+            assert_eq!(button.supports_action(Action::Click), pro, "{label}");
+        }
+        assert!(!tree.find(Role::Button, "Vorlagenaktionen").disabled());
+
+        app.press(tree.find(Role::Button, "Auto").id);
+        edits(
+            Role::MultilineTextInput,
+            "Format der automatischen Zusammenfassung",
+        );
+        assert_eq!(app.tree().find(Role::Button, "Speichern").disabled(), !pro);
+    }
+
+    app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+    app.press(
+        app.tree()
+            .find(Role::Button, "Icon der Vorlage auswählen")
+            .id,
+    );
+    app.tree().find(Role::Button, "Eigene Farbe auswählen");
+    set_plan(false);
+    let tree = app.tree();
+    assert!(
+        tree.try_find(Role::Button, "Eigene Farbe auswählen")
+            .is_none()
+    );
+    set_plan(true);
+    app.press(app.tree().find(Role::Button, "Add tag").id);
+    app.set_value(app.tree().find(Role::TextInput, "Add tag").id, "Kunde");
+    set_plan(false);
+    let tree = app.tree();
+    assert!(tree.try_find(Role::TextInput, "Add tag").is_none());
+    assert!(tree.find(Role::Button, "Kunde entfernen").disabled());
+}
+
+#[test]
 fn templates_are_edited_from_the_keyboard_only_with_pro() {
     use desktop_gpui::product::account::{self, Account, Claims, User};
 
@@ -5956,4 +6066,48 @@ fn default_models_are_chosen_with_the_keyboard_unless_managed() {
             .iter()
             .all(|node| node.role() != Role::ListBoxOption)
     );
+}
+
+#[test]
+fn a_new_template_is_named_in_the_display_language_and_scrolled_into_the_list() {
+    use desktop_gpui::product::account::{self, Account, Claims, User};
+
+    let app = Harness::start();
+    pin_language(&app, "ko");
+    app.open(Route::Templates);
+    app.app.update(|cx| {
+        account::set(
+            Account {
+                user: Some(User {
+                    id: "user-pro".into(),
+                    email: None,
+                    created_at: None,
+                }),
+                claims: Some(Claims {
+                    entitlements: vec!["hyprnote_pro".into()],
+                    ..Claims::default()
+                }),
+                ..Account::default()
+            },
+            cx,
+        )
+    });
+    app.settle();
+    let title = desktop_gpui::i18n::t_static("ko", "New template");
+    assert_ne!(title, "New template");
+    let rows = |tree: &crate::Tree| {
+        tree.all()
+            .into_iter()
+            .filter(|node| node.role() == Role::Button && node.label() == title)
+            .filter_map(|node| node.raw().bounds())
+            .collect::<Vec<_>>()
+    };
+    app.press(app.tree().find(Role::Button, title).id);
+    let row = app.until("the new template in the list", |tree| {
+        rows(tree).get(1).copied()
+    });
+    assert!(row.y0 >= 0. && row.y1 <= 600., "{row:?}");
+
+    pin_language(&app, "en");
+    app.tree().find(Role::Button, title);
 }

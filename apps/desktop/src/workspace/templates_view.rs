@@ -17,7 +17,7 @@ use super::{
 use crate::ui::a11y::Accessible;
 use crate::{
     contracts::{LaneContext, ProductRoute},
-    editor::{EditorPane, comment_anchors::EditorExternalEvent},
+    editor::{EditorPane, EditorReadOnlyReason, comment_anchors::EditorExternalEvent},
     product::{
         account,
         cloud::resources::ResourceKind,
@@ -114,6 +114,7 @@ pub struct TemplatesView {
     runtime: RuntimeHandle,
     library: Arc<Library>,
     selected: Option<Selection>,
+    created: Option<Arc<str>>,
     search: Entity<TextInput>,
     sort: Sort,
     menu: Option<Menu>,
@@ -217,6 +218,7 @@ impl TemplatesView {
             runtime,
             library: Arc::default(),
             selected: None,
+            created: None,
             search,
             sort: Sort::default(),
             menu: None,
@@ -713,7 +715,7 @@ impl TemplatesView {
         };
         let focus = self.focus.clone();
         let (document, read_only) = match template_text::document(text) {
-            Some(document) => (document, false),
+            Some(document) => (document, !account::is_pro(cx)),
             None => (template_text::document("").expect("an empty prompt"), true),
         };
         cx.new(|cx| {
@@ -721,6 +723,23 @@ impl TemplatesView {
             editor.set_placeholder(placeholder.map(Into::into));
             editor
         })
+    }
+
+    fn sync_prompt_access(
+        editor: &Entity<EditorPane>,
+        text: &str,
+        placeholder: Option<&'static str>,
+        cx: &mut gpui::App,
+    ) {
+        let pro = account::is_pro(cx);
+        if editor.read(cx).is_read_only() != pro || (pro && template_text::document(text).is_none())
+        {
+            return;
+        }
+        editor.update(cx, |editor, cx| {
+            editor.set_read_only_reason(EditorReadOnlyReason::SharedReadOnly, !pro, cx);
+            editor.set_placeholder(placeholder.map(Into::into));
+        });
     }
 
     fn ensure_section_editors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -752,8 +771,12 @@ impl TemplatesView {
         for (index, section) in self.form.iter().flat_map(|form| &form.sections).enumerate() {
             let number = (index + 1).to_string();
             let title = crate::i18n::tf("Section {0} title", &[("0", &number)], cx);
-            section.title.update(cx, |input, _| input.set_label(title));
+            section.title.update(cx, |input, cx| {
+                input.set_label(title);
+                input.set_read_only(!account::is_pro(cx), cx);
+            });
             if let Some((editor, _)) = &section.editor {
+                Self::sync_prompt_access(editor, &section.description, Some(placeholder), cx);
                 let content = crate::i18n::tf("Section {0} content", &[("0", &number)], cx);
                 editor.update(cx, |editor, _| editor.set_label(content));
             }
@@ -869,6 +892,7 @@ impl TemplatesView {
 
     pub(super) fn select(&mut self, selection: Selection, cx: &mut Context<Self>) {
         self.selected = Some(selection);
+        self.created = None;
         self.menu = None;
         self.sync_form(cx);
         cx.notify();
@@ -923,7 +947,13 @@ impl TemplatesView {
             self.notify_pro(cx);
             return;
         }
-        let reply = templates::create(&self.runtime);
+        let default_title = crate::i18n::t_resolved("New template", cx);
+        let title = if default_title.locale == crate::i18n::SOURCE_LOCALE {
+            "New Template"
+        } else {
+            default_title.text
+        };
+        let reply = templates::create(&self.runtime, title);
         self.run(
             reply,
             |this, id, cx| {
@@ -935,7 +965,8 @@ impl TemplatesView {
                         ("target_count", serde_json::json!(0)),
                     ],
                 );
-                this.select(Selection::Mine(id), cx);
+                this.select(Selection::Mine(id.clone()), cx);
+                this.created = Some(id);
             },
             cx,
         );
@@ -1324,16 +1355,20 @@ impl TemplatesView {
                 actions,
                 cx,
             ))
-            .child(list::search_field(
-                &self.search,
-                focused,
-                searching,
-                colors,
-                cx.listener(|this, _, _, cx| {
-                    this.search
-                        .update(cx, |input, cx| input.set_text(String::new(), cx));
-                }),
-                cx,
+            .child(crate::i18n::locale_scope(
+                "templates-search-locale",
+                crate::i18n::t_resolved("Search templates...", cx).locale,
+                list::search_field(
+                    &self.search,
+                    focused,
+                    searching,
+                    colors,
+                    cx.listener(|this, _, _, cx| {
+                        this.search
+                            .update(cx, |input, cx| input.set_text(String::new(), cx));
+                    }),
+                    cx,
+                ),
             ))
             .child(
                 div()
@@ -1453,6 +1488,8 @@ impl TemplatesView {
             .use_keyed_state(key.clone(), cx, |_, cx| cx.focus_handle().tab_stop(true))
             .read(cx)
             .clone();
+        let created = context_id.is_some() && context_id == self.created;
+        let view = cx.weak_entity();
         list::list_row(key, label, selected, subtitle.is_some(), colors)
             .relative()
             .px(px(7.))
@@ -1462,6 +1499,17 @@ impl TemplatesView {
             .track_focus(&focus)
             .focus_visible(move |style| style.border_color(colors.ring))
             .children(self.revealed(&[focus], &self.list_scroll, cx))
+            .when(created, |row| {
+                row.child(list::scroll_into_view(
+                    self.list_scroll.clone(),
+                    move |cx| {
+                        let _ = view.update(cx, |this, cx| {
+                            this.created = None;
+                            cx.notify();
+                        });
+                    },
+                ))
+            })
             .on_click(
                 cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                     if !event.is_keyboard() {
@@ -1654,6 +1702,9 @@ impl TemplatesView {
         };
         let description = form.description.focus_handle(cx).tab_stop(pro);
         form.title.focus_handle(cx).tab_stop(pro);
+        for input in [&form.title, &form.description] {
+            input.update(cx, |input, cx| input.set_read_only(!pro, cx));
+        }
         div()
             .size_full()
             .flex()
@@ -1682,9 +1733,13 @@ impl TemplatesView {
                                     div()
                                         .id("template-icon")
                                         .a11y_button(choose_icon.text)
-                                        .a11y_language(choose_icon.locale)
+                                        .a11y_disabled_language(!pro, choose_icon.locale)
                                         .aria_expanded(self.picker.is_some())
-                                        .when(pro, |button| button.tab_index(0))
+                                        .when(pro, |button| {
+                                            button.tab_index(0).on_click(cx.listener(
+                                                |this, _, window, cx| this.open_picker(window, cx),
+                                            ))
+                                        })
                                         .size(px(28.))
                                         .flex_shrink_0()
                                         .flex()
@@ -1694,9 +1749,6 @@ impl TemplatesView {
                                         .cursor_pointer()
                                         .hover(|style| style.bg(colors.accent))
                                         .focus_visible(|style| style.bg(colors.accent))
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.open_picker(window, cx)
-                                        }))
                                         .child(form.icon.render(16.))
                                         .when_some(self.picker.as_ref(), |trigger, (picker, _)| {
                                             trigger.child(list::popover(
@@ -1711,7 +1763,12 @@ impl TemplatesView {
                                         .min_w_0()
                                         .text_sm()
                                         .font(crate::ui::theme::heading_font())
-                                        .child(form.title.clone()),
+                                        .child(crate::i18n::locale_scope(
+                                            "template-title-locale",
+                                            crate::i18n::t_resolved("Enter template title", cx)
+                                                .locale,
+                                            form.title.clone(),
+                                        )),
                                 ),
                             cx,
                         ),
@@ -1838,7 +1895,17 @@ impl TemplatesView {
                                         .h(px(24.))
                                         .overflow_hidden()
                                         .text_sm()
-                                        .child(div().mt(px(-2.)).child(form.description.clone())),
+                                        .child(
+                                            div().mt(px(-2.)).child(crate::i18n::locale_scope(
+                                                "template-description-locale",
+                                                crate::i18n::t_resolved(
+                                                    "Describe the template purpose...",
+                                                    cx,
+                                                )
+                                                .locale,
+                                                form.description.clone(),
+                                            )),
+                                        ),
                                 )
                                 .child(self.render_targets(form, colors, cx))
                                 .when(!template.warnings.is_empty(), |view| {
@@ -1926,8 +1993,21 @@ impl TemplatesView {
                     div()
                         .id(("remove-target", index))
                         .a11y_button(remove)
-                        .a11y_language(locale)
-                        .when(pro, |button| button.tab_index(0))
+                        .a11y_disabled_language(!pro, locale)
+                        .when(pro, |button| {
+                            button
+                                .tab_index(0)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    let Some(form) = &this.form else { return };
+                                    let mut targets = form.targets.clone();
+                                    targets.remove(index);
+                                    if index == targets.len() {
+                                        this.add_tag.focus(window, cx);
+                                    }
+                                    this.set_targets(targets, cx);
+                                }))
+                        })
                         .rounded(radius::FULL)
                         .border_1()
                         .border_color(gpui::transparent_black())
@@ -1938,16 +2018,6 @@ impl TemplatesView {
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            let Some(form) = &this.form else { return };
-                            let mut targets = form.targets.clone();
-                            targets.remove(index);
-                            if index == targets.len() {
-                                this.add_tag.focus(window, cx);
-                            }
-                            this.set_targets(targets, cx);
-                        }))
                         .child(icon("XIcon", 10., colors.foreground)),
                 )
             }))
@@ -1992,15 +2062,19 @@ impl TemplatesView {
                     chip()
                         .id("add-tag")
                         .a11y_button("Add tag")
-                        .when(pro, |button| button.track_focus(&self.add_tag))
+                        .a11y_disabled(!pro)
+                        .when(pro, |button| {
+                            button.track_focus(&self.add_tag).on_click(cx.listener(
+                                |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.start_tag(window, cx);
+                                },
+                            ))
+                        })
                         .focus_visible(|style| style.border_color(colors.ring))
                         .text_color(colors.muted_foreground)
                         .cursor_pointer()
                         .hover(|style| style.bg(colors.muted.opacity(0.8)))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.start_tag(window, cx);
-                        }))
                         .child(icon("PlusIcon", 12., colors.muted_foreground))
                         .child("Add tag"),
                 ),
@@ -2017,6 +2091,8 @@ impl TemplatesView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let total = form.sections.len();
+        let title_locale = crate::i18n::t_resolved("Section {0} title", cx).locale;
+        let content_locale = crate::i18n::t_resolved("Section {0} content", cx).locale;
         div()
             .mt_6()
             .flex()
@@ -2122,7 +2198,11 @@ impl TemplatesView {
                                             .text_sm()
                                             .font_weight(crate::ui::theme::MEDIUM)
                                             .when(!editable, |view| view.opacity(0.5))
-                                            .child(inputs.title.clone()),
+                                            .child(crate::i18n::locale_scope(
+                                                ("section-title-locale", index),
+                                                title_locale,
+                                                inputs.title.clone(),
+                                            )),
                                     )
                                     .children(inputs.editor.as_ref().map(|(editor, _)| {
                                         div()
@@ -2142,7 +2222,11 @@ impl TemplatesView {
                                                     view.border_color(colors.input)
                                                 }
                                             })
-                                            .child(editor.clone())
+                                            .child(crate::i18n::locale_scope(
+                                                ("section-content-locale", index),
+                                                content_locale,
+                                                editor.clone(),
+                                            ))
                                     })),
                             )
                     })),
@@ -2218,17 +2302,18 @@ impl TemplatesView {
         let colors = theme(window);
         let is_default = self.library.default_id.is_empty();
         let editor = self.auto_editor(window, cx);
-        let dirty = self
-            .auto
-            .as_ref()
-            .is_some_and(|auto| auto.text != auto.initial);
-        let label = crate::i18n::t("Auto summary format", cx);
-        editor.update(cx, |editor, _| editor.set_label(label));
+        if let Some(auto) = &self.auto {
+            Self::sync_prompt_access(&editor, &auto.text, None, cx);
+        }
+        let can_save = account::is_pro(cx)
+            && self
+                .auto
+                .as_ref()
+                .is_some_and(|auto| auto.text != auto.initial);
+        let label = crate::i18n::t_resolved("Auto summary format", cx);
+        editor.update(cx, |editor, _| editor.set_label(label.text));
         let save = crate::i18n::t_resolved("Save", cx);
-        let save_focus = self
-            .save_format
-            .clone()
-            .tab_stop(dirty && account::is_pro(cx));
+        let save_focus = self.save_format.clone().tab_stop(can_save);
         let drafted = account::is_pro(cx)
             && self
                 .auto
@@ -2392,7 +2477,7 @@ impl TemplatesView {
                                                     .text_sm()
                                                     .line_height(px(20.))
                                                     .child(
-                                                        div().flex_1().min_w(px(160.)).when(dirty, |view| {
+                                                        div().flex_1().min_w(px(160.)).when(can_save, |view| {
                                                             view.child(wrapped_text(crate::i18n::t(
                                                                 "New format from your examples. It is not used until you save it.",
                                                                 cx,
@@ -2432,14 +2517,18 @@ impl TemplatesView {
                                                     let focus = editor.focus_handle(cx);
                                                     move |_, window, cx| focus.focus(window, cx)
                                                 })
-                                                .child(editor.clone()),
+                                                .child(crate::i18n::locale_scope(
+                                                    "auto-format-locale",
+                                                    label.locale,
+                                                    editor.clone(),
+                                                )),
                                         )
                                         .child(
                                             div().flex().justify_end().child(
                                                 div()
                                                     .id("save-format")
                                                     .a11y_button(save.text)
-                                                    .a11y_disabled_language(!dirty, save.locale)
+                                                    .a11y_disabled_language(!can_save, save.locale)
                                                     .track_focus(&save_focus)
                                                     .relative()
                                                     .children(self.revealed(
@@ -2458,7 +2547,7 @@ impl TemplatesView {
                                                     .font_weight(crate::ui::theme::MEDIUM)
                                                     .shadow_xs()
                                                     .when_else(
-                                                        dirty,
+                                                        can_save,
                                                         |button| {
                                                             button
                                                                 .cursor_pointer()
@@ -2528,6 +2617,14 @@ impl Render for TemplatesView {
             self.dragged_section = None;
         }
         let colors = theme(window);
+        if !account::is_pro(cx) {
+            self.read_editors(cx);
+            let tagging = self.form.as_ref().is_some_and(|form| form.tag.is_some());
+            if tagging | self.picker.take().is_some() {
+                self.submit_tag(cx);
+                self.focus.focus(window, cx);
+            }
+        }
         let content = match self.current() {
             Selection::Auto => self.render_auto(window, cx),
             Selection::Mine(_) => {
@@ -2578,7 +2675,14 @@ mod tests {
         .unwrap();
         block_on(ready.receive()).unwrap();
         cx.update(crate::application::toasts::install);
-        let create = || block_on(templates::create(&runtime).unwrap().receive()).unwrap();
+        let create = || {
+            block_on(
+                templates::create(&runtime, "New Template")
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
         let (first, second) = (create(), create());
         let sql = |sql: &'static str, params: Vec<serde_json::Value>| {
             let reply = runtime
@@ -2623,7 +2727,12 @@ mod tests {
         })
         .unwrap();
         block_on(ready.receive()).unwrap();
-        let id = block_on(templates::create(&runtime).unwrap().receive()).unwrap();
+        let id = block_on(
+            templates::create(&runtime, "New Template")
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
         let sql = |sql: &'static str, params: Vec<serde_json::Value>| {
             let reply = runtime
                 .submit(move |services| async move {
@@ -2701,7 +2810,12 @@ mod tests {
         })
         .unwrap();
         block_on(ready.receive()).unwrap();
-        let id = block_on(templates::create(&runtime).unwrap().receive()).unwrap();
+        let id = block_on(
+            templates::create(&runtime, "New Template")
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
         let sql = |sql: &'static str| {
             let id = id.clone();
             let reply = runtime
@@ -2824,6 +2938,26 @@ mod tests {
         block_on(runtime.shutdown()).unwrap();
     }
 
+    fn sign_in_with_pro(cx: &mut gpui::App) {
+        use crate::product::account::{Account, Claims, User};
+        account::set(
+            Account {
+                user: Some(User {
+                    id: "user".into(),
+                    email: None,
+                    created_at: None,
+                }),
+                claims: Some(Claims {
+                    entitlements: vec!["hyprnote_pro".into()],
+                    subscription_status: Some("active".into()),
+                    ..Claims::default()
+                }),
+                ..Account::default()
+            },
+            cx,
+        );
+    }
+
     #[gpui::test]
     fn prompts_in_the_note_editor_save_back_unchanged_until_edited(cx: &mut gpui::TestAppContext) {
         let directory = tempfile::tempdir().unwrap();
@@ -2870,21 +3004,7 @@ mod tests {
         let before = stored();
         let library = templates::decode_library(&sql(templates::LIBRARY_SQL, vec![]));
         cx.update(crate::ui::theme::UiFonts::init);
-        cx.update(|cx| {
-            use crate::product::account::{self, Account, Claims};
-            let claims = Claims {
-                entitlements: vec!["hyprnote_pro".into()],
-                subscription_status: Some("active".into()),
-                ..Claims::default()
-            };
-            account::set(
-                Account {
-                    claims: Some(claims),
-                    ..Account::default()
-                },
-                cx,
-            );
-        });
+        cx.update(sign_in_with_pro);
         let (view, cx) = cx.add_window_view(|_, cx| TemplatesView::new(runtime.clone(), cx));
         let draw = |cx: &mut gpui::VisualTestContext| {
             cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -2989,7 +3109,12 @@ mod tests {
         })
         .unwrap();
         block_on(ready.receive()).unwrap();
-        block_on(templates::create(&runtime).unwrap().receive()).unwrap();
+        block_on(
+            templates::create(&runtime, "New Template")
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
         let view_runtime = runtime.clone();
         let window = TestA11yWindow::open(
             gpui::size(px(275.), px(900.)),
@@ -3029,7 +3154,12 @@ mod tests {
 
         let directory = tempfile::tempdir().unwrap();
         let (runtime, workspace, _, cx) = shortcut_workspace(cx, directory.path());
-        let id = block_on(templates::create(&runtime).unwrap().receive()).unwrap();
+        let id = block_on(
+            templates::create(&runtime, "New Template")
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
         let view = workspace.update(cx, |workspace, cx| {
             workspace.open_route(Route::Templates, false, cx);
             workspace.templates.clone()
@@ -3046,6 +3176,7 @@ mod tests {
             |view, window, cx| view.open_picker(window, cx),
             |view, window, cx| view.share(window, cx),
         ];
+        cx.update(|_, cx| sign_in_with_pro(cx));
         view.update(cx, |view, cx| view.select(Selection::Mine(id), cx));
         for open in open {
             view.update_in(cx, |view, window, cx| {
