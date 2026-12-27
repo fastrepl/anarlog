@@ -9359,6 +9359,14 @@ msgstr "Trotzdem beenden"
 msgid "Quit paused: {error}"
 msgstr "Beenden angehalten: {error}"
 
+#: src/application.rs
+msgid "Anarlog is still saving your changes and will quit when it's done."
+msgstr "Anarlog speichert noch Ihre Änderungen und wird danach beendet."
+
+#: src/application.rs
+msgid "Some recent changes may not be saved. Quit and reopen Anarlog to keep working."
+msgstr "Einige der letzten Änderungen wurden möglicherweise nicht gespeichert. Beenden und öffnen Sie Anarlog erneut, um weiterzuarbeiten."
+
 #: src/application/recording_reminder.rs
 msgid "Recording check timed out. Click Record to start manually."
 msgstr "Zeitüberschreitung bei der Aufnahmeprüfung. Klicken Sie auf „Aufnehmen“, um manuell zu starten."

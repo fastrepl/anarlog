@@ -8912,6 +8912,14 @@ msgstr "仍然退出"
 msgid "Quit paused: {error}"
 msgstr "退出已暂停：{error}"
 
+#: src/application.rs
+msgid "Anarlog is still saving your changes and will quit when it's done."
+msgstr "Anarlog 仍在保存你的更改，完成后将自动退出。"
+
+#: src/application.rs
+msgid "Some recent changes may not be saved. Quit and reopen Anarlog to keep working."
+msgstr "最近的部分更改可能未保存。请退出并重新打开 Anarlog 以继续使用。"
+
 #: src/application/recording_reminder.rs
 msgid "Recording check timed out. Click Record to start manually."
 msgstr "录音检查超时。请点击“录音”手动开始。"

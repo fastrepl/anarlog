@@ -7661,6 +7661,14 @@ msgstr "Failed to install update: {error}"
 msgid "Finish pending work before starting capture."
 msgstr "Finish pending work before starting capture."
 
+#: src/application.rs
+msgid "Anarlog is still saving your changes and will quit when it's done."
+msgstr "Anarlog is still saving your changes and will quit when it's done."
+
+#: src/application.rs
+msgid "Some recent changes may not be saved. Quit and reopen Anarlog to keep working."
+msgstr "Some recent changes may not be saved. Quit and reopen Anarlog to keep working."
+
 #: src/workspace/shell.rs
 msgid "Finish resolving or restoring this note before changing tabs."
 msgstr "Finish resolving or restoring this note before changing tabs."

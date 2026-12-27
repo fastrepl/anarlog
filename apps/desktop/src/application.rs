@@ -2718,14 +2718,30 @@ impl ApplicationView {
 
     fn show_quit_paused_toast(&self, error: &ServiceError, cx: &mut Context<Self>) {
         let app = cx.entity().downgrade();
-        let (error, _) = crate::i18n::service_error(error, cx);
-        let (message, locale) =
-            crate::i18n::tf_resolved("Quit paused: {error}", &[("error", &error)], cx);
+        let state = self.runtime.state().borrow().clone();
+        let closed = matches!(state, desktop_runtime::RuntimeState::Closed(_));
+        let (message, locale) = match state {
+            desktop_runtime::RuntimeState::Starting | desktop_runtime::RuntimeState::Ready => {
+                let (error, _) = crate::i18n::service_error(error, cx);
+                crate::i18n::tf_resolved("Quit paused: {error}", &[("error", &error)], cx)
+            }
+            desktop_runtime::RuntimeState::Closed(_) => crate::i18n::tf_resolved(
+                "Some recent changes may not be saved. Quit and reopen Anarlog to keep working.",
+                &[],
+                cx,
+            ),
+            _ => crate::i18n::tf_resolved(
+                "Anarlog is still saving your changes and will quit when it's done.",
+                &[],
+                cx,
+            ),
+        };
         toasts::show(
             toasts::Toast::error(message)
                 .locale(locale)
                 .id("quit")
                 .sticky()
+                .dismissible(!closed)
                 .localized_action(crate::i18n::t_resolved("Quit Anyway", cx), move |_, cx| {
                     if app
                         .update(cx, |this, cx| this.force_quit_after_drain(cx))
@@ -2764,6 +2780,7 @@ impl ApplicationView {
     }
 
     fn finish_drain(&mut self, error: ServiceError, cx: &mut Context<Self>) {
+        tracing::warn!(%error, "quit is waiting for the shutdown drain");
         self.drain_timed_out = true;
         cx.notify();
         self.show_quit_paused_toast(&error, cx);
@@ -2777,6 +2794,7 @@ impl ApplicationView {
                 this.closing = false;
                 this.drain_timed_out = false;
                 this.drained = true;
+                this.writers_paused |= result.is_err();
                 this.sync_input_blocked(cx);
                 cx.notify();
                 match result {
@@ -2785,6 +2803,7 @@ impl ApplicationView {
                         quit_drained(cx);
                     }
                     Err(error) => {
+                        tracing::error!(%error, "shutdown drain ended with an error");
                         crate::native_events::answer_quit_events(false);
                         this.show_quit_paused_toast(&error, cx);
                     }

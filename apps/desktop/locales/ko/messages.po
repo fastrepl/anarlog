@@ -9558,6 +9558,14 @@ msgstr "그래도 종료"
 msgid "Quit paused: {error}"
 msgstr "종료를 중단했어요: {error}"
 
+#: src/application.rs
+msgid "Anarlog is still saving your changes and will quit when it's done."
+msgstr "아직 변경 사항을 저장하는 중이에요. 저장이 끝나면 Anarlog가 종료돼요."
+
+#: src/application.rs
+msgid "Some recent changes may not be saved. Quit and reopen Anarlog to keep working."
+msgstr "최근 변경 사항 일부가 저장되지 않았을 수 있어요. 계속 작업하려면 Anarlog를 종료하고 다시 여세요."
+
 #: src
 msgid "Rate limit exceeded. Wait a few minutes or check your provider plan's quota, then try again."
 msgstr "요청 한도를 초과했어요. 몇 분 기다리거나 제공업체 플랜의 할당량을 확인한 후 다시 시도해 주세요."

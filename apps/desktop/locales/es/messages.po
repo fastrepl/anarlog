@@ -7747,6 +7747,14 @@ msgstr "Salir de todos modos"
 msgid "Quit paused: {error}"
 msgstr "Salida en pausa: {error}"
 
+#: src/application.rs
+msgid "Anarlog is still saving your changes and will quit when it's done."
+msgstr "Anarlog aún está guardando tus cambios y se cerrará cuando termine."
+
+#: src/application.rs
+msgid "Some recent changes may not be saved. Quit and reopen Anarlog to keep working."
+msgstr "Es posible que algunos cambios recientes no se hayan guardado. Sal de Anarlog y vuelve a abrirlo para seguir trabajando."
+
 #: src/application/recording_reminder.rs
 msgid "Recording check timed out. Click Record to start manually."
 msgstr "Se agotó el tiempo de comprobación de la grabación. Haz clic en Grabar para empezar manualmente."

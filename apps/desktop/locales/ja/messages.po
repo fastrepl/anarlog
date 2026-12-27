@@ -9509,6 +9509,14 @@ msgstr "このまま終了"
 msgid "Quit paused: {error}"
 msgstr "終了を中断しました：{error}"
 
+#: src/application.rs
+msgid "Anarlog is still saving your changes and will quit when it's done."
+msgstr "Anarlogは変更を保存中です。完了すると終了します。"
+
+#: src/application.rs
+msgid "Some recent changes may not be saved. Quit and reopen Anarlog to keep working."
+msgstr "最近の変更の一部が保存されていない可能性があります。作業を続けるには、Anarlogを終了して開き直してください。"
+
 #: src
 msgid "Rate limit exceeded. Wait a few minutes or check your provider plan's quota, then try again."
 msgstr "レート制限を超えました。数分待つか、プロバイダーのプランの使用量上限を確認してから、もう一度お試しください。"

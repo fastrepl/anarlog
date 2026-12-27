@@ -7003,6 +7003,14 @@ msgstr "Всё равно выйти"
 msgid "Quit paused: {error}"
 msgstr "Выход приостановлен: {error}"
 
+#: src/application.rs
+msgid "Anarlog is still saving your changes and will quit when it's done."
+msgstr "Anarlog ещё сохраняет ваши изменения и закроется, когда закончит."
+
+#: src/application.rs
+msgid "Some recent changes may not be saved. Quit and reopen Anarlog to keep working."
+msgstr "Некоторые недавние изменения могли не сохраниться. Закройте и снова откройте Anarlog, чтобы продолжить работу."
+
 #: src/application/recording_reminder.rs
 msgid "Recording check timed out. Click Record to start manually."
 msgstr "Время проверки записи истекло. Нажмите «Записать», чтобы начать вручную."

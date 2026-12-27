@@ -7812,6 +7812,14 @@ msgid "Quit paused: {error}"
 msgstr "Uscita sospesa: {error}"
 
 #: src/application.rs
+msgid "Anarlog is still saving your changes and will quit when it's done."
+msgstr "Anarlog sta ancora salvando le modifiche e si chiuderà al termine."
+
+#: src/application.rs
+msgid "Some recent changes may not be saved. Quit and reopen Anarlog to keep working."
+msgstr "Alcune modifiche recenti potrebbero non essere state salvate. Esci e riapri Anarlog per continuare a lavorare."
+
+#: src/application.rs
 msgid "Save or restore product edits before quitting."
 msgstr "Salva o scarta le modifiche prima di uscire."
 

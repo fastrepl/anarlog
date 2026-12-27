@@ -1042,6 +1042,15 @@ pub(crate) fn message(id: &str, cx: &App) -> Option<String> {
 }
 
 #[cfg(test)]
+pub(crate) fn can_dismiss(id: &str, cx: &App) -> bool {
+    cx.try_global::<ToastStore>().is_some_and(|store| {
+        store.0.read(cx).items.iter().any(|item| {
+            item.toast.id.as_ref() == id && item.leaving.is_none() && item.toast.dismissible
+        })
+    })
+}
+
+#[cfg(test)]
 pub(crate) fn trigger_action(id: &str, window: &mut Window, cx: &mut App) -> bool {
     let Some(store) = cx.try_global::<ToastStore>().map(|store| store.0.clone()) else {
         return false;

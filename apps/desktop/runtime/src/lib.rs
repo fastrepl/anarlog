@@ -584,6 +584,7 @@ impl RuntimeHandle {
         self.service(|services| async move { search::sync_now(&services).await })
     }
 
+    #[track_caller]
     pub fn register_flush(&self, participant: FlushParticipant) -> Result<Reply<()>> {
         self.register_shutdown(ShutdownPhase::ApplicationState, participant)
     }

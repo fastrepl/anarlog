@@ -9367,6 +9367,14 @@ msgstr "Toch afsluiten"
 msgid "Quit paused: {error}"
 msgstr "Afsluiten onderbroken: {error}"
 
+#: src/application.rs
+msgid "Anarlog is still saving your changes and will quit when it's done."
+msgstr "Anarlog slaat je wijzigingen nog op en wordt daarna afgesloten."
+
+#: src/application.rs
+msgid "Some recent changes may not be saved. Quit and reopen Anarlog to keep working."
+msgstr "Sommige recente wijzigingen zijn mogelijk niet opgeslagen. Sluit Anarlog af en open het opnieuw om verder te werken."
+
 #: src/application/recording_reminder.rs
 msgid "Recording check timed out. Click Record to start manually."
 msgstr "De opnamecontrole duurde te lang. Klik op ‘Opnemen’ om handmatig te starten."

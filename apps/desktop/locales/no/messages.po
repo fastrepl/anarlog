@@ -10190,6 +10190,14 @@ msgstr "Avslutt likevel"
 msgid "Quit paused: {error}"
 msgstr "Avslutningen er satt på pause: {error}"
 
+#: src/application.rs
+msgid "Anarlog is still saving your changes and will quit when it's done."
+msgstr "Anarlog lagrer fortsatt endringene dine og avslutter når det er ferdig."
+
+#: src/application.rs
+msgid "Some recent changes may not be saved. Quit and reopen Anarlog to keep working."
+msgstr "Noen av de siste endringene er kanskje ikke lagret. Avslutt og åpne Anarlog igjen for å fortsette å jobbe."
+
 #. Error message shown in a toast or error line. App-owned prose that the screen looks up by its exact text.
 #: src/batch/mod.rs
 msgid "Rate limit exceeded. Wait a few minutes or check your provider plan's quota, then try again."

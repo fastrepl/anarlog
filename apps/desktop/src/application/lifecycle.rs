@@ -3124,6 +3124,68 @@ mod tests {
         }
     }
 
+    #[gpui::test]
+    fn a_quit_that_could_not_save_offers_only_quitting(cx: &mut gpui::TestAppContext) {
+        let fixture = open_app_with_detached_note(cx);
+        futures::executor::block_on(
+            fixture
+                .runtime
+                .register_flush(Box::new(|| {
+                    Box::pin(async {
+                        Err(ServiceError::Failed(
+                            "Shutdown phase ApplicationState timed out".into(),
+                        ))
+                    })
+                }))
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        cx.update(|cx| {
+            fixture
+                .app_entity
+                .update(cx, |app, cx| app.request_quit(cx));
+        });
+        wait_until(cx, |cx| {
+            cx.read(|cx| {
+                let app = fixture.app_entity.read(cx);
+                app.drained && !app.closing
+            })
+        });
+        cx.read(|cx| {
+            let message = crate::application::toasts::message("quit", cx).unwrap();
+            assert!(!message.contains("ApplicationState"), "{message}");
+            assert!(!crate::application::toasts::can_dismiss("quit", cx));
+        });
+
+        let notes = |cx: &mut gpui::TestAppContext| {
+            cx.read(|cx| {
+                fixture
+                    .app_entity
+                    .read(cx)
+                    .workspace
+                    .read(cx)
+                    .current_route()
+            })
+        };
+        let before = notes(cx);
+        cx.update(|cx| {
+            fixture
+                .app_entity
+                .update(cx, |app, cx| app.new_recording(cx));
+        });
+        cx.run_until_parked();
+        assert_eq!(notes(cx), before, "a closed library must not start a note");
+
+        assert!(cx.update(|cx| {
+            cx.update_window(fixture.main_window, |_, window, cx| {
+                crate::application::toasts::trigger_action("quit", window, cx)
+            })
+            .unwrap()
+        }));
+        assert!(!cx.read(|cx| crate::application::toasts::is_showing("quit", cx)));
+    }
+
     #[cfg(target_os = "macos")]
     #[gpui::test]
     fn retried_quit_after_failed_drain_runs_pending_macos_restart(cx: &mut gpui::TestAppContext) {
