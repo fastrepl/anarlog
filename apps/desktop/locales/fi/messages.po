@@ -9477,6 +9477,14 @@ msgstr "Lopeta silti"
 msgid "Quit paused: {error}"
 msgstr "Lopetus keskeytetty: {error}"
 
+#: src/application.rs
+msgid "Anarlog is still saving your changes and will quit when it's done."
+msgstr "Anarlog tallentaa vielä muutoksiasi ja sulkeutuu, kun tallennus on valmis."
+
+#: src/application.rs
+msgid "Some recent changes may not be saved. Quit and reopen Anarlog to keep working."
+msgstr "Osa viimeisimmistä muutoksista ei ehkä ole tallentunut. Lopeta Anarlog ja avaa se uudelleen, jotta voit jatkaa työskentelyä."
+
 #: src/batch/mod.rs
 msgid "Rate limit exceeded. Wait a few minutes or check your provider plan's quota, then try again."
 msgstr "Pyyntöraja ylittyi. Odota muutama minuutti tai tarkista palvelupakettisi kiintiö ja yritä sitten uudelleen."

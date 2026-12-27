@@ -9555,6 +9555,14 @@ msgstr "Avslutt likevel"
 msgid "Quit paused: {error}"
 msgstr "Avslutninga er sett på pause: {error}"
 
+#: src/application.rs
+msgid "Anarlog is still saving your changes and will quit when it's done."
+msgstr "Anarlog lagrar framleis endringane dine og avsluttar når det er ferdig."
+
+#: src/application.rs
+msgid "Some recent changes may not be saved. Quit and reopen Anarlog to keep working."
+msgstr "Nokre av dei siste endringane er kanskje ikkje lagra. Avslutt og opne Anarlog igjen for å halde fram med å jobbe."
+
 #: src/batch/mod.rs
 msgid "Rate limit exceeded. Wait a few minutes or check your provider plan's quota, then try again."
 msgstr "Grensa for førespurnader er overskriden. Vent nokre minutt eller sjekk kvoten i planen hos leverandøren, og prøv så igjen."

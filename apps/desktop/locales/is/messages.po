@@ -9555,6 +9555,14 @@ msgstr "Hætta samt"
 msgid "Quit paused: {error}"
 msgstr "Hlé á lokun forrits: {error}"
 
+#: src/application.rs
+msgid "Anarlog is still saving your changes and will quit when it's done."
+msgstr "Anarlog er enn að vista breytingarnar þínar og hættir þegar því er lokið."
+
+#: src/application.rs
+msgid "Some recent changes may not be saved. Quit and reopen Anarlog to keep working."
+msgstr "Hugsanlega voru sumar nýlegar breytingar ekki vistaðar. Hættu í Anarlog og opnaðu það aftur til að halda áfram að vinna."
+
 #: src/batch/mod.rs
 msgid "Rate limit exceeded. Wait a few minutes or check your provider plan's quota, then try again."
 msgstr "Farið var yfir hámarksfjölda beiðna. Bíddu í nokkrar mínútur eða athugaðu kvóta áskriftarinnar hjá þjónustuveitunni og reyndu svo aftur."

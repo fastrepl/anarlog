@@ -9547,6 +9547,14 @@ msgstr "Gevst kortini"
 msgid "Quit paused: {error}"
 msgstr "Tað bíðar við at gevast: {error}"
 
+#: src/application.rs
+msgid "Anarlog is still saving your changes and will quit when it's done."
+msgstr "Anarlog goymir enn broytingarnar hjá tær og gevst, tá tær eru goymdar."
+
+#: src/application.rs
+msgid "Some recent changes may not be saved. Quit and reopen Anarlog to keep working."
+msgstr "Nakrar av seinastu broytingunum eru møguliga ikki goymdar. Gevst í Anarlog og lat tað upp aftur fyri at halda fram."
+
 #: src/batch/mod.rs
 msgid "Rate limit exceeded. Wait a few minutes or check your provider plan's quota, then try again."
 msgstr "Tú ert komin upp um markið fyri tal av fyrispurningum. Bíða nakrar minuttir, ella kanna markið í haldinum hjá veitaranum, og royn so aftur."
