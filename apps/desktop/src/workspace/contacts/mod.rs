@@ -980,6 +980,7 @@ impl Render for Contacts {
             .when(!self.message.is_empty(), |view| {
                 view.child(
                     text_xs(div())
+                        .debug_selector(|| "contacts-load-error".into())
                         .px_3()
                         .py_1()
                         .text_color(colors.alert_foreground)
@@ -1325,6 +1326,64 @@ mod tests {
         });
         drop(view);
         block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_load_error_stays_in_the_window_while_a_contact_is_open(cx: &mut gpui::TestAppContext) {
+        use futures::executor::block_on;
+
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        block_on(runtime.shutdown()).unwrap();
+
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            let mut view = Contacts::new(runtime, cx);
+            view.data = Arc::new(data::ContactsData {
+                humans: vec![data::Human {
+                    id: "p1".into(),
+                    name: "Alice".into(),
+                    ..Default::default()
+                }],
+                organizations: vec![data::Organization {
+                    id: "o1".into(),
+                    name: "Example".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            });
+            view.select(Some(Selection::Organization("o1".into())), cx);
+            view.activate(cx);
+            view
+        });
+        let window = gpui::size(px(500.), px(500.));
+        cx.simulate_resize(window);
+
+        for selection in [
+            Selection::Organization("o1".into()),
+            Selection::Person("p1".into()),
+        ] {
+            view.update(cx, |contacts, cx| {
+                contacts.select(Some(selection.clone()), cx)
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            assert_eq!(
+                view.read_with(cx, |contacts, _| contacts.page.selection()),
+                Some(selection.clone())
+            );
+            let error = cx
+                .debug_bounds("contacts-load-error")
+                .expect("the load error should be mounted");
+            assert!(
+                error.bottom() <= window.height,
+                "{selection:?}: {error:?} is below the window"
+            );
+        }
     }
 
     #[gpui::test]
