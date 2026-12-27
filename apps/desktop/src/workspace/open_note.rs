@@ -4114,7 +4114,6 @@ impl NoteView {
         let entity = cx.entity().downgrade();
         let measured = self.menu_bounds;
         let more = crate::i18n::t_resolved("More", cx);
-        let red = neutral(colors, 0xdc2626, 0xf87171);
         let move_to_top = menu_row_top(&items, MenuAction::MoveTo).filter(|_| self.folder_open);
         floating::ring(colors)
             .id("note-actions")
@@ -4211,7 +4210,7 @@ impl NoteView {
                         .rounded(floating::inner_radius(floating::MENU_PADDING))
                         .text_sm()
                         .line_height(px(20.))
-                        .when(destructive, |view| view.text_color(red))
+                        .when(destructive, |view| view.text_color(colors.alert_foreground))
                         .on_hover(cx.listener(move |this, hovering: &bool, window, cx| {
                             if !*hovering {
                                 return;
@@ -4250,7 +4249,7 @@ impl NoteView {
                             item.icon,
                             16.,
                             if destructive {
-                                red
+                                colors.alert_foreground
                             } else {
                                 colors.popover_foreground
                             },

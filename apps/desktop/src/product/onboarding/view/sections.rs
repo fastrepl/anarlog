@@ -33,9 +33,6 @@ const GREEN_600: u32 = 0x00a63e;
 const EMERALD_600: u32 = 0x009966;
 const AMBER_800: u32 = 0x973c00;
 const AMBER_900: u32 = 0x7b3306;
-const RED_400: u32 = 0xff6467;
-const RED_500: u32 = 0xfb2c36;
-const RED_600: u32 = 0xe7000b;
 const SHADOW: u32 = 0x57534e;
 const FRAME: (f32, f32) = (832., 464.);
 
@@ -114,13 +111,14 @@ fn step_row(
             .into_any_element(),
             StepStatus::Active => spinner(id, 16., colors.muted_foreground).into_any_element(),
             StepStatus::Failed => {
-                icon("product/CancelCircleIcon.svg", 16., rgb(RED_400).into()).into_any_element()
+                icon("product/CancelCircleIcon.svg", 16., colors.alert_foreground)
+                    .into_any_element()
             }
         })
         .child(
             text(14., 20.)
                 .text_color(if status == StepStatus::Failed {
-                    rgb(RED_500).into()
+                    colors.alert_foreground
                 } else {
                     colors.muted_foreground
                 })
@@ -524,14 +522,14 @@ impl OnboardingView {
                 .when(on_device == Some(OnDevice::Failed), |column| {
                     column.child(
                         text(12., 16.)
-                            .text_color(rgb(RED_600))
+                            .text_color(colors.alert_foreground)
                             .child(i18n::t("Couldn't set up on-device AI. Please try again.", cx)),
                     )
                 })
                 .when(self.state.switch_failed, |column| {
                     column.child(
                         text(12., 16.)
-                            .text_color(rgb(RED_600))
+                            .text_color(colors.alert_foreground)
                             .child(i18n::t("Couldn't switch accounts. Please try again.", cx)),
                     )
                 })
@@ -613,7 +611,7 @@ impl OnboardingView {
                 .when(self.state.switch_failed, |column| {
                     column.child(
                         text(12., 16.)
-                            .text_color(rgb(RED_600))
+                            .text_color(colors.alert_foreground)
                             .child(i18n::t("Couldn't switch accounts. Please try again.", cx)),
                     )
                 })
@@ -1382,7 +1380,7 @@ impl OnboardingView {
             .when(self.state.finish_failed, |column| {
                 column.child(
                     text(14., 20.)
-                        .text_color(rgb(RED_500))
+                        .text_color(colors.alert_foreground)
                         .child(i18n::t("Couldn't open Anarlog. Please try again.", cx)),
                 )
             })

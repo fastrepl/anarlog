@@ -668,10 +668,6 @@ fn emerald() -> gpui::Hsla {
     rgb(0x10b981).into()
 }
 
-fn red() -> gpui::Hsla {
-    rgb(0xef4444).into()
-}
-
 fn small_text(text: impl Into<SharedString>, color: gpui::Hsla) -> Div {
     div()
         .text_xs()
@@ -1185,9 +1181,12 @@ impl SyncView {
                     .justify_between()
                     .gap_3()
                     .child(
-                        small_text(i18n::t("Could not load your devices.", cx), red())
-                            .flex_1()
-                            .min_w(px(128.)),
+                        small_text(
+                            i18n::t("Could not load your devices.", cx),
+                            colors.alert_foreground,
+                        )
+                        .flex_1()
+                        .min_w(px(128.)),
                     )
                     .child(
                         controls::wrapping_label(
@@ -1630,7 +1629,7 @@ impl SyncView {
                                 .mt_3()
                                 .text_center()
                                 .text_xs()
-                                .text_color(red())
+                                .text_color(colors.alert_foreground)
                                 .child(error.clone())
                         })),
                 )

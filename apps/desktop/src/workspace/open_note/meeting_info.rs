@@ -1254,7 +1254,6 @@ impl MeetingInfo {
     fn date_editor(&self, colors: Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
         let muted = colors.muted_foreground;
         if let Some((input, _)) = &self.date {
-            let red: Hsla = rgb(0xdc2626).into();
             let dark = colors.background.l < 0.5;
             return div()
                 .flex()
@@ -1332,7 +1331,7 @@ impl MeetingInfo {
                             .id("date-error")
                             .a11y_status(error.text, true)
                             .text_xs()
-                            .text_color(red)
+                            .text_color(colors.alert_foreground)
                             .child(error.text),
                     ))
                 })

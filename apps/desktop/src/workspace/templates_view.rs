@@ -1302,16 +1302,9 @@ impl TemplatesView {
         let mut actions = Vec::new();
         if self.library.templates.len() > 1 {
             actions.push(
-                self.menu_button(
-                    "templates-sort",
-                    "ArrowUpDownIcon",
-                    Menu::Sort,
-                    window,
-                    colors,
-                    cx,
-                )
-                .tab_index(0)
-                .into_any_element(),
+                self.menu_button("templates-sort", "ArrowUpDownIcon", Menu::Sort, colors, cx)
+                    .tab_index(0)
+                    .into_any_element(),
             );
         }
         actions.push(
@@ -1553,7 +1546,6 @@ impl TemplatesView {
         id: impl Into<SharedString>,
         icon_name: &'static str,
         menu: Menu,
-        window: &Window,
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
@@ -1562,17 +1554,11 @@ impl TemplatesView {
             .aria_expanded(open)
             .on_click(cx.listener(move |this, _, window, cx| this.toggle_menu(menu, window, cx)))
             .when(open, |button| {
-                button.child(self.render_menu(menu, window, colors, cx))
+                button.child(self.render_menu(menu, colors, cx))
             })
     }
 
-    fn render_menu(
-        &self,
-        menu: Menu,
-        window: &Window,
-        colors: Theme,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_menu(&self, menu: Menu, colors: Theme, cx: &mut Context<Self>) -> AnyElement {
         let rows = self.menu_rows(menu, cx).into_iter().enumerate();
         dropdown(
             Anchor::TopRight,
@@ -1590,9 +1576,14 @@ impl TemplatesView {
                         row.action,
                         MenuAction::Delete | MenuAction::DeleteSection(_)
                     );
-                    menu_item(row.id, row.label, destructive, row.disabled, window, colors)
+                    menu_item(row.id, row.label, destructive, row.disabled, colors)
                         .when(self.menu_index == Some(index), |item| {
-                            item.bg(colors.accent).aria_active_descendant()
+                            item.bg(if destructive {
+                                colors.alert
+                            } else {
+                                colors.accent
+                            })
+                            .aria_active_descendant()
                         })
                         .when(!row.disabled, |item| {
                             item.on_click(cx.listener(move |this, _, window, cx| {
@@ -1858,7 +1849,6 @@ impl TemplatesView {
                                     "template-actions",
                                     "MoreHorizontalIcon",
                                     Menu::Actions,
-                                    window,
                                     colors,
                                     cx,
                                 )
@@ -2163,7 +2153,6 @@ impl TemplatesView {
                                             format!("section-actions-{index}"),
                                             "MoreHorizontalIcon",
                                             Menu::Section(index),
-                                            window,
                                             colors,
                                             cx,
                                         )
@@ -2376,7 +2365,6 @@ impl TemplatesView {
                                     "auto-actions",
                                     "MoreHorizontalIcon",
                                     Menu::AutoActions,
-                                    window,
                                     colors,
                                     cx,
                                 )
