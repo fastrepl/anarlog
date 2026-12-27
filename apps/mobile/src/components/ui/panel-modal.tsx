@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import {
   KeyboardAvoidingView,
   Modal,
@@ -51,6 +51,13 @@ export function PanelModal({
   const keyboardVisible = useKeyboardVisible();
   const translateY = useSharedValue(0);
   const atBottom = placement === "bottom";
+  const swipeToCloseRef = useRef(swipeToClose);
+  swipeToCloseRef.current = swipeToClose;
+
+  const finishSwipe = () => {
+    if (swipeToCloseRef.current) onClose();
+    else translateY.set(withTiming(0, SETTLE));
+  };
 
   const pan = Gesture.Pan()
     .activeOffsetY(10)
@@ -67,7 +74,7 @@ export function PanelModal({
           event.velocityY > DISMISS_VELOCITY);
       translateY.set(
         withTiming(dismissed ? height : 0, SETTLE, (finished) => {
-          if (dismissed && finished) scheduleOnRN(onClose);
+          if (dismissed && finished) scheduleOnRN(finishSwipe);
         }),
       );
     });
