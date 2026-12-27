@@ -604,7 +604,6 @@ impl CrmView {
                 .max_w_full()
                 .child(
                     connect_group(format!("crm-{id}"), true, verifying, colors)
-                        .max_w_full()
                         .child(
                             group_button(group.clone(), true, enabled, colors)
                                 .group(group.clone())
@@ -687,7 +686,6 @@ impl CrmView {
         let connecting = row.is_some_and(|row| row.connecting.is_some());
         let enabled = connecting || !pending;
         connect_group(format!("crm-{id}"), true, false, colors)
-            .max_w_full()
             .debug_selector(|| format!("crm-control-{id}"))
             .child(
                 group_button(
