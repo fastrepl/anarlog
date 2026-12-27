@@ -873,6 +873,111 @@ fn the_new_folder_button_opens_from_the_keyboard() {
 }
 
 #[test]
+fn the_share_dialog_keeps_tab_inside_and_returns_to_its_button() {
+    use desktop_gpui::product::account::{self, Account, Claims, User};
+
+    let app = Harness::start();
+    let sign_in = |entitlements: Vec<String>| {
+        let user = User {
+            id: "7f1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b".into(),
+            email: None,
+            created_at: None,
+        };
+        let account = Account {
+            user: Some(user),
+            claims: Some(Claims {
+                entitlements,
+                ..Claims::default()
+            }),
+            ..Account::default()
+        };
+        app.app.update(|cx| account::set(account, cx));
+        app.settle();
+    };
+    let press = |key: &'static str| {
+        app.key_press(key);
+        let tree = app.tree();
+        (tree.focused().role(), tree.focused().label().to_owned())
+    };
+    let route = Route::Folder("f-northwind".into());
+    app.open(route.clone());
+
+    sign_in(Vec::new());
+    app.focus(app.tree().find(Role::Button, "Share").id);
+    let dialog = (Role::Dialog, "Share this folder".to_owned());
+    let share = (Role::Button, "Share".to_owned());
+    assert_eq!(press("enter"), dialog);
+    for key in ["tab", "tab", "shift-tab"] {
+        assert_eq!(press(key), (Role::Button, "Upgrade to Pro".into()));
+    }
+    sign_in(vec!["hyprnote_pro".into()]);
+    let tree = app.tree();
+    assert_eq!(
+        (tree.focused().role(), tree.focused().label().to_owned()),
+        dialog,
+        "focus stays in the dialog when the focused button goes away"
+    );
+    let library = (Role::ComboBox, "Team library".to_owned());
+    let guest = (Role::TextInput, "Guest access".to_owned());
+    let done = (Role::Button, "Done".to_owned());
+    assert_eq!(press("shift-tab"), done);
+    assert_eq!(press("tab"), library);
+    assert_eq!(press("tab"), (Role::Button, "Add".into()));
+    assert_eq!(press("tab"), guest);
+    assert_eq!(
+        press("tab"),
+        done,
+        "Invite is skipped until an email is typed"
+    );
+    assert_eq!(press("tab"), library);
+
+    let team = || {
+        let tree = app.tree();
+        let value = tree.find(Role::ComboBox, "Team library").value();
+        value.unwrap().to_owned()
+    };
+    press("enter");
+    assert_eq!(press("down"), (Role::MenuItemCheckBox, "Lumen".into()));
+    assert_eq!(press("escape"), library, "Escape closes only the list");
+    assert_eq!(team(), "Not shared with a Team");
+    press("enter");
+    press("down");
+    assert_eq!(press("enter"), library);
+    assert_eq!(team(), "Lumen");
+    press("enter");
+    let seed = app
+        .runtime
+        .submit(|services| async move {
+            for sql in [
+                "INSERT INTO workspaces (id, kind, name) VALUES ('ws-cedar', 'shared', 'Cedar')",
+                "INSERT INTO workspace_memberships (id, workspace_id, user_id)
+                 VALUES ('m-cedar', 'ws-cedar', '7f1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b')",
+            ] {
+                services
+                    .executor
+                    .execute(sql.into(), vec![])
+                    .await
+                    .map_err(|error| {
+                        desktop_runtime::ServiceError::Failed(error.to_string().into())
+                    })?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    futures::executor::block_on(seed.receive()).unwrap();
+    sign_in(vec!["hyprnote_pro".into(), "refreshed".into()]);
+    app.until("the new Team", |tree| {
+        tree.try_find(Role::MenuItemCheckBox, "Cedar").map(|_| ())
+    });
+    press("enter");
+    assert_eq!(team(), "Lumen", "a new Team does not move the highlight");
+    press("enter");
+    sign_in(Vec::new());
+    assert_eq!(press("escape"), share, "the open list goes with the form");
+    assert_eq!(current_route(&app), route);
+}
+
+#[test]
 fn a_new_folder_accepts_the_default_and_commits_only_nonempty_names_on_blur() {
     let app = Harness::start_with_fixtures(false);
     app.press(app.tree().find(Role::Button, "Show sidebar").id);

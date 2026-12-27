@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use desktop_runtime::{CancellationToken, RuntimeHandle, ServiceError};
 use gpui::{
-    AnyElement, Context, Div, Entity, EventEmitter, Render, SharedString, Window, anchored,
-    deferred, div, prelude::*, px,
+    AnyElement, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, Render,
+    SharedString, Window, anchored, deferred, div, prelude::*, px,
 };
 use serde_json::json;
 
@@ -65,6 +65,11 @@ pub struct ResourceShareDialog {
     workspaces: Arc<[ShareWorkspace]>,
     draft: Option<Option<Arc<str>>>,
     select_open: bool,
+    select_index: usize,
+    return_focus: Option<Option<FocusHandle>>,
+    focus: FocusHandle,
+    select_focus: FocusHandle,
+    menu_focus: FocusHandle,
     pending: Option<Pending>,
     error: Option<SharedString>,
     upsell: Option<Upsell>,
@@ -80,9 +85,15 @@ impl ResourceShareDialog {
         kind: ResourceKind,
         source: Arc<str>,
         title: Arc<str>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let email = cx.new(|cx| TextInput::new("guest@company.com", cx).inline());
+        let label = i18n::t("Guest access", cx);
+        let email = cx.new(|cx| {
+            TextInput::new("guest@company.com", cx)
+                .inline()
+                .label(label)
+        });
         let subscriptions = vec![
             cx.subscribe(&email, |this, _, event, cx| match event {
                 InputEvent::Submitted => this.invite(cx),
@@ -93,6 +104,19 @@ impl ResourceShareDialog {
                 }
             }),
             cx.observe_global::<account::Account>(|this, cx| this.load(cx)),
+            cx.on_focus_lost(window, |this, window, cx| {
+                if window.focus_lost_restore_target(cx).as_ref() == Some(&this.focus) {
+                    cx.defer_in(window, |this, window, cx| this.focus.focus(window, cx));
+                }
+            }),
+            cx.on_release_in(window, |this, window, cx| {
+                if this.focus.contains_focused(window, cx)
+                    && let Some(focus) = this.return_focus.take().flatten()
+                    && focus.is_rendered(window)
+                {
+                    focus.focus(window, cx);
+                }
+            }),
         ];
         let mut this = Self {
             runtime,
@@ -105,6 +129,11 @@ impl ResourceShareDialog {
             workspaces: Arc::from([]),
             draft: None,
             select_open: false,
+            select_index: 0,
+            return_focus: None,
+            focus: cx.focus_handle(),
+            select_focus: cx.focus_handle(),
+            menu_focus: cx.focus_handle(),
             pending: None,
             error: None,
             upsell: None,
@@ -139,6 +168,11 @@ impl ResourceShareDialog {
                 };
                 if let Ok(rows) = reply.receive().await {
                     let _ = this.update(cx, |this, cx| {
+                        let highlighted = this
+                            .select_index
+                            .checked_sub(1)
+                            .and_then(|index| this.workspaces.get(index))
+                            .map(|workspace| workspace.id.clone());
                         this.workspaces = rows
                             .iter()
                             .map(|row| ShareWorkspace {
@@ -146,6 +180,11 @@ impl ResourceShareDialog {
                                 name: row["name"].as_str().unwrap_or_default().into(),
                             })
                             .collect();
+                        this.select_index = this
+                            .workspaces
+                            .iter()
+                            .position(|workspace| Some(&workspace.id) == highlighted.as_ref())
+                            .map_or(0, |index| index + 1);
                         cx.notify();
                     });
                 }
@@ -259,9 +298,93 @@ impl ResourceShareDialog {
             cx.emit(ResourceDialogEvent::Close);
         }
     }
+
+    fn team_options(&self, cx: &gpui::App) -> Vec<(Option<Arc<str>>, SharedString)> {
+        let mut options = vec![(None, i18n::t_shared("Not shared with a Team", cx))];
+        options.extend(self.workspaces.iter().map(|workspace| {
+            (
+                Some(workspace.id.clone()),
+                SharedString::from(workspace.name.to_string()),
+            )
+        }));
+        options
+    }
+
+    fn toggle_select(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.select_open {
+            self.close_select(window, cx);
+            return;
+        }
+        let selected = self.selected_workspace();
+        self.select_index = self
+            .team_options(cx)
+            .iter()
+            .position(|(value, _)| *value == selected)
+            .unwrap_or_default();
+        self.select_open = true;
+        self.menu_focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn close_select(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_open = false;
+        self.select_focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn choose_team(
+        &mut self,
+        value: Option<Arc<str>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.draft = Some(value);
+        self.close_select(window, cx);
+    }
+
+    fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let stroke = &event.keystroke;
+        let modifiers = stroke.modifiers;
+        if modifiers.control || modifiers.alt || modifiers.platform || modifiers.function {
+            return;
+        }
+        match stroke.key.as_str() {
+            "escape" if self.select_open => self.close_select(window, cx),
+            "escape" => self.close(cx),
+            "tab" => {
+                if self.select_open {
+                    self.close_select(window, cx);
+                }
+                loop {
+                    if modifiers.shift {
+                        window.focus_prev(cx);
+                    } else {
+                        window.focus_next(cx);
+                    }
+                    if self.focus.contains_focused(window, cx) {
+                        break;
+                    }
+                }
+            }
+            "up" | "down" if self.select_open => {
+                let count = self.workspaces.len() + 1;
+                let step = if stroke.key == "up" { count - 1 } else { 1 };
+                self.select_index = (self.select_index + step) % count;
+            }
+            "enter" | "space" if self.select_open => {
+                if let Some((value, _)) = self.team_options(cx).into_iter().nth(self.select_index) {
+                    self.choose_team(value, window, cx);
+                }
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
 }
 
 fn gate(description: impl Into<SharedString>, action: AnyElement, colors: Theme) -> Div {
+    let description = description.into();
     div()
         .p_3()
         .flex()
@@ -272,11 +395,13 @@ fn gate(description: impl Into<SharedString>, action: AnyElement, colors: Theme)
         .bg(colors.accent.opacity(0.45))
         .child(
             div()
+                .id("resource-share-gate")
+                .a11y_text(description.clone())
                 .max_w(px(205.))
                 .text_xs()
                 .line_height(px(20.))
                 .text_color(colors.muted_foreground)
-                .child(description.into()),
+                .child(description),
         )
         .child(div().flex_shrink_0().child(action))
 }
@@ -291,10 +416,24 @@ fn label(text: impl Into<SharedString>) -> Div {
 
 impl Render for ResourceShareDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.return_focus.is_none() {
+            self.return_focus = Some(window.focused(cx));
+            self.focus.focus(window, cx);
+        }
         let colors = theme(window);
         let account = account::current(cx);
         let paid = account.is_paid(account::now());
+        self.select_open &= account.signed_in() && (paid || self.owned.is_some());
         let folder = self.kind == ResourceKind::Folder;
+        let (title, title_locale) = if folder {
+            i18n::tf_resolved("Share this folder", &[], cx)
+        } else {
+            i18n::tf_resolved("Share {title}", &[("title", self.title.as_ref())], cx)
+        };
+        let description = i18n::t(
+            "Share one item with a guest, or add it to a Team for everyone.",
+            cx,
+        );
         let header = div()
             .flex()
             .flex_col()
@@ -305,11 +444,7 @@ impl Render for ResourceShareDialog {
                     .text_base()
                     .line_height(px(24.))
                     .font(crate::ui::theme::heading_font())
-                    .child(if folder {
-                        i18n::t("Share this folder", cx).to_owned()
-                    } else {
-                        i18n::tf("Share {title}", &[("title", self.title.as_ref())], cx)
-                    }),
+                    .child(title.clone()),
             )
             .when(!folder, |header| {
                 header.child(
@@ -319,10 +454,7 @@ impl Render for ResourceShareDialog {
                         .text_sm()
                         .line_height(px(20.))
                         .text_color(colors.muted_foreground)
-                        .child(i18n::t(
-                            "Share one item with a guest, or add it to a Team for everyone.",
-                            cx,
-                        )),
+                        .child(description),
                 )
             });
         let body: AnyElement = if !account.signed_in() {
@@ -332,6 +464,7 @@ impl Render for ResourceShareDialog {
                 Button::new("resource-share-sign-in", ButtonVariant::Primary, &colors)
                     .a11y_button(sign_in.text)
                     .a11y_language(sign_in.locale)
+                    .tab_index(0)
                     .on_click(cx.listener(|_, _, _, cx| {
                         cx.emit(ResourceDialogEvent::Navigate(Route::settings("account")))
                     }))
@@ -350,6 +483,7 @@ impl Render for ResourceShareDialog {
                 Button::new("resource-share-upgrade", ButtonVariant::Primary, &colors)
                     .a11y_button(upgrade.text)
                     .a11y_language(upgrade.locale)
+                    .tab_index(0)
                     .on_click(cx.listener(|_, _, _, cx| {
                         cx.emit(ResourceDialogEvent::Navigate(Route::settings("billing")))
                     }))
@@ -362,6 +496,10 @@ impl Render for ResourceShareDialog {
             self.form(paid, colors, window, cx).into_any_element()
         };
         glass_dialog(colors)
+            .a11y_dialog_language(title, title_locale)
+            .when(!folder, |dialog| dialog.aria_description(description))
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::key))
             .w(px(420.))
             .text_color(colors.foreground)
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
@@ -391,6 +529,24 @@ impl ResourceShareDialog {
         let publishing = self.pending == Some(Pending::Publish);
         let inviting = self.pending == Some(Pending::Invite);
         let typed = !self.email.read(cx).buffer.text.trim().is_empty();
+        let can_publish = paid && !publishing;
+        let can_type = paid && !inviting;
+        let can_invite = can_type && typed;
+        self.email.focus_handle(cx).tab_stop(can_type);
+        let library = i18n::t_resolved("Team library", cx);
+        let publish = i18n::t_resolved(
+            if self.owned.is_some() {
+                "Update"
+            } else {
+                "Add"
+            },
+            cx,
+        );
+        let invite = i18n::t_resolved("Invite", cx);
+        let hint = i18n::t(
+            "A guest can access one shared item for free. Add them to your Team when they need more.",
+            cx,
+        );
         let create_team = i18n::t_resolved("Create a Team to share a library", cx);
         let field = |id: &'static str| {
             div()
@@ -416,7 +572,7 @@ impl ResourceShareDialog {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(label(i18n::t("Team library", cx)))
+                    .child(label(library.text))
                     .child(
                         div()
                             .flex()
@@ -428,14 +584,22 @@ impl ResourceShareDialog {
                                     .min_w_0()
                                     .child(
                                         field("resource-share-team")
+                                            .role(gpui::Role::ComboBox)
+                                            .aria_label(library.text)
+                                            .a11y_language(library.locale)
+                                            .aria_value(workspace_label.clone())
+                                            .aria_expanded(self.select_open)
+                                            .track_focus(&self.select_focus.clone().tab_stop(true))
+                                            .focus_visible(|style| style.border_color(colors.ring))
                                             .justify_between()
                                             .gap_2()
                                             .cursor_pointer()
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.select_open = !this.select_open;
-                                                cx.notify();
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.toggle_select(window, cx)
                                             }))
-                                            .child(div().min_w_0().truncate().child(workspace_label))
+                                            .child(
+                                                div().min_w_0().truncate().child(workspace_label),
+                                            )
                                             .child(icon(
                                                 "sharing/ArrowDown01Icon.svg",
                                                 16.,
@@ -448,11 +612,16 @@ impl ResourceShareDialog {
                             )
                             .child(
                                 field("resource-share-publish")
+                                    .a11y_button(publish.text)
+                                    .a11y_disabled_language(!can_publish, publish.locale)
+                                    .tab_index(0)
+                                    .tab_stop(can_publish)
+                                    .focus_visible(|style| style.border_color(colors.ring))
                                     .px_4()
                                     .justify_center()
                                     .font_weight(crate::ui::theme::MEDIUM)
                                     .when_else(
-                                        paid && !publishing,
+                                        can_publish,
                                         |b| {
                                             b.cursor_pointer()
                                                 .hover(|s| s.bg(colors.accent))
@@ -469,10 +638,8 @@ impl ResourceShareDialog {
                                     )
                                     .child(if publishing {
                                         spinner("resource-publish-spin", 16., colors.foreground)
-                                    } else if self.owned.is_some() {
-                                        i18n::t("Update", cx).into_any_element()
                                     } else {
-                                        i18n::t("Add", cx).into_any_element()
+                                        publish.text.into_any_element()
                                     }),
                             ),
                     )
@@ -483,6 +650,8 @@ impl ResourceShareDialog {
                                     .id("resource-share-create-team")
                                     .a11y_button(create_team.text)
                                     .a11y_language(create_team.locale)
+                                    .tab_index(0)
+                                    .focus_visible(|style| style.text_color(colors.foreground))
                                     .text_xs()
                                     .line_height(px(16.))
                                     .text_color(colors.muted_foreground)
@@ -490,7 +659,9 @@ impl ResourceShareDialog {
                                     .cursor_pointer()
                                     .hover(|s| s.text_color(colors.foreground))
                                     .on_click(cx.listener(|_, _, _, cx| {
-                                        cx.emit(ResourceDialogEvent::Navigate(Route::settings("team")))
+                                        cx.emit(ResourceDialogEvent::Navigate(Route::settings(
+                                            "team",
+                                        )))
                                     }))
                                     .child(create_team.text),
                             ),
@@ -511,51 +682,68 @@ impl ResourceShareDialog {
                                 field("resource-share-email")
                                     .flex_1()
                                     .min_w_0()
-                                    .when(!paid || inviting, |f| f.opacity(0.5))
-                                    .child(div().w_full().overflow_hidden().child(self.email.clone())),
+                                    .when(!can_type, |f| f.opacity(0.5))
+                                    .child(
+                                        div().w_full().overflow_hidden().child(self.email.clone()),
+                                    ),
                             )
                             .child(
-                                Button::new("resource-share-invite", ButtonVariant::Primary, &colors).disabled(!(typed && paid && !inviting))
-                                    .h(px(36.))
-                                    .px_4()
-                                    .text_sm()
-                                    .line_height(px(20.))
-                                    .when(typed && paid && !inviting, |b| {
-                                        b.on_click(cx.listener(|this, _, _, cx| this.invite(cx)))
-                                    })
-                                    .child(if inviting {
-                                        spinner("resource-invite-spin", 16., colors.primary_foreground)
-                                    } else {
-                                        icon("sharing/UserPlusIcon.svg", 16., colors.primary_foreground)
-                                            .into_any_element()
-                                    })
-                                    .child(i18n::t("Invite", cx)),
+                                Button::new(
+                                    "resource-share-invite",
+                                    ButtonVariant::Primary,
+                                    &colors,
+                                )
+                                .disabled(!can_invite)
+                                .a11y_button(invite.text)
+                                .a11y_disabled_language(!can_invite, invite.locale)
+                                .tab_index(0)
+                                .tab_stop(can_invite)
+                                .h(px(36.))
+                                .px_4()
+                                .text_sm()
+                                .line_height(px(20.))
+                                .when(can_invite, |b| {
+                                    b.on_click(cx.listener(|this, _, _, cx| this.invite(cx)))
+                                })
+                                .child(if inviting {
+                                    spinner("resource-invite-spin", 16., colors.primary_foreground)
+                                } else {
+                                    icon("sharing/UserPlusIcon.svg", 16., colors.primary_foreground)
+                                        .into_any_element()
+                                })
+                                .child(invite.text),
                             ),
                     )
                     .child(
                         div()
+                            .id("resource-share-guest-hint")
+                            .a11y_text(hint)
                             .text_xs()
                             .line_height(px(16.))
                             .text_color(colors.muted_foreground)
-                            .child(i18n::t(
-                                "A guest can access one shared item for free. Add them to your Team when they need more.",
-                                cx,
-                            )),
+                            .child(hint),
                     ),
             )
-            .when_some(self.upsell, |view, upsell| view.child(self.upsell_box(upsell, colors, cx)))
+            .when_some(self.upsell, |view, upsell| {
+                view.child(self.upsell_box(upsell, colors, cx))
+            })
             .when_some(self.owned.clone(), |view, owned| {
                 view.child(self.access_rows(&owned, colors, cx))
             })
-            .when_some(self.error.clone().filter(|_| self.upsell.is_none()), |view, error| {
-                view.child(
-                    div()
-                        .text_xs()
-                        .line_height(px(16.))
-                        .text_color(colors.destructive)
-                        .child(error),
-                )
-            })
+            .when_some(
+                self.error.clone().filter(|_| self.upsell.is_none()),
+                |view, error| {
+                    view.child(
+                        div()
+                            .id("resource-share-error")
+                            .a11y_status(error.clone(), true)
+                            .text_xs()
+                            .line_height(px(16.))
+                            .text_color(colors.destructive)
+                            .child(error),
+                    )
+                },
+            )
             .child(self.footer(colors, window, cx))
     }
 
@@ -565,50 +753,43 @@ impl ResourceShareDialog {
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let mut options: Vec<(Option<Arc<str>>, SharedString)> =
-            vec![(None, i18n::t_shared("Not shared with a Team", cx))];
-        options.extend(self.workspaces.iter().map(|workspace| {
-            (
-                Some(workspace.id.clone()),
-                SharedString::from(workspace.name.to_string()),
-            )
-        }));
+        let library = i18n::t_resolved("Team library", cx);
         div().absolute().top_full().left_0().right_0().child(
             deferred(
                 anchored().snap_to_window_with_margin(px(8.)).child(
                     div()
                         .id("resource-share-team-menu")
+                        .a11y_group(gpui::Role::Menu, library.text)
+                        .a11y_language(library.locale)
+                        .track_focus(&self.menu_focus)
                         .mt_1()
                         .occlude()
-                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                            this.select_open = false;
-                            cx.notify();
-                        }))
-                        .child(
-                            select_list(220., colors).children(
-                                options
-                                    .into_iter()
-                                    .enumerate()
-                                    .map(|(index, (value, text))| {
-                                        let chosen = value == selected;
-                                        select_item(
-                                            ("resource-team", index),
-                                            text,
-                                            chosen,
-                                            true,
-                                            None,
-                                            colors,
-                                        )
-                                        .on_click(
-                                            cx.listener(move |this, _, _, cx| {
-                                                this.draft = Some(value.clone());
-                                                this.select_open = false;
-                                                cx.notify();
-                                            }),
-                                        )
-                                    }),
+                        .on_mouse_down_out(
+                            cx.listener(|this, _, window, cx| this.close_select(window, cx)),
+                        )
+                        .child(select_list(220., colors).children(
+                            self.team_options(cx).into_iter().enumerate().map(
+                                |(index, (value, text))| {
+                                    let chosen = value == selected;
+                                    select_item(
+                                        ("resource-team", index),
+                                        text,
+                                        chosen,
+                                        true,
+                                        None,
+                                        colors,
+                                    )
+                                    .when(index == self.select_index, |item| {
+                                        item.bg(colors.accent).aria_active_descendant()
+                                    })
+                                    .on_click(cx.listener(
+                                        move |this, _, window, cx| {
+                                            this.choose_team(value.clone(), window, cx)
+                                        },
+                                    ))
+                                },
                             ),
-                        ),
+                        )),
                 ),
             )
             .with_priority(4),
@@ -632,7 +813,11 @@ impl ResourceShareDialog {
             ),
         };
         let open_teams = i18n::t_resolved("Open Teams", cx);
+        let (title, detail) = (i18n::t(title, cx), i18n::t(detail, cx));
         div()
+            .id("resource-share-upsell")
+            .a11y_status(title, true)
+            .aria_description(detail)
             .p_3()
             .flex()
             .flex_col()
@@ -641,19 +826,20 @@ impl ResourceShareDialog {
             .border_1()
             .border_color(colors.border)
             .bg(colors.accent.opacity(0.45))
-            .child(label(i18n::t(title, cx)))
+            .child(label(title))
             .child(
                 div()
                     .text_xs()
                     .line_height(px(20.))
                     .text_color(colors.muted_foreground)
-                    .child(i18n::t(detail, cx)),
+                    .child(detail),
             )
             .child(
                 div().flex().child(
                     Button::new("resource-share-open-teams", ButtonVariant::Primary, &colors)
                         .a11y_button(open_teams.text)
                         .a11y_language(open_teams.locale)
+                        .tab_index(0)
                         .on_click(cx.listener(|_, _, _, cx| {
                             cx.emit(ResourceDialogEvent::Navigate(Route::settings("team")))
                         }))
@@ -668,8 +854,10 @@ impl ResourceShareDialog {
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let row = |label: SharedString| {
+        let row = |id: SharedString, label: SharedString| {
             div()
+                .id(id)
+                .a11y_text(label.clone())
                 .min_h(px(32.))
                 .flex()
                 .items_center()
@@ -695,7 +883,7 @@ impl ResourceShareDialog {
                     })
                     .unwrap_or_else(|| i18n::t_shared("Everyone in the Team", cx));
                 view.child(
-                    row(name).child(
+                    row("resource-share-team-access".into(), name).child(
                         div()
                             .text_xs()
                             .line_height(px(16.))
@@ -707,7 +895,13 @@ impl ResourceShareDialog {
             .children(self.guests.iter().map(|guest| {
                 let id = guest.id.clone();
                 let pending = self.pending == Some(Pending::Revoke(id.clone()));
-                row(guest.email.to_string().into()).child(
+                let (remove, remove_locale) =
+                    i18n::tf_resolved("Remove {0}", &[("0", guest.email.as_ref())], cx);
+                row(
+                    SharedString::from(format!("resource-guest-row-{id}")),
+                    guest.email.to_string().into(),
+                )
+                .child(
                     Button::new(
                         SharedString::from(format!("resource-guest-{id}")),
                         ButtonVariant::Ghost,
@@ -723,7 +917,11 @@ impl ResourceShareDialog {
                             )
                         }))
                     })
-                    .label(i18n::t("Remove", cx)),
+                    .a11y_button(remove)
+                    .a11y_disabled_language(pending, remove_locale)
+                    .tab_index(0)
+                    .tab_stop(!pending)
+                    .child(i18n::t("Remove", cx)),
                 )
             }))
     }
@@ -735,6 +933,7 @@ impl ResourceShareDialog {
             gpui::rgb(0xdc2626)
         };
         let stopping = self.pending == Some(Pending::Stop);
+        let stop = i18n::t_resolved("Stop sharing", cx);
         div()
             .flex()
             .items_center()
@@ -755,7 +954,11 @@ impl ResourceShareDialog {
                             }))
                         })
                         .child(icon("sharing/TrashIcon.svg", 16., red.into()))
-                        .label(i18n::t("Stop sharing", cx))
+                        .a11y_button(stop.text)
+                        .a11y_disabled_language(stopping, stop.locale)
+                        .tab_index(0)
+                        .tab_stop(!stopping)
+                        .child(stop.text)
                         .into_any_element()
                 }
                 None => div().into_any_element(),
@@ -767,6 +970,7 @@ impl ResourceShareDialog {
                     false,
                     colors,
                 )
+                .tab_index(0)
                 .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
             )
     }
