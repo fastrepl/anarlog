@@ -22,6 +22,9 @@
       [
         "expo-font",
         {
+          "ios": {
+            "fonts": ["./assets/fonts/GeistMono-Medium.ttf"]
+          },
           "android": {
             "fonts": [
               {
