@@ -12,9 +12,10 @@ use windows::Win32::Graphics::Dwm::{
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, CreateFontW, CreateSolidBrush,
     DEFAULT_CHARSET, DEFAULT_PITCH, DRAW_TEXT_FORMAT, DT_CALCRECT, DT_CENTER, DT_EDITCONTROL,
-    DT_END_ELLIPSIS, DT_LEFT, DT_SINGLELINE, DT_TOP, DT_VCENTER, DT_WORDBREAK, DeleteObject,
-    DrawTextW, EndPaint, FW_NORMAL, FW_SEMIBOLD, FillRect, GetDC, HDC, HFONT, InvalidateRect,
-    OUT_DEFAULT_PRECIS, PAINTSTRUCT, ReleaseDC, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
+    DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_TOP, DT_VCENTER, DT_WORDBREAK,
+    DeleteObject, DrawTextW, EndPaint, FW_NORMAL, FW_SEMIBOLD, FillRect, GetDC, HDC, HFONT,
+    InvalidateRect, OUT_DEFAULT_PRECIS, PAINTSTRUCT, ReleaseDC, SelectObject, SetBkMode,
+    SetTextColor, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
@@ -373,7 +374,7 @@ fn track_options_menu(hwnd: HWND, items: &[String]) -> i32 {
             return 0;
         };
         for (index, item) in items.iter().enumerate() {
-            let text = wide(item);
+            let text = wide(&item.replace('&', "&&"));
             let _ = AppendMenuW(menu, MF_STRING, index + 1, PCWSTR(text.as_ptr()));
         }
         let mut cursor = POINT::default();
@@ -637,9 +638,7 @@ fn fit_countdown(
 }
 
 fn wrapped_height(hdc: HDC, rect: Rect, text: &str) -> i32 {
-    let mut wide_text = wide(text);
-    let mut bounds = rect_from(rect);
-    unsafe { DrawTextW(hdc, &mut wide_text, &mut bounds, WRAPPED_TEXT | DT_CALCRECT) }
+    draw_label(hdc, rect, text, WRAPPED_TEXT | DT_CALCRECT)
 }
 
 fn draw_notification(hdc: HDC, instance: &NotificationInstance) {
@@ -822,7 +821,12 @@ fn draw_notification(hdc: HDC, instance: &NotificationInstance) {
             let _ = FillRect(hdc, &rect, brush);
             let _ = DeleteObject(brush.into());
             SetTextColor(hdc, rgb(0, 0, 0));
-            draw_label(hdc, instance.layout.close, "×", DT_VCENTER | DT_SINGLELINE);
+            draw_label(
+                hdc,
+                instance.layout.close,
+                "×",
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+            );
         }
 
         let _ = SelectObject(hdc, previous);
@@ -877,12 +881,17 @@ impl NotificationInstance {
     }
 }
 
-fn draw_label(hdc: HDC, rect: crate::layout::Rect, text: &str, format: DRAW_TEXT_FORMAT) {
+fn draw_label(hdc: HDC, rect: crate::layout::Rect, text: &str, format: DRAW_TEXT_FORMAT) -> i32 {
     let mut wide_text = wide(text);
     let length = wide_text.len() - 1;
     let mut bounds = rect_from(rect);
     unsafe {
-        let _ = DrawTextW(hdc, &mut wide_text[..length], &mut bounds, format);
+        DrawTextW(
+            hdc,
+            &mut wide_text[..length],
+            &mut bounds,
+            format | DT_NOPREFIX,
+        )
     }
 }
 
@@ -968,4 +977,65 @@ pub fn show(notification: &Notification, labels: &NotificationLabels) {
 
 pub fn dismiss_all() {
     send_command(Command::DismissAll);
+}
+
+#[cfg(test)]
+mod tests {
+    use windows::Win32::Graphics::Gdi::{
+        CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, GetPixel,
+    };
+
+    use super::*;
+
+    fn text_columns(title: &str, area: impl Fn(&NotificationLayout) -> Rect) -> Vec<i32> {
+        let payload = Notification::builder().title(title).message("").build();
+        let layout = NotificationLayout::compact(&payload);
+        let area = area(&layout);
+        let instance = NotificationInstance {
+            key: String::new(),
+            payload,
+            labels: NotificationLabels::english(),
+            hwnd: HWND::default(),
+            layout,
+            dismiss_timer: None,
+            is_hovered: true,
+            is_expanded: false,
+            menu_open: false,
+            tracking_leave: false,
+            icon: None,
+        };
+        unsafe {
+            let screen = GetDC(None);
+            let hdc = CreateCompatibleDC(Some(screen));
+            let bitmap =
+                CreateCompatibleBitmap(screen, instance.layout.width, instance.layout.height);
+            ReleaseDC(None, screen);
+            let previous = SelectObject(hdc, bitmap.into());
+            draw_notification(hdc, &instance);
+            let background = GetPixel(hdc, area.x, area.y);
+            let columns = (0..area.width)
+                .filter(|x| {
+                    (0..area.height).any(|y| GetPixel(hdc, area.x + x, area.y + y) != background)
+                })
+                .collect();
+            SelectObject(hdc, previous);
+            let _ = DeleteObject(bitmap.into());
+            let _ = DeleteDC(hdc);
+            columns
+        }
+    }
+
+    #[test]
+    fn ampersand_in_a_title_takes_up_space() {
+        let last_column = |title| text_columns(title, |layout| layout.title).pop().unwrap();
+        assert!(last_column("R&D") >= last_column("RD") + 5);
+    }
+
+    #[test]
+    fn close_mark_is_centered_in_its_square() {
+        let columns = text_columns("", |layout| layout.close);
+        let left = columns[0];
+        let right = crate::layout::CLOSE_BUTTON_SIZE - 1 - columns[columns.len() - 1];
+        assert!((left - right).abs() <= 2, "{left}px left, {right}px right");
+    }
 }
