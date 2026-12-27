@@ -451,6 +451,26 @@ pub const CLOUD_API_REQUEST_FAILED: &str = "Cloud API request failed ({status}).
 pub const PROVIDER_REQUEST_FAILED: &str = "Provider returned HTTP {status}.";
 pub const PROVIDER_RECONNECT_NEEDED: &str =
     "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence.";
+const SUBSCRIPTION_EXPIRED: &str = "Your {provider} subscription session expired. Reconnect {provider} in Settings → Intelligence.";
+
+const DETAIL_HIDDEN: &[(&str, &str)] = &[
+    (
+        "{provider} subscription refresh failed ({status} {detail}). Try again.",
+        "{provider} subscription refresh failed (HTTP {status}). Try again.",
+    ),
+    (
+        "Your {provider} subscription session expired ({detail}). Reconnect {provider} in Settings → Intelligence.",
+        SUBSCRIPTION_EXPIRED,
+    ),
+    (
+        "ChatGPT plan usage doesn't support this request ({detail}).",
+        "ChatGPT plan usage doesn't support this request.",
+    ),
+    (
+        "Google Antigravity ended the reply without finishing it ({detail}).",
+        "Google Antigravity ended the reply without finishing it.",
+    ),
+];
 
 const MESSAGE_TEMPLATES: &[&str] = &[
     "The update failed to install: {reason} Run `sudo apt update`, then try the update again.",
@@ -500,6 +520,17 @@ const MESSAGE_TEMPLATES: &[&str] = &[
     CLOUD_API_REQUEST_FAILED,
     PROVIDER_REQUEST_FAILED,
     PROVIDER_RECONNECT_NEEDED,
+    "LiteLLM returned HTTP {status}.",
+    "The LiteLLM gateway or its upstream provider failed (HTTP {status}). Try again, or check the gateway's logs.",
+    "ChatGPT returned HTTP {status}.",
+    "You've reached the ChatGPT plan limit for Anarlog. Check usage in ChatGPT Settings → Usage ({url}).",
+    "{provider} subscription changed while refreshing. Try again.",
+    "{provider} subscription was disconnected.",
+    "{provider} subscription is disconnected.",
+    "Could not reach {provider} to refresh your subscription. Check your connection and try again.",
+    SUBSCRIPTION_EXPIRED,
+    "Couldn't prepare Google Antigravity: {detail}",
+    "Couldn't delete Google Antigravity's copy of the conversation: {detail}",
     "{provider} transcription timed out after {seconds} seconds.",
     "Local transcription supports at most {max} audio channels; the recording declares {count}.",
     desktop_runtime::PROFILE_IN_USE,
@@ -557,6 +588,10 @@ pub fn message_resolved_for(locale: &str, message: &str) -> (String, &'static st
         );
     }
     if let Some((template, slots)) = match_template(message) {
+        let template = DETAIL_HIDDEN
+            .iter()
+            .find_map(|(full, shown)| (*full == template).then_some(*shown))
+            .unwrap_or(template);
         let resolved = t_resolved_for(locale, template).locale;
         let values: Vec<Cow<str>> = slots
             .iter()
@@ -582,7 +617,10 @@ type Slots<'a> = Vec<(&'static str, &'a str)>;
 fn match_template(message: &str) -> Option<(&'static str, Slots<'_>)> {
     let mut best: Option<(usize, &'static str, Slots<'_>)> = None;
     let mut unclear = false;
-    for template in MESSAGE_TEMPLATES.iter() {
+    for template in MESSAGE_TEMPLATES
+        .iter()
+        .chain(DETAIL_HIDDEN.iter().map(|(full, _)| full))
+    {
         let tail = template
             .rsplit_once('}')
             .map_or(*template, |(_, tail)| tail);
@@ -1177,6 +1215,66 @@ mod tests {
             service_error_for("en", &unsupported),
             (unsupported.to_string(), "en")
         );
+    }
+
+    #[test]
+    fn provider_failures_are_translated_without_the_text_the_provider_sent() {
+        use serde_json::json;
+
+        use crate::meeting::{
+            litellm,
+            subscription::{chatgpt_plan::request_error, reauth_error_message},
+        };
+        let expired = "Your Claude subscription session expired. Reconnect Claude in Settings → Intelligence.";
+        let unsupported = json!({"error": {
+            "code": "subscription_sharing_unsupported_capability",
+            "param": "PROVIDER TEXT",
+        }});
+        let limit = json!({"error": {"code": "subscription_sharing_usage_limit_exceeded"}});
+        let refresh_failed = format!(
+            "Grok subscription refresh failed ({}). Try again.",
+            reqwest::StatusCode::SERVICE_UNAVAILABLE
+        );
+        for (message, english, kept) in [
+            (litellm::http_failure(418, None), None, "HTTP 418"),
+            (litellm::http_failure(503, None), None, "HTTP 503"),
+            (request_error(418, &json!({})).to_string(), None, "HTTP 418"),
+            (
+                request_error(429, &limit).to_string(),
+                None,
+                "https://chatgpt.com/settings/usage",
+            ),
+            (
+                request_error(400, &unsupported).to_string(),
+                Some("ChatGPT plan usage doesn't support this request."),
+                "ChatGPT",
+            ),
+            (reauth_error_message("claude", None), None, "Claude"),
+            (
+                reauth_error_message("claude", Some("PROVIDER TEXT")),
+                Some(expired),
+                "Claude",
+            ),
+            (
+                refresh_failed,
+                Some("Grok subscription refresh failed (HTTP 503). Try again."),
+                "HTTP 503",
+            ),
+            (
+                "Google Antigravity ended the reply without finishing it (PROVIDER TEXT)."
+                    .to_owned(),
+                Some("Google Antigravity ended the reply without finishing it."),
+                "Google Antigravity",
+            ),
+        ] {
+            let english = english.unwrap_or(&message);
+            assert_eq!(message_resolved_for("en", &message).0, english);
+            let (text, locale) = message_resolved_for("ko", &message);
+            assert_eq!(locale, "ko", "{message}");
+            assert_ne!(text, english);
+            assert!(text.contains(kept), "{text}");
+            assert!(!text.contains("PROVIDER TEXT"), "{text}");
+        }
     }
 
     #[test]

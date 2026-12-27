@@ -4169,6 +4169,48 @@ msgstr "Ponudnik je vrnil napako (HTTP {status})."
 msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
 msgstr "Ponudnik je vrnil napako (HTTP {status}). Znova povežite {provider} v Nastavitvah → Inteligenca."
 
+msgid "LiteLLM returned HTTP {status}."
+msgstr "LiteLLM je vrnil HTTP {status}."
+
+msgid "The LiteLLM gateway or its upstream provider failed (HTTP {status}). Try again, or check the gateway's logs."
+msgstr "Prehod LiteLLM ali ponudnik za njim ni uspel obdelati zahteve (HTTP {status}). Poskusite znova ali preverite dnevnike prehoda."
+
+msgid "ChatGPT returned HTTP {status}."
+msgstr "ChatGPT je vrnil HTTP {status}."
+
+msgid "You've reached the ChatGPT plan limit for Anarlog. Check usage in ChatGPT Settings → Usage ({url})."
+msgstr "Dosegli ste omejitev paketa ChatGPT za Anarlog. Preverite uporabo v nastavitvah ChatGPT → Usage ({url})."
+
+msgid "ChatGPT plan usage doesn't support this request."
+msgstr "Uporaba paketa ChatGPT ne podpira te zahteve."
+
+msgid "{provider} subscription changed while refreshing. Try again."
+msgstr "Naročnina za {provider} se je med osveževanjem spremenila. Poskusite znova."
+
+msgid "{provider} subscription was disconnected."
+msgstr "Povezava z naročnino za {provider} je bila prekinjena."
+
+msgid "{provider} subscription is disconnected."
+msgstr "Naročnina za {provider} ni povezana."
+
+msgid "Could not reach {provider} to refresh your subscription. Check your connection and try again."
+msgstr "S storitvijo {provider} se za osvežitev vaše naročnine ni bilo mogoče povezati. Preverite povezavo in poskusite znova."
+
+msgid "{provider} subscription refresh failed (HTTP {status}). Try again."
+msgstr "Osvežitev naročnine za {provider} ni uspela (HTTP {status}). Poskusite znova."
+
+msgid "Your {provider} subscription session expired. Reconnect {provider} in Settings → Intelligence."
+msgstr "Vaša naročniška seja za {provider} je potekla. Znova povežite {provider} v Nastavitvah → Inteligenca."
+
+msgid "Google Antigravity ended the reply without finishing it."
+msgstr "Google Antigravity je odgovor prekinil, preden ga je dokončal."
+
+msgid "Couldn't prepare Google Antigravity: {detail}"
+msgstr "Google Antigravity ni bilo mogoče pripraviti: {detail}"
+
+msgid "Couldn't delete Google Antigravity's copy of the conversation: {detail}"
+msgstr "Kopije pogovora, ki jo hrani Google Antigravity, ni bilo mogoče izbrisati: {detail}"
+
 #: src/session-sharing/general-access.tsx
 msgid "Public on the web"
 msgstr "Javno v spletu"

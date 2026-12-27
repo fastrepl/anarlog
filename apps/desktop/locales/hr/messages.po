@@ -4161,6 +4161,48 @@ msgstr "Pružatelj je vratio pogrešku (HTTP {status})."
 msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
 msgstr "Pružatelj je vratio pogrešku (HTTP {status}). Ponovno povežite {provider} u odjeljku Postavke → AI modeli."
 
+msgid "LiteLLM returned HTTP {status}."
+msgstr "LiteLLM je vratio HTTP {status}."
+
+msgid "The LiteLLM gateway or its upstream provider failed (HTTP {status}). Try again, or check the gateway's logs."
+msgstr "LiteLLM pristupnik ili njegov nadređeni pružatelj nije uspio obraditi zahtjev (HTTP {status}). Pokušajte ponovno ili provjerite zapisnike pristupnika."
+
+msgid "ChatGPT returned HTTP {status}."
+msgstr "ChatGPT je vratio HTTP {status}."
+
+msgid "You've reached the ChatGPT plan limit for Anarlog. Check usage in ChatGPT Settings → Usage ({url})."
+msgstr "Dosegnuli ste ograničenje ChatGPT plana za Anarlog. Provjerite upotrebu u odjeljku ChatGPT Settings → Usage ({url})."
+
+msgid "ChatGPT plan usage doesn't support this request."
+msgstr "Upotreba putem ChatGPT plana ne podržava ovaj zahtjev."
+
+msgid "{provider} subscription changed while refreshing. Try again."
+msgstr "Pretplata za {provider} promijenila se tijekom osvježavanja. Pokušajte ponovno."
+
+msgid "{provider} subscription was disconnected."
+msgstr "Veza s pretplatom za {provider} je prekinuta."
+
+msgid "{provider} subscription is disconnected."
+msgstr "Pretplata za {provider} nije povezana."
+
+msgid "Could not reach {provider} to refresh your subscription. Check your connection and try again."
+msgstr "Pretplata se nije mogla osvježiti jer {provider} nije dostupan. Provjerite vezu i pokušajte ponovno."
+
+msgid "{provider} subscription refresh failed (HTTP {status}). Try again."
+msgstr "Osvježavanje pretplate za {provider} nije uspjelo (HTTP {status}). Pokušajte ponovno."
+
+msgid "Your {provider} subscription session expired. Reconnect {provider} in Settings → Intelligence."
+msgstr "Sesija vaše pretplate za {provider} je istekla. Ponovno povežite {provider} u odjeljku Postavke → AI modeli."
+
+msgid "Google Antigravity ended the reply without finishing it."
+msgstr "Google Antigravity završio je odgovor, a da ga nije dovršio."
+
+msgid "Couldn't prepare Google Antigravity: {detail}"
+msgstr "Google Antigravity nije se mogao pripremiti: {detail}"
+
+msgid "Couldn't delete Google Antigravity's copy of the conversation: {detail}"
+msgstr "Kopija razgovora koju je spremio Google Antigravity nije se mogla izbrisati: {detail}"
+
 #: src/session-sharing/general-access.tsx
 msgid "Public on the web"
 msgstr "Javno na webu"

@@ -10828,6 +10828,48 @@ msgstr "Nodrošinātājs atgrieza kļūdu (HTTP {status})."
 msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
 msgstr "Nodrošinātājs atgrieza kļūdu (HTTP {status}). Atjaunojiet savienojumu ar {provider} sadaļā Iestatījumi → Intelekts."
 
+msgid "LiteLLM returned HTTP {status}."
+msgstr "LiteLLM atgrieza HTTP {status}."
+
+msgid "The LiteLLM gateway or its upstream provider failed (HTTP {status}). Try again, or check the gateway's logs."
+msgstr "Radās LiteLLM vārtejas vai tās augšupējā nodrošinātāja kļūme (HTTP {status}). Mēģiniet vēlreiz vai pārbaudiet vārtejas žurnālus."
+
+msgid "ChatGPT returned HTTP {status}."
+msgstr "ChatGPT atgrieza HTTP {status}."
+
+msgid "You've reached the ChatGPT plan limit for Anarlog. Check usage in ChatGPT Settings → Usage ({url})."
+msgstr "Sasniegts ChatGPT plāna ierobežojums Anarlog lietotnei. Pārbaudiet lietojumu sadaļā ChatGPT Settings → Usage ({url})."
+
+msgid "ChatGPT plan usage doesn't support this request."
+msgstr "ChatGPT plāns neatbalsta šo pieprasījumu."
+
+msgid "{provider} subscription changed while refreshing. Try again."
+msgstr "Atsvaidzināšanas laikā {provider} abonements mainījās. Mēģiniet vēlreiz."
+
+msgid "{provider} subscription was disconnected."
+msgstr "{provider} abonements tika atvienots."
+
+msgid "{provider} subscription is disconnected."
+msgstr "{provider} abonements nav savienots."
+
+msgid "Could not reach {provider} to refresh your subscription. Check your connection and try again."
+msgstr "Neizdevās sazināties ar {provider}, lai atsvaidzinātu abonementa informāciju. Pārbaudiet savienojumu un mēģiniet vēlreiz."
+
+msgid "{provider} subscription refresh failed (HTTP {status}). Try again."
+msgstr "Neizdevās atsvaidzināt {provider} abonementa informāciju (HTTP {status}). Mēģiniet vēlreiz."
+
+msgid "Your {provider} subscription session expired. Reconnect {provider} in Settings → Intelligence."
+msgstr "Jūsu {provider} abonementa sesija ir beigusies. Atjaunojiet savienojumu ar {provider} sadaļā Iestatījumi → Intelekts."
+
+msgid "Google Antigravity ended the reply without finishing it."
+msgstr "Google Antigravity pārtrauca atbildi, to nepabeidzot."
+
+msgid "Couldn't prepare Google Antigravity: {detail}"
+msgstr "Neizdevās sagatavot Google Antigravity: {detail}"
+
+msgid "Couldn't delete Google Antigravity's copy of the conversation: {detail}"
+msgstr "Neizdevās izdzēst Google Antigravity saglabāto sarunas kopiju: {detail}"
+
 #: src/meeting/provider.rs
 msgid "Provider stopped before completing its response."
 msgstr "Nodrošinātājs apstājās, nepabeidzis atbildi."

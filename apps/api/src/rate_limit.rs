@@ -324,9 +324,11 @@ mod tests {
 
     #[test]
     fn periodically_discards_stale_ip_keys() {
+        let burst = std::num::NonZeroU32::new(3_600_000).unwrap();
+        let all_but_one = std::num::NonZeroU32::new(burst.get() - 1).unwrap();
         let quota = Quota::with_period(std::time::Duration::from_millis(1))
             .unwrap()
-            .allow_burst(std::num::NonZeroU32::new(1).unwrap());
+            .allow_burst(burst);
         let state = IpRateLimitState::with_cleanup_every(quota, 2);
 
         let first_ip = "198.51.100.1".parse().unwrap();
@@ -338,6 +340,11 @@ mod tests {
 
         assert!(state.check(Some(first_ip)).is_ok());
         std::thread::sleep(std::time::Duration::from_millis(10));
+        let second_bucket = state.bucket(Some(second_ip));
+        assert_eq!(
+            state.limiter.check_key_n(&second_bucket, all_but_one),
+            Ok(Ok(()))
+        );
         assert!(state.check(Some(second_ip)).is_ok());
 
         assert_eq!(state.limiter.len(), 1);

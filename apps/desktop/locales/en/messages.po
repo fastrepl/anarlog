@@ -4210,6 +4210,48 @@ msgstr "Provider returned HTTP {status}."
 msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
 msgstr "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
 
+msgid "LiteLLM returned HTTP {status}."
+msgstr "LiteLLM returned HTTP {status}."
+
+msgid "The LiteLLM gateway or its upstream provider failed (HTTP {status}). Try again, or check the gateway's logs."
+msgstr "The LiteLLM gateway or its upstream provider failed (HTTP {status}). Try again, or check the gateway's logs."
+
+msgid "ChatGPT returned HTTP {status}."
+msgstr "ChatGPT returned HTTP {status}."
+
+msgid "You've reached the ChatGPT plan limit for Anarlog. Check usage in ChatGPT Settings → Usage ({url})."
+msgstr "You've reached the ChatGPT plan limit for Anarlog. Check usage in ChatGPT Settings → Usage ({url})."
+
+msgid "ChatGPT plan usage doesn't support this request."
+msgstr "ChatGPT plan usage doesn't support this request."
+
+msgid "{provider} subscription changed while refreshing. Try again."
+msgstr "{provider} subscription changed while refreshing. Try again."
+
+msgid "{provider} subscription was disconnected."
+msgstr "{provider} subscription was disconnected."
+
+msgid "{provider} subscription is disconnected."
+msgstr "{provider} subscription is disconnected."
+
+msgid "Could not reach {provider} to refresh your subscription. Check your connection and try again."
+msgstr "Could not reach {provider} to refresh your subscription. Check your connection and try again."
+
+msgid "{provider} subscription refresh failed (HTTP {status}). Try again."
+msgstr "{provider} subscription refresh failed (HTTP {status}). Try again."
+
+msgid "Your {provider} subscription session expired. Reconnect {provider} in Settings → Intelligence."
+msgstr "Your {provider} subscription session expired. Reconnect {provider} in Settings → Intelligence."
+
+msgid "Google Antigravity ended the reply without finishing it."
+msgstr "Google Antigravity ended the reply without finishing it."
+
+msgid "Couldn't prepare Google Antigravity: {detail}"
+msgstr "Couldn't prepare Google Antigravity: {detail}"
+
+msgid "Couldn't delete Google Antigravity's copy of the conversation: {detail}"
+msgstr "Couldn't delete Google Antigravity's copy of the conversation: {detail}"
+
 #: src/product/mod.rs
 msgid "Providers"
 msgstr "Providers"

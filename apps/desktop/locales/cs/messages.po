@@ -9369,6 +9369,48 @@ msgstr "Poskytovatel vrátil chybu (HTTP {status})."
 msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
 msgstr "Poskytovatel vrátil chybu (HTTP {status}). Znovu připojte {provider} v části Nastavení → Jazykové modely."
 
+msgid "LiteLLM returned HTTP {status}."
+msgstr "LiteLLM vrátilo HTTP {status}."
+
+msgid "The LiteLLM gateway or its upstream provider failed (HTTP {status}). Try again, or check the gateway's logs."
+msgstr "Selhala brána LiteLLM nebo její nadřazený poskytovatel (HTTP {status}). Zkuste to znovu, nebo zkontrolujte protokoly brány."
+
+msgid "ChatGPT returned HTTP {status}."
+msgstr "ChatGPT vrátil HTTP {status}."
+
+msgid "You've reached the ChatGPT plan limit for Anarlog. Check usage in ChatGPT Settings → Usage ({url})."
+msgstr "Dosáhli jste limitu tarifu ChatGPT pro Anarlog. Využití zkontrolujte v ChatGPT v části Settings → Usage ({url})."
+
+msgid "ChatGPT plan usage doesn't support this request."
+msgstr "Tarif ChatGPT tento požadavek nepodporuje."
+
+msgid "{provider} subscription changed while refreshing. Try again."
+msgstr "Předplatné {provider} se během obnovování relace změnilo. Zkuste to znovu."
+
+msgid "{provider} subscription was disconnected."
+msgstr "Předplatné {provider} bylo odpojeno."
+
+msgid "{provider} subscription is disconnected."
+msgstr "Předplatné {provider} je odpojené."
+
+msgid "Could not reach {provider} to refresh your subscription. Check your connection and try again."
+msgstr "Při obnovování relace předplatného se nepodařilo spojit s {provider}. Zkontrolujte připojení a zkuste to znovu."
+
+msgid "{provider} subscription refresh failed (HTTP {status}). Try again."
+msgstr "Relaci předplatného {provider} se nepodařilo obnovit (HTTP {status}). Zkuste to znovu."
+
+msgid "Your {provider} subscription session expired. Reconnect {provider} in Settings → Intelligence."
+msgstr "Platnost relace předplatného {provider} vypršela. Znovu připojte {provider} v části Nastavení → Jazykové modely."
+
+msgid "Google Antigravity ended the reply without finishing it."
+msgstr "Google Antigravity ukončilo odpověď, aniž by ji dokončilo."
+
+msgid "Couldn't prepare Google Antigravity: {detail}"
+msgstr "Google Antigravity se nepodařilo připravit: {detail}"
+
+msgid "Couldn't delete Google Antigravity's copy of the conversation: {detail}"
+msgstr "Kopii konverzace v Google Antigravity se nepodařilo smazat: {detail}"
+
 #: src/product/providers.rs
 msgid "Provider saved. API keys are stored in the system keyring."
 msgstr "Poskytovatel uložen. Klíče API se ukládají do systémového úložiště klíčů."

@@ -9904,6 +9904,48 @@ msgstr "Провайдер вернул ошибку (HTTP {status})."
 msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
 msgstr "Провайдер вернул ошибку (HTTP {status}). Переподключите {provider} в разделе «Настройки → Модели ИИ»."
 
+msgid "LiteLLM returned HTTP {status}."
+msgstr "LiteLLM вернул HTTP {status}."
+
+msgid "The LiteLLM gateway or its upstream provider failed (HTTP {status}). Try again, or check the gateway's logs."
+msgstr "Сбой шлюза LiteLLM или его вышестоящего провайдера (HTTP {status}). Повторите попытку или проверьте журналы шлюза."
+
+msgid "ChatGPT returned HTTP {status}."
+msgstr "ChatGPT вернул HTTP {status}."
+
+msgid "You've reached the ChatGPT plan limit for Anarlog. Check usage in ChatGPT Settings → Usage ({url})."
+msgstr "Вы достигли лимита тарифа ChatGPT для Anarlog. Проверьте использование в разделе «Настройки ChatGPT → Использование» ({url})."
+
+msgid "ChatGPT plan usage doesn't support this request."
+msgstr "Тариф ChatGPT не поддерживает этот запрос."
+
+msgid "{provider} subscription changed while refreshing. Try again."
+msgstr "Подписка {provider} изменилась во время обновления. Повторите попытку."
+
+msgid "{provider} subscription was disconnected."
+msgstr "Подписка {provider} была отключена."
+
+msgid "{provider} subscription is disconnected."
+msgstr "Подписка {provider} отключена."
+
+msgid "Could not reach {provider} to refresh your subscription. Check your connection and try again."
+msgstr "Не удалось связаться с {provider} для обновления подписки. Проверьте подключение и повторите попытку."
+
+msgid "{provider} subscription refresh failed (HTTP {status}). Try again."
+msgstr "Не удалось обновить подписку {provider} (HTTP {status}). Повторите попытку."
+
+msgid "Your {provider} subscription session expired. Reconnect {provider} in Settings → Intelligence."
+msgstr "Срок действия сеанса подписки {provider} истёк. Подключите {provider} заново в разделе «Настройки → Модели ИИ»."
+
+msgid "Google Antigravity ended the reply without finishing it."
+msgstr "Google Antigravity прервал ответ, не завершив его."
+
+msgid "Couldn't prepare Google Antigravity: {detail}"
+msgstr "Не удалось подготовить Google Antigravity: {detail}"
+
+msgid "Couldn't delete Google Antigravity's copy of the conversation: {detail}"
+msgstr "Не удалось удалить копию разговора в Google Antigravity: {detail}"
+
 #: src/meeting/provider.rs:612
 msgid "Provider stopped before completing its response."
 msgstr "Провайдер остановился, не завершив ответ."
