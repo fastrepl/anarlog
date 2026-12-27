@@ -301,7 +301,7 @@ impl OnboardingView {
                             } else {
                                 text(12., 16.)
                                     .font(crate::ui::theme::heading_font())
-                                    .text_color(colors.muted_foreground.opacity(0.7))
+                                    .text_color(colors.muted_foreground)
                                     .child(heading_text.text)
                             })
                             .when(active && skippable, |row| {

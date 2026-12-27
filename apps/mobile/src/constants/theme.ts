@@ -14,7 +14,7 @@ function palette(mode: keyof typeof DesignColors) {
   return {
     background: tokens.card,
     artFade: `linear-gradient(to bottom, ${tokens.card} 0%, ${tokens.card}00 60%)`,
-    artDescription: dark ? "#B9AE9E" : "#6D6459",
+    artDescription: dark ? "#C0B5A5" : "#6D6459",
     paper: tokens.card,
     surface: dark ? tokens.muted : tokens.card,
     popover: tokens.popover,
