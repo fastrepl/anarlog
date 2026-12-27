@@ -738,7 +738,16 @@ impl SyncView {
                                variant: Variant,
                                command: SyncCommand,
                                cx: &mut Context<Self>| {
-            button(id, i18n::t(label, cx), variant, true, None, idle, colors).when(idle, |view| {
+            button(
+                id,
+                i18n::t_resolved(label, cx),
+                variant,
+                true,
+                None,
+                idle,
+                colors,
+            )
+            .when(idle, |view| {
                 view.on_click(cx.listener(move |this, _, _, cx| this.approval(command.clone(), cx)))
             })
         };
@@ -827,15 +836,28 @@ impl SyncView {
                                                 .when_some(
                                                     code.filter(|approval| !approval.confirmed),
                                                     |view, approval| {
-                                                        view.child(approval_button(
-                                                            "confirm-approval-code",
-                                                            "Codes match",
-                                                            Variant::Primary,
-                                                            SyncCommand::ConfirmCode(
-                                                                approval.code.to_string(),
-                                                            ),
-                                                            cx,
-                                                        ))
+                                                        let command = SyncCommand::ConfirmCode(
+                                                            approval.code.to_string(),
+                                                        );
+                                                        view.child(
+                                                            Button::new(
+                                                                "confirm-approval-code",
+                                                                Variant::Primary,
+                                                                colors,
+                                                            )
+                                                            .child(i18n::t("Codes match", cx))
+                                                            .disabled(!idle)
+                                                            .when(idle, |view| {
+                                                                view.on_click(cx.listener(
+                                                                    move |this, _, _, cx| {
+                                                                        this.approval(
+                                                                            command.clone(),
+                                                                            cx,
+                                                                        )
+                                                                    },
+                                                                ))
+                                                            }),
+                                                        )
                                                     },
                                                 )
                                                 .when(code.is_some(), |view| {
@@ -859,7 +881,10 @@ impl SyncView {
                                                 .child(
                                                     button(
                                                         "use-recovery-key",
-                                                        i18n::t("Use recovery key instead", cx),
+                                                        i18n::t_resolved(
+                                                            "Use recovery key instead",
+                                                            cx,
+                                                        ),
                                                         Variant::Outline,
                                                         true,
                                                         None,
@@ -894,7 +919,7 @@ impl SyncView {
                     div().flex().flex_col().items_start().gap_2().child(
                         button(
                             "repair-keychain",
-                            i18n::t("Repair Keychain Access", cx),
+                            i18n::t_resolved("Repair Keychain Access", cx),
                             Variant::Outline,
                             true,
                             pending.then_some("product/LoaderCircleIcon.svg"),
@@ -929,7 +954,7 @@ impl SyncView {
                                 .disabled(!sync_now_enabled),
                             sync_now.text,
                         )
-                        .a11y_language(sync_now.locale)
+                        .a11y_disabled_language(!sync_now_enabled, sync_now.locale)
                         .when(sync_now_enabled, |view| {
                             view.on_click(cx.listener(|this, _, _, cx| {
                                 this.run(
@@ -1277,20 +1302,11 @@ impl SyncView {
                             })
                             .when_some(review, |view, request| {
                                 view.child(
-                                    button(
-                                        SharedString::from(format!("review-{fp}")),
-                                        i18n::t("Review", cx),
-                                        Variant::Outline,
-                                        true,
-                                        None,
-                                        true,
-                                        colors,
-                                    )
-                                    .on_click(cx.listener(
-                                        move |_, _, _, cx| {
+                                    Button::new(format!("review-{fp}"), Variant::Outline, colors)
+                                        .child(i18n::t("Review", cx))
+                                        .on_click(cx.listener(move |_, _, _, cx| {
                                             device_approval_view::review(request.clone(), cx)
-                                        },
-                                    )),
+                                        })),
                                 )
                             })
                             .when(!current, |view| view.child(disconnect(fp.clone(), cx)))
@@ -1334,7 +1350,7 @@ impl SyncView {
     ) -> Option<AnyElement> {
         if self.add_device {
             return Some(plain_dialog(
-                i18n::t("Add another device", cx),
+                i18n::t_resolved("Add another device", cx),
                 i18n::t("Install Anarlog and sign in with this account on the new device. This device will ask you to approve it after you check that both show the same code.", cx),
                 div()
                     .text_xs()
@@ -1342,7 +1358,7 @@ impl SyncView {
                     .text_color(colors.muted_foreground)
                     .child(i18n::t("Keep your recovery key saved somewhere safe. You can still use it if another synced device is unavailable.", cx))
                     .into_any_element(),
-                vec![button("add-device-done", i18n::t("Done", cx), Variant::Primary, false, None, true, colors)
+                vec![button("add-device-done", i18n::t_resolved("Done", cx), Variant::Primary, false, None, true, colors)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.add_device = false;
                         cx.notify();
@@ -1364,8 +1380,9 @@ impl SyncView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let pending = setup.pending;
+        let title = i18n::t_resolved("Protect cloud sync", cx);
         let pill = |id: &'static str,
-                    label: &'static str,
+                    label: i18n::LocalizedText,
                     variant: Variant,
                     icon: Option<&'static str>,
                     enabled: bool| {
@@ -1396,11 +1413,11 @@ impl SyncView {
                         .child(key.to_string()),
                 )
                 .child(
-                    pill("copy-recovery-key", i18n::t("Copy recovery key", cx), Variant::Outline, Some("product/CopyIcon.svg"), true)
+                    pill("copy-recovery-key", i18n::t_resolved("Copy recovery key", cx), Variant::Outline, Some("product/CopyIcon.svg"), true)
                         .on_click(cx.listener(|this, _, _, cx| this.copy_key(cx))),
                 )
                 .child(
-                    pill("download-recovery-key", i18n::t("Download recovery key (.txt)", cx), Variant::Outline, Some(if pending { "product/LoaderCircleIcon.svg" } else { "product/Download01Icon.svg" }), !pending)
+                    pill("download-recovery-key", i18n::t_resolved("Download recovery key (.txt)", cx), Variant::Outline, Some(if pending { "product/LoaderCircleIcon.svg" } else { "product/Download01Icon.svg" }), !pending)
                         .when(!pending, |view| {
                             view.on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(key) = this.setup.as_ref().and_then(|setup| setup.key.clone()) {
@@ -1439,12 +1456,14 @@ impl SyncView {
                         .text_color(colors.muted_foreground)
                         .child(i18n::t("Enter your saved recovery key when another approved device is unavailable.", cx)),
                 )
-                .child(
+                .child(i18n::locale_scope(
+                    "locale:recovery-key",
+                    i18n::SOURCE_LOCALE,
                     field(&setup.input, colors)
                         .bg(colors.background)
                         .font_family(monospace_font(cx))
                         .text_xs(),
-                )
+                ))
         } else {
             let cancel = i18n::t_resolved("Cancel", cx);
             div()
@@ -1453,7 +1472,7 @@ impl SyncView {
                 .child(
                     pill(
                         "create-recovery-key",
-                        i18n::t("Create a recovery key", cx),
+                        i18n::t_resolved("Create a recovery key", cx),
                         Variant::Primary,
                         pending.then_some("product/LoaderCircleIcon.svg"),
                         !pending,
@@ -1467,7 +1486,7 @@ impl SyncView {
                 .child(
                     pill(
                         "approve-from-another-device",
-                        i18n::t("Approve from another device", cx),
+                        i18n::t_resolved("Approve from another device", cx),
                         Variant::Outline,
                         None,
                         !pending,
@@ -1481,7 +1500,7 @@ impl SyncView {
                 .child(
                     pill(
                         "use-existing-key",
-                        i18n::t("Use an existing key", cx),
+                        i18n::t_resolved("Use an existing key", cx),
                         Variant::Outline,
                         None,
                         !pending,
@@ -1526,7 +1545,7 @@ impl SyncView {
                 .child(
                     pill(
                         "setup-back",
-                        i18n::t(if importing { "Back" } else { "Cancel" }, cx),
+                        i18n::t_resolved(if importing { "Back" } else { "Cancel" }, cx),
                         Variant::Ghost,
                         None,
                         !pending,
@@ -1549,7 +1568,7 @@ impl SyncView {
                 .child(
                     pill(
                         "setup-confirm",
-                        i18n::t(
+                        i18n::t_resolved(
                             if importing {
                                 "Unlock sync"
                             } else {
@@ -1570,6 +1589,7 @@ impl SyncView {
             window,
             div()
                 .id("e2ee-setup")
+                .a11y_dialog_language(title.text, title.locale)
                 .w(px(320.))
                 .rounded(radius::XL)
                 .overflow_hidden()
@@ -1608,7 +1628,7 @@ impl SyncView {
                                 .text_size(px(13.))
                                 .line_height(px(20.))
                                 .font(crate::ui::theme::heading_font())
-                                .child(i18n::t("Protect cloud sync", cx)),
+                                .child(title.text),
                         )
                         .child(
                             div()
@@ -1717,7 +1737,7 @@ fn health(state: &SyncState, locale: &'static str, colors: &Theme) -> Option<Div
 }
 
 fn plain_dialog(
-    title: &'static str,
+    title: i18n::LocalizedText,
     description: &'static str,
     body: AnyElement,
     footer: Vec<AnyElement>,
@@ -1728,6 +1748,7 @@ fn plain_dialog(
         window,
         div()
             .id("sync-dialog")
+            .a11y_dialog_language(title.text, title.locale)
             .w(px(384.))
             .p_6()
             .flex()
@@ -1749,7 +1770,7 @@ fn plain_dialog(
                             .text_lg()
                             .line_height(px(28.))
                             .font(crate::ui::theme::heading_font())
-                            .child(title),
+                            .child(title.text),
                     )
                     .child(
                         div()
@@ -1791,10 +1812,15 @@ impl Render for SyncView {
         let status = self.status_section(&colors, cx);
         let devices = self.devices_section(&colors, cx);
         let dialog = self.dialogs(window, &colors, cx);
-        page.children(managed)
-            .child(status)
-            .children(self.note_homes.clone())
-            .child(devices)
+        div()
+            .child(
+                page.id("sync-page")
+                    .when(dialog.is_some(), Accessible::a11y_hidden)
+                    .children(managed)
+                    .child(status)
+                    .children(self.note_homes.clone())
+                    .child(devices),
+            )
             .children(dialog)
             .into_any_element()
     }

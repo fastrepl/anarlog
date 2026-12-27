@@ -2391,6 +2391,12 @@ mod tests {
                 .find(|node| node.role() == Role::ComboBox && node.value() == Some(personal.text))
                 .unwrap();
             assert_eq!(picker.effective_language(), Some(personal.locale));
+            assert_eq!(
+                picker.label(),
+                i18n::t_resolved_for(locale, "New notes").text
+            );
+            let sync_now = tree.find(Role::Button, i18n::t_resolved_for(locale, "Sync now").text);
+            assert!(sync_now.disabled());
             window.press(picker.id);
             assert_eq!(
                 window

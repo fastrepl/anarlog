@@ -348,6 +348,7 @@ impl NoteHomesView {
             true,
             self.picker(
                 Menu::Calendar(calendar.id.clone()),
+                calendar.name.to_string(),
                 calendar.home,
                 Some("Same as account"),
                 window,
@@ -372,6 +373,7 @@ impl NoteHomesView {
     fn picker(
         &self,
         menu: Menu,
+        name: impl Into<SharedString>,
         current: Option<Home>,
         unset: Option<&'static str>,
         window: &mut Window,
@@ -398,6 +400,7 @@ impl NoteHomesView {
             .w(px(controls::CONTROL_WIDTH))
             .child(
                 controls::select_trigger(id.clone(), Some(label.text.into()), "", true, &colors)
+                    .aria_label(name)
                     .aria_expanded(open)
                     .a11y_language(label.locale)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -485,7 +488,14 @@ impl Render for NoteHomesView {
                         cx,
                     )),
                     true,
-                    self.picker(Menu::Default, Some(settings.default), None, window, cx),
+                    self.picker(
+                        Menu::Default,
+                        new_notes.text,
+                        Some(settings.default),
+                        None,
+                        window,
+                        cx,
+                    ),
                     &colors,
                 )
                 .a11y_language(new_notes.locale),
@@ -517,6 +527,7 @@ impl Render for NoteHomesView {
                             true,
                             self.picker(
                                 Menu::Account(account.key.clone()),
+                                account.label.to_string(),
                                 account.home,
                                 Some("Same as new notes"),
                                 window,
@@ -578,6 +589,7 @@ impl Render for NoteHomesView {
                                     true,
                                     self.picker(
                                         Menu::Folder(folder.path.clone()),
+                                        folder.path.to_string(),
                                         folder.home,
                                         Some(if folder.path.contains('/') {
                                             "Same as parent folder"

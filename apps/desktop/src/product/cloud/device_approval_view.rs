@@ -15,11 +15,14 @@ use super::{
         UNVERIFIED_DEVICE,
     },
     sync_view::grouped,
-    teams_view::{Variant, button, spinner},
+    teams_view::{Variant, spinner},
 };
 use crate::{
     application::toasts,
-    ui::theme::{Theme, monospace_font, radius, theme},
+    ui::{
+        components::Button,
+        theme::{Theme, monospace_font, radius, theme},
+    },
     workspace::resource_list as list,
 };
 
@@ -298,7 +301,10 @@ impl Render for DeviceApproval {
                       variant: Variant,
                       act: fn(&mut Self, &mut Context<Self>),
                       cx: &mut Context<Self>| {
-            button(id, label, variant, false, None, !pending, &colors)
+            Button::new(id, variant, &colors)
+                .large()
+                .child(label)
+                .disabled(pending)
                 .when(!pending, |view| {
                     view.on_click(cx.listener(move |this, _, _, cx| act(this, cx)))
                 })
