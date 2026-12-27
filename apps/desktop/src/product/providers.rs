@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use anlg_db_execute::TransactionStatement;
 use desktop_runtime::{CancellationToken, Result, ServiceError};
 use gpui::{
-    ClipboardItem, Context, Div, Entity, Focusable, FontWeight, Render, SharedString, Stateful,
-    Subscription, Window, div, prelude::*, px,
+    ClipboardItem, Context, Div, Entity, FocusHandle, Focusable, FontWeight, Render, SharedString,
+    Stateful, Subscription, Window, div, prelude::*, px,
 };
 use serde_json::{Value, json};
 
@@ -21,6 +21,7 @@ use crate::{
         input::{InputEvent, TextInput},
         theme::{Theme, monospace_font, radius, theme},
     },
+    workspace::resource_list::scroll_into_view,
 };
 
 use super::{
@@ -804,6 +805,8 @@ pub struct ProviderView {
     saved_from_catalog: std::collections::HashMap<(ProviderKind, String), bool>,
     queued: bool,
     model: Entity<TextInput>,
+    pub(super) model_focus: FocusHandle,
+    pub(super) reveal_model: Option<gpui::ScrollHandle>,
     picker_search: Entity<TextInput>,
     search: Entity<TextInput>,
     picker_scroll: gpui::ScrollHandle,
@@ -932,6 +935,7 @@ impl ProviderView {
                 .inline()
                 .label(crate::i18n::t("Model", cx))
         });
+        model.focus_handle(cx).tab_stop(true);
         let picker_search =
             cx.new(|cx| TextInput::new(crate::i18n::t("Search models", cx), cx).inline());
         let search = cx.new(|cx| {
@@ -1060,6 +1064,8 @@ impl ProviderView {
             saved_from_catalog: std::collections::HashMap::new(),
             queued: false,
             model,
+            model_focus: cx.focus_handle().tab_stop(true),
+            reveal_model: None,
             picker_search,
             search,
             picker_scroll: gpui::ScrollHandle::new(),
@@ -5852,6 +5858,15 @@ impl ProviderView {
         cx.notify();
     }
 
+    pub(super) fn leave_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.model_menu {
+            self.model_menu = false;
+            self.effort_for = None;
+            self.model_focus.focus(window, cx);
+            cx.notify();
+        }
+    }
+
     fn draft_provider(&mut self, provider: &'static str) {
         let saved_provider = self.current("provider");
         let saved = self.current("model");
@@ -5941,12 +5956,14 @@ impl ProviderView {
     }
 
     fn model_trigger(
-        &self,
+        &mut self,
         provider: &str,
         colors: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        let reveal = self.reveal_model.take();
+        let view = cx.entity_id();
         let locked = self.model_locked();
         let info = catalog(self.kind).iter().find(|info| info.id == provider);
         let current = self.model.read(cx).buffer.text.clone();
@@ -5956,6 +5973,13 @@ impl ProviderView {
                 pill(colors)
                     .h(px(32.))
                     .gap_2()
+                    .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                        if event.keystroke.key == "escape" && this.operation.is_none() {
+                            this.restore_choice(cx);
+                            cx.stop_propagation();
+                            cx.notify();
+                        }
+                    }))
                     .when_some(info, |view, info| {
                         view.child(provider_logo(info, 14., colors))
                     })
@@ -5974,19 +5998,26 @@ impl ProviderView {
                             .id("model-presets")
                             .debug_selector(|| "model-presets".into())
                             .a11y_button("Choose from model list")
+                            .tab_index(0)
+                            .focus_visible(|style| style.bg(colors.accent))
                             .cursor_pointer()
                             .px_1()
+                            .rounded(radius::MD)
                             .text_xs()
                             .text_color(colors.muted_foreground)
                             .hover(|style| style.text_color(colors.foreground))
                             .child("List")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.manual_model = false;
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.restore_choice(cx);
+                                this.model_focus.focus(window, cx);
                                 this.model_menu = false;
                                 this.toggle_picker(cx);
                             })),
                     ),
             );
+        }
+        if self.model.focus_handle(cx).is_focused(window) {
+            self.model_focus.focus(window, cx);
         }
         let models = self.models(provider, cx);
         let own_file =
@@ -6046,6 +6077,7 @@ impl ProviderView {
                         cx.listener(|this, _, _, cx| this.choose_model_file(cx)),
                     )),
                 )
+                .track_focus(&self.model_focus)
                 .debug_selector(|| "model-file".into()),
             )
         });
@@ -6080,10 +6112,20 @@ impl ProviderView {
             .font_weight(crate::ui::theme::MEDIUM)
             .when(!enabled, |view| view.opacity(0.5))
             .when(enabled, |view| {
-                view.cursor_pointer()
+                view.track_focus(&self.model_focus)
+                    .cursor_pointer()
                     .hover(|style| style.bg(colors.accent))
+                    .focus_visible(|style| style.bg(colors.accent).border_color(colors.ring))
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_picker(cx)))
             })
+            .children(reveal.map(|scroll| {
+                div()
+                    .absolute()
+                    .top(px(-48.))
+                    .bottom_0()
+                    .w_full()
+                    .child(scroll_into_view(scroll, move |cx| cx.notify(view)))
+            }))
             .when_some(info, |view, info| {
                 view.child(provider_logo(info, 14., colors))
             })
@@ -6206,7 +6248,7 @@ impl ProviderView {
         let paid = super::account::is_paid(cx);
         self.picker_groups(cx)
             .into_iter()
-            .flat_map(|(info, models, _)| {
+            .flat_map(|(info, models, manual)| {
                 let locked = self.kind == ProviderKind::Llm && info.id == "anarlog" && !paid;
                 models
                     .into_iter()
@@ -6214,6 +6256,7 @@ impl ProviderView {
                         !locked && (disabled.is_none() || self.downloads_on_pick(info.id, model))
                     })
                     .map(move |(model, ..)| (info.id, model))
+                    .chain(manual.then(|| (info.id, String::new())))
             })
             .collect()
     }
@@ -6226,12 +6269,13 @@ impl ProviderView {
             .clone()
             .filter(|active| options.contains(active))
             .or_else(|| {
-                options
-                    .iter()
+                let mut models = options.iter().filter(|(_, id)| !id.is_empty());
+                models
+                    .clone()
                     .find(|(provider, id)| *provider == current && *id == model)
+                    .or_else(|| models.next())
                     .cloned()
             })
-            .or_else(|| options.first().cloned())
     }
 
     fn effort_active(
@@ -6292,13 +6336,26 @@ impl ProviderView {
         cx.notify();
     }
 
-    fn picker_key(&mut self, event: &gpui::KeyDownEvent, cx: &mut Context<Self>) {
+    fn picker_key(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let searching = !self.picker_search.read(cx).buffer.text.is_empty();
         match event.keystroke.key.as_str() {
             "down" => self.move_picker_highlight(1, cx),
             "up" => self.move_picker_highlight(-1, cx),
+            "enter" if self.effort_for.is_none() => match self.picker_active(cx) {
+                Some((provider, model)) if model.is_empty() => {
+                    self.enter_model_id(provider, window, cx)
+                }
+                _ => return,
+            },
             "right" if self.effort_for.is_none() && !searching => match self.picker_active(cx) {
-                Some((provider, model)) if !self.model_efforts(provider, &model).is_empty() => {
+                Some((provider, model))
+                    if !model.is_empty() && !self.model_efforts(provider, &model).is_empty() =>
+                {
                     self.open_effort(provider, model, cx)
                 }
                 _ => return,
@@ -6489,6 +6546,12 @@ impl ProviderView {
                 );
             }
             if manual {
+                let active = highlighted
+                    .as_ref()
+                    .is_some_and(|(id, model)| *id == provider && model.is_empty());
+                if active {
+                    highlighted_index = Some(items.len());
+                }
                 items.push(
                     div()
                         .id(SharedString::from(format!("model-custom-{provider}")))
@@ -6503,6 +6566,9 @@ impl ProviderView {
                         .rounded(radius::LG)
                         .text_sm()
                         .text_color(colors.muted_foreground)
+                        .when(active, |view| {
+                            view.bg(colors.accent).text_color(colors.foreground)
+                        })
                         .cursor_pointer()
                         .hover(|style| style.bg(colors.accent).text_color(colors.foreground))
                         .child(crate::i18n::t("Enter a model ID…", cx))
@@ -6629,7 +6695,7 @@ impl ProviderView {
             .mt_1()
             .w(px(if show_rail { 360. } else { 320. }))
             .max_w(window.viewport_size().width - px(32.))
-            .max_h(px(352.))
+            .max_h(px(352.).min(window.viewport_size().height - px(20.)))
             .flex()
             .items_stretch()
             .overflow_hidden()
@@ -6640,9 +6706,7 @@ impl ProviderView {
             .text_color(colors.popover_foreground)
             .shadow_md()
             .occlude()
-            .capture_key_down(
-                cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| this.picker_key(event, cx)),
-            )
+            .capture_key_down(cx.listener(Self::picker_key))
             .children(rail)
             .child(
                 div()
@@ -6810,6 +6874,7 @@ impl Render for ProviderView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme(window);
         let provider = self.provider();
+        let trigger = self.model_trigger(&provider, &colors, window, cx);
         let reauth_banner = (self.kind == ProviderKind::Llm)
             .then(|| subscription_info(&provider))
             .flatten()
@@ -6862,7 +6927,6 @@ impl Render for ProviderView {
             Vec::new()
         };
         let no_match = !query.is_empty() && key_rows.is_empty() && subscription_rows.is_empty();
-        let trigger = self.model_trigger(&provider, &colors, window, cx);
         let section =
             |title: &'static str, detail: Option<&'static str>, cx: &mut Context<Self>| {
                 div()
@@ -9149,6 +9213,12 @@ mod tests {
             Some(("openai", "gpt-synthetic".to_owned()))
         );
         cx.simulate_keystrokes("down");
+        assert_eq!(
+            view.read_with(cx, |view, cx| view.picker_active(cx)),
+            Some(("openai", String::new())),
+            "the row that takes a model ID"
+        );
+        cx.simulate_keystrokes("down");
         let next = view
             .read_with(cx, |view, cx| view.picker_active(cx))
             .unwrap();
@@ -9160,7 +9230,7 @@ mod tests {
         );
         cx.simulate_keystrokes("left");
         assert_eq!(view.read_with(cx, |view, _| view.effort_for.clone()), None);
-        cx.simulate_keystrokes("up");
+        cx.simulate_keystrokes("up up");
         assert_eq!(
             view.read_with(cx, |view, cx| view.picker_active(cx)),
             Some(("openai", "gpt-synthetic".to_owned()))
