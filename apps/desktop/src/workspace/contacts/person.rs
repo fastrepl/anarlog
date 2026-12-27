@@ -15,6 +15,7 @@ use crate::ui::{
     components::{BUTTON_HEIGHT, Button, ButtonVariant, floating},
     input::{InputEvent, TextInput},
     theme::{Theme, radius, theme},
+    wrapped_text::wrapped_text,
 };
 
 const FIELDS: [(Field, &str, &str); 6] = [
@@ -470,6 +471,7 @@ impl Contacts {
             let enrich = (!own_card).then(|| self.enrich(&human, colors, cx).into_any_element());
             div()
                 .mb_2()
+                .min_w_0()
                 .flex()
                 .flex_wrap()
                 .gap_1()
@@ -585,9 +587,17 @@ impl Contacts {
                 None => field_row(None, colors).child(
                     div().flex_auto().min_w(FIELD_MIN_WIDTH).flex().child(
                         Button::new("add-email", ButtonVariant::Muted, &colors)
-                            .label(add_email.text)
+                            .debug_selector(|| "add-email".into())
+                            .a11y_button(add_email.text)
                             .a11y_language(add_email.locale)
                             .ml(px(-12.))
+                            .h_auto()
+                            .min_h(BUTTON_HEIGHT)
+                            .min_w_0()
+                            .flex_shrink_1()
+                            .py_1()
+                            .whitespace_normal()
+                            .child(div().min_w_0().child(wrapped_text(add_email.text)))
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.add_email(window, cx)),
                             ),
@@ -1235,6 +1245,7 @@ ButtonVariant::Primary,
             .id("enrich-contact")
             .debug_selector(|| "enrich-contact".into())
             .relative()
+            .min_w_0()
             .flex()
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 this.prompt = *hovered && prompt;
@@ -1246,7 +1257,9 @@ ButtonVariant::Primary,
                     .a11y_button(crate::i18n::t("Enrich contact from CRM", cx))
                     .a11y_disabled(!enabled)
                     .group("enrich-contact-button")
-.h(BUTTON_HEIGHT)
+.min_h(BUTTON_HEIGHT)
+                    .min_w_0()
+                    .py_1()
                     .px_3()
                     .rounded(radius::FULL)
                     .flex()
@@ -1273,13 +1286,14 @@ ButtonVariant::Primary,
                         svg()
                             .path("chat/SparkleIcon.svg")
                             .size(px(16.))
+                            .flex_shrink_0()
                             .text_color(colors.muted_foreground)
                             .group_hover("enrich-contact-button", |style| {
                                 style.text_color(foreground)
                             })
                             .into_any_element()
                     })
-                    .child(crate::i18n::t("Enrich", cx)),
+                    .child(div().min_w_0().child(wrapped_text(crate::i18n::t("Enrich", cx)))),
             )
             .when(self.prompt, |view| {
                 view.child(dropdown(
@@ -1871,7 +1885,14 @@ mod tests {
                 page.notes_menu = true;
             })
         });
-        for width in [218., 291., 500.] {
+        for (locale, width) in [
+            ("el", 218.),
+            ("el", 291.),
+            ("el", 500.),
+            ("is", 200.),
+            ("ru", 200.),
+        ] {
+            cx.update(|_, cx| crate::i18n::set_locale(locale, cx));
             cx.simulate_resize(gpui::size(px(width), px(1200.)));
             cx.update(|window, cx| window.draw(cx).clear(cx));
             let identity = cx.debug_bounds("contact-identity").unwrap();
@@ -1880,16 +1901,17 @@ mod tests {
                 "enrich-contact",
                 "contact-options",
                 "company-trigger",
+                "add-email",
                 "related-sort-menu",
             ] {
                 let bounds = cx.debug_bounds(part).unwrap();
                 assert!(
                     bounds.left() >= px(0.) && bounds.right() <= px(width),
-                    "{part} at {width}: {bounds:?}"
+                    "{part} in {locale} at {width}: {bounds:?}"
                 );
                 assert!(
                     !bounds.intersects(&identity),
-                    "{part} at {width}: {bounds:?} covers {identity:?}"
+                    "{part} in {locale} at {width}: {bounds:?} covers {identity:?}"
                 );
             }
             let newest = cx.update(|window, cx| {
@@ -1903,7 +1925,7 @@ mod tests {
             let menu = cx.debug_bounds("related-sort-menu").unwrap();
             assert!(
                 menu.size.width >= newest + px(44.),
-                "{width}: {menu:?} cuts a {newest:?} label"
+                "{locale} at {width}: {menu:?} cuts a {newest:?} label"
             );
         }
     }
