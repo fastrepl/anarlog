@@ -2663,12 +2663,13 @@ mod tests {
                 front.deadline.is_some()
             })
         };
-        let left_after = |seconds, cx: &mut gpui::VisualTestContext| {
+        let finish = |cx: &mut gpui::VisualTestContext| {
             let toasts = host.read_with(cx, |host, _| host.toasts.clone());
             toasts.update(cx, |toasts, cx| {
-                let now = Instant::now() + Duration::from_secs(seconds);
-                toasts.expire(now);
-                toasts.expire(now + EXIT);
+                let front = toasts.items.last().unwrap();
+                let end = front.leaving.or(front.deadline).unwrap();
+                toasts.expire(end);
+                toasts.expire(end + EXIT);
                 cx.notify();
                 toasts.items.len()
             })
@@ -2696,9 +2697,9 @@ mod tests {
         settle(corner, cx);
         assert!(!runs(cx), "another toast waits");
         cx.update(|_, cx| dismiss("other", cx));
-        assert_eq!(left_after(1, cx), 1);
+        assert_eq!(finish(cx), 1);
         assert!(runs(cx), "the notice alone again");
-        assert_eq!(left_after(700, cx), 0, "the notice closes");
+        assert_eq!(finish(cx), 0, "the notice closes");
 
         settle(away, cx);
         cx.update(|_, cx| show(notice(), cx));
