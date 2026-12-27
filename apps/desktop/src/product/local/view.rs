@@ -677,7 +677,7 @@ impl Render for LocalSettingsView {
                                 cx.listener(|this, _, _, cx| this.drop_model_draft(cx)),
                             )),
                         )
-                        .a11y_language(cancel.locale),
+                        .a11y_disabled_language(busy, cancel.locale),
                     );
                 }
                 view = view.child(line);
