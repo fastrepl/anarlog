@@ -170,5 +170,5 @@ const useStyles = createStyleHook((Colors) => ({
     color: Colors.muted,
     paddingVertical: Spacing.md,
   },
-  error: { ...Typography.caption, color: Colors.destructive },
+  error: { ...Typography.caption, color: Colors.alertForeground },
 }));

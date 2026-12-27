@@ -250,7 +250,7 @@ const useStyles = createStyleHook((Colors) => ({
   summaryText: { ...Typography.body, color: Colors.ink },
   summaryError: {
     ...Typography.caption,
-    color: Colors.accent,
+    color: Colors.alertForeground,
     marginTop: Spacing.sm,
   },
 }));
