@@ -4163,6 +4163,12 @@ msgstr "Заштити ја синхронизацијата во облак"
 msgid "provided by {0}"
 msgstr "обезбедено од {0}"
 
+msgid "Provider returned HTTP {status}."
+msgstr "Давателот врати грешка (HTTP {status})."
+
+msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
+msgstr "Давателот врати грешка (HTTP {status}). Поврзете го {provider} повторно во Поставки → Модели со ВИ."
+
 #: src/session-sharing/general-access.tsx
 msgid "Public on the web"
 msgstr "Јавно на интернет"

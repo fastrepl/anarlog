@@ -4163,6 +4163,12 @@ msgstr "Защита на синхронизирането в облака"
 msgid "provided by {0}"
 msgstr "предоставен от {0}"
 
+msgid "Provider returned HTTP {status}."
+msgstr "Доставчикът върна грешка (HTTP {status})."
+
+msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
+msgstr "Доставчикът върна грешка (HTTP {status}). Свържете отново {provider} в „Настройки“ → „AI модели“."
+
 #: src/session-sharing/general-access.tsx
 msgid "Public on the web"
 msgstr "Публично в интернет"

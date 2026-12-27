@@ -4163,6 +4163,12 @@ msgstr "Zaščitite sinhronizacijo v oblaku"
 msgid "provided by {0}"
 msgstr "paket zagotavlja {0}"
 
+msgid "Provider returned HTTP {status}."
+msgstr "Ponudnik je vrnil napako (HTTP {status})."
+
+msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
+msgstr "Ponudnik je vrnil napako (HTTP {status}). Znova povežite {provider} v Nastavitvah → Inteligenca."
+
 #: src/session-sharing/general-access.tsx
 msgid "Public on the web"
 msgstr "Javno v spletu"

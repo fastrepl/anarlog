@@ -4155,6 +4155,12 @@ msgstr "Zaštiti sinkronizaciju s oblakom"
 msgid "provided by {0}"
 msgstr "omogućuje: {0}"
 
+msgid "Provider returned HTTP {status}."
+msgstr "Pružatelj je vratio pogrešku (HTTP {status})."
+
+msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
+msgstr "Pružatelj je vratio pogrešku (HTTP {status}). Ponovno povežite {provider} u odjeljku Postavke → AI modeli."
+
 #: src/session-sharing/general-access.tsx
 msgid "Public on the web"
 msgstr "Javno na webu"
