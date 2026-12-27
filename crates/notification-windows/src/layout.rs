@@ -198,6 +198,24 @@ impl NotificationLayout {
         self
     }
 
+    pub fn fit_text(mut self, title_height: i32, message_height: impl Fn(Rect) -> i32) -> Self {
+        let title_growth = (title_height - self.title.height).max(0);
+        self.title.height += title_growth;
+        self.message.y += title_growth;
+        if message_height(self.message) > self.message.height {
+            let below_action = self.action.map_or(0, Rect::bottom) + self.scale(4);
+            self.message.y = self.message.y.max(below_action);
+            self.message.width = self.width - self.scale(12) - self.message.x;
+            self.message.height = self.message.height.max(message_height(self.message));
+        }
+        let growth = (self.message.bottom() + self.scale(12) - self.height).max(0);
+        self.height += growth;
+        if let Some(progress) = &mut self.progress {
+            progress.y += growth;
+        }
+        self
+    }
+
     pub fn scale(&self, value: i32) -> i32 {
         ((i64::from(value) * i64::from(self.dpi) + 48) / 96) as i32
     }
@@ -471,6 +489,39 @@ mod tests {
             layout.action_hit(&notification, 640, 60),
             HitTarget::Options
         );
+    }
+
+    #[test]
+    fn long_countdowns_grow_below_the_action_without_moving_it() {
+        let notification = compact_notification();
+        for dpi in [96, 144, 192] {
+            let compact = NotificationLayout::compact(&notification).at_dpi(dpi);
+            let line = compact.message.height;
+            let text_width = compact.message.width * 2;
+            let layout = compact.clone().fit_text(compact.title.height * 2, |rect| {
+                line * (text_width + rect.width - 1).div_euclid(rect.width)
+            });
+            let action = layout.action.unwrap();
+            let progress = layout.progress.unwrap();
+            assert_eq!(Some(action), compact.action);
+            assert!(layout.title.bottom() <= layout.message.y);
+            assert!(action.bottom() <= layout.message.y);
+            assert_eq!(layout.message.height, line * 2);
+            assert!(layout.message.right() <= layout.width);
+            assert!(layout.message.bottom() <= progress.y);
+            assert!(progress.bottom() <= layout.height);
+            assert_eq!(
+                layout.hit_test(action.x, action.bottom() - 1),
+                HitTarget::Action
+            );
+            assert_eq!(layout.hit_test(action.x, layout.message.y), HitTarget::Body);
+
+            let short = compact
+                .clone()
+                .fit_text(compact.title.height, |_| compact.message.height);
+            assert_eq!(short.height, compact.height);
+            assert_eq!(short.message, compact.message);
+        }
     }
 
     #[test]

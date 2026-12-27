@@ -647,7 +647,7 @@ impl NotificationManager {
     }
 
     fn position_window(&self, window: &Window, height: i32) {
-        if let Some((x, y)) = overlay_origin(self.occupied_height()) {
+        if let Some((x, y)) = overlay_origin(window, self.occupied_height()) {
             window.move_(x, y);
         }
         let _ = height;
@@ -671,7 +671,7 @@ impl NotificationManager {
             .filter_map(|(key, instance)| {
                 let height =
                     NotificationInstance::content_height(&instance.payload, instance.is_expanded);
-                let (x, y) = overlay_origin(occupied)?;
+                let (x, y) = overlay_origin(&instance.window, occupied)?;
                 occupied += height + NOTIFICATION_SPACING;
                 Some((key.clone(), x, y))
             })
@@ -746,11 +746,12 @@ enum DismissReason {
     Superseded,
 }
 
-fn overlay_origin(occupied: i32) -> Option<(i32, i32)> {
+fn overlay_origin(window: &Window, occupied: i32) -> Option<(i32, i32)> {
     let monitor = gdk::Display::default()?.primary_monitor()?;
     let geometry = monitor.workarea();
+    let width = window.preferred_width().1.max(NOTIFICATION_WIDTH);
     Some((
-        geometry.x() + geometry.width() - NOTIFICATION_WIDTH - RIGHT_MARGIN,
+        (geometry.x() + geometry.width() - width - RIGHT_MARGIN).max(geometry.x()),
         geometry.y() + TOP_MARGIN + occupied,
     ))
 }
@@ -814,6 +815,7 @@ window.dark .notification-message {
 }
 .action-button {
     border-radius: 10px;
+    background-image: none;
     background-color: rgba(242, 242, 242, 0.9);
     border: 0.5px solid rgba(179, 179, 179, 0.5);
     color: rgba(26, 26, 26, 1.0);
