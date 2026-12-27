@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
 use gdk::prelude::*;
-use gtk::gdk::NotifyType;
+use gtk::gdk::{CrossingMode, NotifyType};
 use gtk::prelude::*;
 use gtk::{
     Align, Box as GtkBox, Button, CssProvider, EventBox, Image, Label, Menu, MenuButton, MenuItem,
@@ -112,26 +112,7 @@ impl NotificationInstance {
         overlay.add_overlay(&close_button);
         self.close_button = Some(close_button);
 
-        let hover_box = EventBox::new();
-        hover_box.set_visible_window(false);
-        hover_box.add(&overlay);
-        hover_box.add_events(gdk::EventMask::ENTER_NOTIFY_MASK | gdk::EventMask::LEAVE_NOTIFY_MASK);
-        let hover_key = self.key.clone();
-        hover_box.connect_enter_notify_event(move |_, event| {
-            if event.detail() != NotifyType::Inferior {
-                NotificationManager::set_hovered(&hover_key, true);
-            }
-            glib::Propagation::Proceed
-        });
-        let hover_key = self.key.clone();
-        hover_box.connect_leave_notify_event(move |_, event| {
-            if event.detail() != NotifyType::Inferior {
-                NotificationManager::set_hovered(&hover_key, false);
-            }
-            glib::Propagation::Proceed
-        });
-
-        self.window.add(&hover_box);
+        self.window.add(&overlay);
         self.window.show_all();
         if let Some(close_button) = &self.close_button {
             close_button.set_visible(self.is_hovered);
@@ -505,6 +486,18 @@ impl NotificationManager {
             window.style_context().add_class("dark");
         }
 
+        window.add_events(gdk::EventMask::ENTER_NOTIFY_MASK | gdk::EventMask::LEAVE_NOTIFY_MASK);
+        let hover_key = key.clone();
+        window.connect_enter_notify_event(move |_, event| {
+            NotificationManager::pointer_crossed(&hover_key, event, true);
+            glib::Propagation::Proceed
+        });
+        let hover_key = key.clone();
+        window.connect_leave_notify_event(move |_, event| {
+            NotificationManager::pointer_crossed(&hover_key, event, false);
+            glib::Propagation::Proceed
+        });
+
         let timeout = notification.timeout.filter(|timeout| !timeout.is_zero());
         let mut instance = NotificationInstance {
             key: key.clone(),
@@ -725,7 +718,10 @@ impl NotificationManager {
         });
     }
 
-    fn set_hovered(key: &str, hovered: bool) {
+    fn pointer_crossed(key: &str, event: &gdk::EventCrossing, hovered: bool) {
+        if event.detail() == NotifyType::Inferior || event.mode() == CrossingMode::StateChanged {
+            return;
+        }
         NOTIFICATION_MANAGER.with(|manager| {
             manager.borrow_mut().set_hover(key, hovered);
         });
