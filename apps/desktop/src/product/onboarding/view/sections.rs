@@ -22,7 +22,7 @@ use crate::{
             optional_completed_title, section,
         },
     },
-    ui::theme::{Theme, radius, system_font, theme},
+    ui::theme::{Theme, is_dark, radius, system_font, theme},
     workspace::{
         calendar,
         calendar_sidebar::{self, Provider},
@@ -1440,7 +1440,8 @@ impl OnboardingView {
 
 impl Render for OnboardingView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = theme(window);
+        let mut colors = theme(window);
+        colors.muted_foreground = rgb(if is_dark(window) { 0xb9ae9e } else { 0x6d6459 }).into();
         let muted = colors.muted_foreground;
         let description = self.final_description(&colors, cx);
         let permissions_description = (self.current == Step::Permissions).then(|| {

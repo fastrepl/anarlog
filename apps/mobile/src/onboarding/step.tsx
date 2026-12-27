@@ -99,7 +99,7 @@ const useStyles = createStyleHook((Colors) => ({
   },
   description: {
     ...Typography.body,
-    color: Colors.muted,
+    color: Colors.artDescription,
   },
   actions: {
     gap: Spacing.compact,
