@@ -4181,7 +4181,7 @@ msgstr "Opakovaný přepis se nezdařil"
 
 #: src/settings/general/notification.tsx
 msgid "Ready"
-msgstr "Připraveno"
+msgstr "Hotovo"
 
 #: src/settings/dictation.tsx
 msgid "Ready to dictate"
@@ -4745,7 +4745,7 @@ msgstr "Vyberte nebo napište mluvčího"
 
 #: src/settings/general/timezone.tsx
 msgid "Select timezone"
-msgstr "Vyberte časové pásmo"
+msgstr "Vyberte pásmo"
 
 #: src/session-sharing/delivery-panel.tsx
 msgid "Send"
@@ -5017,7 +5017,7 @@ msgstr "Pro přístup k soukromým repozitářům se přihlaste."
 #: src/settings/general/account.tsx
 #: src/settings/general/billing.tsx
 msgid "Sign in to Anarlog"
-msgstr "Přihlásit se do aplikace Anarlog"
+msgstr "Přihlásit se k účtu"
 
 #: src/imports/screen.tsx
 #: src/onboarding/calendar.tsx

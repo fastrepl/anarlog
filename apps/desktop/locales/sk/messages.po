@@ -4737,7 +4737,7 @@ msgstr "Vyberte alebo napíšte rečníka"
 
 #: src/settings/general/timezone.tsx
 msgid "Select timezone"
-msgstr "Vyberte časové pásmo"
+msgstr "Vyberte pásmo"
 
 #: src/session-sharing/delivery-panel.tsx
 msgid "Send"
@@ -5009,7 +5009,7 @@ msgstr "Na prístup k súkromným repozitárom sa prihláste."
 #: src/settings/general/account.tsx
 #: src/settings/general/billing.tsx
 msgid "Sign in to Anarlog"
-msgstr "Prihlásiť sa do aplikácie Anarlog"
+msgstr "Prihlásiť sa do účtu"
 
 #: src/imports/screen.tsx
 #: src/onboarding/calendar.tsx
