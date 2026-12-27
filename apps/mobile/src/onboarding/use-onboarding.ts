@@ -2,8 +2,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { captureOperationalError } from "@/lib/error-reporting";
 import {
+  onboardingProgressWrite,
   readOnboardingProgress,
-  saveOnboardingProgress,
 } from "@/onboarding/progress";
 
 const queryKey = ["onboarding-progress"];
@@ -18,7 +18,7 @@ export function useOnboarding() {
     staleTime: Infinity,
   });
   const save = useMutation({
-    mutationFn: saveOnboardingProgress,
+    ...onboardingProgressWrite,
     onMutate: async (next) => {
       await client.cancelQueries({ queryKey });
       client.setQueryData(queryKey, next);

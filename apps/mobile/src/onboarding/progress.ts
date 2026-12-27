@@ -10,9 +10,16 @@ export async function readOnboardingProgress(): Promise<OnboardingProgress> {
   return "started";
 }
 
-export async function saveOnboardingProgress(
+async function saveOnboardingProgress(
   progress: OnboardingProgress,
 ): Promise<void> {
   if (progress) await AsyncStorage.setItem(onboardingStorageKey, progress);
   else await AsyncStorage.removeItem(onboardingStorageKey);
 }
+
+export const onboardingProgressWrite = {
+  mutationFn: saveOnboardingProgress,
+  scope: { id: "onboarding-progress" },
+  retry: 2,
+  retryDelay: 250,
+};
