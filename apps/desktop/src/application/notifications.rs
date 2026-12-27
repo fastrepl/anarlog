@@ -825,7 +825,7 @@ impl ApplicationView {
         }
         if let Some((label, act)) = notice.action {
             if act == Act::WhatsNew {
-                toast = toast.keep_on_action();
+                toast = toast.keep_on_action().pinned();
             }
             let view = view.clone();
             let locale = crate::i18n::current_locale(cx);
