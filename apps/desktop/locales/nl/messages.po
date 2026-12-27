@@ -10361,6 +10361,46 @@ msgstr "Begonnen"
 msgid "Starting soon"
 msgstr "Begint binnenkort"
 
+#: src/workspace/templates_view.rs
+msgid "Auto summary format"
+msgstr "Indeling van automatische samenvatting"
+
+#: src/workspace/templates_view.rs
+msgid "Choose template icon"
+msgstr "Pictogram van sjabloon kiezen"
+
+#: src/workspace/templates_view.rs
+msgid "Favorite template"
+msgstr "Sjabloon toevoegen aan favorieten"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} actions"
+msgstr "Acties voor sectie {0}"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} content"
+msgstr "Inhoud van sectie {0}"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} title"
+msgstr "Titel van sectie {0}"
+
+#: src/workspace/templates_view.rs
+msgid "Sort templates"
+msgstr "Sjablonen sorteren"
+
+#: src/workspace/templates_view.rs
+msgid "Template actions"
+msgstr "Sjabloonacties"
+
+#: src/workspace/templates_view.rs
+msgid "Unfavorite template"
+msgstr "Sjabloon verwijderen uit favorieten"
+
+#: src/workspace/icon_picker.rs
+msgid "Choose custom color"
+msgstr "Eigen kleur kiezen"
+
 #: src/product/onboarding/view/sections.rs
 msgid "System Audio"
 msgstr "Systeemaudio"

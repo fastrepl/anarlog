@@ -6037,7 +6037,7 @@ impl ProviderView {
             crate::i18n::locale_scope(
                 "locale:model-file",
                 label.locale,
-                controls::outline_button(
+                controls::wrapping_button(
                     "model-file",
                     label.text,
                     self.operation.is_none(),
@@ -6122,7 +6122,9 @@ impl ProviderView {
         let picker = open.then(|| self.model_picker(colors, window, cx));
         div()
             .min_w_0()
+            .max_w_full()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap_2()
             .children(choose_file)
@@ -6901,12 +6903,15 @@ impl Render for ProviderView {
                                 .px_4()
                                 .py_3()
                                 .flex()
+                                .flex_wrap()
                                 .items_center()
                                 .justify_between()
-                                .gap_4()
+                                .gap_x_4()
+                                .gap_y_2()
                                 .child(
                                     div()
-                                        .flex_shrink_0()
+                                        .flex_1()
+                                        .min_w(px(128.))
                                         .flex()
                                         .flex_col()
                                         .gap(px(2.))
@@ -9041,6 +9046,43 @@ mod tests {
             })
         });
         assert_eq!(fixture.setting("current_llm_model").unwrap(), long_b);
+        drop(view);
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn narrow_settings_give_the_default_model_its_own_line(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        seed(
+            &fixture,
+            vec![
+                ("current_stt_provider", json!("custom")),
+                (
+                    "current_stt_model",
+                    json!("team-whisper-large-v3-turbo-swedish-2026-12-01"),
+                ),
+                ("current_llm_provider", json!("custom")),
+                (
+                    "current_llm_model",
+                    json!("team-responses-reasoning-high-2026-12-01"),
+                ),
+            ],
+        );
+        cx.update(crate::ui::theme::UiFonts::init);
+        let services = fixture.services.clone();
+        let (view, cx) = cx.add_window_view(|_, cx| ProviderView::new(services, cx));
+        cx.simulate_resize(gpui::size(px(240.), px(2000.)));
+        crate::test_support::wait_until(cx.executor(), "the saved models", || {
+            view.read_with(cx, |view, _| view.snapshot.is_some())
+        });
+        for kind in [ProviderKind::Stt, ProviderKind::Llm] {
+            view.update(cx, |view, cx| view.select_kind(kind, cx));
+            draw_until(cx, "model-select");
+            redraw(cx);
+            let select = cx.debug_bounds("model-select").unwrap();
+            assert!(select.size.width >= px(120.), "{:?}", select.size.width);
+            assert!(select.right() <= px(224.), "{:?}", select.right());
+        }
         drop(view);
         fixture.shutdown();
     }

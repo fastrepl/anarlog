@@ -10154,6 +10154,46 @@ msgstr "Hafinn"
 msgid "Starting soon"
 msgstr "Hefst fljótlega"
 
+#: src/workspace/templates_view.rs
+msgid "Auto summary format"
+msgstr "Snið sjálfvirkrar samantektar"
+
+#: src/workspace/templates_view.rs
+msgid "Choose template icon"
+msgstr "Velja tákn sniðmáts"
+
+#: src/workspace/templates_view.rs
+msgid "Favorite template"
+msgstr "Setja sniðmát í uppáhald"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} actions"
+msgstr "Aðgerðir fyrir hluta {0}"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} content"
+msgstr "Efni hluta {0}"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} title"
+msgstr "Titill hluta {0}"
+
+#: src/workspace/templates_view.rs
+msgid "Sort templates"
+msgstr "Raða sniðmátum"
+
+#: src/workspace/templates_view.rs
+msgid "Template actions"
+msgstr "Aðgerðir sniðmáts"
+
+#: src/workspace/templates_view.rs
+msgid "Unfavorite template"
+msgstr "Taka sniðmát úr uppáhaldi"
+
+#: src/workspace/icon_picker.rs
+msgid "Choose custom color"
+msgstr "Velja eigin lit"
+
 #: src/application/lifecycle.rs
 msgid "Stop and Quit"
 msgstr "Stöðva og hætta"

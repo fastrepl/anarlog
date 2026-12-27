@@ -10154,6 +10154,46 @@ msgstr "Har starta"
 msgid "Starting soon"
 msgstr "Startar snart"
 
+#: src/workspace/templates_view.rs
+msgid "Auto summary format"
+msgstr "Format for automatisk samandrag"
+
+#: src/workspace/templates_view.rs
+msgid "Choose template icon"
+msgstr "Vel malikon"
+
+#: src/workspace/templates_view.rs
+msgid "Favorite template"
+msgstr "Legg til malen i favorittar"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} actions"
+msgstr "Handlingar for del {0}"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} content"
+msgstr "Innhald i del {0}"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} title"
+msgstr "Tittel på del {0}"
+
+#: src/workspace/templates_view.rs
+msgid "Sort templates"
+msgstr "Sorter malar"
+
+#: src/workspace/templates_view.rs
+msgid "Template actions"
+msgstr "Malhandlingar"
+
+#: src/workspace/templates_view.rs
+msgid "Unfavorite template"
+msgstr "Fjern malen frå favorittar"
+
+#: src/workspace/icon_picker.rs
+msgid "Choose custom color"
+msgstr "Vel eigen farge"
+
 #: src/application/lifecycle.rs
 msgid "Stop and Quit"
 msgstr "Stopp og avslutt"

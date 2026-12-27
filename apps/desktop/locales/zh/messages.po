@@ -6624,7 +6624,23 @@ msgstr "无法加载 Outlook 日历"
 
 #: src/templates/details.tsx
 msgid "Favorite template"
-msgstr "收藏的模板"
+msgstr "收藏模板"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} actions"
+msgstr "章节 {0} 的操作"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} content"
+msgstr "章节 {0} 的内容"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} title"
+msgstr "章节 {0} 的标题"
+
+#: src/workspace/templates_view.rs
+msgid "Sort templates"
+msgstr "对模板进行排序"
 
 #: src/settings/referrals.tsx
 msgid "Finish in your browser, then return to Anarlog."
@@ -7483,6 +7499,10 @@ msgstr "系统音频已启用"
 #: src/templates/template-form.tsx
 msgid "Template actions"
 msgstr "模板操作"
+
+#: src/workspace/templates_view.rs
+msgid "Unfavorite template"
+msgstr "取消收藏模板"
 
 #: src/settings/automations/index.tsx
 msgid "Test runs are not available yet."

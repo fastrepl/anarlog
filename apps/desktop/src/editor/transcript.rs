@@ -1823,6 +1823,8 @@ fn oklch(lightness: f64, chroma: f64, hue: f64) -> Hsla {
     rgb((red << 16) | (green << 8) | blue).into()
 }
 
+const COMPACT_RETRY_HEIGHT: Pixels = px(800.);
+
 fn status(
     colors: Theme,
     icon: gpui::AnyElement,
@@ -3166,18 +3168,61 @@ impl Render for TranscriptView {
                             ),
                     )
                     .into_any_element(),
-                    Screen::Retry => status(
-                        colors,
-                        svg()
+                    Screen::Retry => {
+                        let compact = window.viewport_size().height < COMPACT_RETRY_HEIGHT;
+                        let icon = svg()
                             .path("meeting/AlertCircleIcon.svg")
-                            .size(px(36.))
+                            .size(px(if compact { 20. } else { 36. }))
+                            .flex_none()
                             .text_color(colors.muted_foreground)
-                            .into_any_element(),
-                        crate::i18n::t(RETRY_TITLE, cx),
-                        crate::i18n::t(RETRY_DESCRIPTION, cx),
-                    )
-                    .child(div().mt_6().child(self.retry_button(colors, cx)))
-                    .into_any_element(),
+                            .into_any_element();
+                        let title = crate::i18n::t(RETRY_TITLE, cx);
+                        let description = crate::i18n::t(RETRY_DESCRIPTION, cx);
+                        let retry = self.retry_button(colors, cx);
+                        if compact {
+                            div()
+                                .size_full()
+                                .pt_2()
+                                .child(width(
+                                    div()
+                                        .px_2()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_2()
+                                                .child(icon)
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .text_base()
+                                                        .line_height(px(24.))
+                                                        .font_weight(crate::ui::theme::MEDIUM)
+                                                        .text_color(colors.foreground)
+                                                        .child(wrapped_text(title)),
+                                                )
+                                                .child(div().flex_none().child(retry)),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .line_height(px(22.75))
+                                                .text_color(colors.muted_foreground)
+                                                .child(wrapped_text(description)),
+                                        )
+                                        .into_any_element(),
+                                ))
+                                .into_any_element()
+                        } else {
+                            status(colors, icon, title, description)
+                                .child(div().mt_6().child(retry))
+                                .into_any_element()
+                        }
+                    }
                     Screen::Ready => unreachable!(),
                 };
                 if let Some(detached) = self.detached_drafts_panel(colors, cx) {

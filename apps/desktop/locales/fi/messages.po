@@ -10059,6 +10059,46 @@ msgstr "Alkanut"
 msgid "Starting soon"
 msgstr "Alkaa pian"
 
+#: src/workspace/templates_view.rs
+msgid "Auto summary format"
+msgstr "Automaattisen yhteenvedon muoto"
+
+#: src/workspace/templates_view.rs
+msgid "Choose template icon"
+msgstr "Valitse mallipohjan kuvake"
+
+#: src/workspace/templates_view.rs
+msgid "Favorite template"
+msgstr "Lisää mallipohja suosikkeihin"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} actions"
+msgstr "Osion {0} toiminnot"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} content"
+msgstr "Osion {0} sisältö"
+
+#: src/workspace/templates_view.rs
+msgid "Section {0} title"
+msgstr "Osion {0} otsikko"
+
+#: src/workspace/templates_view.rs
+msgid "Sort templates"
+msgstr "Lajittele mallipohjat"
+
+#: src/workspace/templates_view.rs
+msgid "Template actions"
+msgstr "Mallipohjan toiminnot"
+
+#: src/workspace/templates_view.rs
+msgid "Unfavorite template"
+msgstr "Poista mallipohja suosikeista"
+
+#: src/workspace/icon_picker.rs
+msgid "Choose custom color"
+msgstr "Valitse oma väri"
+
 #: src/application/lifecycle.rs
 msgid "Stop and Quit"
 msgstr "Lopeta äänitys ja sovellus"
