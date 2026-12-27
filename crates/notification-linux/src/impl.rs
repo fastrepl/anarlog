@@ -40,6 +40,7 @@ struct NotificationInstance {
     timeout_source: Option<glib::SourceId>,
     dismiss_timer: Option<DismissTimer>,
     is_hovered: bool,
+    parked_at: Option<(i32, i32)>,
     is_expanded: bool,
     message_label: Option<Label>,
     expanded_timer_label: Option<Label>,
@@ -105,6 +106,7 @@ impl NotificationInstance {
         close_button.set_halign(Align::Start);
         close_button.set_margin_start(6);
         close_button.set_margin_top(6);
+        close_button.set_opacity(f64::from(self.is_hovered));
         let close_key = self.key.clone();
         close_button.connect_clicked(move |_| {
             NotificationManager::dismiss_global(&close_key, DismissReason::User);
@@ -114,9 +116,6 @@ impl NotificationInstance {
 
         self.window.add(&overlay);
         self.window.show_all();
-        if let Some(close_button) = &self.close_button {
-            close_button.set_visible(self.is_hovered);
-        }
     }
 
     fn build_root(&mut self) -> GtkBox {
@@ -486,7 +485,11 @@ impl NotificationManager {
             window.style_context().add_class("dark");
         }
 
-        window.add_events(gdk::EventMask::ENTER_NOTIFY_MASK | gdk::EventMask::LEAVE_NOTIFY_MASK);
+        window.add_events(
+            gdk::EventMask::ENTER_NOTIFY_MASK
+                | gdk::EventMask::LEAVE_NOTIFY_MASK
+                | gdk::EventMask::POINTER_MOTION_MASK,
+        );
         let hover_key = key.clone();
         window.connect_enter_notify_event(move |_, event| {
             NotificationManager::pointer_crossed(&hover_key, event, true);
@@ -495,6 +498,13 @@ impl NotificationManager {
         let hover_key = key.clone();
         window.connect_leave_notify_event(move |_, event| {
             NotificationManager::pointer_crossed(&hover_key, event, false);
+            glib::Propagation::Proceed
+        });
+        let hover_key = key.clone();
+        window.connect_motion_notify_event(move |_, _| {
+            NOTIFICATION_MANAGER.with(|manager| {
+                manager.borrow_mut().pointer_moved(&hover_key);
+            });
             glib::Propagation::Proceed
         });
 
@@ -507,6 +517,7 @@ impl NotificationManager {
             timeout_source: None,
             dismiss_timer: timeout.map(DismissTimer::new),
             is_hovered: false,
+            parked_at: None,
             is_expanded: false,
             message_label: None,
             expanded_timer_label: None,
@@ -604,9 +615,14 @@ impl NotificationManager {
         }
         instance.is_hovered = hovered;
         if let Some(close_button) = &instance.close_button {
-            close_button.set_visible(hovered);
+            close_button.set_opacity(f64::from(hovered));
         }
         if instance.is_expanded {
+            return;
+        }
+        instance.parked_at =
+            pointer_position().filter(|_| hovered && instance.payload.shows_stop_countdown());
+        if instance.parked_at.is_some() {
             return;
         }
         if let Some(timer) = &mut instance.dismiss_timer {
@@ -615,6 +631,22 @@ impl NotificationManager {
             } else {
                 timer.resume(Instant::now());
             }
+        }
+    }
+
+    fn pointer_moved(&mut self, key: &str) {
+        let Some(instance) = self.active_notifications.get_mut(key) else {
+            return;
+        };
+        let Some(((from_x, from_y), (x, y))) = instance.parked_at.zip(pointer_position()) else {
+            return;
+        };
+        if !instance.window.drag_check_threshold(from_x, from_y, x, y) {
+            return;
+        }
+        instance.parked_at = None;
+        if let Some(timer) = &mut instance.dismiss_timer {
+            timer.pause(Instant::now());
         }
     }
 
@@ -750,6 +782,12 @@ fn overlay_origin(window: &Window, occupied: i32) -> Option<(i32, i32)> {
         (geometry.x() + geometry.width() - width - RIGHT_MARGIN).max(geometry.x()),
         geometry.y() + TOP_MARGIN + occupied,
     ))
+}
+
+fn pointer_position() -> Option<(i32, i32)> {
+    let pointer = gdk::Display::default()?.default_seat()?.pointer()?;
+    let (_, x, y) = pointer.position();
+    Some((x, y))
 }
 
 fn prefers_dark_theme() -> bool {
