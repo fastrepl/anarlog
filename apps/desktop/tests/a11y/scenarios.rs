@@ -5891,3 +5891,47 @@ fn default_models_are_chosen_with_the_keyboard_unless_managed() {
             .all(|node| node.role() != Role::ListBoxOption)
     );
 }
+
+#[test]
+fn a_new_template_is_named_in_the_display_language_and_scrolled_into_the_list() {
+    use desktop_gpui::product::account::{self, Account, Claims, User};
+
+    let app = Harness::start();
+    pin_language(&app, "ko");
+    app.open(Route::Templates);
+    app.app.update(|cx| {
+        account::set(
+            Account {
+                user: Some(User {
+                    id: "user-pro".into(),
+                    email: None,
+                    created_at: None,
+                }),
+                claims: Some(Claims {
+                    entitlements: vec!["hyprnote_pro".into()],
+                    ..Claims::default()
+                }),
+                ..Account::default()
+            },
+            cx,
+        )
+    });
+    app.settle();
+    let title = desktop_gpui::i18n::t_static("ko", "New template");
+    assert_ne!(title, "New template");
+    let rows = |tree: &crate::Tree| {
+        tree.all()
+            .into_iter()
+            .filter(|node| node.role() == Role::Button && node.label() == title)
+            .filter_map(|node| node.raw().bounds())
+            .collect::<Vec<_>>()
+    };
+    app.press(app.tree().find(Role::Button, title).id);
+    let row = app.until("the new template in the list", |tree| {
+        rows(tree).get(1).copied()
+    });
+    assert!(row.y0 >= 0. && row.y1 <= 600., "{row:?}");
+
+    pin_language(&app, "en");
+    app.tree().find(Role::Button, title);
+}
