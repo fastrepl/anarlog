@@ -132,6 +132,18 @@ impl SurfaceView {
         }
     }
 
+    pub fn set_scroll(&mut self, scroll: gpui::ScrollHandle, cx: &mut Context<Self>) {
+        if let Mounted::Teams(view) = &self.mounted {
+            view.update(cx, |view, _| view.set_scroll(scroll));
+        }
+    }
+
+    pub fn tab(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Mounted::Teams(view) = &self.mounted {
+            view.update(cx, |view, cx| view.tab(back, window, cx));
+        }
+    }
+
     pub fn select_workspace(&mut self, id: Arc<str>, cx: &mut Context<Self>) {
         if let Mounted::Teams(view) = &self.mounted {
             view.update(cx, |view, cx| view.select_workspace(id, cx));

@@ -6972,3 +6972,70 @@ fn a_long_member_name_never_pushes_the_role_and_actions_off_the_team_page() {
         }
     }
 }
+
+#[test]
+fn team_member_actions_are_named_and_reached_from_the_keyboard() {
+    let app = Harness::start();
+    let tokio = tokio::runtime::Runtime::new().unwrap();
+    let server = tokio.block_on(wiremock::MockServer::start());
+    team_settings(&app, &server);
+    resize(&app, 500., 500.);
+    let press = |key| {
+        app.key_press(key);
+        let tree = app.tree();
+        (tree.focused().role(), tree.focused().label().to_owned())
+    };
+    let button = |label: &str| (Role::Button, label.to_owned());
+    let role = |person: &str| (Role::ComboBox, format!("Role, {person}"));
+    let invitation = button("More options, priya@example.invalid");
+    let stops = [
+        button("Add members"),
+        role("Alex Rivera"),
+        role(LONG_MEMBER),
+        button(&format!("More options, {LONG_MEMBER}")),
+        invitation.clone(),
+        button("Delete workspace"),
+    ];
+    for stop in &stops {
+        assert_eq!(press("tab"), *stop);
+        let at = app.tree().focused().raw().bounds().unwrap();
+        assert!(
+            at.y0 >= 60. && at.y1 <= 500. && at.x1 <= 500.,
+            "{stop:?} is out of view: {at:?}"
+        );
+    }
+    assert_eq!(press("shift-tab"), invitation);
+
+    let menu = (Role::Menu, "More options, priya@example.invalid".to_owned());
+    let item = |label: &str| (Role::MenuItem, label.to_owned());
+    let dialogs = || app.tree().root().items(Role::Dialog).len();
+    assert_eq!(press("enter"), menu);
+    assert_eq!(press("enter"), menu, "nothing is chosen yet");
+    assert_eq!(press("down"), item("Resend invitation"));
+    assert_eq!(press("tab"), invitation, "Tab closes the menu");
+    assert_eq!(press("space"), menu);
+    assert_eq!(press("up"), item("Cancel invitation"));
+    assert_eq!(
+        press("enter"),
+        (Role::Dialog, "Cancel invitation?".to_owned())
+    );
+    for label in ["Cancel", "Cancel invitation", "Cancel"] {
+        assert_eq!(press("tab"), button(label), "Tab stays in the dialog");
+    }
+    assert_eq!(press("escape"), invitation);
+    assert_eq!(dialogs(), 0);
+
+    for _ in 0..4 {
+        press("shift-tab");
+    }
+    assert_eq!(press("enter"), (Role::TextInput, String::new()));
+    assert_eq!(dialogs(), 1);
+    assert_eq!(press("escape"), button("Add members"));
+
+    let asked = tokio.block_on(server.received_requests()).unwrap();
+    for request in asked {
+        let path = request.url.path();
+        let read = ["/workspaces", "/get_", "/list_"];
+        assert!(read.iter().any(|read| path.contains(read)), "{path}");
+    }
+}
