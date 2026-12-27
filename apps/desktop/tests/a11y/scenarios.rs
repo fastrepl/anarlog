@@ -747,6 +747,77 @@ fn escape_closes_a_folder_menu_before_the_chat_and_leaves_the_sidebar() {
 }
 
 #[test]
+fn folder_actions_are_chosen_from_the_keyboard_and_return_focus() {
+    let app = Harness::start();
+    let press = |keys: &[&'static str]| {
+        for key in keys {
+            app.key_press(key);
+        }
+        let tree = app.tree();
+        (tree.focused().role(), tree.focused().label().to_owned())
+    };
+    let open_menu = || {
+        let actions = app
+            .tree()
+            .find(Role::List, "Folders")
+            .find(Role::Button, "Research")
+            .find(Role::Button, "Folder actions")
+            .id;
+        app.focus(actions);
+        assert_eq!(press(&["enter"]), (Role::Menu, "Folder actions".into()));
+    };
+    let button = (Role::Button, "Folder actions".to_owned());
+    let settings = (Role::MenuItem, "Folder settings".to_owned());
+    let delete = (Role::MenuItem, "Delete folder".to_owned());
+    let closed = || app.tree().try_find(Role::Menu, "Folder actions").is_none();
+
+    app.open(Route::Folders);
+    open_menu();
+    assert_eq!(press(&["enter"]).0, Role::Menu, "nothing is preselected");
+    assert_eq!(press(&["down"]), settings);
+    assert_eq!(press(&["down"]), delete);
+    assert_eq!(press(&["down"]), settings);
+    assert_eq!(press(&["up"]), delete);
+    assert_eq!(press(&["escape"]), button);
+    assert!(closed());
+    assert!(app.tree().try_find(Role::Dialog, "").is_none());
+
+    open_menu();
+    assert_eq!(press(&["shift-tab"]), (Role::Button, "Research".into()));
+    assert!(closed());
+
+    open_menu();
+    assert_eq!(press(&["down", "enter"]), button);
+    assert!(closed());
+    app.until("the folder's settings", |tree| {
+        tree.all()
+            .iter()
+            .any(|node| node.role() == Role::TextInput && node.value() == Some("Research"))
+            .then_some(())
+    });
+
+    open_menu();
+    press(&["up", "enter", "enter"]);
+    app.tree().find(Role::Dialog, "");
+    app.key_press("escape");
+    assert!(app.tree().try_find(Role::Dialog, "").is_none());
+    app.tree()
+        .find(Role::List, "Folders")
+        .find(Role::Button, "Research");
+
+    app.open(Route::Home);
+    show_sidebar(&app);
+    open_menu();
+    assert_eq!(press(&["escape"]), button);
+    open_menu();
+    assert_eq!(press(&["shift-tab"]), (Role::Button, "Research".into()));
+    assert!(closed());
+    open_menu();
+    press(&["down", "enter"]);
+    assert_eq!(current_route(&app), Route::Folder("f-research".into()));
+}
+
+#[test]
 fn closing_the_sidebar_from_the_keyboard_drops_its_folder_menu() {
     let app = Harness::start();
     show_sidebar(&app);
@@ -989,6 +1060,65 @@ fn the_folders_header_creates_a_folder_and_takes_focus_back() {
     });
     on_button();
     assert_eq!(current_route(&app), Route::Folders);
+}
+
+#[test]
+fn the_new_folder_dialog_is_named_and_keeps_tab_inside() {
+    let app = Harness::start();
+    app.open(Route::Folders);
+    app.keys(&["tab", "tab"]);
+    let press = |key| {
+        app.key_press(key);
+        let tree = app.tree();
+        (tree.focused().role(), tree.focused().label().to_owned())
+    };
+    let field = (Role::TextInput, "Folder name".to_owned());
+    let button = |label: &str| (Role::Button, label.to_owned());
+    let open = || app.tree().try_find(Role::Dialog, "New folder").is_some();
+
+    assert_eq!(press("enter"), field);
+    assert!(open());
+    assert_eq!(press("tab"), button("Cancel"));
+    assert_eq!(press("tab"), button("Create"));
+    assert_eq!(press("tab"), field);
+    assert_eq!(press("shift-tab"), button("Create"));
+    press("enter");
+    assert!(open(), "an empty name is refused");
+    assert_eq!(press("shift-tab"), button("Cancel"));
+    let cancel = app.tree().focus;
+    assert_eq!(press("enter"), button("New folder"));
+    assert!(!open());
+
+    app.app
+        .update(|cx| cx.set_global(desktop_gpui::i18n::LocaleState::new("ar")));
+    assert_eq!(press("space"), field);
+    let tree = app.tree();
+    let dialog = tree.find(Role::Dialog, "New folder");
+    for (role, name) in [
+        (Role::TextInput, "Folder name"),
+        (Role::Button, "Cancel"),
+        (Role::Button, "Create"),
+    ] {
+        assert_eq!(dialog.find(role, name).effective_language(), Some("en"));
+    }
+    assert_eq!(dialog.effective_language(), Some("en"));
+    assert_ne!(
+        dialog.find(Role::Button, "Cancel").id,
+        cancel,
+        "Orca stays silent on a control that returns under its old ID"
+    );
+
+    app.compose(Some("\u{314e}"));
+    assert_eq!(press("tab"), field, "Tab belongs to the input method");
+    app.compose(None);
+    press("tab");
+    press("tab");
+    press("space");
+    app.until("the created folder", |tree| {
+        tree.root().try_find(Role::Button, "\u{314e}").map(|_| ())
+    });
+    assert!(!open());
+    assert_eq!(app.tree().focused().label(), "New folder");
 }
 
 #[test]
@@ -4624,6 +4754,60 @@ fn contacts_announces_each_load_failure_until_that_load_recovers() {
     sql("ALTER TABLE humans RENAME COLUMN linkedin_gone TO linkedin_username;");
     app.open(Route::Human("h-maya".into()));
     shows(false, true);
+}
+
+#[test]
+fn a_failed_library_watch_is_announced_without_database_text_and_recovers() {
+    use desktop_gpui::i18n;
+
+    let app = Harness::start();
+    app.app.update(|cx| i18n::set_locale("ko", cx));
+    app.open(Route::Home);
+    let sql = |statement: &'static str| {
+        let reply = app
+            .runtime
+            .submit(move |services| async move {
+                sqlx::raw_sql(statement)
+                    .execute(services.db.pool())
+                    .await
+                    .map_err(|error| {
+                        desktop_runtime::ServiceError::Failed(error.to_string().into())
+                    })?;
+                Ok(())
+            })
+            .unwrap();
+        futures::executor::block_on(reply.receive()).unwrap();
+    };
+    let notice = format!(
+        "{} · {}",
+        i18n::t_for("ko", "Library"),
+        i18n::t_for("ko", "Something went wrong")
+    );
+
+    sql(
+        "ALTER TABLE session_participants RENAME TO session_participants_gone;
+         UPDATE sessions SET title = 'Renamed while failing' WHERE id = 's-standup';",
+    );
+    app.until("the library failure", |tree| {
+        assert!(
+            !tree.outline().contains("session_participants"),
+            "{}",
+            tree.outline()
+        );
+        tree.try_find(Role::Alert, &notice).map(|alert| {
+            assert_eq!(alert.effective_language(), Some("ko"));
+        })
+    });
+
+    sql(
+        "ALTER TABLE session_participants_gone RENAME TO session_participants;
+         UPDATE sessions SET title = 'Renamed after recovery' WHERE id = 's-standup';",
+    );
+    app.until("the recovered library", |tree| {
+        (tree.outline().contains("Renamed after recovery")
+            && tree.try_find(Role::Alert, &notice).is_none())
+        .then_some(())
+    });
 }
 
 #[test]
