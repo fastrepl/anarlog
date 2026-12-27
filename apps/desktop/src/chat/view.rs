@@ -36,6 +36,9 @@ const PANEL_INSET: f32 = 5.;
 const FLOATING_MAX_WIDTH: f32 = CTA_MAX_WIDTH + 2. * PANEL_INSET;
 const PANEL_BOTTOM_RADIUS: f32 = FIELD_HEIGHT / 2. + PANEL_INSET;
 const FLOATING_BOTTOM: f32 = 12.;
+const DRAFT_INSETS: f32 = 33.;
+const DRAFT_ACTIONS: f32 = 74.;
+const MIN_DRAFT_WIDTH: f32 = 120.;
 const HOME_LIFT: f32 = 6.;
 const DOCK_TOP: f32 = 8.;
 const OVERLAY_INSET: f32 = 80.;
@@ -1935,10 +1938,24 @@ impl ChatView {
             .child(crate::application::toasts::keep_clear())
             .child(icon("chat/SquareIcon.svg", 14., colors.foreground));
         let voice = !matches!(self.voice, VoicePhase::Idle);
+        let label = crate::i18n::t_resolved("Edit summary", cx);
+        let label_room = 43.
+            + f32::from(crate::application::toasts::text_width(
+                &label.text.into(),
+                px(12.),
+                gpui::FontWeight::NORMAL,
+                window,
+                cx,
+            ));
+        let labeled_draft = self.panel_width(window) - DRAFT_INSETS - DRAFT_ACTIONS - label_room;
+        let narrow = self.narrow(window) || !right && labeled_draft < MIN_DRAFT_WIDTH;
+        let edit_room = match self.summary_edit_target(cx) {
+            Some(_) if narrow => 32.,
+            Some(_) => label_room,
+            None => 0.,
+        };
         let edit_summary =
             (has_content && !busy && !voice && self.summary_edit_target(cx).is_some()).then(|| {
-                let narrow = self.narrow(window);
-                let label = crate::i18n::t_resolved("Edit summary", cx);
                 crate::i18n::locale_scope(
                     "chat-edit-summary-locale",
                     label.locale,
@@ -1967,25 +1984,6 @@ impl ChatView {
                 )
                 .into_any_element()
             });
-        let edit_room = match self.summary_edit_target(cx).is_some() {
-            true if self.narrow(window) => px(32.),
-            true => {
-                px(43.)
-                    + crate::application::toasts::text_width(
-                        &crate::i18n::t("Edit summary", cx).into(),
-                        px(12.),
-                        gpui::FontWeight::NORMAL,
-                        window,
-                        cx,
-                    )
-            }
-            false => px(0.),
-        };
-        let edit_width = match &edit_summary {
-            Some(_) if self.narrow(window) => 32.,
-            Some(_) => 112.,
-            None => 0.,
-        };
         let actions = if voice {
             self.voice_status(stop, send, show_send && !busy, &colors, cx)
         } else {
@@ -1995,7 +1993,7 @@ impl ChatView {
                 .items_center()
                 .gap_1()
                 .relative()
-                .min_w(px(60.) + edit_room)
+                .min_w(px(60. + edit_room))
                 .justify_end()
                 .child(crate::application::toasts::keep_clear())
                 .when(!busy, |view| view.child(mic))
@@ -2026,7 +2024,7 @@ impl ChatView {
         let padding = if right || voice {
             0.
         } else if has_content && !busy {
-            74. + edit_width
+            DRAFT_ACTIONS + edit_room
         } else {
             42.
         };
