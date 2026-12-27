@@ -241,7 +241,7 @@ export function NoteSummary({
 const useStyles = createStyleHook((Colors) => ({
   summary: {
     paddingHorizontal: Spacing.md,
-    paddingTop: Spacing.sm,
+    paddingTop: Spacing.md,
     paddingBottom: Spacing.lg,
     gap: Spacing.md,
   },

@@ -8,7 +8,6 @@ import {
 } from "react-native";
 
 import { EditorAccessory } from "@/components/editor-accessory";
-import { useGlass } from "@/components/ui/glass";
 import { Spacing, Typography } from "@/constants/theme";
 import { insertCapturedNoteAttachmentMarkdown } from "@/data/note-attachment-model";
 import { applyEditorFormat, type EditorFormat } from "@/lib/editor-format";
@@ -39,7 +38,6 @@ export function BodyEditor({
 }) {
   const styles = useStyles();
   const Colors = useColors();
-  const glass = useGlass();
   const inputRef = useRef<TextInput>(null);
   const textRef = useRef(value);
   const bodyFormatRef = useRef(bodyFormat);
@@ -163,7 +161,7 @@ export function BodyEditor({
       {Platform.OS === "ios" && editable && (
         <InputAccessoryView
           nativeID={accessoryId}
-          backgroundColor={glass ? "transparent" : Colors.background}
+          backgroundColor={Colors.background}
         >
           <EditorAccessory
             attaching={attaching}

@@ -1,20 +1,27 @@
+import { Ionicons } from "@expo/vector-icons";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
+import { useReducedMotion } from "react-native-reanimated";
 
 import type {
   RecorderFailure,
   RecorderPhase,
 } from "@/audio/use-session-recorder";
 import { DancingSticks } from "@/components/dancing-sticks";
-import { GlassSurface } from "@/components/ui/glass-surface";
+import { DockColors } from "@/constants/dock-colors";
 import {
   ControlSize,
   CornerCurve,
   LISTENING_CONTROL_HEIGHT,
+  MonoFont,
   Radius,
   Spacing,
   Typography,
 } from "@/constants/theme";
-import { createStyleHook, useColors } from "@/settings/theme-provider";
+import {
+  createStyleHook,
+  useAppColorScheme,
+  useColors,
+} from "@/settings/theme-provider";
 
 function formatDuration(ms: number): string {
   const totalSeconds = Math.floor(ms / 1000);
@@ -63,6 +70,8 @@ export function ListeningSheet({
 }) {
   const styles = useStyles();
   const Colors = useColors();
+  const dock = DockColors[useAppColorScheme()];
+  const reducedMotion = useReducedMotion();
   const permissionDenied =
     phase === "unavailable" &&
     (failure === "permission_denied" ||
@@ -84,10 +93,28 @@ export function ListeningSheet({
       ? "Retry"
       : "Stop";
 
+  const raised =
+    phase === "recording" || phase === "stalled"
+      ? dock.live
+      : phase === "starting"
+        ? dock.record
+        : null;
+  const ink = raised?.ink ?? Colors.ink;
+  const controlInk = raised?.base ?? Colors.primaryForeground;
+
   return (
-    <GlassSurface
-      radius={LISTENING_CONTROL_HEIGHT / 2}
-      style={styles.dock}
+    <View
+      style={[
+        styles.dock,
+        raised
+          ? {
+              backgroundColor: raised.base,
+              borderColor: raised.border,
+              boxShadow: raised.shadow,
+              experimental_backgroundImage: raised.fill,
+            }
+          : styles.plain,
+      ]}
       testID="listening-sheet"
     >
       <View
@@ -96,19 +123,27 @@ export function ListeningSheet({
         style={styles.status}
       >
         {phase === "recording" ? (
-          <DancingSticks
-            amplitude={amplitude}
-            color={Colors.accent}
-            height={20}
-            width={24}
-            stickWidth={2}
-            gap={2}
-          />
+          reducedMotion ? (
+            <Ionicons name="mic-outline" size={18} color={ink} />
+          ) : (
+            <DancingSticks
+              amplitude={amplitude && 0.25 + 0.75 * amplitude}
+              color={ink}
+              height={20}
+              width={23}
+              stickWidth={3}
+              gap={2}
+            />
+          )
         ) : phase === "saving" || phase === "starting" ? (
-          <ActivityIndicator color={Colors.muted} size="small" />
+          <ActivityIndicator color={ink} size="small" />
         ) : null}
-        <Text style={styles.statusText}>{label}</Text>
-        {elapsed && <Text style={styles.elapsed}>{elapsed}</Text>}
+        <View style={styles.statusText}>
+          <Text style={[styles.label, { color: ink }]}>{label}</Text>
+          {elapsed && (
+            <Text style={[styles.elapsed, { color: ink }]}>{elapsed}</Text>
+          )}
+        </View>
       </View>
       <Pressable
         accessibilityRole="button"
@@ -123,12 +158,21 @@ export function ListeningSheet({
         onPress={handlePanelPress}
         disabled={phase === "saving"}
         testID="listening-action"
-        style={({ pressed }) => [styles.control, pressed && styles.pressed]}
+        style={({ pressed }) => [
+          styles.control,
+          raised && { backgroundColor: raised.ink },
+          pressed && styles.pressed,
+          phase === "saving" && styles.disabled,
+        ]}
       >
-        {!permissionDenied && !recoverable && <View style={styles.stopIcon} />}
-        <Text style={styles.controlText}>{actionLabel}</Text>
+        {!permissionDenied && !recoverable && (
+          <View style={[styles.stopIcon, { backgroundColor: controlInk }]} />
+        )}
+        <Text style={[styles.controlText, { color: controlInk }]}>
+          {actionLabel}
+        </Text>
       </Pressable>
-    </GlassSurface>
+    </View>
   );
 }
 
@@ -136,27 +180,42 @@ const useStyles = createStyleHook((Colors) => ({
   dock: {
     minHeight: LISTENING_CONTROL_HEIGHT,
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
-    gap: Spacing.md,
+    justifyContent: "flex-end",
+    columnGap: Spacing.sm,
     marginHorizontal: Spacing.md,
     marginBottom: Spacing.xs,
-    paddingLeft: Spacing.md + Spacing.xs,
-    paddingRight: (LISTENING_CONTROL_HEIGHT - ControlSize.default) / 2,
+    padding: (LISTENING_CONTROL_HEIGHT - ControlSize.default) / 2 - 1,
+    paddingLeft: Spacing.md,
+    borderWidth: 1,
+    borderRadius: LISTENING_CONTROL_HEIGHT / 2,
+    borderCurve: CornerCurve.squircle,
+  },
+  plain: {
+    borderColor: Colors.border,
+    backgroundColor: Colors.surface,
+    boxShadow: `0px 6px 20px ${Colors.shadow}`,
   },
   status: {
-    flex: 1,
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: "60%",
     flexDirection: "row",
     alignItems: "center",
     gap: Spacing.sm,
+    paddingVertical: Spacing.xs,
   },
   statusText: {
-    flexShrink: 1,
-    ...Typography.caption,
-    color: Colors.muted,
+    flex: 1,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    columnGap: Spacing.sm,
   },
+  label: Typography.bodyStrong,
   elapsed: {
-    ...Typography.meta,
-    color: Colors.ink,
+    ...Typography.bodyStrong,
+    fontFamily: MonoFont,
     fontVariant: ["tabular-nums"],
   },
   control: {
@@ -170,12 +229,12 @@ const useStyles = createStyleHook((Colors) => ({
     borderCurve: CornerCurve.squircle,
     backgroundColor: Colors.primary,
   },
-  pressed: { opacity: 0.9 },
-  controlText: { ...Typography.bodyStrong, color: Colors.primaryForeground },
+  pressed: { opacity: 0.7 },
+  disabled: { opacity: 0.5 },
+  controlText: Typography.bodyStrong,
   stopIcon: {
     width: 12,
     height: 12,
     borderRadius: 2,
-    backgroundColor: Colors.accent,
   },
 }));

@@ -23,10 +23,10 @@ Linear project: https://linear.app/fastrepl-inc/project/anarlog-mobile-3ccc6cca3
 
 ## Note — session detail (`note.svg`)
 
-- Header: back arrow (left), overflow menu (right).
-- Editable title, then a free-form note body filling the screen.
-- While listening, a bottom sheet sits at the bottom: a chevron handle above a red rounded panel with a live mic-driven waveform. Tapping the waveform stops listening and saves the recording as the session's audio attachment.
-- Tapping the chevron expands the sheet to show recording status and duration. Live transcript is deliberately not shown — the phone sits on the table during in-person conversations; transcription happens after the recording syncs.
+- Header: flat muted back arrow (left) and overflow menu (right). Below them, desktop's large editable title, which wraps up to three lines, then the note body.
+- While listening, a panel in desktop's dock style sits above the tabs, where Start listening was: gold while getting ready, red with moving bars and elapsed time while recording, plain while saving or when something needs attention. Only its button acts, so a stray tap can't stop a recording. With reduced motion a microphone replaces the bars.
+- With the keyboard open, the editor controls sit on top of it in desktop's format bar style.
+- Note controls draw no glass of their own; the tab bar, sheets, menus and prompts stay native.
 
 ## Direction
 
