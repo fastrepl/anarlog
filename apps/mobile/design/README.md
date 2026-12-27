@@ -9,7 +9,7 @@ Linear project: https://linear.app/fastrepl-inc/project/anarlog-mobile-3ccc6cca3
 - Follows desktop onboarding: a Geist Mono "Welcome to Anarlog", finished steps as small checked lines, one active step, and later steps hidden, over the same landscape art. Actions sit at the bottom, within thumb reach.
 - Steps: account (send the desktop link, or sign in), microphone, ready. Only a first sign-in on a device opens the last two, and an interrupted setup resumes there.
 - The microphone step has no Skip until the system prompt is answered. After a refusal it offers Skip, and Settings once the system no longer shows its prompt.
-- Sheets, browser sign-in, permission prompts and switches stay native.
+- Sheets, browser sign-in, permission prompts and switches stay native. Switches use desktop's neutral colors, never the system accent.
 
 ## Home — session timeline (`home.svg`)
 
