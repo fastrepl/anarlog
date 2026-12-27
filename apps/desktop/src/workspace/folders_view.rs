@@ -27,6 +27,7 @@ use crate::{
         components::floating,
         input::{InputEvent, TextInput},
         theme::{Theme, radius, theme},
+        wrapped_text::wrapped_text,
     },
 };
 
@@ -1560,6 +1561,8 @@ impl FoldersView {
             div()
                 .w_full()
                 .aspect_ratio(4. / 3.)
+                .min_w_0()
+                .min_h(px(84.))
                 .flex()
                 .flex_col()
                 .items_center()
@@ -1583,13 +1586,16 @@ impl FoldersView {
                     .when(self.busy, |tile| tile.opacity(0.5))
                     .hover(|style| style.bg(colors.accent).text_color(colors.foreground))
                     .on_click(cx.listener(|this, _, _, cx| this.add_material(cx)))
+                    .debug_selector(|| "add-material".into())
                     .child(icon("PlusIcon", 24., colors.muted_foreground))
                     .child(
                         div()
+                            .debug_selector(|| "add-material-label".into())
+                            .text_center()
                             .text_xs()
                             .line_height(px(16.))
                             .font_weight(crate::ui::theme::MEDIUM)
-                            .child(crate::i18n::t("Add file", cx)),
+                            .child(wrapped_text(crate::i18n::t("Add file", cx))),
                     ),
             )
             .children(
@@ -1805,17 +1811,23 @@ impl Render for FoldersView {
                 .justify_center()
                 .text_sm()
                 .text_color(colors.muted_foreground)
-                .child(if self.library.paths.is_empty() {
-                    crate::i18n::t(
-                        "No folders yet. Create one to group notes and materials.",
-                        cx,
-                    )
-                } else {
-                    crate::i18n::t(
-                        "Choose Folder settings from a folder's menu to edit it.",
-                        cx,
-                    )
-                })
+                .child(
+                    div()
+                        .debug_selector(|| "folders-hint".into())
+                        .min_w_0()
+                        .text_center()
+                        .child(wrapped_text(if self.library.paths.is_empty() {
+                            crate::i18n::t(
+                                "No folders yet. Create one to group notes and materials.",
+                                cx,
+                            )
+                        } else {
+                            crate::i18n::t(
+                                "Choose Folder settings from a folder's menu to edit it.",
+                                cx,
+                            )
+                        })),
+                )
                 .children(crate::platform::windows::title_bar_strip(cx))
                 .into_any_element(),
         };
@@ -2541,6 +2553,52 @@ mod tests {
             view.read_with(cx, |view, cx| shown(view, cx)),
             Some(("Clients".into(), "Client context".into()))
         );
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn narrow_folder_pages_keep_their_hint_and_add_file_label_in_view(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, _ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        let (view, cx) = cx.add_window_view(|_, cx| FoldersView::new(runtime.clone(), cx));
+        for rows in [
+            vec![],
+            vec![
+                serde_json::json!({"id": "f-clients", "folder_path": "Clients", "icon_json": null}),
+            ],
+        ] {
+            view.update(cx, |view, cx| {
+                view.apply_library(folders::decode_library(&rows), cx)
+            });
+            cx.simulate_resize(gpui::size(px(295.), px(600.)));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let hint = cx.debug_bounds("folders-hint").unwrap();
+            assert!(
+                hint.left() >= px(24.) && hint.right() <= px(271.),
+                "{hint:?}"
+            );
+        }
+        cx.update(|_, cx| cx.set_global(crate::i18n::LocaleState::new("de")));
+        view.update(cx, |view, cx| {
+            view.editor = Some(view.build_editor("Clients".into(), cx));
+            cx.notify();
+        });
+        cx.simulate_resize(gpui::size(px(222.), px(600.)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let tile = cx.debug_bounds("add-material").unwrap();
+        let label = cx.debug_bounds("add-material-label").unwrap();
+        assert!(
+            label.left() >= tile.left()
+                && label.right() <= tile.right()
+                && label.bottom() <= tile.bottom(),
+            "{label:?} in {tile:?}"
+        );
+        drop(view);
         block_on(runtime.shutdown()).unwrap();
     }
 
