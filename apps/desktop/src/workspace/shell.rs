@@ -1994,6 +1994,9 @@ impl WorkspaceView {
             Route::Folders => self
                 .folders
                 .update(cx, |folders, cx| folders.tab(event, window, cx)),
+            Route::Automations => self
+                .automations
+                .update(cx, |automations, cx| automations.tab(event, window, cx)),
             _ => {}
         }
     }

@@ -878,47 +878,9 @@ fn folders_are_filtered_and_opened_from_the_keyboard() {
 
 #[test]
 fn a_shared_folder_that_matches_is_never_reported_as_no_folders_found() {
-    use desktop_gpui::product::{
-        account::{self, Account, User},
-        sharing::SharingCloud,
-    };
-    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
-
-    const ACCOUNT: &str = "7f1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b";
     let app = Harness::start();
-    let tokio = tokio::runtime::Runtime::new().unwrap();
-    let server = tokio.block_on(MockServer::start());
-    tokio.block_on(
-        Mock::given(path("/rest/v1/rpc/list_shared_resources"))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_json(serde_json::json!([{
-                    "access_kind": "guest",
-                    "share_id": "share-vendor",
-                    "source_id": "Vendor 회의",
-                    "resource_title": "Vendor 회의",
-                    "owner_email": "maya@northwind.example",
-                    "payload": { "version": 1, "path": "Vendor 회의", "notes": [] },
-                }])),
-            )
-            .mount(&server),
-    );
-    let cloud = crate::cloud::signed_in(&app.runtime, &server.uri(), ACCOUNT);
-    let sign_in = |signed_in: bool| {
-        app.app.update(|cx| {
-            cx.set_global(SharingCloud(cloud.clone()));
-            account::set(
-                Account {
-                    user: signed_in.then(|| User {
-                        id: ACCOUNT.into(),
-                        email: None,
-                        created_at: None,
-                    }),
-                    ..Account::default()
-                },
-                cx,
-            )
-        });
-    };
+    let shared = crate::cloud::SharedResources::serve(&app, &["Vendor 회의"]);
+    let sign_in = |signed_in| shared.sign_in(&app, signed_in);
     let shows = |matched: bool| {
         let what = if matched {
             "the shared match"
@@ -957,6 +919,201 @@ fn a_shared_folder_that_matches_is_never_reported_as_no_folders_found() {
     shows(true);
     sign_in(false);
     shows(false);
+}
+
+#[test]
+fn shared_rows_are_opened_from_the_keyboard_on_every_page() {
+    let label = |title: &str| (Role::Button, format!("{title}, maya@northwind.example"));
+    for (route, empty) in [
+        (Route::Folders, "No folders found"),
+        (Route::Templates, "No templates found"),
+        (Route::Automations, "No automations found"),
+    ] {
+        let app = Harness::start();
+        let shared =
+            crate::cloud::SharedResources::serve(&app, &["Vendor 회의", "Hiring", "Vendor plan"]);
+        let focused = || {
+            let tree = app.tree();
+            (tree.focused().role(), tree.focused().label().to_owned())
+        };
+        let press = |key: &'static str| {
+            app.key_press(key);
+            focused()
+        };
+        let tab_to = |wanted: &(Role, String)| {
+            assert!(
+                (0..60).any(|_| press("tab") == *wanted),
+                "Tab never reached {wanted:?} on {route:?}:\n{}",
+                app.tree().outline()
+            );
+        };
+        let rows = || {
+            ["Vendor 회의", "Hiring", "Vendor plan"]
+                .into_iter()
+                .filter(|title| {
+                    let (role, label) = label(title);
+                    app.tree().try_find(role, &label).is_some()
+                })
+                .collect::<Vec<_>>()
+        };
+        let dialogs = || app.tree().root().items(Role::Dialog).len();
+        let claims_empty = || {
+            app.tree()
+                .all()
+                .iter()
+                .any(|node| node.label() == empty || node.value() == Some(empty))
+        };
+
+        app.open(route.clone());
+        shared.sign_in(&app, true);
+        app.until("the shared rows", |_| (rows().len() == 3).then_some(()));
+        tab_to(&label("Vendor 회의"));
+        assert_eq!(press("tab"), label("Hiring"));
+        assert_eq!(press("shift-tab"), label("Vendor 회의"));
+
+        while focused().0 != Role::TextInput {
+            press("shift-tab");
+        }
+        app.keys(&["v", "e", "n", "d"]);
+        assert_eq!(rows(), ["Vendor 회의", "Vendor plan"]);
+        assert!(!claims_empty(), "{route:?} has a shared match");
+        assert_eq!(press("tab"), label("Vendor 회의"));
+        assert_eq!(press("tab"), label("Vendor plan"));
+
+        assert_eq!(press("enter"), (Role::Dialog, "Vendor plan".into()));
+        let covered = app.tree().find(Role::Button, &label("Vendor 회의").1).id;
+        app.press(covered);
+        assert_eq!(focused(), (Role::Dialog, "Vendor plan".into()));
+        for name in ["Cancel", "Add a copy", "Cancel"] {
+            assert_eq!(press("tab"), (Role::Button, name.into()));
+        }
+        assert_eq!(press("enter"), label("Vendor plan"));
+        assert_eq!(press("space"), (Role::Dialog, "Vendor plan".into()));
+        assert_eq!(press("escape"), label("Vendor plan"));
+        assert_eq!(dialogs(), 0);
+        assert_eq!(current_route(&app), route);
+
+        press("shift-tab");
+        press("shift-tab");
+        app.keys(&["x"]);
+        assert!(rows().is_empty());
+        assert!(claims_empty(), "nothing matches on {route:?}");
+        app.key_press("escape");
+
+        tab_to(&label("Hiring"));
+        shared.sign_in(&app, false);
+        app.settle();
+        assert!(rows().is_empty());
+        press("enter");
+        assert_eq!(dialogs(), 0);
+        assert_eq!(press("tab"), (Role::Button, "Go home".into()));
+
+        shared.sign_in(&app, true);
+        app.until("the shared rows again", |_| {
+            (rows().len() == 3).then_some(())
+        });
+        tab_to(&label("Hiring"));
+        press("enter");
+        shared.sign_in(&app, false);
+        app.settle();
+        assert_eq!(dialogs(), 0);
+        shared.sign_in(&app, true);
+        app.until("the shared rows after the dialog", |_| {
+            (rows().len() == 3).then_some(())
+        });
+        assert_eq!(dialogs(), 0, "a dialog closed by signing out stays closed");
+    }
+}
+
+#[test]
+fn signing_out_drops_shared_rows_that_are_still_loading() {
+    let app = Harness::start();
+    let shared = crate::cloud::SharedResources::serve_after(
+        &app,
+        &["Vendor 회의"],
+        std::time::Duration::from_secs(1),
+    );
+    app.open(Route::Folders);
+    shared.sign_in(&app, true);
+    assert!((0..500).any(|_| {
+        app.tick();
+        shared.requested()
+    }));
+    shared.sign_in(&app, false);
+    for _ in 0..8 {
+        app.settle();
+        let tree = app.tree();
+        assert!(
+            tree.try_find(Role::Button, "Vendor 회의, maya@northwind.example")
+                .is_none(),
+            "{}",
+            tree.outline()
+        );
+    }
+}
+
+#[test]
+fn a_shared_folder_is_copied_from_the_keyboard_and_focus_returns_to_its_row() {
+    let app = Harness::start();
+    let shared = crate::cloud::SharedResources::serve(&app, &["Vendor 회의"]);
+    app.open(Route::Folders);
+    shared.sign_in(&app, true);
+    let row = app.until("the shared row", |tree| {
+        tree.try_find(Role::Button, "Vendor 회의, maya@northwind.example")
+            .map(|row| row.id)
+    });
+    app.focus(row);
+    for key in ["enter", "tab", "tab", "enter"] {
+        app.key_press(key);
+    }
+    app.until("the copied folder", |tree| {
+        tree.find(Role::List, "Folders")
+            .try_find(Role::Button, "Vendor 회의")
+            .map(|_| ())
+    });
+    let tree = app.tree();
+    assert!(tree.root().items(Role::Dialog).is_empty());
+    assert_eq!(
+        tree.focused().label(),
+        "Vendor 회의, maya@northwind.example"
+    );
+}
+
+#[test]
+fn tabbing_through_a_long_shared_list_keeps_the_focused_row_in_view() {
+    let titles = (10..50).map(|i| format!("Plan {i}")).collect::<Vec<_>>();
+    let titles = titles.iter().map(String::as_str).collect::<Vec<_>>();
+    for route in [Route::Folders, Route::Templates, Route::Automations] {
+        let app = Harness::start();
+        let shared = crate::cloud::SharedResources::serve(&app, &titles);
+        app.open(route.clone());
+        shared.sign_in(&app, true);
+        app.until("the shared rows", |tree| {
+            tree.try_find(Role::Button, "Plan 49, maya@northwind.example")
+                .map(|_| ())
+        });
+        resize(&app, 709., 500.);
+        let mut seen = Vec::new();
+        for _ in 0..70 {
+            app.key_press("tab");
+            let tree = app.tree();
+            let label = tree.focused().label().to_owned();
+            if !label.starts_with("Plan ") {
+                continue;
+            }
+            let bounds = tree.focused().raw().bounds().unwrap();
+            let search = tree.root().items(Role::TextInput)[0]
+                .raw()
+                .bounds()
+                .unwrap();
+            assert!(
+                bounds.y0 >= search.y1 && bounds.y1 <= 500.,
+                "{label} at {bounds:?} on {route:?}"
+            );
+            seen.push(label);
+        }
+        assert!(seen.len() >= 40, "{route:?} reached {seen:?}");
+    }
 }
 
 #[test]

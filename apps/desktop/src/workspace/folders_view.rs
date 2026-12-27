@@ -141,8 +141,15 @@ impl FoldersView {
             }
             cx.notify();
         });
+        let list_scroll = gpui::ScrollHandle::new();
         let shared_library = cx.new(|cx| {
-            SharedLibrary::new(runtime.clone(), ResourceKind::Folder, search.clone(), cx)
+            SharedLibrary::new(
+                runtime.clone(),
+                ResourceKind::Folder,
+                search.clone(),
+                list_scroll.clone(),
+                cx,
+            )
         });
         Self {
             runtime,
@@ -158,7 +165,7 @@ impl FoldersView {
             title_bar: None,
             search,
             create_focus: cx.focus_handle().tab_stop(true),
-            list_scroll: gpui::ScrollHandle::new(),
+            list_scroll,
             reveal: None,
             editor: None,
             editor_generation: 0,
@@ -199,6 +206,8 @@ impl FoldersView {
         }
         step_focus(event, window, cx);
         self.reveal = window.focused(cx);
+        self.shared_library
+            .update(cx, |library, cx| library.reveal_focused(window, cx));
         cx.notify();
     }
 
