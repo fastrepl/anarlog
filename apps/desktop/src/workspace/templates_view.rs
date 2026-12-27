@@ -563,7 +563,9 @@ impl TemplatesView {
                     this.read_editors(cx);
                     if let Some(auto) = this.auto.take() {
                         previous = auto.previous;
-                        previous.push(auto.text);
+                        if auto.text != *format {
+                            previous.push(auto.text);
+                        }
                     }
                     this.set_auto_text(format.clone(), previous, window, cx);
                 }
@@ -2390,12 +2392,12 @@ impl TemplatesView {
                                                     .text_sm()
                                                     .line_height(px(20.))
                                                     .child(
-                                                        div().flex_1().min_w(px(160.)).child(
-                                                            wrapped_text(crate::i18n::t(
+                                                        div().flex_1().min_w(px(160.)).when(dirty, |view| {
+                                                            view.child(wrapped_text(crate::i18n::t(
                                                                 "New format from your examples. It is not used until you save it.",
                                                                 cx,
-                                                            )),
-                                                        ),
+                                                            )))
+                                                        }),
                                                     )
                                                     .child(
                                                         Button::new(

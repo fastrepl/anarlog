@@ -34,7 +34,7 @@ use crate::{
 
 const MAX_EXAMPLES: usize = 3;
 const MAX_CHARS: usize = 12_000;
-const MAX_FILE_BYTES: u64 = 4 * MAX_CHARS as u64;
+const MAX_FILE_BYTES: u64 = 3 + 4 * MAX_CHARS as u64;
 const MAX_OUTPUT_TOKENS: u32 = 1_000;
 const CLOUD_TIMEOUT: Duration = Duration::from_secs(45);
 const LOCAL_TIMEOUT: Duration = Duration::from_secs(300);
@@ -150,7 +150,7 @@ impl FormatExamplesDialog {
         match destination {
             Ok(destination) => {
                 if self.destination.is_some() && self.destination != destination {
-                    self.cancel_job();
+                    self.stop(cx);
                     self.error = destination
                         .is_some()
                         .then(|| i18n::message_resolved(CHANGED, cx));
@@ -158,7 +158,7 @@ impl FormatExamplesDialog {
                 self.destination = destination;
             }
             Err(error) => {
-                self.cancel_job();
+                self.stop(cx);
                 self.destination = None;
                 self.error = Some(i18n::service_error(&error, cx));
             }
@@ -339,9 +339,9 @@ impl FormatExamplesDialog {
                 if cancellation.is_cancelled() {
                     return;
                 }
-                this.cancel_job();
-                this.set_read_only(false, cx);
+                this.stop(cx);
                 match result {
+                    _ if !account::is_pro(cx) => cx.emit(FormatExamplesEvent::Close),
                     Ok(format) => cx.emit(FormatExamplesEvent::Generated(format)),
                     Err(error) => {
                         this.error = Some(i18n::service_error(&error, cx));
@@ -369,9 +369,16 @@ impl FormatExamplesDialog {
         self.job.take().map(|job| job.cancel()).is_some()
     }
 
-    pub(super) fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.cancel_job() {
+    fn stop(&mut self, cx: &mut Context<Self>) -> bool {
+        let stopped = self.cancel_job();
+        if stopped {
             self.set_read_only(false, cx);
+        }
+        stopped
+    }
+
+    pub(super) fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.stop(cx) {
             self.improve_button.focus(window, cx);
             cx.notify();
         } else {
@@ -1023,6 +1030,10 @@ mod tests {
         fn start(&self) {
             self.press("Improve with examples");
             self.wait("Improve format sends these examples to Custom (127.0.0.1:");
+            self.write(EXAMPLE);
+        }
+
+        fn write(&self, text: &str) {
             let example = self
                 .window
                 .draw_tree()
@@ -1032,7 +1043,7 @@ mod tests {
                 action: accesskit::Action::SetValue,
                 target_tree: accesskit::TreeId::ROOT,
                 target_node: example,
-                data: Some(accesskit::ActionData::Value(EXAMPLE.into())),
+                data: Some(accesskit::ActionData::Value(text.into())),
             });
         }
     }
@@ -1082,6 +1093,13 @@ mod tests {
         block_until("the draft notice to leave", || {
             !app.has("Restore previous format")
         });
+
+        app.reply(format("- Open with decisions."));
+        app.start();
+        app.press("Improve format");
+        block_until("the dialog to close", || !app.has("Improve summary format"));
+        assert!(!app.has("It is not used until you save it."));
+        assert!(!app.has("Restore previous format"));
         block_on(app.runtime.shutdown()).unwrap();
     }
 
@@ -1113,6 +1131,16 @@ mod tests {
         app.wait("Model: writer-2.");
         assert!(app.sent().is_empty());
         assert!(!app.has("Restore previous format"));
+
+        app.reply(format("- Never shown.").set_delay(Duration::from_secs(60)));
+        app.press("Improve format");
+        block_until("the request", || app.sent().len() == 1);
+        app.setting("current_llm_model", json!("writer-3"));
+        app.window.update_view(|view, _, cx| view.activate(cx));
+        app.wait("Model: writer-3.");
+        app.write("- A second summary");
+        assert!(app.has("A second summary"));
+        app.reply(format("- Open with risks."));
 
         app.setting("intelligence_disabled", json!(true));
         app.press("Improve format");
@@ -1165,10 +1193,13 @@ mod tests {
             Ok("# One\n- Two".into())
         );
         assert_eq!(
-            read("b.TXT", "가".repeat(MAX_CHARS).as_bytes())
-                .unwrap()
-                .chars()
-                .count(),
+            read(
+                "b.TXT",
+                format!("\u{feff}{}", "😀".repeat(MAX_CHARS)).as_bytes()
+            )
+            .unwrap()
+            .chars()
+            .count(),
             MAX_CHARS
         );
         assert_eq!(
