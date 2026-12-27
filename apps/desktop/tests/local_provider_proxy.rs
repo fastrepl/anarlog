@@ -47,7 +47,7 @@ fn local_model_requests_skip_a_system_proxy_that_cannot_reach_this_machine() {
         })
         .unwrap();
         let request = Request {
-            session: desktop_runtime::SessionId("s1".into()),
+            session: Some(desktop_runtime::SessionId("s1".into())),
             messages: vec![Message {
                 id: "m1".into(),
                 role: Role::User,

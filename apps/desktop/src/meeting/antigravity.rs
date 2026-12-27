@@ -192,7 +192,7 @@ mod tests {
     #[test]
     fn chat_history_and_structured_schema_reach_the_single_prompt() {
         let request = Request {
-            session: desktop_runtime::SessionId("s".into()),
+            session: Some(desktop_runtime::SessionId("s".into())),
             messages: vec![
                 message(Role::System, "Be brief."),
                 message(Role::User, "What was decided?"),

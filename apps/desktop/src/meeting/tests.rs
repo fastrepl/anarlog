@@ -8314,7 +8314,7 @@ impl ProviderAdapter for ToolProvider {
                 ProviderEvent::Tool {
                     call_id: uuid::Uuid::new_v4().to_string(),
                     name: "get_meeting".into(),
-                    input: json!({"meeting_id": request.session.0}),
+                    input: json!({"meeting_id": request.session.unwrap().0}),
                 }
             } else {
                 ProviderEvent::Text("Final report".into())
@@ -9004,7 +9004,7 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
         let adapter = resolver(session.clone()).await.unwrap();
         let mut stream = adapter
             .stream(Request {
-                session: session.clone(),
+                session: Some(session.clone()),
                 messages: vec![Message {
                     id: "u1".into(),
                     role: Role::User,
