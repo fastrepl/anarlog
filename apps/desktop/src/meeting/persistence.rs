@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -17,7 +17,7 @@ pub const FLUSH_TIMEOUT: Duration = Duration::from_secs(20);
 const CHANNEL_LAG_MS: i64 = 90_000;
 
 type FinalEnds = Arc<Mutex<BTreeMap<i32, i64>>>;
-type Discarded = Arc<Mutex<HashSet<SessionId>>>;
+type Discarded = Arc<Mutex<HashMap<SessionId, Arc<str>>>>;
 
 struct Entry {
     delta: LiveTranscriptDelta,
@@ -124,6 +124,12 @@ impl Persistence {
         runtime
             .submit(move |services| async move {
                 let session = store::recording_session(&services, &transcript).await?;
+                if let Some(session) = &session {
+                    discarded
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner())
+                        .remove(session);
+                }
                 let (sender, receiver) = mpsc::channel(16);
                 let (error, state) = watch::channel(None);
                 let admission = Arc::new(Admission::new());
@@ -483,14 +489,14 @@ impl PersistenceGroup {
         Ok(group)
     }
 
-    pub fn set_discarded(&self, sessions: &[SessionId], discard: bool) {
+    pub fn set_discarded(&self, sessions: &[SessionId], deleted_at: Option<Arc<str>>) {
         let mut discarded = self
             .discarded
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         for session in sessions {
-            if discard {
-                discarded.insert(session.clone());
+            if let Some(deleted_at) = &deleted_at {
+                discarded.insert(session.clone(), deleted_at.clone());
             } else {
                 discarded.remove(session);
             }
@@ -615,15 +621,21 @@ async fn given_up_at_quit(
     let Some(session) = session else {
         return false;
     };
-    services.shutdown_requested.is_cancelled()
-        && discarded
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .contains(session)
-        && matches!(
-            store::is_note_deleted(services, transcript, session).await,
-            Ok(true)
-        )
+    if !services.shutdown_requested.is_cancelled() {
+        return false;
+    }
+    let deleted_at = discarded
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .get(session)
+        .cloned();
+    let Some(deleted_at) = deleted_at else {
+        return false;
+    };
+    matches!(
+        store::was_note_deleted(services, transcript, session, &deleted_at).await,
+        Ok(true)
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -641,7 +653,7 @@ async fn run(
     let access = || {
         session
             .as_ref()
-            .map_or_else(super::access::param, super::access::only)
+            .map_or_else(super::access::param, super::access::including)
     };
     let mut quitting = false;
     while let Some(first) = receiver.recv().await {

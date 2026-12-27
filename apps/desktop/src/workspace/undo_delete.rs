@@ -629,7 +629,7 @@ impl WorkspaceView {
             return;
         };
         if let Some(services) = cx.try_global::<crate::meeting::MeetingServices>() {
-            services.capture.set_discarded(&ids, false);
+            services.capture.set_discarded(&ids, None);
         }
         let restores = ids
             .iter()
@@ -668,12 +668,16 @@ impl WorkspaceView {
     }
 
     fn confirm_deletion(&mut self, key: &str, cx: &mut Context<Self>) {
-        let Some(pending) = self.advance(key, Event::Confirm, cx) else {
+        let Some(Pending {
+            ids,
+            phase: DeletionPhase::UndoWindow { tombstone, .. },
+            ..
+        }) = self.advance(key, Event::Confirm, cx)
+        else {
             return;
         };
-        let ids = pending.ids;
         if let Some(services) = cx.try_global::<crate::meeting::MeetingServices>() {
-            services.capture.set_discarded(&ids, true);
+            services.capture.set_discarded(&ids, Some(tombstone));
         }
         for id in &ids {
             toasts::dismiss(&crate::application::recovery_toast_id(id), cx);

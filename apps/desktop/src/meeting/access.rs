@@ -25,6 +25,8 @@ pub fn param() -> Value {
     Value::String(serde_json::to_string(&*open).unwrap_or_else(|_| "[]".into()))
 }
 
-pub fn only(session: &SessionId) -> Value {
-    Value::String(serde_json::json!([session]).to_string())
+pub fn including(session: &SessionId) -> Value {
+    let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    open.insert(session.0.to_string());
+    Value::String(serde_json::json!(open).to_string())
 }

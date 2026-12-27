@@ -7437,9 +7437,9 @@ impl CaptureService {
         abandoned
     }
 
-    pub fn set_discarded(&self, sessions: &[SessionId], discard: bool) {
+    pub fn set_discarded(&self, sessions: &[SessionId], deleted_at: Option<Arc<str>>) {
         if let Some(group) = self.persistence_group() {
-            group.set_discarded(sessions, discard);
+            group.set_discarded(sessions, deleted_at);
         }
     }
 
