@@ -7473,38 +7473,17 @@ mod tests {
 
     #[gpui::test]
     fn tab_scrolls_to_retry_below_recovered_drafts(cx: &mut gpui::TestAppContext) {
-        cx.executor().allow_parking();
-        cx.update(crate::ui::theme::UiFonts::init);
-        let directory = tempfile::tempdir().unwrap();
-        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
-            database: directory.path().join("library.sqlite"),
-        })
-        .unwrap();
-        futures::executor::block_on(ready.receive()).unwrap();
-        sql(
-            &runtime,
-            "INSERT INTO sessions (id, title) VALUES ('s', 'Recovered')",
-        );
+        let (_directory, runtime, view, cx, id) = editing(cx);
+        cx.simulate_resize(gpui::size(px(420.), px(400.)));
         sql(
             &runtime,
             r#"INSERT INTO app_settings (id, value_json) VALUES ('capture_retry:s', '["saved"]')"#,
         );
-        sql(
-            &runtime,
-            r#"INSERT INTO transcripts (id, session_id, words_json)
-            VALUES ('t', 's', '[{"id":"w0","text":"Hello","start_ms":0,"end_ms":100,"channel":0}]')"#,
-        );
-
-        let rt = runtime.clone();
-        let (view, cx) =
-            cx.add_window_view(|_, cx| TranscriptView::new(rt, SessionId("s".into()), cx));
-        cx.simulate_resize(gpui::size(px(420.), px(400.)));
-        settle(cx, &|cx| view.read_with(cx, |v, _| v.segments.len() == 1));
-        view.update(cx, |v, cx| v.set_edit_mode(true, cx));
-        settle(cx, &|cx| view.read_with(cx, |v, _| v.editors.len() == 1));
-        let input = view.read_with(cx, |v, _| v.editors.values().next().unwrap().input.clone());
-        input.update(cx, |input, cx| {
-            input.set_text("Unsaved draft ".repeat(200), cx)
+        view.update(cx, |view, cx| {
+            let input = view.editors[&id].input.clone();
+            input.update(cx, |input, cx| {
+                input.set_text("Unsaved draft ".repeat(200), cx)
+            });
         });
         futures::executor::block_on(
             TranscriptStore(runtime.clone())
@@ -7513,9 +7492,13 @@ mod tests {
                 .receive(),
         )
         .unwrap();
-        settle(cx, &|cx| view.read_with(cx, |v, _| v.has_detached_drafts()));
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, _| {
+                view.awaits_retry && view.has_detached_drafts()
+            })
+        });
 
-        view.update_in(cx, |v, window, cx| v.focus.focus(window, cx));
+        view.update_in(cx, |view, window, cx| view.focus.focus(window, cx));
         cx.simulate_keystrokes("tab");
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let retry = cx.debug_bounds("transcript-retry").unwrap();
