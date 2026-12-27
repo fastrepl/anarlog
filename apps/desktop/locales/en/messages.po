@@ -7913,3 +7913,7 @@ msgstr "Template actions"
 #: src/workspace/templates_view.rs
 msgid "Unfavorite template"
 msgstr "Unfavorite template"
+
+#: src/workspace/icon_picker.rs
+msgid "Choose custom color"
+msgstr "Choose custom color"

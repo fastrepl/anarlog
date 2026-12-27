@@ -4,7 +4,7 @@ use desktop_runtime::{CancellationToken, Reply, RuntimeHandle};
 use gpui::{
     Anchor, AnyElement, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent,
     MouseButton, Pixels, Point, Render, ScrollHandle, SharedString, Subscription, Task, Window,
-    canvas, div, point, prelude::*, px, rgb,
+    div, prelude::*, px, rgb,
 };
 
 use super::{
@@ -461,11 +461,18 @@ impl TemplatesView {
         {
             return;
         }
-        self.dismiss_overlay(window, cx);
+        if self.picker.is_none() {
+            self.dismiss_overlay(window, cx);
+        }
         if modifiers.shift {
             window.focus_prev(cx);
         } else {
             window.focus_next(cx);
+        }
+        if let Some((picker, _)) = &self.picker
+            && !picker.focus_handle(cx).contains_focused(window, cx)
+        {
+            self.dismiss_overlay(window, cx);
         }
         self.reveal = window.focused(cx);
         cx.stop_propagation();
@@ -481,29 +488,13 @@ impl TemplatesView {
         self.reveal
             .as_ref()
             .filter(|reveal| stops.contains(reveal))?;
-        let (scroll, view) = (scroll.clone(), cx.weak_entity());
-        Some(
-            canvas(
-                move |bounds, window, cx| {
-                    window.defer(cx, move |_, cx| {
-                        let visible = scroll.bounds();
-                        let shift = if bounds.top() < visible.top() {
-                            visible.top() - bounds.top()
-                        } else {
-                            (visible.bottom() - bounds.bottom()).min(px(0.))
-                        };
-                        scroll.set_offset(scroll.offset() + point(px(0.), shift));
-                        let _ = view.update(cx, |this, cx| {
-                            this.reveal = None;
-                            cx.notify();
-                        });
-                    });
-                },
-                |_, (), _, _| {},
-            )
-            .absolute()
-            .size_full(),
-        )
+        let view = cx.weak_entity();
+        Some(list::scroll_into_view(scroll.clone(), move |cx| {
+            let _ = view.update(cx, |this, cx| {
+                this.reveal = None;
+                cx.notify();
+            });
+        }))
     }
 
     fn apply(&mut self, library: Library, cx: &mut Context<Self>) {
@@ -1141,6 +1132,50 @@ impl TemplatesView {
         );
     }
 
+    fn typing(&self, window: &Window, cx: &gpui::App) -> bool {
+        let mut fields = vec![self.search.focus_handle(cx)];
+        if let Some(form) = &self.form {
+            fields.extend([
+                form.title.focus_handle(cx),
+                form.description.focus_handle(cx),
+            ]);
+            fields.extend(form.tag.iter().map(|(tag, _)| tag.focus_handle(cx)));
+            for section in &form.sections {
+                fields.push(section.title.focus_handle(cx));
+                fields.extend(
+                    section
+                        .editor
+                        .iter()
+                        .map(|(editor, _)| editor.focus_handle(cx)),
+                );
+            }
+        }
+        fields.extend(self.auto.iter().map(|auto| auto.editor.focus_handle(cx)));
+        fields.extend(
+            self.picker
+                .iter()
+                .map(|(picker, _)| picker.focus_handle(cx)),
+        );
+        fields
+            .iter()
+            .any(|field| field.contains_focused(window, cx))
+    }
+
+    fn step_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let modifiers = event.keystroke.modifiers;
+        let key = event.keystroke.key.as_str();
+        if modifiers.alt
+            && !modifiers.platform
+            && !modifiers.control
+            && !modifiers.shift
+            && matches!(key, "up" | "down")
+            && !self.typing(window, cx)
+        {
+            self.step(key == "down", window, cx);
+            cx.stop_propagation();
+        }
+    }
+
     fn step(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
         let search = self.search.read(cx).buffer.text.clone();
         let items = templates::visible(&self.library, &search, self.sort);
@@ -1201,24 +1236,14 @@ impl TemplatesView {
             .id("templates-nav")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                let modifiers = event.keystroke.modifiers;
-                let key = event.keystroke.key.as_str();
                 let searching = this.search.focus_handle(cx).is_focused(window);
-                if key == "escape" && searching {
+                if event.keystroke.key == "escape" && searching {
                     this.search
                         .update(cx, |input, cx| input.set_text(String::new(), cx));
                     cx.stop_propagation();
-                } else if modifiers.alt
-                    && !modifiers.platform
-                    && !modifiers.control
-                    && !modifiers.shift
-                    && matches!(key, "up" | "down")
-                    && !searching
-                {
-                    this.step(key == "down", window, cx);
-                    cx.stop_propagation();
                 }
             }))
+            .on_key_down(cx.listener(Self::step_key))
             .on_key_down(cx.listener(Self::tab))
             .size_full()
             .flex()
@@ -2392,6 +2417,7 @@ impl Render for TemplatesView {
         div()
             .relative()
             .size_full()
+            .on_key_down(cx.listener(Self::step_key))
             .on_key_down(cx.listener(Self::tab))
             .child(content)
             .when(!self.message.is_empty(), |view| {

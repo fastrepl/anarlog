@@ -597,6 +597,29 @@ pub trait MenuOwner {
     fn close_menu(&mut self);
 }
 
+pub fn scroll_into_view(
+    scroll: gpui::ScrollHandle,
+    done: impl FnOnce(&mut gpui::App) + 'static,
+) -> impl IntoElement {
+    gpui::canvas(
+        move |bounds, window, cx| {
+            window.defer(cx, move |_, cx| {
+                let visible = scroll.bounds();
+                let shift = if bounds.top() < visible.top() {
+                    visible.top() - bounds.top()
+                } else {
+                    (visible.bottom() - bounds.bottom()).min(px(0.))
+                };
+                scroll.set_offset(scroll.offset() + gpui::point(px(0.), shift));
+                done(cx);
+            });
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .size_full()
+}
+
 pub fn dropdown<T: MenuOwner + 'static>(
     corner: gpui::Anchor,
     (label, locale): (String, &'static str),

@@ -5266,6 +5266,15 @@ fn templates_are_edited_from_the_keyboard_only_with_pro() {
     assert_eq!(press(&["shift-tab"]).0, Role::TextInput);
     assert_eq!(press(&["shift-tab"]), button("Choose template icon"));
 
+    assert_eq!(press(&["enter"]).0, Role::TextInput);
+    assert_eq!(
+        press(&["down", "right", "down", "left"]),
+        (Role::ListBoxOption, "clipboard check".into())
+    );
+    assert_eq!(press(&["enter"]), button("Choose template icon"));
+    assert_eq!(press(&["enter", "tab"]).0, Role::ListBoxOption);
+    assert_eq!(press(&["tab"]), button("Choose template icon"));
+
     focus("Section 1 actions");
     assert_eq!(press(&["enter"]).0, Role::Menu);
     assert_eq!(press(&["down"]), (Role::MenuItem, "Insert above".into()));
