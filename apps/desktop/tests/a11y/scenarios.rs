@@ -877,6 +877,89 @@ fn folders_are_filtered_and_opened_from_the_keyboard() {
 }
 
 #[test]
+fn a_shared_folder_that_matches_is_never_reported_as_no_folders_found() {
+    use desktop_gpui::product::{
+        account::{self, Account, User},
+        sharing::SharingCloud,
+    };
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
+
+    const ACCOUNT: &str = "7f1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b";
+    let app = Harness::start();
+    let tokio = tokio::runtime::Runtime::new().unwrap();
+    let server = tokio.block_on(MockServer::start());
+    tokio.block_on(
+        Mock::given(path("/rest/v1/rpc/list_shared_resources"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!([{
+                    "access_kind": "guest",
+                    "share_id": "share-vendor",
+                    "source_id": "Vendor 회의",
+                    "resource_title": "Vendor 회의",
+                    "owner_email": "maya@northwind.example",
+                    "payload": { "version": 1, "path": "Vendor 회의", "notes": [] },
+                }])),
+            )
+            .mount(&server),
+    );
+    let cloud = crate::cloud::signed_in(&app.runtime, &server.uri(), ACCOUNT);
+    let sign_in = |signed_in: bool| {
+        app.app.update(|cx| {
+            cx.set_global(SharingCloud(cloud.clone()));
+            account::set(
+                Account {
+                    user: signed_in.then(|| User {
+                        id: ACCOUNT.into(),
+                        email: None,
+                        created_at: None,
+                    }),
+                    ..Account::default()
+                },
+                cx,
+            )
+        });
+    };
+    let shows = |matched: bool| {
+        let what = if matched {
+            "the shared match"
+        } else {
+            "no results"
+        };
+        app.until(what, |tree| {
+            let list = tree.find(Role::List, "Folders");
+            let announced = list.try_find(Role::Status, "No folders found").is_some();
+            let claimed = announced
+                || list
+                    .items(Role::Label)
+                    .iter()
+                    .any(|label| label.value() == Some("No folders found"));
+            let row = list
+                .try_find(Role::Button, "Vendor 회의, maya@northwind.example")
+                .is_some();
+            assert!(!(row && claimed), "{}", tree.outline());
+            (row == matched && announced != matched).then_some(())
+        });
+    };
+
+    app.open(Route::Folders);
+    app.keys(&["tab", "tab", "tab", "v", "e", "n"]);
+    shows(false);
+    sign_in(true);
+    shows(true);
+    app.keys(&["x"]);
+    shows(false);
+    app.keys(&["backspace"]);
+    shows(true);
+    app.key_press("escape");
+    app.compose(Some("회"));
+    shows(true);
+    app.compose(None);
+    shows(true);
+    sign_in(false);
+    shows(false);
+}
+
+#[test]
 fn the_folders_header_creates_a_folder_and_takes_focus_back() {
     let app = Harness::start();
     app.open(Route::Folders);

@@ -1,5 +1,6 @@
 #![cfg(not(target_os = "windows"))]
 
+mod cloud;
 #[cfg(debug_assertions)]
 mod journey;
 mod platform;

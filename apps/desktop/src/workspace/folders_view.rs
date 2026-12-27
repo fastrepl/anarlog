@@ -1355,23 +1355,23 @@ impl FoldersView {
                     .child(
                         list::list_rows()
                             .map(|view| {
-                                if rows.is_empty() {
-                                    view.child(if search.is_empty() {
-                                        list::empty_list(
-                                            "Folder01Icon",
-                                            crate::i18n::t("No folders yet", cx),
-                                            colors,
-                                        )
-                                    } else {
-                                        list::empty_results(
-                                            "Folder01Icon",
-                                            crate::i18n::t_resolved("No folders found", cx),
-                                            !composing,
-                                            colors,
-                                        )
-                                    })
-                                } else {
+                                if !rows.is_empty() {
                                     view.children(rows)
+                                } else if search.is_empty() {
+                                    view.child(list::empty_list(
+                                        "Folder01Icon",
+                                        crate::i18n::t("No folders yet", cx),
+                                        colors,
+                                    ))
+                                } else if self.shared_library.read(cx).has_matches(cx) {
+                                    view
+                                } else {
+                                    view.child(list::empty_results(
+                                        "Folder01Icon",
+                                        crate::i18n::t_resolved("No folders found", cx),
+                                        !composing,
+                                        colors,
+                                    ))
                                 }
                             })
                             .child(self.shared_library.clone()),

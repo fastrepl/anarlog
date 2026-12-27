@@ -75,6 +75,17 @@ impl SharedLibrary {
         self.resources = resources.into_iter().filter(|r| !r.owned).collect();
     }
 
+    fn matching(&self, cx: &gpui::App) -> impl Iterator<Item = &SharedResource> {
+        let query = self.search.read(cx).buffer.text.trim().to_lowercase();
+        self.resources.iter().filter(move |resource| {
+            query.is_empty() || resource.title.to_lowercase().contains(&query)
+        })
+    }
+
+    pub fn has_matches(&self, cx: &gpui::App) -> bool {
+        self.matching(cx).next().is_some()
+    }
+
     fn import(&mut self, cx: &mut Context<Self>) {
         let Some(resource) = self.selected.clone() else {
             return;
@@ -316,13 +327,7 @@ async fn import_template(runtime: &RuntimeHandle, payload: &Value) -> desktop_ru
 impl Render for SharedLibrary {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme(window);
-        let query = self.search.read(cx).buffer.text.trim().to_lowercase();
-        let available: Vec<SharedResource> = self
-            .resources
-            .iter()
-            .filter(|resource| query.is_empty() || resource.title.to_lowercase().contains(&query))
-            .cloned()
-            .collect();
+        let available: Vec<SharedResource> = self.matching(cx).cloned().collect();
         if available.is_empty() {
             return div().into_any_element();
         }
