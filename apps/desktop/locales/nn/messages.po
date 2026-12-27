@@ -3468,7 +3468,7 @@ msgstr "Nye verveinvitasjonar er tilgjengelege med ein aktiv personleg prøveper
 
 #: src/session/components/note-input/raw.tsx
 msgid "New template"
-msgstr ""
+msgstr "Ny mal"
 
 #: src/contacts/related-notes.tsx
 #: src/contacts/shared.tsx

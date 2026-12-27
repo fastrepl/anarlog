@@ -3468,7 +3468,7 @@ msgstr "Ný vinaboð fást með virku persónulegu Pro-prufutímabili eða greid
 
 #: src/session/components/note-input/raw.tsx
 msgid "New template"
-msgstr ""
+msgstr "Nýtt sniðmát"
 
 #: src/contacts/related-notes.tsx
 #: src/contacts/shared.tsx

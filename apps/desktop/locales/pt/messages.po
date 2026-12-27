@@ -3480,7 +3480,7 @@ msgstr "Novos convites de indicação estão disponíveis com um teste do Pro pe
 
 #: src/session/components/note-input/raw.tsx
 msgid "New template"
-msgstr ""
+msgstr "Novo template"
 
 #: src/contacts/related-notes.tsx
 #: src/contacts/shared.tsx

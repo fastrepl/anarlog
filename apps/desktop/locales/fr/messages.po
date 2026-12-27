@@ -3444,7 +3444,7 @@ msgstr "Les nouvelles invitations de parrainage sont disponibles avec un essai P
 
 #: src/session/components/note-input/raw.tsx
 msgid "New template"
-msgstr ""
+msgstr "Nouveau modèle"
 
 #: src/contacts/related-notes.tsx
 #: src/contacts/shared.tsx

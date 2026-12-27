@@ -3424,7 +3424,7 @@ msgstr "Nye henvisningsinvitationer er tilgængelige med en aktiv personlig prø
 
 #: src/session/components/note-input/raw.tsx
 msgid "New template"
-msgstr ""
+msgstr "Ny skabelon"
 
 #: src/contacts/related-notes.tsx
 #: src/contacts/shared.tsx
