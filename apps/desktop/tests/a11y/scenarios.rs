@@ -5708,6 +5708,65 @@ fn upcoming_shows_personal_events_again_as_soon_as_the_meetings_filter_is_turned
 }
 
 #[test]
+fn template_fields_use_the_app_language_and_are_read_only_without_pro() {
+    use desktop_gpui::product::account::{self, Account, Claims, User};
+    use gpui::accesskit::Action;
+
+    let app = Harness::start();
+    pin_language(&app, "de");
+    app.open(Route::Templates);
+    for pro in [false, true] {
+        app.app.update(|cx| {
+            account::set(
+                Account {
+                    user: Some(User {
+                        id: "user".into(),
+                        email: None,
+                        created_at: None,
+                    }),
+                    claims: Some(Claims {
+                        entitlements: pro.then(|| "hyprnote_pro".into()).into_iter().collect(),
+                        ..Claims::default()
+                    }),
+                    ..Account::default()
+                },
+                cx,
+            )
+        });
+        let edits = |role: Role, label: &str| {
+            let tree = app.tree();
+            let field = tree.find(role, label);
+            assert_eq!(field.effective_language(), Some("de"), "{label}");
+            assert_eq!(field.raw().is_read_only(), !pro, "{label}");
+            let before = field.value().map(str::to_owned);
+            app.set_value(field.id, "Entscheidungen");
+            assert_eq!(
+                app.tree().find(role, label).value() != before.as_deref(),
+                pro
+            );
+        };
+
+        app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+        edits(Role::TextInput, "Titel von Abschnitt 1");
+        edits(Role::MultilineTextInput, "Inhalt von Abschnitt 1");
+        let tree = app.tree();
+        for label in ["Icon der Vorlage auswählen", "Product entfernen", "Add tag"] {
+            let button = tree.find(Role::Button, label).raw();
+            assert_eq!(button.is_disabled(), !pro, "{label}");
+            assert_eq!(button.supports_action(Action::Click), pro, "{label}");
+        }
+        assert!(!tree.find(Role::Button, "Vorlagenaktionen").disabled());
+
+        app.press(tree.find(Role::Button, "Auto").id);
+        edits(
+            Role::MultilineTextInput,
+            "Format der automatischen Zusammenfassung",
+        );
+        assert_eq!(app.tree().find(Role::Button, "Speichern").disabled(), !pro);
+    }
+}
+
+#[test]
 fn templates_are_edited_from_the_keyboard_only_with_pro() {
     use desktop_gpui::product::account::{self, Account, Claims, User};
 
