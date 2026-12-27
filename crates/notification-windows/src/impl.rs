@@ -11,10 +11,10 @@ use windows::Win32::Graphics::Dwm::{
 };
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, CreateFontW, CreateSolidBrush,
-    DEFAULT_CHARSET, DEFAULT_PITCH, DRAW_TEXT_FORMAT, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT,
-    DT_SINGLELINE, DT_TOP, DT_VCENTER, DT_WORDBREAK, DeleteObject, DrawTextW, EndPaint, FW_NORMAL,
-    FW_SEMIBOLD, FillRect, HDC, HFONT, InvalidateRect, OUT_DEFAULT_PRECIS, PAINTSTRUCT,
-    SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
+    DEFAULT_CHARSET, DEFAULT_PITCH, DRAW_TEXT_FORMAT, DT_CALCRECT, DT_CENTER, DT_EDITCONTROL,
+    DT_END_ELLIPSIS, DT_LEFT, DT_SINGLELINE, DT_TOP, DT_VCENTER, DT_WORDBREAK, DeleteObject,
+    DrawTextW, EndPaint, FW_NORMAL, FW_SEMIBOLD, FillRect, GetDC, HDC, HFONT, InvalidateRect,
+    OUT_DEFAULT_PRECIS, PAINTSTRUCT, ReleaseDC, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
@@ -46,6 +46,8 @@ use crate::layout::{
 
 const CLASS_NAME: windows::core::PCWSTR = w!("AnarlogNotification");
 const TIMER_ID: usize = 1;
+const WRAPPED_TEXT: DRAW_TEXT_FORMAT =
+    DRAW_TEXT_FORMAT(DT_LEFT.0 | DT_TOP.0 | DT_WORDBREAK.0 | DT_EDITCONTROL.0);
 
 enum Command {
     Show(Box<(Notification, NotificationLabels)>),
@@ -149,7 +151,13 @@ impl NotificationManager {
             .values()
             .map(|instance| {
                 let dpi = unsafe { GetDpiForWindow(instance.hwnd) }.max(96);
-                NotificationLayout::for_state(&instance.payload, instance.is_expanded).at_dpi(dpi)
+                let layout = NotificationLayout::for_state(&instance.payload, instance.is_expanded)
+                    .at_dpi(dpi);
+                if instance.wraps_countdown() {
+                    fit_countdown(instance, layout)
+                } else {
+                    layout
+                }
             })
             .collect();
         let first = fit_stack(&mut layouts, work_height);
@@ -596,7 +604,50 @@ fn paint(hwnd: HWND) {
     }
 }
 
+fn fit_countdown(
+    instance: &NotificationInstance,
+    layout: NotificationLayout,
+) -> NotificationLayout {
+    unsafe {
+        let hdc = GetDC(Some(instance.hwnd));
+        let title_font = create_font(14, true, layout.dpi);
+        let body_font = create_font(11, false, layout.dpi);
+        let previous = SelectObject(hdc, title_font.into());
+        let title_height = wrapped_height(
+            hdc,
+            layout.title,
+            header_title(&instance.payload, instance.is_expanded),
+        );
+        let _ = SelectObject(hdc, body_font.into());
+        let layout = layout.fit_text(title_height, |rect| {
+            instance
+                .labels
+                .stop_listening_in_seconds
+                .iter()
+                .map(|text| wrapped_height(hdc, rect, text))
+                .max()
+                .unwrap_or(0)
+        });
+        let _ = SelectObject(hdc, previous);
+        let _ = DeleteObject(title_font.into());
+        let _ = DeleteObject(body_font.into());
+        ReleaseDC(Some(instance.hwnd), hdc);
+        layout
+    }
+}
+
+fn wrapped_height(hdc: HDC, rect: Rect, text: &str) -> i32 {
+    let mut wide_text = wide(text);
+    let mut bounds = rect_from(rect);
+    unsafe { DrawTextW(hdc, &mut wide_text, &mut bounds, WRAPPED_TEXT | DT_CALCRECT) }
+}
+
 fn draw_notification(hdc: HDC, instance: &NotificationInstance) {
+    let compact_text = if instance.wraps_countdown() {
+        WRAPPED_TEXT
+    } else {
+        DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS
+    };
     unsafe {
         let bg = CreateSolidBrush(rgb(245, 245, 247));
         let bounds = RECT {
@@ -632,7 +683,7 @@ fn draw_notification(hdc: HDC, instance: &NotificationInstance) {
             hdc,
             instance.layout.title,
             header_title(&instance.payload, instance.is_expanded),
-            DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS,
+            compact_text,
         );
         let _ = SelectObject(hdc, body_font.into());
         SetTextColor(hdc, rgb(102, 102, 102));
@@ -655,7 +706,7 @@ fn draw_notification(hdc: HDC, instance: &NotificationInstance) {
             if instance.is_expanded {
                 DT_LEFT | DT_TOP | DT_WORDBREAK
             } else {
-                DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS
+                compact_text
             },
         );
 
@@ -781,6 +832,10 @@ fn draw_notification(hdc: HDC, instance: &NotificationInstance) {
 }
 
 impl NotificationInstance {
+    fn wraps_countdown(&self) -> bool {
+        !self.is_expanded && self.payload.shows_stop_countdown()
+    }
+
     fn begin_options_menu(&mut self) -> Option<Vec<String>> {
         let items = match (
             self.payload.primary_action(&self.labels),
