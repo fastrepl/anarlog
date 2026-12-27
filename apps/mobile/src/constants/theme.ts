@@ -48,10 +48,6 @@ export const Colors = palette("light");
 export const DarkColors = palette("dark");
 export type ColorPalette = { [K in keyof typeof Colors]: string };
 
-export const ArtOpacity = { light: 0.28, dark: 0.16 } as const;
-
-export const WordmarkSize = { width: 80, height: 22 } as const;
-
 export const Spacing = {
   xxs: 2,
   xs: DesignSpacing.xs,

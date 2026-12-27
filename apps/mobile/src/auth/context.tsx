@@ -420,6 +420,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         sign_in_method: signInMethod,
         entry_point: "mobile_sign_in",
       });
+      let completed = true;
       try {
         const state = randomUUID();
         const codeVerifier = codeVerifierFromBytes(getRandomBytes(43));
@@ -444,7 +445,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           `${env.appScheme}://auth/callback`,
         );
         if (result.type === "success") {
-          await handleCompletedAuthCallback(result.url, signInMethod);
+          completed = await handleCompletedAuthCallback(
+            result.url,
+            signInMethod,
+          );
         } else {
           captureAnalytics("auth_failed", {
             method: "browser_handoff",
@@ -464,6 +468,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         });
         throw error;
       }
+      if (!completed) throw new Error("Sign-in was not completed");
     },
     [handleCompletedAuthCallback],
   );
