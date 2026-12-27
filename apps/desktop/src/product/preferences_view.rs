@@ -994,11 +994,7 @@ impl PreferencesView {
                 .id("settings-camera-watermark")
                 .flex()
                 .flex_col()
-                .child(
-                    controls::section_title(section_title.text)
-                        .a11y_language(section_title.locale)
-                        .mb_4(),
-                )
+                .child(controls::section_title(section_title).mb_4())
                 .child(controls::settings_group("camera-settings", rows, &colors))
                 .into_any_element(),
         )
@@ -1223,11 +1219,6 @@ impl PreferencesView {
         let selected_option = options
             .iter()
             .find(|option| option.value.as_ref() == selected);
-        let trigger_locale = if placeholder.text.is_empty() {
-            crate::i18n::SOURCE_LOCALE
-        } else {
-            placeholder.locale
-        };
         let label = selected_option.map(|option| match &option.detail {
             Some(detail) if searchable => format!("{} ({detail})", option.label).into(),
             _ => option.label.clone(),
@@ -1235,11 +1226,7 @@ impl PreferencesView {
         self.close_disabled_menu(id, enabled, window, cx);
         let open = enabled && self.menu == Some(id);
         let trigger = controls::select_trigger(id, label, placeholder.text, enabled, &colors)
-            .aria_label(if placeholder.text.is_empty() {
-                "Select"
-            } else {
-                placeholder.text
-            })
+            .aria_label(placeholder.text)
             .aria_expanded(open)
             .when(enabled, |view| {
                 let open_menu = move |this: &mut Self, cx: &mut Context<Self>| {
@@ -1258,7 +1245,7 @@ impl PreferencesView {
             });
         let trigger = crate::i18n::locale_scope(
             SharedString::from(format!("locale:{id}-trigger")),
-            trigger_locale,
+            placeholder.locale,
             trigger,
         );
         let on_select: OnSelect = Rc::new(on_select);
@@ -1299,7 +1286,10 @@ impl PreferencesView {
                                 16.,
                                 colors.muted_foreground,
                             ))
-                            .child(div().flex_1().h(px(20.)).child(self.menu_search.clone())),
+                            .child(div().flex_1().h(px(20.)).child(controls::localized_input(
+                                &self.menu_search,
+                                crate::i18n::t_resolved("Search...", cx).locale,
+                            ))),
                     )
                 })
                 .child(

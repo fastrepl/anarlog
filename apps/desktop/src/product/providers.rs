@@ -946,10 +946,7 @@ impl ProviderView {
         let mut keys = std::collections::HashMap::new();
         for kind in [ProviderKind::Stt, ProviderKind::Llm] {
             for info in catalog(kind).iter().filter(|info| inline_key(info)) {
-                let placeholder = key_placeholder(info.id)
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| crate::i18n::t("API key", cx).to_owned());
-                let label = format!("{} {}", info.name, crate::i18n::t("API key", cx));
+                let (placeholder, label) = key_texts(info, cx);
                 let input = cx.new(|cx| {
                     TextInput::new(placeholder, cx)
                         .inline()
@@ -1050,6 +1047,15 @@ impl ProviderView {
                 input.set_placeholder(secret_ph);
                 input.set_label(secret_label);
             });
+            for (&(kind, provider), input) in &this.keys {
+                if let Some(info) = catalog(kind).iter().find(|info| info.id == provider) {
+                    let (placeholder, label) = key_texts(info, cx);
+                    input.update(cx, |input, _| {
+                        input.set_placeholder(placeholder);
+                        input.set_label(label);
+                    });
+                }
+            }
             cx.notify();
         }));
         let mut view = Self {
@@ -4907,6 +4913,11 @@ impl ProviderView {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let id = info.id;
+        let base_url = crate::i18n::t_resolved("Base URL", cx);
+        let api_key = crate::i18n::t_resolved("API Key", cx);
+        let key_saved = crate::i18n::t_resolved("Key saved", cx);
+        let remove_key = crate::i18n::t_resolved("Remove key", cx);
+        let save = crate::i18n::t_resolved("Save", cx);
         let connected = self.connected(info);
         let managed = self.card_managed(id);
         let inline = inline_key(info);
@@ -4941,7 +4952,7 @@ impl ProviderView {
         } else if connected && !inline && !info.needs_api_key {
             Some(host_of(&self.stored_base(id)).into())
         } else if connected {
-            Some(crate::i18n::t("Key saved", cx).into())
+            Some(key_saved.text.into())
         } else if id == "scaleway" {
             Some(
                 match self.kind {
@@ -4959,7 +4970,8 @@ impl ProviderView {
             div()
                 .id(SharedString::from(format!("provider-address-{id}")))
                 .debug_selector(move || format!("provider-address-{id}"))
-                .a11y_button(crate::i18n::t("Base URL", cx))
+                .a11y_button(base_url.text)
+                .a11y_language(base_url.locale)
                 .aria_expanded(open)
                 .size(px(28.))
                 .flex_shrink_0()
@@ -4991,26 +5003,27 @@ impl ProviderView {
         let control: Option<gpui::AnyElement> = if managed || voice_gateway {
             None
         } else if inline && connected && !drafted {
+            let remove = if openrouter_voice_shared {
+                crate::i18n::t_resolved("Disconnect", cx)
+            } else {
+                remove_key
+            };
             Some(
                 Button::new(
                     SharedString::from(format!("provider-remove-{id}")),
                     ButtonVariant::Outline,
                     colors,
                 )
-                .label(crate::i18n::t(
-                    if openrouter_voice_shared {
-                        "Disconnect"
-                    } else {
-                        "Remove key"
-                    },
-                    cx,
-                ))
+                .label(remove.text)
+                .a11y_language(remove.locale)
                 .disabled(saving)
                 .debug_selector(move || format!("provider-remove-{id}"))
                 .on_click(cx.listener(move |this, _, _, cx| this.remove_key(id, cx)))
                 .into_any_element(),
             )
         } else if inline {
+            let share = crate::i18n::t_resolved("Use Intelligence key", cx);
+            let locale = crate::i18n::t_resolved("API key", cx).locale;
             self.keys.get(&(self.kind, id)).map(|input| {
                 div()
                     .flex()
@@ -5023,7 +5036,8 @@ impl ProviderView {
                                 ButtonVariant::Outline,
                                 colors,
                             )
-                            .label(crate::i18n::t("Use Intelligence key", cx))
+                            .label(share.text)
+                            .a11y_language(share.locale)
                             .disabled(saving)
                             .debug_selector(|| "provider-share-openrouter".into())
                             .on_click(cx.listener(|this, _, _, cx| this.share_openrouter_key(cx))),
@@ -5036,7 +5050,8 @@ impl ProviderView {
                                 ButtonVariant::Primary,
                                 colors,
                             )
-                            .label(crate::i18n::t("Save", cx))
+                            .label(save.text)
+                            .a11y_language(save.locale)
                             .disabled(saving)
                             .debug_selector(move || format!("provider-save-{id}"))
                             .on_click(cx.listener(move |this, _, _, cx| this.save_key(id, cx))),
@@ -5044,7 +5059,7 @@ impl ProviderView {
                     })
                     .when(narrow, |view| view.flex_1().min_w_0())
                     .child(
-                        field_frame(input, window, colors, cx)
+                        field_frame(input, locale, window, colors, cx)
                             .id(SharedString::from(format!("provider-key-{id}")))
                             .debug_selector(move || format!("provider-key-{id}"))
                             .when_else(
@@ -5064,13 +5079,15 @@ impl ProviderView {
             } else {
                 "Set up"
             };
+            let label = crate::i18n::t_resolved(label, cx);
             Some(
                 Button::new(
                     SharedString::from(format!("provider-action-{id}")),
                     ButtonVariant::Outline,
                     colors,
                 )
-                .label(crate::i18n::t(label, cx))
+                .label(label.text)
+                .a11y_language(label.locale)
                 .debug_selector(move || format!("provider-action-{id}"))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if this.adding == Some(id) {
@@ -5140,7 +5157,14 @@ impl ProviderView {
                                     }),
                             )
                             .when_some(detail, |view, detail| {
-                                view.child(controls::description(detail, colors))
+                                let locale = if detail == key_saved.text {
+                                    key_saved.locale
+                                } else {
+                                    crate::i18n::SOURCE_LOCALE
+                                };
+                                view.child(
+                                    controls::description(detail, colors).a11y_language(locale),
+                                )
                             })
                             .when(managed, |view| {
                                 view.child(controls::lock_note(
@@ -5165,7 +5189,7 @@ impl ProviderView {
                         .gap_3()
                         .when(info.needs_base_url || !info.base_url.is_empty(), |view| {
                             view.child(field(
-                                crate::i18n::t("Base URL", cx),
+                                base_url,
                                 &self.base,
                                 window,
                                 colors,
@@ -5174,7 +5198,7 @@ impl ProviderView {
                         })
                         .when(info.shows_api_key() && !inline, |view| {
                             view.child(field(
-                                crate::i18n::t("API Key", cx),
+                                api_key,
                                 &self.secret,
                                 window,
                                 colors,
@@ -5201,7 +5225,8 @@ impl ProviderView {
                                             ButtonVariant::Outline,
                                             colors,
                                         )
-                                        .label(crate::i18n::t("Remove key", cx))
+                                        .label(remove_key.text)
+                                        .a11y_language(remove_key.locale)
                                         .disabled(saving || card_edited)
                                         .debug_selector(|| "provider-remove-litellm".into())
                                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -5214,7 +5239,8 @@ impl ProviderView {
                             view.child(
                                 div().flex().justify_end().child(
                                     Button::new("adding-save", ButtonVariant::Primary, colors)
-                                        .label(crate::i18n::t("Save", cx))
+                                        .label(save.text)
+                                        .a11y_language(save.locale)
                                         .debug_selector(|| "adding-save".into())
                                         .on_click(
                                             cx.listener(|this, _, _, cx| this.save_provider(cx)),
@@ -5488,6 +5514,14 @@ fn key_placeholder(provider: &str) -> Option<&'static str> {
     })
 }
 
+fn key_texts(info: &ProviderInfo, cx: &gpui::App) -> (&'static str, String) {
+    let key = crate::i18n::t("API key", cx);
+    (
+        key_placeholder(info.id).unwrap_or(key),
+        format!("{} {key}", info.name),
+    )
+}
+
 fn host_of(base: &str) -> String {
     reqwest::Url::parse(base)
         .ok()
@@ -5535,6 +5569,7 @@ fn provider_icon(
     cx: &gpui::App,
 ) -> Div {
     let id = info.id;
+    let saved = crate::i18n::t_resolved("Saved", cx);
     div()
         .relative()
         .size(px(20.))
@@ -5548,7 +5583,8 @@ fn provider_icon(
                 div()
                     .id(SharedString::from(format!("provider-connected-{id}")))
                     .debug_selector(move || format!("provider-connected-{id}"))
-                    .a11y_text(crate::i18n::t("Saved", cx))
+                    .a11y_text(saved.text)
+                    .a11y_language(saved.locale)
                     .absolute()
                     .inset_0()
                     .child(check_badge(14., colors.card, colors)),
@@ -5725,7 +5761,13 @@ fn destructive_ghost_button(
 
 const FIELD_RADIUS: gpui::Pixels = px(10.);
 
-fn field_frame(input: &Entity<TextInput>, window: &Window, colors: &Theme, cx: &gpui::App) -> Div {
+fn field_frame(
+    input: &Entity<TextInput>,
+    locale: &'static str,
+    window: &Window,
+    colors: &Theme,
+    cx: &gpui::App,
+) -> Div {
     let focused = input.focus_handle(cx).is_focused(window);
     div()
         .h(px(32.))
@@ -5738,11 +5780,11 @@ fn field_frame(input: &Entity<TextInput>, window: &Window, colors: &Theme, cx: &
         .border_color(if focused { colors.ring } else { colors.input })
         .bg(colors.background)
         .text_sm()
-        .child(input.clone())
+        .child(controls::localized_input(input, locale))
 }
 
 fn field(
-    label: &'static str,
+    label: crate::i18n::LocalizedText,
     input: &Entity<TextInput>,
     window: &Window,
     colors: &Theme,
@@ -5756,9 +5798,9 @@ fn field(
             div()
                 .text_sm()
                 .font_weight(crate::ui::theme::MEDIUM)
-                .child(label),
+                .child(label.text),
         )
-        .child(field_frame(input, window, colors, cx))
+        .child(field_frame(input, label.locale, window, colors, cx))
 }
 
 impl ProviderView {
@@ -5991,7 +6033,10 @@ impl ProviderView {
                             .line_height(px(20.))
                             .flex()
                             .items_center()
-                            .child(self.model.clone()),
+                            .child(controls::localized_input(
+                                &self.model,
+                                crate::i18n::t_resolved("Model", cx).locale,
+                            )),
                     )
                     .child(
                         div()
@@ -6085,14 +6130,15 @@ impl ProviderView {
             .clone()
             .unwrap_or_else(|| select_model.to_owned())
             .into();
+        let default_model = crate::i18n::t_resolved("Default model", cx);
         let trigger = div()
             .id("model-select")
             .debug_selector(|| "model-select".into())
             .role(gpui::Role::ComboBox)
-            .aria_label(crate::i18n::t("Default model", cx))
+            .aria_label(default_model.text)
             .aria_value(value.clone())
             .aria_expanded(open)
-            .a11y_disabled(!enabled)
+            .a11y_disabled_language(!enabled, default_model.locale)
             .h(px(32.))
             .max_w(px(340.))
             .min_w_0()
@@ -6161,7 +6207,13 @@ impl ProviderView {
                 14.,
                 colors.muted_foreground,
             ));
-        let picker = open.then(|| self.model_picker(colors, window, cx));
+        let picker = open.then(|| {
+            crate::i18n::locale_scope(
+                "locale:model-picker",
+                crate::i18n::SOURCE_LOCALE,
+                self.model_picker(colors, window, cx),
+            )
+        });
         div()
             .min_w_0()
             .max_w_full()
@@ -6382,6 +6434,8 @@ impl ProviderView {
         let searching = !self.picker_search.read(cx).buffer.text.trim().is_empty();
         let show_rail = !searching && groups.len() > 1;
         let highlighted = self.picker_active(cx);
+        let reasoning_effort = crate::i18n::t_resolved("Reasoning effort", cx);
+        let enter_model = crate::i18n::t_resolved("Enter a model ID…", cx);
         let mut items: Vec<gpui::AnyElement> = Vec::new();
         let mut headers: Vec<(&'static ProviderInfo, usize)> = Vec::new();
         let mut highlighted_index = None;
@@ -6522,7 +6576,8 @@ impl ProviderView {
                                 div()
                                     .id(effort_id.clone())
                                     .debug_selector(move || effort_id.to_string())
-                                    .a11y_button(crate::i18n::t("Reasoning effort", cx))
+                                    .a11y_button(reasoning_effort.text)
+                                    .a11y_language(reasoning_effort.locale)
                                     .size(px(20.))
                                     .flex_shrink_0()
                                     .flex()
@@ -6556,7 +6611,8 @@ impl ProviderView {
                     div()
                         .id(SharedString::from(format!("model-custom-{provider}")))
                         .debug_selector(move || format!("model-custom-{provider}"))
-                        .a11y_button(crate::i18n::t("Enter a model ID…", cx))
+                        .a11y_button(enter_model.text)
+                        .a11y_language(enter_model.locale)
                         .h(px(32.))
                         .px_2()
                         .pl(px(32.))
@@ -6571,7 +6627,7 @@ impl ProviderView {
                         })
                         .cursor_pointer()
                         .hover(|style| style.bg(colors.accent).text_color(colors.foreground))
-                        .child(crate::i18n::t("Enter a model ID…", cx))
+                        .child(enter_model.text)
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.enter_model_id(provider, window, cx)
                         }))
@@ -6655,7 +6711,10 @@ impl ProviderView {
                 14.,
                 colors.muted_foreground,
             ))
-            .child(div().flex_1().min_w_0().child(self.picker_search.clone()));
+            .child(div().flex_1().min_w_0().child(controls::localized_input(
+                &self.picker_search,
+                crate::i18n::t_resolved("Search models", cx).locale,
+            )));
         let body = match self.effort_for.clone() {
             Some((provider, model)) => self.effort_panel(provider, model, colors, cx),
             None => {
@@ -6737,6 +6796,7 @@ impl ProviderView {
             .find(|(id, ..)| id == &model)
             .map(|(_, label, _)| label)
             .unwrap_or_else(|| model.clone());
+        let back = crate::i18n::t_resolved("Back", cx);
         div()
             .id("model-effort")
             .debug_selector(|| "model-effort".into())
@@ -6749,7 +6809,8 @@ impl ProviderView {
                 div()
                     .id("effort-back")
                     .debug_selector(|| "effort-back".into())
-                    .a11y_button(crate::i18n::t("Back", cx))
+                    .a11y_button(back.text)
+                    .a11y_language(back.locale)
                     .h(px(32.))
                     .px_2()
                     .flex()
@@ -6927,17 +6988,21 @@ impl Render for ProviderView {
             Vec::new()
         };
         let no_match = !query.is_empty() && key_rows.is_empty() && subscription_rows.is_empty();
-        let section =
-            |title: &'static str, detail: Option<&'static str>, cx: &mut Context<Self>| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(heading(crate::i18n::t(title, cx)))
-                    .when_some(detail, |view, detail| {
-                        view.child(controls::description(crate::i18n::t(detail, cx), &colors))
-                    })
-            };
+        let section = |title: &'static str,
+                       detail: Option<&'static str>,
+                       cx: &mut Context<Self>| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(heading(crate::i18n::t_resolved(title, cx)))
+                .when_some(detail, |view, detail| {
+                    let detail = crate::i18n::t_resolved(detail, cx);
+                    view.child(
+                        controls::description(detail.text, &colors).a11y_language(detail.locale),
+                    )
+                })
+        };
         div()
             .flex()
             .flex_col()
@@ -7037,7 +7102,10 @@ impl Render for ProviderView {
                             .child(
                                 controls::search_field(
                                     self.search.focus_handle(cx).is_focused(window),
-                                    self.search.clone(),
+                                    controls::localized_input(
+                                        &self.search,
+                                        crate::i18n::t_resolved("Search providers...", cx).locale,
+                                    ),
                                     &colors,
                                 )
                                 .id("provider-search")
@@ -7050,10 +7118,10 @@ impl Render for ProviderView {
                         view.child(controls::description(self.status.clone(), &colors))
                     })
                     .when(no_match, |view| {
-                        view.child(controls::description(
-                            crate::i18n::t("No providers found.", cx),
-                            &colors,
-                        ))
+                        let text = crate::i18n::t_resolved("No providers found.", cx);
+                        view.child(
+                            controls::description(text.text, &colors).a11y_language(text.locale),
+                        )
                     })
                     .when(!key_rows.is_empty(), |view| {
                         view.child(group(&colors).children(divided(key_rows, &colors)))

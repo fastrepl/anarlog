@@ -271,7 +271,7 @@ fn section(
         .flex()
         .flex_col()
         .gap_1()
-        .child(controls::section_title(title.text).a11y_language(title.locale))
+        .child(controls::section_title(title))
         .when_some(description, |view, description| {
             view.child(
                 text_sm(colors, true)
@@ -1053,10 +1053,7 @@ impl ProductPane {
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .child(
-                                controls::section_title(plans_title.text)
-                                    .a11y_language(plans_title.locale),
-                            )
+                            .child(controls::section_title(plans_title))
                             .child(text_sm(colors, true).child(crate::i18n::t(
                                 "Compare Free, Pro, Team, and Enterprise.",
                                 cx,
@@ -2374,11 +2371,7 @@ fn sync_preview(colors: &Theme, cx: &gpui::App) -> Div {
         )
         .child(
             div()
-                .child(
-                    controls::section_title(devices_title.text)
-                        .a11y_language(devices_title.locale)
-                        .mb_4(),
-                )
+                .child(controls::section_title(devices_title).mb_4())
                 .child(
                     div()
                         .rounded(radius::LG)

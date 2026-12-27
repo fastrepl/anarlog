@@ -1,13 +1,14 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, ElementId, FocusHandle, KeyDownEvent,
+    AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, KeyDownEvent,
     MouseDownEvent, Pixels, SharedString, Stateful, Window, canvas, deferred, div, point,
     prelude::*, px, svg,
 };
 
 use crate::ui::a11y::Accessible;
 use crate::ui::components::{BUTTON_HEIGHT, Button, ButtonVariant};
+use crate::ui::input::TextInput;
 use crate::ui::theme::{Theme, radius};
 use crate::ui::wrapped_text::wrapped_text;
 
@@ -30,15 +31,15 @@ pub fn page_title(title: impl Into<SharedString>) -> Stateful<Div> {
         .child(title)
 }
 
-pub fn section_title(title: impl Into<SharedString>) -> Stateful<Div> {
-    let title = title.into();
+pub fn section_title(title: crate::i18n::LocalizedText) -> Stateful<Div> {
     div()
-        .id(SharedString::from(format!("section-title:{title}")))
-        .a11y_heading(title.clone(), 2)
+        .id(SharedString::from(format!("section-title:{}", title.text)))
+        .a11y_heading(title.text, 2)
+        .a11y_language(title.locale)
         .text_size(px(16.))
         .line_height(px(24.))
         .font_weight(gpui::FontWeight::SEMIBOLD)
-        .child(title)
+        .child(title.text)
 }
 
 pub fn description(text: impl Into<SharedString>, colors: &Theme) -> Stateful<Div> {
@@ -435,6 +436,10 @@ pub fn search_field(focused: bool, input: impl IntoElement, colors: &Theme) -> D
                 .when(!focused, |input| input.opacity(0.7))
                 .child(input),
         )
+}
+
+pub fn localized_input(input: &Entity<TextInput>, locale: &'static str) -> impl IntoElement {
+    crate::i18n::locale_scope(("input-locale", input.entity_id()), locale, input.clone())
 }
 
 pub fn icon(path: &'static str, size: f32, color: gpui::Hsla) -> gpui::Svg {
