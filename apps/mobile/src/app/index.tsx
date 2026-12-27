@@ -29,11 +29,12 @@ import {
 import { SessionCard, type SessionActions } from "@/components/session-card";
 import { StartListeningButton } from "@/components/start-listening-button";
 import { Button } from "@/components/ui/button";
-import { GlassIconButtons } from "@/components/ui/icon-button";
+import { IconButton } from "@/components/ui/icon-button";
 import { UserAvatarButton } from "@/components/user-avatar";
 import {
   ControlSize,
   LISTENING_CONTROL_HEIGHT,
+  MonoFont,
   Spacing,
   Typography,
 } from "@/constants/theme";
@@ -54,6 +55,7 @@ import { createStyleHook, useColors } from "@/settings/theme-provider";
 import { syncMobileNow } from "@/sync/mobile-sync";
 
 const MODAL_SETTLE_MS = 700;
+const headingFont = { fontFamily: MonoFont, fontWeight: "500" } as const;
 const HEADER_HEIGHT = ControlSize.default + Spacing.sm + Spacing.md;
 
 export default function HomeScreen() {
@@ -138,6 +140,7 @@ export default function HomeScreen() {
   const modalAtRef = useRef(0);
   const fadeStop = (y: number) => `${Math.round((y / listTop) * 100)}%`;
   const headerFade = `linear-gradient(to bottom, ${Colors.background} ${fadeStop(insets.top)}, ${Colors.background}E6 ${fadeStop(insets.top + Spacing.sm + ControlSize.default / 2)}, ${Colors.background}00 100%)`;
+  const listeningFade = `linear-gradient(to top, ${Colors.background} 50%, ${Colors.background}00 100%)`;
 
   const markModal = () => {
     modalAtRef.current = Date.now();
@@ -275,12 +278,19 @@ export default function HomeScreen() {
                     ? "Couldn't load meetings"
                     : "No meetings yet"}
               </Text>
+              {error ? (
+                <Button label="Retry" onPress={retry} variant="outline" />
+              ) : !isLoading ? (
+                <Text style={styles.emptyBody}>
+                  Start listening to take your first note.
+                </Text>
+              ) : null}
             </View>
           }
           ListFooterComponent={
-            error ? (
+            items.length === 0 ? null : error ? (
               <Button label="Retry" onPress={retry} variant="ghost" />
-            ) : items.length > 0 && (isLoading || hasMore) ? (
+            ) : isLoading || hasMore ? (
               <Button
                 label="Load more"
                 onPress={loadMore}
@@ -293,6 +303,7 @@ export default function HomeScreen() {
             if (item.type === "header") {
               return (
                 <Text
+                  accessibilityRole="header"
                   style={[
                     styles.sectionLabel,
                     index === 0 && styles.firstSectionLabel,
@@ -334,24 +345,23 @@ export default function HomeScreen() {
             }}
             testID="open-settings"
             user={auth.session?.user ?? null}
-            variant="glass"
           />
-          <GlassIconButtons
-            buttons={[
-              {
-                accessibilityLabel: "Create new note",
-                icon: "new-note",
-                onPress: () => void createAndOpen(),
-                testID: "new-note",
-              },
-              {
-                accessibilityLabel: "Search meetings",
-                icon: "search",
-                onPress: () => setSearching(true),
-                testID: "search-notes",
-              },
-            ]}
-          />
+          <View style={styles.headerActions}>
+            <IconButton
+              accessibilityLabel="Create new note"
+              icon="new-note"
+              onPress={() => void createAndOpen()}
+              testID="new-note"
+              tone="muted"
+            />
+            <IconButton
+              accessibilityLabel="Search meetings"
+              icon="search"
+              onPress={() => setSearching(true)}
+              testID="search-notes"
+              tone="muted"
+            />
+          </View>
         </View>
 
         <Animated.View
@@ -363,6 +373,13 @@ export default function HomeScreen() {
             buttonHidden ? "no-hide-descendants" : "auto"
           }
         >
+          <View
+            pointerEvents="none"
+            style={[
+              styles.listeningFade,
+              { experimental_backgroundImage: listeningFade },
+            ]}
+          />
           <StartListeningButton onPress={() => void createAndOpen(true)} />
         </Animated.View>
       </View>
@@ -421,6 +438,10 @@ const useStyles = createStyleHook((Colors) => ({
     right: 0,
     bottom: 0,
   },
+  headerActions: {
+    flexDirection: "row",
+    gap: Spacing.xs,
+  },
   list: {
     flex: 1,
   },
@@ -433,23 +454,38 @@ const useStyles = createStyleHook((Colors) => ({
     right: 0,
     bottom: 0,
   },
+  listeningFade: {
+    position: "absolute",
+    top: -Spacing.lg,
+    left: 0,
+    right: 0,
+    bottom: 0,
+  },
   listContent: {
     flexGrow: 1,
     paddingHorizontal: Spacing.md,
   },
   empty: {
-    flex: 1,
+    flexGrow: 1,
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: Spacing.md,
     gap: Spacing.sm,
   },
   emptyTitle: {
-    ...Typography.bodyStrong,
+    ...Typography.section,
+    ...headingFont,
+    textAlign: "center",
     color: Colors.ink,
   },
+  emptyBody: {
+    ...Typography.body,
+    textAlign: "center",
+    color: Colors.muted,
+  },
   sectionLabel: {
-    ...Typography.groupLabel,
+    ...Typography.caption,
+    ...headingFont,
     color: Colors.muted,
     paddingHorizontal: Spacing.compact,
     marginTop: Spacing.lg,
