@@ -214,6 +214,9 @@ function UsageDataSwitch() {
   const Colors = useColors();
   const preferences = usePrivacyPreferences();
   const save = useMutation({ mutationFn: setUsageDataSharing });
+  const enabled = save.isPending
+    ? save.variables
+    : preferences.analytics || preferences.errorReports;
 
   return (
     <View style={styles.usageDataRow}>
@@ -228,16 +231,12 @@ function UsageDataSwitch() {
       <Switch
         accessibilityLabel="Share usage data"
         accessibilityHint={usageDataCaption}
-        value={
-          save.isPending
-            ? save.variables
-            : preferences.analytics || preferences.errorReports
-        }
-        onValueChange={(enabled) => save.mutate(enabled)}
+        value={enabled}
+        onValueChange={(next) => save.mutate(next)}
         disabled={save.isPending}
-        trackColor={{ false: Colors.muted, true: Colors.ink }}
-        thumbColor={Colors.surface}
-        ios_backgroundColor={Colors.muted}
+        trackColor={{ false: Colors.border, true: Colors.primary }}
+        thumbColor={enabled ? Colors.primaryForeground : Colors.muted}
+        ios_backgroundColor={Colors.border}
         testID="usage-data-switch"
       />
     </View>
