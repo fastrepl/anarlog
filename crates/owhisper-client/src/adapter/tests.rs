@@ -220,6 +220,12 @@ fn test_adapter_kind_from_url_and_languages() {
             AdapterKind::Zai,
         ),
         (
+            "https://api.aimlapi.com/v1",
+            &[En],
+            Some("deepgram/nova-3"),
+            AdapterKind::Aimlapi,
+        ),
+        (
             "https://api.scaleway.ai/v1",
             &[En],
             Some("whisper-large-v3"),
@@ -284,6 +290,7 @@ fn test_has_live_mode() {
         AdapterKind::SiliconFlow,
         AdapterKind::Zai,
         AdapterKind::RevAi,
+        AdapterKind::Aimlapi,
         AdapterKind::Scaleway,
         AdapterKind::Speechmatics,
         AdapterKind::Together,
@@ -601,6 +608,7 @@ fn openai_diarize_batch_limit_stays_under_api_duration_cap() {
 fn openai_compatible_providers_keep_shared_duration_cap() {
     for kind in [
         AdapterKind::Groq,
+        AdapterKind::Aimlapi,
         AdapterKind::Scaleway,
         AdapterKind::Together,
         AdapterKind::Xai,

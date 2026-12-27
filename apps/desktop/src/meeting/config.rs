@@ -428,6 +428,11 @@ impl ProviderServices {
                 });
             }
         }
+        if connection.provider == "aimlapi"
+            && !owhisper_client::AimlapiAdapter::is_valid_base(&connection.base_url)
+        {
+            return Err(failure("Use the HTTPS endpoint at api.aimlapi.com."));
+        }
         if connection.provider == "scaleway"
             && !owhisper_client::ScalewayAdapter::is_valid_base(&connection.base_url)
         {
@@ -792,6 +797,7 @@ fn stt_base(provider: &str) -> Option<String> {
         "gladia" => "https://api.gladia.io",
         "openrouter" => "https://openrouter.ai/api/v1",
         "siliconflow" => "https://api.siliconflow.com/v1",
+        "aimlapi" => owhisper_client::AimlapiAdapter::API_BASE,
         "scaleway" => owhisper_client::ScalewayAdapter::API_BASE,
         "zai" => "https://api.z.ai/api/paas/v4",
         "wisprflow" => "https://platform-api.wisprflow.ai",

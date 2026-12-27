@@ -2,6 +2,7 @@ pub mod parsing;
 mod segment;
 mod url_builder;
 
+mod aimlapi;
 mod alebex;
 mod amazon_bedrock;
 mod anarlog;
@@ -50,6 +51,7 @@ mod xai;
 mod zai;
 mod zoom_scribe;
 
+pub use aimlapi::*;
 pub use alebex::*;
 pub use amazon_bedrock::*;
 pub use anarlog::*;
@@ -541,6 +543,8 @@ pub enum AdapterKind {
     OpenRouter,
     #[strum(serialize = "siliconflow")]
     SiliconFlow,
+    #[strum(serialize = "aimlapi")]
+    Aimlapi,
     #[strum(serialize = "scaleway")]
     Scaleway,
     #[strum(serialize = "zai")]
@@ -675,6 +679,9 @@ impl AdapterKind {
             return Self::Zai;
         }
 
+        if host_matches(base_url, |host| host == "api.aimlapi.com") {
+            return Self::Aimlapi;
+        }
         if host_matches(base_url, |host| host == "api.scaleway.ai") {
             return Self::Scaleway;
         }
@@ -703,6 +710,7 @@ impl AdapterKind {
             ),
             Self::Groq
             | Self::LiteLlm
+            | Self::Aimlapi
             | Self::Scaleway
             | Self::Together
             | Self::Xai
@@ -744,6 +752,7 @@ impl AdapterKind {
             | Self::Groq
             | Self::LiteLlm
             | Self::OpenRouter
+            | Self::Aimlapi
             | Self::Scaleway
             | Self::SiliconFlow
             | Self::Zai
@@ -816,6 +825,7 @@ impl AdapterKind {
             | Self::Groq
             | Self::LiteLlm
             | Self::RevAi
+            | Self::Aimlapi
             | Self::Scaleway
             | Self::Speechmatics
             | Self::Together => LanguageSupport::NotSupported,
@@ -867,6 +877,7 @@ impl AdapterKind {
             Self::Groq => GroqAdapter::language_support_batch(languages),
             Self::LiteLlm => LiteLlmAdapter::language_support_batch(languages),
             Self::RevAi => RevAiAdapter::language_support_batch(languages),
+            Self::Aimlapi => AimlapiAdapter::language_support_batch(languages),
             Self::Scaleway => ScalewayAdapter::language_support_batch(languages),
             Self::Speechmatics => SpeechmaticsAdapter::language_support_batch(languages),
             Self::Together => TogetherAdapter::language_support_batch(languages),

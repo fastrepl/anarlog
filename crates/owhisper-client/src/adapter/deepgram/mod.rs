@@ -1,4 +1,5 @@
 mod batch;
+pub(super) use batch::parse_batch;
 mod callback;
 pub mod error;
 mod flux;

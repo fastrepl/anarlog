@@ -1247,6 +1247,7 @@ fn only_downmixing_providers_upload_channels_separately() {
 
     for kind in [
         AdapterKind::Groq,
+        AdapterKind::Aimlapi,
         AdapterKind::Scaleway,
         AdapterKind::Together,
     ] {

@@ -150,6 +150,8 @@ Before you save a key in **Settings → Voice**, the OpenRouter row says where i
 
 Anarlog doesn't add OpenRouter routing preferences such as fallbacks, provider order or model lists to requests, so your account's privacy, provider and guardrail settings decide which providers serve each request. If a request fails, the error says whether the key was rejected, ran out of credits, was blocked by a guardrail, had no provider matching your privacy or region settings, or was rate limited, without repeating OpenRouter's response.
 
+To use **[AI/ML API](https://aimlapi.com/)**, add your own API key separately in **Settings → Intelligence** for chat and summaries or **Settings → Voice** for batch transcription. Intelligence lists chat-compatible models and sends the selected meeting context to AI/ML API. Voice uploads audio chunks during and after recording to AI/ML API for Deepgram Nova-3 and polls for the transcript. Charges apply to your AI/ML API account. Neither connection enables the other.
+
 To use **Scaleway**, add your Scaleway API secret key in **Settings → Voice** for meetings and dictation or **Settings → Intelligence** for chat and summaries, then select a model. Anarlog uses your key to list models at `api.scaleway.ai`. Chat and summary requests can include messages, notes, transcripts, participants and dictionary terms. Chat tools can also send results from other meetings, contacts and calendar events directly to Scaleway.
 
 ### LiteLLM gateway

@@ -228,6 +228,7 @@ pub(super) async fn spawn_rx_task(
         Groq,
         LiteLlm,
         OpenRouter,
+        Aimlapi,
         Scaleway,
         SiliconFlow,
         Zai,
