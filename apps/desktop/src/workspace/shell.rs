@@ -1978,15 +1978,23 @@ impl WorkspaceView {
         }
     }
 
-    pub(super) fn tab_into_templates(
+    pub(super) fn tab_into_list(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.current_route() == Route::Templates && self.focus.is_focused(window) {
-            self.templates
-                .update(cx, |templates, cx| templates.tab(event, window, cx));
+        if !self.focus.is_focused(window) {
+            return;
+        }
+        match self.current_route() {
+            Route::Templates => self
+                .templates
+                .update(cx, |templates, cx| templates.tab(event, window, cx)),
+            Route::Folders => self
+                .folders
+                .update(cx, |folders, cx| folders.tab(event, window, cx)),
+            _ => {}
         }
     }
 
