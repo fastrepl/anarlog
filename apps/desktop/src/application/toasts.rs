@@ -327,7 +327,7 @@ pub struct Toasts {
     early: Cell<bool>,
     pointer: Cell<Option<Point<Pixels>>>,
     rested: Cell<Option<Point<Pixels>>>,
-    parked: Cell<bool>,
+    parked: bool,
     settling: Option<Task<()>>,
 }
 
@@ -445,7 +445,7 @@ pub fn stack(cx: &mut App) -> Entity<Toasts> {
         early: Cell::new(false),
         pointer: Cell::new(None),
         rested: Cell::new(None),
-        parked: Cell::new(false),
+        parked: false,
         settling: None,
     })
 }
@@ -505,6 +505,10 @@ pub fn show_in(stack: &Entity<Toasts>, toast: Toast, cx: &mut App) {
     stack.update(cx, |toasts, cx| {
         if !toasts.showing(&toast.id) {
             toasts.moved.set(None);
+            if toast.pinned {
+                toasts.parked = true;
+                toasts.rested.set(toasts.pointer.get());
+            }
         }
         toasts.insert(toast, Instant::now());
         toasts.watch(cx);
@@ -633,7 +637,7 @@ impl Toasts {
         self.items.retain(|item| {
             !item.automatic() || (!self.hidden && Some(&item.toast.id) == front.as_ref())
         });
-        let parked = self.parked.get() && self.pinned();
+        let parked = self.parked && self.pinned();
         let held = (self.hovered && !parked) || self.hidden;
         let live = self.live();
         let shown = &live[live.len().saturating_sub(VISIBLE)..];
@@ -832,13 +836,13 @@ impl Toasts {
 
     fn point(&mut self, pointer: Point<Pixels>, now: Instant) {
         self.pointer.set(Some(pointer));
-        if self.parked.get()
+        if self.parked
             && self
                 .rested
                 .get()
                 .is_none_or(|rested| (rested - pointer).magnitude() >= f64::from(GAP))
         {
-            self.parked.set(false);
+            self.parked = false;
             self.run_timers(now);
         }
     }
@@ -951,9 +955,7 @@ impl Toasts {
         });
         if self.hovered {
             self.release_hover();
-            if !self.hovered {
-                self.run_timers(now);
-            }
+            self.run_timers(now);
         }
         timed_out
     }
@@ -2033,23 +2035,12 @@ impl Render for Toasts {
                         })
                         .max(bounds.left() + EDGE + size.width)
                         .min(bounds.right() - EDGE);
-                    let origin =
-                        point(right, bounds.bottom() - EDGE) - point(size.width, size.height);
-                    let area = Bounds::new(origin, size);
                     let last = state.right.replace(Some(right));
                     if state.moved.get().is_none()
                         || last.is_none_or(|last| (last - right).abs() > px(1.))
                     {
                         state.moved.set(Some(cx.background_executor().now()));
                         state.rested.set(state.pointer.get());
-                        if !state.hovered {
-                            state.parked.set(
-                                state
-                                    .pointer
-                                    .get()
-                                    .is_some_and(|pointer| area.contains(&pointer)),
-                            );
-                        }
                         let toasts = toasts.clone();
                         cx.defer(move |cx| {
                             toasts.update(cx, |toasts, cx| {
@@ -2063,6 +2054,9 @@ impl Render for Toasts {
                             })
                         });
                     }
+                    let origin =
+                        point(right, bounds.bottom() - EDGE) - point(size.width, size.height);
+                    let area = Bounds::new(origin, size);
                     if !toasts
                         .read(cx)
                         .landed_under(area, cx.background_executor().now())
@@ -2208,7 +2202,7 @@ mod tests {
             early: Cell::new(false),
             pointer: Cell::new(None),
             rested: Cell::new(None),
-            parked: Cell::new(false),
+            parked: false,
             settling: None,
         }
     }
@@ -2661,45 +2655,62 @@ mod tests {
             cx.executor().advance_clock(SETTLE * 2);
             cx.run_until_parked();
         };
-        let state = |cx: &mut gpui::VisualTestContext| {
+        let runs = |cx: &mut gpui::VisualTestContext| {
             host.read_with(cx, |host, cx| {
                 let toasts = host.toasts.read(cx);
-                (toasts.hovered, toasts.items[0].deadline.is_some())
+                assert!(toasts.hovered);
+                let front = toasts.items.last().unwrap();
+                front.deadline.is_some()
             })
         };
-        let toast = |pinned: bool| {
-            let toast = Toast::info("Updated to Anarlog 2.0.14")
-                .id("toast")
-                .duration(Duration::from_secs(600));
-            if pinned { toast.pinned() } else { toast }
+        let left_after = |seconds, cx: &mut gpui::VisualTestContext| {
+            let toasts = host.read_with(cx, |host, _| host.toasts.clone());
+            toasts.update(cx, |toasts, cx| {
+                let now = Instant::now() + Duration::from_secs(seconds);
+                toasts.expire(now);
+                toasts.expire(now + EXIT);
+                cx.notify();
+                toasts.items.len()
+            })
         };
+        let notice = || {
+            Toast::info("Updated to Anarlog 2.0.14")
+                .id("notice")
+                .duration(Duration::from_secs(600))
+                .pinned()
+        };
+        let other = || {
+            Toast::info("Joined the team")
+                .id("other")
+                .duration(Duration::from_secs(600))
+        };
+        let away = point(px(8.), px(8.));
 
         settle(corner, cx);
-        cx.update(|_, cx| show(toast(true), cx));
+        cx.update(|_, cx| show(notice(), cx));
         settle(corner, cx);
         settle(corner + nudge, cx);
-        assert_eq!(state(cx), (true, true), "a parked pointer");
-        settle(corner - point(EDGE, px(0.)), cx);
-        assert_eq!(state(cx), (true, false), "a pointer moving on the toast");
-        settle(point(px(8.), px(8.)), cx);
-        assert_eq!(state(cx), (false, true));
-        settle(corner, cx);
-        assert_eq!(state(cx), (true, false), "a pointer entering the toast");
+        assert!(runs(cx), "a parked pointer");
 
-        settle(point(px(8.), px(8.)), cx);
-        host.update(cx, |host, _| host.toasts.clone())
-            .update(cx, |toasts, cx| {
-                toasts.items.clear();
-                cx.notify();
-            });
+        cx.update(|_, cx| show(other(), cx));
         settle(corner, cx);
-        cx.update(|_, cx| show(toast(false), cx));
+        assert!(!runs(cx), "another toast waits");
+        cx.update(|_, cx| dismiss("other", cx));
+        assert_eq!(left_after(1, cx), 1);
+        assert!(runs(cx), "the notice alone again");
+        assert_eq!(left_after(700, cx), 0, "the notice closes");
+
+        settle(away, cx);
+        cx.update(|_, cx| show(notice(), cx));
+        settle(away, cx);
         settle(corner, cx);
-        assert_eq!(
-            state(cx),
-            (true, false),
-            "other toasts wait for a parked pointer"
-        );
+        assert!(!runs(cx), "a pointer entering the notice");
+        cx.update(|_, cx| dismiss("notice", cx));
+        cx.update(|_, cx| show(notice().id("next"), cx));
+        settle(corner, cx);
+        assert!(runs(cx), "a notice replacing a hovered one");
+        settle(corner - point(EDGE, px(0.)), cx);
+        assert!(!runs(cx), "a pointer moving on the notice");
     }
 
     #[cfg(target_os = "linux")]
