@@ -608,6 +608,7 @@ pub fn coalesce(deltas: impl IntoIterator<Item = LiveTranscriptDelta>) -> LiveTr
 
 async fn given_up_at_quit(
     services: &Services,
+    transcript: &str,
     session: Option<&SessionId>,
     discarded: &Discarded,
 ) -> bool {
@@ -619,7 +620,10 @@ async fn given_up_at_quit(
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .contains(session)
-        && matches!(store::is_note_deleted(services, session).await, Ok(true))
+        && matches!(
+            store::is_note_deleted(services, transcript, session).await,
+            Ok(true)
+        )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -696,7 +700,15 @@ async fn run(
                         }
                         break;
                     }
-                    Err(_) if given_up_at_quit(&services, session.as_ref(), &discarded).await => {
+                    Err(_)
+                        if given_up_at_quit(
+                            &services,
+                            &transcript,
+                            session.as_ref(),
+                            &discarded,
+                        )
+                        .await =>
+                    {
                         tracing::info!("stopped saving words for a deleted note at quit");
                         pending_entries.fetch_sub(entry_count, Ordering::Release);
                         break;
@@ -731,7 +743,12 @@ async fn run(
             }
             .await;
             let result = match result {
-                Err(_) if given_up_at_quit(&services, session.as_ref(), &discarded).await => Ok(()),
+                Err(_)
+                    if given_up_at_quit(&services, &transcript, session.as_ref(), &discarded)
+                        .await =>
+                {
+                    Ok(())
+                }
                 result => result,
             };
             if let Err(error) = &result {

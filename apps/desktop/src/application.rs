@@ -6383,13 +6383,12 @@ mod attachment_pause_tests {
                     cx,
                 )
             });
-            while cx.read(|cx| {
-                let app = app.app_entity.read(cx);
-                app.pins_saving || app.pins_pending.is_some()
-            }) {
-                cx.run_until_parked();
-                std::thread::sleep(Duration::from_millis(5));
-            }
+            wait_until(cx.executor(), "the open notes to save", || {
+                cx.read(|cx| {
+                    let app = app.app_entity.read(cx);
+                    !app.pins_saving && app.pins_pending.is_none()
+                })
+            });
             if deletion != Deletion::Refused {
                 wait_until(cx.executor(), "the deletion", || {
                     !sql("SELECT 1 FROM sessions WHERE deleted_at IS NOT NULL").is_empty()
@@ -6414,16 +6413,19 @@ mod attachment_pause_tests {
                 block_on(error.wait_for(Option::is_some)).unwrap();
             }
             drop(lease);
+            let mut busy = Vec::new();
             if deletion == Deletion::UndoneRightBeforeQuitting {
                 for _ in 0..4 {
+                    let (release, held) = oneshot::channel::<()>();
                     drop(
                         app.runtime
-                            .submit(|_| async {
-                                tokio::time::sleep(Duration::from_secs(1)).await;
+                            .submit(move |_| async move {
+                                let _ = held.await;
                                 Ok(())
                             })
                             .unwrap(),
                     );
+                    busy.push(release);
                 }
                 let window = cx.read(|cx| app.app_entity.read(cx).window);
                 assert!(
@@ -6441,13 +6443,11 @@ mod attachment_pause_tests {
                 cx.read(|cx| app.app_entity.read(cx).closing),
                 "{deletion:?}"
             );
-            let deadline = std::time::Instant::now() + Duration::from_secs(20);
-            while !cx.read(|cx| app.app_entity.read(cx).drained) {
-                assert!(std::time::Instant::now() < deadline, "{deletion:?}");
+            drop(busy);
+            wait_until(cx.executor(), "quit to finish", || {
                 cx.executor().advance_clock(Duration::from_millis(5));
-                cx.run_until_parked();
-                std::thread::sleep(Duration::from_millis(5));
-            }
+                cx.read(|cx| app.app_entity.read(cx).drained)
+            });
             assert!(
                 matches!(
                     *app.runtime.state().borrow(),

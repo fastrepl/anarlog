@@ -2109,12 +2109,16 @@ pub(super) async fn recording_session(services: &Services, id: &str) -> Result<O
         .transpose()
 }
 
-pub(super) async fn is_note_deleted(services: &Services, session: &SessionId) -> Result<bool> {
+pub(super) async fn is_note_deleted(
+    services: &Services,
+    transcript: &str,
+    session: &SessionId,
+) -> Result<bool> {
     let rows = services
         .executor
         .execute(
-            "SELECT 1 FROM sessions WHERE id = ? AND deleted_at IS NOT NULL".into(),
-            vec![json!(session)],
+            "SELECT 1 FROM transcripts t JOIN sessions s ON s.id = t.session_id WHERE t.id = ? AND s.id = ? AND s.deleted_at IS NOT NULL".into(),
+            vec![json!(transcript), json!(session)],
         )
         .await
         .map_err(failure)?;

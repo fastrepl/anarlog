@@ -7553,7 +7553,7 @@ async fn quitting_gives_up_only_on_a_deleted_notes_unsaved_words() {
 
 #[tokio::test]
 async fn quitting_reports_unsaved_words_unless_their_note_was_deleted_here() {
-    let quit = async |refuse: &str, confirmed: bool| {
+    let quit = async |refuse: &[&str], confirmed: bool| {
         let fixture = Fixture::new().await;
         let group = super::persistence::PersistenceGroup::install(&fixture.runtime)
             .await
@@ -7562,21 +7562,32 @@ async fn quitting_reports_unsaved_words_unless_their_note_was_deleted_here() {
             .transcript(&fixture.runtime, fixture.transcript.clone())
             .await
             .unwrap();
-        fixture.sql(refuse, Vec::new()).await;
+        for change in refuse {
+            fixture.sql(change, Vec::new()).await;
+        }
         group.set_discarded(std::slice::from_ref(&fixture.session), confirmed);
         lease.push(delta("word", "kept", 1_000)).await.unwrap();
         fixture.runtime.shutdown().await
     };
-    let (deleted_elsewhere, replaced, missing_transcript, missing_note) = tokio::join!(
-        quit("UPDATE sessions SET deleted_at = 'deleted'", false),
-        quit("UPDATE transcripts SET deleted_at = 'replaced'", true),
-        quit("DELETE FROM transcripts", true),
-        quit("DELETE FROM sessions", true),
+    let (deleted_elsewhere, replaced, missing_transcript, missing_note, moved) = tokio::join!(
+        quit(&["UPDATE sessions SET deleted_at = 'deleted'"], false),
+        quit(&["UPDATE transcripts SET deleted_at = 'replaced'"], true),
+        quit(&["DELETE FROM transcripts"], true),
+        quit(&["DELETE FROM sessions"], true),
+        quit(
+            &[
+                "INSERT INTO sessions (id, title, locked) VALUES ('kept', 'Kept', 1)",
+                "UPDATE transcripts SET session_id = 'kept'",
+                "UPDATE sessions SET deleted_at = 'deleted' WHERE id != 'kept'",
+            ],
+            true,
+        ),
     );
     assert!(deleted_elsewhere.is_err());
     assert!(replaced.is_err());
     assert!(missing_transcript.is_err());
     assert!(missing_note.is_err());
+    assert!(moved.is_err());
 }
 
 #[tokio::test]
