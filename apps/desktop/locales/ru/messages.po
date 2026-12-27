@@ -8048,6 +8048,86 @@ msgstr "Убрать шаблон из избранного"
 msgid "Choose custom color"
 msgstr "Выбрать свой цвет"
 
+#: src/workspace/format_examples.rs
+msgid "Improve summary format"
+msgstr "Улучшить формат конспектов"
+
+#: src/workspace/format_examples.rs
+msgid "Attach up to three past summaries you like. Anarlog will learn how you prefer meeting notes to be structured and written."
+msgstr "Прикрепите до трёх прошлых конспектов, которые вам нравятся. Anarlog поймёт, какую структуру и стиль заметок о встречах вы предпочитаете."
+
+#: src/workspace/format_examples.rs
+msgid "Improve format sends these examples to {provider}, the provider you use for summaries. Model: {model}."
+msgstr "При нажатии «Улучшить формат» эти примеры отправляются провайдеру {provider}, которого вы используете для конспектов. Модель: {model}."
+
+#: src/workspace/format_examples.rs
+msgid "Examples are not added to your notes or templates."
+msgstr "Примеры не добавляются ни в заметки, ни в шаблоны."
+
+#: src/workspace/format_examples.rs
+msgid "Choose an AI model before generating a format."
+msgstr "Выберите модель ИИ, прежде чем создавать формат."
+
+#: src/workspace/format_examples.rs
+msgid "Example summary {number}"
+msgstr "Пример конспекта {number}"
+
+#: src/workspace/format_examples.rs
+msgid "Remove example {number}"
+msgstr "Удалить пример {number}"
+
+#: src/workspace/format_examples.rs
+msgid "Paste a past summary you like..."
+msgstr "Вставьте прошлый конспект, который вам нравится…"
+
+#: src/workspace/format_examples.rs
+msgid "Add example"
+msgstr "Добавить пример"
+
+#: src/workspace/format_examples.rs
+msgid "Attach Markdown or text"
+msgstr "Прикрепить Markdown или текст"
+
+#: src/workspace/format_examples.rs
+msgid "Improve format"
+msgstr "Улучшить формат"
+
+#: src/workspace/format_examples.rs
+msgid "You can use up to three example summaries."
+msgstr "Можно использовать не более трёх примеров конспектов."
+
+#: src/workspace/format_examples.rs
+msgid "Examples must be Markdown or plain text files."
+msgstr "Примеры должны быть файлами Markdown или обычными текстовыми файлами."
+
+#: src/workspace/format_examples.rs
+msgid "Each example must be 12,000 characters or fewer."
+msgstr "Каждый пример должен содержать не более 12 000 символов."
+
+#: src/workspace/format_examples.rs
+msgid "Could not read any text in that file."
+msgstr "Не удалось прочитать текст в этом файле."
+
+#: src/workspace/format_examples.rs
+msgid "The model did not return a usable format. Try again."
+msgstr "Модель не вернула пригодный формат. Повторите попытку."
+
+#: src/workspace/format_examples.rs
+msgid "Improving the format took too long. Try again."
+msgstr "Улучшение формата заняло слишком много времени. Повторите попытку."
+
+#: src/workspace/format_examples.rs
+msgid "Your summary provider or model changed. Check where your examples will go, then try again."
+msgstr "Провайдер или модель для конспектов изменились. Проверьте, куда будут отправлены примеры, и повторите попытку."
+
+#: src/workspace/templates_view.rs
+msgid "New format from your examples. It is not used until you save it."
+msgstr "Новый формат на основе ваших примеров. Он не используется, пока вы его не сохраните."
+
+#: src/workspace/templates_view.rs
+msgid "Restore previous format"
+msgstr "Вернуть предыдущий формат"
+
 #: src/editor/document.rs:412
 msgid "A local attachment has no catalogued attachmentId. Draft retained; catalog the attachment before saving."
 msgstr "У локального вложения нет зарегистрированного attachmentId. Черновик сохранён; зарегистрируйте вложение перед сохранением."
