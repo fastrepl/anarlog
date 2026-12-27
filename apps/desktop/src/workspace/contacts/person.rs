@@ -1329,10 +1329,14 @@ text_sm(div())
                 div()
                     .mb_3()
                     .flex()
+                    .flex_wrap()
                     .items_center()
-                    .gap_1()
+                    .gap_x_1()
+                    .gap_y_2()
                     .child(
                         text_sm(div())
+                            .debug_selector(|| "related-notes-heading".into())
+                            .min_w_0()
                             .font(crate::ui::theme::heading_font())
                             .text_color(colors.muted_foreground)
                             .child(crate::i18n::t("Related Notes", cx)),
@@ -1478,10 +1482,12 @@ text_sm(div())
             return div();
         };
         div()
+            .debug_selector(|| "related-notes-search".into())
             .ml_auto()
             .h(px(32.))
-            .w(px(208.))
-            .max_w(gpui::relative(0.48))
+            .flex_1()
+            .min_w(px(136.))
+            .max_w(px(208.))
             .px_3()
             .rounded(radius::FULL)
             .flex()
@@ -1731,5 +1737,60 @@ mod tests {
         cx.simulate_keystrokes("end space L o v e l a c e");
         let typed = name.read_with(cx, |input, _| input.buffer.text.to_string());
         assert_eq!(typed, "Ada Lovelace");
+    }
+
+    #[gpui::test]
+    fn narrow_contacts_keep_the_related_notes_heading_and_search_in_view(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+        cx.update(|cx| cx.set_global(crate::i18n::LocaleState::new("fi")));
+        let (view, cx) = cx.add_window_view(|_, cx| Contacts::new(runtime.clone(), cx));
+        cx.update(|window, cx| {
+            view.update(cx, |contacts, cx| {
+                contacts.data = Arc::new(ContactsData {
+                    humans: vec![Human {
+                        id: "ada".into(),
+                        name: "Ada".into(),
+                        ..Human::default()
+                    }],
+                    ..ContactsData::default()
+                });
+                contacts.selected = Some(Selection::Person("ada".into()));
+                contacts.sync_page(window, cx);
+                let Page::Person(page) = &mut contacts.page else {
+                    panic!("the person page is shown");
+                };
+                page.notes = Some(
+                    ["first", "second"]
+                        .map(|id| RelatedNote {
+                            id: id.into(),
+                            title: id.into(),
+                            created_at: "2026-12-01T09:00:00Z".into(),
+                        })
+                        .into(),
+                );
+            })
+        });
+        for width in [218., 291., 500.] {
+            cx.simulate_resize(gpui::size(px(width), px(1200.)));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            for part in ["related-notes-heading", "related-notes-search"] {
+                let bounds = cx.debug_bounds(part).unwrap();
+                assert!(
+                    bounds.left() >= px(24.) && bounds.right() <= px(width - 24.),
+                    "{part} at {width}: {bounds:?}"
+                );
+            }
+            let search = cx.debug_bounds("related-notes-search").unwrap();
+            assert!(search.size.width >= px(136.), "{width}: {search:?}");
+        }
     }
 }
