@@ -7532,6 +7532,14 @@ msgstr "오디오 공유 설정을 업데이트하지 못했어요."
 msgid "Could not update templates: {error}"
 msgstr "템플릿을 업데이트하지 못했어요: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "노트의 최신 정보를 불러오지 못했어요. 이 노트를 다시 열어 주세요."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "노트 목록을 새로고침하지 못했어요. 최신 상태가 아닐 수 있어요."
+
 #: src/product/local/developers.rs
 msgid "Could not update the user PATH: {error}"
 msgstr "사용자 PATH를 업데이트하지 못했어요: {error}"

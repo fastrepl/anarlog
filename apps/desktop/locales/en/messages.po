@@ -7684,6 +7684,14 @@ msgstr "Could not update default template: {error}"
 msgid "Could not update templates: {error}"
 msgstr "Could not update templates: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "Couldn't load the latest note details. Reopen this note to try again."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Couldn't refresh the notes list. It may be out of date."
+
 #: src/meeting/schedule/auto_stop.rs
 msgid "Did your meeting end?"
 msgstr "Did your meeting end?"
