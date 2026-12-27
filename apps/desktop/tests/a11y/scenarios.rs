@@ -800,6 +800,7 @@ fn folders_are_filtered_and_opened_from_the_keyboard() {
     let search = || {
         let tree = app.tree();
         assert_eq!(tree.focused().role(), Role::TextInput, "{}", tree.outline());
+        assert_eq!(tree.focused().label(), "Search folders...");
         tree.focused().value().unwrap_or_default().to_owned()
     };
     let expanded = |label: &str| {
@@ -811,6 +812,7 @@ fn folders_are_filtered_and_opened_from_the_keyboard() {
     let row = |label: &str| (Role::Button, label.to_owned());
 
     assert_eq!(press("tab"), row("Go home"));
+    assert_eq!(press("tab"), row("New folder"));
     press("tab");
     assert_eq!(search(), "");
     app.keys(&["r", "e", "s"]);
@@ -842,18 +844,29 @@ fn folders_are_filtered_and_opened_from_the_keyboard() {
     }
     assert_eq!(search(), "res", "Shift-Tab returns to the same search");
     app.keys(&["x"]);
-    let tree = app.tree();
-    assert!(
-        tree.find(Role::List, "Folders")
-            .items(Role::Label)
-            .iter()
-            .any(|label| label.value() == Some("No folders found")),
-        "{}",
-        tree.outline()
+    assert_eq!(
+        app.tree()
+            .find(Role::List, "Folders")
+            .find(Role::Status, "No folders found")
+            .raw()
+            .live(),
+        Some(gpui::accesskit::Live::Polite)
     );
     press("escape");
     assert_eq!(search(), "", "Escape clears the search and keeps its focus");
     assert_eq!(current_route(&app), Route::Folders);
+
+    let announced = || {
+        app.tree()
+            .try_find(Role::Status, "No folders found")
+            .is_some()
+    };
+    app.compose(Some("\u{314e}"));
+    assert_eq!(search(), "\u{314e}");
+    assert!(!announced(), "nothing is announced while text is composed");
+    app.compose(None);
+    assert!(announced());
+    press("escape");
 
     app.keys(&["r", "e", "s"]);
     for _ in 0..3 {
@@ -861,6 +874,38 @@ fn folders_are_filtered_and_opened_from_the_keyboard() {
     }
     press("enter");
     assert!(matches!(current_route(&app), Route::Session(_)));
+}
+
+#[test]
+fn the_folders_header_creates_a_folder_and_takes_focus_back() {
+    let app = Harness::start();
+    app.open(Route::Folders);
+    app.keys(&["tab", "tab"]);
+    let on_button = || {
+        let tree = app.tree();
+        let button = tree.find(Role::Button, "New folder").id;
+        assert_eq!(tree.focus, button, "{}", tree.outline());
+        button
+    };
+    let button = on_button();
+    app.key_press("enter");
+    app.press(button);
+    let tree = app.tree();
+    assert_eq!(tree.focused().role(), Role::TextInput, "a covered press");
+    app.key_press("escape");
+    on_button();
+    assert!(app.tree().root().items(Role::Dialog).is_empty());
+
+    app.key_press("space");
+    app.keys(&["w", "o", "r", "k"]);
+    app.key_press("enter");
+    app.until("the created folder", |tree| {
+        tree.find(Role::List, "Folders")
+            .try_find(Role::Button, "work")
+            .map(|_| ())
+    });
+    on_button();
+    assert_eq!(current_route(&app), Route::Folders);
 }
 
 #[test]
@@ -888,7 +933,7 @@ fn tabbing_through_a_long_folder_list_keeps_the_focused_row_in_view() {
         tree.try_find(Role::Button, "Project 49").map(|_| ())
     });
     resize(&app, 709., 500.);
-    app.keys(&["tab", "tab", "p", "r", "o", "j", "e", "c", "t"]);
+    app.keys(&["tab", "tab", "tab", "p", "r", "o", "j", "e", "c", "t"]);
     let focused = || {
         let tree = app.tree();
         let bounds = tree.focused().raw().bounds().unwrap();
