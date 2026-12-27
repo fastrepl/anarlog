@@ -1801,6 +1801,9 @@ impl Render for Toasts {
         let now = Instant::now();
         self.notice_focus
             .get_or_insert_with(|| [cx.focus_handle(), cx.focus_handle()]);
+        if self.front_notice().is_none() {
+            self.leave_notice(window, cx);
+        }
         if let Some(item) = self
             .items
             .iter_mut()
@@ -1944,9 +1947,6 @@ impl Render for Toasts {
                 }
                 if toasts.read(cx).tight != tight {
                     let toasts = toasts.clone();
-                    if !tight {
-                        toasts.update(cx, |toasts, cx| toasts.leave_notice(window, cx));
-                    }
                     cx.defer(move |cx| {
                         toasts.update(cx, |toasts, cx| {
                             toasts.tighten(tight, Instant::now());

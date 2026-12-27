@@ -2234,6 +2234,8 @@ fn a_notice_without_room_stays_reachable_from_chat_and_runs_only_when_asked() {
         assert_eq!(discarded.load(Ordering::SeqCst), 0, "{width}");
 
         app.hover(gpui::point(gpui::px(8.), gpui::px(300.)));
+        app.keys(&["tab"]);
+        assert_eq!(focused(), NOTICE);
         app.app.update(|cx| {
             toasts::show(
                 Toast::info("Note deleted")
@@ -2245,6 +2247,7 @@ fn a_notice_without_room_stays_reachable_from_chat_and_runs_only_when_asked() {
         show();
         assert!(app.tree().try_find(Role::Button, "Undo").is_some());
         assert!(app.tree().try_find(Role::Button, NOTICE).is_none());
+        assert_eq!(focused(), "Chat draft");
         app.app.update(|cx| toasts::dismiss("undo", cx));
         app.settle();
 
