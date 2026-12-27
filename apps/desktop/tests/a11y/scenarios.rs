@@ -4313,7 +4313,7 @@ fn retry_in_transcript_reads_out_why_the_audio_was_not_sent_again() {
 }
 
 #[test]
-fn a_notice_does_not_cover_retry_on_an_empty_transcript_in_a_short_window() {
+fn retry_in_a_short_transcript_stays_clear_of_notices_and_takes_keyboard_focus() {
     use desktop_gpui::{application::toasts, meeting::upload::RETRY_DESCRIPTION};
 
     let app = Harness::start();
@@ -4321,8 +4321,9 @@ fn a_notice_does_not_cover_retry_on_an_empty_transcript_in_a_short_window() {
         .runtime
         .submit(|services| async move {
             sqlx::raw_sql(
-                r#"INSERT INTO sessions (id, title) VALUES ('retry-empty', 'Empty');
-                INSERT INTO app_settings (id, value_json) VALUES ('capture_retry:retry-empty', '["saved"]');"#,
+                r#"INSERT INTO sessions (id, title) VALUES ('retry-empty', 'Empty'), ('retry-words', 'Words');
+                INSERT INTO app_settings (id, value_json) VALUES ('capture_retry:retry-empty', '["saved"]'), ('capture_retry:retry-words', '["saved"]');
+                INSERT INTO transcripts (id, session_id, words_json) VALUES ('t-retry', 'retry-words', '[{"id":"w1","text":"checklist","start_ms":0,"end_ms":400,"channel":0}]');"#,
             )
             .execute(services.db.pool())
             .await
@@ -4331,20 +4332,6 @@ fn a_notice_does_not_cover_retry_on_an_empty_transcript_in_a_short_window() {
         })
         .unwrap();
     futures::executor::block_on(reply.receive()).unwrap();
-    app.open(Route::Session(SessionId("retry-empty".into())));
-    let tab = app
-        .tree()
-        .find(Role::TabList, "Session note views")
-        .find(Role::Tab, "Transcript")
-        .id;
-    app.press(tab);
-    let retry = |tree: &crate::tree::Tree| {
-        tree.try_find(Role::List, "Transcript")?
-            .try_find(Role::Button, "Retry")?
-            .raw()
-            .bounds()
-    };
-    app.until("Retry", retry);
     app.app.update(|cx| {
         toasts::show(
             toasts::Toast::warning("Audio stopped")
@@ -4353,16 +4340,40 @@ fn a_notice_does_not_cover_retry_on_an_empty_transcript_in_a_short_window() {
             cx,
         )
     });
-    for width in [420., 500.] {
-        resize(&app, width, 500.);
-        let tree = app.tree();
-        let notice = tree
-            .find(Role::Status, "Audio stopped")
+    let retry = |tree: &crate::tree::Tree| {
+        tree.try_find(Role::List, "Transcript")?
+            .try_find(Role::Button, "Retry")?
             .raw()
             .bounds()
-            .unwrap();
-        let retry = retry(&tree).unwrap();
-        assert!(retry.y1 <= notice.y0, "{width}: {retry:?} {notice:?}");
+    };
+    for session in ["retry-empty", "retry-words"] {
+        app.open(Route::Session(SessionId(session.into())));
+        let tab = app
+            .tree()
+            .find(Role::TabList, "Session note views")
+            .find(Role::Tab, "Transcript")
+            .id;
+        app.press(tab);
+        app.until(session, retry);
+        for width in [420., 500.] {
+            resize(&app, width, 500.);
+            let tree = app.tree();
+            let notice = tree
+                .find(Role::Status, "Audio stopped")
+                .raw()
+                .bounds()
+                .unwrap();
+            let retry = retry(&tree).unwrap();
+            assert!(
+                retry.y1 <= notice.y0,
+                "{session} {width}: {retry:?} {notice:?}"
+            );
+        }
+        app.focus(app.tree().find(Role::List, "Transcript").id);
+        for (key, focused) in [("tab", "Retry"), ("shift-tab", "Transcript")] {
+            app.key_press(key);
+            assert_eq!(app.tree().focused().label(), focused, "{session}");
+        }
     }
 }
 

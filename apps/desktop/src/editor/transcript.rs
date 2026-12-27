@@ -84,6 +84,7 @@ pub struct TranscriptView {
     find: Option<(String, FindOptions, usize)>,
     found_word: Option<(usize, usize)>,
     focus: FocusHandle,
+    retry_focus: FocusHandle,
     uploads: Entity<Uploads>,
     tab_menu: Option<Point<Pixels>>,
     text_menu: Option<Point<Pixels>>,
@@ -314,6 +315,7 @@ impl TranscriptView {
             find: None,
             found_word: None,
             focus: cx.focus_handle(),
+            retry_focus: cx.focus_handle(),
             uploads,
             tab_menu: None,
             text_menu: None,
@@ -1823,8 +1825,6 @@ fn oklch(lightness: f64, chroma: f64, hue: f64) -> Hsla {
     rgb((red << 16) | (green << 8) | blue).into()
 }
 
-const COMPACT_RETRY_HEIGHT: Pixels = px(800.);
-
 fn status(
     colors: Theme,
     icon: gpui::AnyElement,
@@ -2393,6 +2393,18 @@ impl TranscriptView {
             .collect()
     }
 
+    fn retry_position(&self) -> usize {
+        usize::from(self.error.is_some()) + usize::from(self.has_detached_drafts())
+    }
+
+    fn offers_retry(&self, cx: &App) -> bool {
+        let uploads = self.uploads.read(cx);
+        self.awaits_retry
+            && !uploads.retrying(&self.session)
+            && uploads.job(&self.session).is_none()
+            && self.live(cx).is_none()
+    }
+
     fn has_detached_drafts(&self) -> bool {
         self.editors
             .values()
@@ -2508,9 +2520,9 @@ impl TranscriptView {
     fn reveal_found(&mut self, cx: &App) {
         let active = self.find.as_ref().map_or(0, |find| find.2);
         if let Some((row, _)) = self.found(cx).get(active)
-            && self.scroll.scroll_to_item(
-                row + usize::from(self.error.is_some()) + usize::from(self.has_detached_drafts()),
-            )
+            && self
+                .scroll
+                .scroll_to_item(row + self.retry_position() + usize::from(self.offers_retry(cx)))
         {
             self.user_scrolled_away = true;
         }
@@ -2594,7 +2606,12 @@ impl Render for TranscriptView {
             self.audio.is_some(),
         );
         let retrying = self.uploads.read(cx).retrying(&self.session);
-        let awaits_retry = self.awaits_retry && !retrying && live.is_none() && job.is_none();
+        let awaits_retry = self.offers_retry(cx);
+        let retry_focused = self.retry_focus.is_focused(window);
+        if retry_focused && !awaits_retry {
+            let focus = self.focus.clone();
+            window.defer(cx, move |window, cx| focus.focus(window, cx));
+        }
         let screen = match screen {
             Screen::Empty { .. } if retrying => Screen::RunningBatch {
                 phase: Phase::Transcribing,
@@ -2672,6 +2689,7 @@ impl Render for TranscriptView {
                 let selection_render = self.text_selection.render();
                 if !editing
                     && self.picker.is_none()
+                    && !retry_focused
                     && !self.focus.is_focused(window)
                     && self.focus.within_focused(window, cx)
                 {
@@ -2949,24 +2967,14 @@ impl Render for TranscriptView {
                                 ))
                             })
                             .children(detached_panel.map(width))
+                            .when(awaits_retry, |view| {
+                                view.child(width(
+                                    self.retry_notice(colors, cx).pb_6().into_any_element(),
+                                ))
+                            })
                             .children(children.into_iter().map(width))
                             .when_some(paused, |view, message| {
                                 view.child(div().pt_8().child(paused_notice(colors, message)))
-                            })
-                            .when(awaits_retry, |view| {
-                                view.child(
-                                    div()
-                                        .pt_8()
-                                        .flex()
-                                        .flex_col()
-                                        .items_center()
-                                        .gap_3()
-                                        .child(paused_notice(
-                                            colors,
-                                            crate::i18n::t(RETRY_DESCRIPTION, cx).into(),
-                                        ))
-                                        .child(self.retry_button(colors, cx)),
-                                )
                             })
                             .children(on_device)
                             .child(
@@ -3168,61 +3176,11 @@ impl Render for TranscriptView {
                             ),
                     )
                     .into_any_element(),
-                    Screen::Retry => {
-                        let compact = window.viewport_size().height < COMPACT_RETRY_HEIGHT;
-                        let icon = svg()
-                            .path("meeting/AlertCircleIcon.svg")
-                            .size(px(if compact { 20. } else { 36. }))
-                            .flex_none()
-                            .text_color(colors.muted_foreground)
-                            .into_any_element();
-                        let title = crate::i18n::t(RETRY_TITLE, cx);
-                        let description = crate::i18n::t(RETRY_DESCRIPTION, cx);
-                        let retry = self.retry_button(colors, cx);
-                        if compact {
-                            div()
-                                .size_full()
-                                .pt_2()
-                                .child(width(
-                                    div()
-                                        .px_2()
-                                        .flex()
-                                        .flex_col()
-                                        .gap_2()
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .gap_2()
-                                                .child(icon)
-                                                .child(
-                                                    div()
-                                                        .flex_1()
-                                                        .min_w_0()
-                                                        .text_base()
-                                                        .line_height(px(24.))
-                                                        .font_weight(crate::ui::theme::MEDIUM)
-                                                        .text_color(colors.foreground)
-                                                        .child(wrapped_text(title)),
-                                                )
-                                                .child(div().flex_none().child(retry)),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_sm()
-                                                .line_height(px(22.75))
-                                                .text_color(colors.muted_foreground)
-                                                .child(wrapped_text(description)),
-                                        )
-                                        .into_any_element(),
-                                ))
-                                .into_any_element()
-                        } else {
-                            status(colors, icon, title, description)
-                                .child(div().mt_6().child(retry))
-                                .into_any_element()
-                        }
-                    }
+                    Screen::Retry => div()
+                        .size_full()
+                        .pt_2()
+                        .child(width(self.retry_notice(colors, cx).into_any_element()))
+                        .into_any_element(),
                     Screen::Ready => unreachable!(),
                 };
                 if let Some(detached) = self.detached_drafts_panel(colors, cx) {
@@ -3563,6 +3521,45 @@ impl TranscriptView {
         .on_click(cx.listener(|_, _, _, cx| cx.emit(TranscriptEvent::OpenTranscriptionSettings)))
     }
 
+    fn retry_notice(&self, colors: Theme, cx: &mut Context<Self>) -> gpui::Div {
+        div()
+            .px_2()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        svg()
+                            .path("meeting/AlertCircleIcon.svg")
+                            .size(px(20.))
+                            .flex_none()
+                            .text_color(colors.muted_foreground),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_base()
+                            .line_height(px(24.))
+                            .font_weight(crate::ui::theme::MEDIUM)
+                            .text_color(colors.foreground)
+                            .child(wrapped_text(crate::i18n::t(RETRY_TITLE, cx))),
+                    )
+                    .child(div().flex_none().child(self.retry_button(colors, cx))),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .line_height(px(22.75))
+                    .text_color(colors.muted_foreground)
+                    .child(wrapped_text(crate::i18n::t(RETRY_DESCRIPTION, cx))),
+            )
+    }
+
     fn retry_button(&self, colors: Theme, cx: &mut Context<Self>) -> impl IntoElement {
         button(
             "transcript-retry",
@@ -3573,6 +3570,7 @@ impl TranscriptView {
         )
         .aria_description(crate::i18n::t(RETRY_DESCRIPTION, cx))
         .debug_selector(|| "transcript-retry".into())
+        .track_focus(&self.retry_focus)
         .relative()
         .child(crate::application::toasts::stands_in_for(retry_toast_id(
             &self.session,
@@ -3634,6 +3632,23 @@ impl TranscriptView {
             self.text_menu = None;
             cx.stop_propagation();
             cx.notify();
+            return;
+        }
+        if keystroke.key == "tab"
+            && !modifiers.control
+            && !modifiers.alt
+            && !modifiers.platform
+            && !modifiers.function
+            && self.offers_retry(cx)
+        {
+            if modifiers.shift && self.retry_focus.is_focused(window) {
+                self.focus.focus(window, cx);
+                cx.stop_propagation();
+            } else if !modifiers.shift && self.focus.is_focused(window) {
+                self.scroll.scroll_to_item(self.retry_position());
+                self.retry_focus.focus(window, cx);
+                cx.stop_propagation();
+            }
             return;
         }
         if !self.focus.is_focused(window) {
