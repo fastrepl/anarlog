@@ -1,15 +1,16 @@
 use std::sync::{Arc, OnceLock};
 
 use gpui::{
-    AnyElement, Context, Entity, EventEmitter, Focusable, Render, SharedString, Subscription,
-    Window, div, img, prelude::*, px, rgb,
+    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, Render,
+    Role, ScrollHandle, SharedString, Subscription, Window, div, img, prelude::*, px, rgb,
 };
 
 use super::{
     catalog_icons::{EMOJI, TEMPLATE_ICONS},
-    resource_list::{Glyph, icon},
+    resource_list::{Glyph, icon, scroll_into_view},
 };
 use crate::ui::{
+    a11y::Accessible,
     components::floating,
     input::{InputEvent, TextInput},
     theme::{Theme, radius, theme},
@@ -59,8 +60,17 @@ struct Emoji {
     category: &'static str,
     id: &'static str,
     native: &'static str,
+    name: &'static str,
     search: &'static str,
 }
+
+#[derive(Clone, Copy)]
+enum Choice {
+    Icon(&'static str, &'static str),
+    Emoji(&'static Emoji),
+}
+
+const COLUMNS: usize = 12;
 
 fn emoji() -> &'static [Emoji] {
     static TABLE: OnceLock<Vec<Emoji>> = OnceLock::new();
@@ -73,7 +83,8 @@ fn emoji() -> &'static [Emoji] {
                     category: fields.next()?,
                     id: fields.next()?,
                     native: fields.next()?,
-                    search: fields.nth(1)?,
+                    name: fields.next()?,
+                    search: fields.next()?,
                 })
             })
             .collect()
@@ -94,6 +105,11 @@ pub struct IconPicker {
     icon_search: Entity<TextInput>,
     emoji_search: Entity<TextInput>,
     hex: Option<Entity<TextInput>>,
+    focus: FocusHandle,
+    results: FocusHandle,
+    highlighted: usize,
+    reveal: bool,
+    scroll: ScrollHandle,
     recent: Vec<&'static str>,
     _subscriptions: Vec<Subscription>,
 }
@@ -102,10 +118,22 @@ impl IconPicker {
     pub fn new(selected: Glyph, cx: &mut Context<Self>) -> Self {
         let icon_placeholder = crate::i18n::t("Search icons...", cx);
         let emoji_placeholder = crate::i18n::t("Search emoji...", cx);
-        let icon_search = cx.new(|cx| TextInput::new(icon_placeholder, cx).inline());
-        let emoji_search = cx.new(|cx| TextInput::new(emoji_placeholder, cx).inline());
+        let search = |placeholder: &'static str, cx: &mut Context<Self>| {
+            let input = cx.new(|cx| TextInput::new(placeholder, cx).inline().label(placeholder));
+            input.focus_handle(cx).tab_stop(true);
+            input
+        };
+        let icon_search = search(icon_placeholder, cx);
+        let emoji_search = search(emoji_placeholder, cx);
         let subscriptions = [&icon_search, &emoji_search]
-            .map(|input| cx.subscribe(input, |_, _, _: &InputEvent, cx| cx.notify()))
+            .map(|input| {
+                cx.subscribe(input, |this, _, event, cx| {
+                    if matches!(event, InputEvent::Changed) {
+                        this.reset_results();
+                    }
+                    cx.notify();
+                })
+            })
             .into();
         let (color, last_icon) = match &selected {
             Glyph::Icon { key, color } => (*color, key.clone()),
@@ -119,15 +147,212 @@ impl IconPicker {
             icon_search,
             emoji_search,
             hex: None,
+            focus: cx.focus_handle(),
+            results: cx.focus_handle().tab_stop(true),
+            highlighted: 0,
+            reveal: false,
+            scroll: ScrollHandle::new(),
             recent: Vec::new(),
             _subscriptions: subscriptions,
         }
+    }
+
+    pub fn focus_search(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let search = if self.emojis {
+            &self.emoji_search
+        } else {
+            &self.icon_search
+        };
+        search.focus_handle(cx).focus(window, cx);
     }
 
     fn change(&mut self, icon: Glyph, close: bool, cx: &mut Context<Self>) {
         self.selected = icon.clone();
         cx.emit(IconPickerEvent::Changed { icon, close });
         cx.notify();
+    }
+
+    fn icons(&self, cx: &App) -> Vec<&'static (&'static str, &'static str)> {
+        let query = self.icon_search.read(cx).buffer.text.trim().to_lowercase();
+        TEMPLATE_ICONS
+            .iter()
+            .filter(|(key, _)| query.is_empty() || key.replace('-', " ").contains(&query))
+            .collect()
+    }
+
+    fn emoji_sections(&self, cx: &App) -> Vec<(&'static str, Vec<&'static Emoji>)> {
+        let query = self.emoji_search.read(cx).buffer.text.trim().to_lowercase();
+        let table = emoji();
+        let mut sections = Vec::new();
+        if query.is_empty() {
+            let mut ids = self.recent.clone();
+            for id in FREQUENT {
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+            let frequent = ids
+                .into_iter()
+                .filter_map(|id| table.iter().find(|emoji| emoji.id == id))
+                .collect::<Vec<_>>();
+            sections.push(("Frequently used", frequent));
+        }
+        for (category, label) in CATEGORIES {
+            let items = table
+                .iter()
+                .filter(|emoji| {
+                    emoji.category == category
+                        && (query.is_empty() || emoji.search.contains(&query))
+                })
+                .collect::<Vec<_>>();
+            if !items.is_empty() {
+                sections.push((label, items));
+            }
+        }
+        sections
+    }
+
+    fn choose(&mut self, choice: Choice, cx: &mut Context<Self>) {
+        let glyph = match choice {
+            Choice::Icon(key, _) => {
+                self.last_icon = key.into();
+                Glyph::Icon {
+                    key: key.into(),
+                    color: self.color,
+                }
+            }
+            Choice::Emoji(emoji) => {
+                self.recent.retain(|recent| *recent != emoji.id);
+                self.recent.insert(0, emoji.id);
+                self.recent.truncate(24);
+                Glyph::Emoji(emoji.native.into())
+            }
+        };
+        self.change(glyph, true, cx);
+    }
+
+    fn enter_results(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if event.keystroke.key == "down" && !event.keystroke.modifiers.modified() {
+            self.results.focus(window, cx);
+            self.highlight(0, cx);
+        }
+    }
+
+    fn results_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if event.keystroke.modifiers.modified() {
+            return;
+        }
+        let sections: Vec<Vec<Choice>> = if self.emojis {
+            self.emoji_sections(cx)
+                .into_iter()
+                .map(|(_, items)| items.into_iter().map(Choice::Emoji).collect())
+                .collect()
+        } else {
+            let icons = self.icons(cx).into_iter();
+            vec![icons.map(|(key, name)| Choice::Icon(key, name)).collect()]
+        };
+        let choices = sections.concat();
+        let rows = sections
+            .iter()
+            .flat_map(|section| section.chunks(COLUMNS))
+            .scan(0, |start, row| {
+                let range = *start..*start + row.len();
+                *start = range.end;
+                Some(range)
+            })
+            .collect::<Vec<_>>();
+        let current = self.highlighted;
+        let row = rows
+            .iter()
+            .position(|row| row.contains(&current))
+            .unwrap_or_default();
+        let in_row = |target: usize| {
+            let target = rows.get(target)?;
+            Some((target.start + current - rows[row].start).min(target.end - 1))
+        };
+        match event.keystroke.key.as_str() {
+            "up" if row == 0 => {
+                self.focus_search(window, cx);
+                cx.stop_propagation();
+            }
+            "up" => self.highlight(in_row(row - 1).unwrap_or(current), cx),
+            "down" => self.highlight(in_row(row + 1).unwrap_or(current), cx),
+            "left" => self.highlight(current.saturating_sub(1), cx),
+            "right" if current + 1 < choices.len() => self.highlight(current + 1, cx),
+            "enter" => {
+                cx.stop_propagation();
+                if let Some(choice) = choices.get(current) {
+                    self.choose(*choice, cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn reset_results(&mut self) {
+        self.highlighted = 0;
+        self.scroll.set_offset(gpui::Point::default());
+    }
+
+    fn highlight(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.highlighted = index;
+        self.reveal = true;
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn cell(
+        &self,
+        index: usize,
+        choice: Choice,
+        colors: Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let highlighted = self.highlighted == index && self.results.is_focused(window);
+        let (label, selected, glyph) = match choice {
+            Choice::Icon(key, name) => (
+                key.replace('-', " "),
+                matches!(&self.selected, Glyph::Icon { key: current, .. } if **current == *key),
+                icon(name, 18., rgb(self.color).into()).into_any_element(),
+            ),
+            Choice::Emoji(emoji) => (
+                emoji.name.into(),
+                matches!(&self.selected, Glyph::Emoji(current) if **current == *emoji.native),
+                emoji.native.into_any_element(),
+            ),
+        };
+        let view = cx.weak_entity();
+        div()
+            .id(("choice", index))
+            .a11y_option(label, selected)
+            .relative()
+            .size(px(28.))
+            .rounded(radius::FULL)
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_lg()
+            .cursor_pointer()
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .when(selected, |view| view.bg(colors.accent))
+            .hover(|style| style.bg(colors.accent))
+            .when(highlighted, |cell| {
+                cell.bg(colors.accent)
+                    .border_color(colors.ring)
+                    .aria_active_descendant()
+            })
+            .when(highlighted && self.reveal, |cell| {
+                cell.child(scroll_into_view(self.scroll.clone(), move |cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        this.reveal = false;
+                        cx.notify();
+                    });
+                }))
+            })
+            .on_click(cx.listener(move |this, _, _, cx| this.choose(choice, cx)))
+            .child(glyph)
     }
 
     fn select_color(&mut self, color: u32, cx: &mut Context<Self>) {
@@ -146,7 +371,7 @@ impl IconPicker {
         }
         let color = self.color;
         let hex = cx.new(|cx| {
-            let mut input = TextInput::new("", cx).inline();
+            let mut input = TextInput::new("", cx).inline().label("HEX");
             input.set_text(format!("#{color:06X}"), cx);
             input
         });
@@ -162,7 +387,7 @@ impl IconPicker {
                     }
                 }
             }));
-        hex.focus_handle(cx).focus(window, cx);
+        hex.focus_handle(cx).tab_stop(true).focus(window, cx);
         self.hex = Some(hex);
         cx.notify();
     }
@@ -170,7 +395,9 @@ impl IconPicker {
     fn search_field(input: &Entity<TextInput>, colors: Theme, cx: &mut Context<Self>) -> gpui::Div {
         let has_text = !input.read(cx).buffer.text.is_empty();
         let clear = input.clone();
+        let label = crate::i18n::t_resolved("Clear search", cx);
         div()
+            .capture_key_down(cx.listener(Self::enter_results))
             .h(px(48.))
             .px_4()
             .flex()
@@ -184,25 +411,28 @@ impl IconPicker {
                 row.child(
                     div()
                         .id("picker-clear")
+                        .a11y_button(label.text)
+                        .a11y_language(label.locale)
+                        .tab_index(0)
+                        .focus_visible(|style| style.bg(colors.accent))
                         .p_1()
                         .rounded(radius::FULL)
                         .cursor_pointer()
                         .hover(|style| style.bg(colors.accent))
-                        .on_click(cx.listener(move |_, _, _, cx| {
+                        .on_click(cx.listener(move |_, _, window, cx| {
                             clear.update(cx, |input, cx| input.set_text(String::new(), cx));
+                            clear.focus_handle(cx).focus(window, cx);
                         }))
                         .child(icon("XIcon", 14., colors.muted_foreground)),
                 )
             })
     }
 
-    fn render_icons(&self, colors: Theme, cx: &mut Context<Self>) -> AnyElement {
-        let query = self.icon_search.read(cx).buffer.text.trim().to_lowercase();
-        let icons = TEMPLATE_ICONS
-            .iter()
-            .filter(|(key, _)| query.is_empty() || key.replace('-', " ").contains(&query))
-            .collect::<Vec<_>>();
+    fn render_icons(&self, colors: Theme, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let icons = self.icons(cx);
+        let none = icons.is_empty();
         let color = self.color;
+        let custom = crate::i18n::t_resolved("Choose custom color", cx);
         div()
             .child(
                 div()
@@ -219,6 +449,11 @@ impl IconPicker {
                                 let swatch = *swatch;
                                 div()
                                     .id(SharedString::from(format!("color-{swatch:06x}")))
+                                    .a11y_radio(format!("#{swatch:06X}"), color == swatch)
+                                    .tab_index(0)
+                                    .border_2()
+                                    .border_color(gpui::transparent_black())
+                                    .focus_visible(|style| style.border_color(colors.ring))
                                     .size(px(28.))
                                     .rounded(radius::FULL)
                                     .flex()
@@ -238,6 +473,13 @@ impl IconPicker {
                             .child(
                                 div()
                                     .id("custom-color")
+                                    .a11y_button(custom.text)
+                                    .a11y_language(custom.locale)
+                                    .aria_expanded(self.hex.is_some())
+                                    .tab_index(0)
+                                    .focus_visible(|style| {
+                                        style.border_2().border_color(colors.ring)
+                                    })
                                     .size(px(28.))
                                     .rounded(radius::FULL)
                                     .overflow_hidden()
@@ -274,89 +516,40 @@ impl IconPicker {
             .child(
                 div()
                     .id("picker-icons")
+                    .a11y_group(Role::ListBox, crate::i18n::t("Icons", cx))
+                    .track_focus(&self.results)
+                    .on_key_down(cx.listener(Self::results_key))
+                    .track_scroll(&self.scroll)
                     .max_h(px(360.))
                     .overflow_y_scroll()
                     .p_3()
-                    .child(
-                        div()
-                            .grid()
-                            .grid_cols(12)
-                            .gap_1()
-                            .children(icons.into_iter().map(|(key, name)| {
-                                let selected = matches!(
-                                    &self.selected,
-                                    Glyph::Icon { key: current, .. } if current.as_ref() == *key
-                                );
-                                let key: Arc<str> = (*key).into();
-                                div()
-                                    .id(SharedString::from(format!("icon-{key}")))
-                                    .size(px(28.))
-                                    .rounded(radius::FULL)
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .when(selected, |view| view.bg(colors.accent))
-                                    .hover(|style| style.bg(colors.accent))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.last_icon = key.clone();
-                                        let icon = Glyph::Icon {
-                                            key: key.clone(),
-                                            color: this.color,
-                                        };
-                                        this.change(icon, true, cx);
-                                    }))
-                                    .child(icon(name, 18., rgb(color).into()))
-                            })),
-                    )
-                    .when(
-                        !query.is_empty()
-                            && TEMPLATE_ICONS
-                                .iter()
-                                .all(|(key, _)| !key.replace('-', " ").contains(&query)),
-                        |view| view.child(empty(crate::i18n::t("No icons found", cx), colors)),
-                    ),
+                    .child(div().grid().grid_cols(COLUMNS as u16).gap_1().children(
+                        icons.into_iter().enumerate().map(|(index, (key, name))| {
+                            self.cell(index, Choice::Icon(key, name), colors, window, cx)
+                        }),
+                    ))
+                    .when(none, |view| {
+                        view.child(empty(crate::i18n::t("No icons found", cx), colors))
+                    }),
             )
             .into_any_element()
     }
 
-    fn render_emojis(&self, colors: Theme, cx: &mut Context<Self>) -> AnyElement {
-        let query = self.emoji_search.read(cx).buffer.text.trim().to_lowercase();
-        let table = emoji();
-        let mut sections = Vec::new();
-        if query.is_empty() {
-            let mut ids = self.recent.clone();
-            for id in FREQUENT {
-                if !ids.contains(&id) {
-                    ids.push(id);
-                }
-            }
-            let frequent = ids
-                .into_iter()
-                .filter_map(|id| table.iter().find(|emoji| emoji.id == id))
-                .collect::<Vec<_>>();
-            sections.push(("Frequently used", frequent));
-        }
-        for (category, label) in CATEGORIES {
-            let items = table
-                .iter()
-                .filter(|emoji| {
-                    emoji.category == category
-                        && (query.is_empty() || emoji.search.contains(&query))
-                })
-                .collect::<Vec<_>>();
-            if !items.is_empty() {
-                sections.push((label, items));
-            }
-        }
+    fn render_emojis(&self, colors: Theme, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let sections = self.emoji_sections(cx);
         let found = sections
             .iter()
             .any(|(label, _)| *label != "Frequently used");
+        let mut index = 0;
         div()
             .child(Self::search_field(&self.emoji_search, colors, cx))
             .child(
                 div()
                     .id("picker-emoji")
+                    .a11y_group(Role::ListBox, crate::i18n::t("Emojis", cx))
+                    .track_focus(&self.results)
+                    .on_key_down(cx.listener(Self::results_key))
+                    .track_scroll(&self.scroll)
                     .max_h(px(480.))
                     .overflow_y_scroll()
                     .px_4()
@@ -365,9 +558,9 @@ impl IconPicker {
                         sections
                             .into_iter()
                             .enumerate()
-                            .map(|(index, (label, items))| {
+                            .map(|(section, (label, items))| {
                                 div()
-                                    .when(index > 0, |view| view.mt_4())
+                                    .when(section > 0, |view| view.mt_4())
                                     .child(
                                         div()
                                             .mb(px(6.))
@@ -377,30 +570,11 @@ impl IconPicker {
                                             .text_color(colors.muted_foreground)
                                             .child(crate::i18n::t(label, cx)),
                                     )
-                                    .child(div().grid().grid_cols(12).gap_1().children(
+                                    .child(div().grid().grid_cols(COLUMNS as u16).gap_1().children(
                                         items.into_iter().map(|emoji| {
-                                            let (id, native) = (emoji.id, emoji.native);
-                                            div()
-                                                .id(SharedString::from(format!("{label}-{id}")))
-                                                .size(px(28.))
-                                                .rounded(radius::FULL)
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .text_lg()
-                                                .cursor_pointer()
-                                                .hover(|style| style.bg(colors.accent))
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    this.recent.retain(|recent| *recent != id);
-                                                    this.recent.insert(0, id);
-                                                    this.recent.truncate(24);
-                                                    this.change(
-                                                        Glyph::Emoji(native.into()),
-                                                        true,
-                                                        cx,
-                                                    );
-                                                }))
-                                                .child(native)
+                                            index += 1;
+                                            let choice = Choice::Emoji(emoji);
+                                            self.cell(index - 1, choice, colors, window, cx)
                                         }),
                                     ))
                             }),
@@ -422,12 +596,21 @@ fn empty(message: &'static str, colors: Theme) -> gpui::Div {
         .child(message)
 }
 
+impl Focusable for IconPicker {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
 impl Render for IconPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme(window);
         let tab = |label: &'static str, emojis: bool, active: bool, cx: &mut Context<Self>| {
             div()
                 .id(label)
+                .a11y_tab(crate::i18n::t(label, cx), active)
+                .tab_index(0)
+                .focus_visible(|style| style.bg(colors.accent))
                 .relative()
                 .h_full()
                 .pt_1()
@@ -444,6 +627,7 @@ impl Render for IconPicker {
                 .hover(|style| style.text_color(colors.foreground))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.emojis = emojis;
+                    this.reset_results();
                     cx.notify();
                 }))
                 .child(crate::i18n::t(label, cx))
@@ -460,26 +644,31 @@ impl Render for IconPicker {
                 })
         };
         let content = if self.emojis {
-            self.render_emojis(colors, cx)
+            self.render_emojis(colors, window, cx)
         } else {
-            self.render_icons(colors, cx)
+            self.render_icons(colors, window, cx)
         };
-        floating::ring(colors).w(px(420.)).child(
-            floating::panel(colors)
-                .overflow_hidden()
-                .child(
-                    div()
-                        .h(px(48.))
-                        .px_4()
-                        .flex()
-                        .items_end()
-                        .gap_6()
-                        .border_b_1()
-                        .border_color(colors.border)
-                        .child(tab("Icons", false, !self.emojis, cx))
-                        .child(tab("Emojis", true, self.emojis, cx)),
-                )
-                .child(content),
-        )
+        floating::ring(colors)
+            .track_focus(&self.focus)
+            .w(px(420.))
+            .child(
+                floating::panel(colors)
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .h(px(48.))
+                            .px_4()
+                            .flex()
+                            .items_end()
+                            .gap_6()
+                            .border_b_1()
+                            .border_color(colors.border)
+                            .id("picker-tabs")
+                            .role(Role::TabList)
+                            .child(tab("Icons", false, !self.emojis, cx))
+                            .child(tab("Emojis", true, self.emojis, cx)),
+                    )
+                    .child(content),
+            )
     }
 }

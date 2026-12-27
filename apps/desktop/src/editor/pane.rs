@@ -250,6 +250,7 @@ pub struct EditorPane {
     pub(super) slash: Option<SlashMenu>,
     pub(super) slash_dismissed: Option<usize>,
     placeholder: Option<SharedString>,
+    label: Option<SharedString>,
     pub(super) title: Option<SharedString>,
     title_date: Option<TitleDate>,
     pub(super) mention: Option<MentionMenu>,
@@ -555,6 +556,7 @@ impl EditorPane {
             slash: None,
             slash_dismissed: None,
             placeholder: (!read_only).then(|| "Start writing...".into()),
+            label: None,
             title: None,
             title_date: None,
             mention: None,
@@ -926,6 +928,7 @@ impl EditorPane {
             slash: None,
             slash_dismissed: None,
             placeholder: Some("Start writing...".into()),
+            label: None,
             title,
             title_date: None,
             mention: None,
@@ -1872,6 +1875,10 @@ impl EditorPane {
 
     pub fn set_placeholder(&mut self, placeholder: Option<SharedString>) {
         self.placeholder = placeholder;
+    }
+
+    pub fn set_label(&mut self, label: impl Into<SharedString>) {
+        self.label = Some(label.into());
     }
 
     pub fn is_dirty(&self) -> bool {
@@ -6766,6 +6773,7 @@ impl Render for EditorPane {
                 },
             ))
             .role(gpui::Role::MultilineTextInput)
+            .when_some(self.label.clone(), |view, label| view.aria_label(label))
             .when_some(self.placeholder.clone(), |view, placeholder| {
                 view.aria_placeholder(placeholder)
             })

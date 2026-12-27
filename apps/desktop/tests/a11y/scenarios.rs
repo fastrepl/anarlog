@@ -5221,3 +5221,92 @@ fn upcoming_shows_personal_events_again_as_soon_as_the_meetings_filter_is_turned
         })
     });
 }
+
+#[test]
+fn templates_are_edited_from_the_keyboard_only_with_pro() {
+    use desktop_gpui::product::account::{self, Account, Claims, User};
+
+    let app = Harness::start();
+    app.open(Route::Templates);
+    app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+    let focus = |label: &str| app.focus(app.tree().find(Role::Button, label).id);
+    let press = |keys: &[&'static str]| {
+        for key in keys {
+            app.key_press(key);
+        }
+        let tree = app.tree();
+        let node = tree.focused();
+        (node.role(), node.label().to_owned())
+    };
+    let button = |label: &str| (Role::Button, label.to_owned());
+
+    focus("Share");
+    assert_eq!(press(&["shift-tab"]).0, Role::Button, "the title is Pro");
+    assert_ne!(press(&[]), button("Choose template icon"));
+
+    app.app.update(|cx| {
+        account::set(
+            Account {
+                user: Some(User {
+                    id: "user-pro".into(),
+                    email: None,
+                    created_at: None,
+                }),
+                claims: Some(Claims {
+                    entitlements: vec!["hyprnote_pro".into()],
+                    ..Claims::default()
+                }),
+                ..Account::default()
+            },
+            cx,
+        )
+    });
+    app.settle();
+    focus("Share");
+    assert_eq!(press(&["shift-tab"]).0, Role::TextInput);
+    assert_eq!(press(&["shift-tab"]), button("Choose template icon"));
+
+    assert_eq!(press(&["enter"]).0, Role::TextInput);
+    assert_eq!(
+        press(&["down", "right", "down", "left"]),
+        (Role::ListBoxOption, "clipboard check".into())
+    );
+    assert_eq!(press(&["enter"]), button("Choose template icon"));
+    assert_eq!(press(&["enter", "tab"]).0, Role::ListBoxOption);
+    assert_eq!(press(&["tab"]), button("Choose template icon"));
+
+    focus("Section 1 actions");
+    assert_eq!(press(&["enter"]).0, Role::Menu);
+    assert_eq!(press(&["down"]), (Role::MenuItem, "Insert above".into()));
+    assert_eq!(press(&["escape"]), button("Section 1 actions"));
+    assert_eq!(
+        press(&["enter", "down", "down", "down", "enter"]),
+        button("Section 2 actions"),
+        "Move down skips the disabled Move up and focus follows the section"
+    );
+    let last = app
+        .tree()
+        .all()
+        .iter()
+        .filter(|node| node.role() == Role::Button && node.label().ends_with(" actions"))
+        .filter(|node| node.label().starts_with("Section "))
+        .count();
+    focus(&format!("Section {last} actions"));
+    assert_eq!(
+        press(&["enter", "up", "enter"]),
+        button(&format!("Section {} actions", last - 1))
+    );
+    focus("Share");
+    let template = || {
+        app.tree()
+            .find(Role::TextInput, "Enter template title")
+            .value()
+            .map(str::to_owned)
+    };
+    let shared = template();
+    press(&["enter", "alt-down"]);
+    assert_eq!(template(), shared, "Share keeps its template");
+    press(&["escape", "alt-down"]);
+    assert_ne!(template(), shared);
+    assert_eq!(current_route(&app), Route::Templates);
+}
