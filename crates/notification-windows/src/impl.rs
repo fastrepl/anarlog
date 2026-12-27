@@ -750,7 +750,7 @@ fn draw_notification(hdc: HDC, instance: &NotificationInstance) {
                     ..action
                 },
                 label,
-                DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
             );
             if has_caret {
                 SetTextColor(hdc, rgb(26, 26, 26));
@@ -879,9 +879,10 @@ impl NotificationInstance {
 
 fn draw_label(hdc: HDC, rect: crate::layout::Rect, text: &str, format: DRAW_TEXT_FORMAT) {
     let mut wide_text = wide(text);
+    let length = wide_text.len() - 1;
     let mut bounds = rect_from(rect);
     unsafe {
-        let _ = DrawTextW(hdc, &mut wide_text, &mut bounds, format);
+        let _ = DrawTextW(hdc, &mut wide_text[..length], &mut bounds, format);
     }
 }
 
