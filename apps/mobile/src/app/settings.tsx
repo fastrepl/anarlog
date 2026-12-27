@@ -1,75 +1,104 @@
 import { Icon } from "@expo/ui";
 import { useRouter } from "expo-router";
 
+import { useAuth } from "@/auth/context";
+import { UserAvatar } from "@/components/user-avatar";
 import { SettingsPage } from "@/settings/components";
-import { SettingsMenuGroup, SettingsMenuLink } from "@/settings/menu";
+import {
+  SettingsMenuGroup,
+  SettingsMenuIcon,
+  SettingsMenuLink,
+} from "@/settings/menu";
 
 export default function SettingsScreen() {
   const router = useRouter();
+  const user = useAuth().session?.user;
   return (
     <SettingsPage title="Settings" layout="menu">
       <SettingsMenuGroup>
         <SettingsMenuLink
           title="Account"
-          icon={Icon.select({
-            ios: "person.crop.circle",
-            android: import("@expo/material-symbols/account_circle.xml"),
-          })}
+          detail={user?.email}
+          leading={<UserAvatar size={28} user={user ?? null} />}
           onPress={() => router.push("/settings/account")}
         />
       </SettingsMenuGroup>
-      <SettingsMenuGroup>
+      <SettingsMenuGroup title="App">
         <SettingsMenuLink
-          title="Sync & storage"
-          icon={Icon.select({
-            ios: "icloud",
-            android: import("@expo/material-symbols/cloud.xml"),
-          })}
-          onPress={() => router.push("/settings/sync")}
+          title="Appearance"
+          leading={
+            <SettingsMenuIcon
+              name={Icon.select({
+                ios: "sun.max",
+                android: import("@expo/material-symbols/light_mode.xml"),
+              })}
+            />
+          }
+          onPress={() => router.push("/settings/appearance")}
+        />
+        <SettingsMenuLink
+          title="Help & about"
+          leading={
+            <SettingsMenuIcon
+              name={Icon.select({
+                ios: "questionmark.circle",
+                android: import("@expo/material-symbols/help.xml"),
+              })}
+            />
+          }
+          onPress={() => router.push("/settings/help")}
         />
       </SettingsMenuGroup>
-      <SettingsMenuGroup>
+      <SettingsMenuGroup title="Recording & AI">
         <SettingsMenuLink
           title="Recording"
-          icon={Icon.select({
-            ios: "mic",
-            android: import("@expo/material-symbols/mic.xml"),
-          })}
+          leading={
+            <SettingsMenuIcon
+              name={Icon.select({
+                ios: "mic",
+                android: import("@expo/material-symbols/mic.xml"),
+              })}
+            />
+          }
           onPress={() => router.push("/settings/recording")}
         />
         <SettingsMenuLink
           title="Transcription & summaries"
-          icon={Icon.select({
-            ios: "text.bubble",
-            android: import("@expo/material-symbols/subtitles.xml"),
-          })}
+          leading={
+            <SettingsMenuIcon
+              name={Icon.select({
+                ios: "text.bubble",
+                android: import("@expo/material-symbols/subtitles.xml"),
+              })}
+            />
+          }
           onPress={() => router.push("/settings/transcription")}
         />
-        <SettingsMenuLink
-          title="Appearance"
-          icon={Icon.select({
-            ios: "sun.max",
-            android: import("@expo/material-symbols/light_mode.xml"),
-          })}
-          onPress={() => router.push("/settings/appearance")}
-        />
       </SettingsMenuGroup>
-      <SettingsMenuGroup>
+      <SettingsMenuGroup title="Data">
         <SettingsMenuLink
           title="Privacy"
-          icon={Icon.select({
-            ios: "hand.raised",
-            android: import("@expo/material-symbols/privacy_tip.xml"),
-          })}
+          leading={
+            <SettingsMenuIcon
+              name={Icon.select({
+                ios: "hand.raised",
+                android: import("@expo/material-symbols/privacy_tip.xml"),
+              })}
+            />
+          }
           onPress={() => router.push("/settings/privacy")}
         />
         <SettingsMenuLink
-          title="Help & about"
-          icon={Icon.select({
-            ios: "questionmark.circle",
-            android: import("@expo/material-symbols/help.xml"),
-          })}
-          onPress={() => router.push("/settings/help")}
+          title="Sync & storage"
+          leading={
+            <SettingsMenuIcon
+              name={Icon.select({
+                ios: "icloud",
+                android: import("@expo/material-symbols/cloud.xml"),
+              })}
+            />
+          }
+          onPress={() => router.push("/settings/sync")}
         />
       </SettingsMenuGroup>
     </SettingsPage>

@@ -160,18 +160,18 @@ export function Switch({
         enabled={!disabled}
         modifiers={testID ? [testIDModifier(testID)] : undefined}
         colors={{
-          checkedTrackColor: Colors.ink,
-          checkedThumbColor: Colors.background,
-          checkedBorderColor: Colors.ink,
+          checkedTrackColor: Colors.primary,
+          checkedThumbColor: Colors.primaryForeground,
+          checkedBorderColor: Colors.primary,
           uncheckedTrackColor: Colors.mutedSurface,
           uncheckedThumbColor: Colors.muted,
-          uncheckedBorderColor: Colors.border,
-          disabledCheckedTrackColor: Colors.mutedSurface,
-          disabledCheckedThumbColor: Colors.muted,
-          disabledCheckedBorderColor: Colors.border,
+          uncheckedBorderColor: Colors.muted,
+          disabledCheckedTrackColor: Colors.muted,
+          disabledCheckedThumbColor: Colors.primaryForeground,
+          disabledCheckedBorderColor: Colors.muted,
           disabledUncheckedTrackColor: Colors.mutedSurface,
           disabledUncheckedThumbColor: Colors.muted,
-          disabledUncheckedBorderColor: Colors.border,
+          disabledUncheckedBorderColor: Colors.muted,
         }}
       />
     </Row>
@@ -198,7 +198,11 @@ export function ListItem({
       ]}
     >
       {leading}
-      <Column spacing={Spacing.xs} modifiers={[weight(1)]}>
+      <Column
+        spacing={Spacing.xs}
+        modifiers={[weight(1)]}
+        style={{ paddingVertical: Spacing.xs }}
+      >
         {children}
         {supportingText &&
           (typeof supportingText === "string" ? (

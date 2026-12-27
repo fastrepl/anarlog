@@ -1,9 +1,8 @@
 import { useRouter } from "expo-router";
-import { FlatList, Pressable, Text, View } from "react-native";
+import { FlatList, Pressable, Text } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useAuth } from "@/auth/context";
-import { IconButton } from "@/components/ui/icon-button";
 import {
   ControlSize,
   CornerCurve,
@@ -13,6 +12,7 @@ import {
 } from "@/constants/theme";
 import { ACCOUNT_SCOPE_CTE, visibleToAccount } from "@/data/account-scope";
 import { useLiveQuery } from "@/db";
+import { SettingsHeader } from "@/settings/components";
 import { formatStorageBytes } from "@/settings/storage";
 import { createStyleHook } from "@/settings/theme-provider";
 
@@ -38,17 +38,7 @@ export default function RecordingStorageScreen() {
   });
   return (
     <SafeAreaView style={styles.page}>
-      <View style={styles.header}>
-        <IconButton
-          accessibilityLabel="Back"
-          icon="back"
-          iconSize={22}
-          onPress={() => router.back()}
-          variant="glass"
-        />
-        <Text style={styles.title}>Saved recordings</Text>
-        <View style={styles.spacer} />
-      </View>
+      <SettingsHeader title="Saved recordings" />
       <FlatList
         data={recordings.data ?? []}
         keyExtractor={(item) => item.id}
@@ -91,19 +81,9 @@ export default function RecordingStorageScreen() {
 
 const useStyles = createStyleHook((Colors) => ({
   page: { flex: 1, backgroundColor: Colors.background },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: Spacing.md,
-    paddingTop: Spacing.sm,
-    paddingBottom: Spacing.md,
-  },
-  title: { ...Typography.section, color: Colors.ink },
   copy: { ...Typography.caption, color: Colors.muted },
   meta: Typography.meta,
   empty: { paddingHorizontal: Spacing.compact },
-  spacer: { width: ControlSize.default, height: ControlSize.default },
   list: { paddingHorizontal: Spacing.md, paddingBottom: Spacing.lg },
   row: {
     minHeight: ControlSize.row,

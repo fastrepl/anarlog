@@ -7,11 +7,17 @@ import {
 } from "@expo/ui/swift-ui/modifiers";
 import { useRouter } from "expo-router";
 import type { ReactNode } from "react";
-import { Platform, ScrollView, Text, View } from "react-native";
+import {
+  Platform,
+  ScrollView,
+  Text,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { IconButton } from "@/components/ui/icon-button";
-import { ControlSize, Spacing, Typography } from "@/constants/theme";
+import { PAGE_TITLE_MAX_SCALE, Spacing, Typography } from "@/constants/theme";
 import { FieldGroup } from "@/settings/field-group";
 import { ListItem, Text as NativeText } from "@/settings/fields";
 import {
@@ -19,6 +25,35 @@ import {
   useAppColorScheme,
   useColors,
 } from "@/settings/theme-provider";
+
+const STACKED_VALUE_SCALE = 1.35;
+
+export { SettingsError } from "@/settings/error";
+
+export function SettingsHeader({ title }: { title: string }) {
+  const styles = useStyles();
+  const router = useRouter();
+  return (
+    <View style={styles.header}>
+      <IconButton
+        accessibilityLabel="Back"
+        icon="back"
+        iconSize={22}
+        onPress={() =>
+          router.canGoBack() ? router.back() : router.replace("/")
+        }
+        tone="muted"
+      />
+      <Text
+        accessibilityRole="header"
+        maxFontSizeMultiplier={PAGE_TITLE_MAX_SCALE}
+        style={styles.title}
+      >
+        {title}
+      </Text>
+    </View>
+  );
+}
 
 export function SettingsPage({
   title,
@@ -31,30 +66,17 @@ export function SettingsPage({
 }) {
   const styles = useStyles();
   const Colors = useColors();
-  const router = useRouter();
   const colorScheme = useAppColorScheme();
   return (
     <SafeAreaView style={styles.page}>
-      <View style={styles.header}>
-        <IconButton
-          accessibilityLabel="Back"
-          icon="back"
-          iconSize={22}
-          onPress={() =>
-            router.canGoBack() ? router.back() : router.replace("/")
-          }
-          variant="glass"
-        />
-        <Text style={styles.title}>{title}</Text>
-        <View style={styles.spacer} />
-      </View>
+      <SettingsHeader title={title} />
       {layout === "menu" ? (
         <ScrollView contentContainerStyle={styles.menu}>{children}</ScrollView>
       ) : (
         <Host
           style={styles.form}
           colorScheme={colorScheme}
-          seedColor={colorScheme === "dark" ? Colors.muted : Colors.ink}
+          seedColor={Colors.ink}
           ignoreSafeArea="all"
         >
           <FieldGroup
@@ -95,7 +117,11 @@ export function SettingsRow({
   testID?: string;
 }) {
   const Colors = useColors();
-  const valueVariant = mono ? "meta" : "detail";
+  const stacked = useWindowDimensions().fontScale >= STACKED_VALUE_SCALE;
+  const valueText = value ? (
+    <NativeText variant={mono ? "meta" : "detail"}>{value}</NativeText>
+  ) : undefined;
+  const valueBelow = onPress ? !description : stacked;
   return (
     <ListItem
       onPress={onPress}
@@ -104,10 +130,13 @@ export function SettingsRow({
         icon ? <Icon name={icon} size={20} color={Colors.muted} /> : undefined
       }
       supportingText={
-        description ? (
-          <NativeText variant="detail">{description}</NativeText>
-        ) : onPress && value ? (
-          <NativeText variant={valueVariant}>{value}</NativeText>
+        description || (valueBelow && value) ? (
+          <>
+            {description && (
+              <NativeText variant="detail">{description}</NativeText>
+            )}
+            {valueBelow && valueText}
+          </>
         ) : undefined
       }
       trailing={
@@ -120,9 +149,9 @@ export function SettingsRow({
             size={14}
             color={Colors.muted}
           />
-        ) : value ? (
-          <NativeText variant={valueVariant}>{value}</NativeText>
-        ) : undefined
+        ) : valueBelow ? undefined : (
+          valueText
+        )
       }
     >
       <NativeText variant="label">{title}</NativeText>
@@ -130,37 +159,23 @@ export function SettingsRow({
   );
 }
 
-export function SettingsError({ error }: { error: unknown }) {
-  const Colors = useColors();
-  if (!error) return null;
-  return (
-    <FieldGroup.SectionFooter>
-      <NativeText
-        variant="detail"
-        textStyle={{ color: Colors.alertForeground }}
-      >
-        Couldn’t complete that. Try again.
-      </NativeText>
-    </FieldGroup.SectionFooter>
-  );
-}
-
 const useStyles = createStyleHook((Colors) => ({
   page: { flex: 1, backgroundColor: Colors.background },
   header: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: Spacing.md,
+    alignItems: "flex-start",
+    paddingHorizontal: Spacing.xs,
     paddingTop: Spacing.sm,
-    paddingBottom: Spacing.md,
+    paddingBottom: Spacing.sm,
   },
-  title: { ...Typography.section, color: Colors.ink },
-  spacer: { width: ControlSize.default, height: ControlSize.default },
+  title: {
+    ...Typography.heading,
+    marginHorizontal: Spacing.compact,
+    color: Colors.ink,
+  },
   form: { flex: 1 },
   menu: {
     paddingHorizontal: Spacing.md,
-    paddingTop: Spacing.md,
+    paddingTop: Spacing.sm,
     paddingBottom: Spacing.lg,
     gap: Spacing.lg,
   },
