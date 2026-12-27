@@ -1334,7 +1334,11 @@ impl OnboardingView {
             .items_center()
             .gap_x_3()
             .gap_y_2()
-            .child(i18n::t("Join our community and stay updated:", cx))
+            .child(
+                div()
+                    .min_w_0()
+                    .child(i18n::t("Join our community and stay updated:", cx)),
+            )
             .child(
                 div()
                     .flex()
