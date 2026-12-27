@@ -2216,6 +2216,32 @@ fn assert_clear_of_draft(app: &Harness, notice: gpui::accesskit::Rect) {
 }
 
 #[test]
+fn a_long_edit_summary_label_never_covers_the_draft() {
+    use desktop_gpui::{chat::state::ChatEvent, i18n};
+    let app = Harness::start();
+    app.app.update(|cx| i18n::set_locale("de", cx));
+    app.open(Route::Session(SessionId("s-critique".into())));
+    app.chat(|chat, window, cx| chat.event(ChatEvent::Open, window, cx));
+    for (width, labeled) in [(420., false), (500., true), (910., true)] {
+        resize(&app, width, 606.);
+        app.chat(|chat, _, cx| chat.new_chat(cx));
+        app.settle();
+        app.keys(&["x"]);
+        let bounds = |role, name| app.tree().find(role, name).raw().bounds().unwrap();
+        let button = |name| bounds(Role::Button, i18n::t_static("de", name));
+        let (voice, edit) = (button("Start voice input"), button("Edit summary"));
+        let draft = bounds(Role::MultilineTextInput, "Chat draft");
+        let mut reserved = 0.;
+        app.chat(|chat, _, cx| reserved = f64::from(chat.composer().read(cx).padding_right));
+        let end = draft.x1 - reserved;
+        assert!(end <= voice.x0, "{width}: {end} {voice:?}");
+        assert!(end - draft.x0 >= 120., "{width}: {end} {draft:?}");
+        assert!(voice.x1 <= edit.x0, "{width}: {voice:?} {edit:?}");
+        assert_eq!(edit.width() > 28., labeled, "{width}: {edit:?}");
+    }
+}
+
+#[test]
 fn a_notice_without_room_stays_reachable_from_chat_and_runs_only_when_asked() {
     use desktop_gpui::{
         application::toasts::{self, Toast},
