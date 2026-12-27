@@ -64,8 +64,6 @@ icons!(
 );
 
 const IMAGES: &[(&str, &[u8])] = &[
-    // One frame of apps/desktop/public/assets/onboarding-video.mp4 with shipping's two masked
-    // backdrop blurs baked in (GPUI has neither video nor backdrop filters).
     (
         "product/OnboardingBackground.png",
         include_bytes!("icons/OnboardingBackground.png"),
