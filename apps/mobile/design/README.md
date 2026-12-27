@@ -43,6 +43,11 @@ Linear project: https://linear.app/fastrepl-inc/project/anarlog-mobile-3ccc6cca3
 - The Android Pro page uses the same title and one group, scrolling above the pinned View plans button. iOS opens Account instead.
 - Switches, pickers, alerts, the keyboard and swipe back stay native, in desktop's neutral colors. A switch acts only on its own control, as on desktop's privacy page.
 
+## App lock
+
+- Follows desktop's lock screen: a lock in a muted circle, a Geist Mono title and one filled Unlock button, centered on the app's background. It scrolls when large text needs more room.
+- The Face ID, fingerprint and passcode prompt stays native and opens only after a tap on Unlock.
+
 ## Direction
 
 - Local-first: reads and writes go to the on-device SQLite database (canonical schema from `crates/db-app`, transport via `crates/mobile-bridge`), never gated on network.
