@@ -129,7 +129,7 @@ impl TranscriptStore {
                     super::speaker::parse_metadata_self_override(row["metadata_json"].as_str()),
                     !super::speaker::is_imported_source(row["source"].as_str()),
                 ));
-                transcripts.push(load_snapshot(&services, id.into(), replay).await?);
+                transcripts.push(load_snapshot(&services, id.into(), replay, super::access::param()).await?);
             }
             let self_identity = super::speaker::load_self_identity(&services).await?;
             let speaker_context =
@@ -199,9 +199,9 @@ impl TranscriptStore {
     ) -> Result<Reply<()>> {
         validate_delta(&delta)?;
         delta.partials.clear();
-        self.0.submit(
-            move |services| async move { journal(&services, &id, &operation, &delta).await },
-        )
+        self.0.submit(move |services| async move {
+            journal(&services, &id, &operation, &delta, super::access::param()).await
+        })
     }
 
     pub fn fold(&self, id: Arc<str>) -> Result<Reply<()>> {
@@ -678,7 +678,7 @@ impl TranscriptStore {
                         *default_direct_mic_self,
                     )?;
                 } else { continue; }
-                statements.extend(save_statements(snapshot)?);
+                statements.extend(save_statements(snapshot, super::access::param())?);
             }
             services.executor.execute_transaction(statements).await.map_err(|error| match error {
                 anlg_db_execute::Error::UnexpectedRowsAffected { .. } => ServiceError::Conflict,
@@ -749,7 +749,7 @@ impl TranscriptStore {
                     None,
                 ));
                 let committed_revision = snapshot.revision + 1;
-                statements.extend(save_statements(&snapshot)?);
+                statements.extend(save_statements(&snapshot, super::access::param())?);
                 match services.executor.execute_transaction(statements).await {
                     Ok(_) => return Ok((committed_revision, assigned.unwrap_or(0))),
                     Err(anlg_db_execute::Error::UnexpectedRowsAffected { .. }) => continue,
@@ -2068,6 +2068,7 @@ pub(super) async fn journal(
     id: &str,
     operation: &str,
     delta: &LiveTranscriptDelta,
+    access: Value,
 ) -> Result<()> {
     let encoded = serde_json::to_string(delta).map_err(failure)?;
     let previous = services
@@ -2087,33 +2088,52 @@ pub(super) async fn journal(
         };
     }
     services.executor.execute_transaction(vec![
-        statement("INSERT OR IGNORE INTO transcript_live_state (transcript_id) SELECT t.id FROM transcripts t JOIN sessions s ON s.id = t.session_id WHERE t.id = ? AND t.deleted_at IS NULL AND s.deleted_at IS NULL AND (s.locked = 0 OR s.id IN (SELECT value FROM json_each(?)))", vec![json!(id), super::access::param()], None),
-        statement("INSERT INTO transcript_live_deltas (id, transcript_id, sequence, delta_json) SELECT ?, l.transcript_id, l.next_sequence, ? FROM transcript_live_state l JOIN transcripts t ON t.id = l.transcript_id JOIN sessions s ON s.id = t.session_id WHERE l.transcript_id = ? AND t.deleted_at IS NULL AND s.deleted_at IS NULL AND (s.locked = 0 OR s.id IN (SELECT value FROM json_each(?)))", vec![json!(operation), json!(encoded), json!(id), super::access::param()], Some(1)),
+        statement("INSERT OR IGNORE INTO transcript_live_state (transcript_id) SELECT t.id FROM transcripts t JOIN sessions s ON s.id = t.session_id WHERE t.id = ? AND t.deleted_at IS NULL AND s.deleted_at IS NULL AND (s.locked = 0 OR s.id IN (SELECT value FROM json_each(?)))", vec![json!(id), access.clone()], None),
+        statement("INSERT INTO transcript_live_deltas (id, transcript_id, sequence, delta_json) SELECT ?, l.transcript_id, l.next_sequence, ? FROM transcript_live_state l JOIN transcripts t ON t.id = l.transcript_id JOIN sessions s ON s.id = t.session_id WHERE l.transcript_id = ? AND t.deleted_at IS NULL AND s.deleted_at IS NULL AND (s.locked = 0 OR s.id IN (SELECT value FROM json_each(?)))", vec![json!(operation), json!(encoded), json!(id), access], Some(1)),
         statement("UPDATE transcript_live_state SET next_sequence = next_sequence + 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE transcript_id = ?", vec![json!(id)], Some(1)),
     ]).await.map_err(failure)?;
     Ok(())
 }
 
-pub(super) async fn is_deleted(services: &Services, id: &str) -> Result<bool> {
+pub(super) async fn recording_session(services: &Services, id: &str) -> Result<Option<SessionId>> {
     let rows = services
         .executor
         .execute(
-            "SELECT 1 FROM transcripts t JOIN sessions s ON s.id = t.session_id WHERE t.id = ? AND t.deleted_at IS NULL AND s.deleted_at IS NULL".into(),
+            "SELECT session_id FROM transcripts WHERE id = ?".into(),
             vec![json!(id)],
         )
         .await
         .map_err(failure)?;
-    Ok(rows.is_empty())
+    rows.first()
+        .map(|row| Ok(SessionId(string(row, "session_id")?.into())))
+        .transpose()
+}
+
+pub(super) async fn is_note_deleted(services: &Services, session: &SessionId) -> Result<bool> {
+    let rows = services
+        .executor
+        .execute(
+            "SELECT 1 FROM sessions WHERE id = ? AND deleted_at IS NOT NULL".into(),
+            vec![json!(session)],
+        )
+        .await
+        .map_err(failure)?;
+    Ok(!rows.is_empty())
 }
 
 pub(super) async fn load(services: &Services, id: Arc<str>) -> Result<Transcript> {
-    load_snapshot(services, id, true).await
+    load_snapshot(services, id, true, super::access::param()).await
 }
 
-async fn load_snapshot(services: &Services, id: Arc<str>, replay: bool) -> Result<Transcript> {
+pub(super) async fn load_snapshot(
+    services: &Services,
+    id: Arc<str>,
+    replay: bool,
+    access: Value,
+) -> Result<Transcript> {
     let rows = services.executor.execute(
         "SELECT t.started_at_ms, t.content_revision, t.words_json, t.speaker_hints_json, COALESCE(l.next_sequence, 0) AS next_sequence FROM transcripts t LEFT JOIN transcript_live_state l ON l.transcript_id = t.id JOIN sessions s ON s.id = t.session_id WHERE t.id = ? AND t.deleted_at IS NULL AND s.deleted_at IS NULL AND (s.locked = 0 OR s.id IN (SELECT value FROM json_each(?)))".into(),
-        vec![json!(id), super::access::param()],
+        vec![json!(id), access],
     ).await.map_err(failure)?;
     let row = rows.first().ok_or(ServiceError::Conflict)?;
     let words = string(row, "words_json")?;
@@ -2159,9 +2179,17 @@ async fn load_snapshot(services: &Services, id: Arc<str>, replay: bool) -> Resul
 }
 
 pub(super) async fn save(services: &Services, snapshot: Transcript) -> Result<()> {
+    save_with_access(services, snapshot, super::access::param()).await
+}
+
+pub(super) async fn save_with_access(
+    services: &Services,
+    snapshot: Transcript,
+    access: Value,
+) -> Result<()> {
     services
         .executor
-        .execute_transaction(save_statements(&snapshot)?)
+        .execute_transaction(save_statements(&snapshot, access)?)
         .await
         .map_err(|error| match error {
             anlg_db_execute::Error::UnexpectedRowsAffected { .. } => ServiceError::Conflict,
@@ -2170,7 +2198,7 @@ pub(super) async fn save(services: &Services, snapshot: Transcript) -> Result<()
     Ok(())
 }
 
-fn save_statements(snapshot: &Transcript) -> Result<Vec<TransactionStatement>> {
+fn save_statements(snapshot: &Transcript, access: Value) -> Result<Vec<TransactionStatement>> {
     let words = serde_json::to_string(&snapshot.words).map_err(failure)?;
     let hints = serde_json::to_string(&snapshot.hints).map_err(failure)?;
     if words.len() + hints.len() > MAX_SNAPSHOT_BYTES {
@@ -2187,7 +2215,7 @@ fn save_statements(snapshot: &Transcript) -> Result<Vec<TransactionStatement>> {
                 json!(snapshot.id),
                 json!(snapshot.revision),
                 json!(snapshot.sequence),
-                super::access::param(),
+                access,
             ],
             Some(1),
         ),

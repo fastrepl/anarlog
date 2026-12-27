@@ -6322,28 +6322,164 @@ mod attachment_pause_tests {
     }
 
     #[gpui::test]
-    fn locking_a_note_while_it_records_keeps_saving_until_the_recording_ends(
+    fn quitting_after_a_deletion_keeps_waiting_words_unless_the_note_stays_deleted(
         cx: &mut gpui::TestAppContext,
     ) {
-        let _capture_lock =
-            futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
-        let app = start_pause_test_app(cx);
-        let capture = install_saving_capture(&app, cx);
-        cx.update(|cx| lock::install_for_test(app.runtime.clone(), Default::default(), cx));
-        futures::executor::block_on(capture.start(app.session_id.clone()).unwrap())
-            .unwrap()
+        use crate::test_support::wait_until;
+        use futures::executor::block_on;
+
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        enum Deletion {
+            Kept,
+            UndoneRightBeforeQuitting,
+            Refused,
+        }
+
+        let _capture_lock = block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        for deletion in [
+            Deletion::Kept,
+            Deletion::UndoneRightBeforeQuitting,
+            Deletion::Refused,
+        ] {
+            let app = start_pause_test_app(cx);
+            let capture = install_saving_capture(&app, cx);
+            let sql = |sql: &'static str| {
+                block_on(
+                    app.runtime
+                        .submit(move |services| async move {
+                            services
+                                .executor
+                                .execute(sql.into(), Vec::new())
+                                .await
+                                .map_err(crate::meeting::model::failure)
+                        })
+                        .unwrap()
+                        .receive(),
+                )
+                .unwrap()
+            };
+            sql(
+                "INSERT INTO transcripts (id, session_id, started_at_ms) SELECT 'recorded', id, 1000 FROM sessions",
+            );
+            if deletion == Deletion::Refused {
+                sql(
+                    "CREATE TRIGGER refuse BEFORE UPDATE OF deleted_at ON sessions BEGIN SELECT RAISE(ABORT, 'refused'); END",
+                );
+            }
+            wait_until(cx.executor(), "the transcript writers", || {
+                capture.persistence_group().is_some()
+            });
+            let lease = block_on(
+                capture
+                    .persistence_group()
+                    .unwrap()
+                    .transcript(&app.runtime, "recorded".into()),
+            )
             .unwrap();
-        assert_eq!(settled(&capture).0, Phase::Listening);
+            let workspace = cx.read(|cx| app.app_entity.read(cx).workspace.clone());
+            workspace.update(cx, |workspace, cx| {
+                workspace.handle_note(
+                    &crate::workspace::OpenNote::Delete(Arc::from([app.session_id.clone()])),
+                    cx,
+                )
+            });
+            while cx.read(|cx| {
+                let app = app.app_entity.read(cx);
+                app.pins_saving || app.pins_pending.is_some()
+            }) {
+                cx.run_until_parked();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            if deletion != Deletion::Refused {
+                wait_until(cx.executor(), "the deletion", || {
+                    !sql("SELECT 1 FROM sessions WHERE deleted_at IS NOT NULL").is_empty()
+                });
+            }
+            block_on(lease.push(anlg_listener_core::LiveTranscriptDelta {
+                new_words: vec![anlg_transcript::FinalizedWord {
+                    id: "word".into(),
+                    text: "waiting".into(),
+                    start_ms: 0,
+                    end_ms: 100,
+                    channel: 0,
+                    state: anlg_transcript::WordState::Final,
+                    speaker_index: None,
+                }],
+                replaced_ids: Vec::new(),
+                partials: Vec::new(),
+            }))
+            .unwrap();
+            let mut error = lease.error.clone();
+            if deletion != Deletion::Refused {
+                block_on(error.wait_for(Option::is_some)).unwrap();
+            }
+            drop(lease);
+            if deletion == Deletion::UndoneRightBeforeQuitting {
+                for _ in 0..4 {
+                    drop(
+                        app.runtime
+                            .submit(|_| async {
+                                tokio::time::sleep(Duration::from_secs(1)).await;
+                                Ok(())
+                            })
+                            .unwrap(),
+                    );
+                }
+                let window = cx.read(|cx| app.app_entity.read(cx).window);
+                assert!(
+                    cx.update_window(window, |_, window, cx| toasts::trigger_action(
+                        &format!("undo-delete:{}", app.session_id.0),
+                        window,
+                        cx
+                    ))
+                    .unwrap()
+                );
+            }
 
-        cx.update(|cx| lock::note_lock_changed(app.session_id.clone(), true, cx));
-        assert!(open_to_meeting_work(&app.session_id));
+            cx.update(|cx| app.app_entity.update(cx, |app, cx| app.request_quit(cx)));
+            assert!(
+                cx.read(|cx| app.app_entity.read(cx).closing),
+                "{deletion:?}"
+            );
+            let deadline = std::time::Instant::now() + Duration::from_secs(20);
+            while !cx.read(|cx| app.app_entity.read(cx).drained) {
+                assert!(std::time::Instant::now() < deadline, "{deletion:?}");
+                cx.executor().advance_clock(Duration::from_millis(5));
+                cx.run_until_parked();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(
+                matches!(
+                    *app.runtime.state().borrow(),
+                    desktop_runtime::RuntimeState::Closed(Ok(()))
+                ),
+                "{deletion:?}"
+            );
 
-        stop_and_settle(&capture);
-        cx.update(|cx| app.app_entity.update(cx, |app, cx| app.native_tick(cx)));
-        crate::test_support::wait_until(cx.executor(), "the locked note to close", || {
-            !open_to_meeting_work(&app.session_id)
-        });
-        let _ = futures::executor::block_on(app.runtime.shutdown());
+            let (runtime, ready) = RuntimeHandle::start(Profile {
+                database: app._profile.path().join("library.sqlite"),
+            })
+            .unwrap();
+            block_on(ready.receive()).unwrap();
+            let kept = block_on(
+                runtime
+                    .submit(|services| async move {
+                        services
+                            .executor
+                            .execute(
+                                "SELECT 1 FROM transcripts t JOIN sessions s ON s.id = t.session_id WHERE s.deleted_at IS NULL AND t.words_json LIKE '%waiting%'".into(),
+                                Vec::new(),
+                            )
+                            .await
+                            .map_err(crate::meeting::model::failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap();
+            assert_eq!(kept.is_empty(), deletion == Deletion::Kept, "{deletion:?}");
+            block_on(runtime.shutdown()).unwrap();
+        }
     }
 
     #[gpui::test]

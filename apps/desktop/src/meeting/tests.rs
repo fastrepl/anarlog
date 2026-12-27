@@ -7541,11 +7541,88 @@ async fn quitting_gives_up_only_on_a_deleted_notes_unsaved_words() {
 
     error.mark_unchanged();
     set_deleted(Some("deleted")).await;
+    group.set_discarded(std::slice::from_ref(&fixture.session), true);
     lease
         .push(delta("deleted", "unwanted", 2_000))
         .await
         .unwrap();
     error.wait_for(Option::is_some).await.unwrap();
+    drop(lease);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn quitting_reports_unsaved_words_unless_their_note_was_deleted_here() {
+    let quit = async |refuse: &str, confirmed: bool| {
+        let fixture = Fixture::new().await;
+        let group = super::persistence::PersistenceGroup::install(&fixture.runtime)
+            .await
+            .unwrap();
+        let lease = group
+            .transcript(&fixture.runtime, fixture.transcript.clone())
+            .await
+            .unwrap();
+        fixture.sql(refuse, Vec::new()).await;
+        group.set_discarded(std::slice::from_ref(&fixture.session), confirmed);
+        lease.push(delta("word", "kept", 1_000)).await.unwrap();
+        fixture.runtime.shutdown().await
+    };
+    let (deleted_elsewhere, replaced, missing_transcript, missing_note) = tokio::join!(
+        quit("UPDATE sessions SET deleted_at = 'deleted'", false),
+        quit("UPDATE transcripts SET deleted_at = 'replaced'", true),
+        quit("DELETE FROM transcripts", true),
+        quit("DELETE FROM sessions", true),
+    );
+    assert!(deleted_elsewhere.is_err());
+    assert!(replaced.is_err());
+    assert!(missing_transcript.is_err());
+    assert!(missing_note.is_err());
+}
+
+#[tokio::test]
+async fn a_note_locked_while_recording_takes_only_its_own_recordings_words() {
+    let fixture = Fixture::new().await;
+    let group = super::persistence::PersistenceGroup::install(&fixture.runtime)
+        .await
+        .unwrap();
+    let lease = group
+        .transcript(&fixture.runtime, fixture.transcript.clone())
+        .await
+        .unwrap();
+    let set_locked = async |locked: bool| {
+        fixture
+            .sql(
+                "UPDATE sessions SET locked = ? WHERE id = ?",
+                vec![json!(locked), json!(fixture.session)],
+            )
+            .await;
+    };
+    let read = async || {
+        fixture
+            .store
+            .snapshot(fixture.transcript.clone())
+            .unwrap()
+            .receive()
+            .await
+    };
+    set_locked(true).await;
+    lease.push(delta("word", "recorded", 1_000)).await.unwrap();
+    lease.flush().await.unwrap();
+    assert!(read().await.is_err());
+    let edit = fixture
+        .store
+        .journal(
+            fixture.transcript.clone(),
+            "edit".into(),
+            delta("edit", "edit", 2_000),
+        )
+        .unwrap()
+        .receive()
+        .await;
+    assert!(edit.is_err());
+
+    set_locked(false).await;
+    assert_eq!(read().await.unwrap().words.len(), 1);
     drop(lease);
     fixture.close().await;
 }

@@ -628,6 +628,9 @@ impl WorkspaceView {
         else {
             return;
         };
+        if let Some(services) = cx.try_global::<crate::meeting::MeetingServices>() {
+            services.capture.set_discarded(&ids, false);
+        }
         let restores = ids
             .iter()
             .map(|id| restore(&self.runtime, id.clone(), tombstone.clone()))
@@ -669,6 +672,9 @@ impl WorkspaceView {
             return;
         };
         let ids = pending.ids;
+        if let Some(services) = cx.try_global::<crate::meeting::MeetingServices>() {
+            services.capture.set_discarded(&ids, true);
+        }
         for id in &ids {
             toasts::dismiss(&crate::application::recovery_toast_id(id), cx);
             crate::application::lock::cancel_deferred_recovery(id, cx);
