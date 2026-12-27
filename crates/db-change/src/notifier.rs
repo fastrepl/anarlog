@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use sqlx::sqlite::SqlitePoolOptions;
+use sqlx::sqlite::{SqliteConnection, SqlitePoolOptions};
 use tokio::sync::broadcast;
 
 use sqlx::sqlite::SqliteOperation;
@@ -54,6 +54,7 @@ impl ChangeNotifier {
             let cloudsync_initializer = cloudsync_initializer.clone();
 
             Box::pin(async move {
+                let notify_from_wal = cloudsync_enabled || uses_wal(conn).await;
                 let mut handle = conn.lock_handle().await?;
                 let hook_state = Arc::new(HookState::new(callback_tx, callback_tracker));
 
@@ -72,7 +73,7 @@ impl ChangeNotifier {
                 });
 
                 let commit_state = Arc::clone(&hook_state);
-                if cloudsync_enabled {
+                if notify_from_wal {
                     anlg_cloudsync::install_transaction_observer(
                         &mut handle,
                         move || commit_state.flush(),
@@ -116,4 +117,12 @@ impl ChangeNotifier {
     pub fn latest_table_seq(&self, table: &str) -> Option<u64> {
         self.change_tracker.latest_table_seq(table)
     }
+}
+
+async fn uses_wal(conn: &mut SqliteConnection) -> bool {
+    sqlx::query_scalar::<_, String>("PRAGMA journal_mode")
+        .persistent(false)
+        .fetch_one(conn)
+        .await
+        .is_ok_and(|mode| mode.eq_ignore_ascii_case("wal"))
 }
