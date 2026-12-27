@@ -4733,7 +4733,7 @@ msgstr "Vali keel"
 
 #: src/session/components/note-input/transcript/renderer/speaker-assign.tsx
 msgid "Select or type to add speaker"
-msgstr "Kõneleja lisamiseks valige või tippige nimi"
+msgstr "Valige või tippige kõneleja nimi"
 
 #: src/settings/general/timezone.tsx
 msgid "Select timezone"

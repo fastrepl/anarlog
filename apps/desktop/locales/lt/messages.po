@@ -4741,7 +4741,7 @@ msgstr "Pasirinkite kalbą"
 
 #: src/session/components/note-input/transcript/renderer/speaker-assign.tsx
 msgid "Select or type to add speaker"
-msgstr "Pasirinkite arba įveskite, kad pridėtumėte kalbėtoją"
+msgstr "Pasirinkite arba įveskite kalbėtoją"
 
 #: src/settings/general/timezone.tsx
 msgid "Select timezone"
