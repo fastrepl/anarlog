@@ -17,7 +17,7 @@ use super::{
     ai::{
         Message, Part, ProviderAdapter, ProviderEvent, ProviderResolver, Request, Role, Structured,
     },
-    config::{Connection, ProviderKind, ProviderServices, preferences},
+    config::{Connection, Preferences, ProviderKind, ProviderServices, preferences},
     model::{MAX_TEXT, failure},
 };
 
@@ -112,6 +112,33 @@ pub struct HttpProvider {
     timeout: Duration,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Destination {
+    pub provider: String,
+    pub model: String,
+    pub base_url: String,
+}
+
+impl Destination {
+    pub fn custom_host(&self) -> Option<String> {
+        if self.provider == "anarlog"
+            || default_base(&self.provider).as_ref() == Some(&self.base_url)
+        {
+            return None;
+        }
+        let url = reqwest::Url::parse(&self.base_url).ok()?;
+        let host = url.host_str()?;
+        Some(match url.port() {
+            Some(port) => format!("{host}:{port}"),
+            None => host.into(),
+        })
+    }
+
+    pub fn is_local(&self) -> bool {
+        is_local_provider(&self.provider, &self.base_url)
+    }
+}
+
 impl ProviderServices {
     pub fn ai_resolver(&self) -> ProviderResolver {
         let services = self.clone();
@@ -119,29 +146,70 @@ impl ProviderServices {
             let services = services.clone();
             Box::pin(async move {
                 let settings = preferences(&services.runtime).await?;
-                if settings.text("current_llm_provider") == "apple_foundation" {
-                    return Ok(
-                        Arc::new(super::foundation::FoundationModel) as Arc<dyn ProviderAdapter>
-                    );
-                }
-                if settings.text("current_llm_provider") == super::antigravity::PROVIDER {
-                    let model =
-                        super::antigravity::resolve(services.antigravity.as_ref(), &settings)
-                            .await?;
-                    return Ok(Arc::new(model) as Arc<dyn ProviderAdapter>);
-                }
-                let mut connection = services
-                    .connection(&settings, ProviderKind::Llm, false)
-                    .await?;
-                connection.api_key = super::subscription::resolve(
-                    &services,
-                    &connection.provider,
-                    connection.api_key,
-                )
-                .await?;
-                Ok(Arc::new(HttpProvider::new(connection)?) as Arc<dyn ProviderAdapter>)
+                services.adapter(&settings).await
             })
         })
+    }
+
+    pub async fn destination(&self) -> Result<Option<Destination>> {
+        Ok(self.destination_in(&preferences(&self.runtime).await?))
+    }
+
+    pub async fn adapter_for(&self, expected: &Destination) -> Result<Arc<dyn ProviderAdapter>> {
+        let settings = preferences(&self.runtime).await?;
+        if self.destination_in(&settings).as_ref() != Some(expected) {
+            return Err(ServiceError::Conflict);
+        }
+        self.adapter(&settings).await
+    }
+
+    fn destination_in(&self, settings: &Preferences) -> Option<Destination> {
+        let mut provider = settings.text("current_llm_provider");
+        let model = settings.text("current_llm_model");
+        if settings.value("intelligence_disabled") == &Value::Bool(true)
+            || provider.is_empty()
+            || model.is_empty()
+        {
+            return None;
+        }
+        let kind = super::litellm::connection_kind(ProviderKind::Llm, &provider);
+        let base_url = match provider.as_str() {
+            "anarlog" | "hyprnote" => {
+                provider = "anarlog".into();
+                self.api_url.clone()
+            }
+            super::openrouter::PROVIDER => super::openrouter::base(
+                ProviderKind::Llm,
+                settings.provider(ProviderKind::Llm, &provider),
+                settings.provider(ProviderKind::Stt, &provider),
+            ),
+            _ => settings.provider(kind, &provider)["base_url"]
+                .as_str()
+                .map(str::trim)
+                .filter(|base| !base.is_empty())
+                .map(str::to_owned)
+                .or_else(|| default_base(&provider))
+                .unwrap_or_default(),
+        };
+        Some(Destination {
+            provider,
+            model,
+            base_url,
+        })
+    }
+
+    async fn adapter(&self, settings: &Preferences) -> Result<Arc<dyn ProviderAdapter>> {
+        if settings.text("current_llm_provider") == "apple_foundation" {
+            return Ok(Arc::new(super::foundation::FoundationModel));
+        }
+        if settings.text("current_llm_provider") == super::antigravity::PROVIDER {
+            let model = super::antigravity::resolve(self.antigravity.as_ref(), settings).await?;
+            return Ok(Arc::new(model));
+        }
+        let mut connection = self.connection(settings, ProviderKind::Llm, false).await?;
+        connection.api_key =
+            super::subscription::resolve(self, &connection.provider, connection.api_key).await?;
+        Ok(Arc::new(HttpProvider::new(connection)?))
     }
 }
 
@@ -1359,7 +1427,7 @@ mod tests {
 
         let mut stream = provider
             .stream(Request {
-                session: desktop_runtime::SessionId("s1".into()),
+                session: Some(desktop_runtime::SessionId("s1".into())),
                 messages: vec![Message {
                     id: "m1".into(),
                     role: Role::User,
@@ -1407,7 +1475,7 @@ mod tests {
             .unwrap()
         };
         let request = || Request {
-            session: desktop_runtime::SessionId("s1".into()),
+            session: Some(desktop_runtime::SessionId("s1".into())),
             messages: vec![
                 Message {
                     id: "m0".into(),
@@ -1553,7 +1621,7 @@ mod tests {
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
         let request = || Request {
-            session: desktop_runtime::SessionId("s1".into()),
+            session: Some(desktop_runtime::SessionId("s1".into())),
             messages: vec![Message {
                 id: "m1".into(),
                 role: Role::User,
@@ -1715,7 +1783,7 @@ mod tests {
 
         let mut stream = provider
             .stream(Request {
-                session: desktop_runtime::SessionId("s1".into()),
+                session: Some(desktop_runtime::SessionId("s1".into())),
                 messages: vec![Message {
                     id: "m1".into(),
                     role: Role::User,
@@ -1862,7 +1930,7 @@ mod tests {
         });
 
         let make_request = || Request {
-            session: desktop_runtime::SessionId("s1".into()),
+            session: Some(desktop_runtime::SessionId("s1".into())),
             messages: vec![Message {
                 id: "m1".into(),
                 role: Role::User,
@@ -1961,7 +2029,7 @@ mod tests {
             async move {
                 provider
                     .stream(Request {
-                        session: desktop_runtime::SessionId("s1".into()),
+                        session: Some(desktop_runtime::SessionId("s1".into())),
                         messages: vec![Message {
                             id: "m1".into(),
                             role: Role::User,

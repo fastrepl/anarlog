@@ -915,7 +915,7 @@ pub fn anchor(popover: Entity<SharePopover>) -> impl IntoElement {
         )
 }
 
-pub(super) fn spinner(id: impl Into<gpui::ElementId>, size: f32, color: Hsla) -> AnyElement {
+pub(crate) fn spinner(id: impl Into<gpui::ElementId>, size: f32, color: Hsla) -> AnyElement {
     icon("sharing/LoaderCircleIcon.svg", size, color)
         .with_animation(
             id,

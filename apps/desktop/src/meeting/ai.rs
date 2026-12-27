@@ -190,7 +190,7 @@ pub enum ProviderEvent {
 }
 
 pub struct Request {
-    pub session: SessionId,
+    pub session: Option<SessionId>,
     pub messages: Vec<Message>,
     pub tools_allowed: bool,
     pub structured: Option<Structured>,
@@ -489,7 +489,7 @@ impl AiServices {
             system = classified;
         }
         let request = Request {
-            session: base.session_id.clone(),
+            session: Some(base.session_id.clone()),
             messages: vec![
                 Message {
                     id: "system".into(),
@@ -645,7 +645,7 @@ impl AiServices {
 
 pub async fn generate_with(
     provider: &dyn ProviderAdapter,
-    session: SessionId,
+    session: impl Into<Option<SessionId>>,
     system: String,
     prompt: String,
     structured: Option<Structured>,
@@ -656,7 +656,7 @@ pub async fn generate_with(
         return Err(failure("Prompt exceeds the bounded provider input."));
     }
     let request = Request {
-        session,
+        session: session.into(),
         messages: vec![
             Message {
                 id: "system".into(),
@@ -871,7 +871,7 @@ impl ChatSession {
                 result = (self.services.resolve)(self.session.clone()) => result?,
             };
             let request = Request {
-                session: self.session.clone(),
+                session: Some(self.session.clone()),
                 messages: history.clone(),
                 tools_allowed: step < 5,
                 structured: None,
