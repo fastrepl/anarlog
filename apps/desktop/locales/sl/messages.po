@@ -9165,6 +9165,14 @@ msgstr "Namestitev posodobitve ni uspela: {error}"
 msgid "Finish pending work before starting capture."
 msgstr "Pred začetkom snemanja dokončajte opravila v teku."
 
+#: src/application.rs
+msgid "Anarlog is still saving your changes and will quit when it's done."
+msgstr "Anarlog še shranjuje vaše spremembe in se bo zaprl, ko konča."
+
+#: src/application.rs
+msgid "Some recent changes may not be saved. Quit and reopen Anarlog to keep working."
+msgstr "Nekatere nedavne spremembe morda niso shranjene. Za nadaljevanje dela zaprite Anarlog in ga znova odprite."
+
 msgid "Finish resolving or restoring this note before changing tabs."
 msgstr "Pred zamenjavo zavihka dokončajte razreševanje spora ali obnovitev tega zapiska."
 

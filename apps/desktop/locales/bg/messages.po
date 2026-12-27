@@ -6419,6 +6419,14 @@ msgstr "Актуализацията не можа да бъде инстали�
 msgid "Finish pending work before starting capture."
 msgstr "Завършете започнатото, преди да стартирате записа."
 
+#: src/application.rs
+msgid "Anarlog is still saving your changes and will quit when it's done."
+msgstr "Anarlog все още запазва промените ви и ще се затвори, когато приключи."
+
+#: src/application.rs
+msgid "Some recent changes may not be saved. Quit and reopen Anarlog to keep working."
+msgstr "Възможно е някои скорошни промени да не са запазени. Излезте от Anarlog и го отворете отново, за да продължите работа."
+
 msgid "Finish resolving or restoring this note before changing tabs."
 msgstr "Завършете разрешаването на конфликта или възстановяването на тази бележка, преди да смените раздела."
 

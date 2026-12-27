@@ -9245,6 +9245,14 @@ msgstr "Не можеше да се инсталира ажурирањето: {
 msgid "Finish pending work before starting capture."
 msgstr "Завршете ја тековната работа пред да започнете снимање."
 
+#: src/application.rs
+msgid "Anarlog is still saving your changes and will quit when it's done."
+msgstr "Anarlog сѐ уште ги зачувува вашите измени и ќе се затвори кога ќе заврши."
+
+#: src/application.rs
+msgid "Some recent changes may not be saved. Quit and reopen Anarlog to keep working."
+msgstr "Некои неодамнешни измени можеби не се зачувани. Излезете од Anarlog и отворете го повторно за да продолжите со работа."
+
 msgid "Finish resolving or restoring this note before changing tabs."
 msgstr "Завршете со решавањето или враќањето на белешката пред да менувате картички."
 
