@@ -89,6 +89,8 @@ pub struct FoldersView {
     route: Option<Arc<str>>,
     title_bar: Option<AnyView>,
     search: Entity<TextInput>,
+    list_scroll: gpui::ScrollHandle,
+    reveal: Option<FocusHandle>,
     editor: Option<Editor>,
     editor_generation: u64,
     dialog: Option<Dialog>,
@@ -111,6 +113,7 @@ impl FoldersView {
     pub fn new(runtime: RuntimeHandle, cx: &mut Context<Self>) -> Self {
         let placeholder = crate::i18n::t("Search folders...", cx);
         let search = cx.new(|cx| list::sidebar_input(placeholder, cx));
+        search.focus_handle(cx).tab_stop(true);
         let subscription = cx.subscribe(&search, |_, _, event, cx| {
             if matches!(event, InputEvent::Changed) {
                 cx.notify();
@@ -152,6 +155,8 @@ impl FoldersView {
             route: None,
             title_bar: None,
             search,
+            list_scroll: gpui::ScrollHandle::new(),
+            reveal: None,
             editor: None,
             editor_generation: 0,
             dialog: None,
@@ -169,6 +174,45 @@ impl FoldersView {
             _subscriptions: vec![subscription],
             _locale_subscription: locale_subscription,
         }
+    }
+
+    pub(super) fn tab(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let modifiers = event.keystroke.modifiers;
+        if event.keystroke.key != "tab"
+            || modifiers.control
+            || modifiers.alt
+            || modifiers.platform
+            || modifiers.function
+            || self.dialog.is_some()
+            || self.sharing.is_some()
+            || self.search.read(cx).buffer.marked.is_some()
+        {
+            return;
+        }
+        step_focus(event, window, cx);
+        self.reveal = window.focused(cx);
+        cx.notify();
+    }
+
+    fn revealed(
+        &self,
+        focus: &FocusHandle,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        self.reveal.as_ref().filter(|reveal| *reveal == focus)?;
+        let view = cx.weak_entity();
+        let scroll = list::scroll_into_view(self.list_scroll.clone(), move |cx| {
+            let _ = view.update(cx, |this, cx| {
+                this.reveal = None;
+                cx.notify();
+            });
+        });
+        Some(div().absolute().inset(px(-5.)).child(scroll))
     }
 
     fn share(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -936,7 +980,7 @@ impl FoldersView {
         query: &str,
         route: Option<&Route>,
         reveal: Option<&Arc<str>>,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (Vec<AnyElement>, Option<usize>) {
         let colors = theme(window);
@@ -961,12 +1005,24 @@ impl FoldersView {
         });
         let open = self.active();
         let indent = |depth: usize| px(7. + FOLDER_INDENT * depth as f32);
+        let mut tab_stop = |element: gpui::Stateful<gpui::Div>, cx: &mut Context<Self>| {
+            let focus = gpui::Element::id(&element).map(|id| {
+                window
+                    .use_keyed_state(id, cx, |_, cx| cx.focus_handle().tab_stop(true))
+                    .read(cx)
+                    .clone()
+            });
+            element.relative().when_some(focus, |element, focus| {
+                element
+                    .track_focus(&focus)
+                    .children(self.revealed(&focus, cx))
+            })
+        };
         let focus_ring = |row: gpui::Stateful<gpui::Div>| {
-            row.tab_index(0)
-                .border_1()
+            row.border_1()
                 .border_color(gpui::transparent_black())
                 .focus_visible(|style| style.border_color(colors.ring))
-                .on_key_down(step_focus)
+                .when(!in_nav, |row| row.on_key_down(step_focus))
         };
         let mut elements = rows
             .into_iter()
@@ -1042,6 +1098,7 @@ impl FoldersView {
                     let keyed = path.clone();
                     let context = path.clone();
                     focus_ring(super::nav_item(group.clone(), active, colors))
+                        .map(|row| tab_stop(row, cx))
                         .group(group.clone())
                         .a11y_row(name.clone(), active)
                         .aria_level(depth + 1)
@@ -1055,7 +1112,7 @@ impl FoldersView {
                                 .id(SharedString::from(format!("nav-folder-actions-{path}")))
                                 .a11y_button(actions.text)
                                 .a11y_language(actions.locale)
-                                .tab_index(0)
+                                .map(|button| tab_stop(button, cx))
                                 .size(px(20.))
                                 .flex_shrink_0()
                                 .flex()
@@ -1133,6 +1190,7 @@ impl FoldersView {
                         active,
                         colors,
                     ))
+                    .map(|row| tab_stop(row, cx))
                     .a11y_row(title.clone(), active)
                     .aria_level(depth + 1)
                     .pl(indent(depth))
@@ -1158,6 +1216,7 @@ impl FoldersView {
                         false,
                         colors,
                     ))
+                    .map(|row| tab_stop(row, cx))
                     .a11y_button(label.clone())
                     .pl(indent(depth))
                     .text_color(colors.muted_foreground)
@@ -1235,6 +1294,7 @@ impl FoldersView {
                     cx.stop_propagation();
                 }
             }))
+            .on_key_down(cx.listener(Self::tab))
             .size_full()
             .flex()
             .flex_col()
@@ -1269,6 +1329,7 @@ impl FoldersView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .track_scroll(&self.list_scroll)
                     .child(
                         list::list_rows()
                             .map(|view| {
@@ -2599,6 +2660,48 @@ mod tests {
             "{label:?} in {tile:?}"
         );
         drop(view);
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn tab_stays_in_the_folder_search_while_an_input_method_composes(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::EntityInputHandler as _;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, _, cx) =
+            crate::workspace::shell::tests::shortcut_workspace(cx, directory.path());
+        workspace.update(cx, |workspace, cx| {
+            workspace.open_route(Route::Folders, false, cx)
+        });
+        let search = workspace.read_with(cx, |workspace, cx| {
+            workspace.folders.read(cx).search.clone()
+        });
+        search.update_in(cx, |search, window, cx| {
+            search.focus_handle(cx).focus(window, cx);
+            search.replace_and_mark_text_in_range(None, "ㅎ", None, window, cx);
+        });
+        let mut tab = || {
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.dispatch_event(
+                    gpui::PlatformInput::KeyDown(KeyDownEvent {
+                        keystroke: gpui::Keystroke::parse("tab").unwrap(),
+                        is_held: false,
+                        prefer_character_input: false,
+                    }),
+                    cx,
+                );
+            });
+            search.update_in(cx, |search, window, cx| {
+                let composing = search.buffer.marked.is_some();
+                search.unmark_text(window, cx);
+                (composing, search.focus_handle(cx).is_focused(window))
+            })
+        };
+        assert_eq!(tab(), (true, true));
+        assert_eq!(tab(), (false, false));
         block_on(runtime.shutdown()).unwrap();
     }
 

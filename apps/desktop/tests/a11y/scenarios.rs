@@ -789,6 +789,130 @@ fn escape_leaves_a_folder_page_reached_with_a_folder_menu_open() {
 }
 
 #[test]
+fn folders_are_filtered_and_opened_from_the_keyboard() {
+    let app = Harness::start();
+    app.open(Route::Folders);
+    let press = |key: &'static str| {
+        app.key_press(key);
+        let tree = app.tree();
+        (tree.focused().role(), tree.focused().label().to_owned())
+    };
+    let search = || {
+        let tree = app.tree();
+        assert_eq!(tree.focused().role(), Role::TextInput, "{}", tree.outline());
+        tree.focused().value().unwrap_or_default().to_owned()
+    };
+    let expanded = |label: &str| {
+        app.tree()
+            .find(Role::List, "Folders")
+            .find(Role::Button, label)
+            .expanded()
+    };
+    let row = |label: &str| (Role::Button, label.to_owned());
+
+    assert_eq!(press("tab"), row("Go home"));
+    press("tab");
+    assert_eq!(search(), "");
+    app.keys(&["r", "e", "s"]);
+    assert_eq!(search(), "res", "typing stays in the search field");
+    press("ctrl-tab");
+    press("alt-tab");
+    assert_eq!(search(), "res", "only a plain Tab moves on");
+
+    assert_eq!(press("tab"), row("Research"));
+    assert_eq!(expanded("Research"), Some(false));
+    assert_eq!(press("enter"), row("Research"));
+    assert_eq!(expanded("Research"), Some(true));
+    assert_eq!(press("left"), row("Research"));
+    assert_eq!(expanded("Research"), Some(false));
+    press("right");
+    assert_eq!(press("tab"), row("Folder actions"));
+    let (role, note) = press("tab");
+    assert_eq!(role, Role::Button);
+    assert!(
+        app.tree()
+            .find(Role::List, "Folders")
+            .try_find(Role::Button, &note)
+            .is_some(),
+        "{note} is not in the list"
+    );
+
+    for _ in 0..3 {
+        press("shift-tab");
+    }
+    assert_eq!(search(), "res", "Shift-Tab returns to the same search");
+    app.keys(&["x"]);
+    let tree = app.tree();
+    assert!(
+        tree.find(Role::List, "Folders")
+            .items(Role::Label)
+            .iter()
+            .any(|label| label.value() == Some("No folders found")),
+        "{}",
+        tree.outline()
+    );
+    press("escape");
+    assert_eq!(search(), "", "Escape clears the search and keeps its focus");
+    assert_eq!(current_route(&app), Route::Folders);
+
+    app.keys(&["r", "e", "s"]);
+    for _ in 0..3 {
+        press("tab");
+    }
+    press("enter");
+    assert!(matches!(current_route(&app), Route::Session(_)));
+}
+
+#[test]
+fn tabbing_through_a_long_folder_list_keeps_the_focused_row_in_view() {
+    let app = Harness::start();
+    let seed = app
+        .runtime
+        .submit(|services| async move {
+            services
+                .executor
+                .execute(
+                    "WITH RECURSIVE n(i) AS (SELECT 10 UNION ALL SELECT i + 1 FROM n WHERE i < 49)
+                     INSERT INTO folders (id, path) SELECT 'f-' || i, 'Project ' || i FROM n"
+                        .into(),
+                    vec![],
+                )
+                .await
+                .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))
+        })
+        .unwrap();
+    futures::executor::block_on(seed.receive()).unwrap();
+    app.open(Route::Folders);
+    app.until("the added folders", |tree| {
+        tree.try_find(Role::Button, "Project 49").map(|_| ())
+    });
+    resize(&app, 709., 500.);
+    app.keys(&["tab", "tab", "p", "r", "o", "j", "e", "c", "t"]);
+    let focused = || {
+        let tree = app.tree();
+        let bounds = tree.focused().raw().bounds().unwrap();
+        let list = tree.find(Role::List, "Folders").raw().bounds().unwrap();
+        assert!(
+            bounds.y0 >= list.y0 && bounds.y1 <= list.y1,
+            "{} at {bounds:?} outside {list:?}",
+            tree.focused().label()
+        );
+        tree.focused().label().to_owned()
+    };
+    for step in 0..60 {
+        app.key_press("tab");
+        assert_ne!(focused(), "", "{step}");
+    }
+    app.key_press("tab");
+    assert_eq!(focused(), "Project 40");
+    for _ in 0..60 {
+        app.key_press("shift-tab");
+        focused();
+    }
+    assert_eq!(focused(), "Project 10");
+}
+
+#[test]
 fn the_empty_sidebar_opens_on_request_and_creates_a_folder_without_leaving_home() {
     let app = Harness::start_with_fixtures(false);
     let tree = app.tree();
