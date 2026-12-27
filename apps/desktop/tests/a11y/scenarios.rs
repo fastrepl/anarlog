@@ -4474,6 +4474,53 @@ fn onboarding_steps_have_headings_and_named_actions() {
 }
 
 #[test]
+fn the_final_onboarding_step_is_usable_from_the_keyboard() {
+    use desktop_gpui::product::onboarding::{OnboardingPreview, State, Step};
+
+    let app = Harness::start();
+    app.app.update(|cx| {
+        cx.set_global(OnboardingPreview {
+            step: Some(Step::Final),
+            state: State::default(),
+        })
+    });
+    app.open(Route::Onboarding);
+    let press = |key: &'static str| {
+        app.key_press(key);
+        let tree = app.tree();
+        let node = tree.focused();
+        (node.role(), node.label().to_owned())
+    };
+    let button = |label: &str| (Role::Button, label.to_owned());
+    let in_view = || {
+        let bounds = app.tree().focused().raw().bounds().unwrap();
+        assert!(bounds.y0 >= 48. && bounds.y1 <= 150., "{bounds:?}");
+    };
+    let links = [
+        ("Discord", "https://anarlog.so/discord"),
+        ("GitHub", "https://github.com/fastrepl/anarlog"),
+        ("X", "https://x.com/anarlogapp"),
+    ];
+
+    resize(&app, 500., 150.);
+    assert_eq!(press("tab"), button("Mute"));
+    assert_eq!(press("space"), button("Unmute"));
+    assert_eq!(press("enter"), button("Mute"));
+    for (label, url) in links {
+        assert_eq!(press("tab"), (Role::Link, label.to_owned()));
+        in_view();
+        press("enter");
+        assert_eq!(app.platform.opened_urls.take(), [url]);
+    }
+    assert_eq!(press("tab"), button("Open Anarlog"));
+    in_view();
+    assert_eq!(press("tab"), button("Mute"));
+    assert_eq!(press("shift-tab"), button("Open Anarlog"));
+    assert_eq!(press("shift-tab"), (Role::Link, "X".to_owned()));
+    assert_eq!(press("ctrl-tab"), (Role::Link, "X".to_owned()));
+}
+
+#[test]
 fn calendar_names_its_navigation_days_and_events() {
     let app = Harness::start();
     app.open(Route::Calendar);
