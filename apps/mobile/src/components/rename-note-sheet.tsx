@@ -1,24 +1,24 @@
-import { useForm } from "@tanstack/react-form";
+import { useForm, useStore } from "@tanstack/react-form";
 import { useMutation } from "@tanstack/react-query";
-import {
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  Pressable,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useState } from "react";
+import { ScrollView, Text, TextInput, View } from "react-native";
 
 import { Button } from "@/components/ui/button";
-import { GlassSurface } from "@/components/ui/glass-surface";
-import { CornerCurve, Radius, Spacing, Typography } from "@/constants/theme";
+import { PanelModal } from "@/components/ui/panel-modal";
+import {
+  ControlSize,
+  CornerCurve,
+  HEADING_MAX_SCALE,
+  MonoFont,
+  Radius,
+  Spacing,
+  Typography,
+} from "@/constants/theme";
 import { saveSessionTitle } from "@/data/session";
-import { useKeyboardVisible } from "@/lib/use-keyboard-visible";
 import { renamedTitle } from "@/note/rename-title";
 import { createStyleHook, useColors } from "@/settings/theme-provider";
+
+const ACTION_MAX_SCALE = 2;
 
 export function RenameNoteSheet({
   session,
@@ -29,8 +29,7 @@ export function RenameNoteSheet({
 }) {
   const styles = useStyles();
   const Colors = useColors();
-  const insets = useSafeAreaInsets();
-  const keyboardVisible = useKeyboardVisible();
+  const [focused, setFocused] = useState(false);
   const rename = useMutation({
     mutationFn: (title: string) => saveSessionTitle(session.id, title),
     onSuccess: onClose,
@@ -44,127 +43,117 @@ export function RenameNoteSheet({
       else rename.mutate(title);
     },
   });
+  const title = useStore(form.store, (state) => state.values.title);
   const close = () => {
     if (!rename.isPending) onClose();
   };
 
   return (
-    <Modal
-      animationType="slide"
-      navigationBarTranslucent
-      onRequestClose={close}
-      presentationStyle="overFullScreen"
-      statusBarTranslucent
-      transparent
-      visible
-    >
-      <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
-        style={styles.container}
-      >
-        <Pressable
-          accessibilityLabel="Cancel rename"
-          accessibilityRole="button"
-          onPress={close}
-          style={styles.scrim}
-        />
-        <GlassSurface
-          accessibilityViewIsModal
-          radius={Radius.sheet}
-          style={[
-            styles.sheet,
-            {
-              marginBottom: keyboardVisible
-                ? Spacing.sm
-                : Math.max(insets.bottom, Spacing.sm),
-            },
-          ]}
+    <PanelModal
+      header={
+        <Text
+          accessibilityRole="header"
+          maxFontSizeMultiplier={HEADING_MAX_SCALE}
+          style={styles.title}
         >
-          <Text accessibilityRole="header" style={styles.title}>
-            Rename note
-          </Text>
-          <form.Field name="title">
-            {(field) => (
-              <TextInput
-                accessibilityLabel="Note title"
-                autoFocus
-                editable={!rename.isPending}
-                onChangeText={field.handleChange}
-                onSubmitEditing={() => void form.handleSubmit()}
-                placeholder="Untitled"
-                placeholderTextColor={Colors.muted}
-                returnKeyType="done"
-                selectTextOnFocus
-                style={styles.input}
-                testID="rename-note-input"
-                value={field.state.value}
-              />
-            )}
-          </form.Field>
-          {rename.error && (
-            <Text accessibilityRole="alert" style={styles.error}>
-              Couldn’t rename note
-            </Text>
-          )}
-          <View style={styles.actions}>
-            <Button
-              label="Cancel"
-              disabled={rename.isPending}
-              onPress={close}
-              size="large"
-              style={styles.action}
-              variant="secondary"
+          Rename note
+        </Text>
+      }
+      onClose={close}
+      placement="bottom"
+      swipeToClose={
+        !rename.isPending && renamedTitle(title, session.title) === null
+      }
+    >
+      <ScrollView
+        bounces={false}
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+      >
+        <form.Field name="title">
+          {(field) => (
+            <TextInput
+              accessibilityLabel="Note title"
+              autoFocus
+              editable={!rename.isPending}
+              onBlur={() => setFocused(false)}
+              onChangeText={field.handleChange}
+              onFocus={() => setFocused(true)}
+              onSubmitEditing={() => void form.handleSubmit()}
+              placeholder="Untitled"
+              placeholderTextColor={Colors.muted}
+              returnKeyType="done"
+              selectTextOnFocus
+              style={[styles.input, focused && styles.inputFocused]}
+              testID="rename-note-input"
+              value={field.state.value}
             />
-            <form.Subscribe selector={(state) => state.values.title}>
-              {(title) => (
-                <Button
-                  label="Rename"
-                  disabled={!title.trim()}
-                  loading={rename.isPending}
-                  onPress={() => void form.handleSubmit()}
-                  size="large"
-                  style={styles.action}
-                  testID="rename-note-save"
-                />
-              )}
-            </form.Subscribe>
-          </View>
-        </GlassSurface>
-      </KeyboardAvoidingView>
-    </Modal>
+          )}
+        </form.Field>
+        {rename.error && (
+          <Text accessibilityRole="alert" style={styles.error}>
+            Couldn’t rename note
+          </Text>
+        )}
+        <View style={styles.actions}>
+          <Button
+            label="Cancel"
+            disabled={rename.isPending}
+            maxFontSizeMultiplier={ACTION_MAX_SCALE}
+            onPress={close}
+            size="large"
+            style={styles.action}
+            variant="outline"
+          />
+          <Button
+            label="Rename"
+            disabled={!title.trim()}
+            loading={rename.isPending}
+            maxFontSizeMultiplier={ACTION_MAX_SCALE}
+            onPress={() => void form.handleSubmit()}
+            size="large"
+            style={styles.action}
+            testID="rename-note-save"
+          />
+        </View>
+      </ScrollView>
+    </PanelModal>
   );
 }
 
 const useStyles = createStyleHook((Colors) => ({
-  container: {
-    flex: 1,
-    justifyContent: "flex-end",
-  },
-  scrim: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: Colors.scrim,
-  },
-  sheet: {
+  content: {
     gap: Spacing.md,
-    marginHorizontal: Spacing.sm,
-    padding: Spacing.lg,
+    padding: Spacing.md,
   },
   title: {
     ...Typography.section,
+    fontFamily: MonoFont,
+    fontWeight: "500",
+    paddingTop: Spacing.sm,
+    paddingHorizontal: Spacing.md,
+    textAlign: "center",
     color: Colors.ink,
   },
   input: {
+    minHeight: ControlSize.large,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.sm,
     ...Typography.body,
-    color: Colors.ink,
-    backgroundColor: Colors.surface,
+    lineHeight: undefined,
+    borderWidth: 1,
+    borderColor: Colors.input,
     borderRadius: Radius.control,
     borderCurve: CornerCurve.squircle,
-    paddingHorizontal: Spacing.md,
-    paddingVertical: Spacing.compact,
+    color: Colors.ink,
+  },
+  inputFocused: {
+    borderColor: Colors.ring,
   },
   error: {
     ...Typography.caption,
-    color: Colors.destructive,
+    textAlign: "center",
+    color: Colors.alertForeground,
   },
   actions: {
     flexDirection: "row",
@@ -172,5 +161,6 @@ const useStyles = createStyleHook((Colors) => ({
   },
   action: {
     flex: 1,
+    paddingHorizontal: Spacing.sm,
   },
 }));
