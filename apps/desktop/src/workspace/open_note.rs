@@ -4286,7 +4286,10 @@ impl NoteView {
                             .pb_0()
                             .occlude()
                             .on_key_down(|event: &gpui::KeyDownEvent, _, cx| {
-                                if event.keystroke.key != "escape" {
+                                if matches!(
+                                    event.keystroke.key.as_str(),
+                                    "up" | "down" | "left" | "right" | "enter" | "tab"
+                                ) {
                                     cx.stop_propagation();
                                 }
                             })
@@ -5848,6 +5851,7 @@ mod tests {
             "a list longer than the picker scrolls instead of squeezing its rows"
         );
         cx.simulate_input("Clients");
+        settle(cx, |cx| cx.debug_bounds("folder-picker:Team 01").is_none());
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
         let (ids, folder, create) = moves.borrow_mut().pop().expect("picking a folder moves");

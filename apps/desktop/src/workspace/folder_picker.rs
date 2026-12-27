@@ -146,7 +146,7 @@ impl EventEmitter<FolderPickerEvent> for FolderPicker {}
 impl FolderPicker {
     pub fn new(runtime: RuntimeHandle, radius: Pixels, cx: &mut Context<Self>) -> Self {
         let placeholder = crate::i18n::t("Search or create folder", cx);
-        let search = cx.new(|cx| TextInput::new(placeholder, cx).inline());
+        let search = cx.new(|cx| TextInput::new(placeholder, cx).inline().wrap_placeholder());
         let subscription = cx.subscribe(&search, |this, _, event, cx| {
             if let InputEvent::Submitted = event {
                 if let Some(row) = this.selected(cx) {
@@ -362,7 +362,8 @@ impl Render for FolderPicker {
                     .overflow_hidden()
                     .child(
                         div()
-                            .h(px(32.))
+                            .debug_selector(|| "folder-picker-search".into())
+                            .py(px(3.5))
                             .px(inset::MENU + ROW_PADDING)
                             .flex()
                             .items_center()
@@ -371,7 +372,9 @@ impl Render for FolderPicker {
                             .child(
                                 icon("Search01Icon.svg", 16., colors.foreground)
                                     .mr_2()
-                                    .opacity(0.5),
+                                    .opacity(0.5)
+                                    .self_start()
+                                    .mt(px(4.)),
                             )
                             .child(
                                 div()
@@ -476,6 +479,36 @@ mod tests {
         );
         assert!(list.known("research"));
         assert!(!list.known("Clients/Acme"));
+    }
+
+    #[gpui::test]
+    fn a_narrow_picker_wraps_its_search_hint_until_something_is_typed(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, _ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        let (picker, cx) = cx.add_window_view(|_, cx| {
+            FolderPicker::new(runtime.clone(), floating::panel_radius(), cx)
+        });
+        cx.simulate_resize(gpui::size(px(177.), px(400.)));
+        picker.update_in(cx, |picker, window, cx| picker.open("".into(), window, cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("folder-picker-search").unwrap().size.height > px(32.));
+        cx.simulate_input("Research");
+        cx.run_until_parked();
+        assert_eq!(
+            cx.debug_bounds("folder-picker-search").unwrap().size.height,
+            px(32.)
+        );
+        assert_eq!(
+            picker.read_with(cx, |picker, cx| picker.search.read(cx).buffer.text.clone()),
+            "Research"
+        );
+        drop(picker);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
     #[test]
