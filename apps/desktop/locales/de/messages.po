@@ -9212,6 +9212,11 @@ msgstr "Vorlagen konnten nicht aktualisiert werden: {error}"
 msgid "Did your meeting end?"
 msgstr "Ist Ihr Meeting beendet?"
 
+#: src/meeting/schedule/auto_stop.rs
+#: src/platform/notifications.rs
+msgid "Anarlog will stop listening in {seconds} seconds."
+msgstr "In {seconds} Sek. beendet Anarlog die Aufnahme."
+
 #: src/editor/transcript.rs
 msgid "Draft copied to clipboard"
 msgstr "Entwurf in die Zwischenablage kopiert"
