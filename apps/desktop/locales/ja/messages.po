@@ -9461,6 +9461,12 @@ msgstr "プロバイダーの応答がブロックされたか、途中で切り
 msgid "Provider returned an unexpected tool call."
 msgstr "プロバイダーから予期しないツール呼び出しが返されました。"
 
+msgid "Provider returned HTTP {status}."
+msgstr "プロバイダーからエラーが返されました（HTTP {status}）。"
+
+msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
+msgstr "プロバイダーからエラーが返されました（HTTP {status}）。「設定」→「AI」で{provider}を再接続してください。"
+
 #: src/product/providers.rs
 msgid "Provider saved. API keys are stored in the system keyring."
 msgstr "プロバイダーを保存しました。APIキーはシステムのキーリングに保存されます。"

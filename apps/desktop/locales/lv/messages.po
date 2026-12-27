@@ -10822,6 +10822,12 @@ msgstr "Nodrošinātāja atbilde tika bloķēta vai aprauta."
 msgid "Provider returned an unexpected tool call."
 msgstr "Nodrošinātājs atgrieza neparedzētu rīka izsaukumu."
 
+msgid "Provider returned HTTP {status}."
+msgstr "Nodrošinātājs atgrieza kļūdu (HTTP {status})."
+
+msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
+msgstr "Nodrošinātājs atgrieza kļūdu (HTTP {status}). Atjaunojiet savienojumu ar {provider} sadaļā Iestatījumi → Intelekts."
+
 #: src/meeting/provider.rs
 msgid "Provider stopped before completing its response."
 msgstr "Nodrošinātājs apstājās, nepabeidzis atbildi."

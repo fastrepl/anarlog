@@ -9510,6 +9510,12 @@ msgstr "Svaret frå leverandøren blei blokkert eller avkorta."
 msgid "Provider returned an unexpected tool call."
 msgstr "Leverandøren returnerte eit uventa verktøykall."
 
+msgid "Provider returned HTTP {status}."
+msgstr "Leverandøren returnerte ein feil (HTTP {status})."
+
+msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
+msgstr "Leverandøren returnerte ein feil (HTTP {status}). Kople til {provider} på nytt i Innstillingar → Intelligens."
+
 #: src/product/providers.rs
 msgid "Provider saved. API keys are stored in the system keyring."
 msgstr "Leverandøren er lagra. API-nøklar blir lagra i nøkkelringen til systemet."

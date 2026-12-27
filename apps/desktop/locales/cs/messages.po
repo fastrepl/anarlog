@@ -9363,6 +9363,12 @@ msgstr "Odpověď poskytovatele byla zablokována nebo zkrácena."
 msgid "Provider returned an unexpected tool call."
 msgstr "Poskytovatel vrátil neočekávané volání nástroje."
 
+msgid "Provider returned HTTP {status}."
+msgstr "Poskytovatel vrátil chybu (HTTP {status})."
+
+msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
+msgstr "Poskytovatel vrátil chybu (HTTP {status}). Znovu připojte {provider} v části Nastavení → Jazykové modely."
+
 #: src/product/providers.rs
 msgid "Provider saved. API keys are stored in the system keyring."
 msgstr "Poskytovatel uložen. Klíče API se ukládají do systémového úložiště klíčů."

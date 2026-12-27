@@ -9430,6 +9430,12 @@ msgstr "Teenusepakkuja vastus blokeeriti või kärbiti."
 msgid "Provider returned an unexpected tool call."
 msgstr "Teenusepakkuja tagastas ootamatu tööriistakutse."
 
+msgid "Provider returned HTTP {status}."
+msgstr "Teenusepakkuja tagastas tõrke (HTTP {status})."
+
+msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
+msgstr "Teenusepakkuja tagastas tõrke (HTTP {status}). Ühendage {provider} uuesti jaotises Seaded → Tehisaru."
+
 #: src/product/providers.rs
 msgid "Provider saved. API keys are stored in the system keyring."
 msgstr "Teenusepakkuja on salvestatud. API-võtmeid hoitakse süsteemi võtmehoidlas."

@@ -9502,6 +9502,12 @@ msgstr "Svarið frá veitaranum varð forðað ella stýtt."
 msgid "Provider returned an unexpected tool call."
 msgstr "Veitarin sendi eitt óvæntað amboðskall."
 
+msgid "Provider returned HTTP {status}."
+msgstr "Veitarin gav ein feil aftur (HTTP {status})."
+
+msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
+msgstr "Veitarin gav ein feil aftur (HTTP {status}). Sambind {provider} umaftur í Innstillingar → Vitlíki."
+
 #: src/product/providers.rs
 msgid "Provider saved. API keys are stored in the system keyring."
 msgstr "Veitarin er goymdur. API-lyklar verða goymdir í lyklaringinum hjá kervinum."

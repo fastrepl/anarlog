@@ -11982,6 +11982,12 @@ msgstr "Der Prompt überschreitet die maximale Eingabe für den Anbieter."
 msgid "Provider returned an unexpected tool call."
 msgstr "Der Anbieter hat einen unerwarteten Tool-Aufruf zurückgegeben."
 
+msgid "Provider returned HTTP {status}."
+msgstr "Der Anbieter hat einen Fehler zurückgegeben (HTTP {status})."
+
+msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
+msgstr "Der Anbieter hat einen Fehler zurückgegeben (HTTP {status}). Verbinden Sie {provider} unter Einstellungen → Intelligenz erneut."
+
 #: src/meeting/ai.rs
 msgid "Malformed tool input."
 msgstr "Fehlerhafte Tool-Eingabe."

@@ -9898,6 +9898,12 @@ msgstr "Ответ провайдера был заблокирован или �
 msgid "Provider returned an unexpected tool call."
 msgstr "Провайдер вернул непредвиденный вызов инструмента."
 
+msgid "Provider returned HTTP {status}."
+msgstr "Провайдер вернул ошибку (HTTP {status})."
+
+msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
+msgstr "Провайдер вернул ошибку (HTTP {status}). Переподключите {provider} в разделе «Настройки → Модели ИИ»."
+
 #: src/meeting/provider.rs:612
 msgid "Provider stopped before completing its response."
 msgstr "Провайдер остановился, не завершив ответ."

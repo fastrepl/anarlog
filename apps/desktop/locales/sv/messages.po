@@ -9538,6 +9538,12 @@ msgstr "Leverantörens svar blockerades eller klipptes av."
 msgid "Provider returned an unexpected tool call."
 msgstr "Leverantören returnerade ett oväntat verktygsanrop."
 
+msgid "Provider returned HTTP {status}."
+msgstr "Leverantören returnerade ett fel (HTTP {status})."
+
+msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
+msgstr "Leverantören returnerade ett fel (HTTP {status}). Återanslut {provider} i Inställningar → Intelligens."
+
 #: src/product/providers.rs
 msgid "Provider saved. API keys are stored in the system keyring."
 msgstr "Leverantören sparades. API-nycklar lagras i systemets nyckelring."

@@ -11716,6 +11716,12 @@ msgstr "服务商响应被拦截或截断。"
 msgid "Provider returned an unexpected tool call."
 msgstr "服务商返回了意外的工具调用。"
 
+msgid "Provider returned HTTP {status}."
+msgstr "服务商返回了错误（HTTP {status}）。"
+
+msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
+msgstr "服务商返回了错误（HTTP {status}）。请在“设置 → 智能助手”中重新连接 {provider}。"
+
 #: src/meeting/provider.rs:612
 msgid "Provider stopped before completing its response."
 msgstr "服务商在完成响应前停止。"
