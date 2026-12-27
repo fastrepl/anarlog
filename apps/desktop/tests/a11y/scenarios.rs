@@ -747,6 +747,77 @@ fn escape_closes_a_folder_menu_before_the_chat_and_leaves_the_sidebar() {
 }
 
 #[test]
+fn folder_actions_are_chosen_from_the_keyboard_and_return_focus() {
+    let app = Harness::start();
+    let press = |keys: &[&'static str]| {
+        for key in keys {
+            app.key_press(key);
+        }
+        let tree = app.tree();
+        (tree.focused().role(), tree.focused().label().to_owned())
+    };
+    let open_menu = || {
+        let actions = app
+            .tree()
+            .find(Role::List, "Folders")
+            .find(Role::Button, "Research")
+            .find(Role::Button, "Folder actions")
+            .id;
+        app.focus(actions);
+        assert_eq!(press(&["enter"]), (Role::Menu, "Folder actions".into()));
+    };
+    let button = (Role::Button, "Folder actions".to_owned());
+    let settings = (Role::MenuItem, "Folder settings".to_owned());
+    let delete = (Role::MenuItem, "Delete folder".to_owned());
+    let closed = || app.tree().try_find(Role::Menu, "Folder actions").is_none();
+
+    app.open(Route::Folders);
+    open_menu();
+    assert_eq!(press(&["enter"]).0, Role::Menu, "nothing is preselected");
+    assert_eq!(press(&["down"]), settings);
+    assert_eq!(press(&["down"]), delete);
+    assert_eq!(press(&["down"]), settings);
+    assert_eq!(press(&["up"]), delete);
+    assert_eq!(press(&["escape"]), button);
+    assert!(closed());
+    assert!(app.tree().try_find(Role::Dialog, "").is_none());
+
+    open_menu();
+    assert_eq!(press(&["shift-tab"]), (Role::Button, "Research".into()));
+    assert!(closed());
+
+    open_menu();
+    assert_eq!(press(&["down", "enter"]), button);
+    assert!(closed());
+    app.until("the folder's settings", |tree| {
+        tree.all()
+            .iter()
+            .any(|node| node.role() == Role::TextInput && node.value() == Some("Research"))
+            .then_some(())
+    });
+
+    open_menu();
+    press(&["up", "enter", "enter"]);
+    app.tree().find(Role::Dialog, "");
+    app.key_press("escape");
+    assert!(app.tree().try_find(Role::Dialog, "").is_none());
+    app.tree()
+        .find(Role::List, "Folders")
+        .find(Role::Button, "Research");
+
+    app.open(Route::Home);
+    show_sidebar(&app);
+    open_menu();
+    assert_eq!(press(&["escape"]), button);
+    open_menu();
+    assert_eq!(press(&["shift-tab"]), (Role::Button, "Research".into()));
+    assert!(closed());
+    open_menu();
+    press(&["down", "enter"]);
+    assert_eq!(current_route(&app), Route::Folder("f-research".into()));
+}
+
+#[test]
 fn closing_the_sidebar_from_the_keyboard_drops_its_folder_menu() {
     let app = Harness::start();
     show_sidebar(&app);
