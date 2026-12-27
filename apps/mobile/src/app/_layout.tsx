@@ -120,8 +120,9 @@ function Gate() {
   if (
     !captureActive &&
     (auth.status === "loading" ||
-      (auth.status === "signed_in" &&
-        (!auth.billingReady || onboarding.loading)))
+      (auth.status === "signed_in"
+        ? !auth.billingReady || onboarding.loading
+        : auth.lastSignInMethod === undefined))
   ) {
     return <BrandLoadingView />;
   }

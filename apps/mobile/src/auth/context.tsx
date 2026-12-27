@@ -340,6 +340,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           operation: "auth_last_sign_in_method_read",
           level: "warning",
         });
+        if (active) setLastSignInMethod(null);
       },
     );
     return () => {
