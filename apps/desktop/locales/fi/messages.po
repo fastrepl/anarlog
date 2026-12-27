@@ -9430,6 +9430,12 @@ msgstr "Palveluntarjoajan vastaus estettiin tai katkaistiin."
 msgid "Provider returned an unexpected tool call."
 msgstr "Palveluntarjoaja palautti odottamattoman työkalukutsun."
 
+msgid "Provider returned HTTP {status}."
+msgstr "Palveluntarjoaja palautti virheen (HTTP {status})."
+
+msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
+msgstr "Palveluntarjoaja palautti virheen (HTTP {status}). Yhdistä {provider} uudelleen kohdassa Asetukset → Tekoäly."
+
 #: src/product/providers.rs
 msgid "Provider saved. API keys are stored in the system keyring."
 msgstr "Palveluntarjoaja tallennettu. API-avaimet säilytetään järjestelmän avainnipussa."
@@ -10106,6 +10112,86 @@ msgstr "Poista mallipohja suosikeista"
 #: src/workspace/icon_picker.rs
 msgid "Choose custom color"
 msgstr "Valitse oma väri"
+
+#: src/workspace/format_examples.rs
+msgid "Improve summary format"
+msgstr "Paranna yhteenvedon muotoa"
+
+#: src/workspace/format_examples.rs
+msgid "Attach up to three past summaries you like. Anarlog will learn how you prefer meeting notes to be structured and written."
+msgstr "Lisää enintään kolme aiempaa yhteenvetoa, joista pidät. Anarlog oppii, millaista rakennetta ja tyyliä toivot kokousmuistiinpanoilta."
+
+#: src/workspace/format_examples.rs
+msgid "Improve format sends these examples to {provider}, the provider you use for summaries. Model: {model}."
+msgstr "Kun valitset Paranna muotoa, nämä esimerkit lähetetään palveluun {provider}, jota käytät yhteenvetoihin. Malli: {model}."
+
+#: src/workspace/format_examples.rs
+msgid "Examples are not added to your notes or templates."
+msgstr "Esimerkkejä ei lisätä muistiinpanoihisi eikä mallipohjiisi."
+
+#: src/workspace/format_examples.rs
+msgid "Choose an AI model before generating a format."
+msgstr "Valitse tekoälymalli ennen muodon luomista."
+
+#: src/workspace/format_examples.rs
+msgid "Example summary {number}"
+msgstr "Esimerkkiyhteenveto {number}"
+
+#: src/workspace/format_examples.rs
+msgid "Remove example {number}"
+msgstr "Poista esimerkki {number}"
+
+#: src/workspace/format_examples.rs
+msgid "Paste a past summary you like..."
+msgstr "Liitä aiempi yhteenveto, josta pidät..."
+
+#: src/workspace/format_examples.rs
+msgid "Add example"
+msgstr "Lisää esimerkki"
+
+#: src/workspace/format_examples.rs
+msgid "Attach Markdown or text"
+msgstr "Liitä Markdown- tai tekstitiedosto"
+
+#: src/workspace/format_examples.rs
+msgid "Improve format"
+msgstr "Paranna muotoa"
+
+#: src/workspace/format_examples.rs
+msgid "You can use up to three example summaries."
+msgstr "Voit käyttää enintään kolmea esimerkkiyhteenvetoa."
+
+#: src/workspace/format_examples.rs
+msgid "Examples must be Markdown or plain text files."
+msgstr "Esimerkkien on oltava Markdown- tai tekstitiedostoja."
+
+#: src/workspace/format_examples.rs
+msgid "Each example must be 12,000 characters or fewer."
+msgstr "Kussakin esimerkissä saa olla enintään 12 000 merkkiä."
+
+#: src/workspace/format_examples.rs
+msgid "Could not read any text in that file."
+msgstr "Tiedostosta ei voitu lukea tekstiä."
+
+#: src/workspace/format_examples.rs
+msgid "The model did not return a usable format. Try again."
+msgstr "Malli ei palauttanut käyttökelpoista muotoa. Yritä uudelleen."
+
+#: src/workspace/format_examples.rs
+msgid "Improving the format took too long. Try again."
+msgstr "Muodon parantaminen kesti liian kauan. Yritä uudelleen."
+
+#: src/workspace/format_examples.rs
+msgid "Your summary provider or model changed. Check where your examples will go, then try again."
+msgstr "Yhteenvetojen palvelu tai malli vaihtui. Tarkista, mihin esimerkkisi lähetetään, ja yritä sitten uudelleen."
+
+#: src/workspace/templates_view.rs
+msgid "New format from your examples. It is not used until you save it."
+msgstr "Uusi muoto esimerkkiesi pohjalta. Sitä ei käytetä, ennen kuin tallennat sen."
+
+#: src/workspace/templates_view.rs
+msgid "Restore previous format"
+msgstr "Palauta edellinen muoto"
 
 #: src/application/lifecycle.rs
 msgid "Stop and Quit"

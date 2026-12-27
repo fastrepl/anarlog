@@ -33,8 +33,8 @@ function Section({
         <NativeFieldGroup.SectionHeader>
           <Text
             modifiers={[
-              font({ textStyle: "footnote", weight: "medium" }),
-              foregroundStyle(Colors.muted),
+              font({ textStyle: "callout", weight: "semibold" }),
+              foregroundStyle(Colors.ink),
             ]}
           >
             {title}

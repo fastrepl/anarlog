@@ -628,6 +628,16 @@ pub(super) fn recover_interrupted(runtime: RuntimeHandle, sessions: Vec<SessionI
             match result {
                 Ok(Some(InterruptedCapture { result: Err(_), .. })) | Err(_)
                     if cancellation.is_cancelled() => {}
+                Ok(Some(InterruptedCapture { result: Err(error), .. }))
+                    if crate::meeting::resend::retrying(&session) =>
+                {
+                    deferred = true;
+                    cx.update(|cx| {
+                        if !defer_recovery(&session, cx) {
+                            recovery_failed(&error, cx);
+                        }
+                    });
+                }
                 Ok(Some(capture)) if capture.result.is_err() => {
                     deferred = cx.update(|cx| defer_recovery(&session, cx));
                     if !deferred {
@@ -661,18 +671,9 @@ pub(super) fn recover_interrupted(runtime: RuntimeHandle, sessions: Vec<SessionI
                     break;
                 }
                 Err(error) => {
+                    deferred = true;
                     tracing::error!(session_id = %session.0, %error, "interrupted capture recovery failed");
-                    cx.update(|cx| {
-                        let (error, _) = crate::i18n::service_error(&error, cx);
-                        super::toasts::localized_error(
-                            crate::i18n::tf_resolved(
-                                "Interrupted recording recovery failed: {error}",
-                                &[("error", &error)],
-                                cx,
-                            ),
-                            cx,
-                        )
-                    });
+                    cx.update(|cx| recovery_failed(&error, cx));
                 }
             }
             cx.update(|cx| {
@@ -691,6 +692,18 @@ pub(super) fn recover_interrupted(runtime: RuntimeHandle, sessions: Vec<SessionI
         }
     })
     .detach();
+}
+
+fn recovery_failed(error: &ServiceError, cx: &mut App) {
+    let (error, _) = crate::i18n::service_error(error, cx);
+    super::toasts::localized_error(
+        crate::i18n::tf_resolved(
+            "Interrupted recording recovery failed: {error}",
+            &[("error", &error)],
+            cx,
+        ),
+        cx,
+    );
 }
 
 fn set_enabled(enabled: Option<bool>, cx: &mut App) {

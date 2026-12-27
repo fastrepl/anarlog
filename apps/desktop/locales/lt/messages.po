@@ -7400,6 +7400,86 @@ msgstr "Pašalinti šabloną iš mėgstamiausių"
 msgid "Choose custom color"
 msgstr "Pasirinkti savo spalvą"
 
+#: src/workspace/format_examples.rs
+msgid "Improve summary format"
+msgstr "Tobulinti santraukos formatą"
+
+#: src/workspace/format_examples.rs
+msgid "Attach up to three past summaries you like. Anarlog will learn how you prefer meeting notes to be structured and written."
+msgstr "Pridėkite iki trijų ankstesnių santraukų, kurios jums patinka. „Anarlog“ išmoks, kokios struktūros ir stiliaus susitikimų užrašus mėgstate."
+
+#: src/workspace/format_examples.rs
+msgid "Improve format sends these examples to {provider}, the provider you use for summaries. Model: {model}."
+msgstr "Spustelėjus „Tobulinti formatą“, šie pavyzdžiai siunčiami teikėjui {provider}, kurį naudojate santraukoms. Modelis: {model}."
+
+#: src/workspace/format_examples.rs
+msgid "Examples are not added to your notes or templates."
+msgstr "Pavyzdžiai nepridedami prie jūsų užrašų ar šablonų."
+
+#: src/workspace/format_examples.rs
+msgid "Choose an AI model before generating a format."
+msgstr "Prieš generuodami formatą pasirinkite DI modelį."
+
+#: src/workspace/format_examples.rs
+msgid "Example summary {number}"
+msgstr "Santraukos pavyzdys {number}"
+
+#: src/workspace/format_examples.rs
+msgid "Remove example {number}"
+msgstr "Pašalinti pavyzdį {number}"
+
+#: src/workspace/format_examples.rs
+msgid "Paste a past summary you like..."
+msgstr "Įklijuokite ankstesnę santrauką, kuri jums patinka..."
+
+#: src/workspace/format_examples.rs
+msgid "Add example"
+msgstr "Pridėti pavyzdį"
+
+#: src/workspace/format_examples.rs
+msgid "Attach Markdown or text"
+msgstr "Pridėti Markdown arba tekstą"
+
+#: src/workspace/format_examples.rs
+msgid "Improve format"
+msgstr "Tobulinti formatą"
+
+#: src/workspace/format_examples.rs
+msgid "You can use up to three example summaries."
+msgstr "Galite naudoti ne daugiau kaip tris santraukų pavyzdžius."
+
+#: src/workspace/format_examples.rs
+msgid "Examples must be Markdown or plain text files."
+msgstr "Pavyzdžiai turi būti Markdown arba paprastojo teksto failai."
+
+#: src/workspace/format_examples.rs
+msgid "Each example must be 12,000 characters or fewer."
+msgstr "Kiekvienas pavyzdys turi būti ne ilgesnis kaip 12 000 simbolių."
+
+#: src/workspace/format_examples.rs
+msgid "Could not read any text in that file."
+msgstr "Šiame faile nepavyko perskaityti teksto."
+
+#: src/workspace/format_examples.rs
+msgid "The model did not return a usable format. Try again."
+msgstr "Modelis nepateikė tinkamo formato. Bandykite dar kartą."
+
+#: src/workspace/format_examples.rs
+msgid "Improving the format took too long. Try again."
+msgstr "Formato tobulinimas truko per ilgai. Bandykite dar kartą."
+
+#: src/workspace/format_examples.rs
+msgid "Your summary provider or model changed. Check where your examples will go, then try again."
+msgstr "Pasikeitė santraukų teikėjas arba modelis. Patikrinkite, kur bus siunčiami jūsų pavyzdžiai, ir bandykite dar kartą."
+
+#: src/workspace/templates_view.rs
+msgid "New format from your examples. It is not used until you save it."
+msgstr "Naujas formatas pagal jūsų pavyzdžius. Jis nenaudojamas, kol jo neišsaugote."
+
+#: src/workspace/templates_view.rs
+msgid "Restore previous format"
+msgstr "Atkurti ankstesnį formatą"
+
 #: src/platform/permissions.rs
 msgid "Audio media type unavailable"
 msgstr "Garso medijos tipas nepasiekiamas"
@@ -10749,6 +10829,12 @@ msgstr "Teikėjo atsakymas užblokuotas arba nukirptas."
 #: src/meeting/ai.rs
 msgid "Provider returned an unexpected tool call."
 msgstr "Teikėjas grąžino netikėtą įrankio iškvietimą."
+
+msgid "Provider returned HTTP {status}."
+msgstr "Teikėjas grąžino klaidą (HTTP {status})."
+
+msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
+msgstr "Teikėjas grąžino klaidą (HTTP {status}). Iš naujo prijunkite „{provider}“ skiltyje Nustatymai → Intelektas."
 
 #: src/meeting/provider.rs
 msgid "Provider stopped before completing its response."

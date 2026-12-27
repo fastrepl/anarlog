@@ -1032,6 +1032,7 @@ async fn recover_marker_row(
             failed_kind = failed.kind;
             return Err(failed.error);
         }
+        resend::settle(runtime, &session, resend::UNFINISHED);
         let mut unresolved = unreadable_partial(
             runtime,
             &session,

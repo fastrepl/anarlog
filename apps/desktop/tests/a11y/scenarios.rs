@@ -2216,6 +2216,32 @@ fn assert_clear_of_draft(app: &Harness, notice: gpui::accesskit::Rect) {
 }
 
 #[test]
+fn a_long_edit_summary_label_never_covers_the_draft() {
+    use desktop_gpui::{chat::state::ChatEvent, i18n};
+    let app = Harness::start();
+    app.app.update(|cx| i18n::set_locale("de", cx));
+    app.open(Route::Session(SessionId("s-critique".into())));
+    app.chat(|chat, window, cx| chat.event(ChatEvent::Open, window, cx));
+    for (width, labeled) in [(420., false), (500., true), (910., true)] {
+        resize(&app, width, 606.);
+        app.chat(|chat, _, cx| chat.new_chat(cx));
+        app.settle();
+        app.keys(&["x"]);
+        let bounds = |role, name| app.tree().find(role, name).raw().bounds().unwrap();
+        let button = |name| bounds(Role::Button, i18n::t_static("de", name));
+        let (voice, edit) = (button("Start voice input"), button("Edit summary"));
+        let draft = bounds(Role::MultilineTextInput, "Chat draft");
+        let mut reserved = 0.;
+        app.chat(|chat, _, cx| reserved = f64::from(chat.composer().read(cx).padding_right));
+        let end = draft.x1 - reserved;
+        assert!(end <= voice.x0, "{width}: {end} {voice:?}");
+        assert!(end - draft.x0 >= 120., "{width}: {end} {draft:?}");
+        assert!(voice.x1 <= edit.x0, "{width}: {voice:?} {edit:?}");
+        assert_eq!(edit.width() > 28., labeled, "{width}: {edit:?}");
+    }
+}
+
+#[test]
 fn a_notice_without_room_stays_reachable_from_chat_and_runs_only_when_asked() {
     use desktop_gpui::{
         application::toasts::{self, Toast},
@@ -2386,15 +2412,29 @@ fn a_notice_without_room_stays_reachable_from_chat_and_runs_only_when_asked() {
 #[test]
 fn the_front_toast_stays_under_the_pointer_when_a_wider_one_fans_out_behind_it() {
     use desktop_gpui::{application::toasts, chat::state::ChatEvent};
-    use std::sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
+    use std::{
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+        time::Duration,
     };
 
+    const WIDER: &str = "Synthetic provider still needed";
     let app = Harness::start();
     app.until("the startup notice", |tree| {
         tree.try_find(Role::Status, "Transcription provider needed")
             .map(|_| ())
+    });
+    app.app.update(|cx| {
+        toasts::dismiss("missing-stt", cx);
+        toasts::show(
+            toasts::Toast::info(WIDER)
+                .duration(Duration::from_secs(600))
+                .dismissible(false)
+                .action("Add", |_, _| {}),
+            cx,
+        );
     });
     resize(&app, 1280., 800.);
     app.chat(|chat, window, cx| chat.event(ChatEvent::Open, window, cx));
@@ -2418,7 +2458,9 @@ fn the_front_toast_stays_under_the_pointer_when_a_wider_one_fans_out_behind_it()
         bounds(Role::Button, "Undo"),
     );
     app.hover(center(undo));
-    assert!(bounds(Role::Status, "Transcription provider needed").y1 <= front.y0);
+    let wider = bounds(Role::Status, WIDER);
+    assert!(wider.y1 <= front.y0);
+    assert!(wider.width() > front.width());
     assert_eq!(bounds(Role::Status, "Note deleted"), front);
     app.click(center(undo));
     assert_eq!(undone.load(Ordering::SeqCst), 1);
@@ -4313,7 +4355,7 @@ fn retry_in_transcript_reads_out_why_the_audio_was_not_sent_again() {
 }
 
 #[test]
-fn a_notice_does_not_cover_retry_on_an_empty_transcript_in_a_short_window() {
+fn retry_in_a_short_transcript_stays_clear_of_notices_and_takes_keyboard_focus() {
     use desktop_gpui::{application::toasts, meeting::upload::RETRY_DESCRIPTION};
 
     let app = Harness::start();
@@ -4321,8 +4363,9 @@ fn a_notice_does_not_cover_retry_on_an_empty_transcript_in_a_short_window() {
         .runtime
         .submit(|services| async move {
             sqlx::raw_sql(
-                r#"INSERT INTO sessions (id, title) VALUES ('retry-empty', 'Empty');
-                INSERT INTO app_settings (id, value_json) VALUES ('capture_retry:retry-empty', '["saved"]');"#,
+                r#"INSERT INTO sessions (id, title) VALUES ('retry-empty', 'Empty'), ('retry-words', 'Words');
+                INSERT INTO app_settings (id, value_json) VALUES ('capture_retry:retry-empty', '["saved"]'), ('capture_retry:retry-words', '["saved"]');
+                INSERT INTO transcripts (id, session_id, words_json) VALUES ('t-retry', 'retry-words', '[{"id":"w1","text":"checklist","start_ms":0,"end_ms":400,"channel":0}]');"#,
             )
             .execute(services.db.pool())
             .await
@@ -4331,20 +4374,6 @@ fn a_notice_does_not_cover_retry_on_an_empty_transcript_in_a_short_window() {
         })
         .unwrap();
     futures::executor::block_on(reply.receive()).unwrap();
-    app.open(Route::Session(SessionId("retry-empty".into())));
-    let tab = app
-        .tree()
-        .find(Role::TabList, "Session note views")
-        .find(Role::Tab, "Transcript")
-        .id;
-    app.press(tab);
-    let retry = |tree: &crate::tree::Tree| {
-        tree.try_find(Role::List, "Transcript")?
-            .try_find(Role::Button, "Retry")?
-            .raw()
-            .bounds()
-    };
-    app.until("Retry", retry);
     app.app.update(|cx| {
         toasts::show(
             toasts::Toast::warning("Audio stopped")
@@ -4353,16 +4382,40 @@ fn a_notice_does_not_cover_retry_on_an_empty_transcript_in_a_short_window() {
             cx,
         )
     });
-    for width in [420., 500.] {
-        resize(&app, width, 500.);
-        let tree = app.tree();
-        let notice = tree
-            .find(Role::Status, "Audio stopped")
+    let retry = |tree: &crate::tree::Tree| {
+        tree.try_find(Role::List, "Transcript")?
+            .try_find(Role::Button, "Retry")?
             .raw()
             .bounds()
-            .unwrap();
-        let retry = retry(&tree).unwrap();
-        assert!(retry.y1 <= notice.y0, "{width}: {retry:?} {notice:?}");
+    };
+    for session in ["retry-empty", "retry-words"] {
+        app.open(Route::Session(SessionId(session.into())));
+        let tab = app
+            .tree()
+            .find(Role::TabList, "Session note views")
+            .find(Role::Tab, "Transcript")
+            .id;
+        app.press(tab);
+        app.until(session, retry);
+        for width in [420., 500.] {
+            resize(&app, width, 500.);
+            let tree = app.tree();
+            let notice = tree
+                .find(Role::Status, "Audio stopped")
+                .raw()
+                .bounds()
+                .unwrap();
+            let retry = retry(&tree).unwrap();
+            assert!(
+                retry.y1 <= notice.y0,
+                "{session} {width}: {retry:?} {notice:?}"
+            );
+        }
+        app.focus(app.tree().find(Role::List, "Transcript").id);
+        for (key, focused) in [("tab", "Retry"), ("shift-tab", "Transcript")] {
+            app.key_press(key);
+            assert_eq!(app.tree().focused().label(), focused, "{session}");
+        }
     }
 }
 
@@ -5708,6 +5761,90 @@ fn upcoming_shows_personal_events_again_as_soon_as_the_meetings_filter_is_turned
 }
 
 #[test]
+fn template_fields_use_the_app_language_and_are_read_only_without_pro() {
+    use desktop_gpui::product::account::{self, Account, Claims, User};
+    use gpui::accesskit::Action;
+
+    let app = Harness::start();
+    pin_language(&app, "de");
+    app.open(Route::Templates);
+    let set_plan = |pro: bool| {
+        app.app.update(|cx| {
+            account::set(
+                Account {
+                    user: Some(User {
+                        id: "user".into(),
+                        email: None,
+                        created_at: None,
+                    }),
+                    claims: Some(Claims {
+                        entitlements: pro.then(|| "hyprnote_pro".into()).into_iter().collect(),
+                        ..Claims::default()
+                    }),
+                    ..Account::default()
+                },
+                cx,
+            )
+        });
+        app.settle();
+    };
+    for pro in [false, true] {
+        set_plan(pro);
+        let edits = |role: Role, label: &str| {
+            let tree = app.tree();
+            let field = tree.find(role, label);
+            assert_eq!(field.effective_language(), Some("de"), "{label}");
+            assert_eq!(field.raw().is_read_only(), !pro, "{label}");
+            let before = field.value().map(str::to_owned);
+            app.set_value(field.id, "Entscheidungen");
+            assert_eq!(
+                app.tree().find(role, label).value() != before.as_deref(),
+                pro
+            );
+        };
+
+        app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+        edits(Role::TextInput, "Titel von Abschnitt 1");
+        edits(Role::MultilineTextInput, "Inhalt von Abschnitt 1");
+        let tree = app.tree();
+        for label in ["Icon der Vorlage auswählen", "Product entfernen", "Add tag"] {
+            let button = tree.find(Role::Button, label).raw();
+            assert_eq!(button.is_disabled(), !pro, "{label}");
+            assert_eq!(button.supports_action(Action::Click), pro, "{label}");
+        }
+        assert!(!tree.find(Role::Button, "Vorlagenaktionen").disabled());
+
+        app.press(tree.find(Role::Button, "Auto").id);
+        edits(
+            Role::MultilineTextInput,
+            "Format der automatischen Zusammenfassung",
+        );
+        assert_eq!(app.tree().find(Role::Button, "Speichern").disabled(), !pro);
+    }
+
+    app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+    app.press(
+        app.tree()
+            .find(Role::Button, "Icon der Vorlage auswählen")
+            .id,
+    );
+    app.tree().find(Role::Button, "Eigene Farbe auswählen");
+    set_plan(false);
+    let tree = app.tree();
+    assert!(
+        tree.try_find(Role::Button, "Eigene Farbe auswählen")
+            .is_none()
+    );
+    set_plan(true);
+    app.press(app.tree().find(Role::Button, "Add tag").id);
+    app.set_value(app.tree().find(Role::TextInput, "Add tag").id, "Kunde");
+    set_plan(false);
+    let tree = app.tree();
+    assert!(tree.try_find(Role::TextInput, "Add tag").is_none());
+    assert!(tree.find(Role::Button, "Kunde entfernen").disabled());
+}
+
+#[test]
 fn templates_are_edited_from_the_keyboard_only_with_pro() {
     use desktop_gpui::product::account::{self, Account, Claims, User};
 
@@ -5890,4 +6027,48 @@ fn default_models_are_chosen_with_the_keyboard_unless_managed() {
             .iter()
             .all(|node| node.role() != Role::ListBoxOption)
     );
+}
+
+#[test]
+fn a_new_template_is_named_in_the_display_language_and_scrolled_into_the_list() {
+    use desktop_gpui::product::account::{self, Account, Claims, User};
+
+    let app = Harness::start();
+    pin_language(&app, "ko");
+    app.open(Route::Templates);
+    app.app.update(|cx| {
+        account::set(
+            Account {
+                user: Some(User {
+                    id: "user-pro".into(),
+                    email: None,
+                    created_at: None,
+                }),
+                claims: Some(Claims {
+                    entitlements: vec!["hyprnote_pro".into()],
+                    ..Claims::default()
+                }),
+                ..Account::default()
+            },
+            cx,
+        )
+    });
+    app.settle();
+    let title = desktop_gpui::i18n::t_static("ko", "New template");
+    assert_ne!(title, "New template");
+    let rows = |tree: &crate::Tree| {
+        tree.all()
+            .into_iter()
+            .filter(|node| node.role() == Role::Button && node.label() == title)
+            .filter_map(|node| node.raw().bounds())
+            .collect::<Vec<_>>()
+    };
+    app.press(app.tree().find(Role::Button, title).id);
+    let row = app.until("the new template in the list", |tree| {
+        rows(tree).get(1).copied()
+    });
+    assert!(row.y0 >= 0. && row.y1 <= 600., "{row:?}");
+
+    pin_language(&app, "en");
+    app.tree().find(Role::Button, title);
 }

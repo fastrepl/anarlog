@@ -9220,6 +9220,11 @@ msgstr "Kan sjablonen niet bijwerken: {error}"
 msgid "Did your meeting end?"
 msgstr "Is je vergadering afgelopen?"
 
+#: src/meeting/schedule/auto_stop.rs
+#: src/platform/notifications.rs
+msgid "Anarlog will stop listening in {seconds} seconds."
+msgstr "Over {seconds} sec. stopt Anarlog met luisteren."
+
 #: src/editor/transcript.rs
 msgid "Draft copied to clipboard"
 msgstr "Concept gekopieerd naar klembord"
@@ -10408,6 +10413,86 @@ msgstr "Sjabloon verwijderen uit favorieten"
 #: src/workspace/icon_picker.rs
 msgid "Choose custom color"
 msgstr "Eigen kleur kiezen"
+
+#: src/workspace/format_examples.rs
+msgid "Improve summary format"
+msgstr "Indeling van samenvatting verbeteren"
+
+#: src/workspace/format_examples.rs
+msgid "Attach up to three past summaries you like. Anarlog will learn how you prefer meeting notes to be structured and written."
+msgstr "Voeg maximaal drie eerdere samenvattingen toe die je goed vindt. Anarlog leert hoe je vergadernotities het liefst ingedeeld en geschreven hebt."
+
+#: src/workspace/format_examples.rs
+msgid "Improve format sends these examples to {provider}, the provider you use for summaries. Model: {model}."
+msgstr "Als je op ‘Indeling verbeteren’ klikt, worden deze voorbeelden verzonden naar {provider}, de provider die je voor samenvattingen gebruikt. Model: {model}."
+
+#: src/workspace/format_examples.rs
+msgid "Examples are not added to your notes or templates."
+msgstr "De voorbeelden worden niet toegevoegd aan je notities of sjablonen."
+
+#: src/workspace/format_examples.rs
+msgid "Choose an AI model before generating a format."
+msgstr "Kies een AI-model voordat je een indeling genereert."
+
+#: src/workspace/format_examples.rs
+msgid "Example summary {number}"
+msgstr "Voorbeeldsamenvatting {number}"
+
+#: src/workspace/format_examples.rs
+msgid "Remove example {number}"
+msgstr "Voorbeeld {number} verwijderen"
+
+#: src/workspace/format_examples.rs
+msgid "Paste a past summary you like..."
+msgstr "Plak een eerdere samenvatting die je goed vindt..."
+
+#: src/workspace/format_examples.rs
+msgid "Add example"
+msgstr "Voorbeeld toevoegen"
+
+#: src/workspace/format_examples.rs
+msgid "Attach Markdown or text"
+msgstr "Markdown of tekst bijvoegen"
+
+#: src/workspace/format_examples.rs
+msgid "Improve format"
+msgstr "Indeling verbeteren"
+
+#: src/workspace/format_examples.rs
+msgid "You can use up to three example summaries."
+msgstr "Je kunt maximaal drie voorbeeldsamenvattingen gebruiken."
+
+#: src/workspace/format_examples.rs
+msgid "Examples must be Markdown or plain text files."
+msgstr "Voorbeelden moeten Markdown-bestanden of platte-tekstbestanden zijn."
+
+#: src/workspace/format_examples.rs
+msgid "Each example must be 12,000 characters or fewer."
+msgstr "Elk voorbeeld mag maximaal 12.000 tekens bevatten."
+
+#: src/workspace/format_examples.rs
+msgid "Could not read any text in that file."
+msgstr "Kan geen tekst in dat bestand lezen."
+
+#: src/workspace/format_examples.rs
+msgid "The model did not return a usable format. Try again."
+msgstr "Het model heeft geen bruikbare indeling teruggegeven. Probeer het opnieuw."
+
+#: src/workspace/format_examples.rs
+msgid "Improving the format took too long. Try again."
+msgstr "Het verbeteren van de indeling duurde te lang. Probeer het opnieuw."
+
+#: src/workspace/format_examples.rs
+msgid "Your summary provider or model changed. Check where your examples will go, then try again."
+msgstr "Je provider of model voor samenvattingen is gewijzigd. Controleer waar je voorbeelden naartoe gaan en probeer het daarna opnieuw."
+
+#: src/workspace/templates_view.rs
+msgid "New format from your examples. It is not used until you save it."
+msgstr "Nieuwe indeling op basis van je voorbeelden. Deze wordt pas gebruikt als je hem opslaat."
+
+#: src/workspace/templates_view.rs
+msgid "Restore previous format"
+msgstr "Vorige indeling herstellen"
 
 #: src/product/onboarding/view/sections.rs
 msgid "System Audio"
@@ -11917,6 +12002,12 @@ msgstr "Prompt overschrijdt de maximale invoer voor de provider."
 #: src/meeting/ai.rs
 msgid "Provider returned an unexpected tool call."
 msgstr "De provider gaf een onverwachte toolaanroep terug."
+
+msgid "Provider returned HTTP {status}."
+msgstr "De provider gaf een fout terug (HTTP {status})."
+
+msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
+msgstr "De provider gaf een fout terug (HTTP {status}). Verbind {provider} opnieuw in Instellingen → Intelligentie."
 
 #: src/meeting/ai.rs
 msgid "Malformed tool input."

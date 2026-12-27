@@ -8481,6 +8481,8 @@ mod tests {
         requests: Arc<std::sync::atomic::AtomicUsize>,
         dropped: Arc<std::sync::atomic::AtomicUsize>,
         answer: Arc<std::sync::atomic::AtomicBool>,
+        answer_one: Arc<std::sync::atomic::AtomicBool>,
+        refuse: Arc<std::sync::atomic::AtomicBool>,
     }
 
     fn held_transcriber() -> HeldTranscriber {
@@ -8492,17 +8494,26 @@ mod tests {
             requests: Arc::default(),
             dropped: Arc::default(),
             answer: Arc::default(),
+            answer_one: Arc::default(),
+            refuse: Arc::default(),
         };
-        let (requests, dropped, answer) = (
+        let (requests, dropped, answer, answer_one, refuse) = (
             held.requests.clone(),
             held.dropped.clone(),
             held.answer.clone(),
+            held.answer_one.clone(),
+            held.refuse.clone(),
         );
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let mut stream = stream.unwrap();
-                let (requests, dropped, answer) =
-                    (requests.clone(), dropped.clone(), answer.clone());
+                let (requests, dropped, answer, answer_one, refuse) = (
+                    requests.clone(),
+                    dropped.clone(),
+                    answer.clone(),
+                    answer_one.clone(),
+                    refuse.clone(),
+                );
                 std::thread::spawn(move || {
                     let (mut request, mut buffer) = (Vec::new(), [0; 4096]);
                     loop {
@@ -8530,7 +8541,9 @@ mod tests {
                     stream
                         .set_read_timeout(Some(Duration::from_millis(10)))
                         .unwrap();
-                    while !answer.load(Ordering::SeqCst) {
+                    while !answer.load(Ordering::SeqCst)
+                        && !answer_one.swap(false, Ordering::SeqCst)
+                    {
                         match stream.read(&mut buffer) {
                             Err(error)
                                 if matches!(
@@ -8552,9 +8565,14 @@ mod tests {
                         }] }] }
                     })
                     .to_string();
+                    let status = if refuse.load(Ordering::SeqCst) {
+                        "401 Unauthorized"
+                    } else {
+                        "200 OK"
+                    };
                     let _ = write!(
                         stream,
-                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                         body.len()
                     );
                 });
@@ -9149,7 +9167,13 @@ mod tests {
                     let sent = provider.requests.load(Ordering::SeqCst);
                     assert!(press(&retry, &mut visual));
                     if released {
-                        wait_until(&mut visual, |_| rows(held).is_empty());
+                        wait_until(&mut visual, |_| {
+                            !futures::executor::block_on(crate::meeting::resend::waiting(
+                                &fixture.runtime,
+                                &note,
+                            ))
+                            .unwrap()
+                        });
                     }
                     delete(&mut visual);
                     assert!(press(&undo, &mut visual));
@@ -9162,7 +9186,7 @@ mod tests {
                 wait_until(&mut visual, |_| {
                     provider.requests.load(Ordering::SeqCst) == sent + 1
                 });
-                assert!(rows(held).is_empty());
+                assert_eq!(rows(held).len(), 1);
                 assert!(retrying(&mut visual));
                 delete(&mut visual);
                 assert!(!retrying(&mut visual));
@@ -9721,6 +9745,8 @@ mod tests {
             StillLoading,
             BehindAnotherRecovery,
             AfterSending,
+            AsFirstOfTwoSaves,
+            DuringSecondOfTwo,
         }
 
         let _capture_lock =
@@ -9732,6 +9758,8 @@ mod tests {
             (false, Locks::StillLoading),
             (false, Locks::BehindAnotherRecovery),
             (false, Locks::AfterSending),
+            (false, Locks::AsFirstOfTwoSaves),
+            (false, Locks::DuringSecondOfTwo),
         ] {
             let fixture = open_app_with_detached_note(cx);
             let (note, runtime) = (fixture.session_id.clone(), fixture.runtime.clone());
@@ -9836,6 +9864,10 @@ mod tests {
                 interrupt(&note);
                 resend::sent(&note, "1000-0-1000-0.mp3");
             }
+            let two_pieces = matches!(locks, Locks::AsFirstOfTwoSaves | Locks::DuringSecondOfTwo);
+            if two_pieces {
+                record(&note, "audio-recovery/1000-1000-2000-1000.mp3");
+            }
             resend::hold(&runtime, &note);
             uploads.update(cx, |uploads, cx| {
                 uploads.offer_retry(&runtime, note.clone(), cx)
@@ -9904,6 +9936,24 @@ mod tests {
                     set_locked(true, cx);
                     provider.answer.store(true, Ordering::SeqCst);
                 }
+                Locks::AsFirstOfTwoSaves => {
+                    rows(
+                        "CREATE TRIGGER lock_note AFTER UPDATE OF words_json ON transcripts WHEN NEW.words_json LIKE '%transcribed%' BEGIN UPDATE sessions SET locked = 1 WHERE id = NEW.session_id; END",
+                        Vec::new(),
+                    );
+                    assert!(press(cx));
+                    wait_until(cx, |_| requests() == 1);
+                    cx.update(|cx| lock::note_lock_changed(note.clone(), true, cx));
+                    provider.answer.store(true, Ordering::SeqCst);
+                }
+                Locks::DuringSecondOfTwo => {
+                    assert!(press(cx));
+                    wait_until(cx, |_| requests() == 1);
+                    provider.answer_one.store(true, Ordering::SeqCst);
+                    wait_until(cx, |_| requests() == 2);
+                    set_locked(true, cx);
+                    provider.answer.store(true, Ordering::SeqCst);
+                }
             }
             let waits_for_retry = |cx: &mut gpui::TestAppContext| {
                 wait_until(cx, |cx| {
@@ -9925,11 +9975,17 @@ mod tests {
             let sent = requests();
             assert_eq!(
                 sent,
-                usize::from(matches!(
-                    locks,
-                    Locks::BehindAnotherRecovery | Locks::AfterSending
-                ))
+                match locks {
+                    Locks::BeforeRetry | Locks::DuringRetry | Locks::StillLoading => 0,
+                    Locks::BehindAnotherRecovery
+                    | Locks::AfterSending
+                    | Locks::AsFirstOfTwoSaves => 1,
+                    Locks::DuringSecondOfTwo => 2,
+                }
             );
+            if two_pieces {
+                rows("DROP TRIGGER IF EXISTS lock_note", Vec::new());
+            }
             if locks == Locks::StillLoading {
                 cx.update(|cx| lock::install_for_test(runtime.clone(), Default::default(), cx));
             }
@@ -9940,11 +9996,11 @@ mod tests {
             assert!(press(cx), "saved {saved}, {locks:?}");
             wait_until(cx, |_| {
                 rows(
-                    "SELECT id FROM transcripts WHERE session_id = ? AND deleted_at IS NULL AND words_json LIKE '%transcribed%'",
+                    "SELECT t.id FROM transcripts t, json_each(t.words_json) word WHERE t.session_id = ? AND t.deleted_at IS NULL AND word.value LIKE '%transcribed%'",
                     vec![json!(note)],
                 )
                 .len()
-                    == 1
+                    == 1 + usize::from(two_pieces)
             });
             wait_until(cx, |cx| {
                 !cx.read(|cx| lock::recovering(&note, cx))
@@ -10016,6 +10072,195 @@ mod tests {
             let _ = cx.update(|cx| cx.update_window(window, |_, window, _| window.remove_window()));
         }
         let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn a_retry_that_fails_waits_to_be_pressed_again(cx: &mut gpui::TestAppContext) {
+        use std::sync::atomic::AtomicBool;
+
+        use crate::{
+            application::lock,
+            meeting::{resend, upload::Uploads},
+        };
+
+        let _capture_lock =
+            futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        for (keyed, two_pieces) in [(false, false), (true, false), (true, true)] {
+            let fixture = open_app_with_detached_note(cx);
+            let (note, runtime) = (fixture.session_id.clone(), fixture.runtime.clone());
+            let provider = held_transcriber();
+            provider.answer.store(!two_pieces, Ordering::SeqCst);
+            provider
+                .refuse
+                .store(keyed && !two_pieces, Ordering::SeqCst);
+            let rows = |sql: &'static str, params: Vec<Value>| {
+                futures::executor::block_on(
+                    runtime
+                        .submit(move |services| async move {
+                            services
+                                .executor
+                                .execute(sql.into(), params)
+                                .await
+                                .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                        })
+                        .unwrap()
+                        .receive(),
+                )
+                .unwrap()
+            };
+            let transcript = uuid::Uuid::new_v4().to_string();
+            for (key, value) in [
+                ("current_stt_provider".to_owned(), json!("deepgram")),
+                ("current_stt_model".to_owned(), json!("nova-3")),
+                (
+                    "ai_provider:stt:deepgram".to_owned(),
+                    json!({ "base_url": provider.url }),
+                ),
+                (
+                    format!("capture_lifecycle_pending:{}", note.0),
+                    json!({
+                        "version": 1,
+                        "sessionId": note,
+                        "transcriptId": transcript,
+                        "retainAudio": true,
+                        "startedAt": 1000,
+                    }),
+                ),
+            ] {
+                rows(
+                    "INSERT OR REPLACE INTO app_settings (id, value_json) VALUES (?, ?)",
+                    vec![json!(key), json!(value.to_string())],
+                );
+            }
+            rows(
+                "INSERT INTO transcripts (id, session_id, started_at_ms) VALUES (?, ?, 1000)",
+                vec![json!(transcript), json!(note)],
+            );
+            install_capture(
+                &fixture,
+                Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
+                cx,
+            );
+            let has_key = Arc::new(AtomicBool::new(keyed));
+            let stored = has_key.clone();
+            let uploads = cx.update(|cx| {
+                cx.set_global(crate::meeting::config::ProviderServices {
+                    runtime: runtime.clone(),
+                    api_url: provider.url.clone(),
+                    cloud: Arc::new(|| Box::pin(async { Err(ServiceError::Closed) })),
+                    local: Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
+                    on_device: Arc::new(|| Box::pin(async { Default::default() })),
+                    secret: Arc::new(move |_, _| {
+                        let key = stored.load(Ordering::SeqCst).then(|| "fixture-key".into());
+                        Box::pin(async move { Ok(key) })
+                    }),
+                    secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
+                    subscription_coordinator: Default::default(),
+                    antigravity: None,
+                });
+                Uploads::global(cx)
+            });
+            wait_until(cx, |cx| cx.read(lock::note_lock_known));
+            let vault = cx.read(|cx| cx.global::<crate::meeting::MeetingServices>().vault.clone());
+            let audio = crate::meeting::retention::session_directory(&vault, &note)
+                .unwrap()
+                .join("audio-recovery/1000-0-1000-0.mp3");
+            std::fs::create_dir_all(audio.parent().unwrap()).unwrap();
+            let mut wav = hound::WavWriter::create(
+                &audio,
+                hound::WavSpec {
+                    channels: 2,
+                    sample_rate: 16_000,
+                    bits_per_sample: 16,
+                    sample_format: hound::SampleFormat::Int,
+                },
+            )
+            .unwrap();
+            for sample in 0..32_000 {
+                wav.write_sample((sample % 64 - 32) as i16 * 256).unwrap();
+            }
+            wav.finalize().unwrap();
+            if two_pieces {
+                std::fs::copy(&audio, audio.with_file_name("1000-1000-2000-1000.mp3")).unwrap();
+            }
+
+            resend::sent(&note, "1000-0-1000-0.mp3");
+            resend::hold(&runtime, &note);
+            let requests = || provider.requests.load(Ordering::SeqCst);
+            let retry = |cx: &mut gpui::TestAppContext| {
+                uploads.update(cx, |uploads, cx| uploads.retry(&runtime, note.clone(), cx));
+                if !provider.answer.load(Ordering::SeqCst) {
+                    wait_until(cx, |_| requests() == 1);
+                    provider.answer_one.store(true, Ordering::SeqCst);
+                    wait_until(cx, |_| requests() == 2);
+                    provider.refuse.store(true, Ordering::SeqCst);
+                    provider.answer.store(true, Ordering::SeqCst);
+                }
+                wait_until(cx, |cx| {
+                    !cx.read(|cx| lock::recovering(&note, cx))
+                        && !uploads.read_with(cx, |uploads, _| uploads.retrying(&note))
+                });
+            };
+            retry(cx);
+            let sent = requests();
+            assert_eq!(sent, usize::from(keyed) + usize::from(two_pieces));
+            assert_eq!(
+                rows(
+                    "SELECT id FROM app_settings WHERE id = 'capture_retry:' || ?",
+                    vec![json!(note)]
+                )
+                .len(),
+                1,
+                "keyed {keyed}, two pieces {two_pieces}"
+            );
+            wait_until(cx, |cx| {
+                cx.read(|cx| {
+                    crate::application::toasts::is_showing(
+                        &format!("transcription-retry-{}", note.0),
+                        cx,
+                    )
+                })
+            });
+
+            assert!(
+                !cx.read(|cx| {
+                    crate::application::toasts::is_showing(
+                        &crate::application::recovery_toast_id(&note),
+                        cx,
+                    )
+                }),
+                "a failed Retry must not promise to send the audio at the next launch"
+            );
+
+            has_key.store(true, Ordering::SeqCst);
+            provider.refuse.store(false, Ordering::SeqCst);
+            resend::forget(&note);
+            cx.update(|cx| lock::resume_deferred_recovery(note.clone(), cx));
+            wait_until(cx, |cx| !cx.read(|cx| lock::recovering(&note, cx)));
+            assert_eq!(requests(), sent, "keyed {keyed}, two pieces {two_pieces}");
+
+            retry(cx);
+            assert_eq!(
+                requests(),
+                sent + 1,
+                "keyed {keyed}, two pieces {two_pieces}"
+            );
+            assert_eq!(
+                rows(
+                    "SELECT t.id FROM transcripts t, json_each(t.words_json) word WHERE t.session_id = ? AND t.deleted_at IS NULL AND word.value LIKE '%transcribed%'",
+                    vec![json!(note)],
+                )
+                .len(),
+                1 + usize::from(two_pieces)
+            );
+            assert!(!futures::executor::block_on(resend::waiting(&runtime, &note)).unwrap());
+
+            for window in [fixture.main_window, fixture.detached_window] {
+                let _ =
+                    cx.update(|cx| cx.update_window(window, |_, window, _| window.remove_window()));
+            }
+            let _ = futures::executor::block_on(fixture.runtime.shutdown());
+        }
     }
 
     #[gpui::test]

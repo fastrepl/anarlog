@@ -271,7 +271,7 @@ export function NoteActionsSheet({
             <Ionicons
               name="trash-outline"
               size={20}
-              color={Colors.destructive}
+              color={Colors.alertForeground}
             />
             <Text style={styles.destructiveLabel}>Delete</Text>
           </Pressable>
@@ -347,6 +347,6 @@ const useStyles = createStyleHook((Colors) => ({
   },
   destructiveLabel: {
     ...Typography.bodyStrong,
-    color: Colors.destructive,
+    color: Colors.alertForeground,
   },
 }));

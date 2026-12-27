@@ -9510,6 +9510,12 @@ msgstr "제공업체 응답이 차단되었거나 잘렸어요."
 msgid "Provider returned an unexpected tool call."
 msgstr "제공업체가 예기치 않은 도구 호출을 반환했어요."
 
+msgid "Provider returned HTTP {status}."
+msgstr "제공업체에서 오류를 반환했어요(HTTP {status})."
+
+msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
+msgstr "제공업체에서 오류를 반환했어요(HTTP {status}). 설정 → AI에서 {provider}에 다시 연결하세요."
+
 #: src/product/providers.rs
 msgid "Provider saved. API keys are stored in the system keyring."
 msgstr "제공업체를 저장했어요. API 키는 시스템 키링에 보관돼요."
@@ -11080,6 +11086,86 @@ msgstr "템플릿을 즐겨찾기에서 제거"
 #: src/workspace/icon_picker.rs
 msgid "Choose custom color"
 msgstr "사용자 지정 색상 선택"
+
+#: src/workspace/format_examples.rs
+msgid "Improve summary format"
+msgstr "요약 형식 개선"
+
+#: src/workspace/format_examples.rs
+msgid "Attach up to three past summaries you like. Anarlog will learn how you prefer meeting notes to be structured and written."
+msgstr "마음에 드는 이전 요약을 최대 3개까지 첨부하세요. Anarlog가 선호하는 회의 노트 구성과 작성 방식을 학습해요."
+
+#: src/workspace/format_examples.rs
+msgid "Improve format sends these examples to {provider}, the provider you use for summaries. Model: {model}."
+msgstr "‘형식 개선’을 클릭하면 이 예시들이 요약에 사용하는 제공업체인 {provider}에 전송돼요. 모델: {model}."
+
+#: src/workspace/format_examples.rs
+msgid "Examples are not added to your notes or templates."
+msgstr "예시는 노트나 템플릿에 추가되지 않아요."
+
+#: src/workspace/format_examples.rs
+msgid "Choose an AI model before generating a format."
+msgstr "형식을 생성하기 전에 AI 모델을 선택하세요."
+
+#: src/workspace/format_examples.rs
+msgid "Example summary {number}"
+msgstr "예시 요약 {number}"
+
+#: src/workspace/format_examples.rs
+msgid "Remove example {number}"
+msgstr "예시 {number} 제거"
+
+#: src/workspace/format_examples.rs
+msgid "Paste a past summary you like..."
+msgstr "마음에 드는 이전 요약 붙여넣기..."
+
+#: src/workspace/format_examples.rs
+msgid "Add example"
+msgstr "예시 추가"
+
+#: src/workspace/format_examples.rs
+msgid "Attach Markdown or text"
+msgstr "Markdown 또는 텍스트 첨부"
+
+#: src/workspace/format_examples.rs
+msgid "Improve format"
+msgstr "형식 개선"
+
+#: src/workspace/format_examples.rs
+msgid "You can use up to three example summaries."
+msgstr "예시 요약은 최대 3개까지 사용할 수 있어요."
+
+#: src/workspace/format_examples.rs
+msgid "Examples must be Markdown or plain text files."
+msgstr "예시는 Markdown 또는 일반 텍스트 파일이어야 해요."
+
+#: src/workspace/format_examples.rs
+msgid "Each example must be 12,000 characters or fewer."
+msgstr "각 예시는 12,000자 이하여야 해요."
+
+#: src/workspace/format_examples.rs
+msgid "Could not read any text in that file."
+msgstr "이 파일에서 텍스트를 읽지 못했어요."
+
+#: src/workspace/format_examples.rs
+msgid "The model did not return a usable format. Try again."
+msgstr "모델이 사용할 수 있는 형식을 반환하지 않았어요. 다시 시도해 주세요."
+
+#: src/workspace/format_examples.rs
+msgid "Improving the format took too long. Try again."
+msgstr "형식을 개선하는 데 시간이 너무 오래 걸렸어요. 다시 시도해 주세요."
+
+#: src/workspace/format_examples.rs
+msgid "Your summary provider or model changed. Check where your examples will go, then try again."
+msgstr "요약에 사용하는 제공업체나 모델이 변경됐어요. 예시가 어디로 전송되는지 확인한 후 다시 시도해 주세요."
+
+#: src/workspace/templates_view.rs
+msgid "New format from your examples. It is not used until you save it."
+msgstr "예시로 만든 새 형식이에요. 저장하기 전에는 사용되지 않아요."
+
+#: src/workspace/templates_view.rs
+msgid "Restore previous format"
+msgstr "이전 형식 복원"
 
 #: src/dictation/insertion/windows.rs
 msgid "Windows blocked the dictation. Elevated apps may block text insertion. Copy your last dictation from Settings > Dictation."

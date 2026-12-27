@@ -9510,6 +9510,12 @@ msgstr "Svaret frå leverandøren blei blokkert eller avkorta."
 msgid "Provider returned an unexpected tool call."
 msgstr "Leverandøren returnerte eit uventa verktøykall."
 
+msgid "Provider returned HTTP {status}."
+msgstr "Leverandøren returnerte ein feil (HTTP {status})."
+
+msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
+msgstr "Leverandøren returnerte ein feil (HTTP {status}). Kople til {provider} på nytt i Innstillingar → Intelligens."
+
 #: src/product/providers.rs
 msgid "Provider saved. API keys are stored in the system keyring."
 msgstr "Leverandøren er lagra. API-nøklar blir lagra i nøkkelringen til systemet."
@@ -10201,6 +10207,86 @@ msgstr "Fjern malen frå favorittar"
 #: src/workspace/icon_picker.rs
 msgid "Choose custom color"
 msgstr "Vel eigen farge"
+
+#: src/workspace/format_examples.rs
+msgid "Improve summary format"
+msgstr "Forbetre samandragsformatet"
+
+#: src/workspace/format_examples.rs
+msgid "Attach up to three past summaries you like. Anarlog will learn how you prefer meeting notes to be structured and written."
+msgstr "Legg ved opptil tre tidlegare samandrag du liker. Anarlog lærer korleis du vil at møtenotat skal vere bygde opp og skrivne."
+
+#: src/workspace/format_examples.rs
+msgid "Improve format sends these examples to {provider}, the provider you use for summaries. Model: {model}."
+msgstr "Når du klikkar på Forbetre format, blir desse døma sende til {provider}, leverandøren du bruker til samandrag. Modell: {model}."
+
+#: src/workspace/format_examples.rs
+msgid "Examples are not added to your notes or templates."
+msgstr "Døma blir ikkje lagde til i notata eller malane dine."
+
+#: src/workspace/format_examples.rs
+msgid "Choose an AI model before generating a format."
+msgstr "Vel ein KI-modell før du genererer eit format."
+
+#: src/workspace/format_examples.rs
+msgid "Example summary {number}"
+msgstr "Døme på samandrag {number}"
+
+#: src/workspace/format_examples.rs
+msgid "Remove example {number}"
+msgstr "Fjern døme {number}"
+
+#: src/workspace/format_examples.rs
+msgid "Paste a past summary you like..."
+msgstr "Lim inn eit tidlegare samandrag du liker..."
+
+#: src/workspace/format_examples.rs
+msgid "Add example"
+msgstr "Legg til døme"
+
+#: src/workspace/format_examples.rs
+msgid "Attach Markdown or text"
+msgstr "Legg ved Markdown eller tekst"
+
+#: src/workspace/format_examples.rs
+msgid "Improve format"
+msgstr "Forbetre format"
+
+#: src/workspace/format_examples.rs
+msgid "You can use up to three example summaries."
+msgstr "Du kan bruke opptil tre samandrag som døme."
+
+#: src/workspace/format_examples.rs
+msgid "Examples must be Markdown or plain text files."
+msgstr "Døma må vere Markdown-filer eller reine tekstfiler."
+
+#: src/workspace/format_examples.rs
+msgid "Each example must be 12,000 characters or fewer."
+msgstr "Kvart døme kan ha høgst 12 000 teikn."
+
+#: src/workspace/format_examples.rs
+msgid "Could not read any text in that file."
+msgstr "Klarte ikkje å lese nokon tekst i fila."
+
+#: src/workspace/format_examples.rs
+msgid "The model did not return a usable format. Try again."
+msgstr "Modellen returnerte ikkje eit brukbart format. Prøv igjen."
+
+#: src/workspace/format_examples.rs
+msgid "Improving the format took too long. Try again."
+msgstr "Det tok for lang tid å forbetre formatet. Prøv igjen."
+
+#: src/workspace/format_examples.rs
+msgid "Your summary provider or model changed. Check where your examples will go, then try again."
+msgstr "Leverandøren eller modellen for samandrag er endra. Sjekk kvar døma dine blir sende, og prøv igjen."
+
+#: src/workspace/templates_view.rs
+msgid "New format from your examples. It is not used until you save it."
+msgstr "Nytt format basert på døma dine. Det blir ikkje brukt før du lagrar det."
+
+#: src/workspace/templates_view.rs
+msgid "Restore previous format"
+msgstr "Gjenopprett førre format"
 
 #: src/application/lifecycle.rs
 msgid "Stop and Quit"

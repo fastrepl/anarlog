@@ -39,6 +39,7 @@ const MAX_OUTPUT_TOKENS: u32 = 1_000;
 const CLOUD_TIMEOUT: Duration = Duration::from_secs(45);
 const LOCAL_TIMEOUT: Duration = Duration::from_secs(300);
 
+const INTRO: &str = "Attach up to three past summaries you like. Anarlog will learn how you prefer meeting notes to be structured and written.";
 const NOT_READY: &str = "Summary generation is not ready yet.";
 const TOO_MANY: &str = "You can use up to three example summaries.";
 const NOT_TEXT: &str = "Examples must be Markdown or plain text files.";
@@ -86,6 +87,7 @@ pub(super) struct FormatExamplesDialog {
     focus: FocusHandle,
     cancel_button: FocusHandle,
     improve_button: FocusHandle,
+    add_buttons: FocusHandle,
     reveal: Option<FocusHandle>,
     scroll: ScrollHandle,
     _account: Subscription,
@@ -123,6 +125,7 @@ impl FormatExamplesDialog {
             focus: cx.focus_handle(),
             cancel_button: cx.focus_handle().tab_stop(true),
             improve_button: cx.focus_handle(),
+            add_buttons: cx.focus_handle(),
             reveal: None,
             scroll: ScrollHandle::new(),
             _account: account,
@@ -297,6 +300,12 @@ impl FormatExamplesDialog {
         cx.notify();
     }
 
+    fn length(&self, index: usize, cx: &gpui::App) -> usize {
+        normalized(&self.examples[index].input.read(cx).buffer.text)
+            .chars()
+            .count()
+    }
+
     fn ready(&self, cx: &gpui::App) -> bool {
         let texts = self.texts(cx);
         self.job.is_none()
@@ -431,6 +440,45 @@ impl FormatExamplesDialog {
         ))
     }
 
+    fn scroll_here(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let dialog = cx.weak_entity();
+        scroll_into_view(self.scroll.clone(), move |cx| {
+            let _ = dialog.update(cx, |this, cx| {
+                this.reveal = None;
+                cx.notify();
+            });
+        })
+    }
+
+    fn render_too_long(&self, colors: Theme, cx: &gpui::App) -> Option<AnyElement> {
+        let too_long = (0..self.examples.len())
+            .map(|index| (example_label(index, cx), self.length(index, cx)))
+            .filter(|(_, length)| *length > MAX_CHARS)
+            .collect::<Vec<_>>();
+        if too_long.is_empty() {
+            return None;
+        }
+        let message = i18n::t_resolved(TOO_LONG, cx);
+        let spoken = std::iter::once(message.text)
+            .chain(too_long.iter().map(|(label, _)| label.as_str()))
+            .collect::<Vec<_>>()
+            .join("\n");
+        Some(
+            problem("examples-too-long", spoken, message.locale, colors)
+                .child(wrapped_text(message.text))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_x_4()
+                        .children(too_long.into_iter().map(|(label, length)| {
+                            div().child(format!("{label}  {length} / {MAX_CHARS}"))
+                        })),
+                )
+                .into_any_element(),
+        )
+    }
+
     fn render_example(
         &self,
         index: usize,
@@ -440,15 +488,12 @@ impl FormatExamplesDialog {
     ) -> AnyElement {
         let example = &self.examples[index];
         let number = (index + 1).to_string();
-        let label = i18n::tf("Example summary {number}", &[("number", &number)], cx);
+        let label = example_label(index, cx);
         example
             .input
             .update(cx, |input, _| input.set_label(label.clone()));
         let focus = example.input.focus_handle(cx);
         let busy = self.job.is_some();
-        let count = normalized(&example.input.read(cx).buffer.text)
-            .chars()
-            .count();
         let (remove, locale) =
             i18n::tf_resolved("Remove example {number}", &[("number", &number)], cx);
         let revealed = self
@@ -460,15 +505,7 @@ impl FormatExamplesDialog {
             .flex()
             .flex_col()
             .gap_2()
-            .when(revealed, |view| {
-                let dialog = cx.weak_entity();
-                view.child(scroll_into_view(self.scroll.clone(), move |cx| {
-                    let _ = dialog.update(cx, |this, cx| {
-                        this.reveal = None;
-                        cx.notify();
-                    });
-                }))
-            })
+            .when(revealed, |view| view.child(self.scroll_here(cx)))
             .child(
                 div()
                     .flex()
@@ -506,8 +543,8 @@ impl FormatExamplesDialog {
                     .py_2()
                     .rounded(radius::LG)
                     .border_1()
-                    .border_color(if count > MAX_CHARS {
-                        colors.destructive
+                    .border_color(if self.length(index, cx) > MAX_CHARS {
+                        colors.alert_foreground
                     } else if focus.is_focused(window) {
                         colors.ring
                     } else {
@@ -518,26 +555,6 @@ impl FormatExamplesDialog {
                     .cursor_text()
                     .child(example.input.clone()),
             )
-            .when(count > MAX_CHARS, |view| {
-                let message = i18n::t_resolved(TOO_LONG, cx);
-                view.child(
-                    div()
-                        .id(("example-too-long", index))
-                        .a11y_status_language(message.text, true, message.locale)
-                        .flex()
-                        .justify_between()
-                        .gap_3()
-                        .text_xs()
-                        .line_height(px(16.))
-                        .text_color(colors.destructive)
-                        .child(div().min_w_0().flex_1().child(wrapped_text(message.text)))
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .child(format!("{count} / {MAX_CHARS}")),
-                        ),
-                )
-            })
             .into_any_element()
     }
 }
@@ -561,6 +578,7 @@ impl Render for FormatExamplesDialog {
         let settings = i18n::t_resolved("Open Settings", cx);
         let full = self.examples.len() >= MAX_EXAMPLES;
         let filled = self.texts(cx).len();
+        let adding = self.reveal.is_some() && self.add_buttons.contains_focused(window, cx);
         let examples = (0..self.examples.len())
             .map(|index| self.render_example(index, window, colors, cx))
             .collect::<Vec<_>>();
@@ -574,70 +592,78 @@ impl Render for FormatExamplesDialog {
                 div()
                     .flex()
                     .flex_col()
-                    .flex_shrink_0()
+                    .flex_1()
+                    .min_h_0()
                     .gap_1()
                     .child(
                         div()
+                            .flex_shrink_0()
                             .text_base()
                             .line_height(px(24.))
                             .font(heading_font())
                             .child(wrapped_text(title.text)),
                     )
-                    .child(muted(
-                        i18n::t(
-                            "Attach up to three past summaries you like. Anarlog will learn how you prefer meeting notes to be structured and written.",
-                            cx,
-                        ),
-                        colors,
-                    )),
-            )
-            .child(
-                div()
-                    .id("format-examples")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .flex()
-                    .flex_col()
-                    .gap_4()
-                    .children(examples),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .flex_shrink_0()
-                    .items_center()
-                    .gap_2()
                     .child(
-                        Button::new("add-example", ButtonVariant::Outline, &colors)
-                            .disabled(full || busy)
-                            .child(icon("PlusIcon", 16., colors.foreground))
-                            .label(add.text)
-                            .a11y_disabled_language(full || busy, add.locale)
-                            .when(!full && !busy, |button| {
-                                button.tab_index(0).on_click(cx.listener(
-                                    |this, _, window, cx| this.add_blank(window, cx),
-                                ))
-                            }),
-                    )
-                    .child(
-                        Button::new("attach-example", ButtonVariant::Outline, &colors)
-                            .disabled(filled >= MAX_EXAMPLES || busy)
-                            .child(icon("PaperclipIcon", 16., colors.foreground))
-                            .label(attach.text)
-                            .a11y_disabled_language(
-                                filled >= MAX_EXAMPLES || busy,
-                                attach.locale,
-                            )
-                            .when(filled < MAX_EXAMPLES && !busy, |button| {
-                                button
-                                    .tab_index(0)
-                                    .on_click(cx.listener(|this, _, _, cx| this.attach(cx)))
-                            }),
-                    )
-                    .child(muted(format!("{filled} / {MAX_EXAMPLES}"), colors)),
+                        div()
+                            .id("format-examples")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .flex()
+                            .flex_col()
+                            .gap_4()
+                            .child(muted(i18n::t(INTRO, cx), colors))
+                            .children(examples)
+                            .child(
+                                div()
+                                    .track_focus(&self.add_buttons)
+                                    .relative()
+                                    .flex()
+                                    .flex_wrap()
+                                    .flex_shrink_0()
+                                    .items_center()
+                                    .gap_2()
+                                    .when(adding, |view| view.child(self.scroll_here(cx)))
+                                    .child(
+                                        Button::new("add-example", ButtonVariant::Outline, &colors)
+                                            .disabled(full || busy)
+                                            .child(icon("PlusIcon", 16., colors.foreground))
+                                            .label(add.text)
+                                            .a11y_disabled_language(full || busy, add.locale)
+                                            .when(!full && !busy, |button| {
+                                                button.tab_index(0).on_click(cx.listener(
+                                                    |this, _, window, cx| {
+                                                        this.add_blank(window, cx)
+                                                    },
+                                                ))
+                                            }),
+                                    )
+                                    .child(
+                                        Button::new(
+                                            "attach-example",
+                                            ButtonVariant::Outline,
+                                            &colors,
+                                        )
+                                        .disabled(filled >= MAX_EXAMPLES || busy)
+                                        .child(icon("PaperclipIcon", 16., colors.foreground))
+                                        .label(attach.text)
+                                        .a11y_disabled_language(
+                                            filled >= MAX_EXAMPLES || busy,
+                                            attach.locale,
+                                        )
+                                        .when(
+                                            filled < MAX_EXAMPLES && !busy,
+                                            |button| {
+                                                button.tab_index(0).on_click(
+                                                    cx.listener(|this, _, _, cx| this.attach(cx)),
+                                                )
+                                            },
+                                        ),
+                                    )
+                                    .child(muted(format!("{filled} / {MAX_EXAMPLES}"), colors)),
+                            ),
+                    ),
             )
             .child(
                 div()
@@ -678,24 +704,22 @@ impl Render for FormatExamplesDialog {
                                             .label(settings.text)
                                             .a11y_language(settings.locale)
                                             .tab_index(0)
-                                            .on_click(cx.listener(|_, _, _, cx| {
-                                                cx.emit(FormatExamplesEvent::OpenSettings(
-                                                    Route::settings("intelligence"),
-                                                ))
-                                            })),
+                                            .on_click(
+                                                cx.listener(|_, _, _, cx| {
+                                                    cx.emit(FormatExamplesEvent::OpenSettings(
+                                                        Route::settings("intelligence"),
+                                                    ))
+                                                }),
+                                            ),
                                         ),
                                     )
                                 }),
                         )
                     })
+                    .children(self.render_too_long(colors, cx))
                     .when_some(self.error.clone(), |view, (error, locale)| {
                         view.child(
-                            div()
-                                .id("format-error")
-                                .a11y_status_language(error.clone(), true, locale)
-                                .text_xs()
-                                .line_height(px(18.))
-                                .text_color(colors.destructive)
+                            problem("format-error", error.clone(), locale, colors)
                                 .child(wrapped_text(error)),
                         )
                     })
@@ -744,6 +768,28 @@ fn muted(text: impl Into<SharedString>, colors: Theme) -> gpui::Div {
         .line_height(px(20.))
         .text_color(colors.muted_foreground)
         .child(wrapped_text(text))
+}
+
+fn problem(
+    id: &'static str,
+    spoken: String,
+    locale: &'static str,
+    colors: Theme,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .a11y_status_language(spoken, true, locale)
+        .text_xs()
+        .line_height(px(18.))
+        .text_color(colors.alert_foreground)
+}
+
+fn example_label(index: usize, cx: &gpui::App) -> String {
+    i18n::tf(
+        "Example summary {number}",
+        &[("number", &(index + 1).to_string())],
+        cx,
+    )
 }
 
 fn owner(cx: &gpui::App) -> Option<String> {
@@ -1152,6 +1198,25 @@ mod tests {
         app.press("Improve with examples");
         assert!(!app.has("Improve summary format"));
         assert!(app.saved_format().is_empty());
+        block_on(app.runtime.shutdown()).unwrap();
+    }
+
+    #[test]
+    fn the_length_limit_is_shown_outside_the_scrolled_examples() {
+        let app = Fixture::open();
+        app.start();
+        app.write(&"a".repeat(MAX_CHARS + 1));
+        let tree = app.window.draw_tree();
+        let limit = tree.find(Role::Alert, &format!("{TOO_LONG}\nExample summary 1"));
+        let destination = tree
+            .all()
+            .into_iter()
+            .find(|node| node.role() == Role::Status && node.label().contains("sends these"))
+            .unwrap();
+        let bounds = |node: &gpui::accesskit::Node| node.bounds().unwrap();
+        assert!(bounds(limit.raw()).y0 >= bounds(destination.raw()).y1);
+        app.write(&"a".repeat(MAX_CHARS));
+        assert!(!app.has(TOO_LONG));
         block_on(app.runtime.shutdown()).unwrap();
     }
 

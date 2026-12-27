@@ -4204,6 +4204,12 @@ msgstr "Protect cloud sync"
 msgid "provided by {0}"
 msgstr "provided by {0}"
 
+msgid "Provider returned HTTP {status}."
+msgstr "Provider returned HTTP {status}."
+
+msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
+msgstr "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
+
 #: src/product/mod.rs
 msgid "Providers"
 msgstr "Providers"

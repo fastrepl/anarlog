@@ -7400,6 +7400,86 @@ msgstr "Noņemt veidni no izlases"
 msgid "Choose custom color"
 msgstr "Izvēlēties pielāgotu krāsu"
 
+#: src/workspace/format_examples.rs
+msgid "Improve summary format"
+msgstr "Uzlabot kopsavilkuma formātu"
+
+#: src/workspace/format_examples.rs
+msgid "Attach up to three past summaries you like. Anarlog will learn how you prefer meeting notes to be structured and written."
+msgstr "Pievienojiet līdz trim iepriekšējiem kopsavilkumiem, kas jums patīk. Anarlog iemācīsies, kādu sapulču piezīmju struktūru un stilu jūs vēlaties."
+
+#: src/workspace/format_examples.rs
+msgid "Improve format sends these examples to {provider}, the provider you use for summaries. Model: {model}."
+msgstr "Noklikšķinot uz „Uzlabot formātu”, šie piemēri tiek nosūtīti nodrošinātājam {provider}, ko izmantojat kopsavilkumiem. Modelis: {model}."
+
+#: src/workspace/format_examples.rs
+msgid "Examples are not added to your notes or templates."
+msgstr "Piemēri netiek pievienoti jūsu piezīmēm vai veidnēm."
+
+#: src/workspace/format_examples.rs
+msgid "Choose an AI model before generating a format."
+msgstr "Pirms formāta ģenerēšanas izvēlieties MI modeli."
+
+#: src/workspace/format_examples.rs
+msgid "Example summary {number}"
+msgstr "Kopsavilkuma piemērs {number}"
+
+#: src/workspace/format_examples.rs
+msgid "Remove example {number}"
+msgstr "Noņemt piemēru {number}"
+
+#: src/workspace/format_examples.rs
+msgid "Paste a past summary you like..."
+msgstr "Ielīmējiet iepriekšēju kopsavilkumu, kas jums patīk..."
+
+#: src/workspace/format_examples.rs
+msgid "Add example"
+msgstr "Pievienot piemēru"
+
+#: src/workspace/format_examples.rs
+msgid "Attach Markdown or text"
+msgstr "Pievienot Markdown vai tekstu"
+
+#: src/workspace/format_examples.rs
+msgid "Improve format"
+msgstr "Uzlabot formātu"
+
+#: src/workspace/format_examples.rs
+msgid "You can use up to three example summaries."
+msgstr "Varat izmantot ne vairāk kā trīs kopsavilkumu piemērus."
+
+#: src/workspace/format_examples.rs
+msgid "Examples must be Markdown or plain text files."
+msgstr "Piemēriem jābūt Markdown vai vienkārša teksta failiem."
+
+#: src/workspace/format_examples.rs
+msgid "Each example must be 12,000 characters or fewer."
+msgstr "Katrs piemērs nedrīkst pārsniegt 12 000 rakstzīmju."
+
+#: src/workspace/format_examples.rs
+msgid "Could not read any text in that file."
+msgstr "Šajā failā neizdevās nolasīt tekstu."
+
+#: src/workspace/format_examples.rs
+msgid "The model did not return a usable format. Try again."
+msgstr "Modelis neatgrieza izmantojamu formātu. Mēģiniet vēlreiz."
+
+#: src/workspace/format_examples.rs
+msgid "Improving the format took too long. Try again."
+msgstr "Formāta uzlabošana aizņēma pārāk ilgu laiku. Mēģiniet vēlreiz."
+
+#: src/workspace/format_examples.rs
+msgid "Your summary provider or model changed. Check where your examples will go, then try again."
+msgstr "Mainījās kopsavilkumu nodrošinātājs vai modelis. Pārbaudiet, kur tiks nosūtīti jūsu piemēri, un mēģiniet vēlreiz."
+
+#: src/workspace/templates_view.rs
+msgid "New format from your examples. It is not used until you save it."
+msgstr "Jauns formāts no jūsu piemēriem. Tas netiek izmantots, kamēr to nesaglabājat."
+
+#: src/workspace/templates_view.rs
+msgid "Restore previous format"
+msgstr "Atjaunot iepriekšējo formātu"
+
 #: src/platform/permissions.rs
 msgid "Audio media type unavailable"
 msgstr "Audio datu nesēja tips nav pieejams"
@@ -10749,6 +10829,12 @@ msgstr "Nodrošinātāja atbilde tika bloķēta vai aprauta."
 #: src/meeting/ai.rs
 msgid "Provider returned an unexpected tool call."
 msgstr "Nodrošinātājs atgrieza neparedzētu rīka izsaukumu."
+
+msgid "Provider returned HTTP {status}."
+msgstr "Nodrošinātājs atgrieza kļūdu (HTTP {status})."
+
+msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
+msgstr "Nodrošinātājs atgrieza kļūdu (HTTP {status}). Atjaunojiet savienojumu ar {provider} sadaļā Iestatījumi → Intelekts."
 
 #: src/meeting/provider.rs
 msgid "Provider stopped before completing its response."

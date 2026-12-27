@@ -1,4 +1,3 @@
-import { BottomSheet, Host, RNHostView } from "@expo/ui";
 import { Ionicons } from "@expo/vector-icons";
 import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
@@ -6,6 +5,7 @@ import {
   ActivityIndicator,
   FlatList,
   Keyboard,
+  Platform,
   Pressable,
   Text,
   TextInput,
@@ -15,17 +15,14 @@ import {
 import { normalizeFolderPath } from "@anlg/utils/folders";
 
 import { IconButton } from "@/components/ui/icon-button";
+import { NativeSheet } from "@/components/ui/native-sheet";
 import { CornerCurve, Radius, Spacing, Typography } from "@/constants/theme";
 import {
   saveSessionFolder,
   useFolderPaths,
   useSessionFolder,
 } from "@/data/folders";
-import {
-  createStyleHook,
-  useColors,
-  useAppColorScheme,
-} from "@/settings/theme-provider";
+import { createStyleHook, useColors } from "@/settings/theme-provider";
 
 export function FolderPickerSheet({
   sessionId,
@@ -36,31 +33,10 @@ export function FolderPickerSheet({
   visible: boolean;
   onClose: () => void;
 }) {
-  const colorScheme = useAppColorScheme();
   return (
-    <Host
-      colorScheme={colorScheme}
-      style={{ position: "absolute" }}
-      pointerEvents="none"
-    >
-      <BottomSheet
-        isPresented={visible}
-        onDismiss={onClose}
-        snapPoints={["half", "full"]}
-      >
-        <RNHostView>
-          {visible ? (
-            <FolderPicker
-              key={sessionId}
-              sessionId={sessionId}
-              onClose={onClose}
-            />
-          ) : (
-            <View />
-          )}
-        </RNHostView>
-      </BottomSheet>
-    </Host>
+    <NativeSheet visible={visible} onClose={onClose}>
+      <FolderPicker key={sessionId} sessionId={sessionId} onClose={onClose} />
+    </NativeSheet>
   );
 }
 
@@ -222,5 +198,11 @@ const useStyles = createStyleHook((Colors) => ({
     paddingVertical: Spacing.md,
   },
   hint: { ...Typography.caption, color: Colors.muted },
-  error: { ...Typography.caption, color: Colors.destructive },
+  error: {
+    ...Typography.caption,
+    color: Platform.select({
+      android: Colors.alertForeground,
+      default: Colors.destructive,
+    }),
+  },
 }));

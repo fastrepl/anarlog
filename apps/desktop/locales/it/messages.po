@@ -9335,6 +9335,12 @@ msgstr "L'output del provider supera i limiti sicuri dello streaming."
 msgid "Provider returned an unexpected tool call."
 msgstr "Il provider ha restituito una chiamata a uno strumento imprevista."
 
+msgid "Provider returned HTTP {status}."
+msgstr "Il provider ha restituito un errore (HTTP {status})."
+
+msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
+msgstr "Il provider ha restituito un errore (HTTP {status}). Ricollega {provider} in Impostazioni → Intelligenza."
+
 #: src/meeting/ai.rs
 msgid "Summary context exceeds the bounded provider input."
 msgstr "Il contesto del riepilogo supera il limite di input del provider."
@@ -9985,6 +9991,86 @@ msgstr "Rimuovi il template dai preferiti"
 #: src/workspace/icon_picker.rs
 msgid "Choose custom color"
 msgstr "Scegli un colore personalizzato"
+
+#: src/workspace/format_examples.rs
+msgid "Improve summary format"
+msgstr "Migliora il formato del riepilogo"
+
+#: src/workspace/format_examples.rs
+msgid "Attach up to three past summaries you like. Anarlog will learn how you prefer meeting notes to be structured and written."
+msgstr "Allega fino a tre riepiloghi precedenti che ti piacciono. Anarlog imparerà come preferisci che siano strutturate e scritte le note delle riunioni."
+
+#: src/workspace/format_examples.rs
+msgid "Improve format sends these examples to {provider}, the provider you use for summaries. Model: {model}."
+msgstr "Se fai clic su Migliora formato, questi esempi vengono inviati a {provider}, il provider che usi per i riepiloghi. Modello: {model}."
+
+#: src/workspace/format_examples.rs
+msgid "Examples are not added to your notes or templates."
+msgstr "Gli esempi non vengono aggiunti alle tue note o ai tuoi template."
+
+#: src/workspace/format_examples.rs
+msgid "Choose an AI model before generating a format."
+msgstr "Scegli un modello di IA prima di generare un formato."
+
+#: src/workspace/format_examples.rs
+msgid "Example summary {number}"
+msgstr "Riepilogo di esempio {number}"
+
+#: src/workspace/format_examples.rs
+msgid "Remove example {number}"
+msgstr "Rimuovi esempio {number}"
+
+#: src/workspace/format_examples.rs
+msgid "Paste a past summary you like..."
+msgstr "Incolla un riepilogo precedente che ti piace..."
+
+#: src/workspace/format_examples.rs
+msgid "Add example"
+msgstr "Aggiungi esempio"
+
+#: src/workspace/format_examples.rs
+msgid "Attach Markdown or text"
+msgstr "Allega Markdown o testo"
+
+#: src/workspace/format_examples.rs
+msgid "Improve format"
+msgstr "Migliora formato"
+
+#: src/workspace/format_examples.rs
+msgid "You can use up to three example summaries."
+msgstr "Puoi usare fino a tre riepiloghi di esempio."
+
+#: src/workspace/format_examples.rs
+msgid "Examples must be Markdown or plain text files."
+msgstr "Gli esempi devono essere file Markdown o di testo semplice."
+
+#: src/workspace/format_examples.rs
+msgid "Each example must be 12,000 characters or fewer."
+msgstr "Ogni esempio può contenere al massimo 12.000 caratteri."
+
+#: src/workspace/format_examples.rs
+msgid "Could not read any text in that file."
+msgstr "Impossibile leggere testo da questo file."
+
+#: src/workspace/format_examples.rs
+msgid "The model did not return a usable format. Try again."
+msgstr "Il modello non ha restituito un formato utilizzabile. Riprova."
+
+#: src/workspace/format_examples.rs
+msgid "Improving the format took too long. Try again."
+msgstr "Il miglioramento del formato ha richiesto troppo tempo. Riprova."
+
+#: src/workspace/format_examples.rs
+msgid "Your summary provider or model changed. Check where your examples will go, then try again."
+msgstr "Il provider o il modello che usi per i riepiloghi è cambiato. Controlla dove verranno inviati gli esempi, poi riprova."
+
+#: src/workspace/templates_view.rs
+msgid "New format from your examples. It is not used until you save it."
+msgstr "Nuovo formato ricavato dai tuoi esempi. Non verrà usato finché non lo salvi."
+
+#: src/workspace/templates_view.rs
+msgid "Restore previous format"
+msgstr "Ripristina formato precedente"
 
 #: src/platform/permissions.rs
 msgid "Allow calendar access in System Settings"

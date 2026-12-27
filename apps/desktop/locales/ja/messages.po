@@ -9461,6 +9461,12 @@ msgstr "プロバイダーの応答がブロックされたか、途中で切り
 msgid "Provider returned an unexpected tool call."
 msgstr "プロバイダーから予期しないツール呼び出しが返されました。"
 
+msgid "Provider returned HTTP {status}."
+msgstr "プロバイダーからエラーが返されました（HTTP {status}）。"
+
+msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
+msgstr "プロバイダーからエラーが返されました（HTTP {status}）。「設定」→「AI」で{provider}を再接続してください。"
+
 #: src/product/providers.rs
 msgid "Provider saved. API keys are stored in the system keyring."
 msgstr "プロバイダーを保存しました。APIキーはシステムのキーリングに保存されます。"
@@ -11007,6 +11013,86 @@ msgstr "テンプレートをお気に入りから削除"
 #: src/workspace/icon_picker.rs
 msgid "Choose custom color"
 msgstr "カスタムカラーを選択"
+
+#: src/workspace/format_examples.rs
+msgid "Improve summary format"
+msgstr "要約の形式を改善"
+
+#: src/workspace/format_examples.rs
+msgid "Attach up to three past summaries you like. Anarlog will learn how you prefer meeting notes to be structured and written."
+msgstr "気に入っている過去の要約を3件まで追加できます。Anarlogが、好みの会議メモの構成や書き方を学習します。"
+
+#: src/workspace/format_examples.rs
+msgid "Improve format sends these examples to {provider}, the provider you use for summaries. Model: {model}."
+msgstr "「形式を改善」をクリックすると、これらの例が、要約に使用しているプロバイダーの{provider}に送信されます。モデル: {model}。"
+
+#: src/workspace/format_examples.rs
+msgid "Examples are not added to your notes or templates."
+msgstr "例がノートやテンプレートに追加されることはありません。"
+
+#: src/workspace/format_examples.rs
+msgid "Choose an AI model before generating a format."
+msgstr "形式を生成する前にAIモデルを選択してください。"
+
+#: src/workspace/format_examples.rs
+msgid "Example summary {number}"
+msgstr "要約の例{number}"
+
+#: src/workspace/format_examples.rs
+msgid "Remove example {number}"
+msgstr "例{number}を削除"
+
+#: src/workspace/format_examples.rs
+msgid "Paste a past summary you like..."
+msgstr "気に入っている過去の要約を貼り付け..."
+
+#: src/workspace/format_examples.rs
+msgid "Add example"
+msgstr "例を追加"
+
+#: src/workspace/format_examples.rs
+msgid "Attach Markdown or text"
+msgstr "Markdownまたはテキストを添付"
+
+#: src/workspace/format_examples.rs
+msgid "Improve format"
+msgstr "形式を改善"
+
+#: src/workspace/format_examples.rs
+msgid "You can use up to three example summaries."
+msgstr "要約の例は3件まで使用できます。"
+
+#: src/workspace/format_examples.rs
+msgid "Examples must be Markdown or plain text files."
+msgstr "例はMarkdownファイルまたはプレーンテキストファイルにしてください。"
+
+#: src/workspace/format_examples.rs
+msgid "Each example must be 12,000 characters or fewer."
+msgstr "例は1件につき12,000文字以内にしてください。"
+
+#: src/workspace/format_examples.rs
+msgid "Could not read any text in that file."
+msgstr "このファイルからテキストを読み取れませんでした。"
+
+#: src/workspace/format_examples.rs
+msgid "The model did not return a usable format. Try again."
+msgstr "モデルから使用できる形式が返されませんでした。もう一度お試しください。"
+
+#: src/workspace/format_examples.rs
+msgid "Improving the format took too long. Try again."
+msgstr "形式の改善に時間がかかりすぎました。もう一度お試しください。"
+
+#: src/workspace/format_examples.rs
+msgid "Your summary provider or model changed. Check where your examples will go, then try again."
+msgstr "要約に使用するプロバイダーまたはモデルが変更されました。例の送信先を確認してから、もう一度お試しください。"
+
+#: src/workspace/templates_view.rs
+msgid "New format from your examples. It is not used until you save it."
+msgstr "例から作成した新しい形式です。保存するまで使用されません。"
+
+#: src/workspace/templates_view.rs
+msgid "Restore previous format"
+msgstr "前の形式に戻す"
 
 #: src/dictation/insertion/windows.rs
 msgid "Windows blocked the dictation. Elevated apps may block text insertion. Copy your last dictation from Settings > Dictation."

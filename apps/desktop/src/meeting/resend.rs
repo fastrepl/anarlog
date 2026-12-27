@@ -11,6 +11,7 @@ use serde_json::json;
 use super::{model::failure, store::statement};
 
 pub(crate) const SAVED_AUDIO: &str = "saved";
+pub(super) const UNFINISHED: &str = "unfinished";
 const REMOVE: &str = "UPDATE app_settings SET value_json = (SELECT json_group_array(value) FROM json_each(app_settings.value_json) WHERE value NOT IN (SELECT value FROM json_each(?2))) WHERE id = ?1";
 const KEEP_SAVED: &str = "UPDATE app_settings SET value_json = (SELECT json_group_array(value) FROM json_each(app_settings.value_json) WHERE value = ?2) WHERE id = ?1";
 const DROP_EMPTY: &str =
@@ -86,14 +87,15 @@ fn settle_where(runtime: &RuntimeHandle, session: &SessionId, settles: impl Fn(&
     let Some(unstored) = sessions.get_mut(session.0.as_ref()) else {
         return;
     };
-    let (settled, waiting) = std::mem::take(&mut unstored.audio)
-        .into_iter()
-        .partition::<BTreeSet<_>, _>(|audio| settles(audio));
-    unstored.audio = waiting;
-    unstored.retrying.retain(|audio| !settles(audio));
+    let mut settled: BTreeSet<_> = unstored
+        .retrying
+        .extract_if(.., |audio| settles(audio))
+        .collect();
+    let finished = settled.contains(UNFINISHED);
+    settled.extend(unstored.audio.extract_if(.., |audio| settles(audio)));
     let held = unstored.held.len();
     unstored.held.retain(|audio| !settled.contains(audio));
-    if unstored.held.len() < held {
+    if finished || unstored.held.len() < held {
         let id = setting(&session.0);
         write(
             runtime,
@@ -198,11 +200,13 @@ fn write(runtime: &RuntimeHandle, statements: Vec<TransactionStatement>) {
 }
 
 pub(crate) async fn waiting(runtime: &RuntimeHandle, session: &SessionId) -> Result<bool> {
-    if unstored_audio()
-        .get(session.0.as_ref())
-        .is_some_and(|unstored| !unstored.held.is_empty())
-    {
-        return Ok(true);
+    if let Some(unstored) = unstored_audio().get(session.0.as_ref()) {
+        if !unstored.held.is_empty() {
+            return Ok(true);
+        }
+        if unstored.retrying.contains(UNFINISHED) {
+            return Ok(false);
+        }
     }
     let id = setting(&session.0);
     runtime
@@ -268,7 +272,7 @@ pub(super) fn release(
     let reply = runtime.submit(move |services| async move {
         let pool = services.db.pool();
         let stored: Option<String> =
-            sqlx::query_scalar("DELETE FROM app_settings WHERE id = ? RETURNING value_json")
+            sqlx::query_scalar("SELECT value_json FROM app_settings WHERE id = ?")
                 .bind(setting(&id))
                 .fetch_optional(pool)
                 .await
@@ -282,6 +286,20 @@ pub(super) fn release(
             .await
             .map_err(failure)?
             .rows_affected();
+        if captures == 0 {
+            sqlx::query("DELETE FROM app_settings WHERE id = ?")
+                .bind(setting(&id))
+                .execute(pool)
+                .await
+                .map_err(failure)?;
+        } else {
+            sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET value_json = excluded.value_json")
+                .bind(setting(&id))
+                .bind(json!([UNFINISHED]).to_string())
+                .execute(pool)
+                .await
+                .map_err(failure)?;
+        }
         let mut sessions = unstored_audio();
         let retrying = &mut sessions.entry(id.to_string()).or_default().retrying;
         if captures == 0 {
@@ -290,6 +308,7 @@ pub(super) fn release(
         }
         let stored = stored.and_then(|stored| serde_json::from_str::<Vec<String>>(&stored).ok());
         retrying.extend(stored.unwrap_or_default());
+        retrying.insert(UNFINISHED.to_owned());
         Ok(Some(Retry::Capture))
     })?;
     if held && let Some(unstored) = sessions.get_mut(session.0.as_ref()) {
@@ -392,6 +411,18 @@ mod tests {
         retry_interrupted(&session);
         hold(&runtime, &session);
         assert!(waiting(&runtime, &session).await.unwrap());
+
+        release(&runtime, &session)
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert!(!waiting(&runtime, &session).await.unwrap());
+        forget(&session);
+        assert!(
+            waiting(&runtime, &session).await.unwrap(),
+            "a Retry that the app quit during must wait to be pressed again"
+        );
         runtime.shutdown().await.unwrap();
     }
 }

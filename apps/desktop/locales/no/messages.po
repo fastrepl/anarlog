@@ -8712,6 +8712,11 @@ msgstr "Den dikterte teksten er tom eller for lang"
 msgid "Did your meeting end?"
 msgstr "Er møtet over?"
 
+#: src/meeting/schedule/auto_stop.rs
+#: src/platform/notifications.rs
+msgid "Anarlog will stop listening in {seconds} seconds."
+msgstr "Om {seconds} sek. slutter Anarlog å lytte."
+
 #: src/product/providers.rs
 msgid "Disconnected {name} in Anarlog, but {name} didn't confirm the sign-out. You can remove Anarlog in {name} Settings."
 msgstr "{name} er koblet fra i Anarlog, men {name} bekreftet ikke avloggingen. Du kan fjerne Anarlog i innstillingene for {name}."
@@ -10155,6 +10160,12 @@ msgstr "Svaret fra leverandøren ble blokkert eller avkortet."
 msgid "Provider returned an unexpected tool call."
 msgstr "Leverandøren returnerte et uventet verktøykall."
 
+msgid "Provider returned HTTP {status}."
+msgstr "Leverandøren returnerte en feil (HTTP {status})."
+
+msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
+msgstr "Leverandøren returnerte en feil (HTTP {status}). Koble til {provider} på nytt i Innstillinger → Intelligens."
+
 #: src/product/providers.rs
 msgid "Provider saved. API keys are stored in the system keyring."
 msgstr "Leverandøren er lagret. API-nøkler lagres i systemets nøkkelring."
@@ -10672,6 +10683,86 @@ msgstr "Fjern malen fra favoritter"
 #: src/workspace/icon_picker.rs
 msgid "Choose custom color"
 msgstr "Velg egen farge"
+
+#: src/workspace/format_examples.rs
+msgid "Improve summary format"
+msgstr "Forbedre sammendragsformatet"
+
+#: src/workspace/format_examples.rs
+msgid "Attach up to three past summaries you like. Anarlog will learn how you prefer meeting notes to be structured and written."
+msgstr "Legg ved opptil tre tidligere sammendrag du liker. Anarlog lærer hvordan du vil at møtenotater skal være bygd opp og skrevet."
+
+#: src/workspace/format_examples.rs
+msgid "Improve format sends these examples to {provider}, the provider you use for summaries. Model: {model}."
+msgstr "Når du klikker på Forbedre format, sendes disse eksemplene til {provider}, leverandøren du bruker til sammendrag. Modell: {model}."
+
+#: src/workspace/format_examples.rs
+msgid "Examples are not added to your notes or templates."
+msgstr "Eksemplene legges ikke til i notatene eller malene dine."
+
+#: src/workspace/format_examples.rs
+msgid "Choose an AI model before generating a format."
+msgstr "Velg en AI-modell før du genererer et format."
+
+#: src/workspace/format_examples.rs
+msgid "Example summary {number}"
+msgstr "Eksempelsammendrag {number}"
+
+#: src/workspace/format_examples.rs
+msgid "Remove example {number}"
+msgstr "Fjern eksempel {number}"
+
+#: src/workspace/format_examples.rs
+msgid "Paste a past summary you like..."
+msgstr "Lim inn et tidligere sammendrag du liker..."
+
+#: src/workspace/format_examples.rs
+msgid "Add example"
+msgstr "Legg til eksempel"
+
+#: src/workspace/format_examples.rs
+msgid "Attach Markdown or text"
+msgstr "Legg ved Markdown eller tekst"
+
+#: src/workspace/format_examples.rs
+msgid "Improve format"
+msgstr "Forbedre format"
+
+#: src/workspace/format_examples.rs
+msgid "You can use up to three example summaries."
+msgstr "Du kan bruke opptil tre eksempelsammendrag."
+
+#: src/workspace/format_examples.rs
+msgid "Examples must be Markdown or plain text files."
+msgstr "Eksemplene må være Markdown-filer eller rene tekstfiler."
+
+#: src/workspace/format_examples.rs
+msgid "Each example must be 12,000 characters or fewer."
+msgstr "Hvert eksempel kan ha maksimalt 12 000 tegn."
+
+#: src/workspace/format_examples.rs
+msgid "Could not read any text in that file."
+msgstr "Kunne ikke lese noen tekst i filen."
+
+#: src/workspace/format_examples.rs
+msgid "The model did not return a usable format. Try again."
+msgstr "Modellen returnerte ikke et brukbart format. Prøv igjen."
+
+#: src/workspace/format_examples.rs
+msgid "Improving the format took too long. Try again."
+msgstr "Det tok for lang tid å forbedre formatet. Prøv igjen."
+
+#: src/workspace/format_examples.rs
+msgid "Your summary provider or model changed. Check where your examples will go, then try again."
+msgstr "Leverandøren eller modellen for sammendrag er endret. Sjekk hvor eksemplene dine sendes, og prøv igjen."
+
+#: src/workspace/templates_view.rs
+msgid "New format from your examples. It is not used until you save it."
+msgstr "Nytt format basert på eksemplene dine. Det brukes ikke før du lagrer det."
+
+#: src/workspace/templates_view.rs
+msgid "Restore previous format"
+msgstr "Gjenopprett forrige format"
 
 msgid "Stop recording and finish saving before closing the window."
 msgstr "Stopp opptaket og vent til lagringen er ferdig før du lukker vinduet."

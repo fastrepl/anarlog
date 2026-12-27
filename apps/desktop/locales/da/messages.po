@@ -8515,6 +8515,11 @@ msgstr "Den dikterede tekst er tom eller for lang"
 msgid "Did your meeting end?"
 msgstr "Er dit møde slut?"
 
+#: src/meeting/schedule/auto_stop.rs
+#: src/platform/notifications.rs
+msgid "Anarlog will stop listening in {seconds} seconds."
+msgstr "Om {seconds} sek. holder Anarlog op med at lytte."
+
 #: src/product/providers.rs
 msgid "Disconnected {name} in Anarlog, but {name} didn't confirm the sign-out. You can remove Anarlog in {name} Settings."
 msgstr "Forbindelsen til {name} er afbrudt i Anarlog, men {name} bekræftede ikke, at du blev logget ud. Du kan fjerne Anarlog i indstillingerne for {name}."
@@ -9827,6 +9832,12 @@ msgstr "Udbyderens svar blev blokeret eller afkortet."
 msgid "Provider returned an unexpected tool call."
 msgstr "Udbyderen returnerede et uventet værktøjskald."
 
+msgid "Provider returned HTTP {status}."
+msgstr "Udbyderen returnerede en fejl (HTTP {status})."
+
+msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
+msgstr "Udbyderen returnerede en fejl (HTTP {status}). Tilslut {provider} igen i Indstillinger → Intelligens."
+
 #: src/product/providers.rs
 msgid "Provider saved. API keys are stored in the system keyring."
 msgstr "Udbyderen er gemt. API-nøgler opbevares i systemets nøglering."
@@ -10291,6 +10302,86 @@ msgstr "Fjern skabelonen fra favoritter"
 #: src/workspace/icon_picker.rs
 msgid "Choose custom color"
 msgstr "Vælg egen farve"
+
+#: src/workspace/format_examples.rs
+msgid "Improve summary format"
+msgstr "Forbedr opsummeringsformatet"
+
+#: src/workspace/format_examples.rs
+msgid "Attach up to three past summaries you like. Anarlog will learn how you prefer meeting notes to be structured and written."
+msgstr "Vedhæft op til tre tidligere opsummeringer, du kan lide. Anarlog lærer, hvordan du foretrækker, at mødenoter struktureres og skrives."
+
+#: src/workspace/format_examples.rs
+msgid "Improve format sends these examples to {provider}, the provider you use for summaries. Model: {model}."
+msgstr "Når du klikker på Forbedr format, sendes disse eksempler til {provider}, som er den udbyder, du bruger til opsummeringer. Model: {model}."
+
+#: src/workspace/format_examples.rs
+msgid "Examples are not added to your notes or templates."
+msgstr "Eksemplerne føjes ikke til dine noter eller skabeloner."
+
+#: src/workspace/format_examples.rs
+msgid "Choose an AI model before generating a format."
+msgstr "Vælg en AI-model, før du genererer et format."
+
+#: src/workspace/format_examples.rs
+msgid "Example summary {number}"
+msgstr "Eksempelopsummering {number}"
+
+#: src/workspace/format_examples.rs
+msgid "Remove example {number}"
+msgstr "Fjern eksempel {number}"
+
+#: src/workspace/format_examples.rs
+msgid "Paste a past summary you like..."
+msgstr "Indsæt en tidligere opsummering, du kan lide..."
+
+#: src/workspace/format_examples.rs
+msgid "Add example"
+msgstr "Tilføj eksempel"
+
+#: src/workspace/format_examples.rs
+msgid "Attach Markdown or text"
+msgstr "Vedhæft Markdown eller tekst"
+
+#: src/workspace/format_examples.rs
+msgid "Improve format"
+msgstr "Forbedr format"
+
+#: src/workspace/format_examples.rs
+msgid "You can use up to three example summaries."
+msgstr "Du kan højst bruge tre eksempelopsummeringer."
+
+#: src/workspace/format_examples.rs
+msgid "Examples must be Markdown or plain text files."
+msgstr "Eksempler skal være Markdown-filer eller almindelige tekstfiler."
+
+#: src/workspace/format_examples.rs
+msgid "Each example must be 12,000 characters or fewer."
+msgstr "Hvert eksempel må højst være på 12.000 tegn."
+
+#: src/workspace/format_examples.rs
+msgid "Could not read any text in that file."
+msgstr "Der kunne ikke læses nogen tekst i filen."
+
+#: src/workspace/format_examples.rs
+msgid "The model did not return a usable format. Try again."
+msgstr "Modellen returnerede ikke et brugbart format. Prøv igen."
+
+#: src/workspace/format_examples.rs
+msgid "Improving the format took too long. Try again."
+msgstr "Det tog for lang tid at forbedre formatet. Prøv igen."
+
+#: src/workspace/format_examples.rs
+msgid "Your summary provider or model changed. Check where your examples will go, then try again."
+msgstr "Din udbyder eller model til opsummeringer er ændret. Tjek, hvor dine eksempler sendes hen, og prøv så igen."
+
+#: src/workspace/templates_view.rs
+msgid "New format from your examples. It is not used until you save it."
+msgstr "Nyt format ud fra dine eksempler. Det bliver ikke brugt, før du gemmer det."
+
+#: src/workspace/templates_view.rs
+msgid "Restore previous format"
+msgstr "Gendan forrige format"
 
 msgid "Stop recording and finish saving before closing the window."
 msgstr "Stop optagelsen, og vent, til alt er gemt, før du lukker vinduet."

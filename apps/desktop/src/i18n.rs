@@ -448,6 +448,9 @@ pub const INTEGRATION_SIGN_IN_TIMED_OUT: &str = "{name} sign-in timed out. Try a
 pub const NOTE_FOLDER_UNAVAILABLE: &str = "Note folder is unavailable: {error}";
 pub const NATIVE_STARTUP_TIMED_OUT: &str = "native services did not start within {seconds} seconds";
 pub const CLOUD_API_REQUEST_FAILED: &str = "Cloud API request failed ({status}).";
+pub const PROVIDER_REQUEST_FAILED: &str = "Provider returned HTTP {status}.";
+pub const PROVIDER_RECONNECT_NEEDED: &str =
+    "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence.";
 
 const MESSAGE_TEMPLATES: &[&str] = &[
     "The update failed to install: {reason} Run `sudo apt update`, then try the update again.",
@@ -495,6 +498,8 @@ const MESSAGE_TEMPLATES: &[&str] = &[
     NOTE_FOLDER_UNAVAILABLE,
     NATIVE_STARTUP_TIMED_OUT,
     CLOUD_API_REQUEST_FAILED,
+    PROVIDER_REQUEST_FAILED,
+    PROVIDER_RECONNECT_NEEDED,
     "{provider} transcription timed out after {seconds} seconds.",
     "Local transcription supports at most {max} audio channels; the recording declares {count}.",
     desktop_runtime::PROFILE_IN_USE,
@@ -1136,6 +1141,20 @@ mod tests {
             service_error_for("en", &known),
             ("This note is already recording.".to_owned(), "en")
         );
+        for (message, expected) in [
+            (
+                "Provider returned HTTP 400.",
+                "제공업체에서 오류를 반환했어요(HTTP 400).",
+            ),
+            (
+                "Provider returned HTTP 401. Reconnect ChatGPT in Settings → Intelligence.",
+                "제공업체에서 오류를 반환했어요(HTTP 401). 설정 → AI에서 ChatGPT에 다시 연결하세요.",
+            ),
+        ] {
+            let error = ServiceError::Failed(message.into());
+            assert_eq!(service_error_for("ko", &error), (expected.to_owned(), "ko"));
+            assert_eq!(service_error_for("en", &error).0, message);
+        }
         let raw = ServiceError::Failed("provider error: HTTP 502".into());
         assert_eq!(
             service_error_for("ko", &raw),

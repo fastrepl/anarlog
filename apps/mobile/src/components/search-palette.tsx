@@ -1,26 +1,23 @@
 import { useRef, useState } from "react";
 import {
   FlatList,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
   Pressable,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from "react-native";
-import { GestureHandlerRootView } from "react-native-gesture-handler";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAuth } from "@/auth/context";
 import { SessionCard, type SessionActions } from "@/components/session-card";
-import { GlassSurface } from "@/components/ui/glass-surface";
+import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { NativeIcon } from "@/components/ui/native-icon";
+import { PanelModal } from "@/components/ui/panel-modal";
 import {
   ControlSize,
   CornerCurve,
+  MonoFont,
   Radius,
   Spacing,
   Typography,
@@ -32,6 +29,8 @@ import type { TimelineSession } from "@/data/timeline";
 import { captureAnalytics } from "@/lib/analytics";
 import { useMountEffect } from "@/lib/use-mount-effect";
 import { createStyleHook, useColors } from "@/settings/theme-provider";
+
+const CANCEL_MAX_SCALE = 1.3;
 
 type PaletteRow =
   | { key: string; type: "heading"; label: string; separator: boolean }
@@ -65,7 +64,6 @@ export function SearchPalette({
 }) {
   const styles = useStyles();
   const Colors = useColors();
-  const insets = useSafeAreaInsets();
   const sidebarPreferences = useSidebarItemPreferences();
   const [query, setQuery] = useState("");
   const [settledQuery, setSettledQuery] = useState("");
@@ -131,213 +129,164 @@ export function SearchPalette({
   };
 
   return (
-    <Modal
-      transparent
-      visible
-      onRequestClose={onClose}
+    <PanelModal
+      header={
+        <View style={styles.searchBar}>
+          <NativeIcon name="search" size={16} color={Colors.muted} />
+          <TextInput
+            ref={inputRef}
+            accessibilityLabel="Search meetings"
+            autoCapitalize="none"
+            autoCorrect={false}
+            onChangeText={handleSearchChange}
+            placeholder="Search meetings"
+            placeholderTextColor={Colors.muted}
+            returnKeyType="search"
+            style={styles.input}
+            value={query}
+          />
+          {query !== "" && (
+            <IconButton
+              accessibilityLabel="Clear search"
+              icon="close"
+              iconSize={16}
+              onPress={() => {
+                handleSearchChange("");
+                inputRef.current?.focus();
+              }}
+              tone="muted"
+            />
+          )}
+          <Button
+            label="Cancel"
+            maxFontSizeMultiplier={CANCEL_MAX_SCALE}
+            onPress={onClose}
+            style={styles.cancel}
+            variant="ghost"
+          />
+        </View>
+      }
+      onClose={onClose}
       onShow={() => inputRef.current?.focus()}
-      statusBarTranslucent
-      navigationBarTranslucent
+      placement="top"
     >
-      <GestureHandlerRootView style={styles.root}>
-        <Pressable
-          accessible={false}
-          onPress={onClose}
-          style={styles.backdrop}
-        />
-        <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : "height"}
-          pointerEvents="box-none"
-          style={styles.keyboard}
-        >
-          <View
-            pointerEvents="box-none"
-            style={[
-              styles.overlay,
-              {
-                paddingTop: insets.top + Spacing.md,
-                paddingBottom: insets.bottom + Spacing.md,
-              },
-            ]}
-          >
-            <GlassSurface
-              accessibilityViewIsModal
-              onAccessibilityEscape={onClose}
-              radius={Radius.panel}
-              style={styles.palette}
-            >
-              <View style={styles.searchBar}>
-                <NativeIcon name="search" size={16} color={Colors.muted} />
-                <TextInput
-                  ref={inputRef}
-                  accessibilityLabel="Search meetings"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  onChangeText={handleSearchChange}
-                  placeholder="Search meetings"
-                  placeholderTextColor={Colors.muted}
-                  returnKeyType="search"
-                  style={styles.input}
-                  value={query}
-                />
-                {query !== "" && (
-                  <IconButton
-                    accessibilityLabel="Clear search"
-                    icon="close"
-                    iconSize={16}
-                    onPress={() => {
-                      handleSearchChange("");
-                      inputRef.current?.focus();
-                    }}
-                    tone="muted"
-                  />
-                )}
-              </View>
-              {settledQuery !== "" &&
-                settledQuery === query.trim() &&
-                !search.error &&
-                !search.isLoading && (
-                  <SearchAnalytics
-                    key={settledQuery}
-                    resultCount={search.results.length}
-                  />
-                )}
-              <FlatList
-                data={rows}
-                keyExtractor={(row) => row.key}
-                keyboardShouldPersistTaps="handled"
-                keyboardDismissMode="on-drag"
-                style={styles.results}
-                contentContainerStyle={styles.resultContent}
-                ListFooterComponent={
-                  hasMore ? (
-                    <Text style={styles.empty}>
-                      {hasQuery
-                        ? "Showing the first 50 matches. Narrow your search to find more."
-                        : "Search to find older notes."}
-                    </Text>
-                  ) : null
+      {settledQuery !== "" &&
+        settledQuery === query.trim() &&
+        !search.error &&
+        !search.isLoading && (
+          <SearchAnalytics
+            key={settledQuery}
+            resultCount={search.results.length}
+          />
+        )}
+      <FlatList
+        data={rows}
+        keyExtractor={(row) => row.key}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        style={styles.results}
+        contentContainerStyle={styles.resultContent}
+        ListFooterComponent={
+          hasMore ? (
+            <Text style={styles.empty}>
+              {hasQuery
+                ? "Showing the first 50 matches. Narrow your search to find more."
+                : "Search to find older notes."}
+            </Text>
+          ) : null
+        }
+        ListEmptyComponent={
+          hasQuery ? (
+            <Text style={styles.empty} accessibilityLiveRegion="polite">
+              {!isSettled || search.isLoading
+                ? "Searching…"
+                : search.error
+                  ? "Couldn't search"
+                  : "No matches"}
+            </Text>
+          ) : null
+        }
+        renderItem={({ item }) => {
+          if (item.type === "heading") {
+            return (
+              <Text
+                accessibilityLabel={item.label}
+                accessibilityRole="header"
+                style={[styles.heading, item.separator && styles.separator]}
+              >
+                {item.label}
+              </Text>
+            );
+          }
+          if (item.type === "page") {
+            return (
+              <Pressable
+                accessibilityLabel={item.label}
+                accessibilityRole="button"
+                onPress={onOpenSettings}
+                style={({ pressed }) => [
+                  styles.page,
+                  pressed && styles.pagePressed,
+                ]}
+              >
+                <NativeIcon name="settings" size={16} color={Colors.muted} />
+                <Text style={styles.pageLabel} numberOfLines={1}>
+                  {item.label}
+                </Text>
+              </Pressable>
+            );
+          }
+          return (
+            <SessionCard
+              session={item.session}
+              showFolder={sidebarPreferences.showFolder}
+              showTags={sidebarPreferences.showTags}
+              onPress={() => {
+                if (hasQuery) {
+                  captureAnalytics("search_result_opened", {
+                    entry_point: "mobile_home",
+                    result_type: "session",
+                  });
                 }
-                ListEmptyComponent={
-                  hasQuery ? (
-                    <Text style={styles.empty} accessibilityLiveRegion="polite">
-                      {!isSettled || search.isLoading
-                        ? "Searching…"
-                        : search.error
-                          ? "Couldn't search"
-                          : "No matches"}
-                    </Text>
-                  ) : null
-                }
-                renderItem={({ item }) => {
-                  if (item.type === "heading") {
-                    return (
-                      <Text
-                        accessibilityRole="header"
-                        style={[
-                          styles.heading,
-                          item.separator && styles.separator,
-                        ]}
-                      >
-                        {item.label}
-                      </Text>
-                    );
-                  }
-                  if (item.type === "page") {
-                    return (
-                      <Pressable
-                        accessibilityLabel={item.label}
-                        accessibilityRole="button"
-                        onPress={onOpenSettings}
-                        style={({ pressed }) => [
-                          styles.page,
-                          pressed && styles.pagePressed,
-                        ]}
-                      >
-                        <NativeIcon
-                          name="settings"
-                          size={16}
-                          color={Colors.muted}
-                        />
-                        <Text style={styles.pageLabel} numberOfLines={1}>
-                          {item.label}
-                        </Text>
-                      </Pressable>
-                    );
-                  }
-                  return (
-                    <SessionCard
-                      session={item.session}
-                      showFolder={sidebarPreferences.showFolder}
-                      showTags={sidebarPreferences.showTags}
-                      onPress={() => {
-                        if (hasQuery) {
-                          captureAnalytics("search_result_opened", {
-                            entry_point: "mobile_home",
-                            result_type: "session",
-                          });
-                        }
-                        onOpenSession(item.session);
-                      }}
-                      actions={{
-                        rename: () => onSessionAction(item.session, "rename"),
-                        moveToFolder: () =>
-                          onSessionAction(item.session, "moveToFolder"),
-                        delete: () => onSessionAction(item.session, "delete"),
-                      }}
-                      plain
-                    />
-                  );
-                }}
-              />
-            </GlassSurface>
-          </View>
-        </KeyboardAvoidingView>
-      </GestureHandlerRootView>
-    </Modal>
+                onOpenSession(item.session);
+              }}
+              actions={{
+                rename: () => onSessionAction(item.session, "rename"),
+                moveToFolder: () =>
+                  onSessionAction(item.session, "moveToFolder"),
+                delete: () => onSessionAction(item.session, "delete"),
+              }}
+              plain
+            />
+          );
+        }}
+      />
+    </PanelModal>
   );
 }
 
 const useStyles = createStyleHook((Colors) => ({
-  backdrop: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: Colors.scrim,
-  },
-  overlay: {
-    flex: 1,
-    paddingHorizontal: Spacing.md,
-  },
-  root: {
-    flex: 1,
-  },
-  keyboard: {
-    flex: 1,
-  },
-  palette: {
-    width: "100%",
-    maxWidth: 560,
-    maxHeight: "100%",
-    alignSelf: "center",
-    flexShrink: 1,
-    overflow: "hidden",
-  },
   searchBar: {
     flexDirection: "row",
     alignItems: "center",
     paddingLeft: Spacing.sm + Spacing.compact,
-    paddingRight: Spacing.sm,
-    paddingVertical: Spacing.sm,
+    paddingRight: Spacing.xs,
+    paddingVertical: Spacing.xs,
     gap: Spacing.sm,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: Colors.border,
   },
   input: {
     flex: 1,
+    minWidth: 0,
     minHeight: 44,
     padding: 0,
     ...Typography.body,
     lineHeight: undefined,
     color: Colors.ink,
+  },
+  cancel: {
+    paddingHorizontal: Spacing.sm,
   },
   results: {
     flexGrow: 0,
@@ -350,7 +299,11 @@ const useStyles = createStyleHook((Colors) => ({
   heading: {
     paddingHorizontal: Spacing.compact,
     paddingVertical: Spacing.xs,
-    ...Typography.groupLabel,
+    ...Typography.caption,
+    fontFamily: MonoFont,
+    fontWeight: "500",
+    letterSpacing: 0.6,
+    textTransform: "uppercase",
     color: Colors.muted,
   },
   separator: {

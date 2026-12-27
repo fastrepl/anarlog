@@ -21,12 +21,32 @@ Linear project: https://linear.app/fastrepl-inc/project/anarlog-mobile-3ccc6cca3
 - Pinned bottom: large "Start listening" pill in desktop's gold Record fill with a microphone icon, the same in light and dark. The list fades out beneath it. Starts a new session and opens the note screen in listening mode.
 - Empty: "No meetings yet" with a line pointing at Start listening. A failed load shows Retry in the same place.
 
+## Search and rename
+
+- One solid panel in desktop's search and dialog style, with no glass: Search hangs from the top of the screen, and Rename note sits above the keyboard. Pull the handle or the header down to close, or use Cancel, a tap outside, or Android back.
+- Search: the field with Clear and Cancel, monospaced uppercase group headings, and the same rows as Home. Clear empties the query and keeps the keyboard.
+- Rename: a centered Geist Mono title, a pill field that darkens its border when focused, then Cancel (outline) and Rename (filled) side by side. Pulling down springs back while the title has unsaved edits or is saving.
+
 ## Note — session detail (`note.svg`)
 
 - Header: flat muted back arrow (left) and overflow menu (right). Below them, desktop's large editable title, which wraps up to three lines, then the note body.
 - While listening, a panel in desktop's dock style sits above the tabs, where Start listening was: gold while getting ready, red with moving bars and elapsed time while recording, plain while saving or when something needs attention. Only its button acts, so a stray tap can't stop a recording. With reduced motion a microphone replaces the bars.
 - With the keyboard open, the editor controls sit on top of it in desktop's format bar style.
 - Note controls draw no glass of their own; the tab bar, sheets, menus and prompts stay native.
+
+## Settings
+
+- Follows desktop Settings: a Geist Mono page title on the left under a flat muted back arrow, semibold section titles, and rounded groups with full-width dividers. Pages scroll under the title.
+- The first screen lists pages in desktop's sidebar order under its monospaced uppercase group labels. The account row comes first with the avatar and email, unlabeled like desktop's identity row.
+- Android draws desktop's outlined groups. iOS keeps the native grouped form, filled with the muted surface because SwiftUI rows can't take an outline, and the first screen matches it.
+- The Action Button guide, opened from Home or Recording, uses the same title and groups. Its steps are one group, with the illustration above and Done pinned at the bottom.
+- The Android Pro page uses the same title and one group, scrolling above the pinned View plans button. iOS opens Account instead.
+- Switches, pickers, alerts, the keyboard and swipe back stay native, in desktop's neutral colors. A switch acts only on its own control, as on desktop's privacy page.
+
+## App lock
+
+- Follows desktop's lock screen: a lock in a muted circle, a Geist Mono title and one filled Unlock button, centered on the app's background. It scrolls when large text needs more room.
+- The Face ID, fingerprint and passcode prompt stays native and opens only after a tap on Unlock.
 
 ## Direction
 

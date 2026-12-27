@@ -7757,6 +7757,11 @@ msgstr "Gloymdi tú at taka upp?"
 msgid "Did your meeting end?"
 msgstr "Er fundurin liðugur?"
 
+#: src/meeting/schedule/auto_stop.rs
+#: src/platform/notifications.rs
+msgid "Anarlog will stop listening in {seconds} seconds."
+msgstr "Um {seconds} sek. heldur Anarlog uppat at lurta."
+
 #: src/product/cloud/note_homes_view.rs
 msgid "Disabled or removed calendar"
 msgstr "Kalendari, sum er sligin frá ella tikin burtur"
@@ -9502,6 +9507,12 @@ msgstr "Svarið frá veitaranum varð forðað ella stýtt."
 msgid "Provider returned an unexpected tool call."
 msgstr "Veitarin sendi eitt óvæntað amboðskall."
 
+msgid "Provider returned HTTP {status}."
+msgstr "Veitarin gav ein feil aftur (HTTP {status})."
+
+msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
+msgstr "Veitarin gav ein feil aftur (HTTP {status}). Sambind {provider} umaftur í Innstillingar → Vitlíki."
+
 #: src/product/providers.rs
 msgid "Provider saved. API keys are stored in the system keyring."
 msgstr "Veitarin er goymdur. API-lyklar verða goymdir í lyklaringinum hjá kervinum."
@@ -10193,6 +10204,86 @@ msgstr "Tak skabilónina úr yndislistanum"
 #: src/workspace/icon_picker.rs
 msgid "Choose custom color"
 msgstr "Vel egnan lit"
+
+#: src/workspace/format_examples.rs
+msgid "Improve summary format"
+msgstr "Betra um sniðið til samandrátt"
+
+#: src/workspace/format_examples.rs
+msgid "Attach up to three past summaries you like. Anarlog will learn how you prefer meeting notes to be structured and written."
+msgstr "Legg upp til tríggjar fyrri samandrættir við, sum tær dámar. Anarlog lærir, hvussu tú vilt hava fundarnotat bygd upp og skrivað."
+
+#: src/workspace/format_examples.rs
+msgid "Improve format sends these examples to {provider}, the provider you use for summaries. Model: {model}."
+msgstr "Tá tú trýstir á Betra um snið, verða hesi dømi send til {provider}, sum er veitarin, tú brúkar til samandrættir. Modell: {model}."
+
+#: src/workspace/format_examples.rs
+msgid "Examples are not added to your notes or templates."
+msgstr "Dømini verða ikki løgd afturat notatunum ella skabilónunum hjá tær."
+
+#: src/workspace/format_examples.rs
+msgid "Choose an AI model before generating a format."
+msgstr "Vel eitt vitlíkismodell, áðrenn tú ger eitt snið."
+
+#: src/workspace/format_examples.rs
+msgid "Example summary {number}"
+msgstr "Dømi um samandrátt {number}"
+
+#: src/workspace/format_examples.rs
+msgid "Remove example {number}"
+msgstr "Tak dømi {number} burtur"
+
+#: src/workspace/format_examples.rs
+msgid "Paste a past summary you like..."
+msgstr "Set ein fyrri samandrátt inn, sum tær dámar..."
+
+#: src/workspace/format_examples.rs
+msgid "Add example"
+msgstr "Legg dømi afturat"
+
+#: src/workspace/format_examples.rs
+msgid "Attach Markdown or text"
+msgstr "Viðfest Markdown ella tekst"
+
+#: src/workspace/format_examples.rs
+msgid "Improve format"
+msgstr "Betra um snið"
+
+#: src/workspace/format_examples.rs
+msgid "You can use up to three example summaries."
+msgstr "Tú kanst í mesta lagi brúka tríggjar samandrættir sum dømi."
+
+#: src/workspace/format_examples.rs
+msgid "Examples must be Markdown or plain text files."
+msgstr "Dømi skulu vera Markdown-fílur ella vanligar tekstfílur."
+
+#: src/workspace/format_examples.rs
+msgid "Each example must be 12,000 characters or fewer."
+msgstr "Hvørt dømi kann í mesta lagi vera 12.000 tekn."
+
+#: src/workspace/format_examples.rs
+msgid "Could not read any text in that file."
+msgstr "Tað bar ikki til at lesa nakran tekst í fíluni."
+
+#: src/workspace/format_examples.rs
+msgid "The model did not return a usable format. Try again."
+msgstr "Modellið gav ikki eitt nýtiligt snið aftur. Royn aftur."
+
+#: src/workspace/format_examples.rs
+msgid "Improving the format took too long. Try again."
+msgstr "Tað tók ov langa tíð at betra um sniðið. Royn aftur."
+
+#: src/workspace/format_examples.rs
+msgid "Your summary provider or model changed. Check where your examples will go, then try again."
+msgstr "Veitarin ella modellið, tú brúkar til samandrættir, er broytt. Kanna, hvar dømini verða send, og royn so aftur."
+
+#: src/workspace/templates_view.rs
+msgid "New format from your examples. It is not used until you save it."
+msgstr "Nýtt snið úr dømunum hjá tær. Tað verður ikki brúkt, fyrr enn tú goymir tað."
+
+#: src/workspace/templates_view.rs
+msgid "Restore previous format"
+msgstr "Endurstovna undanfarna snið"
 
 #: src/application/lifecycle.rs
 msgid "Stop and Quit"

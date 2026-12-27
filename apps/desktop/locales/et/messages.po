@@ -9430,6 +9430,12 @@ msgstr "Teenusepakkuja vastus blokeeriti või kärbiti."
 msgid "Provider returned an unexpected tool call."
 msgstr "Teenusepakkuja tagastas ootamatu tööriistakutse."
 
+msgid "Provider returned HTTP {status}."
+msgstr "Teenusepakkuja tagastas tõrke (HTTP {status})."
+
+msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
+msgstr "Teenusepakkuja tagastas tõrke (HTTP {status}). Ühendage {provider} uuesti jaotises Seaded → Tehisaru."
+
 #: src/product/providers.rs
 msgid "Provider saved. API keys are stored in the system keyring."
 msgstr "Teenusepakkuja on salvestatud. API-võtmeid hoitakse süsteemi võtmehoidlas."
@@ -10106,6 +10112,86 @@ msgstr "Eemalda mall lemmikutest"
 #: src/workspace/icon_picker.rs
 msgid "Choose custom color"
 msgstr "Vali oma värv"
+
+#: src/workspace/format_examples.rs
+msgid "Improve summary format"
+msgstr "Täiusta kokkuvõtte vormingut"
+
+#: src/workspace/format_examples.rs
+msgid "Attach up to three past summaries you like. Anarlog will learn how you prefer meeting notes to be structured and written."
+msgstr "Lisage kuni kolm varasemat kokkuvõtet, mis teile meeldivad. Anarlog õpib, millise ülesehituse ja stiiliga koosolekumärkmeid eelistate."
+
+#: src/workspace/format_examples.rs
+msgid "Improve format sends these examples to {provider}, the provider you use for summaries. Model: {model}."
+msgstr "Kui klõpsate nuppu Täiusta vormingut, saadetakse need näited teenusepakkujale {provider}, mida kasutate kokkuvõtete jaoks. Mudel: {model}."
+
+#: src/workspace/format_examples.rs
+msgid "Examples are not added to your notes or templates."
+msgstr "Näiteid ei lisata teie märkmetesse ega mallidesse."
+
+#: src/workspace/format_examples.rs
+msgid "Choose an AI model before generating a format."
+msgstr "Enne vormingu loomist valige tehisarumudel."
+
+#: src/workspace/format_examples.rs
+msgid "Example summary {number}"
+msgstr "Näidiskokkuvõte {number}"
+
+#: src/workspace/format_examples.rs
+msgid "Remove example {number}"
+msgstr "Eemalda näide {number}"
+
+#: src/workspace/format_examples.rs
+msgid "Paste a past summary you like..."
+msgstr "Kleepige varasem kokkuvõte, mis teile meeldib..."
+
+#: src/workspace/format_examples.rs
+msgid "Add example"
+msgstr "Lisa näide"
+
+#: src/workspace/format_examples.rs
+msgid "Attach Markdown or text"
+msgstr "Manusta Markdown või tekst"
+
+#: src/workspace/format_examples.rs
+msgid "Improve format"
+msgstr "Täiusta vormingut"
+
+#: src/workspace/format_examples.rs
+msgid "You can use up to three example summaries."
+msgstr "Saate kasutada kuni kolme näidiskokkuvõtet."
+
+#: src/workspace/format_examples.rs
+msgid "Examples must be Markdown or plain text files."
+msgstr "Näited peavad olema Markdowni või lihtteksti failid."
+
+#: src/workspace/format_examples.rs
+msgid "Each example must be 12,000 characters or fewer."
+msgstr "Iga näide võib olla kuni 12 000 märki pikk."
+
+#: src/workspace/format_examples.rs
+msgid "Could not read any text in that file."
+msgstr "Sellest failist ei saanud teksti lugeda."
+
+#: src/workspace/format_examples.rs
+msgid "The model did not return a usable format. Try again."
+msgstr "Mudel ei tagastanud kasutatavat vormingut. Proovige uuesti."
+
+#: src/workspace/format_examples.rs
+msgid "Improving the format took too long. Try again."
+msgstr "Vormingu täiustamine võttis liiga kaua aega. Proovige uuesti."
+
+#: src/workspace/format_examples.rs
+msgid "Your summary provider or model changed. Check where your examples will go, then try again."
+msgstr "Teie kokkuvõtete teenusepakkuja või mudel muutus. Kontrollige, kuhu näited saadetakse, ja proovige siis uuesti."
+
+#: src/workspace/templates_view.rs
+msgid "New format from your examples. It is not used until you save it."
+msgstr "Uus vorming teie näidete põhjal. Seda ei kasutata enne, kui selle salvestate."
+
+#: src/workspace/templates_view.rs
+msgid "Restore previous format"
+msgstr "Taasta eelmine vorming"
 
 #: src/application/lifecycle.rs
 msgid "Stop and Quit"

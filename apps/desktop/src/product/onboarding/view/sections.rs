@@ -22,7 +22,7 @@ use crate::{
             optional_completed_title, section,
         },
     },
-    ui::theme::{Theme, radius, system_font, theme},
+    ui::theme::{Theme, is_dark, radius, system_font, theme},
     workspace::{
         calendar,
         calendar_sidebar::{self, Provider},
@@ -143,6 +143,7 @@ fn offer_card(
     colors: &Theme,
 ) -> Div {
     let amber = Hsla::from(rgb(AMBER_800));
+    let ink = Theme::light().foreground;
     div()
         .w_full()
         .max_w(px(400.))
@@ -220,7 +221,7 @@ fn offer_card(
                         .items_center()
                         .gap(px(6.))
                         .font(crate::ui::theme::heading_font())
-                        .text_color(colors.foreground)
+                        .text_color(ink)
                         .when_some(icon_path, |row, path| {
                             row.child(icon(path, 16., rgb(EMERALD_600).into()))
                         })
@@ -230,7 +231,7 @@ fn offer_card(
                     column.child(
                         text(13., 19.5)
                             .truncate()
-                            .text_color(colors.muted_foreground)
+                            .text_color(ink.opacity(0.7))
                             .child(subtitle),
                     )
                 }),
@@ -300,7 +301,7 @@ impl OnboardingView {
                             } else {
                                 text(12., 16.)
                                     .font(crate::ui::theme::heading_font())
-                                    .text_color(colors.muted_foreground.opacity(0.7))
+                                    .text_color(colors.muted_foreground)
                                     .child(heading_text.text)
                             })
                             .when(active && skippable, |row| {
@@ -1440,7 +1441,8 @@ impl OnboardingView {
 
 impl Render for OnboardingView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = theme(window);
+        let mut colors = theme(window);
+        colors.muted_foreground = rgb(if is_dark(window) { 0xb9ae9e } else { 0x6d6459 }).into();
         let muted = colors.muted_foreground;
         let description = self.final_description(&colors, cx);
         let permissions_description = (self.current == Step::Permissions).then(|| {
