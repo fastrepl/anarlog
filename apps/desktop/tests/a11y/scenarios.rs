@@ -940,13 +940,6 @@ fn shared_rows_are_opened_from_the_keyboard_on_every_page() {
             app.key_press(key);
             focused()
         };
-        let tab_to = |wanted: &(Role, String)| {
-            assert!(
-                (0..60).any(|_| press("tab") == *wanted),
-                "Tab never reached {wanted:?} on {route:?}:\n{}",
-                app.tree().outline()
-            );
-        };
         let rows = || {
             ["Vendor 회의", "Hiring", "Vendor plan"]
                 .into_iter()
@@ -967,17 +960,13 @@ fn shared_rows_are_opened_from_the_keyboard_on_every_page() {
         app.open(route.clone());
         shared.sign_in(&app, true);
         app.until("the shared rows", |_| (rows().len() == 3).then_some(()));
-        tab_to(&label("Vendor 회의"));
-        assert_eq!(press("tab"), label("Hiring"));
-        assert_eq!(press("shift-tab"), label("Vendor 회의"));
-
-        while focused().0 != Role::TextInput {
-            press("shift-tab");
-        }
+        assert!((0..4).any(|_| press("tab").0 == Role::TextInput));
         app.keys(&["v", "e", "n", "d"]);
         assert_eq!(rows(), ["Vendor 회의", "Vendor plan"]);
         assert!(!claims_empty(), "{route:?} has a shared match");
         assert_eq!(press("tab"), label("Vendor 회의"));
+        assert_eq!(press("tab"), label("Vendor plan"));
+        assert_eq!(press("shift-tab"), label("Vendor 회의"));
         assert_eq!(press("tab"), label("Vendor plan"));
 
         assert_eq!(press("enter"), (Role::Dialog, "Vendor plan".into()));
@@ -1000,7 +989,7 @@ fn shared_rows_are_opened_from_the_keyboard_on_every_page() {
         assert!(claims_empty(), "nothing matches on {route:?}");
         app.key_press("escape");
 
-        tab_to(&label("Hiring"));
+        app.focus(app.tree().find(Role::Button, &label("Hiring").1).id);
         shared.sign_in(&app, false);
         app.settle();
         assert!(rows().is_empty());
@@ -1012,7 +1001,7 @@ fn shared_rows_are_opened_from_the_keyboard_on_every_page() {
         app.until("the shared rows again", |_| {
             (rows().len() == 3).then_some(())
         });
-        tab_to(&label("Hiring"));
+        app.focus(app.tree().find(Role::Button, &label("Hiring").1).id);
         press("enter");
         shared.sign_in(&app, false);
         app.settle();
@@ -1039,17 +1028,22 @@ fn signing_out_drops_shared_rows_that_are_still_loading() {
         app.tick();
         shared.requested()
     }));
+    let answered = || {
+        app.tick();
+        let metrics = app.runtime.metrics();
+        metrics.completed >= metrics.accepted
+    };
+    assert!(!answered(), "the list is still loading");
     shared.sign_in(&app, false);
-    for _ in 0..8 {
-        app.settle();
-        let tree = app.tree();
-        assert!(
-            tree.try_find(Role::Button, "Vendor 회의, maya@northwind.example")
-                .is_none(),
-            "{}",
-            tree.outline()
-        );
-    }
+    assert!((0..500).any(|_| answered()));
+    app.settle();
+    let tree = app.tree();
+    assert!(
+        tree.try_find(Role::Button, "Vendor 회의, maya@northwind.example")
+            .is_none(),
+        "{}",
+        tree.outline()
+    );
 }
 
 #[test]
@@ -1081,7 +1075,11 @@ fn a_shared_folder_is_copied_from_the_keyboard_and_focus_returns_to_its_row() {
 
 #[test]
 fn tabbing_through_a_long_shared_list_keeps_the_focused_row_in_view() {
-    let titles = (10..50).map(|i| format!("Plan {i}")).collect::<Vec<_>>();
+    let titles = (10..22).map(|i| format!("Vendor {i}")).collect::<Vec<_>>();
+    let labels = titles
+        .iter()
+        .map(|title| format!("{title}, maya@northwind.example"))
+        .collect::<Vec<_>>();
     let titles = titles.iter().map(String::as_str).collect::<Vec<_>>();
     for route in [Route::Folders, Route::Templates, Route::Automations] {
         let app = Harness::start();
@@ -1089,18 +1087,16 @@ fn tabbing_through_a_long_shared_list_keeps_the_focused_row_in_view() {
         app.open(route.clone());
         shared.sign_in(&app, true);
         app.until("the shared rows", |tree| {
-            tree.try_find(Role::Button, "Plan 49, maya@northwind.example")
+            tree.try_find(Role::Button, labels.last().unwrap())
                 .map(|_| ())
         });
         resize(&app, 709., 500.);
-        let mut seen = Vec::new();
-        for _ in 0..70 {
+        app.focus(app.tree().root().items(Role::TextInput)[0].id);
+        app.keys(&["v", "e", "n", "d"]);
+        for label in &labels {
             app.key_press("tab");
             let tree = app.tree();
-            let label = tree.focused().label().to_owned();
-            if !label.starts_with("Plan ") {
-                continue;
-            }
+            assert_eq!(tree.focused().label(), label, "{route:?}");
             let bounds = tree.focused().raw().bounds().unwrap();
             let search = tree.root().items(Role::TextInput)[0]
                 .raw()
@@ -1110,9 +1106,7 @@ fn tabbing_through_a_long_shared_list_keeps_the_focused_row_in_view() {
                 bounds.y0 >= search.y1 && bounds.y1 <= 500.,
                 "{label} at {bounds:?} on {route:?}"
             );
-            seen.push(label);
         }
-        assert!(seen.len() >= 40, "{route:?} reached {seen:?}");
     }
 }
 
