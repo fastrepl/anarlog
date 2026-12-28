@@ -10893,13 +10893,14 @@ fn quitting_over_a_trial_dialog_waits_for_a_half_typed_contact_email_or_folder()
                     .update(cx, |root, _, cx| root.request_quit(cx))
                     .unwrap()
             });
-            app.settle();
-            app.settle();
         };
         quit();
-        assert!(!app.platform.quit.get(), "{field} was lost without a word");
+        app.until("the refused save to pause quitting", |tree| {
+            tree.outline().contains("Quit paused").then_some(())
+        });
+        assert!(!app.platform.quit.get(), "{field}");
         assert_eq!(stored_drafts(&app), UNSAVED(), "{field}");
         quit();
-        assert!(app.platform.quit.get(), "{field} blocks quitting for good");
+        app.until("the second quit", |_| app.platform.quit.get().then_some(()));
     }
 }
