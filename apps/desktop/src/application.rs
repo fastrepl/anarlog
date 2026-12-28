@@ -1836,6 +1836,7 @@ impl ApplicationView {
         if let Some(editor) = &self.editor
             && editor.read(cx).init.session_id == session_id
         {
+            editor.read(cx).resume_watch();
             self.workspace.update(cx, |workspace, cx| {
                 workspace.set_editor_content(&session_id, editor.clone().into(), cx)
             });

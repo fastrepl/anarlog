@@ -7542,6 +7542,59 @@ mod tests {
     }
 
     #[gpui::test]
+    fn returning_to_a_note_whose_updates_stopped_shows_its_latest_text(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::workspace::navigation::Route;
+
+        let fixture = open_app_with_detached_note(cx);
+        flush_editor(&fixture.main_memo, cx);
+        for statement in [
+            "ALTER TABLE session_documents RENAME TO interrupted",
+            "CREATE TABLE session_documents (unreadable)",
+            "INSERT INTO session_documents VALUES (1)",
+        ] {
+            run_sql(&fixture.runtime, statement.into());
+        }
+        wait_until(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_secs(1));
+            cx.read(|cx| fixture.main_memo.read(cx).is_watch_stopped_message())
+        });
+        for _ in 0..50 {
+            cx.executor().advance_clock(Duration::from_secs(1));
+            cx.run_until_parked();
+            run_sql(&fixture.runtime, "SELECT 1".into());
+        }
+        let body = json!({"type": "doc", "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": "Written meanwhile"}]}
+        ]});
+        for statement in [
+            "DROP TABLE session_documents".into(),
+            "ALTER TABLE interrupted RENAME TO session_documents".into(),
+            format!(
+                "UPDATE session_documents SET body = '{body}', updated_at = '2099-01-01T00:00:00.000Z' WHERE kind = 'note'"
+            ),
+        ] {
+            run_sql(&fixture.runtime, statement);
+        }
+
+        move_to(&fixture, Route::Home, cx);
+        wait_until(cx, |cx| shown(&fixture, cx).0 == Route::Home);
+        move_to(&fixture, Route::Session(fixture.session_id.clone()), cx);
+        wait_until(cx, |cx| {
+            cx.read(|cx| {
+                let memo = fixture.main_memo.read(cx);
+                !memo.is_watch_stopped_message()
+                    && memo.init.document.body.contains("Written meanwhile")
+            })
+        });
+        let reused =
+            cx.read(|cx| fixture.app_entity.read(cx).editor.as_ref() == Some(&fixture.main_memo));
+        close(fixture, cx);
+        assert!(reused);
+    }
+
+    #[gpui::test]
     fn a_save_failing_after_leaving_for_home_is_shown(cx: &mut gpui::TestAppContext) {
         fail_while_offscreen(crate::workspace::navigation::Route::Home, cx);
     }

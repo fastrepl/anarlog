@@ -16,6 +16,7 @@ use super::{
     drop::SessionDrag,
     find::FindOptions,
     menu::EditorRequest,
+    pane::{ConflictRemote, DocumentLifecycle, SyncState},
 };
 use crate::contracts::{EditorInit, LaneContext};
 use crate::test_support::wait_until;
@@ -5262,4 +5263,239 @@ fn a_draft_typed_before_its_note_was_stored_saves_only_over_that_note(cx: &mut T
         assert_eq!(row["deleted"], json!(i32::from(case == "deleted")));
         assert_eq!(texts(&editor, cx), ["Typed early"], "{case}");
     }
+}
+
+fn run_sql(fixture: &Fixture, statement: String) {
+    let reply = fixture
+        ._runtime
+        .submit(move |services| async move {
+            sqlx::raw_sql(sqlx::AssertSqlSafe(statement))
+                .execute(services.db.pool())
+                .await
+                .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+            Ok(())
+        })
+        .unwrap();
+    block_on(reply.receive()).unwrap();
+}
+
+const RESTORE_NOTES: &str =
+    "DROP TABLE session_documents; ALTER TABLE interrupted RENAME TO session_documents;";
+
+fn interrupt_reads(fixture: &Fixture) {
+    run_sql(
+        fixture,
+        "ALTER TABLE session_documents RENAME TO interrupted;
+         CREATE TABLE session_documents (unreadable);
+         INSERT INTO session_documents VALUES (1);"
+            .into(),
+    );
+}
+
+fn rewrite_note(fixture: &Fixture, table: &str, text: &str, year: u32) {
+    let body = json!({"type": "doc", "content": [paragraph(text)]});
+    run_sql(
+        fixture,
+        format!(
+            "UPDATE {table} SET body = '{body}', updated_at = '{year}-01-01T00:00:00.000Z' WHERE kind = 'note';"
+        ),
+    );
+}
+
+fn settle_as_time_passes(
+    cx: &mut VisualTestContext,
+    done: impl Fn(&mut VisualTestContext) -> bool,
+) {
+    settle(cx, |cx| {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        done(cx)
+    });
+}
+
+fn followed_note(cx: &mut TestAppContext) -> (Fixture, Entity<EditorPane>, &mut VisualTestContext) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("First")]);
+    let editor = fixture.editor.clone();
+    block_on(editor.update(cx, |editor, _| editor.flush()))
+        .unwrap()
+        .unwrap();
+    cx.update(|window, cx| window.blur(cx));
+    (fixture, editor, cx)
+}
+
+fn notice(editor: &Entity<EditorPane>, cx: &mut VisualTestContext) -> String {
+    editor.read_with(cx, |editor, _| editor.message.clone())
+}
+
+fn type_x(editor: &Entity<EditorPane>, cx: &mut VisualTestContext) {
+    editor.update_in(cx, |editor, window, cx| {
+        gpui::EntityInputHandler::replace_text_in_range(editor, None, "x", window, cx)
+    });
+}
+
+#[gpui::test]
+fn a_note_catches_up_after_its_updates_were_interrupted(cx: &mut TestAppContext) {
+    let (fixture, editor, cx) = followed_note(cx);
+
+    interrupt_reads(&fixture);
+    rewrite_note(&fixture, "interrupted", "Second", 2098);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    run_sql(&fixture, RESTORE_NOTES.into());
+    settle_as_time_passes(cx, |cx| texts(&editor, cx) == ["Second"]);
+    assert_eq!(notice(&editor, cx), "");
+
+    interrupt_reads(&fixture);
+    settle_as_time_passes(cx, |cx| !notice(&editor, cx).is_empty());
+    run_sql(&fixture, RESTORE_NOTES.into());
+    type_x(&editor, cx);
+    assert!(!notice(&editor, cx).is_empty());
+    settle_as_time_passes(cx, |cx| {
+        !editor.read_with(cx, |editor, _| editor.is_dirty()) && notice(&editor, cx).is_empty()
+    });
+    rewrite_note(&fixture, "session_documents", "Third", 2099);
+    settle(cx, |cx| texts(&editor, cx) == ["Third"]);
+}
+
+#[gpui::test]
+fn saving_alone_does_not_say_updates_are_back(cx: &mut TestAppContext) {
+    let (_fixture, editor, cx) = followed_note(cx);
+    editor.update_in(cx, |editor, window, cx| {
+        editor.handle_watch_result(Err("unreadable".into()), window, cx)
+    });
+    let stopped = notice(&editor, cx);
+    type_x(&editor, cx);
+    settle(cx, |cx| {
+        !editor.read_with(cx, |editor, _| editor.is_dirty())
+    });
+    assert_eq!(notice(&editor, cx), stopped);
+}
+
+type WatchResults =
+    futures::channel::mpsc::Receiver<Result<desktop_runtime::DocumentWatchEvent, String>>;
+
+fn unreadable_watch(
+    fixture: &Fixture,
+    editor: &Entity<EditorPane>,
+    cx: &mut VisualTestContext,
+) -> WatchResults {
+    interrupt_reads(fixture);
+    let (sender, results) = futures::channel::mpsc::channel(1);
+    cx.background_executor
+        .spawn(super::services::watch(
+            fixture._runtime.clone(),
+            editor.read_with(cx, |editor, _| editor.init.document.id.clone()),
+            Default::default(),
+            Default::default(),
+            cx.background_executor.clone(),
+            sender,
+        ))
+        .detach();
+    finish_reads(fixture, cx);
+    results
+}
+
+fn finish_reads(fixture: &Fixture, cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    run_sql(fixture, "SELECT 1;".into());
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn updates_are_said_to_stop_after_retries_at_one_two_and_four_seconds(cx: &mut TestAppContext) {
+    let (fixture, editor, cx) = followed_note(cx);
+    let mut results = unreadable_watch(&fixture, &editor, cx);
+    for delay in [1, 2, 4] {
+        assert!(results.try_recv().is_err());
+        cx.executor().advance_clock(Duration::from_secs(delay));
+        finish_reads(&fixture, cx);
+    }
+    assert!(results.try_recv().unwrap().is_err());
+
+    cx.executor().advance_clock(Duration::from_secs(3600));
+    finish_reads(&fixture, cx);
+    assert!(results.try_recv().is_err());
+}
+
+#[gpui::test]
+fn updates_are_said_to_stop_after_eight_seconds_when_a_retry_hangs(cx: &mut TestAppContext) {
+    let (fixture, editor, cx) = followed_note(cx);
+    let mut results = unreadable_watch(&fixture, &editor, cx);
+    let (release, held) = futures::channel::oneshot::channel::<()>();
+    let hold = fixture
+        ._runtime
+        .submit(move |_| async move {
+            let _ = held.await;
+            Ok(())
+        })
+        .unwrap();
+    for _ in 0..7 {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        assert!(results.try_recv().is_err());
+    }
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(results.try_recv().unwrap().is_err());
+
+    release.send(()).unwrap();
+    block_on(hold.receive()).unwrap();
+    run_sql(&fixture, RESTORE_NOTES.into());
+    let mut read = None;
+    wait_until(cx.executor(), "the note to be read again", || {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        read = results.try_recv().ok();
+        read.is_some()
+    });
+    assert!(read.unwrap().is_ok());
+}
+
+#[gpui::test]
+fn unsaved_text_stays_the_warning_when_updates_also_stop(cx: &mut TestAppContext) {
+    let (fixture, editor, cx) = followed_note(cx);
+    interrupt_reads(&fixture);
+    type_x(&editor, cx);
+    settle(cx, |cx| {
+        editor.read_with(cx, |editor, _| editor.has_failed_save())
+    });
+    let unsaved = notice(&editor, cx);
+    for _ in 0..20 {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        frame(cx);
+        finish_reads(&fixture, cx);
+    }
+    assert_eq!(notice(&editor, cx), unsaved);
+}
+
+#[gpui::test]
+fn a_conflict_that_cannot_be_loaded_stays_the_warning_when_updates_stop(cx: &mut TestAppContext) {
+    let (_fixture, editor, cx) = followed_note(cx);
+    editor.update_in(cx, |editor, window, cx| {
+        editor.lifecycle = DocumentLifecycle::Loaded(SyncState::SaveConflict {
+            generation: 1,
+            remote: ConflictRemote::LoadFailed,
+        });
+        editor.message = "Draft retained.".into();
+        editor.handle_watch_result(Err("unreadable".into()), window, cx);
+        assert_eq!(editor.message, "Draft retained.");
+    });
+}
+
+#[gpui::test]
+fn a_note_too_large_to_follow_says_its_updates_stopped(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("First")]);
+    let editor = fixture.editor.clone();
+    block_on(editor.update(cx, |editor, _| editor.flush()))
+        .unwrap()
+        .unwrap();
+    run_sql(
+        &fixture,
+        format!(
+            "UPDATE session_documents SET body = printf('%.*c', {}, 'x');",
+            desktop_runtime::MAX_DOCUMENT_BYTES
+        ),
+    );
+    settle(cx, |cx| {
+        editor.read_with(cx, |editor, _| !editor.message.is_empty())
+    });
+    assert_eq!(texts(&editor, cx), ["First"]);
 }
