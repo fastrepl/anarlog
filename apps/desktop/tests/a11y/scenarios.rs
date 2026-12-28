@@ -5081,6 +5081,198 @@ fn the_earlier_onboarding_steps_are_usable_from_the_keyboard() {
 }
 
 #[test]
+fn onboarding_reports_its_errors_and_the_actions_it_is_ignoring() {
+    use desktop_gpui::{
+        i18n,
+        product::onboarding::{OnDevice, OnboardingPreview, Permission, State, Step, TrialPhase},
+    };
+
+    let signed_in = State {
+        signed_in: true,
+        ..State::default()
+    };
+    let setup = "Couldn't set up on-device AI. Please try again.";
+    let switch = "Couldn't switch accounts. Please try again.";
+    let google = "Connect Google Calendar";
+    let outlook = "Connect Outlook";
+    let import = "Sign in to connect";
+    let choose = Some(TrialPhase::Choose { email: None });
+    type Labels = Vec<&'static str>;
+    let cases: Vec<(Step, State, Labels, Labels, Labels)> = vec![
+        (
+            Step::Login,
+            State {
+                on_device: Some(OnDevice::Failed),
+                switch_failed: true,
+                ..State::default()
+            },
+            vec![setup, switch],
+            vec![],
+            vec!["Get started", "Use on-device AI"],
+        ),
+        (
+            Step::Login,
+            State {
+                trial: choose.clone(),
+                switch_failed: true,
+                ..signed_in.clone()
+            },
+            vec![switch],
+            vec![],
+            vec!["Use work email"],
+        ),
+        (
+            Step::Login,
+            State {
+                trial: Some(TrialPhase::Failed),
+                ..signed_in.clone()
+            },
+            vec!["Could not start trial"],
+            vec![],
+            vec![],
+        ),
+        (
+            Step::Login,
+            State {
+                trial: Some(TrialPhase::Starting),
+                ..signed_in.clone()
+            },
+            vec![],
+            vec![],
+            vec![],
+        ),
+        (
+            Step::Login,
+            State {
+                signing_in: true,
+                ..State::default()
+            },
+            vec![],
+            vec!["Get started"],
+            vec![],
+        ),
+        (
+            Step::Calendar,
+            State {
+                calendar_opening: Some("google"),
+                ..signed_in.clone()
+            },
+            vec![],
+            vec![google, outlook],
+            vec![],
+        ),
+        (
+            Step::Calendar,
+            State {
+                signing_in: true,
+                ..State::default()
+            },
+            vec![],
+            vec![],
+            vec![google, outlook],
+        ),
+        (
+            Step::Calendar,
+            State {
+                troubleshooting: true,
+                pending: Some(Permission::Calendar),
+                ..signed_in.clone()
+            },
+            vec![],
+            vec!["Request"],
+            vec!["Open", "Back"],
+        ),
+        (
+            Step::Imports,
+            State {
+                signing_in: true,
+                importing: true,
+                ..State::default()
+            },
+            vec![],
+            vec![import, "Use files"],
+            vec!["More import options", "Skip for now"],
+        ),
+        (
+            Step::Imports,
+            State::default(),
+            vec![],
+            vec![],
+            vec![import, "Use files"],
+        ),
+        (
+            Step::Final,
+            State {
+                finish_failed: true,
+                ..State::default()
+            },
+            vec!["Couldn't open Anarlog. Please try again."],
+            vec![],
+            vec!["Open Anarlog"],
+        ),
+        (
+            Step::Final,
+            State {
+                finishing: true,
+                ..State::default()
+            },
+            vec![],
+            vec!["Open Anarlog"],
+            vec![],
+        ),
+    ];
+
+    let locale = "ko";
+    let app = Harness::start();
+    pin_language(&app, locale);
+    for (step, state, errors, ignored, available) in &cases {
+        app.app.update(|cx| {
+            cx.set_global(OnboardingPreview {
+                step: Some(*step),
+                state: state.clone(),
+            })
+        });
+        app.open(Route::Onboarding);
+        let press = |label: &'static str| {
+            if let Some(button) = app
+                .tree()
+                .try_find(Role::Button, i18n::t_static(locale, label))
+            {
+                app.press(button.id);
+                app.settle();
+            }
+        };
+        if state.troubleshooting {
+            press("Having trouble?");
+        }
+        if *step == Step::Imports {
+            press("More import options");
+        }
+        let tree = app.tree();
+        let alerts = tree.root().items(Role::Alert);
+        assert_eq!(
+            alerts.iter().map(|alert| alert.label()).collect::<Vec<_>>(),
+            errors
+                .iter()
+                .map(|error| i18n::t_static(locale, error))
+                .collect::<Vec<_>>(),
+            "{step:?}"
+        );
+        for alert in alerts {
+            assert_eq!(alert.raw().live(), Some(gpui::accesskit::Live::Assertive));
+            assert_eq!(alert.effective_language(), Some(locale));
+        }
+        for (labels, disabled) in [(ignored, true), (available, false)] {
+            for label in labels {
+                let button = tree.find(Role::Button, i18n::t_static(locale, label));
+                assert_eq!(button.disabled(), disabled, "{step:?} {label}");
+                assert_eq!(button.effective_language(), Some(locale), "{label}");
+            }
+        }
+    }
+}
+
+#[test]
 fn calendar_names_its_navigation_days_and_events() {
     let app = Harness::start();
     app.open(Route::Calendar);
