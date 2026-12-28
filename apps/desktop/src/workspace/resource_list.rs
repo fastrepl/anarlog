@@ -480,7 +480,7 @@ pub struct MenuFocus {
     pub handle: FocusHandle,
     pub selected: Option<usize>,
     previous: Option<FocusHandle>,
-    blur: Option<Subscription>,
+    subscriptions: Option<[Subscription; 2]>,
 }
 
 const MENU_PAGE: &str = "MenuPage";
@@ -490,7 +490,7 @@ struct HeldEscape {
     down: bool,
     target: Option<FocusHandle>,
     waiting: Option<FocusHandle>,
-    focus_out: Option<Subscription>,
+    focus_out: Option<[Subscription; 2]>,
 }
 
 impl Global for HeldEscape {}
@@ -498,6 +498,12 @@ impl Global for HeldEscape {}
 impl HeldEscape {
     fn is_down(cx: &App) -> bool {
         cx.try_global::<Self>().is_some_and(|held| held.down)
+    }
+
+    fn has_focus(window: &Window, cx: &App) -> bool {
+        cx.try_global::<Self>()
+            .and_then(|held| held.target.as_ref())
+            .is_some_and(|target| target.is_focused(window))
     }
 
     fn release(window: &mut Window, cx: &mut App) {
@@ -519,14 +525,9 @@ pub fn menu_sidebar<E: InteractiveElement>(view: E) -> E {
             if !HeldEscape::is_down(cx) {
                 return;
             }
-            let held = cx.default_global::<HeldEscape>();
-            let waits = held.waiting.is_some();
-            let left = held
-                .target
-                .as_ref()
-                .is_some_and(|target| !target.is_focused(window));
+            let waits = cx.global::<HeldEscape>().waiting.is_some();
             let escape = event.keystroke.key == "escape";
-            if left || waits && !escape {
+            if !HeldEscape::has_focus(window, cx) || waits && !escape {
                 HeldEscape::release(window, cx);
             } else if escape {
                 cx.stop_propagation();
@@ -553,7 +554,7 @@ impl MenuFocus {
             handle: cx.focus_handle(),
             selected: None,
             previous: None,
-            blur: None,
+            subscriptions: None,
         }
     }
 
@@ -569,7 +570,14 @@ impl MenuFocus {
             self.previous = window.focused(cx);
         }
         self.handle = cx.focus_handle();
-        self.blur = Some(cx.on_blur(&self.handle, window, dismiss));
+        self.subscriptions = Some([
+            cx.on_blur(&self.handle, window, dismiss),
+            cx.observe_window_activation(window, |_, window, cx| {
+                if !window.is_window_active() {
+                    HeldEscape::release(window, cx);
+                }
+            }),
+        ]);
         self.handle.focus(window, cx);
     }
 
@@ -599,9 +607,16 @@ impl MenuFocus {
             previous.clone()
         };
         target.focus(window, cx);
-        let focus_out = window.on_focus_out(&target, cx, |_, window, cx| {
-            HeldEscape::release(window, cx);
-        });
+        let focus_out = [
+            window.on_focus_out(&self.handle, cx, |_, window, cx| {
+                if !HeldEscape::has_focus(window, cx) {
+                    HeldEscape::release(window, cx);
+                }
+            }),
+            window.on_focus_out(&target, cx, |_, window, cx| {
+                HeldEscape::release(window, cx);
+            }),
+        ];
         let held = cx.default_global::<HeldEscape>();
         held.target = Some(target);
         held.waiting = waits.then_some(previous);

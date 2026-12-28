@@ -6069,6 +6069,70 @@ fn keys_pressed_before_escape_is_released_still_work() {
 }
 
 #[test]
+fn leaving_a_page_right_after_escape_does_not_block_the_next_escape() {
+    use desktop_gpui::chat::state::ChatEvent;
+
+    let app = Harness::start();
+    resize(&app, 1100., 1000.);
+    for (route, row) in [
+        (Route::Contacts, "Fabrikam Studio"),
+        (Route::Automations, "Post standup recaps"),
+    ] {
+        app.open(route.clone());
+        app.chat(|chat, window, cx| chat.event(ChatEvent::OpenRightPanel, window, cx));
+        let tree = app.tree();
+        let row = tree
+            .root()
+            .items(Role::Button)
+            .into_iter()
+            .find(|node| node.label().starts_with(row))
+            .unwrap();
+        let row = center(row.raw().bounds().unwrap());
+        let chat = tree.root().items(Role::MultilineTextInput)[0];
+        let (chat, composer) = (chat.id, center(chat.raw().bounds().unwrap()));
+        let search = tree.root().items(Role::TextInput)[0].id;
+        app.focus(search);
+        app.keys(&["a"]);
+        app.right_click(row);
+
+        let button = gpui::MouseButton::Left;
+        for event in [
+            gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                keystroke: gpui::Keystroke::parse("escape").unwrap(),
+                is_held: false,
+                prefer_character_input: false,
+            }),
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                button,
+                position: composer,
+                click_count: 1,
+                ..Default::default()
+            }),
+            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                button,
+                position: composer,
+                click_count: 1,
+                ..Default::default()
+            }),
+        ] {
+            app.app.update(|cx| {
+                gpui::AnyWindowHandle::from(app.window)
+                    .update(cx, |_, window, cx| window.dispatch_event(event, cx))
+                    .unwrap()
+            });
+        }
+        app.key_up("escape");
+        assert_eq!(app.tree().focus, chat, "{route:?}");
+
+        app.focus(search);
+        assert_eq!(app.tree().focused().value(), Some("a"), "{route:?}");
+        app.key_press("escape");
+        assert_eq!(app.tree().focused().value(), Some(""), "{route:?}");
+        assert_eq!(current_route(&app), route);
+    }
+}
+
+#[test]
 fn escape_closes_a_dropdown_before_leaving_contacts_or_automations() {
     let app = Harness::start();
     resize(&app, 910., 1000.);
