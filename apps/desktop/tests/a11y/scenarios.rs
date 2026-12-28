@@ -5025,18 +5025,20 @@ fn right_click_menus_in_contacts_and_automations_are_chosen_from_the_keyboard() 
         let tree = app.tree();
         (tree.focused().role(), tree.focused().label().to_owned())
     };
-    for (route, row, other, first, delete) in [
+    for (route, row, other, first, then, delete) in [
         (
             Route::Contacts,
             "Fabrikam Studio",
             "Contoso",
             "Pin Organization",
+            "Unpin Organization",
             "Delete Organization",
         ),
         (
             Route::Automations,
             "Post standup recaps, Enabled",
             "Export every meeting as Markdown",
+            "Edit",
             "Edit",
             "Delete",
         ),
@@ -5066,6 +5068,7 @@ fn right_click_menus_in_contacts_and_automations_are_chosen_from_the_keyboard() 
         app.tree().find(Role::Button, row);
 
         right_click(row);
+        assert_eq!(press(&["down"]), item(then));
         assert_eq!(press(&["up", "enter"]), searching);
         app.until("the deleted row to leave", |tree| {
             tree.try_find(Role::Button, row).is_none().then_some(())
