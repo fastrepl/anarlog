@@ -1985,7 +1985,7 @@ impl Render for CalendarSidebar {
                     )
                     .when(
                         !self.message.is_empty()
-                            && super::shell::library_unavailable(&self.runtime, cx).is_none(),
+                            && super::library_not_opened(&self.runtime, cx).is_none(),
                         |view| {
                             view.child(
                                 div()

@@ -2644,7 +2644,7 @@ impl Render for TemplatesView {
             .child(div().flex_1().min_h_0().child(content))
             .map(|view| {
                 let line = div().text_xs().text_color(colors.alert_foreground);
-                match super::shell::library_unavailable(&self.runtime, cx) {
+                match super::library_not_opened(&self.runtime, cx) {
                     Some((message, locale)) => view.child(
                         line.id("templates-library-unavailable")
                             .a11y_status_language(message.clone(), false, locale)

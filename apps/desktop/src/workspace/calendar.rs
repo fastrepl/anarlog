@@ -3150,7 +3150,7 @@ impl Render for CalendarView {
                     .flex_shrink_0()
                     .text_xs()
                     .text_color(colors.muted_foreground);
-                match super::shell::library_unavailable(&self.runtime, cx) {
+                match super::library_not_opened(&self.runtime, cx) {
                     Some((message, locale)) => view.child(
                         line.id("calendar-library-unavailable")
                             .a11y_status_language(message.clone(), false, locale)

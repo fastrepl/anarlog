@@ -75,7 +75,7 @@ impl anlg_storage::StorageRuntime for ProfileStorage {
 
 const NATIVE_STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
 
-const STARTUP_FAILED_TOAST: &str = "native-startup-failed";
+pub(crate) const STARTUP_FAILED_TOAST: &str = "native-startup-failed";
 const LOCKED_BEFORE_RECORDING: &str =
     "Anarlog locked before recording started. Press Record again.";
 
@@ -1741,15 +1741,15 @@ impl ApplicationView {
         );
         self.startup_failed_toast(message, cx);
         self.startup_error = Some(error);
-        self.watch_preferences(cx);
+        if crate::workspace::library_not_opened(&self.runtime, cx).is_none() {
+            self.watch_preferences(cx);
+        }
         self.watch_updates(cx);
     }
 
-    fn startup_failed_toast(
-        &mut self,
-        (message, locale): (String, &'static str),
-        cx: &mut Context<Self>,
-    ) {
+    fn startup_failed_toast(&mut self, message: (String, &'static str), cx: &mut Context<Self>) {
+        let (message, locale) =
+            crate::workspace::library_not_opened(&self.runtime, cx).unwrap_or(message);
         let view = cx.weak_entity();
         let retry = crate::i18n::t_resolved("Retry", cx);
         toasts::show(

@@ -50,7 +50,7 @@ pub(crate) use open_note::{
 };
 pub(crate) use shell::{
     GoBack, GoForward, KEY_CONTEXT, OpenPicker, RECORDING_MISSED, ToggleChat, ToggleSidebar,
-    shortcut_hint,
+    library_not_opened, shortcut_hint,
 };
 pub use shell::{StartupNoteList, WorkspaceAction, WorkspaceView};
 pub(crate) use sidebar::nav_item;
