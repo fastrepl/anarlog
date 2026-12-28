@@ -1547,6 +1547,186 @@ fn holding_enter_on_the_automations_header_creates_one_and_shows_it_in_the_list(
 }
 
 #[test]
+fn automation_editor_controls_are_named_and_reached_in_view_with_tab() {
+    use desktop_gpui::i18n;
+
+    let app = Harness::start();
+    app.app.update(|cx| i18n::set_locale("de", cx));
+    app.open(Route::Automations);
+    resize(&app, 500., 320.);
+    let rows = {
+        let tree = app.tree();
+        let rows = tree.root().items(Role::Button);
+        rows.iter()
+            .filter(|row| row.selected().is_some())
+            .map(|row| (row.id, row.label().to_owned()))
+            .collect::<Vec<_>>()
+    };
+    let archive = rows
+        .iter()
+        .find(|(_, label)| label.starts_with("Archive client calls"));
+    app.focus(archive.unwrap().0);
+    app.key_press("enter");
+    let last = rows.last().unwrap().0;
+    app.focus(last);
+
+    let settings = || folder_rows(&app, "SELECT id, value_json FROM app_settings ORDER BY id");
+    let before = settings();
+    let text = |msgid: &str| i18n::t_for("de", msgid).into_owned();
+    let remove = |step| i18n::tf_for("de", "Remove {0}", &[("0", &text(step))]);
+    let controls = [
+        (Role::Button, text("Share")),
+        (Role::Button, text("More")),
+        (Role::ComboBox, text("Trigger")),
+        (Role::Button, remove("Markdown export")),
+        (Role::ComboBox, text("Action")),
+        (Role::Button, text("Choose folder")),
+        (Role::CheckBox, text("Memo")),
+        (Role::CheckBox, text("Summary")),
+        (Role::CheckBox, text("Transcript")),
+        (Role::CheckBox, text("Collect action items")),
+        (Role::TextInput, text("Filename")),
+        (Role::CheckBox, text("Include meeting ID")),
+        (Role::Button, remove("Notion update")),
+        (Role::ComboBox, text("Action")),
+        (
+            Role::Button,
+            i18n::tf_for("de", "Connect {0}", &[("0", "Notion")]),
+        ),
+        (Role::Button, text("Add step")),
+    ];
+    let press = |key, (role, label): &(Role, String), in_header: bool| {
+        app.key_press(key);
+        let tree = app.tree();
+        let focused = tree.focused();
+        assert_eq!((focused.role(), focused.label()), (*role, label.as_str()));
+        let control = focused.raw().bounds().unwrap();
+        let header = tree.find(Role::Button, &text("More")).raw().bounds();
+        assert!(
+            (in_header || control.y0 >= header.unwrap().y1) && control.y1 <= 320.,
+            "{key} to {label}: {control:?}"
+        );
+    };
+    let home = (Role::Button, text("Go home"));
+    for (index, control) in controls.iter().enumerate() {
+        press("tab", control, index < 2);
+    }
+    press("tab", &home, true);
+    for (index, control) in controls.iter().enumerate().rev() {
+        press("shift-tab", control, index < 2);
+    }
+    app.key_press("shift-tab");
+    assert_eq!(app.tree().focus, last);
+    assert_eq!(settings(), before, "moving focus changes nothing");
+}
+
+#[test]
+fn automation_edits_from_the_keyboard_keep_focus_in_view() {
+    use desktop_gpui::product::account::{self, Account, Claims, User};
+
+    let app = Harness::start();
+    app.app.update(|cx| {
+        account::set(
+            Account {
+                user: Some(User {
+                    id: "7f1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b".into(),
+                    email: None,
+                    created_at: None,
+                }),
+                claims: Some(Claims {
+                    entitlements: vec!["hyprnote_pro".into()],
+                    ..Claims::default()
+                }),
+                ..Account::default()
+            },
+            cx,
+        )
+    });
+    app.open(Route::Automations);
+    resize(&app, 500., 320.);
+    let open = |name: &str| {
+        let row = {
+            let tree = app.tree();
+            let rows = tree.root().items(Role::Button);
+            let row = rows.iter().find(|row| row.label().starts_with(name));
+            row.unwrap().id
+        };
+        app.focus(row);
+        app.key_press("enter");
+    };
+    let press = |keys: &[&'static str]| {
+        for key in keys {
+            app.key_press(key);
+        }
+        let tree = app.tree();
+        let focused = tree.focused();
+        let bounds = focused.raw().bounds().unwrap();
+        let header = tree.find(Role::Button, "More").raw().bounds().unwrap();
+        assert!(
+            (bounds.y1 <= header.y1 || bounds.y0 >= header.y1) && bounds.y1 <= 320.,
+            "{keys:?}: {bounds:?}"
+        );
+        (focused.role(), focused.label().to_owned())
+    };
+    let button = |name: &str| (Role::Button, name.to_owned());
+    let reach = |key, control: (Role, String)| {
+        assert!((0..40).any(|_| press(&[key]) == control), "{control:?}");
+    };
+
+    open("Archive client calls");
+    let trigger = (Role::ComboBox, "Trigger".to_owned());
+    reach("tab", trigger.clone());
+    for close in ["escape", "tab", "shift-tab"] {
+        app.key_press("enter");
+        assert_eq!(app.tree().focused().role(), Role::ListBox);
+        assert_eq!(press(&[close]), trigger, "{close} only closes the list");
+        assert!(app.tree().root().items(Role::ListBox).is_empty());
+        assert_eq!(current_route(&app), Route::Automations);
+    }
+    app.key_press("space");
+    app.key_press("down");
+    let summary = "After the meeting summary is ready";
+    assert_eq!(
+        app.tree().focused().label(),
+        summary,
+        "a disabled option is skipped"
+    );
+    assert_eq!(press(&["enter"]), trigger);
+    assert_eq!(app.tree().focused().value(), Some(summary));
+
+    let filename = (Role::TextInput, "Filename".to_owned());
+    reach("tab", filename.clone());
+    app.compose(Some("\u{314e}"));
+    assert_eq!(press(&["tab"]), filename, "Tab belongs to the composition");
+    app.focus(app.tree().find(Role::CheckBox, "Memo").id);
+    assert_eq!(press(&["tab"]).1, "Summary");
+    assert_eq!(press(&["shift-tab", "space"]).1, "Memo");
+    let memo = app.tree().focused().toggled();
+    assert_eq!(memo, Some(gpui::Toggled::False));
+
+    reach("shift-tab", button("Remove Markdown export"));
+    assert_eq!(press(&["enter"]), button("Remove Notion update"));
+    assert_eq!(press(&["enter"]), button("Add step"));
+    for _ in 0..2 {
+        assert_eq!(press(&["enter", "up", "enter"]), button("Add step"));
+    }
+    assert_eq!(app.tree().root().items(Role::ComboBox).len(), 5);
+    let action = (Role::ComboBox, "Action".to_owned());
+    reach("shift-tab", action.clone());
+    assert_eq!(press(&["enter", "down", "enter"]), action);
+    assert_eq!(app.tree().focused().value(), Some("Post a recap to Slack"));
+
+    for name in ["Post standup recaps", "Export every meeting as Markdown"] {
+        open(name);
+        reach("tab", button("Disable"));
+        let toggle = app.tree().focus;
+        assert_eq!(press(&["enter"]), button("Save & enable"), "{name}");
+        assert_eq!(press(&["enter"]), button("Disable"), "{name}");
+        assert_eq!(app.tree().focus, toggle);
+    }
+}
+
+#[test]
 fn the_folders_header_creates_a_folder_and_takes_focus_back() {
     let app = Harness::start();
     app.open(Route::Folders);
