@@ -151,6 +151,7 @@ pub(crate) async fn readable_mentions(
     services: &Services,
     sql: &'static str,
     query: Option<&str>,
+    offered: impl Fn(&str) -> bool,
 ) -> Result<Vec<(String, String, String)>> {
     let mut found = Vec::new();
     for limit in [MENTIONS as i64, -1] {
@@ -163,7 +164,9 @@ pub(crate) async fn readable_mentions(
         let mut read = 0;
         while let Some((id, label, kind)) = rows.try_next().await.map_err(failure)? {
             read += 1;
-            if let (Ok(id), Ok(label)) = (String::from_utf8(id), String::from_utf8(label)) {
+            if let (Ok(id), Ok(label)) = (String::from_utf8(id), String::from_utf8(label))
+                && offered(&label)
+            {
                 found.push((id, label, kind));
             }
             if found.len() == MENTIONS {
@@ -350,7 +353,7 @@ pub fn mentions(
             .read(cancel, |services| async move {
                 let mut lists = Vec::new();
                 for sql in SAVED_MENTIONS {
-                    let saved = readable_mentions(&services, sql, None).await?;
+                    let saved = readable_mentions(&services, sql, None, |_| true).await?;
                     lists.push(
                         saved
                             .into_iter()

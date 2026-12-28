@@ -992,6 +992,49 @@ fn unreadable_names_leave_only_their_own_entries_out_of_mentions() {
 }
 
 #[test]
+fn blank_titles_and_names_never_crowd_named_entries_out_of_note_mentions() {
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("library.sqlite"),
+    })
+    .unwrap();
+    block_on(ready.receive()).unwrap();
+    let reply = runtime
+        .submit(|services| async move {
+            sqlx::raw_sql(
+                "INSERT INTO sessions(id,title) VALUES
+                 ('s1',''),('s2',' '),('s3','\u{a0}\u{3000}'),('s4','Weekly'),('s5',' Agenda'),('s6','Zeta');
+                 INSERT INTO humans(id,name,email) VALUES
+                 ('h1','',''),('h2','','kim@example.com'),('h3','Ana Lima',''),('h4','Weekly host','');
+                 INSERT INTO organizations(id,name) VALUES ('o1',''),('o2','Acme')",
+            )
+            .execute(services.db.pool())
+            .await
+            .unwrap();
+            Ok(())
+        })
+        .unwrap();
+    block_on(reply.receive()).unwrap();
+    let labels = |query: &str| {
+        block_on(super::services::mentions(
+            runtime.clone(),
+            query.into(),
+            CancellationToken::new(),
+        ))
+        .unwrap()
+        .into_iter()
+        .map(|item| item.label)
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        labels(""),
+        [" Agenda", "Acme", "Ana Lima", "Weekly", "Weekly host"]
+    );
+    assert_eq!(labels("week"), ["Weekly", "Weekly host"]);
+    block_on(runtime.shutdown()).unwrap();
+}
+
+#[test]
 fn document_watch_delivers_revisions_and_unsubscribes_under_backpressure() {
     let directory = tempfile::tempdir().unwrap();
     let (runtime, ready) = RuntimeHandle::start(Profile {
