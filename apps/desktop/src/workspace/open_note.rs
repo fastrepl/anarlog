@@ -733,7 +733,10 @@ impl NoteView {
             }
             cx.notify();
         });
-        let blur = cx.on_blur(&title.focus_handle(cx), window, |this, _, cx| {
+        let blur = cx.on_blur(&title.focus_handle(cx), window, |this, window, cx| {
+            if crate::product::trial::interrupted(&this.title, window, cx) {
+                return;
+            }
             if this.summary_locks.is_empty() && !this.versions.is_restoring_title() {
                 this.rename(cx);
                 this.reopen_retitled_summaries(cx);

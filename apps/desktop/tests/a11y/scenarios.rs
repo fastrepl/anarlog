@@ -10295,3 +10295,82 @@ fn switching_apps_as_a_trial_dialog_opens_saves_the_workspace_name() {
     });
     assert_eq!(renames(&server, &tokio), ["Northwind\u{d55c}"]);
 }
+
+fn half_type_note_title(app: &Harness) {
+    app.open(Route::Session(SessionId("s-sync".into())));
+    let title = {
+        let tree = app.tree();
+        let title = tree.find(Role::TextInput, "Session title");
+        center(title.raw().bounds().unwrap())
+    };
+    app.click(title);
+    app.key_press("end");
+    app.compose(Some("\u{d55c}"));
+}
+
+fn stored_note_title(app: &Harness) -> serde_json::Value {
+    app.settle();
+    folder_rows(app, "SELECT title FROM sessions WHERE id = 's-sync'")[0]["title"].clone()
+}
+
+#[test]
+fn a_trial_dialog_over_a_half_typed_note_title_does_not_save_it() {
+    let app = Harness::start();
+    half_type_note_title(&app);
+    show_trial_dialog(&app, "7f1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b", 14);
+
+    assert_eq!(app.tree().focused().label(), "Your Pro trial just started");
+    assert_eq!(stored_note_title(&app), "Weekly product sync");
+    app.key_press("escape");
+    assert_eq!(
+        app.tree().focused().value(),
+        Some("Weekly product sync\u{d55c}")
+    );
+    app.compose(Some("\u{ae00}"));
+    app.compose(None);
+    app.key_press("enter");
+    assert_eq!(
+        stored_note_title(&app),
+        "Weekly product sync\u{d55c}\u{ae00}"
+    );
+}
+
+#[test]
+fn leaving_a_note_from_the_processing_dialog_saves_its_half_typed_title() {
+    use desktop_gpui::product::{
+        account::{self, Account, User},
+        processing,
+    };
+
+    let app = Harness::start();
+    let user = "7f1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b";
+    app.app.update(|cx| {
+        let user = Some(User {
+            id: user.into(),
+            email: None,
+            created_at: None,
+        });
+        account::set(
+            Account {
+                user,
+                ..Account::default()
+            },
+            cx,
+        )
+    });
+    half_type_note_title(&app);
+    app.app.update(|cx| {
+        cx.set_global(processing::Ask(Some(processing::Question {
+            account: user.into(),
+            device: false,
+        })))
+    });
+    app.settle();
+    assert_eq!(stored_note_title(&app), "Weekly product sync");
+    let provider = app.tree().find(Role::Button, "Use my own provider").id;
+    app.press(provider);
+    app.settle();
+
+    assert_eq!(current_route(&app), Route::settings("transcription"));
+    assert_eq!(stored_note_title(&app), "Weekly product sync\u{d55c}");
+}
