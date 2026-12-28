@@ -9153,6 +9153,48 @@ fn calendar_and_templates_say_why_the_library_did_not_open() {
 }
 
 #[test]
+fn folders_are_not_called_empty_when_the_library_did_not_open() {
+    let called_empty = |app: &Harness| {
+        let empty = app
+            .app
+            .update(|cx| desktop_gpui::i18n::t("No folders yet", cx));
+        app.tree()
+            .all()
+            .iter()
+            .any(|node| node.value() == Some(empty))
+    };
+    let healthy = Harness::start_with_fixtures(false);
+    healthy.open(Route::Folders);
+    assert!(called_empty(&healthy), "{}", healthy.tree().outline());
+    for (app, locale, message) in [
+        (
+            Harness::unopenable(),
+            "en",
+            "Couldn't open your notes: Something went wrong. Restart Anarlog to try again.",
+        ),
+        (
+            Harness::in_use("ko"),
+            "ko",
+            "다른 Anarlog가 노트를 사용하고 있어요. 그 앱을 닫은 후 Anarlog를 다시 여세요.",
+        ),
+    ] {
+        app.open(Route::Folders);
+        for width in [910., 500.] {
+            resize(&app, width, 600.);
+            let tree = app.tree();
+            let shown: Vec<_> = tree
+                .root()
+                .items(Role::Status)
+                .iter()
+                .map(|status| (status.label(), status.effective_language()))
+                .collect();
+            assert_eq!(shown, [(message, Some(locale))], "at {width}");
+            assert!(!called_empty(&app), "at {width}:\n{}", tree.outline());
+        }
+    }
+}
+
+#[test]
 fn calendar_and_templates_failures_with_an_open_library_do_not_blame_the_library() {
     let app = Harness::start();
     run_sql(
