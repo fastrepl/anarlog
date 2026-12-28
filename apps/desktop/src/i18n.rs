@@ -248,6 +248,12 @@ pub fn label_folds(locale: &str) -> &'static [fn(&str) -> String] {
     }
 }
 
+pub fn label_contains(label: &str, query: &str, locale: &str) -> bool {
+    label_folds(locale)
+        .iter()
+        .any(|fold| fold(label).contains(&fold(query)))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LocaleState {
     locale: &'static str,
@@ -981,6 +987,28 @@ mod tests {
         assert_eq!(loaded_locale_count(), SUPPORTED_DISPLAY_LOCALES.len());
         assert!(catalog_msgid_count() > 0);
         assert_eq!(t_for("ko", "File"), "파일");
+    }
+
+    #[test]
+    fn labels_match_in_the_case_rules_of_turkish_and_azerbaijani() {
+        for (query, label, locale, found) in [
+            ("izinler", "İzinler", "tr", true),
+            ("TAKVİM", "Takvim", "tr", true),
+            ("KİŞİLER", "Kişiler", "tr-TR", true),
+            ("DIŞA AKTAR", "Markdown olarak dışa aktar", "tr", true),
+            ("icazələr", "İcazələr", "az", true),
+            ("QISAYOLLAR", "Qısayollar", "az", true),
+            ("IMPORTS", "Imports", "az", true),
+            ("imports", "Imports", "tr", true),
+            ("varsayilan", "Varsayılan", "tr", false),
+            ("izinler", "İzinler", "de", false),
+        ] {
+            assert_eq!(
+                label_contains(label, query, locale),
+                found,
+                "{query} in {locale}"
+            );
+        }
     }
 
     #[test]

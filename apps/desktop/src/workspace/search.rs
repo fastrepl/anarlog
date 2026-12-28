@@ -245,8 +245,13 @@ pub fn rows_for_locale(
     locale: &str,
 ) -> Vec<Row> {
     let locale = crate::i18n::resolve_display_locale(locale);
-    let trimmed = query.trim().to_lowercase();
+    let trimmed = query.trim();
     let empty = trimmed.is_empty();
+    let label_matches = |label: &'static str, query: &str| {
+        [label, crate::i18n::t_static(locale, label)]
+            .iter()
+            .any(|text| crate::i18n::label_contains(text, query, locale))
+    };
     let pages = PAGES
         .iter()
         .copied()
@@ -259,12 +264,7 @@ pub fn rows_for_locale(
                     .into_iter()
                     .flatten()
                     .chain(former_labels(*page).iter().copied())
-                    .any(|text| {
-                        text.to_lowercase().contains(&trimmed)
-                            || crate::i18n::t_static(locale, text)
-                                .to_lowercase()
-                                .contains(&trimmed)
-                    })
+                    .any(|label| label_matches(label, trimmed))
             }
         })
         .collect::<Vec<_>>();
@@ -290,11 +290,11 @@ pub fn rows_for_locale(
             })
         })
     };
-    let untitled = crate::i18n::t_static(locale, "Untitled").to_lowercase();
+    let untitled = label_matches("Untitled", query);
     let matches = |note: &&Note| {
         empty
             || if note.title.is_empty() {
-                untitled.contains(&lower) || "untitled".contains(&lower)
+                untitled
             } else {
                 note.title.to_lowercase().contains(&lower)
             }
@@ -844,5 +844,24 @@ mod tests {
                 .iter()
                 .any(|entry| entry == "page:settings")
         );
+    }
+
+    #[test]
+    fn page_search_ignores_case_of_turkish_and_azerbaijani_dotted_and_dotless_i() {
+        for (query, locale, page) in [
+            ("BİLDİRİMLER", "tr", "page:notifications"),
+            ("TOPLANTILAR", "tr-TR", "page:meetings"),
+            ("BİLDİRİŞLƏR", "az", "page:notifications"),
+            ("NOTIFICATIONS", "tr", "page:notifications"),
+            ("insights", "az", "page:insights"),
+        ] {
+            assert!(
+                outline(&rows_for_locale(&[], &[], &[], query, locale))
+                    .iter()
+                    .any(|entry| entry == page),
+                "{query} in {locale}"
+            );
+        }
+        assert!(rows_for_locale(&[], &[], &[], "BİLDİRİMLER", "en").is_empty());
     }
 }
