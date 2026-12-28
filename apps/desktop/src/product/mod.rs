@@ -1745,7 +1745,6 @@ mod tests {
 
     #[gpui::test]
     fn a_settings_title_has_room_for_marks_at_every_size(cx: &mut TestAppContext) {
-        cx.executor().allow_parking();
         cx.update(|cx| {
             crate::ui::theme::UiFonts::init(cx);
             crate::i18n::set_locale("th", cx);
@@ -1757,6 +1756,7 @@ mod tests {
         })
         .unwrap();
         futures::executor::block_on(ready.receive()).unwrap();
+        futures::executor::block_on(runtime.shutdown()).unwrap();
 
         let (view, cx) = cx.add_window_view(|window, cx| {
             let pane = cx.new(|cx| {
@@ -1805,9 +1805,6 @@ mod tests {
                 "{factor}: {title:?} in {mask:?} above {content:?}"
             );
         }
-
-        drop(view);
-        futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
     #[gpui::test]
