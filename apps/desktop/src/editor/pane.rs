@@ -54,6 +54,7 @@ use crate::{
 
 const REMOTELY_DELETED_MESSAGE: &str =
     "This document was removed remotely; local content retained.";
+const NOT_STORED_MESSAGE: &str = "Unsaved changes: This note is not stored yet. Draft retained.";
 const EXTERNAL_AVAILABLE_MESSAGE: &str = "A remote revision is available. Your draft and composition are retained; resolve before saving.";
 const WATCH_STOPPED_PREFIX: &str = "Document watch stopped:";
 const SYNC_PROJECTION_MAX_UNITS: usize = 4_096;
@@ -175,6 +176,13 @@ pub(super) enum SyncState {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FirstStore {
+    Missing,
+    Seen,
+    Settled,
+}
+
 #[derive(Clone, Debug)]
 pub(super) enum DocumentLifecycle {
     Loading {
@@ -241,6 +249,7 @@ pub struct EditorPane {
     pub(super) caret: Entity<Caret>,
     pub(super) journal: Option<SaveJournal>,
     pub(super) lifecycle: DocumentLifecycle,
+    first_store: FirstStore,
     pub(super) message: String,
     pub(super) list: ListState,
     list_count: usize,
@@ -547,6 +556,7 @@ impl EditorPane {
             brief_preview_base_model: None,
             journal: None,
             lifecycle: DocumentLifecycle::Loaded(SyncState::Clean),
+            first_store: FirstStore::Settled,
             message: String::new(),
             list,
             list_count,
@@ -904,6 +914,11 @@ impl EditorPane {
         })
         .detach();
         let tracks_share_revisions = title.is_some();
+        let first_store = if init.document.awaits_first_store() {
+            FirstStore::Missing
+        } else {
+            FirstStore::Settled
+        };
         Self {
             context,
             init,
@@ -919,6 +934,7 @@ impl EditorPane {
                 pending_watch: None,
                 watch_error: None,
             },
+            first_store,
             message: String::new(),
             list: ListState::new(0, ListAlignment::Top, px(400.)),
             list_count: 0,
@@ -1944,7 +1960,7 @@ impl EditorPane {
         }
     }
 
-    pub(super) fn shows_retry_save(&self) -> bool {
+    pub(crate) fn shows_retry_save(&self) -> bool {
         matches!(
             self.lifecycle,
             DocumentLifecycle::Loaded(
@@ -2055,10 +2071,20 @@ impl EditorPane {
         }
         match result {
             Ok(DocumentWatchEvent::Present(snapshot)) => {
+                if self.first_store == FirstStore::Missing {
+                    self.first_store = FirstStore::Seen;
+                    if matches!(
+                        self.lifecycle,
+                        DocumentLifecycle::Loaded(SyncState::SaveError { .. })
+                    ) {
+                        self.retry_save(cx);
+                    }
+                }
                 self.apply_external_revision(snapshot, window, cx)
             }
             Ok(DocumentWatchEvent::Absent { observed_seq })
-                if self.init.document.is_unsaved() && !self.journal_saved_before(observed_seq) => {}
+                if (self.init.document.is_unsaved() || self.first_store == FirstStore::Missing)
+                    && !self.journal_saved_before(observed_seq) => {}
             Ok(DocumentWatchEvent::Absent { observed_seq }) => {
                 self.mark_remotely_deleted(observed_seq, cx)
             }
@@ -2127,6 +2153,7 @@ impl EditorPane {
     pub(super) fn handle_save_event(&mut self, event: SaveEvent, cx: &mut Context<Self>) {
         match event {
             SaveEvent::Saved { revision, snapshot } => {
+                self.first_store = FirstStore::Settled;
                 let newer_same_content = self
                     .current_external()
                     .filter(|ext| {
@@ -2252,7 +2279,23 @@ impl EditorPane {
                 if !self.is_remotely_deleted()
                     && matches!(self.lifecycle, DocumentLifecycle::Loaded(_))
                 {
-                    if matches!(error, ServiceError::Conflict) {
+                    if matches!(error, ServiceError::Conflict)
+                        && self.first_store != FirstStore::Settled
+                        && self
+                            .journal
+                            .as_ref()
+                            .is_some_and(SaveJournal::reopen_conflict_for_retry)
+                    {
+                        self.enter(SyncState::SaveError {
+                            external: existing_external,
+                        });
+                        if self.first_store == FirstStore::Seen {
+                            self.first_store = FirstStore::Settled;
+                            self.retry_save(cx);
+                        } else {
+                            self.message = NOT_STORED_MESSAGE.into();
+                        }
+                    } else if matches!(error, ServiceError::Conflict) {
                         let generation = self.next_external_generation();
                         self.enter(SyncState::SaveConflict {
                             generation,
