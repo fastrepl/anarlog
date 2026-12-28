@@ -2334,9 +2334,10 @@ impl Uploads {
 
     fn expects(&self, session: &SessionId, id: u64) -> bool {
         matches!(self.slots.get(session), Some(Slot::Running(run)) if run.id == id)
-            || self.abandoned.get(session).is_some_and(
-                |abandoned| matches!(abandoned.work, Interrupted::Running(run) if run == id),
-            )
+            || self.abandoned.get(session).is_some_and(|abandoned| {
+                matches!(abandoned.work, Interrupted::Running(run) if run == id)
+                    && !matches!(abandoned.deletion, Deletion::Committed)
+            })
     }
 
     fn finish(&mut self, session: &SessionId, id: u64, result: Result<()>, cx: &mut Context<Self>) {
@@ -4361,6 +4362,78 @@ mod tests {
                     None,
                     "a finished import must not be transcribed again"
                 );
+            });
+        }
+    }
+
+    #[gpui::test]
+    fn a_new_transcript_waiting_for_an_answer_is_dropped_once_its_note_is_deleted_for_good(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        for (undone, answered_first) in [(false, false), (false, true), (true, false), (true, true)]
+        {
+            let busy = Busy::new(cx);
+            let replacement = Arc::new(Replacement {
+                words: Vec::new(),
+                hints: Vec::new(),
+                started_at: chrono::Utc::now(),
+                provider: "deepgram".into(),
+                model: "synthetic".into(),
+                audio_sha256: None,
+                coverage: Vec::new(),
+                latency_ms: 0,
+            });
+            let held = Arc::downgrade(&replacement);
+            let unmatched = UnmatchedNames {
+                replacement,
+                original: Original { words: 0, names: 0 },
+                people: Vec::new(),
+            };
+            let (release, released) = futures::channel::oneshot::channel::<()>();
+            busy.uploads.update(cx, |uploads, cx| {
+                uploads.start(
+                    &busy.runtime,
+                    busy.session.clone(),
+                    Phase::Transcribing,
+                    Request::Retranscribe {
+                        words: futures::future::ready(Ok(0)).boxed().shared(),
+                    },
+                    cx,
+                    move |_, _, updates, _| {
+                        Box::pin(async move {
+                            let _ = released.await;
+                            let _ = updates.unbounded_send(Update::NamesUnmatched(unmatched));
+                            Err(ServiceError::Cancelled)
+                        })
+                    },
+                );
+                uploads.abandon(std::slice::from_ref(&busy.session), cx);
+            });
+            let settle = |cx: &mut gpui::TestAppContext| {
+                busy.uploads.update(cx, |uploads, cx| {
+                    if undone {
+                        uploads.resume(&busy.runtime, &busy.session, cx)
+                    } else {
+                        uploads.forget(&busy.session, cx)
+                    }
+                })
+            };
+            if !answered_first {
+                settle(cx);
+            }
+            drop(release);
+            futures::executor::block_on(busy.runtime.shutdown()).unwrap();
+            cx.run_until_parked();
+            if answered_first {
+                assert!(held.upgrade().is_some());
+                settle(cx);
+                cx.run_until_parked();
+            }
+            assert_eq!(held.upgrade().is_some(), undone);
+            busy.uploads.read_with(cx, |uploads, _| {
+                assert_eq!(uploads.unmatched_names(&busy.session).is_some(), undone);
+                assert!(!uploads.running(&busy.session));
+                assert!(!uploads.retrying(&busy.session));
             });
         }
     }
