@@ -851,6 +851,120 @@ fn runtime_mentions_read_all_three_domains_and_cancel() {
 }
 
 #[test]
+fn unreadable_names_leave_only_their_own_entries_out_of_mentions() {
+    let directory = tempfile::tempdir().unwrap();
+    let start = || {
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        runtime
+    };
+    let labels = |runtime: &RuntimeHandle, query: &str| {
+        block_on(runtime.sync_search().unwrap().receive()).unwrap();
+        let note = block_on(super::services::mentions(
+            runtime.clone(),
+            query.into(),
+            CancellationToken::new(),
+        ))
+        .unwrap();
+        let chat = block_on(crate::chat::search::mentions(
+            runtime,
+            query.into(),
+            CancellationToken::new(),
+        ))
+        .unwrap();
+        (
+            note.into_iter().map(|item| item.label).collect::<Vec<_>>(),
+            chat.into_iter().map(|item| item.label).collect::<Vec<_>>(),
+        )
+    };
+    let stored = |runtime: &RuntimeHandle| {
+        let reply = runtime
+            .submit(|services| async move {
+                Ok(sqlx::query_scalar::<_, Vec<u8>>(
+                    "SELECT CAST(title || folder_path AS BLOB) FROM sessions
+                     UNION ALL SELECT CAST(name AS BLOB) FROM humans",
+                )
+                .fetch_all(services.db.pool())
+                .await
+                .unwrap())
+            })
+            .unwrap();
+        block_on(reply.receive()).unwrap()
+    };
+
+    let runtime = start();
+    let reply = runtime
+        .submit(|services| async move {
+            sqlx::raw_sql(
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 150)
+                 INSERT INTO sessions(id,title,created_at)
+                 SELECT printf('a%03d',i),CAST(CAST('Budget 0 budget ' AS BLOB) || x'ff' AS TEXT),'2026-01-01T00:00:00Z' FROM n;
+                 INSERT INTO sessions(id,title,folder_path,created_at) VALUES
+                 ('b1','Budget 1','','2026-01-02T00:00:00Z'),
+                 ('b2','Budget \u{fffd}','','2026-01-03T00:00:00Z'),
+                 ('b3','Budget 3','Budget/2026','2026-01-04T00:00:00Z'),
+                 ('b4','Budget 4',CAST(CAST('Budget/Old ' AS BLOB) || x'ff' AS TEXT),'2026-01-05T00:00:00Z');
+                 INSERT INTO humans(id,name) VALUES
+                 ('h0',CAST(CAST('Budget 0 budget ' AS BLOB) || x'ff' AS TEXT)),('h1','Budget owner')",
+            )
+            .execute(services.db.pool())
+            .await
+            .unwrap();
+            Ok(())
+        })
+        .unwrap();
+    block_on(reply.receive()).unwrap();
+    let before = stored(&runtime);
+    let check = |runtime: &RuntimeHandle| {
+        for (query, chat) in [
+            (
+                "",
+                [
+                    "Budget 1",
+                    "Budget owner",
+                    "Budget",
+                    "Budget \u{fffd}",
+                    "Budget/2026",
+                ],
+            ),
+            (
+                "budget",
+                [
+                    "Budget",
+                    "Budget 1",
+                    "Budget owner",
+                    "Budget/2026",
+                    "Budget \u{fffd}",
+                ],
+            ),
+        ] {
+            let note = [
+                "Budget 1",
+                "Budget 3",
+                "Budget 4",
+                "Budget owner",
+                "Budget \u{fffd}",
+            ];
+            let found = labels(runtime, query);
+            assert_eq!(
+                found,
+                (note.map(String::from).into(), chat.map(String::from).into())
+            );
+        }
+    };
+    check(&runtime);
+    block_on(runtime.shutdown()).unwrap();
+
+    let runtime = start();
+    check(&runtime);
+    assert_eq!(stored(&runtime), before);
+    block_on(runtime.shutdown()).unwrap();
+}
+
+#[test]
 fn document_watch_delivers_revisions_and_unsubscribes_under_backpressure() {
     let directory = tempfile::tempdir().unwrap();
     let (runtime, ready) = RuntimeHandle::start(Profile {
