@@ -37,6 +37,56 @@ impl ProductServices for FinishFails {
     }
 }
 
+#[derive(Default)]
+struct Requests {
+    grants: Mutex<HashSet<Permission>>,
+    performed: Mutex<Vec<Action>>,
+}
+
+impl ProductServices for Requests {
+    fn load(&self, _: Surface, request: Request) -> BoxFuture<'static, Result<Panel>> {
+        let grants = self.grants.lock().unwrap();
+        let rows = [
+            Permission::Microphone,
+            Permission::SystemAudio,
+            Permission::Accessibility,
+        ]
+        .map(|permission| Row {
+            id: permission.id().into(),
+            title: permission.id().into(),
+            detail: if grants.contains(&permission) {
+                PERMISSION_ALLOWED
+            } else {
+                NOT_REQUESTED
+            }
+            .into(),
+        });
+        Box::pin(async move {
+            Ok(Panel {
+                scope: request.scope,
+                status: "".into(),
+                rows: rows.into(),
+                fields: Arc::from([]),
+                operations: Arc::from([]),
+                permissions_ready: false,
+            })
+        })
+    }
+
+    fn perform(
+        &self,
+        _: Surface,
+        _: Request,
+        mutation: Mutation,
+    ) -> BoxFuture<'static, Result<Outcome>> {
+        self.performed
+            .lock()
+            .unwrap()
+            .push(mutation.operation.action);
+        Box::pin(std::future::pending())
+    }
+}
+
 struct Permissions {
     grants: Mutex<HashSet<Permission>>,
     settings: mpsc::Sender<Arc<str>>,
@@ -396,6 +446,89 @@ fn enter_on_open_anarlog_submits_once_and_keeps_focus_to_retry_a_failure() {
         assert!(window.update_view(|view, _, _| view.state.finish_failed));
         assert_eq!(window.draw_tree().focused().label(), "Open Anarlog");
     }
+
+    futures::executor::block_on(runtime.shutdown()).unwrap();
+}
+
+#[test]
+fn keyboard_requests_wait_for_a_press_and_never_carry_into_the_next_step() {
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("library.sqlite"),
+    })
+    .unwrap();
+    futures::executor::block_on(ready.receive()).unwrap();
+    let window = permissions_window(&runtime, 910., 600.);
+    let services = Arc::new(Requests::default());
+    window.update_view(|view, _, cx| {
+        view.services = services.clone();
+        view.state = State::default();
+        view.live = true;
+        view.refresh_permissions(cx);
+    });
+    let focused = || {
+        let tree = window.draw_tree();
+        (tree.focused().role(), tree.focused().label().to_owned())
+    };
+    let button = |label: &str| (Role::Button, label.to_owned());
+    let tab = || {
+        window.draw_tree();
+        window.update_view(|_, window, cx| window.focus_next(cx));
+        focused()
+    };
+    let enter = || {
+        let keystroke = gpui::Keystroke::parse("enter").unwrap();
+        for event in [
+            gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            }),
+            gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }),
+        ] {
+            window.app.update(|cx| {
+                use gpui::AppContext as _;
+                cx.update_window(window.window.into(), |_, window, cx| {
+                    window.dispatch_event(event, cx)
+                })
+                .unwrap()
+            });
+        }
+        window.platform.dispatcher.run_until_parked();
+    };
+    let requested = || std::mem::take(&mut *services.performed.lock().unwrap());
+    let grant = |permissions: &[Permission]| {
+        services.grants.lock().unwrap().extend(permissions);
+        window.platform.dispatcher.advance_clock(PERMISSION_POLL);
+        window.platform.dispatcher.run_until_parked();
+    };
+
+    assert_eq!(tab(), button("Mute"));
+    let microphone = button("Help Anarlog listen to you");
+    assert_eq!(tab(), microphone);
+    assert_eq!(tab(), button("Help Anarlog listen to others"));
+    assert_eq!(tab(), button("Help Anarlog read meeting activity"));
+    assert_eq!(requested(), []);
+    window.update_view(|_, window, cx| window.focus_prev(cx));
+    window.update_view(|_, window, cx| window.focus_prev(cx));
+    enter();
+    enter();
+    assert_eq!(requested(), [Action::RequestPermission]);
+    assert_eq!(focused(), microphone);
+
+    grant(&[Permission::SystemAudio]);
+    assert_eq!(tab(), button("Help Anarlog read meeting activity"));
+    grant(&[Permission::Microphone, Permission::Accessibility]);
+    assert_eq!(focused(), (Role::Heading, "Create account".to_owned()));
+    enter();
+    assert_eq!(requested(), []);
+
+    assert_eq!(tab(), button("Skip"));
+    assert_eq!(tab(), button("Get started"));
+    enter();
+    enter();
+    assert_eq!(requested(), [Action::SignIn]);
+    assert_eq!(focused(), button("Get started"));
 
     futures::executor::block_on(runtime.shutdown()).unwrap();
 }
