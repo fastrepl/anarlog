@@ -2469,6 +2469,7 @@ impl NoteView {
             }
             MeetingInfoEvent::DateChanged => this.refresh_session(None, cx),
         });
+        let subscription = Subscription::join(subscription, info.read(cx).cancel_on_drop());
         info.focus_handle(cx).focus(window, cx);
         self.meeting_info = Some((info, subscription));
         cx.notify();

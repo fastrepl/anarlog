@@ -733,6 +733,11 @@ impl MeetingInfo {
         this
     }
 
+    pub(super) fn cancel_on_drop(&self) -> Subscription {
+        let cancel = self.cancel.clone();
+        Subscription::new(move || cancel.cancel())
+    }
+
     pub fn set_clock(&mut self, clock: Clock, cx: &mut Context<Self>) {
         self.clock = clock;
         cx.notify();
@@ -2189,6 +2194,9 @@ fn fail(
 ) {
     let (text, locale) = message.into().parts();
     let shown = view.update(cx, |view, cx| {
+        if view.cancel.is_cancelled() {
+            return false;
+        }
         view.failures += 1;
         view.failure = Some(Failure {
             number: view.failures,
@@ -2196,8 +2204,9 @@ fn fail(
             locale,
         });
         cx.notify();
+        true
     });
-    if shown.is_err() {
+    if !shown.unwrap_or(false) {
         toasts::show_for(window, toasts::Toast::error(text).locale(locale).id(id), cx);
     }
 }
@@ -3315,6 +3324,62 @@ mod tests {
             "{}",
             tree.outline()
         );
+    }
+
+    #[test]
+    fn a_removal_that_fails_before_the_closed_panel_is_released_is_still_reported() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let open = futures::executor::block_on(
+            runtime
+                .create_note("Pricing sync".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let view_runtime = runtime.clone();
+        let window = crate::ui::a11y::TestA11yWindow::open(
+            gpui::size(px(500.), px(500.)),
+            |cx| {
+                cx.set_global(crate::i18n::LocaleState::new("en"));
+                toasts::install(cx);
+            },
+            move |window, cx| super::super::NoteView::new(view_runtime, window, cx),
+        );
+        window.update_view(|note, _, cx| note.open(open.summary.id.clone(), cx));
+        crate::test_support::block_until("the note", || {
+            window.platform.dispatcher.run_until_parked();
+            window.update_view(|note, _, _| note.current.is_some())
+        });
+        let info = window.update_view(|note, window, cx| {
+            note.open_meeting_info(window, cx);
+            note.meeting_info.as_ref().unwrap().0.clone()
+        });
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+        window.update_view(|note, _, cx| {
+            info.update(cx, |info, cx| {
+                info.remove(
+                    Participant {
+                        id: "p-maya".into(),
+                        human: "h-maya".into(),
+                        name: "Maya Chen".into(),
+                        own_name: "".into(),
+                        is_me: false,
+                        contact: true,
+                        avatar: None,
+                    },
+                    cx,
+                )
+            });
+            note.drop_meeting_info();
+        });
+        window.platform.dispatcher.run_until_parked();
+        assert!(window.update_view(|_, _, cx| toasts::is_showing(REMOVE_FAILED, cx)));
+        drop(info);
     }
 
     struct Removals {
