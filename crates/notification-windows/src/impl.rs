@@ -19,18 +19,18 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CS_HREDRAW, CS_VREDRAW, CreatePopupMenu, CreateWindowExW, DI_NORMAL,
     DefWindowProcW, DestroyMenu, DestroyWindow, DispatchMessageW, DrawIconEx, GetCursorPos,
     GetMessageW, HICON, HWND_MESSAGE, IDC_ARROW, KillTimer, LWA_ALPHA, LoadCursorW, MF_STRING, MSG,
-    PostMessageW, RegisterClassExW, SPI_GETWORKAREA, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
-    SWP_NOZORDER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetLayeredWindowAttributes, SetTimer,
-    SetWindowPos, ShowWindow, SystemParametersInfoW, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-    TrackPopupMenu, TranslateMessage, WM_APP, WM_DESTROY, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT,
-    WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_POPUP,
+    PostMessageW, RegisterClassExW, SM_CXDRAG, SM_CYDRAG, SPI_GETWORKAREA, SW_SHOWNOACTIVATE,
+    SWP_NOACTIVATE, SWP_NOZORDER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetLayeredWindowAttributes,
+    SetTimer, SetWindowPos, ShowWindow, SystemParametersInfoW, TPM_LEFTALIGN, TPM_RETURNCMD,
+    TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP, WM_DESTROY, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_PAINT, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{PCWSTR, w};
 
@@ -65,6 +65,7 @@ struct NotificationInstance {
     layout: NotificationLayout,
     dismiss_timer: Option<DismissTimer>,
     is_hovered: bool,
+    parked_at: Option<POINT>,
     is_expanded: bool,
     menu_open: bool,
     tracking_leave: bool,
@@ -119,6 +120,7 @@ impl NotificationManager {
             layout,
             dismiss_timer: timeout.map(DismissTimer::new),
             is_hovered: false,
+            parked_at: None,
             is_expanded: false,
             menu_open: false,
             tracking_leave: false,
@@ -267,7 +269,10 @@ impl NotificationManager {
             return;
         }
         instance.is_hovered = hovered;
-        if !instance.is_expanded
+        instance.parked_at =
+            cursor_position().filter(|_| hovered && instance.payload.shows_stop_countdown());
+        if instance.parked_at.is_none()
+            && !instance.is_expanded
             && !instance.menu_open
             && let Some(timer) = &mut instance.dismiss_timer
         {
@@ -279,6 +284,28 @@ impl NotificationManager {
         }
         unsafe {
             let _ = InvalidateRect(Some(hwnd), None, false);
+        }
+    }
+
+    fn pointer_moved(&mut self, hwnd: HWND) {
+        let Some(instance) = self.instance_by_hwnd_mut(hwnd) else {
+            return;
+        };
+        let Some((from, to)) = instance.parked_at.zip(cursor_position()) else {
+            return;
+        };
+        let (width, height) = unsafe {
+            (
+                GetSystemMetricsForDpi(SM_CXDRAG, instance.layout.dpi),
+                GetSystemMetricsForDpi(SM_CYDRAG, instance.layout.dpi),
+            )
+        };
+        if (to.x - from.x).abs() <= width && (to.y - from.y).abs() <= height {
+            return;
+        }
+        instance.parked_at = None;
+        if let Some(timer) = &mut instance.dismiss_timer {
+            timer.pause(Instant::now());
         }
     }
 
@@ -561,6 +588,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     let _ = unsafe { TrackMouseEvent(&mut event) };
                 }
                 manager.set_hover(hwnd, true);
+                manager.pointer_moved(hwnd);
             });
             LRESULT(0)
         }
@@ -945,6 +973,12 @@ fn hiword(lparam: LPARAM) -> i32 {
     ((lparam.0 >> 16) as u16) as i16 as i32
 }
 
+fn cursor_position() -> Option<POINT> {
+    let mut position = POINT::default();
+    unsafe { GetCursorPos(&mut position) }.ok()?;
+    Some(position)
+}
+
 fn work_area() -> (i32, i32, i32, i32) {
     let mut rect = RECT {
         left: 0,
@@ -999,6 +1033,7 @@ mod tests {
             layout,
             dismiss_timer: None,
             is_hovered: true,
+            parked_at: None,
             is_expanded: false,
             menu_open: false,
             tracking_leave: false,
