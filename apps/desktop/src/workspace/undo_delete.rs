@@ -1327,10 +1327,21 @@ mod tests {
         });
         type_into(&editor, cx);
         settle(cx, |_| deleted(&runtime, &session));
-        assert!(
-            !editor.read_with(cx, |editor, _| editor.is_dirty()),
-            "no edit may be left behind the tombstone"
+        let stored = execute(
+            &runtime,
+            "SELECT body FROM session_documents WHERE session_id = ? AND kind = 'note'".into(),
+            vec![json!(session.0)],
         );
+        assert!(
+            stored[0]["body"]
+                .as_str()
+                .unwrap()
+                .contains("Typed just now"),
+            "the edit is stored before the note is deleted"
+        );
+        settle(cx, |cx| {
+            !editor.read_with(cx, |editor, _| editor.is_dirty())
+        });
         workspace.update(cx, |workspace, cx| workspace.undo_deletion(&session.0, cx));
         settle(cx, |_| !deleted(&runtime, &session));
         let restored = block_on(
