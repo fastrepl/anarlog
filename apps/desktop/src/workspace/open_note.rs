@@ -2773,13 +2773,17 @@ impl NoteView {
     }
 
     fn remove_summary(&mut self, id: Arc<str>, cx: &mut Context<Self>) {
+        let session = self.session_id().cloned();
+        let summary = NoteTab::Summary(id.clone());
         let tabs = self.tabs();
         let current = current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs);
-        if current == NoteTab::Summary(id.clone())
-            && let Some(index) = tabs.iter().position(|tab| *tab == current)
-            && index > 0
-        {
-            self.view = Some(tabs[index - 1].clone());
+        let neighbor = tabs
+            .iter()
+            .position(|tab| *tab == summary)
+            .filter(|index| current == summary && *index > 0)
+            .map(|index| tabs[index - 1].clone());
+        if neighbor.is_some() {
+            self.view = neighbor.clone();
         }
         let reply = self.runtime.submit(move |services| async move {
             let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
@@ -2798,7 +2802,15 @@ impl NoteView {
         cx.spawn(async move |this, cx| {
             if let Err(error) = async { reply?.receive().await }.await {
                 let _ = this.update(cx, |this, cx| {
-                    this.message = format!("Could not remove the summary: {error}");
+                    let message = format!("Could not remove the summary: {error}");
+                    if this.session_id() != session.as_ref() || this.load_phase.is_opening() {
+                        toasts::localized_error((message, crate::i18n::current_locale(cx)), cx);
+                        return;
+                    }
+                    if neighbor.is_some() && this.view == neighbor {
+                        this.view = Some(summary);
+                    }
+                    this.message = message;
                     cx.notify();
                 });
             }
@@ -6737,6 +6749,84 @@ mod tests {
             _directory: directory,
         };
         (fixture, cx)
+    }
+
+    const REFUSE_REMOVAL: &str = "CREATE TRIGGER refuse_removal BEFORE UPDATE OF deleted_at ON session_documents BEGIN SELECT RAISE(ABORT, 'busy'); END";
+
+    #[gpui::test]
+    fn a_failed_summary_removal_returns_to_the_edited_summary_until_a_retry_removes_it(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first", "second"]);
+        let note = fixture.note.clone();
+        let second = NoteTab::Summary("second".into());
+        note.update(cx, |note, cx| note.select_tab(second.clone(), cx));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, cx| {
+                note.summary_editors
+                    .get(&DocumentId("second".into()))
+                    .is_some_and(|summary| summary.editor.read(cx).is_loaded())
+            })
+        });
+        let editor = summary_editor(&note, "second", cx);
+        let edited = summary_body("Standup", "Edited");
+        edit_summary(&editor, edited, cx);
+        drop(editor);
+        execute(&fixture.runtime, REFUSE_REMOVAL, vec![]);
+
+        note.update(cx, |note, cx| note.remove_summary("second".into(), cx));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| !note.message.is_empty())
+        });
+        note.read_with(cx, |note, cx| {
+            assert_eq!(note.view.as_ref(), Some(&second));
+            assert!(note.tabs().contains(&second));
+            let body = note.summary_editors[&DocumentId("second".into())]
+                .editor
+                .read(cx)
+                .document_body()
+                .unwrap();
+            assert!(body.contains("Edited"), "{body}");
+        });
+
+        execute(&fixture.runtime, "DROP TRIGGER refuse_removal", vec![]);
+        note.update(cx, |note, cx| note.remove_summary("second".into(), cx));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| !note.tabs().contains(&second))
+        });
+        note.read_with(cx, |note, _| {
+            assert_eq!(note.view, Some(NoteTab::Summary("first".into())));
+        });
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_failed_summary_removal_is_not_reported_on_the_next_note(cx: &mut gpui::TestAppContext) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first", "second"]);
+        cx.update(|_, cx| toasts::install(cx));
+        let note = fixture.note.clone();
+        let next = futures::executor::block_on(
+            fixture
+                .runtime
+                .create_note("Next".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        execute(&fixture.runtime, REFUSE_REMOVAL, vec![]);
+
+        note.update(cx, |note, cx| {
+            note.remove_summary("second".into(), cx);
+            note.show(next.clone(), cx);
+        });
+        let failure =
+            "Could not remove the summary: error returned from database: (code: 1811) busy";
+        settle(cx, |cx| cx.update(|_, cx| toasts::is_showing(failure, cx)));
+        note.read_with(cx, |note, _| {
+            assert_eq!(note.session_id(), Some(&next.summary.id));
+            assert_eq!(note.message, "");
+        });
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
     }
 
     #[gpui::test]
