@@ -25,7 +25,7 @@ use crate::{
         },
     },
     ui::{
-        components::{Button, ButtonVariant as Variant, floating},
+        components::{BUTTON_HEIGHT, Button, ButtonVariant as Variant, floating},
         input::{InputEvent, TextInput},
         theme::{Theme, is_dark, radius, theme},
     },
@@ -1143,11 +1143,11 @@ impl AutomationsView {
     }
 
     fn details(
-        &self,
         icon: AnyElement,
         title: SharedString,
         description: Option<SharedString>,
-        actions: AnyElement,
+        actions: Option<AnyElement>,
+        menu: AnyElement,
         body: AnyElement,
         colors: Theme,
     ) -> AnyElement {
@@ -1157,43 +1157,61 @@ impl AutomationsView {
             .flex_col()
             .child(
                 div()
-                    .h(px(48.))
+                    .min_h(px(48.))
                     .flex_shrink_0()
                     .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
+                    .gap_2()
+                    .py_2()
                     .pr_1()
                     .pl_3()
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .h_full()
                             .flex()
+                            .flex_wrap()
                             .items_center()
-                            .gap_2()
+                            .gap_x_3()
                             .child(
                                 div()
-                                    .size(px(28.))
-                                    .flex_shrink_0()
+                                    .flex_auto()
+                                    .min_w_0()
+                                    .min_h(BUTTON_HEIGHT)
                                     .flex()
                                     .items_center()
-                                    .justify_center()
-                                    .child(icon),
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .size(px(28.))
+                                            .flex_shrink_0()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(icon),
+                                    )
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .text_sm()
+                                            .line_height(px(20.))
+                                            .font(crate::ui::theme::heading_font())
+                                            .child(title),
+                                    )
+                                    .children(
+                                        crate::platform::windows::title_bar_space()
+                                            .map(|space| space.h_auto().self_stretch().mt(px(-8.))),
+                                    ),
                             )
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_sm()
-                                    .line_height(px(20.))
-                                    .font(crate::ui::theme::heading_font())
-                                    .child(title),
-                            )
-                            .children(crate::platform::windows::title_bar_space()),
+                            .children(actions),
                     )
-                    .child(actions),
+                    .child(
+                        div()
+                            .h(BUTTON_HEIGHT)
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .child(menu),
+                    ),
             )
             .child(scroll_area(
                 "automation-details",
@@ -1300,8 +1318,12 @@ impl AutomationsView {
         let toggle = workflow.clone();
         let enable_disabled = !ready_billing || self.pending || (pro && !workflow.ready());
         let actions = div()
+            .max_w_full()
+            .ml_auto()
             .flex()
+            .flex_wrap()
             .items_center()
+            .justify_end()
             .gap_2()
             .child(
                 list::share_button("automation-share", colors, cx).on_click({
@@ -1343,19 +1365,20 @@ impl AutomationsView {
                     }
                 }))
             })
-            .child(self.actions_menu(
-                crate::i18n::t("Delete automation", cx),
-                selection.clone(),
-                colors,
-                cx,
-            ))
             .into_any_element();
+        let menu = self.actions_menu(
+            crate::i18n::t("Delete automation", cx),
+            selection.clone(),
+            colors,
+            cx,
+        );
         let body = self.render_builder(&workflow, window, cx);
-        self.details(
+        Self::details(
             list::icon("ZapIcon", 16., rgb(0x8b5cf6).into()).into_any_element(),
             title,
             description,
-            actions,
+            Some(actions),
+            menu,
             body,
             colors,
         )
@@ -1551,6 +1574,7 @@ impl AutomationsView {
         div()
             .p_4()
             .flex()
+            .flex_wrap()
             .items_center()
             .justify_between()
             .gap_3()
@@ -1562,6 +1586,7 @@ impl AutomationsView {
             .bg(colors.muted.opacity(0.2))
             .child(
                 div()
+                    .min_w_0()
                     .child(
                         div()
                             .text_sm()
@@ -1585,16 +1610,17 @@ impl AutomationsView {
                 div()
                     .relative()
                     .w(px(176.))
-                    .flex_shrink_0()
+                    .max_w_full()
                     .child(
                         div()
                             .id("add-step")
                             .a11y_button(add_step.text)
                             .a11y_language(add_step.locale)
-                            .h(px(32.))
+                            .min_h(px(32.))
                             .w_full()
                             .px_3()
-                            .rounded(radius::FULL)
+                            .py(px(5.))
+                            .rounded(radius::WRAPPING_FIELD)
                             .flex()
                             .items_center()
                             .justify_between()
@@ -1602,15 +1628,17 @@ impl AutomationsView {
                             .border_color(colors.input)
                             .shadow_xs()
                             .text_xs()
+                            .line_height(px(16.))
                             .text_color(colors.muted_foreground)
                             .cursor_pointer()
                             .child(
                                 div()
+                                    .min_w_0()
                                     .flex()
                                     .items_center()
                                     .gap(px(6.))
                                     .child(list::icon("PlusIcon", 12., colors.muted_foreground))
-                                    .child(add_step.text),
+                                    .child(div().min_w_0().child(add_step.text)),
                             )
                             .child(caret(colors))
                             .on_mouse_down(
@@ -1825,10 +1853,12 @@ impl AutomationsView {
         let field = |label: &'static str,
                      checked: bool,
                      apply: fn(&mut MarkdownOptions, bool),
+                     example: Option<Div>,
                      cx: &mut Context<Self>| {
             let (workflow, step) = (workflow.clone(), step.clone());
             div()
                 .id(label)
+                .max_w_full()
                 .flex()
                 .items_center()
                 .gap(px(6.))
@@ -1836,7 +1866,15 @@ impl AutomationsView {
                 .line_height(px(16.))
                 .cursor_pointer()
                 .child(checkbox(checked, colors))
-                .child(crate::i18n::t(label, cx))
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex()
+                        .flex_wrap()
+                        .gap_x(px(6.))
+                        .child(div().min_w_0().child(crate::i18n::t(label, cx)))
+                        .children(example),
+                )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.edit_step(
                         &workflow,
@@ -1881,23 +1919,26 @@ impl AutomationsView {
                                     .flex_wrap()
                                     .gap_x_4()
                                     .gap_y_2()
-                                    .child(field("Memo", options.memo, |o, v| o.memo = v, cx))
+                                    .child(field("Memo", options.memo, |o, v| o.memo = v, None, cx))
                                     .child(field(
                                         "Summary",
                                         options.summary,
                                         |o, v| o.summary = v,
+                                        None,
                                         cx,
                                     ))
                                     .child(field(
                                         "Transcript",
                                         options.transcript,
                                         |o, v| o.transcript = v,
+                                        None,
                                         cx,
                                     ))
                                     .child(field(
                                         "Collect action items",
                                         options.action_items,
                                         |o, v| o.action_items = v,
+                                        None,
                                         cx,
                                     )),
                             )
@@ -1956,33 +1997,33 @@ impl AutomationsView {
                             .text_color(colors.muted_foreground)
                             .child(
                                 div()
+                                    .max_w_full()
                                     .flex()
                                     .items_center()
                                     .gap(px(6.))
                                     .child(code("{title}"))
-                                    .child(crate::i18n::t("Session title", cx)),
+                                    .child(
+                                        div().min_w_0().child(crate::i18n::t("Session title", cx)),
+                                    ),
                             )
                             .child(
                                 div()
+                                    .max_w_full()
                                     .flex()
                                     .items_center()
                                     .gap(px(6.))
                                     .child(code("{date}"))
-                                    .child(crate::i18n::t("Date", cx)),
+                                    .child(div().min_w_0().child(crate::i18n::t("Date", cx))),
                             ),
                     ),
             )
-            .child(
-                div().flex().flex_col().gap_2().child(
-                    field(
-                        "Include meeting ID",
-                        options.id_suffix,
-                        |o, v| o.id_suffix = v,
-                        cx,
-                    )
-                    .child(code("(a1b2c3d4)").text_color(colors.muted_foreground)),
-                ),
-            )
+            .child(div().flex().flex_col().gap_2().child(field(
+                "Include meeting ID",
+                options.id_suffix,
+                |o, v| o.id_suffix = v,
+                Some(code("(a1b2c3d4)").text_color(colors.muted_foreground)),
+                cx,
+            )))
             .into_any_element()
     }
 
@@ -2114,6 +2155,7 @@ impl AutomationsView {
         let lead_select = div()
             .relative()
             .w(px(208.))
+            .max_w_full()
             .child(
                 select_trigger(
                     ElementId::Name(format!("brief-lead-{menu_key}").into()),
@@ -2159,6 +2201,7 @@ impl AutomationsView {
         let crm_select = div()
             .relative()
             .w(px(208.))
+            .max_w_full()
             .child(
                 select_trigger(
                     ElementId::Name(format!("brief-crm-{menu_key}").into()),
@@ -2307,6 +2350,7 @@ impl AutomationsView {
         let picker = div()
             .relative()
             .w(px(208.))
+            .max_w_full()
             .child(
                 select_trigger(
                     ElementId::Name(format!("targets-{menu_key}").into()),
@@ -2505,6 +2549,7 @@ impl AutomationsView {
                 div()
                     .relative()
                     .w(px(208.))
+                    .max_w_full()
                     .child(
                         select_trigger(
                             ElementId::Name(format!("targets-{menu_key}").into()),
@@ -2749,8 +2794,9 @@ impl AutomationsView {
                             colors,
                         )
                         .aria_label(file_format)
-                        .h(px(36.))
+                        .min_h(px(36.))
                         .text_sm()
+                        .line_height(px(20.))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener({
@@ -2951,16 +2997,24 @@ impl AutomationsView {
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .items_center()
                             .gap_2()
-                            .child(list::icon("ZapIcon", 17., colors.primary))
                             .child(
                                 div()
-                                    .truncate()
-                                    .text_sm()
-                                    .line_height(px(20.))
-                                    .font(crate::ui::theme::heading_font())
-                                    .child(crate::i18n::t(starter.title, cx)),
+                                    .min_w_0()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(list::icon("ZapIcon", 17., colors.primary))
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .text_sm()
+                                            .line_height(px(20.))
+                                            .font(crate::ui::theme::heading_font())
+                                            .child(crate::i18n::t(starter.title, cx)),
+                                    ),
                             )
                             .child(badge(
                                 crate::i18n::t(if enabled { "Enabled" } else { "Draft" }, cx),
@@ -3077,6 +3131,7 @@ impl AutomationsView {
                 div()
                     .p_4()
                     .flex()
+                    .flex_wrap()
                     .items_start()
                     .gap_3()
                     .rounded(radius::LG)
@@ -3106,7 +3161,8 @@ impl AutomationsView {
                     )
                     .child(
                         div()
-                            .flex_1()
+                            .flex_grow_1()
+                            .flex_basis(px(100.))
                             .min_w_0()
                             .child(
                                 div()
@@ -3116,6 +3172,7 @@ impl AutomationsView {
                                     .gap_2()
                                     .child(
                                         div()
+                                            .min_w_0()
                                             .text_sm()
                                             .line_height(px(20.))
                                             .font(crate::ui::theme::heading_font())
@@ -3230,6 +3287,8 @@ impl AutomationsView {
                                 )
                                 .child(
                                     div()
+                                        .flex_1()
+                                        .min_w_0()
                                         .child(
                                             div()
                                                 .text_xs()
@@ -3249,17 +3308,18 @@ impl AutomationsView {
                         ),
                 )
             });
-        let actions = self.actions_menu(
+        let menu = self.actions_menu(
             crate::i18n::t("Remove automation", cx),
             Selection::Starter(id),
             colors,
             cx,
         );
-        self.details(
+        Self::details(
             starter_icon(id, 16., true, colors),
             crate::i18n::t_shared(starter.title, cx),
             Some(crate::i18n::t_shared(starter.description, cx)),
-            actions,
+            None,
+            menu,
             section.into_any_element(),
             colors,
         )
@@ -3398,8 +3458,14 @@ fn button(
     colors: Theme,
 ) -> Button {
     Button::new(id, variant, &colors)
+        .h_auto()
+        .min_h(BUTTON_HEIGHT)
+        .max_w_full()
+        .py(px(5.))
+        .rounded(radius::WRAPPING_FIELD)
+        .whitespace_normal()
         .when_some(icon, |button, icon| button.icon(icon, 14.))
-        .child(label.into())
+        .child(div().min_w_0().text_center().child(label.into()))
         .disabled(!enabled)
 }
 
@@ -3460,10 +3526,11 @@ fn select_trigger(
         .aria_value(label.clone())
         .a11y_disabled(!enabled)
         .a11y_pointer_press()
-        .h(px(32.))
+        .min_h(px(32.))
         .w_full()
         .px_3()
-        .rounded(radius::FULL)
+        .py(px(5.))
+        .rounded(radius::WRAPPING_FIELD)
         .flex()
         .items_center()
         .justify_between()
@@ -3472,10 +3539,10 @@ fn select_trigger(
         .border_color(colors.input)
         .shadow_xs()
         .text_xs()
+        .line_height(px(16.))
         .child(
             div()
                 .min_w_0()
-                .truncate()
                 .when(placeholder, |view| view.text_color(colors.muted_foreground))
                 .child(label),
         )
@@ -3620,7 +3687,6 @@ fn config_row(
                 .child(
                     div()
                         .mt_1()
-                        .truncate()
                         .text_xs()
                         .line_height(px(16.))
                         .text_color(colors.muted_foreground)
@@ -3686,6 +3752,7 @@ fn workflow_card(
     div()
         .p_4()
         .flex()
+        .flex_wrap()
         .items_start()
         .gap_3()
         .rounded(radius::LG)
@@ -3713,7 +3780,8 @@ fn workflow_card(
         )
         .child(
             div()
-                .flex_1()
+                .flex_grow_1()
+                .flex_basis(px(100.))
                 .min_w_0()
                 .child(
                     div()
@@ -3723,6 +3791,7 @@ fn workflow_card(
                         .gap_2()
                         .child(
                             div()
+                                .min_w_0()
                                 .text_sm()
                                 .line_height(px(20.))
                                 .font(crate::ui::theme::heading_font())
@@ -3749,7 +3818,6 @@ fn last_run_line(
     Some(
         div()
             .mt_3()
-            .truncate()
             .text_xs()
             .line_height(px(16.))
             .text_color(if run.success {

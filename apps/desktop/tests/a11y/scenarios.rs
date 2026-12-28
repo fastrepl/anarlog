@@ -99,6 +99,50 @@ fn a_recording_without_a_transcript_wraps_and_reads_out_why() {
 }
 
 #[test]
+fn long_labels_keep_automation_actions_inside_the_narrowest_window() {
+    use desktop_gpui::i18n;
+
+    let app = Harness::start();
+    app.app.update(|cx| i18n::set_locale("de", cx));
+    app.open(Route::Automations);
+    let row = {
+        let tree = app.tree();
+        let rows = tree.root().items(Role::Button);
+        let row = rows
+            .iter()
+            .find(|row| row.label().starts_with("Archive client calls"))
+            .expect("the draft automation");
+        row.raw().bounds().unwrap()
+    };
+    app.click(center(row));
+    for width in [500., 1280.] {
+        resize(&app, width, 1600.);
+        let bounds = |role, name| {
+            let tree = app.tree();
+            let control = tree.find(role, &i18n::t_for("de", name));
+            control.raw().bounds().unwrap()
+        };
+        for (role, name) in [
+            (Role::Button, "Share"),
+            (Role::ComboBox, "Trigger"),
+            (Role::Button, "Add step"),
+        ] {
+            let control = bounds(role, name);
+            assert!(
+                control.x1 <= f64::from(width),
+                "{width}: {name} {control:?}"
+            );
+        }
+        app.click(gpui::point(gpui::px(width - 18.), gpui::px(24.)));
+        let delete = bounds(Role::MenuItem, "Delete automation");
+        assert!(delete.x1 <= f64::from(width), "{width}: {delete:?}");
+        app.click(gpui::point(gpui::px(width - 8.), gpui::px(1500.)));
+        let tree = app.tree();
+        assert!(tree.root().items(Role::MenuItem).is_empty());
+    }
+}
+
+#[test]
 fn the_sidebar_toggle_stays_put_as_the_sidebar_opens_and_closes() {
     let app = Harness::start();
     let bounds = |name| {
