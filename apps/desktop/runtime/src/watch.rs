@@ -420,7 +420,7 @@ impl RuntimeHandle {
 
     pub fn watch_library(&self) -> Result<Reply<QueryWatch>> {
         self.watch_query_policy(
-            "SELECT id, title, updated_at,
+            "SELECT id, updated_at,
                 EXISTS(SELECT 1 FROM tags LIMIT 1) AS has_tags,
                 EXISTS(SELECT 1 FROM session_tags LIMIT 1) AS has_session_tags,
                 EXISTS(SELECT 1 FROM session_documents LIMIT 1) AS has_documents,
