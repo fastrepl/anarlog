@@ -411,38 +411,46 @@ impl Harness {
     }
 
     pub fn key_press(&self, key: &'static str) {
-        self.key_down(key, &[false]);
-        self.key_up(key);
+        let keystroke = gpui::Keystroke::parse(key).unwrap();
+        self.key_events([
+            gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            }),
+            gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }),
+        ]);
     }
 
     pub fn key_down(&self, key: &'static str, held: &[bool]) {
         let keystroke = gpui::Keystroke::parse(key).unwrap();
-        for is_held in held {
-            self.key_event(gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+        self.key_events(held.iter().map(|is_held| {
+            gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
                 keystroke: keystroke.clone(),
                 is_held: *is_held,
                 prefer_character_input: false,
-            }));
-        }
-        self.settle();
+            })
+        }));
     }
 
     pub fn key_up(&self, key: &'static str) {
         let keystroke = gpui::Keystroke::parse(key).unwrap();
-        self.key_event(gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }));
-        self.settle();
+        self.key_events([gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke })]);
     }
 
-    fn key_event(&self, event: gpui::PlatformInput) {
+    fn key_events(&self, events: impl IntoIterator<Item = gpui::PlatformInput>) {
         let window: AnyWindowHandle = self.window.into();
         self.app.update(|cx| {
             cx.update_window(window, |_, window, cx| {
                 window.draw(cx).clear(cx);
-                window.dispatch_event(event, cx);
+                for event in events {
+                    window.dispatch_event(event, cx);
+                }
             })
             .unwrap()
         });
         self.platform.dispatcher.run_until_parked();
+        self.settle();
     }
 
     pub fn double_click(&self, position: gpui::Point<gpui::Pixels>) {

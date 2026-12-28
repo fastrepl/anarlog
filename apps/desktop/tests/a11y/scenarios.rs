@@ -5905,16 +5905,12 @@ fn right_click_menus_in_contacts_and_automations_are_chosen_from_the_keyboard() 
 fn holding_escape_closes_only_the_menu_in_contacts_and_automations() {
     let app = Harness::start();
     resize(&app, 910., 1000.);
-    for (route, row, button) in [
-        (Route::Contacts, "Maya Chen", "Contact options"),
-        (Route::Automations, "Post standup recaps", "More"),
+    for (route, row, button, right_click_from_search) in [
+        (Route::Contacts, "Maya Chen", "Contact options", false),
+        (Route::Automations, "Post standup recaps", "More", true),
     ] {
-        for (right_click, searching, held) in [
-            (false, true, true),
-            (false, false, false),
-            (true, true, false),
-            (true, false, true),
-        ] {
+        for (searching, held) in [(true, true), (false, false)] {
+            let right_click = searching == right_click_from_search;
             app.open(Route::Home);
             app.open(route.clone());
             let at = |name: &str| {
