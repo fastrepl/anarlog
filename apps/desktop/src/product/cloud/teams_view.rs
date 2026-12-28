@@ -594,6 +594,23 @@ impl TeamsView {
                 if let Some(invitations) = invitations {
                     panel.invitations = invitations.into();
                 }
+                let listed = match &panel.menu {
+                    Some(Menu::Role(id) | Menu::Member(id)) => {
+                        panel.members.as_ref().is_some_and(|members| {
+                            members.as_ref().is_ok_and(|members| {
+                                members.iter().any(|member| member.user_id == *id)
+                            })
+                        })
+                    }
+                    Some(Menu::Invitation(id)) => panel
+                        .invitations
+                        .iter()
+                        .any(|invitation| invitation.invitation_id == *id),
+                    None => false,
+                };
+                if !listed {
+                    panel.menu = None;
+                }
                 if usage.is_some() {
                     panel.usage = usage;
                 }

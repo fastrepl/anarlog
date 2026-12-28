@@ -7160,7 +7160,9 @@ fn a_long_member_name_never_pushes_the_role_and_actions_off_the_team_page() {
     for width in [910., 725., 500.] {
         resize(&app, width, 900.);
         let tree = app.tree();
-        for role in tree.root().items(Role::ComboBox) {
+        let roles = tree.root().items(Role::ComboBox);
+        assert_eq!(roles.len(), 2, "{width}");
+        for role in roles {
             let bounds = role.raw().bounds().unwrap();
             assert!(
                 bounds.x1 + ACTIONS <= f64::from(width),
@@ -7228,6 +7230,28 @@ fn team_member_actions_are_named_and_reached_from_the_keyboard() {
     assert_eq!(press("enter"), (Role::TextInput, String::new()));
     assert_eq!(dialogs(), 1);
     assert_eq!(press("escape"), button("Add members"));
+
+    let search = (Role::TextInput, "Search settings".to_owned());
+    app.press(app.tree().find(Role::TextInput, "Search settings").id);
+    app.compose(Some("t"));
+    assert_eq!(press("tab"), search, "Tab belongs to the composition");
+    app.compose(None);
+    assert_eq!(press("tab"), button("Add members"));
+
+    app.press(app.tree().find(invitation.0, &invitation.1).id);
+    app.tree().find(menu.0, &menu.1);
+    tokio.block_on(
+        wiremock::Mock::given(wiremock::matchers::path(
+            "/rest/v1/rpc/list_workspace_invitations",
+        ))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!([])))
+        .with_priority(1)
+        .mount(&server),
+    );
+    app.until("the invitation to go", |tree| {
+        tree.root().items(Role::Menu).is_empty().then_some(())
+    });
+    assert_eq!(press("tab"), button("Add members"), "its menu is gone too");
 
     let asked = tokio.block_on(server.received_requests()).unwrap();
     for request in asked {

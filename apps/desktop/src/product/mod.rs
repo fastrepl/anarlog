@@ -526,6 +526,8 @@ impl ProductPane {
             || modifiers.platform
             || modifiers.function
             || self.add_model
+            || self.search.focus_handle(cx).is_focused(window)
+                && self.search.read(cx).buffer.marked.is_some()
         {
             return;
         }
