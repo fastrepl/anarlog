@@ -10,6 +10,7 @@ use gpui::{
 };
 
 use crate::{
+    application::toasts,
     chat::{
         ChatView,
         state::{ChatEvent, ChatMode},
@@ -37,13 +38,14 @@ pub struct NoteWindow {
     note: Entity<NoteView>,
     editor: Option<Entity<EditorPane>>,
     chat: Entity<ChatView>,
-    toasts: Entity<crate::application::toasts::Toasts>,
+    toasts: Entity<toasts::Toasts>,
     focus: FocusHandle,
     restore_focus: Option<FocusHandle>,
     close_state: CloseState,
     paused: bool,
     status: &'static str,
     status_error: String,
+    close_warning: Option<gpui::SharedString>,
     widened: Option<Pixels>,
     title: std::sync::Arc<str>,
     editor_subscriptions: Vec<Subscription>,
@@ -84,7 +86,7 @@ impl NoteWindow {
             note.set_standalone(main.as_ref(), cx);
             note
         });
-        let toasts = crate::application::toasts::window_stack(window.window_handle(), cx);
+        let toasts = toasts::window_stack(window.window_handle(), cx);
         let chat = cx.new(|cx| {
             let mut chat = ChatView::new(runtime.clone(), workspace, cx);
             chat.set_note(note.downgrade());
@@ -134,6 +136,7 @@ impl NoteWindow {
                     NoteEvent::RenameFailed if this.close_state == CloseState::WaitingForTitle => {
                         this.close_state = CloseState::Open;
                         this.status = "Close paused; the title was not saved.";
+                        this.move_status_to_toast(cx);
                         cx.notify();
                     }
                     NoteEvent::Request(_) | NoteEvent::OpenTemplates | NoteEvent::Open(_) => {
@@ -171,6 +174,7 @@ impl NoteWindow {
             paused: false,
             status: "",
             status_error: String::new(),
+            close_warning: None,
             widened: None,
             title,
             editor_subscriptions: Vec::new(),
@@ -372,6 +376,17 @@ impl NoteWindow {
     #[cfg(test)]
     pub(crate) fn status(&self) -> &str {
         self.status
+    }
+
+    fn move_status_to_toast(&mut self, cx: &mut Context<Self>) {
+        let message = crate::i18n::t_resolved(std::mem::take(&mut self.status), cx);
+        let warning = toasts::Toast::error(message.text).locale(message.locale);
+        let earlier = self.close_warning.replace(warning.id_ref().clone());
+        if let Some(earlier) = earlier {
+            self.toasts
+                .update(cx, |toasts, cx| toasts.close(earlier, cx));
+        }
+        toasts::show_in(&self.toasts, warning, cx);
     }
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
