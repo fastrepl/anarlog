@@ -8201,6 +8201,181 @@ fn each_version_kept_from_another_device_is_announced_once() {
 }
 
 #[test]
+fn a_quit_refused_by_a_transcript_or_template_keeps_the_draft_and_hides_the_storage_error() {
+    use desktop_gpui::{
+        i18n,
+        product::account::{self, Account, Claims, User},
+    };
+    use gpui::accesskit::{Action, ActionData, ActionRequest, NodeId, TreeId};
+
+    const TYPED: &str = "What you typed isn't saved yet. Copy it before you close Anarlog.";
+    const NOT_TYPED: &str = "Something went wrong. Try again.";
+    const CHANGED: &str = "The record changed or was removed. Reload before saving.";
+    const DRAFT: &str = "Kept draft";
+
+    let start = |locale: &str| {
+        let app = Harness::start();
+        app.app.update(|cx| {
+            i18n::set_locale(locale, cx);
+            account::set(
+                Account {
+                    user: Some(User {
+                        id: "user-pro".into(),
+                        email: None,
+                        created_at: None,
+                    }),
+                    claims: Some(Claims {
+                        entitlements: vec!["hyprnote_pro".into()],
+                        ..Claims::default()
+                    }),
+                    ..Account::default()
+                },
+                cx,
+            );
+        });
+        run_sql(
+            &app,
+            "CREATE TRIGGER fail_transcript BEFORE UPDATE OF words_json ON transcripts
+             BEGIN SELECT RAISE(ABORT, 'no such column'); END;
+             CREATE TRIGGER fail_template BEFORE UPDATE ON templates
+             BEGIN SELECT RAISE(ABORT, 'no such column'); END;",
+        );
+        app
+    };
+    let quit = |app: &Harness| {
+        app.app.update(|cx| {
+            app.window
+                .update(cx, |root, _, cx| root.request_quit(cx))
+                .unwrap()
+        })
+    };
+    let refused = |app: &Harness, locale: &str, reason: &str| {
+        let reason = i18n::t_for(locale, reason);
+        let (paused, _) =
+            i18n::tf_resolved_for(locale, "Quit paused: {error}", &[("error", &reason)]);
+        quit(app);
+        app.until(&paused, |tree| {
+            tree.try_find(Role::Alert, &paused).map(|alert| {
+                assert_eq!(alert.effective_language(), Some(locale));
+            })
+        });
+        assert!(!app.platform.quit.get());
+    };
+    let recovered = |app: &Harness| {
+        run_sql(
+            app,
+            "DROP TRIGGER IF EXISTS fail_transcript; DROP TRIGGER fail_template;",
+        );
+        quit(app);
+        for _ in 0..50 {
+            if app.platform.quit.get() {
+                return;
+            }
+            app.settle();
+        }
+        panic!("the app never quit:\n{}", app.tree().outline());
+    };
+
+    for (separate, locale) in [(false, "en"), (true, "ko")] {
+        let app = start(locale);
+        let main: gpui::AnyWindowHandle = app.window.into();
+        let session = SessionId("s-critique".into());
+        let window = if separate {
+            app.app.update(|cx| {
+                app.window
+                    .update(cx, |root, _, cx| {
+                        root.workspace().clone().update(cx, |_, cx| {
+                            cx.emit(desktop_gpui::workspace::WorkspaceAction::OpenNoteWindow(
+                                session,
+                            ))
+                        })
+                    })
+                    .unwrap()
+            });
+            app.settle();
+            app.app
+                .update(|cx| cx.windows().into_iter().find(|window| *window != main))
+                .expect("the note window")
+        } else {
+            app.open(Route::Session(session));
+            main
+        };
+        let act = |target_node: NodeId, action: Action, data: Option<ActionData>| {
+            let state = app.platform.window(window);
+            (state.borrow().callbacks.as_ref().unwrap().action)(ActionRequest {
+                action,
+                target_tree: TreeId::ROOT,
+                target_node,
+                data,
+            });
+            app.settle();
+        };
+        let label = i18n::t_for(locale, "Transcript");
+        for _ in 0..2 {
+            let tab = app.window_tree(window).find(Role::Tab, &label).id;
+            act(tab, Action::Click, None);
+        }
+        let fields = || {
+            app.window_tree(window)
+                .root()
+                .items(Role::MultilineTextInput)
+                .iter()
+                .map(|field| (field.id, field.value().unwrap_or_default().to_owned()))
+                .collect::<Vec<_>>()
+        };
+        let field = fields()[0].0;
+        act(
+            field,
+            Action::SetValue,
+            Some(ActionData::Value(DRAFT.into())),
+        );
+        refused(&app, locale, TYPED);
+        assert!(
+            fields().contains(&(field, DRAFT.to_owned())),
+            "{:?}",
+            fields()
+        );
+        run_sql(
+            &app,
+            "DROP TRIGGER fail_transcript;
+             CREATE TABLE original AS SELECT id, words_json FROM transcripts;
+             UPDATE transcripts SET words_json = replace(words_json, '\"text\":\"', '\"text\":\"x');",
+        );
+        refused(&app, locale, CHANGED);
+        run_sql(
+            &app,
+            "UPDATE transcripts SET words_json =
+                 (SELECT words_json FROM original WHERE original.id = transcripts.id);",
+        );
+        recovered(&app);
+    }
+
+    for (locale, typed) in [("en", false), ("ko", true)] {
+        let app = start(locale);
+        app.open(Route::Templates);
+        app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+        let title = i18n::t_for(locale, "Enter template title");
+        if typed {
+            app.set_value(app.tree().find(Role::TextInput, &title).id, DRAFT);
+        } else {
+            app.focus(app.tree().find(Role::Button, "Choose template icon").id);
+            for key in ["enter", "down", "right", "down", "left", "enter"] {
+                app.key_press(key);
+            }
+        }
+        refused(&app, locale, if typed { TYPED } else { NOT_TYPED });
+        if typed {
+            app.open(Route::Home);
+            refused(&app, locale, TYPED);
+            app.open(Route::Templates);
+            let tree = app.tree();
+            assert_eq!(tree.find(Role::TextInput, &title).value(), Some(DRAFT));
+        }
+        recovered(&app);
+    }
+}
+
+#[test]
 fn a_note_that_stops_updating_says_what_to_do_until_a_failed_save_matters_more() {
     use desktop_gpui::i18n;
     use gpui::accesskit::Live;

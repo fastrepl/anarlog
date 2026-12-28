@@ -29,6 +29,12 @@ enum CloseState {
     Flushing,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum Unsaved {
+    Note,
+    Transcript,
+}
+
 pub struct NoteWindow {
     id: SessionId,
     window: gpui::AnyWindowHandle,
@@ -259,6 +265,15 @@ impl NoteWindow {
         lock: Option<EditorReadOnlyReason>,
         cx: &mut Context<Self>,
     ) -> BoxFuture<'static, Result<()>> {
+        let flushed = self.flush_parts(lock, cx);
+        Box::pin(async move { flushed.await.map_err(|(error, _)| error) })
+    }
+
+    fn flush_parts(
+        &mut self,
+        lock: Option<EditorReadOnlyReason>,
+        cx: &mut Context<Self>,
+    ) -> BoxFuture<'static, std::result::Result<(), (ServiceError, Unsaved)>> {
         let busy_before_lock = self.has_unsaved_title_or_version(cx);
         if let Some(reason) = lock {
             self.lock_read_only(reason, cx);
@@ -268,21 +283,35 @@ impl NoteWindow {
             _ => self.has_unsaved_title_or_version(cx),
         };
         if busy {
-            return Box::pin(async { Err(ServiceError::Busy) });
+            return Box::pin(async { Err((ServiceError::Busy, Unsaved::Note)) });
         }
-        let mut flushes = self
+        let summaries = self
             .note
             .update(cx, |note, cx| note.flush_summaries_with_reason(None, cx));
-        flushes.extend(
-            self.note
-                .update(cx, |note, cx| note.flush_transcript(false, cx)),
-        );
-        if let Some(editor) = &self.editor {
-            flushes.push(editor.update(cx, |editor, _| editor.flush()));
-        }
+        let transcript = self
+            .note
+            .update(cx, |note, cx| note.flush_transcript(false, cx));
+        let memo = self
+            .editor
+            .as_ref()
+            .map(|editor| editor.update(cx, |editor, _| editor.flush()));
+        let flushes = summaries
+            .into_iter()
+            .map(|flush| (flush, Unsaved::Note))
+            .chain(
+                transcript
+                    .into_iter()
+                    .map(|flush| (flush, Unsaved::Transcript)),
+            )
+            .chain(memo.map(|flush| (flush, Unsaved::Note)))
+            .collect::<Vec<_>>();
         Box::pin(async move {
-            for flush in flushes {
-                flush.await.map_err(|_| ServiceError::Closed)??;
+            for (flush, unsaved) in flushes {
+                flush
+                    .await
+                    .map_err(|_| ServiceError::Closed)
+                    .and_then(|result| result)
+                    .map_err(|error| (error, unsaved))?;
             }
             Ok(())
         })
@@ -293,10 +322,30 @@ impl NoteWindow {
     }
 
     pub fn pause(&mut self, cx: &mut Context<Self>) -> BoxFuture<'static, Result<()>> {
+        let paused = self.pause_to_quit(cx);
+        Box::pin(async move { paused.await.map_err(|(error, _)| error) })
+    }
+
+    pub(crate) fn pause_to_quit(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> BoxFuture<'static, std::result::Result<(), (ServiceError, Unsaved)>> {
         self.paused = true;
         self.sync_input_blocked(cx);
         cx.notify();
-        self.flush_with_lock(Some(EditorReadOnlyReason::WritersPaused), cx)
+        self.flush_parts(Some(EditorReadOnlyReason::WritersPaused), cx)
+    }
+
+    pub(crate) fn quit_error(
+        &self,
+        error: ServiceError,
+        unsaved: Unsaved,
+        cx: &gpui::App,
+    ) -> ServiceError {
+        match unsaved {
+            Unsaved::Note => self.flush_error(error, cx),
+            Unsaved::Transcript => self.note.read(cx).transcript_quit_error(error, cx),
+        }
     }
 
     pub(crate) fn flush_error(&self, error: ServiceError, cx: &gpui::App) -> ServiceError {

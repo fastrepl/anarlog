@@ -3378,6 +3378,17 @@ impl NoteView {
         }
     }
 
+    pub(crate) fn transcript_quit_error(
+        &self,
+        error: desktop_runtime::ServiceError,
+        cx: &gpui::App,
+    ) -> desktop_runtime::ServiceError {
+        match &self.transcript {
+            Some(transcript) => transcript.read(cx).quit_error(error, cx),
+            None => error,
+        }
+    }
+
     pub fn flush_transcript(&mut self, read_only: bool, cx: &mut Context<Self>) -> Vec<Flush> {
         let Some(transcript) = &self.transcript else {
             return Vec::new();

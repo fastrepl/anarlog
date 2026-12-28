@@ -386,6 +386,31 @@ impl Changes {
         self.sections = newer.sections.or(self.sections.take());
     }
 
+    pub fn adds_text(&self, stored: Option<&Template>) -> bool {
+        let known = |text: &str| {
+            text.trim().is_empty()
+                || stored.is_some_and(|stored| {
+                    [&stored.title, &stored.description]
+                        .into_iter()
+                        .chain(&stored.targets)
+                        .chain(
+                            stored
+                                .sections
+                                .iter()
+                                .flat_map(|section| [&section.title, &section.description]),
+                        )
+                        .any(|stored| stored.as_ref() == text)
+                })
+        };
+        let fields = [&self.title, &self.description];
+        let sections = self.sections.iter().flatten();
+        fields.into_iter().flatten().any(|text| !known(text))
+            || self.targets.iter().flatten().any(|text| !known(text))
+            || sections
+                .flat_map(|section| [&section.title, &section.description])
+                .any(|text| !known(text))
+    }
+
     fn columns(self) -> Vec<(&'static str, Value)> {
         let mut columns = Vec::new();
         if let Some(title) = self.title {

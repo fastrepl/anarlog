@@ -858,6 +858,21 @@ pub fn unsaved_text_error(
     }
 }
 
+pub fn quit_save_error(
+    error: desktop_runtime::ServiceError,
+    unsaved_text: bool,
+    cx: &App,
+) -> desktop_runtime::ServiceError {
+    use desktop_runtime::ServiceError;
+    match &error {
+        ServiceError::Failed(_) if unsaved_text => {
+            ServiceError::Failed(unsaved_text_error(&error, cx).0.into())
+        }
+        ServiceError::Failed(_) => ServiceError::Failed(action_error(&error, cx).0.into()),
+        _ => error,
+    }
+}
+
 pub fn message_resolved(message: &str, cx: &App) -> (String, &'static str) {
     message_resolved_for(current_locale(cx), message)
 }
