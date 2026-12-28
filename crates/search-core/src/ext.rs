@@ -543,6 +543,7 @@ impl IndexState {
 
         let generate_snippets = request.options.snippets.unwrap_or(false);
         let snippet_max_chars = request.options.snippet_max_chars.unwrap_or(150);
+        let titles_only = request.options.titles_only.unwrap_or(false);
 
         let (title_snippet_gen, content_snippet_gen) = if generate_snippets {
             let mut title_gen =
@@ -574,6 +575,9 @@ impl IndexState {
                     .as_ref()
                     .map(|generator| build_snippet(generator, retrieved_doc))
             };
+            if titles_only {
+                search_doc.content = String::new();
+            }
             Some(SearchHit {
                 score,
                 document: search_doc,
@@ -977,6 +981,23 @@ mod tests {
             .unwrap();
         assert_eq!(updated.count, 1);
         assert_eq!(updated.hits[0].document.id, "s1");
+        assert_eq!(updated.hits[0].document.content, "Budget finalized.");
+
+        let titles = state
+            .search(SearchRequest {
+                query: "budget".to_string(),
+                collection: None,
+                filters: SearchFilters::default(),
+                limit: 10,
+                options: SearchOptions {
+                    titles_only: Some(true),
+                    ..Default::default()
+                },
+            })
+            .await
+            .unwrap();
+        assert_eq!(titles.hits[0].document.title, "Quarterly Planning");
+        assert_eq!(titles.hits[0].document.content, "");
 
         state
             .apply_document_batch(

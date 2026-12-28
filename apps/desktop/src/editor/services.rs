@@ -3,9 +3,9 @@ use desktop_runtime::{
     RuntimeHandle, ServiceError,
 };
 use futures::{SinkExt, channel::mpsc};
-use serde_json::json;
 
 use super::menu::{MentionCandidate, MentionTarget};
+use crate::chat::search::readable_mentions;
 
 pub(super) async fn mentions(
     runtime: RuntimeHandle,
@@ -13,18 +13,17 @@ pub(super) async fn mentions(
     cancel: CancellationToken,
 ) -> Result<Vec<MentionCandidate>, String> {
     runtime.read(cancel, move |services| async move {
-        let rows = services.executor.execute(
+        let rows = readable_mentions(
+            &services,
             "SELECT id, label, kind FROM (
               SELECT id, name AS label, 'human' AS kind FROM humans WHERE deleted_at IS NULL
               UNION ALL SELECT id, title AS label, 'session' AS kind FROM sessions WHERE deleted_at IS NULL
               UNION ALL SELECT id, name AS label, 'organization' AS kind FROM organizations WHERE deleted_at IS NULL
-            ) WHERE instr(lower(label), lower(?)) > 0 ORDER BY label COLLATE NOCASE, kind, id LIMIT 5".into(),
-            vec![json!(query)],
-        ).await.map_err(|error| ServiceError::Failed(error.to_string().into()))?;
-        Ok(rows.into_iter().filter_map(|row| {
-            let id = row["id"].as_str()?.to_owned();
-            let label = row["label"].as_str()?.to_owned();
-            let target = match row["kind"].as_str()? {
+            ) WHERE instr(lower(label), lower(?2)) > 0 ORDER BY label COLLATE NOCASE, kind, id LIMIT ?1",
+            Some(&query),
+        ).await?;
+        Ok(rows.into_iter().filter_map(|(id, label, kind)| {
+            let target = match kind.as_str() {
                 "human" => MentionTarget::Human(id),
                 "session" => MentionTarget::Session(id),
                 "organization" => MentionTarget::Organization(id),

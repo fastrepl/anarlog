@@ -9559,6 +9559,10 @@ msgstr "Chuaigh rud éigin amú. Atosaigh Anarlog chun triail eile a bhaint as."
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Chuaigh rud éigin amú. Cóipeáil aon téacs nár sábháladh, ansin atosaigh Anarlog."
 
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Níl an nóta seo á nuashonrú a thuilleadh. Cóipeáil aon téacs nár sábháladh, ansin atosaigh Anarlog."
+
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
 msgstr "Athraíodh nó scriosadh rud éigin idir an dá linn. Féach air, ansin triail arís."

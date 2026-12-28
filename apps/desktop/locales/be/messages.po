@@ -9303,6 +9303,10 @@ msgstr "Нешта пайшло не так. Каб паспрабаваць я�
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Нешта пайшло не так. Скапіруйце незахаваны тэкст, а потым перазапусціце Anarlog."
 
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Гэта нататка перастала абнаўляцца. Скапіруйце незахаваны тэкст, а потым перазапусціце Anarlog."
+
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
 msgstr "За гэты час нешта змянілі або выдалілі. Праверце і паспрабуйце яшчэ раз."

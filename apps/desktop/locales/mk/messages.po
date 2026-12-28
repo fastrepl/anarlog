@@ -9312,6 +9312,10 @@ msgstr "Нешто тргна наопаку. Рестартирајте го An
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Нешто тргна наопаку. Копирајте го незачуваниот текст, а потоа рестартирајте го Anarlog."
 
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Оваа белешка престана да се ажурира. Копирајте го незачуваниот текст, а потоа рестартирајте го Anarlog."
+
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
 msgstr "Во меѓувреме нешто е сменето или избришано. Проверете и обидете се повторно."

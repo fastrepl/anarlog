@@ -9232,6 +9232,10 @@ msgstr "Nekaj je šlo narobe. Znova zaženite Anarlog in poskusite še enkrat."
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Nekaj je šlo narobe. Kopirajte neshranjeno besedilo in nato znova zaženite Anarlog."
 
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Ta zapisek se ne posodablja več. Kopirajte neshranjeno besedilo in nato znova zaženite Anarlog."
+
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
 msgstr "Medtem je bilo nekaj spremenjeno ali izbrisano. Preverite in poskusite znova."

@@ -7618,6 +7618,10 @@ msgstr "Une erreur s'est produite. Redémarrez Anarlog pour réessayer."
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Une erreur s'est produite. Copiez le texte non enregistré, puis redémarrez Anarlog."
 
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Cette note n'est plus mise à jour. Copiez le texte non enregistré, puis redémarrez Anarlog."
+
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
 msgstr "Quelque chose a été modifié ou supprimé entre-temps. Vérifiez, puis réessayez."

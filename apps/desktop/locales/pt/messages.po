@@ -13221,6 +13221,10 @@ msgstr "Algo deu errado. Reinicie o Anarlog para tentar de novo."
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Algo deu errado. Copie o texto não salvo e depois reinicie o Anarlog."
 
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Esta nota parou de ser atualizada. Copie o texto não salvo e depois reinicie o Anarlog."
+
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
 msgstr "Nesse meio-tempo, algo foi alterado ou excluído. Verifique e tente de novo."

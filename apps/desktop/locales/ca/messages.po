@@ -8609,6 +8609,10 @@ msgstr "Alguna cosa ha anat malament. Reinicia l'Anarlog per tornar-ho a provar.
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Alguna cosa ha anat malament. Copia el text sense desar i, després, reinicia l'Anarlog."
 
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Aquesta nota ha deixat d'actualitzar-se. Copia el text sense desar i, després, reinicia l'Anarlog."
+
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
 msgstr "Mentrestant s'ha modificat o suprimit alguna cosa. Comprova-ho i torna-ho a provar."
