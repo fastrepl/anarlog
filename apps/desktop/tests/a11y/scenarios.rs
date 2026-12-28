@@ -1063,6 +1063,65 @@ fn the_folders_header_creates_a_folder_and_takes_focus_back() {
 }
 
 #[test]
+fn the_new_folder_dialog_is_named_and_keeps_tab_inside() {
+    let app = Harness::start();
+    app.open(Route::Folders);
+    app.keys(&["tab", "tab"]);
+    let press = |key| {
+        app.key_press(key);
+        let tree = app.tree();
+        (tree.focused().role(), tree.focused().label().to_owned())
+    };
+    let field = (Role::TextInput, "Folder name".to_owned());
+    let button = |label: &str| (Role::Button, label.to_owned());
+    let open = || app.tree().try_find(Role::Dialog, "New folder").is_some();
+
+    assert_eq!(press("enter"), field);
+    assert!(open());
+    assert_eq!(press("tab"), button("Cancel"));
+    assert_eq!(press("tab"), button("Create"));
+    assert_eq!(press("tab"), field);
+    assert_eq!(press("shift-tab"), button("Create"));
+    press("enter");
+    assert!(open(), "an empty name is refused");
+    assert_eq!(press("shift-tab"), button("Cancel"));
+    let cancel = app.tree().focus;
+    assert_eq!(press("enter"), button("New folder"));
+    assert!(!open());
+
+    app.app
+        .update(|cx| cx.set_global(desktop_gpui::i18n::LocaleState::new("ar")));
+    assert_eq!(press("space"), field);
+    let tree = app.tree();
+    let dialog = tree.find(Role::Dialog, "New folder");
+    for (role, name) in [
+        (Role::TextInput, "Folder name"),
+        (Role::Button, "Cancel"),
+        (Role::Button, "Create"),
+    ] {
+        assert_eq!(dialog.find(role, name).effective_language(), Some("en"));
+    }
+    assert_eq!(dialog.effective_language(), Some("en"));
+    assert_ne!(
+        dialog.find(Role::Button, "Cancel").id,
+        cancel,
+        "Orca stays silent on a control that returns under its old ID"
+    );
+
+    app.compose(Some("\u{314e}"));
+    assert_eq!(press("tab"), field, "Tab belongs to the input method");
+    app.compose(None);
+    press("tab");
+    press("tab");
+    press("space");
+    app.until("the created folder", |tree| {
+        tree.root().try_find(Role::Button, "\u{314e}").map(|_| ())
+    });
+    assert!(!open());
+    assert_eq!(app.tree().focused().label(), "New folder");
+}
+
+#[test]
 fn tabbing_through_a_long_folder_list_keeps_the_focused_row_in_view() {
     let app = Harness::start();
     let seed = app
@@ -4628,6 +4687,60 @@ fn contacts_list_people_and_open_a_named_profile() {
         .count();
     assert_eq!(selected, 1, "{}", tree.outline());
     assert_named(&tree, "contact");
+}
+
+#[test]
+fn escape_closes_a_right_click_menu_before_leaving_contacts_or_automations() {
+    let app = Harness::start();
+    let open_menus = || app.tree().root().items(Role::Menu).len();
+    let search = || {
+        let tree = app.tree();
+        let input = tree.root().items(Role::TextInput)[0];
+        (input.id, input.value().map(str::to_owned))
+    };
+    for (route, row, action) in [
+        (Route::Contacts, "Fabrikam Studio", "Delete Organization"),
+        (Route::Automations, "Post standup recaps, Enabled", "Delete"),
+    ] {
+        app.open(route.clone());
+        let right_click = || {
+            let bounds = app.tree().find(Role::Button, row).raw().bounds().unwrap();
+            app.right_click(center(bounds));
+            app.tree().find(Role::MenuItem, action);
+        };
+
+        right_click();
+        app.key_press("escape");
+        assert_eq!(open_menus(), 0, "{row}");
+        assert_eq!(current_route(&app), route);
+        app.key_press("escape");
+        assert_ne!(current_route(&app), route);
+        app.open(route.clone());
+
+        app.focus(search().0);
+        app.keys(&["s", "t"]);
+        let typed = search();
+        assert_eq!(typed.1.as_deref(), Some("st"));
+        right_click();
+        app.key_press("escape");
+        assert_eq!(open_menus(), 0, "{row}");
+        assert_eq!(current_route(&app), route);
+        assert_eq!(search(), typed, "the menu's Escape leaves the search alone");
+        assert_eq!(app.tree().focused().id, typed.0);
+
+        right_click();
+        assert_eq!(app.tree().focused().role(), Role::Menu, "{row}");
+        app.key_press("enter");
+        app.key_press("tab");
+        assert_eq!(open_menus(), 0, "{row}");
+        assert_eq!(app.tree().focused().id, typed.0);
+
+        right_click();
+        app.open(Route::Home);
+        app.open(route.clone());
+        assert_eq!(open_menus(), 0, "a menu does not outlive its page");
+        app.tree().find(Role::Button, row);
+    }
 }
 
 #[test]
