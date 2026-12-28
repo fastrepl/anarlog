@@ -1384,6 +1384,136 @@ fn tabbing_through_a_long_shared_list_keeps_the_focused_row_in_view() {
 }
 
 #[test]
+fn personal_automations_are_reached_in_view_and_opened_from_the_keyboard() {
+    let app = Harness::start();
+    let shared = crate::cloud::SharedResources::serve(&app, &["Vendor plan"]);
+    app.open(Route::Automations);
+    shared.sign_in(&app, true);
+    app.until("the shared row", |tree| {
+        tree.try_find(Role::Button, "Vendor plan, maya@northwind.example")
+            .map(|_| ())
+    });
+    resize(&app, 500., 500.);
+    let press = |key: &'static str| {
+        app.key_press(key);
+        app.tree().focus
+    };
+    let rows = |tree: &crate::Tree| {
+        tree.root()
+            .items(Role::Button)
+            .into_iter()
+            .filter(|row| row.selected().is_some())
+            .map(|row| (row.id, row.label().to_owned()))
+            .collect::<Vec<_>>()
+    };
+    let tree = app.tree();
+    let search = tree.find(Role::TextInput, "Search automations...").id;
+    let all = rows(&tree);
+    let at = |name: &str| {
+        all.iter()
+            .position(|(_, label)| label.starts_with(name))
+            .unwrap()
+    };
+    let personal = at("Post standup recaps, Enabled");
+    assert_eq!(at("Vendor plan"), all.len() - 1);
+
+    assert_eq!(press("tab"), tree.find(Role::Button, "Go home").id);
+    assert_eq!(press("tab"), tree.find(Role::Button, "Create").id);
+    assert_eq!(press("tab"), search);
+    let step = |key, (id, label): &(gpui::accesskit::NodeId, String)| {
+        assert_eq!(press(key), *id, "{key} to {label}");
+        let tree = app.tree();
+        let row = tree.focused().raw().bounds().unwrap();
+        let top = tree.find(Role::TextInput, "Search automations...");
+        let top = top.raw().bounds().unwrap().y1;
+        assert!(row.y0 >= top && row.y1 <= 500., "{label} at {row:?}");
+    };
+    for (index, row) in all.iter().enumerate() {
+        step("tab", row);
+        if index == 0 || index == personal {
+            for close in ["escape", "tab", "shift-tab"] {
+                let bounds = app.tree().focused().raw().bounds().unwrap();
+                app.right_click(center(bounds));
+                assert_eq!(app.tree().focused().role(), Role::Menu);
+                assert_eq!(press(close), row.0, "{close} only closes the menu");
+                assert!(app.tree().root().items(Role::Menu).is_empty());
+            }
+        }
+    }
+    for row in all.iter().rev().skip(1) {
+        step("shift-tab", row);
+    }
+    assert_eq!(press("shift-tab"), search);
+
+    app.compose(Some("\u{314e}"));
+    assert_eq!(press("tab"), search, "Tab belongs to the composition");
+    app.compose(None);
+    app.key_press("escape");
+    app.keys(&["r", "u", "n"]);
+    let (chat, title) = rows(&app.tree()).remove(0);
+    assert!(title.starts_with("Automation run"), "{title}");
+    assert_eq!(press("tab"), chat);
+    assert_eq!(press("shift-tab"), search);
+    assert_eq!(app.tree().focused().value(), Some("run"));
+    app.key_press("escape");
+
+    resize(&app, 500., 200.);
+    app.focus(chat);
+    press("tab");
+    assert_eq!(press("shift-tab"), chat);
+    app.key_press("enter");
+    app.until("the saved row to stay focused in view", |tree| {
+        let row = tree.focused();
+        let bounds = row.raw().bounds()?;
+        let search = tree.find(Role::TextInput, "Search automations...");
+        (row.id == chat
+            && row.label().ends_with(", Draft")
+            && row.selected() == Some(true)
+            && bounds.y0 >= search.raw().bounds()?.y1
+            && bounds.y1 <= 200.)
+            .then_some(())
+    });
+    assert_eq!(press("space"), chat);
+    assert_eq!(rows(&app.tree()).len(), all.len());
+    assert_eq!(current_route(&app), Route::Automations);
+}
+
+#[test]
+fn holding_enter_on_the_automations_header_creates_one_and_shows_it_in_the_list() {
+    let app = Harness::start();
+    pin_language(&app, "ko");
+    app.open(Route::Automations);
+    resize(&app, 500., 500.);
+    let create = desktop_gpui::i18n::t_static("ko", "Create");
+    let untitled = desktop_gpui::i18n::t_static("ko", "Untitled automation");
+    let rows = |tree: &crate::Tree| {
+        tree.root()
+            .items(Role::Button)
+            .into_iter()
+            .filter(|row| row.selected().is_some() && row.label().starts_with(untitled))
+            .map(|row| (row.selected(), row.raw().bounds().unwrap()))
+            .collect::<Vec<_>>()
+    };
+    let before = rows(&app.tree()).len();
+    app.focus(app.tree().find(Role::Button, create).id);
+    app.key_down("enter", &[false, true, true, true]);
+    app.key_up("enter");
+    let created = app.until("the new automation", |tree| {
+        let rows = rows(tree);
+        (rows.len() > before).then_some(rows)
+    });
+    app.settle();
+    assert_eq!(rows(&app.tree()).len(), before + 1);
+    let row = created
+        .iter()
+        .find(|(selected, _)| *selected == Some(true))
+        .unwrap()
+        .1;
+    assert!(row.y0 >= 0. && row.y1 <= 500., "{row:?}");
+    assert_eq!(app.tree().focused().label(), create);
+}
+
+#[test]
 fn the_folders_header_creates_a_folder_and_takes_focus_back() {
     let app = Harness::start();
     app.open(Route::Folders);
