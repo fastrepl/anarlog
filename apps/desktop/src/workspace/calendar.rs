@@ -3389,18 +3389,35 @@ mod tests {
         workspace.update(window, |workspace, cx| {
             workspace.open_route(Route::Calendar, false, cx)
         });
-        let shows = |last: usize, failed: bool, cx: &mut gpui::VisualTestContext| {
+        let shows = |last: usize, cx: &mut gpui::VisualTestContext| {
             settle(cx, |cx| {
                 workspace.read_with(cx, |workspace, cx| {
                     let calendar = workspace.calendar.read(cx);
-                    calendar.message.is_empty() != failed
+                    calendar.message.is_empty()
                         && calendar.page.as_ref().is_some_and(|page| {
                             page.items.len() == 900 && page.items[899].description.len() == last
                         })
                 })
             })
         };
-        shows(0, false, window);
+        let grows_past_the_limit = |id: &str, cx: &mut gpui::VisualTestContext| {
+            sql(
+                &runtime,
+                format!("UPDATE events SET description=description||'b' WHERE id='{id}'"),
+            );
+            settle(cx, |cx| {
+                workspace.read_with(cx, |workspace, cx| {
+                    !workspace.calendar.read(cx).message.is_empty()
+                })
+            });
+            workspace.update(cx, |workspace, cx| {
+                workspace.calendar.update(cx, |calendar, _| {
+                    calendar.message.clear();
+                    calendar.page.clone().unwrap()
+                })
+            })
+        };
+        shows(0, window);
         let (from, to) = workspace
             .read_with(window, |workspace, cx| {
                 workspace.calendar.read(cx).watch_range
@@ -3421,14 +3438,12 @@ mod tests {
                 room % 900
             ),
         );
-        shows(last, false, window);
-        sql(
-            &runtime,
-            "UPDATE events SET description=description||'b' WHERE id='0900'".into(),
-        );
-        shows(last, true, window);
+        shows(last, window);
+        let earlier = grows_past_the_limit("0900", window);
+        let kept = grows_past_the_limit("0001", window);
+        assert!(earlier == kept);
         sql(&runtime, "UPDATE events SET description=''".into());
-        shows(0, false, window);
+        shows(0, window);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
