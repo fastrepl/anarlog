@@ -11024,6 +11024,10 @@ msgstr "自動要約の形式"
 msgid "Choose template icon"
 msgstr "テンプレートのアイコンを選択"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "フォルダのアイコンを選択"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "テンプレートをお気に入りに追加"

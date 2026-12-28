@@ -7570,6 +7570,10 @@ msgstr "Forma summarii automatici"
 msgid "Choose template icon"
 msgstr "Iconem formulae eligere"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Iconem scrinii eligere"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Formulam inter dilecta addere"

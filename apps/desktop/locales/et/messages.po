@@ -10123,6 +10123,10 @@ msgstr "Automaatse kokkuvõtte vorming"
 msgid "Choose template icon"
 msgstr "Vali malli ikoon"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Vali kausta ikoon"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Lisa mall lemmikutesse"

@@ -10210,6 +10210,10 @@ msgstr "Ավտոմատ ամփոփման ձևաչափ"
 msgid "Choose template icon"
 msgstr "Ընտրել ձևանմուշի պատկերակը"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Ընտրել պանակի պատկերակը"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Ավելացնել ձևանմուշն ընտրանիում"

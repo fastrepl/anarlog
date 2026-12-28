@@ -9069,6 +9069,10 @@ msgstr "Формат автоматичного підсумку"
 msgid "Choose template icon"
 msgstr "Вибрати піктограму шаблону"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Вибрати піктограму папки"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Додати шаблон до вибраного"

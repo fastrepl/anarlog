@@ -7570,6 +7570,10 @@ msgstr "Laburpen automatikoaren formatua"
 msgid "Choose template icon"
 msgstr "Aukeratu txantiloiaren ikonoa"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Aukeratu karpetaren ikonoa"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Gehitu txantiloia gogokoetara"

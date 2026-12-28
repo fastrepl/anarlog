@@ -9230,6 +9230,10 @@ msgstr "Formato del resumen automático"
 msgid "Choose template icon"
 msgstr "Elegir el icono de la plantilla"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Elegir el icono de la carpeta"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Añadir la plantilla a favoritos"

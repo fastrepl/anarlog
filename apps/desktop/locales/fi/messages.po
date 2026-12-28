@@ -10123,6 +10123,10 @@ msgstr "Automaattisen yhteenvedon muoto"
 msgid "Choose template icon"
 msgstr "Valitse mallipohjan kuvake"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Valitse kansion kuvake"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Lisää mallipohja suosikkeihin"
