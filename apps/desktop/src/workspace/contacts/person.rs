@@ -1890,7 +1890,7 @@ mod tests {
             ("el", 291.),
             ("el", 500.),
             ("is", 200.),
-            ("ru", 200.),
+            ("ru", 190.),
         ] {
             cx.update(|_, cx| crate::i18n::set_locale(locale, cx));
             cx.simulate_resize(gpui::size(px(width), px(1200.)));
@@ -1914,14 +1914,28 @@ mod tests {
                     "{part} in {locale} at {width}: {bounds:?} covers {identity:?}"
                 );
             }
-            let newest = cx.update(|window, cx| {
-                let label = crate::i18n::t("Newest", cx);
-                let run = window.text_style().to_run(label.len());
-                window
-                    .text_system()
-                    .shape_line(label.into(), px(14.), &[run], None)
-                    .width
-            });
+            let mut label_width = |label: &'static str, size: f32| {
+                cx.update(|window, cx| {
+                    let label = crate::i18n::t(label, cx);
+                    let run = window.text_style().to_run(label.len());
+                    window
+                        .text_system()
+                        .shape_line(label.into(), px(size), &[run], None)
+                        .width
+                })
+            };
+            let newest = label_width("Newest", 14.);
+            let actions = [
+                ("add-email", label_width("Add email", 12.) + px(24.)),
+                ("enrich-contact", label_width("Enrich", 12.) + px(48.)),
+            ];
+            for (part, needed) in actions {
+                let bounds = cx.debug_bounds(part).unwrap();
+                assert!(
+                    bounds.size.width >= needed || bounds.size.height > BUTTON_HEIGHT,
+                    "{part} in {locale} at {width}: {bounds:?} cuts a label needing {needed:?}"
+                );
+            }
             let menu = cx.debug_bounds("related-sort-menu").unwrap();
             assert!(
                 menu.size.width >= newest + px(44.),
