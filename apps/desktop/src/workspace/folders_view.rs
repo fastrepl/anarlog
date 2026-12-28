@@ -131,18 +131,14 @@ struct Problem {
 impl Problem {
     fn reason(&self, cx: &App) -> (String, &'static str) {
         let fallback = match self.action {
+            Action::SaveContext => return crate::i18n::unsaved_text_error(&self.error, cx),
             Action::Rename | Action::Icon => "Could not save the folder.",
             Action::List | Action::Watch | Action::Notes => {
                 "Something went wrong. Restart Anarlog to try again."
             }
             _ => "Something went wrong. Try again.",
         };
-        let (reason, locale) = crate::i18n::action_error_or(&self.error, fallback, cx);
-        if self.action == Action::SaveContext {
-            (crate::i18n::unsaved_text_error(&self.error, cx), locale)
-        } else {
-            (reason, locale)
-        }
+        crate::i18n::action_error_or(&self.error, fallback, cx)
     }
 }
 
