@@ -5975,6 +5975,29 @@ fn holding_escape_closes_only_the_menu_in_contacts_and_automations() {
         app.key_press("escape");
         assert_eq!(app.tree().focused().value(), Some(""), "{button}");
     }
+
+    app.open(Route::Contacts);
+    let click = |name: &str| {
+        let bounds = app.tree().find(Role::Button, name).raw().bounds();
+        app.click(center(bounds.unwrap()));
+    };
+    app.click(
+        app.tree()
+            .root()
+            .items(Role::Button)
+            .into_iter()
+            .find(|node| node.label().starts_with("Maya Chen"))
+            .map(|node| center(node.raw().bounds().unwrap()))
+            .unwrap(),
+    );
+    click("Add email");
+    click("Contact options");
+    app.key_down("escape", &[false, true]);
+    assert!(app.tree().root().items(Role::Menu).is_empty());
+    assert_eq!(current_route(&app), Route::Contacts);
+    app.key_up("escape");
+    app.key_press("escape");
+    assert_ne!(current_route(&app), Route::Contacts);
 }
 
 #[test]
