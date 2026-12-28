@@ -708,15 +708,7 @@ impl FoldersView {
         self.editor_generation += 1;
         let generation = self.editor_generation;
         editor.generation = generation;
-        let previous = std::mem::replace(&mut editor.path, path.clone());
-        let folders = self
-            .problems
-            .iter_mut()
-            .filter_map(|problem| problem.folder.as_mut())
-            .chain(self.unsaved_context.iter_mut().map(|(folder, _)| folder));
-        for folder in folders.filter(|folder| **folder == previous) {
-            *folder = path.clone();
-        }
+        editor.path = path.clone();
         self.picker = None;
         let name = folders::display_name(&path);
         editor.name.update(cx, |input, cx| {
@@ -924,7 +916,7 @@ impl FoldersView {
                         problem.folder.as_ref() != Some(&path)
                             || match &problem.action {
                                 Action::RemoveFile { id, .. } => {
-                                    materials.iter().any(|material| material.id == *id)
+                                    !folders::is_removed(&materials, id)
                                 }
                                 _ => true,
                             }
@@ -1075,6 +1067,14 @@ impl FoldersView {
                         this.sync_note_watches(cx);
                         if this.editor_at(generation).is_some() {
                             this.selected = Some(renamed.clone());
+                            let folders = this
+                                .problems
+                                .iter_mut()
+                                .filter_map(|problem| problem.folder.as_mut())
+                                .chain(this.unsaved_context.iter_mut().map(|(folder, _)| folder));
+                            for folder in folders.filter(|folder| **folder == path) {
+                                *folder = renamed.clone();
+                            }
                             this.move_editor(renamed, cx);
                         }
                     }
@@ -1248,7 +1248,7 @@ impl FoldersView {
             if result.is_err() {
                 let listed =
                     async { folders::materials(&runtime, path.clone())?.receive().await }.await;
-                if listed.is_ok_and(|listed| listed.iter().all(|material| material.id != id)) {
+                if listed.is_ok_and(|listed| folders::is_removed(&listed, &id)) {
                     result = Ok(());
                 }
             }
@@ -3578,6 +3578,40 @@ mod tests {
             view.set_route(Some("Clients".into()), cx);
             view.apply_library(library(), cx);
             assert!(refused(view).is_empty());
+        });
+    }
+
+    #[gpui::test]
+    fn unsaved_context_stays_with_its_folder_when_names_are_reused(cx: &mut gpui::TestAppContext) {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        block_on(runtime.shutdown()).unwrap();
+        let library = |names: [&str; 2]| {
+            folders::decode_library(&[("one", names[0]), ("two", names[1])].map(
+                |(id, path)| serde_json::json!({"id": id, "folder_path": path, "icon_json": null}),
+            ))
+        };
+        let view = cx.new(|cx| FoldersView::new(runtime.clone(), cx));
+        view.update(cx, |view, cx| {
+            view.apply_library(library(["Archive", "Clients"]), cx);
+            view.select("Archive".into(), cx);
+            save_typed_context(view, "Archive context", cx);
+        });
+        cx.run_until_parked();
+        view.update(cx, |view, cx| {
+            view.set_route(Some("two".into()), cx);
+            view.apply_library(library(["Archive", "Clients"]), cx);
+            view.apply_library(library(["Clients", "Customers"]), cx);
+            assert_eq!(&*view.editor.as_ref().unwrap().path, "Customers");
+            assert_eq!(
+                view.unsaved(&"Clients".into()).as_deref(),
+                Some("Archive context")
+            );
+            assert_eq!(view.unsaved(&"Customers".into()), None);
         });
     }
 

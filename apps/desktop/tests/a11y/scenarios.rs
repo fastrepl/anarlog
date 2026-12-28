@@ -4247,6 +4247,34 @@ fn a_failed_file_removal_stays_until_that_file_is_removed() {
 }
 
 #[test]
+fn a_file_pushed_off_a_full_page_is_not_reported_as_removed() {
+    let app = Harness::start();
+    folder_rows(
+        &app,
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 98)
+         INSERT INTO folder_attachments (id, folder_path, filename)
+         SELECT 'extra-' || i, 'Research', 'a-' || i || '.pdf' FROM n",
+    );
+    folder_rows(
+        &app,
+        "CREATE TRIGGER refuse BEFORE UPDATE OF deleted_at ON folder_attachments
+         BEGIN SELECT RAISE(ABORT, 'refused'); END",
+    );
+    app.open(Route::Folder("f-research".into()));
+    let remove = app.tree().find(Role::Button, "Remove personas.md").id;
+    folder_rows(
+        &app,
+        "INSERT INTO folder_attachments (id, folder_path, filename)
+         VALUES ('later', 'Research', 'a-later.pdf')",
+    );
+    app.press(remove);
+    assert_eq!(
+        folder_problems(&app.tree()),
+        ["Remove personas.md · Something went wrong. Try again."]
+    );
+}
+
+#[test]
 fn a_seen_folder_failure_never_follows_to_another_folder() {
     let app = Harness::start();
     folder_rows(
