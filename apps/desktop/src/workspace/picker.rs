@@ -1,15 +1,16 @@
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 
 use anlg_desktop_identity::store_json::StoreJson;
+use chrono::{DateTime, Utc};
 use desktop_runtime::{
-    CancellationToken, Generation, Reply, RuntimeHandle, ServiceError, SessionId,
+    CancellationToken, Generation, Reply, RuntimeHandle, ServiceError, Services, SessionId,
 };
+use futures::TryStreamExt;
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent,
     ListAlignment, ListState, MouseButton, Pixels, Render, SharedString, Subscription, Task,
     TextRun, Window, div, list, prelude::*, px, svg,
 };
-use serde::Deserialize;
 use serde_json::json;
 
 use super::{
@@ -29,7 +30,7 @@ use crate::{
 };
 
 pub(super) const NOTES_QUERY: &str = "WITH base AS (
-    SELECT id, CAST(substr(title,1,4096) AS BLOB) AS title, created_at, event_id, owner_user_id, locked,
+    SELECT id, substr(title,1,4096) AS title, created_at, event_id, owner_user_id, locked,
         CASE WHEN json_valid(event_json) THEN event_json END AS saved,
         CASE WHEN event_id <> '' OR event_json <> '' THEN 1 ELSE 0 END AS has_event
     FROM sessions WHERE deleted_at IS NULL
@@ -87,14 +88,14 @@ SELECT kind, id, title, created_at, event_start, event_end, has_event, has_relat
             AS participants
     FROM local_sessions s
     UNION ALL
-    SELECT 'shared', c.share_id, CAST(substr(c.title,1,4096) AS BLOB), c.published_at, 1,
+    SELECT 'shared', c.share_id, substr(c.title,1,4096), c.published_at, 1,
         '', '', '', 0, 1, '', '', ''
     FROM shared_session_cache c WHERE c.viewer_user_id = ?1
         AND NOT (c.manage_access = 1 AND EXISTS(
             SELECT 1 FROM sessions s WHERE s.id = c.session_id AND s.deleted_at IS NULL))
 ) ORDER BY julianday(date) DESC, source, date DESC, id";
 
-pub(super) const ENTITIES_QUERY: &str = "SELECT * FROM (
+const ENTITIES_QUERY: &str = "SELECT * FROM (
 SELECT 'person' AS kind, id, name, email FROM humans
 WHERE deleted_at IS NULL AND id <> COALESCE(?1, (SELECT user_id FROM (
     SELECT owner_user_id AS user_id, updated_at, 0 AS source_priority FROM sessions
@@ -234,57 +235,13 @@ impl NotePicker {
         let viewer = self.viewer.clone();
         let active = self.active.clone();
         let locale = crate::i18n::current_locale(cx).to_owned();
-        let now = chrono::Utc::now();
+        let now = Utc::now();
         let notes = self
             .runtime
             .read(self.cancel.clone(), move |services| async move {
-                let rows = services
-                    .executor
-                    .execute(NOTES_QUERY.into(), vec![json!(viewer)])
-                    .await
-                    .map_err(failure)?;
-                let entities = services
-                    .executor
-                    .execute(ENTITIES_QUERY.into(), vec![json!(viewer)])
-                    .await
-                    .map_err(failure)?;
-                let notes = rows
-                    .iter()
-                    .filter(|row| {
-                        if row["kind"] == "shared" {
-                            return true;
-                        }
-                        let id = row["id"].as_str().unwrap_or_default();
-                        if active.as_ref().is_some_and(|open| open.0.as_ref() == id) {
-                            return true;
-                        }
-                        let has_content = row["has_related_content"].as_i64().unwrap_or(0) != 0
-                            || desktop_runtime::has_note_body_content(
-                                row["note_body"].as_str().unwrap_or_default(),
-                                row["note_format"].as_str().unwrap_or_default(),
-                            );
-                        !super::timeline::is_empty_past_session_fields(
-                            super::timeline::SessionActivity {
-                                title: &display_title(row),
-                                created_at: row["created_at"].as_str().unwrap_or_default(),
-                                event_start: row["event_start"].as_str().unwrap_or_default(),
-                                event_end: row["event_end"].as_str().unwrap_or_default(),
-                                has_event: row["has_event"].as_i64().unwrap_or(0) != 0,
-                                has_content,
-                            },
-                            now,
-                            &locale,
-                        )
-                    })
-                    .map(note)
-                    .collect::<Arc<[Note]>>();
-                Ok((
-                    notes,
-                    entities
-                        .iter()
-                        .map(entity)
-                        .collect::<Arc<[search::Entity]>>(),
-                ))
+                let viewer = viewer.as_deref();
+                let notes = read_notes(&services, viewer, active.as_ref(), now, &locale).await?;
+                Ok((notes, read_entities(&services, viewer).await?))
             });
         let stored = (!self.restored)
             .then(|| load_recent(&self.runtime, self.shipping.clone(), self.cancel.clone()));
@@ -630,39 +587,112 @@ impl NotePicker {
     }
 }
 
-pub(super) fn note(row: &serde_json::Value) -> Note {
-    let id = row["id"].as_str().unwrap_or_default();
-    Note {
-        route: if row["kind"] == "shared" {
-            Route::SharedSession(id.into())
-        } else {
-            Route::Session(SessionId(id.into()))
-        },
-        title: display_title(row).into(),
-        participants: search::participant_words(row["participants"].as_str().unwrap_or_default()),
+#[derive(sqlx::FromRow)]
+struct NoteRow {
+    kind: String,
+    id: String,
+    title: Vec<u8>,
+    created_at: String,
+    event_start: String,
+    event_end: String,
+    has_event: i64,
+    has_related_content: i64,
+    note_body: Vec<u8>,
+    note_format: String,
+    participants: Vec<u8>,
+}
+
+impl NoteRow {
+    fn has_content(&self) -> bool {
+        self.has_related_content != 0
+            || std::str::from_utf8(&self.note_body).map_or(true, |body| {
+                desktop_runtime::has_note_body_content(body, &self.note_format)
+            })
     }
 }
 
-fn display_title(row: &serde_json::Value) -> String {
-    let stored = Vec::<u8>::deserialize(&row["title"]).unwrap_or_default();
-    String::from_utf8_lossy(&stored).into_owned()
+#[derive(sqlx::FromRow)]
+struct EntityRow {
+    kind: String,
+    id: String,
+    name: Vec<u8>,
+    email: Vec<u8>,
 }
 
-pub(super) fn entity(row: &serde_json::Value) -> search::Entity {
-    let name = row["name"].as_str().unwrap_or_default();
-    let email = row["email"].as_str().unwrap_or_default();
-    let (kind, label, hint) = match row["kind"].as_str() {
-        Some("folder") => {
+pub(super) async fn read_notes(
+    services: &Services,
+    viewer: Option<&str>,
+    active: Option<&SessionId>,
+    now: DateTime<Utc>,
+    locale: &str,
+) -> desktop_runtime::Result<Arc<[Note]>> {
+    let mut rows = sqlx::query_as::<_, NoteRow>(NOTES_QUERY)
+        .bind(viewer)
+        .fetch(services.db.pool());
+    let mut notes = Vec::new();
+    while let Some(row) = rows.try_next().await.map_err(failure)? {
+        let title = String::from_utf8_lossy(&row.title);
+        let shared = row.kind == "shared";
+        let open = active.is_some_and(|open| *open.0 == *row.id);
+        if !shared
+            && !open
+            && super::timeline::is_empty_past_session_fields(
+                super::timeline::SessionActivity {
+                    title: &title,
+                    created_at: &row.created_at,
+                    event_start: &row.event_start,
+                    event_end: &row.event_end,
+                    has_event: row.has_event != 0,
+                    has_content: row.has_content(),
+                },
+                now,
+                locale,
+            )
+        {
+            continue;
+        }
+        notes.push(Note {
+            title: title.into(),
+            participants: search::participant_words(&String::from_utf8_lossy(&row.participants)),
+            route: if shared {
+                Route::SharedSession(row.id.into())
+            } else {
+                Route::Session(SessionId(row.id.into()))
+            },
+        });
+    }
+    Ok(notes.into())
+}
+
+pub(super) async fn read_entities(
+    services: &Services,
+    viewer: Option<&str>,
+) -> desktop_runtime::Result<Arc<[search::Entity]>> {
+    sqlx::query_as::<_, EntityRow>(ENTITIES_QUERY)
+        .bind(viewer)
+        .fetch(services.db.pool())
+        .map_ok(entity)
+        .try_collect::<Vec<_>>()
+        .await
+        .map(Into::into)
+        .map_err(failure)
+}
+
+fn entity(row: EntityRow) -> search::Entity {
+    let name = &*String::from_utf8_lossy(&row.name);
+    let email = &*String::from_utf8_lossy(&row.email);
+    let (kind, label, hint) = match row.kind.as_str() {
+        "folder" => {
             let (parent, folder) = name.rsplit_once('/').unwrap_or(("", name));
             (Kind::Folder, folder, parent)
         }
-        Some("organization") => (Kind::Organization, name, ""),
+        "organization" => (Kind::Organization, name, ""),
         _ if name.is_empty() => (Kind::Person, email, ""),
         _ => (Kind::Person, name, email),
     };
     search::Entity {
         kind,
-        id: row["id"].as_str().unwrap_or_default().into(),
+        id: row.id.into(),
         label: label.into(),
         hint: hint.into(),
         words: search::participant_words(&match kind {
@@ -938,20 +968,56 @@ mod tests {
     use super::{NotePicker, Route, Row, failure, tracking_units};
     use crate::workspace::shell::tests::{settle, shortcut_workspace};
 
+    fn execute(runtime: &RuntimeHandle, sql: &'static str) {
+        let reply = runtime
+            .submit(move |services| async move {
+                sqlx::raw_sql(sql)
+                    .execute(services.db.pool())
+                    .await
+                    .map(|_| ())
+                    .map_err(failure)
+            })
+            .unwrap();
+        block_on(reply.receive()).unwrap();
+    }
+
+    fn load(picker: &Entity<NotePicker>, expected: &[&str], cx: &mut VisualTestContext) {
+        picker.update(cx, |picker, cx| {
+            picker.viewer = Some("viewer".into());
+            picker.load(cx);
+        });
+        settle(cx, |cx| {
+            picker.read_with(cx, |picker, _| {
+                let titles = picker.notes.iter().map(|note| &*note.title);
+                titles.eq(expected.iter().copied())
+            })
+        });
+    }
+
+    fn search(
+        picker: &Entity<NotePicker>,
+        query: &str,
+        cx: &mut VisualTestContext,
+    ) -> Vec<(Route, String)> {
+        picker.update(cx, |picker, cx| {
+            picker
+                .input
+                .update(cx, |input, cx| input.set_text(query.into(), cx));
+            picker.refilter(false, cx);
+            picker
+                .rows
+                .iter()
+                .filter_map(|row| match row {
+                    Row::Note { note, .. } => Some((note.route.clone(), note.title.to_string())),
+                    Row::Entity(entity) => Some((row.destination()?.0, entity.spoken_label())),
+                    _ => None,
+                })
+                .collect()
+        })
+    }
+
     #[gpui::test]
     fn an_unreadable_title_does_not_empty_or_freeze_note_search(cx: &mut gpui::TestAppContext) {
-        fn execute(runtime: &RuntimeHandle, sql: &'static str) {
-            let reply = runtime
-                .submit(move |services| async move {
-                    sqlx::raw_sql(sql)
-                        .execute(services.db.pool())
-                        .await
-                        .map(|_| ())
-                        .map_err(failure)
-                })
-                .unwrap();
-            block_on(reply.receive()).unwrap();
-        }
         fn stored(runtime: &RuntimeHandle) -> Vec<Vec<u8>> {
             let reply = runtime
                 .submit(|services| async move {
@@ -966,41 +1032,6 @@ mod tests {
                 .unwrap();
             block_on(reply.receive()).unwrap()
         }
-        fn load(picker: &Entity<NotePicker>, expected: &[&str], cx: &mut VisualTestContext) {
-            picker.update(cx, |picker, cx| {
-                picker.viewer = Some("viewer".into());
-                picker.load(cx);
-            });
-            settle(cx, |cx| {
-                picker.read_with(cx, |picker, _| {
-                    let titles = picker.notes.iter().map(|note| &*note.title);
-                    titles.eq(expected.iter().copied())
-                })
-            });
-        }
-        fn search(
-            picker: &Entity<NotePicker>,
-            query: &str,
-            cx: &mut VisualTestContext,
-        ) -> Vec<(Route, String)> {
-            picker.update(cx, |picker, cx| {
-                picker
-                    .input
-                    .update(cx, |input, cx| input.set_text(query.into(), cx));
-                picker.refilter(false, cx);
-                picker
-                    .rows
-                    .iter()
-                    .filter_map(|row| match row {
-                        Row::Note { note, .. } => {
-                            Some((note.route.clone(), note.title.to_string()))
-                        }
-                        _ => None,
-                    })
-                    .collect()
-            })
-        }
-
         let directory = tempfile::tempdir().unwrap();
         let (runtime, workspace, _, window) = shortcut_workspace(cx, directory.path());
         let picker = workspace.read_with(window, |workspace, _| workspace.picker.clone());
@@ -1047,6 +1078,136 @@ mod tests {
             assert_eq!(
                 search(&picker, query, window),
                 [(Route::Session(SessionId(id.into())), title.to_owned())]
+            );
+        }
+        assert_eq!(stored(&runtime), damaged);
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn unreadable_bodies_and_names_do_not_empty_or_freeze_note_search(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        fn stored(runtime: &RuntimeHandle) -> Vec<Vec<u8>> {
+            let reply = runtime
+                .submit(|services| async move {
+                    sqlx::query_scalar(
+                        "SELECT CAST(body AS BLOB) FROM session_documents
+                         UNION ALL SELECT CAST(display_name || email AS BLOB) FROM session_participants
+                         UNION ALL SELECT CAST(name || email AS BLOB) FROM humans
+                         UNION ALL SELECT CAST(name AS BLOB) FROM organizations
+                         UNION ALL SELECT CAST(path AS BLOB) FROM folders",
+                    )
+                    .fetch_all(services.db.pool())
+                    .await
+                    .map_err(failure)
+                })
+                .unwrap();
+            block_on(reply.receive()).unwrap()
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, _, window) = shortcut_workspace(cx, directory.path());
+        let picker = workspace.read_with(window, |workspace, _| workspace.picker.clone());
+        execute(
+            &runtime,
+            r#"INSERT INTO sessions(id,title,created_at,locked) VALUES
+             ('healthy','Budget review','2026-01-06T00:00:00Z',0),
+             ('guest','Planning','2026-01-05T00:00:00Z',0),
+             ('body','','2026-01-04T00:00:00Z',0),
+             ('locked','Salary','2026-01-03T00:00:00Z',1),
+             ('blank','','2026-01-02T00:00:00Z',0);
+             INSERT INTO session_documents(id,session_id,kind,body_format,body)
+             SELECT id,id,'note','prosemirror_json','{"type":"doc","content":[{"type":"paragraph"}]}'
+             FROM sessions WHERE id IN ('body','locked','blank');
+             INSERT INTO shared_session_cache(share_id,viewer_user_id,workspace_id,session_id,content_revision,access_version,published_at,title,manage_access)
+             VALUES ('share','viewer','workspace','remote',1,1,'2026-01-01T00:00:00Z','Launch',0);
+             INSERT INTO humans(id,name,email) VALUES
+             ('dana','Dana Whitfield','dana@example.com'),('omar','Omar Lindqvist','omar@example.com');
+             INSERT INTO session_participants(id,session_id,human_id,display_name,email,source) VALUES
+             ('p1','healthy','dana','','','auto'),('p2','guest','','Mina Castell','mina@example.net','auto');
+             INSERT INTO organizations(id,name) VALUES ('acme','Acme Studio'),('north','Northwind Studio');
+             INSERT INTO folders(id,path) VALUES ('clients','Clients'),('nested','Clients/Retail')"#,
+        );
+        load(
+            &picker,
+            &["Budget review", "Planning", "Salary", "Launch"],
+            window,
+        );
+
+        execute(
+            &runtime,
+            "UPDATE session_documents SET body=CAST(x'7b2274797065223a22646f63222c2278223a22ff227d' AS TEXT) WHERE id<>'blank';
+             UPDATE session_participants SET display_name=CAST(x'4d696e6120ff2043617374656c6c' AS TEXT) WHERE id='p2';
+             UPDATE humans SET name=CAST(CAST(name AS BLOB) || x'20ff' AS TEXT), email=CAST(x'ff' || CAST(email AS BLOB) AS TEXT) WHERE id='omar';
+             UPDATE organizations SET name=CAST(CAST(name AS BLOB) || x'20ff' AS TEXT) WHERE id='north';
+             UPDATE folders SET path=CAST(x'436c69656e747320ff2f52657461696c20ff' AS TEXT) WHERE id='nested';
+             UPDATE sessions SET title='Budget 예산' WHERE id='healthy'",
+        );
+        let damaged = stored(&runtime);
+        assert_eq!(
+            damaged
+                .iter()
+                .filter(|text| std::str::from_utf8(text).is_err())
+                .count(),
+            6
+        );
+        let refreshed = ["Budget 예산", "Planning", "", "Salary", "Launch"];
+        load(&picker, &refreshed, window);
+        block_on(runtime.shutdown()).unwrap();
+
+        let (runtime, workspace, _, window) = shortcut_workspace(cx, directory.path());
+        let picker = workspace.read_with(window, |workspace, _| workspace.picker.clone());
+        load(&picker, &refreshed, window);
+        let session = |id: &str| Route::Session(SessionId(id.into()));
+        for (query, expected) in [
+            ("untitled", vec![(session("body"), "")]),
+            ("castell", vec![(session("guest"), "Planning")]),
+            (
+                "dana",
+                vec![
+                    (
+                        Route::Human("dana".into()),
+                        "Dana Whitfield, dana@example.com",
+                    ),
+                    (session("healthy"), "Budget 예산"),
+                ],
+            ),
+            (
+                "omar",
+                vec![(
+                    Route::Human("omar".into()),
+                    "Omar Lindqvist \u{fffd}, \u{fffd}omar@example.com",
+                )],
+            ),
+            (
+                "studio",
+                vec![
+                    (Route::Organization("acme".into()), "Acme Studio"),
+                    (
+                        Route::Organization("north".into()),
+                        "Northwind Studio \u{fffd}",
+                    ),
+                ],
+            ),
+            (
+                "clients",
+                vec![
+                    (Route::Folder("clients".into()), "Clients"),
+                    (
+                        Route::Folder("nested".into()),
+                        "Retail \u{fffd}, Clients \u{fffd}",
+                    ),
+                ],
+            ),
+        ] {
+            assert_eq!(
+                search(&picker, query, window),
+                expected
+                    .into_iter()
+                    .map(|(route, title)| (route, title.to_owned()))
+                    .collect::<Vec<_>>(),
+                "{query}"
             );
         }
         assert_eq!(stored(&runtime), damaged);
