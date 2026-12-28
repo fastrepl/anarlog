@@ -79,6 +79,7 @@ use crate::{
             },
             shared_note::{SharedNotesSynced, canonicalize_shared_note_document},
         },
+        trial,
     },
     ui::{
         components::floating,
@@ -734,12 +735,13 @@ impl NoteView {
             cx.notify();
         });
         let blur = cx.on_blur(&title.focus_handle(cx), window, |this, window, cx| {
-            if crate::product::trial::interrupted(&this.title, window, cx) {
-                return;
+            if !trial::interrupted(&this.title, window, cx) {
+                this.leave_title(cx);
             }
-            if this.summary_locks.is_empty() && !this.versions.is_restoring_title() {
-                this.rename(cx);
-                this.reopen_retitled_summaries(cx);
+        });
+        let deactivated = cx.observe_window_activation(window, |this, window, cx| {
+            if !window.is_window_active() && trial::covers(&this.title, window, cx) {
+                this.leave_title(cx);
             }
         });
         let uploads = Uploads::global(cx);
@@ -747,6 +749,7 @@ impl NoteView {
         let mut subscriptions = vec![
             input,
             blur,
+            deactivated,
             cx.observe_global::<crate::i18n::LocaleState>(|this, cx| {
                 let placeholder = crate::i18n::t("Untitled", cx);
                 this.title.update(cx, |input, cx| {
@@ -1598,6 +1601,13 @@ impl NoteView {
             self.set_rename_state(RenameState::Idle);
             self.reopen_retitled_summaries(cx);
             cx.notify();
+        }
+    }
+
+    fn leave_title(&mut self, cx: &mut Context<Self>) {
+        if self.summary_locks.is_empty() && !self.versions.is_restoring_title() {
+            self.rename(cx);
+            self.reopen_retitled_summaries(cx);
         }
     }
 

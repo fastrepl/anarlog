@@ -10336,6 +10336,19 @@ fn a_trial_dialog_over_a_half_typed_note_title_does_not_save_it() {
 }
 
 #[test]
+fn switching_apps_over_a_trial_dialog_saves_the_half_typed_note_title() {
+    let app = Harness::start();
+    half_type_note_title(&app);
+    show_trial_dialog(&app, "7f1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b", 14);
+    assert_eq!(stored_note_title(&app), "Weekly product sync");
+
+    app.platform.deactivate(app.window.into());
+
+    assert_eq!(stored_note_title(&app), "Weekly product sync\u{d55c}");
+    assert_eq!(app.tree().focused().label(), "Your Pro trial just started");
+}
+
+#[test]
 fn leaving_a_note_from_the_processing_dialog_saves_its_half_typed_title() {
     use desktop_gpui::product::{
         account::{self, Account, User},
