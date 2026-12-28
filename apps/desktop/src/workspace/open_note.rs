@@ -1996,6 +1996,7 @@ impl NoteView {
             .summaries
             .iter()
             .map(|summary| summary.id.0.clone())
+            .filter(|id| !self.summary_removals.contains(id))
             .collect();
         let inactive = self.mode == SessionMode::Inactive;
         let ids = if ids.is_empty() && (self.stopped || self.details.has_transcript && inactive) {
@@ -2852,6 +2853,7 @@ impl NoteView {
             let result = async { reply?.receive().await }.await;
             let _ = this.update(cx, |this, cx| {
                 this.summary_removals.remove(&removed);
+                cx.notify();
                 if let Err(error) = result {
                     let (reason, _) = crate::i18n::action_error(&error, cx);
                     let message = crate::i18n::tf_resolved(
@@ -2867,7 +2869,10 @@ impl NoteView {
                         this.select_tab(NoteTab::Summary(removed), cx);
                     }
                     this.report(message);
-                    cx.notify();
+                } else {
+                    this.details
+                        .summaries
+                        .retain(|summary| summary.id.0 != removed);
                 }
             });
         })
@@ -6932,7 +6937,6 @@ mod tests {
         let remove_twice = |cx: &mut gpui::VisualTestContext| {
             note.update(cx, |note, cx| {
                 note.remove_summary("second".into(), cx);
-                note.select_tab(second.clone(), cx);
                 note.remove_summary("second".into(), cx);
                 assert_eq!(note.view, Some(NoteTab::Summary("first".into())));
             })
@@ -6958,6 +6962,55 @@ mod tests {
         });
         note.read_with(cx, |note, _| {
             assert_eq!(note.view, Some(NoteTab::Summary("first".into())));
+            assert_eq!(note.message, "");
+        });
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_summary_being_removed_cannot_be_opened_until_its_removal_fails(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first", "second", "third"]);
+        let note = fixture.note.clone();
+        let tab = |id: &'static str| NoteTab::Summary(id.into());
+        let summaries = |note: &NoteView| {
+            let mut tabs = note.tabs();
+            tabs.retain(|tab| matches!(tab, NoteTab::Summary(_)));
+            tabs
+        };
+        let remove_both = |cx: &mut gpui::VisualTestContext| {
+            note.update(cx, |note, cx| {
+                note.select_tab(tab("second"), cx);
+                note.remove_summary("second".into(), cx);
+                assert_eq!(summaries(note), [tab("first"), tab("third")]);
+                note.select_tab(tab("third"), cx);
+                note.remove_summary("third".into(), cx);
+                assert_eq!(summaries(note), [tab("first")]);
+                assert_eq!(note.shown_summary().as_deref(), Some("first"));
+            })
+        };
+        execute(&fixture.runtime, REFUSE_REMOVAL, vec![]);
+
+        remove_both(cx);
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| summaries(note).len() == 3)
+        });
+        note.read_with(cx, |note, _| {
+            assert_eq!(note.shown_summary().as_deref(), Some("third"));
+            assert_ne!(note.message, "");
+        });
+
+        execute(&fixture.runtime, "DROP TRIGGER refuse_removal", vec![]);
+        remove_both(cx);
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                assert_eq!(summaries(note), [tab("first")]);
+                note.details.summaries.len() == 1
+            })
+        });
+        note.read_with(cx, |note, _| {
+            assert_eq!(note.shown_summary().as_deref(), Some("first"));
             assert_eq!(note.message, "");
         });
         futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
