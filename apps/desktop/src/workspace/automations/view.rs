@@ -306,10 +306,11 @@ impl AutomationsView {
                 .iter()
                 .any(|workflow| workflow.chat_group_id.as_ref() == Some(group))
             {
-                let workflow = Workflow::empty(None, Some(group.clone()), &title);
-                let reply = super::ensure(&self.runtime, workflow);
-                let group = group.clone();
-                self.write(reply, move |this, _, _| this.created = Some(group), cx);
+                let reply = super::ensure(
+                    &self.runtime,
+                    Workflow::empty(None, Some(group.clone()), &title),
+                );
+                self.write(reply, |_, _, _| {}, cx);
             }
         }
         cx.notify();
@@ -1098,10 +1099,12 @@ impl AutomationsView {
             })
             .on_click(
                 cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    this.select(click.clone(), cx);
                     if !event.is_keyboard() {
                         this.focus.focus(window, cx);
+                    } else if let Selection::Chat(group) = &click {
+                        this.created = Some(group.clone());
                     }
-                    this.select(click.clone(), cx);
                 }),
             )
             .on_mouse_down(

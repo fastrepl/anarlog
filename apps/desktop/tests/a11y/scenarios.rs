@@ -1490,7 +1490,7 @@ fn holding_enter_on_the_automations_header_creates_one_and_shows_it_in_the_list(
     let app = Harness::start();
     pin_language(&app, "ko");
     app.open(Route::Automations);
-    resize(&app, 500., 500.);
+    resize(&app, 500., 200.);
     let create = desktop_gpui::i18n::t_static("ko", "Create");
     let untitled = desktop_gpui::i18n::t_static("ko", "Untitled automation");
     let rows = |tree: &crate::Tree| {
@@ -1506,17 +1506,17 @@ fn holding_enter_on_the_automations_header_creates_one_and_shows_it_in_the_list(
     app.key_down("enter", &[false, true, true, true]);
     app.key_up("enter");
     app.until("the new automation, selected and in view", |tree| {
+        let search = tree.root().items(Role::TextInput)[0].raw().bounds()?;
         rows(tree)
             .into_iter()
             .find(|(selected, _)| *selected == Some(true))
-            .filter(|(_, row)| row.y0 >= 0. && row.y1 <= 500.)
+            .filter(|(_, row)| row.y0 >= search.y1 && row.y1 <= 200.)
     });
     app.settle();
     let tree = app.tree();
     assert_eq!(rows(&tree).len(), before + 1);
     assert_eq!(tree.focused().label(), create);
 
-    resize(&app, 500., 200.);
     let share = desktop_gpui::i18n::t_static("ko", "Share");
     let click = |name: &str| {
         let row = app.tree().find(Role::Button, name).raw().bounds().unwrap();
