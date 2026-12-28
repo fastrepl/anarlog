@@ -1045,6 +1045,71 @@ mod tests {
     }
 
     #[test]
+    fn a_note_deleted_while_its_answer_is_saved_still_offers_retry_after_undo() {
+        use crate::{meeting::resend, workspace::undo_delete};
+
+        let recording = Recording::new(&[voice("ana", 0), voice("ben", 1)]);
+        let original = recording.transcripts();
+        let answers = recording.hold_answers();
+        recording.offer(json!(["saved"]), false);
+        recording.retry();
+        block_until("the send", || {
+            recording.window.draw_tree();
+            recording.sent() == 1
+        });
+        let tombstone: Arc<str> = "2026-01-01T00:00:00.000Z".into();
+        resend::retry_interrupted(&recording.session);
+        resend::hold(&recording.runtime, &recording.session);
+        let session = recording.session.clone();
+        let deleted = undo_delete::soft_delete(&recording.runtime, session, tombstone.clone());
+        futures::executor::block_on(deleted.unwrap().receive()).unwrap();
+        answers.add_permits(1);
+        block_until("the end of the job", || {
+            recording.window.draw_tree();
+            !recording
+                .window
+                .update_view(|_, _, cx| Uploads::global(cx).read(cx).running(&recording.session))
+        });
+        let session = recording.session.clone();
+        let restored = undo_delete::restore(&recording.runtime, session, tombstone);
+        futures::executor::block_on(restored.unwrap().receive()).unwrap();
+        assert!(!recording.failed());
+        assert!(recording.offered());
+        assert_eq!(recording.transcripts(), original);
+        assert_eq!(recording.sent(), 1);
+        recording.close();
+    }
+
+    #[test]
+    fn retry_waits_for_an_answer_to_the_open_question() {
+        let recording = Recording::new(&[voice("ana", 0), voice("ben", 1)]);
+        let original = recording.transcripts();
+        recording.window.update_view(|_, _, cx| {
+            crate::application::toasts::install(cx);
+        });
+        recording.hears(without_ben);
+        recording.offer(json!(["saved"]), false);
+        recording.retranscribe();
+        block_until("the question", || recording.asks());
+        recording.retry();
+        assert!(!recording.retrying());
+        assert!(recording.asks());
+        assert!(recording.offered());
+        let offer = retry_toast_id(&recording.session);
+        block_until("the offer", || {
+            recording.window.draw_tree();
+            recording
+                .window
+                .update_view(|_, _, cx| crate::application::toasts::is_showing(&offer, cx))
+        });
+        recording.press("Keep original");
+        assert!(!recording.offered());
+        assert_eq!(recording.sent(), 1);
+        assert_eq!(recording.transcripts(), original);
+        recording.close();
+    }
+
+    #[test]
     fn re_transcribe_sends_nothing_if_it_cant_read_the_original() {
         let recording = Recording::new(&[voice("ana", 0), voice("ben", 1)]);
         let release = Arc::new(tokio::sync::Semaphore::new(0));

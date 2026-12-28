@@ -1068,8 +1068,15 @@ async fn save_whole_session(
         Names::CarryAndLoseUnmatched(confirmed) => Some(confirmed.words),
     };
     if expected_words.is_some_and(|words| words != original.words) {
+        let alive = anlg_db_app::session_is_alive(&mut transaction, &session)
+            .await
+            .map_err(failure)?;
         transaction.rollback().await.map_err(failure)?;
-        return Ok(Some(Replaced::OriginalChanged));
+        return if alive {
+            Ok(Some(Replaced::OriginalChanged))
+        } else {
+            Err(ServiceError::Cancelled)
+        };
     }
     let refined = anlg_transcript::refine_batch_transcript(BatchRefinementRequest {
         words: replacement.words.clone(),
@@ -2093,6 +2100,10 @@ impl Uploads {
         if note_access(&session, cx) == NoteAccess::Locked {
             let title = crate::i18n::t_resolved("Note is Locked", cx);
             toasts::show(toasts::Toast::info(title.text).locale(title.locale), cx);
+            self.offer_retry(runtime, session, cx);
+            return;
+        }
+        if self.unmatched_names.contains_key(&session) {
             self.offer_retry(runtime, session, cx);
             return;
         }
