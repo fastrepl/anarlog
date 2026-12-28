@@ -10,6 +10,7 @@ use gpui::{
 };
 
 use crate::{
+    application::toasts,
     chat::{
         ChatView,
         state::{ChatEvent, ChatMode},
@@ -37,13 +38,14 @@ pub struct NoteWindow {
     note: Entity<NoteView>,
     editor: Option<Entity<EditorPane>>,
     chat: Entity<ChatView>,
-    toasts: Entity<crate::application::toasts::Toasts>,
+    toasts: Entity<toasts::Toasts>,
     focus: FocusHandle,
     restore_focus: Option<FocusHandle>,
     close_state: CloseState,
     paused: bool,
     status: &'static str,
     status_error: String,
+    close_warning: Option<gpui::SharedString>,
     widened: Option<Pixels>,
     title: std::sync::Arc<str>,
     editor_subscriptions: Vec<Subscription>,
@@ -84,7 +86,7 @@ impl NoteWindow {
             note.set_standalone(main.as_ref(), cx);
             note
         });
-        let toasts = crate::application::toasts::window_stack(window.window_handle(), cx);
+        let toasts = toasts::window_stack(window.window_handle(), cx);
         let chat = cx.new(|cx| {
             let mut chat = ChatView::new(runtime.clone(), workspace, cx);
             chat.set_note(note.downgrade());
@@ -125,6 +127,7 @@ impl NoteWindow {
                 |this, _, event: &NoteEvent, window, cx| match event {
                     NoteEvent::TitleUpdated(session) => {
                         this.title = session.summary.title.clone();
+                        this.clear_close_warning(cx);
                         window.set_window_title(window_title(&this.title, cx));
                         if this.close_state == CloseState::WaitingForTitle {
                             this.close_state = CloseState::Open;
@@ -134,6 +137,7 @@ impl NoteWindow {
                     NoteEvent::RenameFailed if this.close_state == CloseState::WaitingForTitle => {
                         this.close_state = CloseState::Open;
                         this.status = "Close paused; the title was not saved.";
+                        this.move_status_to_toast(cx);
                         cx.notify();
                     }
                     NoteEvent::Request(_) | NoteEvent::OpenTemplates | NoteEvent::Open(_) => {
@@ -171,6 +175,7 @@ impl NoteWindow {
             paused: false,
             status: "",
             status_error: String::new(),
+            close_warning: None,
             widened: None,
             title,
             editor_subscriptions: Vec::new(),
@@ -244,15 +249,25 @@ impl NoteWindow {
         self.flush_with_lock(read_only.then_some(EditorReadOnlyReason::WritersPaused), cx)
     }
 
+    fn has_unsaved_title_or_version(&self, cx: &gpui::App) -> bool {
+        let note = self.note.read(cx);
+        note.has_unsaved_title(cx) || note.is_versions_busy()
+    }
+
     pub fn flush_with_lock(
         &mut self,
         lock: Option<EditorReadOnlyReason>,
         cx: &mut Context<Self>,
     ) -> BoxFuture<'static, Result<()>> {
+        let busy_before_lock = self.has_unsaved_title_or_version(cx);
         if let Some(reason) = lock {
             self.lock_read_only(reason, cx);
         }
-        if self.note.read(cx).has_unsaved_title(cx) || self.note.read(cx).is_versions_busy() {
+        let busy = match lock {
+            Some(EditorReadOnlyReason::WritersPaused) => busy_before_lock,
+            _ => self.has_unsaved_title_or_version(cx),
+        };
+        if busy {
             return Box::pin(async { Err(ServiceError::Busy) });
         }
         let mut flushes = self
@@ -372,6 +387,21 @@ impl NoteWindow {
     #[cfg(test)]
     pub(crate) fn status(&self) -> &str {
         self.status
+    }
+
+    fn move_status_to_toast(&mut self, cx: &mut Context<Self>) {
+        let message = crate::i18n::t_resolved(std::mem::take(&mut self.status), cx);
+        let warning = toasts::Toast::error(message.text).locale(message.locale);
+        self.clear_close_warning(cx);
+        self.close_warning = Some(warning.id_ref().clone());
+        toasts::show_in(&self.toasts, warning, cx);
+    }
+
+    fn clear_close_warning(&mut self, cx: &mut Context<Self>) {
+        if let Some(warning) = self.close_warning.take() {
+            self.toasts
+                .update(cx, |toasts, cx| toasts.close(warning, cx));
+        }
     }
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
