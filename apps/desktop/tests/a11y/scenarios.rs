@@ -8355,6 +8355,39 @@ fn a_library_that_fails_to_open_says_why() {
     tree.find(Role::Button, "Retry");
 }
 
+#[test]
+fn record_points_to_the_library_error_home_keeps_showing() {
+    let app = Harness::unopenable();
+    let message = "Couldn't open your notes: Something went wrong. Restart Anarlog to try again.";
+    app.until("the library error", |tree| {
+        tree.try_find(Role::Alert, message).map(|_| ())
+    });
+    let tree = app.tree();
+    assert!(
+        tree.try_find(Role::Button, "Dismiss").is_none(),
+        "Home explains it itself, not in a notice that goes away:\n{}",
+        tree.outline()
+    );
+
+    app.press(tree.find(Role::Button, "Record").id);
+    let tree = app.tree();
+    assert_eq!(alerts(&tree).len(), 1);
+    assert_eq!(tree.focused().label(), message);
+    app.keys(&["tab"]);
+    assert_eq!(app.tree().focused().label(), "Retry");
+    app.keys(&["secondary-n"]);
+    assert_eq!(app.tree().focused().label(), message);
+
+    app.open(Route::Calendar);
+    assert!(alerts(&app.tree()).iter().all(|(text, _)| text != message));
+    app.keys(&["secondary-n"]);
+    let tree = app.tree();
+    tree.find(Role::Alert, message);
+    tree.find(Role::Button, "Retry");
+    app.open(Route::Home);
+    assert_eq!(alerts(&app.tree()).len(), 1, "the notice gives way to Home");
+}
+
 fn alerts(tree: &crate::tree::Tree) -> Vec<(String, Option<String>)> {
     tree.root()
         .items(Role::Alert)
