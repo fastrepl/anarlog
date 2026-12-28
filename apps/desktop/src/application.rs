@@ -1204,6 +1204,10 @@ impl ApplicationView {
         );
     }
 
+    pub(crate) fn is_quitting(&self) -> bool {
+        self.closing
+    }
+
     pub(super) fn resume_writers(&mut self, cx: &mut Context<Self>) {
         self.writers_paused = false;
         self.activities_frozen = None;

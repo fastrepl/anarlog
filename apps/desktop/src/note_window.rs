@@ -131,7 +131,14 @@ impl NoteWindow {
                         window.set_window_title(window_title(&this.title, cx));
                         if this.close_state == CloseState::WaitingForTitle {
                             this.close_state = CloseState::Open;
-                            this.close(window, cx);
+                            let quitting = this
+                                .app
+                                .as_ref()
+                                .and_then(|app| app.upgrade())
+                                .is_some_and(|app| app.read(cx).is_quitting());
+                            if !quitting {
+                                this.close(window, cx);
+                            }
                         }
                     }
                     NoteEvent::RenameFailed if this.close_state == CloseState::WaitingForTitle => {
@@ -432,13 +439,17 @@ impl NoteWindow {
             let result = flush.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.close_state = CloseState::Open;
+                this.unlock_read_only(EditorReadOnlyReason::WindowClosing, cx);
                 match result {
+                    Ok(()) if this.note.read(cx).has_unsaved_title(cx) => {
+                        this.sync_input_blocked(cx);
+                        this.close(window, cx);
+                    }
                     Ok(()) => {
                         crate::ui::a11y::set_window_input_blocked(this.window, false, cx);
                         window.remove_window();
                     }
                     Err(error) => {
-                        this.unlock_read_only(EditorReadOnlyReason::WindowClosing, cx);
                         this.sync_input_blocked(cx);
                         let revealed_transcript = this.reveal_transcript_conflict(cx);
                         this.status = if revealed_transcript {
