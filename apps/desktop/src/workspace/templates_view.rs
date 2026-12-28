@@ -2639,17 +2639,28 @@ impl Render for TemplatesView {
             .size_full()
             .on_key_down(cx.listener(Self::step_key))
             .on_key_down(cx.listener(Self::tab))
-            .child(content)
-            .when(!self.message.is_empty(), |view| {
-                view.child(
-                    div()
-                        .absolute()
-                        .bottom_2()
-                        .left_6()
-                        .text_xs()
-                        .text_color(colors.alert_foreground)
-                        .child(self.message.clone()),
-                )
+            .flex()
+            .flex_col()
+            .child(div().flex_1().min_h_0().child(content))
+            .map(|view| {
+                let line = div().text_xs().text_color(colors.alert_foreground);
+                match super::shell::library_unavailable(&self.runtime, cx) {
+                    Some((message, locale)) => view.child(
+                        line.id("templates-library-unavailable")
+                            .a11y_status_language(message.clone(), false, locale)
+                            .flex_shrink_0()
+                            .px_6()
+                            .py_2()
+                            .child(wrapped_text(message)),
+                    ),
+                    None if self.message.is_empty() => view,
+                    None => view.child(
+                        line.absolute()
+                            .bottom_2()
+                            .left_6()
+                            .child(self.message.clone()),
+                    ),
+                }
             })
             .when_some(self.sharing.as_ref(), |view, (dialog, _)| {
                 view.child(list::modal(window, dialog.clone().into_any_element()))

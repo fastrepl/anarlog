@@ -51,6 +51,16 @@ pub(crate) const KEY_CONTEXT: &str = "Workspace";
 const STORE_RETRY: std::time::Duration = std::time::Duration::from_secs(2);
 pub(crate) const RECORDING_MISSED: &str = "Recording didn't start. The new note wasn't ready yet.";
 
+pub(super) fn library_unavailable(
+    runtime: &RuntimeHandle,
+    cx: &App,
+) -> Option<(String, &'static str)> {
+    match &*runtime.state().borrow() {
+        RuntimeState::Closed(Err(error)) => Some(library_not_opened(error, cx)),
+        _ => None,
+    }
+}
+
 fn library_not_opened(error: &ServiceError, cx: &App) -> (String, &'static str) {
     let refusal = match error {
         ServiceError::Unsupported(_) => Some("Anarlog can't open your notes yet"),
