@@ -2937,30 +2937,13 @@ mod tests {
 
     #[gpui::test]
     fn a_rename_elsewhere_saves_the_open_folders_unsaved_context(cx: &mut gpui::TestAppContext) {
-        cx.executor().allow_parking();
         let directory = tempfile::tempdir().unwrap();
-        let (runtime, ready) = RuntimeHandle::start(Profile {
-            database: directory.path().join("library.sqlite"),
-        })
-        .unwrap();
-        block_on(ready.receive()).unwrap();
-        block_on(
-            folders::create(&runtime, "Clients".into())
-                .unwrap()
-                .receive(),
-        )
-        .unwrap();
-        let view = cx.new(|cx| FoldersView::new(runtime.clone(), cx));
-        view.update(cx, |view, cx| view.watch(cx));
-        settle(cx, &runtime, &view, "Clients is listed", |view| {
-            view.library.ids.contains_key("Clients")
-        });
-        view.update(cx, |view, cx| view.select("Clients".into(), cx));
-        settle(cx, &runtime, &view, "Clients opens with its id", |view| {
+        let (runtime, view) = open_clients(cx, &directory);
+        assert!(view.read_with(cx, |view, _| {
             view.editor
                 .as_ref()
-                .is_some_and(|editor| &*editor.path == "Clients" && editor.id.is_some())
-        });
+                .is_some_and(|editor| editor.id.is_some())
+        }));
         view.update(cx, |view, cx| {
             let editor = view.editor.as_ref().unwrap();
             editor
