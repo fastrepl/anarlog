@@ -1414,7 +1414,7 @@ impl TeamsView {
         match event.keystroke.key.as_str() {
             "escape" | "tab" if composing => {}
             "escape" => self.cancel_dialog(cx),
-            "tab" => self.step_dialog_focus(modifiers.shift, window, cx),
+            "tab" => list::step_dialog_focus(&self.dialog_focus, modifiers.shift, window, cx),
             _ => return,
         }
         cx.stop_propagation();
@@ -1430,26 +1430,6 @@ impl TeamsView {
                 input.buffer.unmark();
                 cx.notify();
             });
-        }
-    }
-
-    fn step_dialog_focus(&self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let mut outside = None;
-        loop {
-            if back {
-                window.focus_prev(cx);
-            } else {
-                window.focus_next(cx);
-            }
-            if self.dialog_focus.contains_focused(window, cx) {
-                return;
-            }
-            let focused = window.focused(cx);
-            if focused.is_none() || focused == outside {
-                self.dialog_focus.focus(window, cx);
-                return;
-            }
-            outside = outside.or(focused);
         }
     }
 }

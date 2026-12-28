@@ -3044,8 +3044,15 @@ impl Render for ApplicationView {
                     |view, menu| view.child(menu),
                 )
                 .when(!input_blocked, |view| {
-                    view.child(self.trial_dialogs.clone())
-                        .child(self.device_approval.clone())
+                    view.child(
+                        div()
+                            .when(self.device_approval.read(cx).is_open(), |view| {
+                                view.capture_key_down(|_, _, cx| cx.stop_propagation())
+                                    .capture_key_up(|_, _, cx| cx.stop_propagation())
+                            })
+                            .child(self.trial_dialogs.clone()),
+                    )
+                    .child(self.device_approval.clone())
                 })
                 .into_any_element()
         };
