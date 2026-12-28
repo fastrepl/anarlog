@@ -11577,3 +11577,31 @@ msgstr "Il-Vuċi tuża ċ-ċavetta OpenRouter tal-Intelliġenza biss ma' openrou
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "L-amministratur tal-IT tiegħek itfa Google Antigravity."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace the original transcript?"
+msgstr "Tibdel it-traskrizzjoni oriġinali?"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but it isn't clear where these people speak:"
+msgstr "It-traskrizzjoni l-ġdida lesta, imma mhux ċar fejn jitkellmu dawn in-nies:"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but some names you added can't be matched to it."
+msgstr "It-traskrizzjoni l-ġdida lesta, imma xi ismijiet li żidt ma jistgħux jitqabblu magħha."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "If you replace the original, you'll need to add these names again. The other names you added stay."
+msgstr "Jekk tibdel l-oriġinali, ikollok terġa' żżid dawn l-ismijiet. L-ismijiet l-oħra li żidt jibqgħu."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Keep original"
+msgstr "Żomm l-oriġinali"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace original"
+msgstr "Ibdel l-oriġinali"
+
+#: src/meeting/upload.rs
+msgid "The transcript changed, so nothing was replaced."
+msgstr "It-traskrizzjoni nbidlet, għalhekk ma nbidel xejn b'dik il-ġdida."

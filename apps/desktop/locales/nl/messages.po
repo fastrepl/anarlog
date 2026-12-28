@@ -12520,3 +12520,31 @@ msgstr "Resultaat is groter dan 16 MiB"
 #: src/application/startup.rs
 msgid "Email {name}"
 msgstr "E-mail sturen naar {name}"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace the original transcript?"
+msgstr "Het oorspronkelijke transcript vervangen?"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but it isn't clear where these people speak:"
+msgstr "Het nieuwe transcript is klaar, maar het is niet duidelijk waar deze mensen spreken:"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but some names you added can't be matched to it."
+msgstr "Het nieuwe transcript is klaar, maar sommige namen die je hebt toegevoegd kunnen er niet aan worden gekoppeld."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "If you replace the original, you'll need to add these names again. The other names you added stay."
+msgstr "Als je het origineel vervangt, moet je deze namen opnieuw toevoegen. De andere namen die je hebt toegevoegd blijven staan."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Keep original"
+msgstr "Origineel behouden"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace original"
+msgstr "Origineel vervangen"
+
+#: src/meeting/upload.rs
+msgid "The transcript changed, so nothing was replaced."
+msgstr "Het transcript is gewijzigd, dus er is niets vervangen."

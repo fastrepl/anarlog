@@ -1,0 +1,947 @@
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use serde_json::Value;
+
+use crate::IdentityScope;
+use crate::batch_refine::{
+    BatchRefinementSource, MIN_REFINED_ASSIGNMENT_COVERAGE_RATIO, StoredSpeakerHint,
+    StoredTranscriptWord, normalize_source_channel_text, parse_hint_value_for_render,
+};
+
+const MAX_PAUSE_MS: f64 = 1_000.0;
+const TEXT_WINDOW_MS: f64 = 500.0;
+const MIN_TEXT_AGREEMENT_RATIO: f64 = 0.5;
+const MIXED_CHANNEL: i64 = 2;
+
+#[derive(Debug, Default, PartialEq)]
+pub struct CarriedNames {
+    pub hints: Vec<StoredSpeakerHint>,
+    pub unmatched_human_ids: Vec<String>,
+}
+
+pub fn carry_manual_names(
+    sources: &[BatchRefinementSource],
+    words: &[StoredTranscriptWord],
+    hints: &[StoredSpeakerHint],
+) -> CarriedNames {
+    let next = read_speech(words, hints);
+    let heard = Timeline::new(
+        next.iter()
+            .enumerate()
+            .filter(|(_, word)| word.timed)
+            .map(|(index, word)| (word.start, word.end, index)),
+    );
+    let mut unmatched = Vec::new();
+    let mut names = Vec::new();
+    let mut turns = Vec::new();
+    for source in sources {
+        let previous = read_speech(&source.words, &source.speaker_hints);
+        let (assignments, unreadable) = read_assignments(&source.speaker_hints, &previous);
+        if unreadable {
+            lose(&mut unmatched, "");
+        }
+        let owners = manual_owners(&assignments, &previous);
+        if owners.iter().all(Option::is_none) {
+            turns.extend(old_turns(&previous, &owners, names.len()));
+            continue;
+        }
+        let aligned = same_audio(&previous, &next, &heard);
+        for (word, owner) in previous.iter().zip(&owners) {
+            if let Some(owner) = owner
+                && !(aligned && word.usable)
+            {
+                lose(&mut unmatched, &assignments[*owner].human_id);
+            }
+        }
+        if aligned {
+            turns.extend(old_turns(&previous, &owners, names.len()));
+        }
+        names.extend(assignments.into_iter().map(|assignment| Name {
+            single_turn: matches!(assignment.scope, IdentityScope::Words { .. }),
+            human_id: assignment.human_id,
+        }));
+    }
+    if names.is_empty() {
+        return CarriedNames {
+            hints: Vec::new(),
+            unmatched_human_ids: unmatched,
+        };
+    }
+
+    let spoken = Timeline::new(
+        turns
+            .iter()
+            .enumerate()
+            .map(|(index, turn)| (turn.start, turn.end, index)),
+    );
+    let evidence: Vec<_> = next
+        .iter()
+        .enumerate()
+        .map(|(index, word)| gather(index, word, &next, &heard, &turns, &spoken, &names))
+        .collect();
+    let carried = resolve(&next, &evidence, &names);
+
+    for (evidence, carried) in evidence.iter().zip(&carried) {
+        if carried.is_none() {
+            for piece in &evidence.pieces {
+                if let Some(owner) = piece.owner {
+                    lose(&mut unmatched, &names[owner].human_id);
+                }
+            }
+        }
+    }
+    let mut placed = HashSet::new();
+    let mut absent = Vec::new();
+    for turn in &turns {
+        let Some(owner) = turn.owner else {
+            continue;
+        };
+        let mut contested = false;
+        let mut kept = false;
+        for (index, overlap) in heard.over(turn.start, turn.end) {
+            let word = &next[index];
+            if !compatible(word.channel, turn.channel) {
+                continue;
+            }
+            kept |= carried[index]
+                .as_ref()
+                .is_some_and(|name| name.human_id == names[owner].human_id);
+            contested |= substantial(overlap, word.end - word.start, turn.end - turn.start);
+        }
+        if kept {
+            placed.insert(owner);
+        } else if contested || names[owner].single_turn {
+            lose(&mut unmatched, &names[owner].human_id);
+        } else {
+            absent.push(owner);
+        }
+    }
+    for owner in absent {
+        if !placed.contains(&owner) {
+            lose(&mut unmatched, &names[owner].human_id);
+        }
+    }
+
+    CarriedNames {
+        hints: write_hints(&next, &carried),
+        unmatched_human_ids: unmatched,
+    }
+}
+
+struct Speech<'a> {
+    id: &'a str,
+    text: String,
+    start: f64,
+    end: f64,
+    channel: i64,
+    provider_channel: Option<i64>,
+    speaker: Option<i64>,
+    interpolated: bool,
+    timed: bool,
+    usable: bool,
+}
+
+struct Assignment {
+    human_id: String,
+    scope: IdentityScope,
+    manual: bool,
+}
+
+struct Name {
+    human_id: String,
+    single_turn: bool,
+}
+
+struct Turn {
+    start: f64,
+    end: f64,
+    channel: i64,
+    speaker: Option<i64>,
+    owner: Option<usize>,
+}
+
+struct Piece {
+    owner: Option<usize>,
+    start: f64,
+    end: f64,
+}
+
+struct Evidence {
+    pieces: Vec<Piece>,
+    clear: Option<Option<usize>>,
+    crowded: bool,
+}
+
+#[derive(Clone)]
+struct Carried<'a> {
+    human_id: &'a str,
+    single_turn: bool,
+}
+
+struct Timeline {
+    spans: Vec<(f64, f64, usize)>,
+    reach: Vec<f64>,
+}
+
+impl Timeline {
+    fn new(spans: impl Iterator<Item = (f64, f64, usize)>) -> Self {
+        let mut spans: Vec<_> = spans.collect();
+        spans.sort_by(|left, right| left.0.total_cmp(&right.0));
+        let reach = spans
+            .iter()
+            .scan(f64::NEG_INFINITY, |reach, span| {
+                *reach = reach.max(span.1);
+                Some(*reach)
+            })
+            .collect();
+        Self { spans, reach }
+    }
+
+    fn over(&self, start: f64, end: f64) -> impl Iterator<Item = (usize, f64)> {
+        let first = self.reach.partition_point(|reach| *reach <= start);
+        self.spans[first..]
+            .iter()
+            .take_while(move |span| span.0 < end)
+            .filter(move |span| span.1 > start)
+            .map(move |span| (span.2, end.min(span.1) - start.max(span.0)))
+    }
+}
+
+fn lose(unmatched: &mut Vec<String>, human_id: &str) {
+    if !unmatched.iter().any(|known| known == human_id) {
+        unmatched.push(human_id.to_owned());
+    }
+}
+
+fn compatible(left: i64, right: i64) -> bool {
+    left == right || left == MIXED_CHANNEL || right == MIXED_CHANNEL
+}
+
+fn substantial(overlap: f64, left: f64, right: f64) -> bool {
+    overlap > (1.0 - MIN_REFINED_ASSIGNMENT_COVERAGE_RATIO) * left.min(right)
+}
+
+fn read_speech<'a>(
+    words: &'a [StoredTranscriptWord],
+    hints: &[StoredSpeakerHint],
+) -> Vec<Speech<'a>> {
+    let providers: HashMap<&str, Value> = hints
+        .iter()
+        .filter(|hint| hint.hint_type == "provider_speaker_index")
+        .filter_map(|hint| {
+            Some((
+                hint.word_id.as_deref()?,
+                parse_hint_value_for_render(&hint.value)?,
+            ))
+        })
+        .collect();
+    words
+        .iter()
+        .filter(|word| {
+            word.text
+                .as_deref()
+                .is_some_and(|text| !text.trim().is_empty())
+        })
+        .map(|word| {
+            let provider = providers.get(word.id.as_str());
+            let channel = profile(word.channel.unwrap_or(0.0));
+            let provider_channel = provider
+                .and_then(|value| value["channel"].as_f64())
+                .map(profile);
+            let start = word.start_ms.unwrap_or(f64::NAN);
+            let end = word.end_ms.unwrap_or(f64::NAN);
+            let source = word
+                .metadata
+                .as_ref()
+                .and_then(parse_hint_value_for_render)
+                .and_then(|metadata| metadata["timing"]["source"].as_str().map(str::to_owned));
+            let timed = start.is_finite() && end.is_finite() && end >= start;
+            Speech {
+                id: &word.id,
+                text: normalize_source_channel_text(word.text.as_deref().unwrap_or_default()),
+                start,
+                end: end.max(start + 1.0),
+                channel,
+                provider_channel,
+                speaker: provider.and_then(|value| value["speaker_index"].as_i64()),
+                interpolated: source.as_deref() == Some("provider_segment_interpolated"),
+                timed,
+                usable: timed
+                    && source.as_deref() != Some("synthetic_text")
+                    && provider_channel.is_none_or(|provider| provider == channel),
+            }
+        })
+        .collect()
+}
+
+fn profile(channel: f64) -> i64 {
+    match channel {
+        0.0 => 0,
+        1.0 => 1,
+        _ => MIXED_CHANNEL,
+    }
+}
+
+fn read_assignments(hints: &[StoredSpeakerHint], words: &[Speech<'_>]) -> (Vec<Assignment>, bool) {
+    let anchors: HashMap<&str, &Speech<'_>> = words.iter().map(|word| (word.id, word)).collect();
+    let mut assignments = Vec::new();
+    let mut unreadable = false;
+    for (kind, manual) in [
+        ("automatic_speaker_assignment", false),
+        ("user_speaker_assignment", true),
+    ] {
+        for hint in hints.iter().filter(|hint| hint.hint_type == kind) {
+            let value = parse_hint_value_for_render(&hint.value);
+            let Some((value, human_id)) = value
+                .as_ref()
+                .and_then(|value| Some((value, value["human_id"].as_str()?.to_owned())))
+            else {
+                unreadable |= manual;
+                continue;
+            };
+            let anchor = hint.word_id.as_deref().and_then(|id| anchors.get(id));
+            if !human_id.trim().is_empty()
+                && let Some(scope) = read_scope(value, anchor.copied())
+            {
+                assignments.push(Assignment {
+                    human_id,
+                    scope,
+                    manual,
+                });
+            }
+        }
+    }
+    (assignments, unreadable)
+}
+
+fn read_scope(value: &Value, anchor: Option<&Speech<'_>>) -> Option<IdentityScope> {
+    if value["scope"] == "segment" {
+        return serde_json::from_value(value["word_ids"].clone())
+            .ok()
+            .map(|word_ids| IdentityScope::Words { word_ids });
+    }
+    if value["scope"].is_object()
+        && let Ok(scope) = serde_json::from_value(value["scope"].clone())
+    {
+        return Some(scope);
+    }
+    let channel = value["channel"]
+        .as_i64()
+        .or_else(|| anchor.map(|word| word.channel))?;
+    let speaker = value["speaker_index"].as_i64().or_else(|| {
+        (!value["channel"].is_number())
+            .then(|| anchor.and_then(|word| word.speaker))
+            .flatten()
+    });
+    let channel = (channel as i32).into();
+    Some(match speaker {
+        Some(speaker) => IdentityScope::ChannelSpeaker {
+            channel,
+            speaker_index: speaker as i32,
+        },
+        None => IdentityScope::Channel { channel },
+    })
+}
+
+fn manual_owners(assignments: &[Assignment], words: &[Speech<'_>]) -> Vec<Option<usize>> {
+    let mut by_word = HashMap::new();
+    let mut by_speaker = HashMap::new();
+    let mut by_channel = HashMap::new();
+    for (index, assignment) in assignments.iter().enumerate() {
+        match &assignment.scope {
+            IdentityScope::Words { word_ids } => {
+                by_word.extend(word_ids.iter().map(|id| (id.as_str(), index)));
+            }
+            IdentityScope::ChannelSpeaker {
+                channel,
+                speaker_index,
+            } => {
+                by_speaker.insert((*channel as i64, i64::from(*speaker_index)), index);
+            }
+            IdentityScope::Channel { channel } => {
+                by_channel.insert(*channel as i64, index);
+            }
+        }
+    }
+    words
+        .iter()
+        .map(|word| {
+            by_word
+                .get(word.id)
+                .or_else(|| by_speaker.get(&(word.channel, word.speaker?)))
+                .or_else(|| by_channel.get(&word.channel))
+                .copied()
+                .filter(|index| assignments[*index].manual)
+        })
+        .collect()
+}
+
+fn same_audio(previous: &[Speech<'_>], next: &[Speech<'_>], heard: &Timeline) -> bool {
+    let mut total = 0;
+    let mut agreed = 0;
+    for word in previous.iter().filter(|word| word.usable) {
+        let length = word.text.chars().count();
+        total += length;
+        let nearby: String = heard
+            .over(word.start - TEXT_WINDOW_MS, word.end + TEXT_WINDOW_MS)
+            .map(|(index, _)| next[index].text.as_str())
+            .collect();
+        if nearby.contains(&word.text) {
+            agreed += length;
+        }
+    }
+    total > 0 && agreed as f64 >= total as f64 * MIN_TEXT_AGREEMENT_RATIO
+}
+
+fn in_channel_order<'a>(words: &'a [Speech<'_>]) -> Vec<(usize, &'a Speech<'a>)> {
+    let mut order: Vec<_> = words
+        .iter()
+        .enumerate()
+        .filter(|(_, word)| word.usable)
+        .collect();
+    order.sort_by(|(_, left), (_, right)| {
+        left.channel
+            .cmp(&right.channel)
+            .then_with(|| left.start.total_cmp(&right.start))
+    });
+    order
+}
+
+fn old_turns(words: &[Speech<'_>], owners: &[Option<usize>], first_name: usize) -> Vec<Turn> {
+    let mut turns: Vec<Turn> = Vec::new();
+    for (index, word) in in_channel_order(words) {
+        let owner = owners[index].map(|owner| owner + first_name);
+        match turns.last_mut() {
+            Some(turn)
+                if turn.channel == word.channel
+                    && turn.owner == owner
+                    && turn.speaker == word.speaker
+                    && word.start - turn.end <= MAX_PAUSE_MS =>
+            {
+                turn.end = turn.end.max(word.end);
+            }
+            _ => turns.push(Turn {
+                start: word.start,
+                end: word.end,
+                channel: word.channel,
+                speaker: word.speaker,
+                owner,
+            }),
+        }
+    }
+    turns
+}
+
+fn gather(
+    index: usize,
+    word: &Speech<'_>,
+    next: &[Speech<'_>],
+    heard: &Timeline,
+    turns: &[Turn],
+    spoken: &Timeline,
+    names: &[Name],
+) -> Evidence {
+    let mut evidence = Evidence {
+        pieces: Vec::new(),
+        clear: None,
+        crowded: false,
+    };
+    if !word.timed {
+        return evidence;
+    }
+    let length = word.end - word.start;
+    let mut crosses_layout = false;
+    for (turn, overlap) in spoken.over(word.start, word.end) {
+        let turn = &turns[turn];
+        if (word.usable && !compatible(word.channel, turn.channel))
+            || !substantial(overlap, length, turn.end - turn.start)
+        {
+            continue;
+        }
+        crosses_layout |= word.channel != turn.channel;
+        evidence.pieces.push(Piece {
+            owner: turn.owner,
+            start: word.start.max(turn.start),
+            end: word.end.min(turn.end),
+        });
+    }
+    let human = |piece: &Piece| piece.owner.map(|owner| names[owner].human_id.as_str());
+    evidence.crowded = evidence.pieces.iter().enumerate().any(|(at, left)| {
+        evidence.pieces[at + 1..].iter().any(|right| {
+            human(left) != human(right)
+                && substantial(
+                    left.end.min(right.end) - left.start.max(right.start),
+                    left.end - left.start,
+                    right.end - right.start,
+                )
+        })
+    }) || (crosses_layout
+        && word.channel != MIXED_CHANNEL
+        && heard.over(word.start, word.end).any(|(other, overlap)| {
+            other != index
+                && next[other].channel != word.channel
+                && substantial(overlap, length, next[other].end - next[other].start)
+        }));
+    if let Some(first) = evidence.pieces.first()
+        && word.usable
+        && !evidence.crowded
+        && evidence
+            .pieces
+            .iter()
+            .all(|piece| human(piece) == human(first))
+    {
+        let mut covered = 0.0;
+        let mut until = word.start;
+        for piece in &evidence.pieces {
+            covered += (piece.end - piece.start.max(until)).max(0.0);
+            until = until.max(piece.end);
+        }
+        if covered >= length * MIN_REFINED_ASSIGNMENT_COVERAGE_RATIO {
+            let single = evidence
+                .pieces
+                .iter()
+                .find(|piece| piece.owner.is_some_and(|owner| names[owner].single_turn));
+            evidence.clear = Some(single.unwrap_or(first).owner);
+        }
+    }
+    evidence
+}
+
+fn resolve<'a>(
+    next: &[Speech<'_>],
+    evidence: &[Evidence],
+    names: &'a [Name],
+) -> Vec<Option<Carried<'a>>> {
+    let mut carried = vec![None; next.len()];
+    let order = in_channel_order(next);
+    let mut end = f64::NEG_INFINITY;
+    let turns = order.chunk_by(|(_, left), (_, right)| {
+        end = end.max(left.end);
+        let together = left.channel == right.channel
+            && left.speaker == right.speaker
+            && right.start - end <= MAX_PAUSE_MS;
+        if !together {
+            end = f64::NEG_INFINITY;
+        }
+        together
+    });
+    for turn in turns {
+        let clear: Vec<Option<&Name>> = turn
+            .iter()
+            .filter_map(|(index, _)| evidence[*index].clear)
+            .map(|owner| owner.map(|owner| &names[owner]))
+            .collect();
+        let Some(first) = clear.first() else {
+            continue;
+        };
+        let human = |name: &Option<&'a Name>| name.map(|name| name.human_id.as_str());
+        if clear.iter().any(|name| human(name) != human(first)) {
+            for (index, word) in turn {
+                if let Some(Some(owner)) = evidence[*index].clear
+                    && !word.interpolated
+                {
+                    carried[*index] = Some(Carried {
+                        human_id: &names[owner].human_id,
+                        single_turn: names[owner].single_turn,
+                    });
+                }
+            }
+            continue;
+        }
+        let Some(human_id) = human(first) else {
+            continue;
+        };
+        let single_turn = clear.iter().flatten().any(|name| name.single_turn);
+        let says = |piece: &Piece| {
+            piece
+                .owner
+                .is_some_and(|owner| names[owner].human_id == human_id)
+        };
+        let alone = turn
+            .iter()
+            .all(|(index, _)| evidence[*index].pieces.iter().all(says));
+        let length = |word: &Speech<'_>| word.end - word.start;
+        let total: f64 = turn.iter().map(|(_, word)| length(word)).sum();
+        let backed: f64 = turn
+            .iter()
+            .filter(|(index, _)| evidence[*index].pieces.iter().any(says))
+            .map(|(_, word)| length(word))
+            .sum();
+        for (index, word) in turn {
+            let evidence = &evidence[*index];
+            let belongs = if evidence.clear.is_some() {
+                true
+            } else if evidence.crowded {
+                false
+            } else if evidence.pieces.is_empty() {
+                word.speaker.is_some() && backed >= total * MIN_REFINED_ASSIGNMENT_COVERAGE_RATIO
+            } else {
+                evidence.pieces.iter().any(says) && (word.speaker.is_some() || alone)
+            };
+            if belongs {
+                carried[*index] = Some(Carried {
+                    human_id,
+                    single_turn,
+                });
+            }
+        }
+    }
+    carried
+}
+
+fn write_hints(next: &[Speech<'_>], carried: &[Option<Carried<'_>>]) -> Vec<StoredSpeakerHint> {
+    let mut voices: BTreeMap<(i64, Option<i64>), Option<&str>> = BTreeMap::new();
+    let mut numbered = HashSet::new();
+    for (word, name) in next.iter().zip(carried) {
+        if word.speaker.is_some() {
+            numbered.insert(word.channel);
+        }
+        let name = name
+            .as_ref()
+            .filter(|name| !name.single_turn)
+            .map(|name| name.human_id);
+        for channel in [Some(word.channel), word.provider_channel]
+            .into_iter()
+            .flatten()
+        {
+            voices
+                .entry((channel, word.speaker))
+                .and_modify(|known| {
+                    if *known != name {
+                        *known = None;
+                    }
+                })
+                .or_insert(name);
+        }
+    }
+    voices.retain(|(channel, speaker), name| {
+        name.is_some() && (speaker.is_some() || !numbered.contains(channel))
+    });
+
+    let mut hints = Vec::new();
+    let mut segments: Vec<(&str, Vec<&str>)> = Vec::new();
+    let mut written = HashSet::new();
+    for (word, name) in next.iter().zip(carried) {
+        let Some(name) = name else {
+            continue;
+        };
+        let voice = (word.channel, word.speaker);
+        if voices.contains_key(&voice) {
+            if written.insert(voice) {
+                hints.push(manual_hint(
+                    word.id,
+                    "",
+                    serde_json::json!({
+                        "human_id": name.human_id,
+                        "scope": "speaker",
+                        "channel": word.channel,
+                        "speaker_index": word.speaker,
+                    }),
+                ));
+            }
+            continue;
+        }
+        match segments
+            .iter_mut()
+            .find(|(human_id, _)| *human_id == name.human_id)
+        {
+            Some((_, word_ids)) => word_ids.push(word.id),
+            None => segments.push((name.human_id, vec![word.id])),
+        }
+    }
+    hints.extend(segments.into_iter().map(|(human_id, word_ids)| {
+        manual_hint(
+            word_ids[0],
+            ":segment",
+            serde_json::json!({
+                "human_id": human_id,
+                "scope": "segment",
+                "word_ids": word_ids,
+                "extend_to_adjacent": false,
+            }),
+        )
+    }));
+    hints
+}
+
+fn manual_hint(word_id: &str, suffix: &str, value: Value) -> StoredSpeakerHint {
+    StoredSpeakerHint {
+        id: format!("{word_id}:user_speaker_assignment{suffix}"),
+        word_id: Some(word_id.to_owned()),
+        hint_type: "user_speaker_assignment".into(),
+        value: Value::String(value.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    type Said = (&'static str, i64, i64, i64, Option<i64>);
+
+    const MIC: i64 = 0;
+    const REMOTE: i64 = 1;
+    const MIXED: i64 = 2;
+
+    fn transcript(prefix: &str, said: &[Said]) -> BatchRefinementSource {
+        let mut words = Vec::new();
+        let mut speaker_hints = Vec::new();
+        for (index, (text, start, end, channel, speaker)) in said.iter().enumerate() {
+            let id = format!("{prefix}{index}");
+            if let Some(speaker) = speaker {
+                speaker_hints.push(StoredSpeakerHint {
+                    id: format!("{id}:provider_speaker_index"),
+                    word_id: Some(id.clone()),
+                    hint_type: "provider_speaker_index".into(),
+                    value: json!({"channel": channel, "speaker_index": speaker}),
+                });
+            }
+            words.push(StoredTranscriptWord {
+                id,
+                text: Some((*text).into()),
+                start_ms: Some(*start as f64),
+                end_ms: Some(*end as f64),
+                channel: Some(*channel as f64),
+                speaker: None,
+                metadata: None,
+            });
+        }
+        BatchRefinementSource {
+            id: prefix.into(),
+            started_at: 0.0,
+            words,
+            speaker_hints,
+        }
+    }
+
+    fn named(mut source: BatchRefinementSource, names: &[Value]) -> BatchRefinementSource {
+        for (index, value) in names.iter().enumerate() {
+            source.speaker_hints.push(StoredSpeakerHint {
+                id: format!("name{index}"),
+                word_id: Some(source.words[0].id.clone()),
+                hint_type: "user_speaker_assignment".into(),
+                value: Value::String(value.to_string()),
+            });
+        }
+        source
+    }
+
+    fn voice(human_id: &str, channel: i64, speaker: Option<i64>) -> Value {
+        json!({"human_id": human_id, "scope": "speaker", "channel": channel, "speaker_index": speaker})
+    }
+
+    fn turn(human_id: &str, word_ids: &[&str]) -> Value {
+        json!({"human_id": human_id, "scope": "segment", "word_ids": word_ids})
+    }
+
+    fn carry(
+        sources: &[BatchRefinementSource],
+        next: &BatchRefinementSource,
+    ) -> (String, Vec<String>, CarriedNames) {
+        let result = carry_manual_names(sources, &next.words, &next.speaker_hints);
+        let mut hints = next.speaker_hints.clone();
+        hints.extend(result.hints.iter().cloned());
+        let shown = crate::render_input_from_stored(Some(0), &next.words, &hints).unwrap();
+        let words = shown
+            .words
+            .iter()
+            .map(|word| crate::FinalizedWord {
+                id: word.id.clone(),
+                text: word.text.clone(),
+                start_ms: word.start_ms,
+                end_ms: word.end_ms,
+                channel: word.channel,
+                state: crate::WordState::Final,
+                speaker_index: word.speaker_index,
+            })
+            .collect::<Vec<_>>();
+        let options = crate::segment_options_for_assignments(&shown.assignments);
+        let mut names: Vec<(String, String)> =
+            crate::build_segments(&words, &[], &shown.assignments, Some(&options))
+                .into_iter()
+                .flat_map(|segment| {
+                    let name = segment.key.speaker_human_id.unwrap_or_else(|| "-".into());
+                    segment
+                        .words
+                        .into_iter()
+                        .map(move |word| (word.id.unwrap(), name.clone()))
+                })
+                .collect();
+        names.sort_by_key(|(id, _)| id[1..].parse::<usize>().unwrap());
+        let shown = names
+            .into_iter()
+            .map(|(_, name)| name)
+            .collect::<Vec<_>>()
+            .join(" ");
+        (shown, result.unmatched_human_ids.clone(), result)
+    }
+
+    const TALK: [Said; 4] = [
+        ("hello", 0, 400, REMOTE, Some(0)),
+        ("there", 400, 900, REMOTE, Some(0)),
+        ("good", 1_500, 1_900, REMOTE, Some(1)),
+        ("morning", 1_900, 2_600, REMOTE, Some(1)),
+    ];
+
+    fn both_named() -> BatchRefinementSource {
+        named(
+            transcript("o", &TALK),
+            &[voice("ana", REMOTE, Some(0)), voice("ben", REMOTE, Some(1))],
+        )
+    }
+
+    #[test]
+    fn names_follow_the_speech_when_a_provider_swaps_splits_or_merges_its_speaker_numbers() {
+        for (numbers, voices) in [
+            ([0, 0, 1, 1], 2),
+            ([1, 1, 0, 0], 2),
+            ([4, 5, 7, 7], 3),
+            ([3, 3, 3, 3], 0),
+        ] {
+            let mut said = TALK;
+            for (word, number) in said.iter_mut().zip(numbers) {
+                word.4 = Some(number);
+                word.1 += 60;
+                word.2 += 60;
+            }
+            let (shown, unmatched, result) = carry(&[both_named()], &transcript("n", &said));
+            assert_eq!(shown, "ana ana ben ben", "{numbers:?}");
+            assert!(unmatched.is_empty(), "{numbers:?}");
+            let wide = result
+                .hints
+                .iter()
+                .filter(|hint| {
+                    hint.value
+                        .as_str()
+                        .unwrap()
+                        .contains(r#""scope":"speaker""#)
+                })
+                .count();
+            assert_eq!(wide, voices, "{numbers:?}");
+        }
+    }
+
+    #[test]
+    fn a_name_set_on_one_turn_stays_on_that_turn() {
+        let mut said = TALK.to_vec();
+        said.push(("again", 4_000, 4_600, REMOTE, Some(0)));
+        let old = named(transcript("o", &said), &[turn("ana", &["o0", "o1"])]);
+        let (shown, unmatched, _) = carry(&[old], &transcript("n", &said));
+        assert_eq!((shown.as_str(), unmatched.len()), ("ana ana - - -", 0));
+
+        let old = named(
+            transcript("o", &said),
+            &[voice("ana", REMOTE, Some(0)), turn("cy", &["o4"])],
+        );
+        let (shown, unmatched, _) = carry(std::slice::from_ref(&old), &transcript("n", &said));
+        assert_eq!((shown.as_str(), unmatched.len()), ("ana ana - - cy", 0));
+
+        let (shown, unmatched, _) = carry(&[old], &transcript("n", &said[..4]));
+        assert_eq!(shown, "ana ana - -");
+        assert_eq!(unmatched, ["cy"]);
+    }
+
+    #[test]
+    fn overlapping_speech_and_speech_the_first_transcript_missed_stay_unnamed() {
+        let mut said = TALK.to_vec();
+        said.extend([
+            ("both", 5_000, 5_600, REMOTE, Some(0)),
+            ("talking", 5_000, 5_600, REMOTE, Some(1)),
+        ]);
+        let old = named(
+            transcript("o", &said),
+            &[voice("ana", REMOTE, Some(0)), voice("ben", REMOTE, Some(1))],
+        );
+        let (shown, unmatched, _) = carry(&[old], &transcript("n", &said));
+        assert_eq!(shown, "ana ana ben ben - -");
+        assert_eq!(unmatched, ["ana", "ben"]);
+
+        let mut said = TALK.to_vec();
+        said.push(("missed", 9_000, 9_600, REMOTE, Some(0)));
+        let (shown, unmatched, _) = carry(&[both_named()], &transcript("n", &said));
+        assert_eq!((shown.as_str(), unmatched.len()), ("ana ana ben ben -", 0));
+    }
+
+    #[test]
+    fn microphone_and_remote_names_never_trade_places() {
+        let said = [
+            ("mine", 0, 600, MIC, None),
+            ("theirs", 0, 600, REMOTE, Some(0)),
+            ("mine", 1_000, 1_600, MIC, None),
+            ("later", 2_000, 2_600, REMOTE, Some(0)),
+        ];
+        let names = [voice("me", MIC, None), voice("ana", REMOTE, Some(0))];
+        let old = named(transcript("o", &said), &names);
+        let (shown, unmatched, _) = carry(std::slice::from_ref(&old), &transcript("n", &said));
+        assert_eq!((shown.as_str(), unmatched.len()), ("me ana me ana", 0));
+
+        let mixed = said.map(|(text, start, end, _, _)| (text, start, end, MIXED, Some(0)));
+        let (shown, unmatched, _) = carry(std::slice::from_ref(&old), &transcript("n", &mixed));
+        assert_eq!(shown, "- - me ana");
+        assert_eq!(unmatched, ["me", "ana"]);
+
+        let old = named(
+            transcript("o", &mixed[2..]),
+            &[voice("ana", MIXED, Some(0))],
+        );
+        let echoed = [
+            ("mine", 1_000, 1_600, MIC, None),
+            ("mine", 1_000, 1_600, REMOTE, Some(0)),
+            ("later", 2_000, 2_600, REMOTE, Some(0)),
+        ];
+        let (shown, unmatched, _) = carry(&[old], &transcript("n", &echoed));
+        assert_eq!(shown, "- - ana");
+        assert_eq!(unmatched, ["ana"]);
+    }
+
+    #[test]
+    fn speech_that_cannot_be_placed_keeps_no_name_and_is_reported() {
+        let next = transcript("n", &TALK);
+
+        let mut disputed = next.clone();
+        disputed.speaker_hints[0].value = json!({"channel": MIC, "speaker_index": 0});
+        let (_, unmatched, _) = carry(&[both_named()], &disputed);
+        assert_eq!(unmatched, ["ana"]);
+
+        let mut invented = next.clone();
+        for word in &mut invented.words {
+            word.metadata = Some(json!({"timing": {"source": "synthetic_text"}}));
+        }
+        let (shown, unmatched, _) = carry(&[both_named()], &invented);
+        assert_eq!(shown, "- - - -");
+        assert_eq!(unmatched, ["ana", "ben"]);
+
+        let mut unreadable = both_named();
+        unreadable.speaker_hints.last_mut().unwrap().value = json!("{");
+        let (shown, unmatched, _) = carry(&[unreadable], &next);
+        assert_eq!(shown, "ana ana - -");
+        assert_eq!(unmatched, [""]);
+
+        let mut inferred = both_named();
+        for hint in &mut inferred.speaker_hints {
+            if hint.hint_type == "user_speaker_assignment" {
+                hint.hint_type = "automatic_speaker_assignment".into();
+            }
+        }
+        let (_, unmatched, result) = carry(&[inferred], &next);
+        assert_eq!((unmatched.len(), result.hints.len()), (0, 0));
+    }
+
+    #[test]
+    fn a_resumed_part_whose_place_in_the_recording_is_unknown_gives_nobody_its_names() {
+        let resumed = [
+            ("welcome", 0, 700, REMOTE, Some(0)),
+            ("back", 700, 1_200, REMOTE, Some(0)),
+        ];
+        let second = named(transcript("p", &resumed), &[voice("cy", REMOTE, Some(0))]);
+        let mut said = TALK.to_vec();
+        said.extend(resumed.map(|(text, start, end, channel, speaker)| {
+            (text, start + 3_000, end + 3_000, channel, speaker)
+        }));
+        let (shown, unmatched, _) = carry(&[both_named(), second], &transcript("n", &said));
+        assert_eq!(shown, "ana ana ben ben - -");
+        assert_eq!(unmatched, ["cy"]);
+    }
+}

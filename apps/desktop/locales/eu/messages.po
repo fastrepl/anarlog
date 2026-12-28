@@ -11179,3 +11179,31 @@ msgstr "Ahotsak helbide hauekin soilik partekatzen du Adimenako OpenRouter gakoa
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Zure IT administratzaileak Google Antigravity desgaitu du."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace the original transcript?"
+msgstr "Jatorrizko transkripzioa ordeztu?"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but it isn't clear where these people speak:"
+msgstr "Transkripzio berria prest dago, baina ez dago argi pertsona hauek non hitz egiten duten:"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but some names you added can't be matched to it."
+msgstr "Transkripzio berria prest dago, baina gehitu dituzun izen batzuk ezin dira harekin parekatu."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "If you replace the original, you'll need to add these names again. The other names you added stay."
+msgstr "Jatorrizkoa ordezten baduzu, izen hauek berriro gehitu beharko dituzu. Gehitu dituzun gainerako izenak mantenduko dira."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Keep original"
+msgstr "Gorde jatorrizkoa"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace original"
+msgstr "Ordeztu jatorrizkoa"
+
+#: src/meeting/upload.rs
+msgid "The transcript changed, so nothing was replaced."
+msgstr "Transkripzioa aldatu da; beraz, ez da ezer ordeztu."

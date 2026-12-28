@@ -11577,3 +11577,31 @@ msgstr "„ხმა“ „ინტელექტის“ OpenRouter გა�
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "თქვენმა IT ადმინისტრატორმა Google Antigravity გამორთო."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace the original transcript?"
+msgstr "შეიცვალოს თავდაპირველი ტრანსკრიპტი?"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but it isn't clear where these people speak:"
+msgstr "ახალი ტრანსკრიპტი მზადაა, მაგრამ გაურკვეველია, სად საუბრობენ ეს ადამიანები:"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but some names you added can't be matched to it."
+msgstr "ახალი ტრანსკრიპტი მზადაა, მაგრამ თქვენი დამატებული ზოგიერთი სახელის მასთან დაკავშირება ვერ ხერხდება."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "If you replace the original, you'll need to add these names again. The other names you added stay."
+msgstr "თუ თავდაპირველს შეცვლით, ამ სახელების ხელახლა დამატება მოგიწევთ. თქვენი დამატებული სხვა სახელები დარჩება."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Keep original"
+msgstr "თავდაპირველის დატოვება"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace original"
+msgstr "თავდაპირველის შეცვლა"
+
+#: src/meeting/upload.rs
+msgid "The transcript changed, so nothing was replaced."
+msgstr "ტრანსკრიპტი შეიცვალა, ამიტომ არაფერი ჩანაცვლებულა."

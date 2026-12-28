@@ -11463,3 +11463,31 @@ msgstr "Hääl kasutab jaotise Tehisaru OpenRouteri võtit ainult aadressidega o
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Teie IT-administraator on Google Antigravity välja lülitanud."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace the original transcript?"
+msgstr "Kas asendada algne transkriptsioon?"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but it isn't clear where these people speak:"
+msgstr "Uus transkriptsioon on valmis, kuid pole selge, kus need inimesed räägivad:"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but some names you added can't be matched to it."
+msgstr "Uus transkriptsioon on valmis, kuid mõnda teie lisatud nime ei saa sellega kokku viia."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "If you replace the original, you'll need to add these names again. The other names you added stay."
+msgstr "Kui asendate algse, peate need nimed uuesti lisama. Teised teie lisatud nimed jäävad alles."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Keep original"
+msgstr "Jäta algne alles"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace original"
+msgstr "Asenda algne"
+
+#: src/meeting/upload.rs
+msgid "The transcript changed, so nothing was replaced."
+msgstr "Transkriptsioon muutus, seega midagi ei asendatud."

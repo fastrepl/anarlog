@@ -9,6 +9,7 @@ pub(super) mod meeting_records;
 mod memo;
 mod summary;
 mod tab_slide;
+mod unmatched_names;
 mod versions;
 
 pub use meeting_info::Clock;
@@ -225,6 +226,7 @@ pub struct NoteView {
     folder_picker: Entity<FolderPicker>,
     folder_open: bool,
     home: home::HomeState,
+    unmatched_names: Option<unmatched_names::UnmatchedNamesDialog>,
     clock: Clock,
     day: Option<chrono::NaiveDate>,
     floating_bar_enabled: bool,
@@ -896,6 +898,7 @@ impl NoteView {
             folder_picker,
             folder_open: false,
             home: Default::default(),
+            unmatched_names: None,
             clock: Clock::default(),
             day: None,
             floating_bar_enabled: true,
@@ -1393,6 +1396,9 @@ impl NoteView {
             .is_some_and(|session| Uploads::global(cx).read(cx).retrying(session));
         if retrying != self.retrying {
             self.retrying = retrying;
+            cx.notify();
+        }
+        if self.asks_about_names(cx) != self.unmatched_names.is_some() {
             cx.notify();
         }
         if batch != self.batch {
@@ -4499,6 +4505,7 @@ impl Render for NoteView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let summary = self.current.as_ref().map(|session| &session.summary);
         if let Some(gate) = super::note_lock::gate(summary, window, cx) {
+            self.unmatched_names = None;
             return match &self.title_bar {
                 Some(leading) => div()
                     .size_full()
@@ -4515,6 +4522,7 @@ impl Render for NoteView {
         }
         self.details.lock_row =
             summary.and_then(|summary| super::note_lock::menu_row(&summary.id, cx));
+        self.sync_unmatched_names(window, cx);
         let colors = theme(window);
         let full_width = self.full_width;
         let loading = self.load_phase.is_opening();
@@ -4620,8 +4628,9 @@ impl Render for NoteView {
             .flex()
             .flex_col()
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                let handled = if event.keystroke.key == "escape" && this.dismiss_live_transcript(cx)
-                {
+                let handled = if this.unmatched_names.is_some() {
+                    false
+                } else if event.keystroke.key == "escape" && this.dismiss_live_transcript(cx) {
                     true
                 } else if event.keystroke.key == "escape" {
                     let find = this.find.clone();
@@ -4765,6 +4774,7 @@ impl Render for NoteView {
             )
             .children(self.history_dialog(colors, window, cx))
             .children(self.home_dialog(colors, window, cx))
+            .children(self.unmatched_names_dialog(colors, window, cx))
     }
 }
 

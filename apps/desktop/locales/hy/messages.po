@@ -11577,3 +11577,31 @@ msgstr "«Ձայն» բաժինն օգտագործում է «Բանականու
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Ձեր ՏՏ ադմինիստրատորն անջատել է Google Antigravity-ն։"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace the original transcript?"
+msgstr "Փոխարինե՞լ սկզբնական սղագրությունը։"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but it isn't clear where these people speak:"
+msgstr "Նոր սղագրությունը պատրաստ է, բայց պարզ չէ, թե որտեղ են խոսում այս մարդիկ․"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but some names you added can't be matched to it."
+msgstr "Նոր սղագրությունը պատրաստ է, բայց ձեր ավելացրած որոշ անուններ հնարավոր չէ համապատասխանեցնել դրան։"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "If you replace the original, you'll need to add these names again. The other names you added stay."
+msgstr "Եթե փոխարինեք սկզբնականը, ստիպված կլինեք նորից ավելացնել այս անունները։ Ձեր ավելացրած մյուս անունները կմնան։"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Keep original"
+msgstr "Պահել սկզբնականը"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace original"
+msgstr "Փոխարինել սկզբնականը"
+
+#: src/meeting/upload.rs
+msgid "The transcript changed, so nothing was replaced."
+msgstr "Սղագրությունը փոխվել է, ուստի ոչինչ չի փոխարինվել։"

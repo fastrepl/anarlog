@@ -10631,3 +10631,31 @@ msgstr "Раздел «Голос» использует ключ OpenRouter и�
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Системный администратор отключил Google Antigravity."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace the original transcript?"
+msgstr "Заменить исходную транскрипцию?"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but it isn't clear where these people speak:"
+msgstr "Новая транскрипция готова, но неясно, где говорят эти люди:"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but some names you added can't be matched to it."
+msgstr "Новая транскрипция готова, но некоторые добавленные вами имена не удалось с ней сопоставить."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "If you replace the original, you'll need to add these names again. The other names you added stay."
+msgstr "Если заменить исходную транскрипцию, эти имена придётся добавить заново. Остальные добавленные вами имена сохранятся."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Keep original"
+msgstr "Оставить исходную"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace original"
+msgstr "Заменить исходную"
+
+#: src/meeting/upload.rs
+msgid "The transcript changed, so nothing was replaced."
+msgstr "Транскрипция изменилась, поэтому ничего не было заменено."

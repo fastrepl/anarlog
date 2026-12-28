@@ -14,7 +14,7 @@ static PUNCTUATION_OR_SEPARATOR: LazyLock<Regex> =
 const MIN_TRANSCRIPT_CHARACTER_LOSS: usize = 200;
 const MIN_TRANSCRIPT_RETAINED_RATIO: f64 = 0.5;
 const MIN_REFINED_SPEAKER_OVERLAP_RATIO: f64 = 0.6;
-const MIN_REFINED_ASSIGNMENT_COVERAGE_RATIO: f64 = 0.8;
+pub(crate) const MIN_REFINED_ASSIGNMENT_COVERAGE_RATIO: f64 = 0.8;
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct StoredTranscriptWord {
@@ -692,7 +692,7 @@ fn is_transcript_truncated(
         && (replacement_length as f64) < (previous_length as f64) * MIN_TRANSCRIPT_RETAINED_RATIO
 }
 
-fn normalize_source_channel_text(text: &str) -> String {
+pub(crate) fn normalize_source_channel_text(text: &str) -> String {
     let lowercased = text.trim().to_lowercase();
     PUNCTUATION_OR_SEPARATOR
         .replace_all(&lowercased, "")
@@ -1322,7 +1322,7 @@ fn has_timing(word: &RenderWord) -> bool {
     word.start_ms.is_finite() && word.end_ms.is_finite() && word.end_ms > word.start_ms
 }
 
-fn parse_hint_value_for_render(value: &Value) -> Option<Value> {
+pub(crate) fn parse_hint_value_for_render(value: &Value) -> Option<Value> {
     let parsed = match value {
         Value::String(value) => serde_json::from_str(value).ok()?,
         Value::Object(_) | Value::Array(_) => value.clone(),

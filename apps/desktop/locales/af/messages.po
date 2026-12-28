@@ -11346,3 +11346,31 @@ msgstr "Stem deel die OpenRouter-sleutel van Intelligensie slegs met openrouter.
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Jou IT-administrateur het Google Antigravity afgeskakel."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace the original transcript?"
+msgstr "Vervang die oorspronklike transkripsie?"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but it isn't clear where these people speak:"
+msgstr "Die nuwe transkripsie is gereed, maar dit is nie duidelik waar hierdie mense praat nie:"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but some names you added can't be matched to it."
+msgstr "Die nuwe transkripsie is gereed, maar sommige name wat jy bygevoeg het, kan nie daarin geplaas word nie."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "If you replace the original, you'll need to add these names again. The other names you added stay."
+msgstr "As jy die oorspronklike vervang, moet jy hierdie name weer byvoeg. Die ander name wat jy bygevoeg het, bly."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Keep original"
+msgstr "Behou oorspronklike"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace original"
+msgstr "Vervang oorspronklike"
+
+#: src/meeting/upload.rs
+msgid "The transcript changed, so nothing was replaced."
+msgstr "Die transkripsie het verander, so niks is vervang nie."

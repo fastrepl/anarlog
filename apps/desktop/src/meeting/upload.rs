@@ -8,7 +8,9 @@ use anlg_transcript::{
     BatchRefinementOutcome, BatchRefinementRequest, BatchRefinementSource,
     BatchTranscriptPromotion, StoredLiveTranscriptDelta, StoredSpeakerHint, StoredTranscriptWord,
 };
-use desktop_runtime::{CancellationToken, Result, RuntimeHandle, ServiceError, SessionId};
+use desktop_runtime::{
+    CancellationToken, Result, RuntimeHandle, ServiceError, Services, SessionId,
+};
 use futures::{
     StreamExt,
     channel::mpsc,
@@ -25,7 +27,7 @@ use super::config::{self, ProviderServices, normalize_keywords};
 use super::model::{Retention, failure};
 use super::playback::Command;
 use super::retention::{Activities, Activity, session_directory};
-use super::{MeetingServices, resend, store::statement};
+use super::{MeetingServices, resend, speaker, store::statement};
 use crate::application::{
     lock::{NoteAccess, note_access},
     toasts,
@@ -42,6 +44,7 @@ const INCOMPLETE_TRANSCRIPT: &str = "The new transcription returned much less te
 const NO_PROVIDER: &str =
     "STT connection is not available. Please configure your speech-to-text provider.";
 const MISSING_RECORDING: &str = "Recording not found. It may have been deleted.";
+const CHANGED_TRANSCRIPT: &str = "The transcript changed, so nothing was replaced.";
 const SYNTHETIC_TEXT_WORD_SECONDS: f64 = 0.4;
 const MIXED_CAPTURE: f64 = 2.;
 
@@ -702,6 +705,74 @@ pub async fn transcribe(
     warn: Warn,
     cancellation: CancellationToken,
 ) -> Result<()> {
+    let replacement = request_replacement(
+        session.clone(),
+        audio,
+        transcriber,
+        progress,
+        warn,
+        cancellation,
+    )
+    .await?;
+    replace_transcript(runtime, session, Arc::new(replacement), Names::Discard)
+        .await
+        .map(|_| ())
+}
+
+struct Replacement {
+    started_at: chrono::DateTime<chrono::Utc>,
+    provider: String,
+    model: String,
+    words: Vec<StoredTranscriptWord>,
+    hints: Vec<StoredSpeakerHint>,
+    audio_sha256: Option<String>,
+    coverage: Vec<(&'static str, Value)>,
+    latency_ms: u64,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct Original {
+    transcripts: Vec<String>,
+    content: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnmatchedPerson {
+    pub name: Option<String>,
+    pub is_self: bool,
+}
+
+#[derive(Clone)]
+struct UnmatchedNames {
+    replacement: Arc<Replacement>,
+    original: Original,
+    people: Vec<UnmatchedPerson>,
+}
+
+#[derive(Clone)]
+enum Names {
+    Discard,
+    Carry,
+    CarryAndLoseUnmatched(Original),
+}
+
+enum Replaced {
+    Saved,
+    NamesUnmatched {
+        original: Original,
+        human_ids: Vec<String>,
+    },
+    OriginalChanged,
+}
+
+async fn request_replacement(
+    session: SessionId,
+    audio: PathBuf,
+    transcriber: Transcriber,
+    progress: Progress,
+    warn: Warn,
+    cancellation: CancellationToken,
+) -> Result<Replacement> {
     let started_at = chrono::Utc::now();
     let requested = std::time::Instant::now();
     let latency_ms = || json!(requested.elapsed().as_millis() as u64);
@@ -754,24 +825,35 @@ pub async fn transcribe(
         );
         return Err(failure(EMPTY_TRANSCRIPT));
     }
-    let saved = match runtime
+    Ok(Replacement {
+        started_at,
+        provider: output.provider,
+        model: output.model,
+        words,
+        hints,
+        audio_sha256,
+        coverage,
+        latency_ms: requested.elapsed().as_millis() as u64,
+    })
+}
+
+async fn replace_transcript(
+    runtime: &RuntimeHandle,
+    session: SessionId,
+    replacement: Arc<Replacement>,
+    names: Names,
+) -> Result<Replaced> {
+    let provider_for_event = replacement.provider.clone();
+    let coverage = replacement.coverage.clone();
+    let latency_ms = json!(replacement.latency_ms);
+    let replaced = match runtime
         .submit(move |services| async move {
-            save_whole_session(
-                services.db.pool(),
-                session,
-                started_at,
-                output.provider,
-                output.model,
-                words,
-                hints,
-                audio_sha256,
-            )
-            .await
+            save_whole_session(services.db.pool(), session, &replacement, names).await
         })?
         .receive()
         .await
     {
-        Ok(saved) => saved,
+        Ok(replaced) => replaced,
         Err(error) => {
             if !matches!(error, ServiceError::Cancelled) {
                 let [failure_stage, error_code, retryable, attempt] =
@@ -786,7 +868,7 @@ pub async fn transcribe(
                             error_code,
                             retryable,
                             attempt,
-                            ("transcription_latency_ms", latency_ms()),
+                            ("transcription_latency_ms", latency_ms),
                         ][..],
                         &coverage,
                     ]
@@ -803,7 +885,7 @@ pub async fn transcribe(
             return Err(error);
         }
     };
-    if !saved {
+    let Some(replaced) = replaced else {
         crate::telemetry::track(
             "transcription_failed",
             &[
@@ -814,45 +896,82 @@ pub async fn transcribe(
                     ("error_code", json!("truncated_replacement")),
                     ("retryable", json!(false)),
                     ("attempt", json!(1)),
-                    ("transcription_latency_ms", latency_ms()),
+                    ("transcription_latency_ms", latency_ms),
                 ][..],
                 &coverage,
             ]
             .concat(),
         );
         return Err(failure(INCOMPLETE_TRANSCRIPT));
-    }
-    crate::telemetry::track(
-        "transcription_completed",
-        &[
+    };
+    if matches!(replaced, Replaced::Saved) {
+        crate::telemetry::track(
+            "transcription_completed",
             &[
-                ("mode", json!("batch")),
-                ("provider", json!(provider_for_event)),
-                ("transcription_latency_ms", latency_ms()),
-            ][..],
-            &coverage,
-        ]
-        .concat(),
-    );
-    Ok(())
+                &[
+                    ("mode", json!("batch")),
+                    ("provider", json!(provider_for_event)),
+                    ("transcription_latency_ms", latency_ms),
+                ][..],
+                &coverage,
+            ]
+            .concat(),
+        );
+    }
+    Ok(replaced)
 }
 
-#[allow(clippy::too_many_arguments)]
+impl Original {
+    fn read(rows: &[anlg_db_app::BatchTranscriptRow]) -> Self {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+
+        let mut content = DefaultHasher::new();
+        for row in rows {
+            (
+                &row.words_json,
+                &row.speaker_hints_json,
+                &row.pending_delta_jsons,
+            )
+                .hash(&mut content);
+        }
+        Self {
+            transcripts: rows.iter().map(|row| row.id.clone()).collect(),
+            content: content.finish(),
+        }
+    }
+}
+
+fn names_readable(row: &anlg_db_app::BatchTranscriptRow) -> bool {
+    let hints = serde_json::from_str::<Vec<Value>>(&row.speaker_hints_json);
+    hints.is_ok_and(|hints| {
+        hints.len() == anlg_transcript::parse_stored_speaker_hints(&row.speaker_hints_json).len()
+    }) && serde_json::from_str::<Vec<Value>>(&row.words_json).is_ok()
+        && row
+            .pending_delta_jsons
+            .iter()
+            .all(|delta| serde_json::from_str::<StoredLiveTranscriptDelta>(delta).is_ok())
+}
+
 async fn save_whole_session(
     pool: &sqlx::SqlitePool,
     session: SessionId,
-    started_at: chrono::DateTime<chrono::Utc>,
-    provider: String,
-    model: String,
-    words: Vec<StoredTranscriptWord>,
-    hints: Vec<StoredSpeakerHint>,
-    audio_sha256: Option<String>,
-) -> Result<bool> {
+    replacement: &Replacement,
+    names: Names,
+) -> Result<Option<Replaced>> {
     let session = session.0.to_string();
     let mut transaction = pool.begin_with("BEGIN IMMEDIATE").await.map_err(failure)?;
-    let previous = anlg_db_app::load_session_batch_transcripts(&mut transaction, &session)
+    let rows = anlg_db_app::load_session_batch_transcripts(&mut transaction, &session)
         .await
-        .map_err(failure)?
+        .map_err(failure)?;
+    let original = Original::read(&rows);
+    if let Names::CarryAndLoseUnmatched(confirmed) = &names
+        && confirmed.transcripts != original.transcripts
+    {
+        transaction.rollback().await.map_err(failure)?;
+        return Ok(Some(Replaced::OriginalChanged));
+    }
+    let readable = rows.iter().all(names_readable);
+    let previous: Vec<_> = rows
         .into_iter()
         .map(|row| {
             let (words, hints) = anlg_transcript::normalize_stored_transcript(
@@ -882,32 +1001,48 @@ async fn save_whole_session(
         })
         .collect();
     let refined = anlg_transcript::refine_batch_transcript(BatchRefinementRequest {
-        words,
-        hints,
+        words: replacement.words.clone(),
+        hints: replacement.hints.clone(),
         promotion: BatchTranscriptPromotion::WholeSession,
-        previous_transcripts: previous,
+        previous_transcripts: previous.clone(),
     });
     let BatchRefinementOutcome::Ready {
         words,
-        speaker_hints,
+        mut speaker_hints,
         replace_session,
         replace_transcript_id,
         started_at: refined_started_at,
     } = refined
     else {
         transaction.rollback().await.map_err(failure)?;
-        return Ok(false);
+        return Ok(None);
     };
+    if !matches!(names, Names::Discard) {
+        let carried = anlg_transcript::carry_manual_names(&previous, &words, &speaker_hints);
+        let confirmed =
+            matches!(&names, Names::CarryAndLoseUnmatched(confirmed) if *confirmed == original);
+        if !confirmed && !(readable && carried.unmatched_human_ids.is_empty()) {
+            transaction.rollback().await.map_err(failure)?;
+            return Ok(Some(Replaced::NamesUnmatched {
+                original,
+                human_ids: carried.unmatched_human_ids,
+            }));
+        }
+        speaker_hints.extend(carried.hints);
+    }
     if !words.is_empty() {
         let insert = anlg_db_app::BatchTranscriptInsert {
             id: uuid::Uuid::new_v4().to_string(),
             session_id: session.clone(),
             owner_user_id: String::new(),
-            created_at: started_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-            started_at_ms: refined_started_at.unwrap_or(started_at.timestamp_millis() as f64),
+            created_at: replacement
+                .started_at
+                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            started_at_ms: refined_started_at
+                .unwrap_or(replacement.started_at.timestamp_millis() as f64),
             memo: String::new(),
-            provider,
-            model,
+            provider: replacement.provider.clone(),
+            model: replacement.model.clone(),
             words_json: anlg_transcript::serialize_batch_transcript_words(&words)
                 .map_err(failure)?,
             speaker_hints_json: anlg_transcript::serialize_batch_transcript_hints(&speaker_hints)
@@ -928,9 +1063,12 @@ async fn save_whole_session(
             return Err(ServiceError::Cancelled);
         }
     }
-    let covered =
-        mark_session_audio_archive_transcribed(&mut transaction, &session, audio_sha256.as_deref())
-            .await?;
+    let covered = mark_session_audio_archive_transcribed(
+        &mut transaction,
+        &session,
+        replacement.audio_sha256.as_deref(),
+    )
+    .await?;
     if replace_session && covered {
         anlg_db_app::clear_incomplete_capture_markers(&mut transaction, &session)
             .await
@@ -938,7 +1076,43 @@ async fn save_whole_session(
         resend::clear_saved_audio(&mut transaction, &session).await?;
     }
     transaction.commit().await.map_err(failure)?;
-    Ok(true)
+    Ok(Some(Replaced::Saved))
+}
+
+async fn unmatched_people(
+    services: &Services,
+    session: &SessionId,
+    human_ids: &[String],
+) -> Result<Vec<UnmatchedPerson>> {
+    let identity = speaker::load_self_identity(services).await?;
+    let profile = services
+        .executor
+        .execute(
+            format!("SELECT {} AS profile", speaker::PROFILE_SQL),
+            vec![json!(session), json!(identity.human_id)],
+        )
+        .await
+        .map_err(failure)?;
+    let identity = match profile.first() {
+        Some(row) => identity.with_profile(&row["profile"]),
+        None => identity,
+    };
+    let mut people = Vec::new();
+    for id in human_ids.iter().filter(|id| !id.is_empty()) {
+        if identity.own_id() == Some(id) {
+            people.push(UnmatchedPerson {
+                name: identity.display_name().map(str::to_owned),
+                is_self: true,
+            });
+            continue;
+        }
+        let human = speaker::load_human_identity(services, id.clone()).await?;
+        people.push(UnmatchedPerson {
+            name: human.name,
+            is_self: false,
+        });
+    }
+    Ok(people)
 }
 
 fn timing_source(response: &Response, channel: usize, start: f64) -> Option<&str> {
@@ -1283,12 +1457,21 @@ enum Update {
     Progress(f64),
     AudioChanged,
     Warning(String),
+    NamesUnmatched(UnmatchedNames),
+    OriginalChanged,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Request {
+    Import,
+    Retry,
+    Retranscribe,
 }
 
 struct Run {
     id: u64,
     cancellation: CancellationToken,
-    retranscribe: bool,
+    request: Request,
 }
 
 enum Slot {
@@ -1310,6 +1493,7 @@ enum Deletion {
 struct Abandoned {
     work: Interrupted,
     deletion: Deletion,
+    request: Request,
 }
 
 enum JobEvent {
@@ -1329,7 +1513,8 @@ pub struct Uploads {
     slots: HashMap<SessionId, Slot>,
     summaries: HashMap<SessionId, bool>,
     abandoned: HashMap<SessionId, Abandoned>,
-    lookups: HashMap<SessionId, gpui::Task<()>>,
+    lookups: HashMap<SessionId, (Request, gpui::Task<()>)>,
+    unmatched_names: HashMap<SessionId, UnmatchedNames>,
     retrying: HashSet<SessionId>,
     offers: HashMap<SessionId, gpui::Task<()>>,
     next_run: u64,
@@ -1401,6 +1586,7 @@ impl Uploads {
 
     fn transcribed(&mut self, session: SessionId, if_empty: bool, cx: &mut Context<Self>) {
         self.summaries.insert(session.clone(), if_empty);
+        self.unmatched_names.remove(&session);
         self.offers.remove(&session);
         toasts::dismiss(&retry_toast_id(&session), cx);
         cx.emit(UploadEvent::Transcribed(session));
@@ -1417,15 +1603,21 @@ impl Uploads {
             self.offers.remove(session);
             let lookup = self.lookups.remove(session);
             let work = match self.slots.get(session) {
-                Some(Slot::Running(run)) => Some(Interrupted::Running(run.id)),
+                Some(Slot::Running(run)) => Some((run.request, Interrupted::Running(run.id))),
                 _ if self.abandoned.contains_key(session) => None,
-                _ => lookup.map(|_| Interrupted::Finished(Err(ServiceError::Cancelled))),
+                _ => lookup.map(|(request, _)| {
+                    let work = Interrupted::Finished(Err(ServiceError::Cancelled));
+                    (request, work)
+                }),
             };
-            if let Some(work) = work {
+            if let Some((request, work)) = work {
                 self.transition(session, JobEvent::Stop, cx);
-                let deletion = Deletion::Pending;
-                self.abandoned
-                    .insert(session.clone(), Abandoned { work, deletion });
+                let abandoned = Abandoned {
+                    work,
+                    deletion: Deletion::Pending,
+                    request,
+                };
+                self.abandoned.insert(session.clone(), abandoned);
             } else if let Some(abandoned) = self.abandoned.get_mut(session) {
                 abandoned.deletion = Deletion::Pending;
             }
@@ -1437,6 +1629,7 @@ impl Uploads {
     }
 
     pub fn forget(&mut self, session: &SessionId, cx: &mut Context<Self>) {
+        self.unmatched_names.remove(session);
         self.settle(session, Deletion::Committed, cx);
     }
 
@@ -1453,8 +1646,10 @@ impl Uploads {
                 self.transcribed(session.clone(), true, cx)
             }
             (Interrupted::Finished(Err(ServiceError::Cancelled)), Deletion::Undone(runtime)) => {
-                if !resend::unstored(session, resend::SAVED_AUDIO) {
-                    self.restart(&runtime, session.clone(), cx)
+                if !resend::unstored(session, resend::SAVED_AUDIO)
+                    && !self.unmatched_names.contains_key(session)
+                {
+                    self.restart(&runtime, session.clone(), abandoned.request, cx)
                 }
             }
             (Interrupted::Finished(Err(error)), Deletion::Undone(_)) => {
@@ -1467,8 +1662,12 @@ impl Uploads {
                 {
                     self.restarting(session, cx);
                 }
-                self.abandoned
-                    .insert(session.clone(), Abandoned { work, deletion });
+                let abandoned = Abandoned {
+                    work,
+                    deletion,
+                    request: abandoned.request,
+                };
+                self.abandoned.insert(session.clone(), abandoned);
             }
         }
     }
@@ -1504,7 +1703,10 @@ impl Uploads {
                     match update {
                         Update::Phase(next) => (*phase, *percentage) = (next, 0.),
                         Update::Progress(next) => *percentage = next.clamp(0., 1.),
-                        Update::AudioChanged | Update::Warning(_) => {}
+                        Update::AudioChanged
+                        | Update::Warning(_)
+                        | Update::NamesUnmatched(_)
+                        | Update::OriginalChanged => {}
                     }
                 }
             }
@@ -1515,7 +1717,7 @@ impl Uploads {
                     Err(ServiceError::Cancelled) => {}
                     Err(error) => {
                         let message = SharedString::from(message(&error));
-                        if run.retranscribe {
+                        if run.request != Request::Import {
                             let title = crate::i18n::t_resolved("Re-transcription failed", cx);
                             let (detail, _) = crate::i18n::service_error(&error, cx);
                             toasts::show(
@@ -1628,11 +1830,12 @@ impl Uploads {
         {
             return;
         }
+        self.unmatched_names.remove(&session);
         self.start(
             runtime,
             session,
             Phase::Importing,
-            false,
+            Request::Import,
             cx,
             move |host, session, updates, cancellation| {
                 Box::pin(async move {
@@ -1660,7 +1863,15 @@ impl Uploads {
                     let _ = updates.unbounded_send(Update::AudioChanged);
                     crate::telemetry::track("file_uploaded", &[("file_type", json!("audio"))]);
                     let _ = updates.unbounded_send(Update::Phase(Phase::Transcribing));
-                    transcribe_and_retain(&host, session, audio, updates, cancellation).await
+                    transcribe_and_retain(
+                        &host,
+                        session,
+                        audio,
+                        updates,
+                        cancellation,
+                        Names::Discard,
+                    )
+                    .await
                 })
             },
         );
@@ -1672,7 +1883,7 @@ impl Uploads {
         session: SessionId,
         cx: &mut Context<Self>,
     ) {
-        if self.retrying(&session) {
+        if self.retrying(&session) || self.unmatched_names.contains_key(&session) {
             return;
         }
         let Some(services) = cx.try_global::<MeetingServices>() else {
@@ -1685,10 +1896,58 @@ impl Uploads {
         let lookup = cx.spawn(async move |this, cx| {
             let audio = audio.await.ok().and_then(Result::ok);
             let _ = this.update(cx, |this, cx| {
-                this.found_audio(&runtime, id, audio, None, cx)
+                this.found_audio(&runtime, id, audio, None, Request::Retranscribe, cx)
             });
         });
-        self.lookups.insert(session, lookup);
+        self.lookups
+            .insert(session, (Request::Retranscribe, lookup));
+    }
+
+    pub fn unmatched_names(&self, session: &SessionId) -> Option<&[UnmatchedPerson]> {
+        self.unmatched_names
+            .get(session)
+            .filter(|_| !self.slots.contains_key(session))
+            .map(|unmatched| unmatched.people.as_slice())
+    }
+
+    pub fn keep_original(&mut self, session: &SessionId, cx: &mut Context<Self>) {
+        if self.unmatched_names(session).is_some() {
+            self.unmatched_names.remove(session);
+            self.clear_failed(session, cx);
+            cx.notify();
+        }
+    }
+
+    pub fn replace_original(
+        &mut self,
+        runtime: &RuntimeHandle,
+        session: SessionId,
+        cx: &mut Context<Self>,
+    ) {
+        if note_access(&session, cx) != NoteAccess::Open || self.unmatched_names(&session).is_none()
+        {
+            return;
+        }
+        let Some(unmatched) = self.unmatched_names.get(&session).cloned() else {
+            return;
+        };
+        self.start(
+            runtime,
+            session,
+            Phase::Transcribing,
+            Request::Retranscribe,
+            cx,
+            move |host, session, updates, cancellation| {
+                Box::pin(async move {
+                    let _lease = host.activities.acquire(session.clone())?;
+                    if cancellation.is_cancelled() {
+                        return Err(ServiceError::Cancelled);
+                    }
+                    let names = Names::CarryAndLoseUnmatched(unmatched.original);
+                    replace_and_retain(&host, session, unmatched.replacement, names, updates).await
+                })
+            },
+        );
     }
 
     pub fn offer_retry(
@@ -1762,7 +2021,9 @@ impl Uploads {
                     Ok(Some(_)) if note_access(&session, cx) != NoteAccess::Open => {
                         this.ask_again(&runtime, session, cx)
                     }
-                    Ok(Some(resend::Retry::SavedAudio)) => this.restart(&runtime, session, cx),
+                    Ok(Some(resend::Retry::SavedAudio)) => {
+                        this.restart(&runtime, session, Request::Retry, cx)
+                    }
                     Ok(Some(resend::Retry::Capture)) => {
                         crate::application::lock::resume_deferred_recovery(session.clone(), cx);
                         if !crate::application::lock::recovering(&session, cx) {
@@ -1816,7 +2077,13 @@ impl Uploads {
         }
     }
 
-    fn restart(&mut self, runtime: &RuntimeHandle, session: SessionId, cx: &mut Context<Self>) {
+    fn restart(
+        &mut self,
+        runtime: &RuntimeHandle,
+        session: SessionId,
+        request: Request,
+        cx: &mut Context<Self>,
+    ) {
         let Some(services) = cx.try_global::<MeetingServices>() else {
             return;
         };
@@ -1845,10 +2112,10 @@ impl Uploads {
             };
             let audio = audio.await.ok().and_then(Result::ok);
             let _ = this.update(cx, |this, cx| {
-                this.found_audio(&runtime, id, audio, Some(activity), cx)
+                this.found_audio(&runtime, id, audio, Some(activity), request, cx)
             });
         });
-        self.lookups.insert(session, lookup);
+        self.lookups.insert(session, (request, lookup));
     }
 
     fn found_audio(
@@ -1857,6 +2124,7 @@ impl Uploads {
         session: SessionId,
         audio: Option<PathBuf>,
         activity: Option<Activity>,
+        request: Request,
         cx: &mut Context<Self>,
     ) {
         self.lookups.remove(&session);
@@ -1872,11 +2140,15 @@ impl Uploads {
             );
             return;
         };
+        let names = match request {
+            Request::Retranscribe => Names::Carry,
+            Request::Import | Request::Retry => Names::Discard,
+        };
         self.start(
             runtime,
             session,
             Phase::Transcribing,
-            true,
+            request,
             cx,
             move |host, session, updates, cancellation| {
                 Box::pin(async move {
@@ -1887,7 +2159,7 @@ impl Uploads {
                         }
                         None => host.activities.acquire(session.clone())?,
                     };
-                    transcribe_and_retain(&host, session, audio, updates, cancellation).await
+                    transcribe_and_retain(&host, session, audio, updates, cancellation, names).await
                 })
             },
         );
@@ -1898,7 +2170,7 @@ impl Uploads {
         runtime: &RuntimeHandle,
         session: SessionId,
         phase: Phase,
-        retranscribe: bool,
+        request: Request,
         cx: &mut Context<Self>,
         work: impl FnOnce(
             Host,
@@ -1922,7 +2194,7 @@ impl Uploads {
         let run = Run {
             id,
             cancellation: cancellation.clone(),
-            retranscribe,
+            request,
         };
         if !self.transition(&session, JobEvent::Start(run, phase), cx) {
             return;
@@ -1947,6 +2219,19 @@ impl Uploads {
                             cx,
                         )
                     }
+                    Update::NamesUnmatched(unmatched) if this.expects(&session, id) => {
+                        if this
+                            .unmatched_names
+                            .insert(session.clone(), unmatched)
+                            .is_some()
+                        {
+                            original_changed(cx);
+                        }
+                    }
+                    Update::OriginalChanged if this.expects(&session, id) => {
+                        this.unmatched_names.remove(&session);
+                    }
+                    Update::NamesUnmatched(_) | Update::OriginalChanged => {}
                     Update::Phase(_) | Update::Progress(_) => {
                         this.transition(&session, JobEvent::Update(id, update), cx);
                     }
@@ -1961,17 +2246,26 @@ impl Uploads {
         .detach();
     }
 
+    fn expects(&self, session: &SessionId, id: u64) -> bool {
+        matches!(self.slots.get(session), Some(Slot::Running(run)) if run.id == id)
+            || self.abandoned.get(session).is_some_and(
+                |abandoned| matches!(abandoned.work, Interrupted::Running(run) if run == id),
+            )
+    }
+
     fn finish(&mut self, session: &SessionId, id: u64, result: Result<()>, cx: &mut Context<Self>) {
         cx.emit(UploadEvent::AudioChanged(session.clone()));
         match self.abandoned.remove(session) {
             Some(Abandoned {
                 work: Interrupted::Running(run),
                 deletion,
+                request,
             }) if run == id => {
                 let work = Interrupted::Finished(result);
                 let pending = Abandoned {
                     work,
                     deletion: Deletion::Pending,
+                    request,
                 };
                 self.abandoned.insert(session.clone(), pending);
                 self.settle(session, deletion, cx);
@@ -2219,16 +2513,21 @@ fn drop_overlay(colors: Theme) -> impl IntoElement {
         )
 }
 
+fn original_changed(cx: &mut App) {
+    let message = crate::i18n::t_resolved(CHANGED_TRANSCRIPT, cx);
+    toasts::show(toasts::Toast::info(message.text).locale(message.locale), cx);
+}
+
 async fn transcribe_and_retain(
     host: &Host,
     session: SessionId,
     audio: PathBuf,
     updates: mpsc::UnboundedSender<Update>,
     cancellation: CancellationToken,
+    names: Names,
 ) -> Result<()> {
     let (progress, warnings) = (updates.clone(), updates.clone());
-    let transcribed = transcribe(
-        &host.runtime,
+    let requested = request_replacement(
         session.clone(),
         audio,
         host.transcriber.clone(),
@@ -2241,10 +2540,56 @@ async fn transcribe_and_retain(
         cancellation,
     )
     .await;
-    if !matches!(transcribed, Err(ServiceError::Cancelled)) {
+    let replacement = match requested {
+        Ok(replacement) => Arc::new(replacement),
+        Err(error) => {
+            if !matches!(error, ServiceError::Cancelled) {
+                resend::settle(&host.runtime, &session, resend::SAVED_AUDIO);
+            }
+            return Err(error);
+        }
+    };
+    replace_and_retain(host, session, replacement, names, updates).await
+}
+
+async fn replace_and_retain(
+    host: &Host,
+    session: SessionId,
+    replacement: Arc<Replacement>,
+    names: Names,
+    updates: mpsc::UnboundedSender<Update>,
+) -> Result<()> {
+    let replaced =
+        replace_transcript(&host.runtime, session.clone(), replacement.clone(), names).await;
+    if !matches!(replaced, Err(ServiceError::Cancelled)) {
         resend::settle(&host.runtime, &session, resend::SAVED_AUDIO);
     }
-    transcribed?;
+    match replaced? {
+        Replaced::Saved => {}
+        Replaced::NamesUnmatched {
+            original,
+            human_ids,
+        } => {
+            let id = session.clone();
+            let people = host
+                .runtime
+                .submit(move |services| async move {
+                    unmatched_people(&services, &id, &human_ids).await
+                })?
+                .receive()
+                .await?;
+            let _ = updates.unbounded_send(Update::NamesUnmatched(UnmatchedNames {
+                replacement,
+                original,
+                people,
+            }));
+            return Err(ServiceError::Cancelled);
+        }
+        Replaced::OriginalChanged => {
+            let _ = updates.unbounded_send(Update::OriginalChanged);
+            return Err(failure(CHANGED_TRANSCRIPT));
+        }
+    }
     let _audio_guard = host.activities.lock_session_audio(session.0.as_ref()).await;
     if apply_retention(&host.runtime, host.directory.clone(), session)
         .await
@@ -3469,7 +3814,7 @@ mod tests {
         let run = |id| Run {
             id,
             cancellation: CancellationToken::new(),
-            retranscribe: false,
+            request: Request::Import,
         };
         let running = |phase, percentage| Some(Job::Running { phase, percentage });
         let failed = |message: &str| Some(Job::Failed(message.to_owned().into()));
@@ -3825,7 +4170,7 @@ mod tests {
                     &runtime,
                     session,
                     Phase::Transcribing,
-                    false,
+                    Request::Import,
                     cx,
                     move |_, _, _, _| {
                         Box::pin(async move {

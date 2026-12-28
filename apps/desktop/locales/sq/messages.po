@@ -11585,3 +11585,31 @@ msgstr "Zëri e përdor çelësin OpenRouter të Inteligjencës vetëm me openro
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Administratori yt i IT-së e ka çaktivizuar Google Antigravity."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace the original transcript?"
+msgstr "Të zëvendësohet transkripti origjinal?"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but it isn't clear where these people speak:"
+msgstr "Transkripti i ri është gati, por nuk është e qartë ku flasin këta persona:"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but some names you added can't be matched to it."
+msgstr "Transkripti i ri është gati, por disa emra që ke shtuar nuk mund të përputhen me të."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "If you replace the original, you'll need to add these names again. The other names you added stay."
+msgstr "Nëse zëvendëson origjinalin, do të duhet t'i shtosh përsëri këta emra. Emrat e tjerë që ke shtuar mbeten."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Keep original"
+msgstr "Mbaje origjinalin"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace original"
+msgstr "Zëvendëso origjinalin"
+
+#: src/meeting/upload.rs
+msgid "The transcript changed, so nothing was replaced."
+msgstr "Transkripti ndryshoi, prandaj nuk u zëvendësua asgjë."

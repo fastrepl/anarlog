@@ -11585,3 +11585,31 @@ msgstr "Rödd deilir OpenRouter-lyklinum úr Gervigreind aðeins með openrouter
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Kerfisstjórinn þinn slökkti á Google Antigravity."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace the original transcript?"
+msgstr "Skipta upprunalegu uppskriftinni út?"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but it isn't clear where these people speak:"
+msgstr "Nýja uppskriftin er tilbúin en ekki er ljóst hvar þetta fólk talar:"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but some names you added can't be matched to it."
+msgstr "Nýja uppskriftin er tilbúin en ekki er hægt að staðsetja sum nöfn sem þú bættir við í henni."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "If you replace the original, you'll need to add these names again. The other names you added stay."
+msgstr "Ef þú skiptir upprunalegu uppskriftinni út þarftu að bæta þessum nöfnum við aftur. Önnur nöfn sem þú bættir við haldast."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Keep original"
+msgstr "Halda upprunalegu"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace original"
+msgstr "Skipta upprunalegu út"
+
+#: src/meeting/upload.rs
+msgid "The transcript changed, so nothing was replaced."
+msgstr "Uppskriftin breyttist og því var engu skipt út."

@@ -11466,3 +11466,31 @@ msgstr "Ní chomhroinneann Guth an eochair OpenRouter ó Intleacht ach le openro
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Mhúch do riarthóir TF Google Antigravity."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace the original transcript?"
+msgstr "An tras-scríbhinn bhunaidh a ionadú?"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but it isn't clear where these people speak:"
+msgstr "Tá an tras-scríbhinn nua réidh, ach níl sé soiléir cá labhraíonn na daoine seo:"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but some names you added can't be matched to it."
+msgstr "Tá an tras-scríbhinn nua réidh, ach ní féidir roinnt ainmneacha a chuir tú leis a mheaitseáil léi."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "If you replace the original, you'll need to add these names again. The other names you added stay."
+msgstr "Má ionadaíonn tú an bunleagan, beidh ort na hainmneacha seo a chur leis arís. Fanann na hainmneacha eile a chuir tú leis."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Keep original"
+msgstr "Coinnigh an bunleagan"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace original"
+msgstr "Ionadaigh an bunleagan"
+
+#: src/meeting/upload.rs
+msgid "The transcript changed, so nothing was replaced."
+msgstr "D'athraigh an tras-scríbhinn, mar sin níor ionadaíodh aon rud."

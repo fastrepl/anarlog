@@ -11323,3 +11323,31 @@ msgstr "「音声」で「AI」のOpenRouterキーを共用できるのは、接
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "IT管理者によってGoogle Antigravityがオフにされています。"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace the original transcript?"
+msgstr "元の文字起こしを置き換えますか?"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but it isn't clear where these people speak:"
+msgstr "新しい文字起こしができましたが、次の人がどこで話しているのかはっきりしません:"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but some names you added can't be matched to it."
+msgstr "新しい文字起こしができましたが、追加した名前の一部を対応付けられません。"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "If you replace the original, you'll need to add these names again. The other names you added stay."
+msgstr "元の文字起こしを置き換えると、これらの名前をもう一度追加する必要があります。追加したほかの名前はそのまま残ります。"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Keep original"
+msgstr "元のまま残す"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace original"
+msgstr "置き換える"
+
+#: src/meeting/upload.rs
+msgid "The transcript changed, so nothing was replaced."
+msgstr "文字起こしが変更されたため、何も置き換えませんでした。"

@@ -12446,3 +12446,31 @@ msgstr "“语音”仅在使用 openrouter.ai、eu.openrouter.ai 或 us.openrou
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "你的 IT 管理员已停用 Google Antigravity。"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace the original transcript?"
+msgstr "要替换原来的转录文本吗？"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but it isn't clear where these people speak:"
+msgstr "新的转录文本已准备好，但不清楚以下人员在哪里发言："
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but some names you added can't be matched to it."
+msgstr "新的转录文本已准备好，但你添加的部分名字无法与其对应。"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "If you replace the original, you'll need to add these names again. The other names you added stay."
+msgstr "如果替换原文本，你需要重新添加这些名字。你添加的其他名字会保留。"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Keep original"
+msgstr "保留原文本"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace original"
+msgstr "替换原文本"
+
+#: src/meeting/upload.rs
+msgid "The transcript changed, so nothing was replaced."
+msgstr "转录文本已更改，因此未进行替换。"

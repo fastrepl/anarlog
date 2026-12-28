@@ -11354,3 +11354,31 @@ msgstr "„Глас“ го споделува клучот за OpenRouter од
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Вашиот ИТ-администратор го исклучи Google Antigravity."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace the original transcript?"
+msgstr "Да се замени оригиналниот транскрипт?"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but it isn't clear where these people speak:"
+msgstr "Новиот транскрипт е подготвен, но не е јасно каде зборуваат овие луѓе:"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but some names you added can't be matched to it."
+msgstr "Новиот транскрипт е подготвен, но некои имиња што ги додаде не може да се поврзат со него."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "If you replace the original, you'll need to add these names again. The other names you added stay."
+msgstr "Ако го замениш оригиналот, ќе треба повторно да ги додадеш овие имиња. Другите имиња што ги додаде остануваат."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Keep original"
+msgstr "Задржи го оригиналот"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace original"
+msgstr "Замени го оригиналот"
+
+#: src/meeting/upload.rs
+msgid "The transcript changed, so nothing was replaced."
+msgstr "Транскриптот е променет, па ништо не беше заменето."

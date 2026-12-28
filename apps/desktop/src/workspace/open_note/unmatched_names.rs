@@ -1,0 +1,754 @@
+use gpui::{AnyElement, Context, FocusHandle, KeyDownEvent, Window, div, prelude::*, px};
+
+use super::{NoteView, Theme, Uploads};
+use crate::{
+    i18n,
+    ui::{
+        a11y::{Accessible, is_window_input_blocked},
+        components::{Button, ButtonVariant},
+    },
+    workspace::resource_list as list,
+};
+
+pub(super) struct UnmatchedNamesDialog {
+    focus: FocusHandle,
+    keep: FocusHandle,
+    replace: FocusHandle,
+    return_focus: Option<FocusHandle>,
+}
+
+impl NoteView {
+    pub(super) fn asks_about_names(&self, cx: &mut gpui::App) -> bool {
+        self.session_id().is_some_and(|session| {
+            Uploads::global(cx)
+                .read(cx)
+                .unmatched_names(session)
+                .is_some()
+        })
+    }
+
+    pub(super) fn sync_unmatched_names(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let asking = self.asks_about_names(cx);
+        if asking && self.unmatched_names.is_none() {
+            let dialog = UnmatchedNamesDialog {
+                focus: cx.focus_handle(),
+                keep: cx.focus_handle(),
+                replace: cx.focus_handle(),
+                return_focus: window.focused(cx),
+            };
+            dialog.focus.focus(window, cx);
+            self.unmatched_names = Some(dialog);
+        } else if !asking
+            && let Some(dialog) = self.unmatched_names.take()
+            && dialog.focus.contains_focused(window, cx)
+            && let Some(focus) = dialog.return_focus
+        {
+            focus.focus(window, cx);
+        }
+    }
+
+    fn keep_original_transcript(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if is_window_input_blocked(window, cx) {
+            return;
+        }
+        if let Some(session) = self.session_id().cloned() {
+            Uploads::global(cx).update(cx, |uploads, cx| uploads.keep_original(&session, cx));
+        }
+    }
+
+    fn replace_original_transcript(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if is_window_input_blocked(window, cx) {
+            return;
+        }
+        if let Some(session) = self.session_id().cloned() {
+            let runtime = self.runtime.clone();
+            Uploads::global(cx).update(cx, |uploads, cx| {
+                uploads.replace_original(&runtime, session, cx)
+            });
+        }
+    }
+
+    fn unmatched_names_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(dialog) = &self.unmatched_names else {
+            return;
+        };
+        match event.keystroke.key.as_str() {
+            "escape" => self.keep_original_transcript(window, cx),
+            "tab" => {
+                let next = if dialog.keep.is_focused(window)
+                    || (event.keystroke.modifiers.shift && !dialog.replace.is_focused(window))
+                {
+                    &dialog.replace
+                } else {
+                    &dialog.keep
+                };
+                next.focus(window, cx);
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
+    pub(super) fn unmatched_names_dialog(
+        &self,
+        colors: Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let dialog = self.unmatched_names.as_ref()?;
+        let people = Uploads::global(cx)
+            .read(cx)
+            .unmatched_names(self.session_id()?)?;
+        let names: Vec<String> = people
+            .iter()
+            .map(|person| match (&person.name, person.is_self) {
+                (Some(name), true) => i18n::tf("{name} (you)", &[("name", name)], cx),
+                (Some(name), false) => name.clone(),
+                (None, true) => i18n::t("You", cx).to_owned(),
+                (None, false) => i18n::t("Unnamed", cx).to_owned(),
+            })
+            .collect();
+        let title = i18n::t_resolved("Replace the original transcript?", cx);
+        let reason = i18n::t(
+            if names.is_empty() {
+                "The new transcript is ready, but some names you added can't be matched to it."
+            } else {
+                "The new transcript is ready, but it isn't clear where these people speak:"
+            },
+            cx,
+        );
+        let outcome = i18n::t(
+            "If you replace the original, you'll need to add these names again. The other names you added stay.",
+            cx,
+        );
+        let text = |id: &'static str, text: &'static str| {
+            div()
+                .id(id)
+                .a11y_text(text)
+                .w_full()
+                .text_center()
+                .line_height(px(17.7))
+                .text_color(colors.muted_foreground)
+                .child(text)
+        };
+        let view = list::glass_dialog(colors)
+            .a11y_dialog(title.text)
+            .debug_selector(|| "unmatched-names".into())
+            .max_h(window.viewport_size().height - px(32.))
+            .text_size(px(13.))
+            .text_color(colors.foreground)
+            .track_focus(&dialog.focus)
+            .on_key_down(cx.listener(Self::unmatched_names_key))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_h_0()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_center()
+                            .line_height(px(20.))
+                            .font(crate::ui::theme::heading_font())
+                            .child(title.text),
+                    )
+                    .child(text("unmatched-names-reason", reason))
+                    .when(!names.is_empty(), |view| {
+                        view.child(
+                            div()
+                                .id("unmatched-names-list")
+                                .a11y_group(gpui::Role::List, reason)
+                                .min_h_0()
+                                .overflow_y_scroll()
+                                .children(names.into_iter().enumerate().map(|(index, name)| {
+                                    div()
+                                        .id(("unmatched-name", index))
+                                        .role(gpui::Role::ListItem)
+                                        .aria_label(name.clone())
+                                        .text_center()
+                                        .line_height(px(20.))
+                                        .child(name)
+                                })),
+                        )
+                    })
+                    .child(text("unmatched-names-outcome", outcome)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_shrink_0()
+                    .gap_2()
+                    .child(
+                        Button::new("unmatched-names-keep", ButtonVariant::Primary, &colors)
+                            .label(i18n::t("Keep original", cx))
+                            .track_focus(&dialog.keep)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.keep_original_transcript(window, cx)
+                            })),
+                    )
+                    .child(
+                        Button::new("unmatched-names-replace", ButtonVariant::Outline, &colors)
+                            .label(i18n::t("Replace original", cx))
+                            .track_focus(&dialog.replace)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.replace_original_transcript(window, cx)
+                            })),
+                    ),
+            );
+        Some(list::modal(
+            window,
+            i18n::locale_scope("unmatched-names-locale", title.locale, view).into_any_element(),
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        path::PathBuf,
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicUsize, Ordering},
+        },
+    };
+
+    use desktop_runtime::{CancellationToken, RuntimeHandle, ServiceError, SessionId};
+    use gpui::Role;
+    use owhisper_interface::batch::{Alternatives, Channel, Response, Results, Word};
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::{
+        meeting::{
+            MeetingServices, capture::CaptureService, playback::Playback,
+            retention::session_directory, store::TranscriptStore, upload::*,
+        },
+        product::local::{data, export},
+        test_support::block_until,
+        ui::a11y::TestA11yWindow,
+    };
+
+    const TITLE: &str = "Replace the original transcript?";
+    const REMOTE: usize = 1;
+
+    type Said = (&'static str, f64, usize, Option<usize>);
+
+    const ORIGINAL: &[Said] = &[
+        ("welcome", 0., 0, None),
+        ("hello", 2., REMOTE, Some(0)),
+        ("everyone", 2.5, REMOTE, Some(0)),
+        ("good", 5., REMOTE, Some(1)),
+        ("morning", 5.5, REMOTE, Some(1)),
+        ("lets", 8., REMOTE, Some(0)),
+        ("start", 8.5, REMOTE, Some(0)),
+    ];
+
+    struct Recording {
+        window: TestA11yWindow<NoteView>,
+        runtime: RuntimeHandle,
+        session: SessionId,
+        heard: Arc<Mutex<Vec<Said>>>,
+        sent: Arc<AtomicUsize>,
+        directory: tempfile::TempDir,
+    }
+
+    impl Recording {
+        fn new(names: &[Value]) -> Self {
+            struct Vault(PathBuf);
+            impl anlg_storage::StorageRuntime for Vault {
+                fn global_base(&self) -> Result<PathBuf, anlg_storage::Error> {
+                    Ok(self.0.clone())
+                }
+                fn vault_base(&self) -> Result<PathBuf, anlg_storage::Error> {
+                    Ok(self.0.clone())
+                }
+            }
+            let directory = tempfile::tempdir().unwrap();
+            let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+                database: directory.path().join("library.sqlite"),
+            })
+            .unwrap();
+            futures::executor::block_on(ready.receive()).unwrap();
+            let session =
+                futures::executor::block_on(runtime.create_note("Sync".into()).unwrap().receive())
+                    .unwrap()
+                    .summary
+                    .id;
+            let audio = session_directory(directory.path(), &session).unwrap();
+            std::fs::create_dir_all(&audio).unwrap();
+            std::fs::write(audio.join("audio.mp3"), b"synthetic").unwrap();
+
+            let heard = Arc::new(Mutex::new(ORIGINAL.to_vec()));
+            let sent = Arc::new(AtomicUsize::new(0));
+            let transcriber: Transcriber = {
+                let (heard, sent) = (heard.clone(), sent.clone());
+                Arc::new(move |_, _, _, _, _| {
+                    sent.fetch_add(1, Ordering::SeqCst);
+                    let response = response(&heard.lock().unwrap());
+                    Box::pin(async move {
+                        Ok(Transcription {
+                            response,
+                            provider: "deepgram".into(),
+                            model: "synthetic".into(),
+                            coverage: None,
+                        })
+                    })
+                })
+            };
+            let capture = CaptureService::spawn(
+                runtime.clone(),
+                Arc::new(anlg_audio_mock::MockAudio::new(1)),
+                Arc::new(Vault(directory.path().into())),
+                Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
+            )
+            .unwrap();
+            let vault = directory.path().to_path_buf();
+            let view_runtime = runtime.clone();
+            let window = TestA11yWindow::open(
+                gpui::size(px(800.), px(600.)),
+                move |cx| {
+                    cx.set_global(i18n::LocaleState::new("en"));
+                    cx.set_global(MeetingServices {
+                        capture,
+                        playback: Playback::spawn().unwrap(),
+                        vault,
+                    });
+                    cx.set_global(TranscriberGlobal(transcriber));
+                },
+                move |window, cx| NoteView::new(view_runtime, window, cx),
+            );
+            let recording = Self {
+                window,
+                runtime,
+                session,
+                heard,
+                sent,
+                directory,
+            };
+            recording.sql(
+                "INSERT INTO humans (id, name) VALUES ('ana', 'Ana Lima'), ('ben', 'Ben Ortiz')",
+                vec![],
+            );
+            recording.store("old", names);
+            let session = recording.session.clone();
+            recording
+                .window
+                .update_view(|note, _, cx| note.open(session, cx));
+            block_until("the note", || {
+                recording.window.draw_tree();
+                recording.window.update_view(|note, _, _| {
+                    note.current.is_some() && !note.load_phase.is_opening()
+                })
+            });
+            recording
+        }
+
+        fn sql(&self, sql: &'static str, params: Vec<Value>) -> Vec<Value> {
+            futures::executor::block_on(
+                self.runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(sql.into(), params)
+                            .await
+                            .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        }
+
+        fn store(&self, id: &str, names: &[Value]) {
+            let words: Vec<_> = ORIGINAL
+                .iter()
+                .enumerate()
+                .map(|(index, (text, start, channel, _))| {
+                    json!({
+                        "id": format!("{id}{index}"), "text": format!(" {text}"), "channel": channel,
+                        "start_ms": start * 1000., "end_ms": start * 1000. + 400.,
+                    })
+                })
+                .collect();
+            let hint = |id: String, word: usize, kind: &str, value: &Value| json!({"id": id, "word_id": format!("old{word}"), "type": kind, "value": value.to_string()});
+            let numbers = ORIGINAL.iter().enumerate().filter_map(|(index, said)| {
+                let value = json!({"channel": said.2, "speaker_index": said.3?});
+                Some(hint(
+                    format!("n{index}"),
+                    index,
+                    "provider_speaker_index",
+                    &value,
+                ))
+            });
+            let names = names
+                .iter()
+                .enumerate()
+                .map(|(index, name)| hint(format!("u{index}"), 1, "user_speaker_assignment", name));
+            let hints: Vec<_> = numbers.chain(names).collect();
+            self.sql(
+                "INSERT INTO transcripts (id, session_id, started_at_ms, words_json, speaker_hints_json) VALUES (?, ?, 0, ?, ?)",
+                vec![json!(id), json!(self.session), json!(json!(words).to_string()), json!(json!(hints).to_string())],
+            );
+        }
+
+        fn hears(&self, said: impl Fn(&Said) -> Option<Said>) {
+            *self.heard.lock().unwrap() = ORIGINAL.iter().filter_map(said).collect();
+        }
+
+        fn retranscribe(&self) {
+            let (runtime, session) = (self.runtime.clone(), self.session.clone());
+            self.window.update_view(|_, _, cx| {
+                Uploads::global(cx).update(cx, |uploads, cx| {
+                    uploads.retranscribe(&runtime, session, cx)
+                })
+            });
+        }
+
+        fn saved(&self) -> bool {
+            self.window.draw_tree();
+            let running = self
+                .window
+                .update_view(|_, _, cx| Uploads::global(cx).read(cx).running(&self.session));
+            !running && self.transcripts().iter().all(|row| row["id"] != "old")
+        }
+
+        fn asks(&self) -> bool {
+            self.window
+                .draw_tree()
+                .try_find(Role::Dialog, TITLE)
+                .is_some()
+        }
+
+        fn press(&self, button: &str) {
+            let tree = self.window.draw_tree();
+            self.window.press(tree.find(Role::Button, button).id);
+        }
+
+        fn key(&self, key: &'static str) {
+            let window: gpui::AnyWindowHandle = self.window.window.into();
+            self.window.app.update(|cx| {
+                window
+                    .update(cx, |_, window, cx| {
+                        window.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap(), cx)
+                    })
+                    .unwrap()
+            });
+            self.window.draw_tree();
+        }
+
+        fn transcripts(&self) -> Vec<Value> {
+            self.sql(
+                "SELECT id, words_json, speaker_hints_json FROM transcripts WHERE session_id = ? AND deleted_at IS NULL ORDER BY id",
+                vec![json!(self.session)],
+            )
+        }
+
+        fn sent(&self) -> usize {
+            self.sent.load(Ordering::SeqCst)
+        }
+
+        fn shown(&self) -> Vec<(String, String)> {
+            let loaded = futures::executor::block_on(
+                TranscriptStore(self.runtime.clone())
+                    .load(self.session.clone(), CancellationToken::new())
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap();
+            loaded
+                .segments
+                .iter()
+                .map(|segment| {
+                    (
+                        segment.speaker_label.clone(),
+                        segment.text.trim().to_owned(),
+                    )
+                })
+                .collect()
+        }
+
+        fn close(self) {
+            futures::executor::block_on(self.runtime.shutdown()).unwrap();
+        }
+    }
+
+    fn response(said: &[Said]) -> Response {
+        let channel = |channel: usize| {
+            let words: Vec<_> = said
+                .iter()
+                .filter(|said| said.2 == channel)
+                .map(|(text, start, _, speaker)| Word {
+                    word: (*text).into(),
+                    start: *start,
+                    end: start + 0.4,
+                    confidence: 1.,
+                    channel: channel as i32,
+                    speaker: *speaker,
+                    punctuated_word: Some((*text).into()),
+                })
+                .collect();
+            Channel {
+                alternatives: vec![Alternatives {
+                    transcript: words
+                        .iter()
+                        .map(|word| word.word.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                    confidence: 1.,
+                    words,
+                }],
+            }
+        };
+        Response {
+            metadata: json!({}),
+            results: Results {
+                channels: vec![channel(0), channel(1)],
+            },
+        }
+    }
+
+    fn voice(human: &str, speaker: usize) -> Value {
+        json!({"human_id": human, "scope": "speaker", "channel": REMOTE, "speaker_index": speaker})
+    }
+
+    fn turn(human: &str, words: &[&str]) -> Value {
+        json!({"human_id": human, "scope": "segment", "word_ids": words})
+    }
+
+    fn lines(lines: &[(&str, &str)]) -> Vec<(String, String)> {
+        lines
+            .iter()
+            .map(|(name, text)| ((*name).into(), (*text).into()))
+            .collect()
+    }
+
+    fn without_ben(said: &Said) -> Option<Said> {
+        (said.3 != Some(1)).then_some(*said)
+    }
+
+    #[test]
+    fn retranscribing_keeps_names_in_the_transcript_ai_context_and_export() {
+        for (names, expected) in [
+            (
+                vec![voice("ana", 0), voice("ben", 1)],
+                lines(&[
+                    ("You", "welcome"),
+                    ("Ana Lima", "hello everyone"),
+                    ("Ben Ortiz", "good morning"),
+                    ("Ana Lima", "lets start"),
+                ]),
+            ),
+            (
+                vec![turn("ana", &["old1", "old2"])],
+                lines(&[
+                    ("You", "welcome"),
+                    ("Ana Lima", "hello everyone"),
+                    ("Speaker 1", "good morning"),
+                    ("Speaker 2", "lets start"),
+                ]),
+            ),
+        ] {
+            let recording = Recording::new(&names);
+            recording.hears(|(text, start, channel, speaker)| {
+                Some((*text, *start, *channel, speaker.map(|speaker| 1 - speaker)))
+            });
+            recording.retranscribe();
+            block_until("the new transcript", || recording.saved());
+
+            assert!(!recording.asks());
+            let rows = recording.transcripts();
+            assert_eq!(rows.len(), 1);
+            assert_ne!(rows[0]["id"], "old");
+            assert_eq!(recording.shown(), expected);
+
+            let context = futures::executor::block_on(crate::meeting::context::load(
+                &recording.runtime,
+                recording.session.clone(),
+            ))
+            .unwrap();
+            let crate::meeting::ai::Part::Text { text: context } = &context.history[0].parts[0]
+            else {
+                panic!("the context is text");
+            };
+            let meeting = futures::executor::block_on(data::snapshot(
+                &recording.runtime,
+                recording.session.clone(),
+            ))
+            .unwrap();
+            let path = recording.directory.path().join("export.md");
+            let options = export::ExportOptions {
+                format: export::Format::Markdown,
+                summary: false,
+                transcript: true,
+                ..Default::default()
+            };
+            export::export(&meeting, &options, &path).unwrap();
+            let exported = std::fs::read_to_string(path).unwrap();
+            for name in ["Ana Lima", "Ben Ortiz"] {
+                let named = expected.iter().any(|(label, _)| label == name);
+                assert_eq!(context.contains(name), named, "{context}");
+                assert_eq!(exported.contains(name), named, "{exported}");
+            }
+            recording.close();
+        }
+    }
+
+    #[test]
+    fn a_name_without_a_match_keeps_the_original_until_the_person_decides() {
+        let recording = Recording::new(&[voice("ana", 0), voice("ben", 1)]);
+        let original = recording.transcripts();
+        recording.hears(without_ben);
+        recording.retranscribe();
+        block_until("the question", || recording.asks());
+        assert_eq!(recording.transcripts(), original);
+        assert!(!recording.saved());
+        let tree = recording.window.draw_tree();
+        assert!(tree.try_find(Role::ListItem, "Ben Ortiz").is_some());
+        assert!(tree.try_find(Role::ListItem, "Ana Lima").is_none());
+
+        recording.retranscribe();
+        for key in ["space", "enter"] {
+            recording.key(key);
+            assert!(recording.asks(), "{key} must not decide on its own");
+        }
+        recording.key("tab");
+        assert_eq!(
+            recording.window.draw_tree().focused().label(),
+            "Keep original"
+        );
+        recording.key("tab");
+        assert_eq!(
+            recording.window.draw_tree().focused().label(),
+            "Replace original"
+        );
+        recording.key("tab");
+        assert_eq!(
+            recording.window.draw_tree().focused().label(),
+            "Keep original"
+        );
+        recording.key("escape");
+        assert!(!recording.asks());
+        assert_eq!(recording.transcripts(), original);
+        assert_eq!(recording.sent(), 1);
+
+        recording.retranscribe();
+        block_until("the question again", || recording.asks());
+        assert_eq!(recording.sent(), 2);
+        recording.press("Replace original");
+        block_until("the new transcript", || recording.saved());
+        assert!(!recording.asks());
+        assert_eq!(
+            recording.sent(),
+            2,
+            "deciding must not send the audio again"
+        );
+        assert_eq!(
+            recording.shown(),
+            lines(&[
+                ("You", "welcome"),
+                ("Ana Lima", "hello everyone lets start")
+            ])
+        );
+        recording.close();
+    }
+
+    #[test]
+    fn a_transcript_changed_while_the_question_is_open_is_not_overwritten_unchecked() {
+        let recording = Recording::new(&[voice("ben", 1)]);
+        recording.hears(without_ben);
+        recording.retranscribe();
+        block_until("the question", || recording.asks());
+
+        recording.sql(
+            "UPDATE transcripts SET speaker_hints_json = replace(speaker_hints_json, 'ben', 'ana') WHERE id = 'old' AND ?",
+            vec![json!(1)],
+        );
+        let renamed = recording.transcripts();
+        recording.press("Replace original");
+        block_until("the question about the new name", || {
+            recording
+                .window
+                .draw_tree()
+                .try_find(Role::ListItem, "Ana Lima")
+                .is_some()
+        });
+        assert_eq!(recording.transcripts(), renamed);
+
+        recording.store("added", &[]);
+        let grown = recording.transcripts();
+        assert_eq!(grown.len(), 2);
+        recording.press("Replace original");
+        block_until("the refusal", || {
+            recording.window.draw_tree();
+            recording.window.update_view(|_, _, cx| {
+                matches!(
+                    Uploads::global(cx).read(cx).job(&recording.session),
+                    Some(Job::Failed(_))
+                )
+            })
+        });
+        assert!(!recording.asks());
+        assert!(!recording.saved());
+        assert_eq!(recording.transcripts(), grown);
+        assert_eq!(recording.sent(), 1);
+        recording.close();
+    }
+
+    #[test]
+    fn deleting_and_locking_the_note_never_answers_the_question() {
+        let recording = Recording::new(&[voice("ben", 1)]);
+        let original = recording.transcripts();
+        let session = recording.session.clone();
+        recording.hears(without_ben);
+        recording.window.update_view(|_, _, cx| {
+            Uploads::global(cx).update(cx, |uploads, cx| {
+                uploads.retranscribe(&recording.runtime, session.clone(), cx);
+                uploads.abandon(std::slice::from_ref(&session), cx);
+                uploads.resume(&recording.runtime, &session, cx);
+            })
+        });
+        block_until("the question after undo", || recording.asks());
+        assert_eq!(recording.transcripts(), original);
+        let sent = recording.sent();
+
+        recording.window.update_view(|_, _, cx| {
+            Uploads::global(cx).update(cx, |uploads, cx| {
+                uploads.abandon(std::slice::from_ref(&session), cx);
+                uploads.resume(&recording.runtime, &session, cx);
+            });
+            crate::application::lock::install_for_test(
+                recording.runtime.clone(),
+                [session.clone()].into(),
+                cx,
+            );
+            cx.notify();
+        });
+        assert!(!recording.asks());
+        recording.window.update_view(|_, _, cx| {
+            Uploads::global(cx).update(cx, |uploads, cx| {
+                uploads.replace_original(&recording.runtime, session.clone(), cx)
+            })
+        });
+        assert_eq!(recording.transcripts(), original);
+
+        recording.window.update_view(|_, _, cx| {
+            crate::application::lock::install_for_test(recording.runtime.clone(), [].into(), cx);
+            cx.notify();
+        });
+        assert!(recording.asks());
+        assert_eq!(recording.sent(), sent);
+
+        recording.window.update_view(|_, _, cx| {
+            Uploads::global(cx).update(cx, |uploads, cx| uploads.forget(&session, cx))
+        });
+        assert!(!recording.asks());
+        assert_eq!(recording.transcripts(), original);
+        recording.close();
+    }
+}

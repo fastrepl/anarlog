@@ -11352,3 +11352,31 @@ msgstr "Voce folosește în comun cheia OpenRouter din Modele AI doar cu openrou
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Administratorul IT a dezactivat Google Antigravity."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace the original transcript?"
+msgstr "Înlocuiți transcrierea originală?"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but it isn't clear where these people speak:"
+msgstr "Transcrierea nouă este gata, dar nu este clar unde vorbesc aceste persoane:"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but some names you added can't be matched to it."
+msgstr "Transcrierea nouă este gata, dar unele nume adăugate de dvs. nu pot fi asociate cu ea."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "If you replace the original, you'll need to add these names again. The other names you added stay."
+msgstr "Dacă înlocuiți originalul, va trebui să adăugați din nou aceste nume. Celelalte nume adăugate de dvs. rămân."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Keep original"
+msgstr "Păstrați originalul"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace original"
+msgstr "Înlocuiți originalul"
+
+#: src/meeting/upload.rs
+msgid "The transcript changed, so nothing was replaced."
+msgstr "Transcrierea s-a modificat, așa că nu s-a înlocuit nimic."

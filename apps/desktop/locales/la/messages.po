@@ -11179,3 +11179,31 @@ msgstr "Vox clavem OpenRouter Intellegentiae solum cum openrouter.ai, eu.openrou
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Administrator technologiae informationis Google Antigravity exstinxit."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace the original transcript?"
+msgstr "Transcriptum primum substituere?"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but it isn't clear where these people speak:"
+msgstr "Novum transcriptum paratum est, sed non liquet ubi hi homines loquantur:"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but some names you added can't be matched to it."
+msgstr "Novum transcriptum paratum est, sed quaedam nomina a te addita cum eo coniungi non possunt."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "If you replace the original, you'll need to add these names again. The other names you added stay."
+msgstr "Si primum substitueris, haec nomina iterum addere debebis. Cetera nomina a te addita manent."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Keep original"
+msgstr "Primum retinere"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace original"
+msgstr "Primum substituere"
+
+#: src/meeting/upload.rs
+msgid "The transcript changed, so nothing was replaced."
+msgstr "Transcriptum mutatum est, itaque nihil substitutum est."

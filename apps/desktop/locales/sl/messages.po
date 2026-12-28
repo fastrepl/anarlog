@@ -11354,3 +11354,31 @@ msgstr "Glas deli ključ OpenRouter iz razdelka Inteligenca samo z openrouter.ai
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Vaš skrbnik IT je izklopil Google Antigravity."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace the original transcript?"
+msgstr "Želite zamenjati izvirni prepis?"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but it isn't clear where these people speak:"
+msgstr "Novi prepis je pripravljen, vendar ni jasno, kje govorijo te osebe:"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but some names you added can't be matched to it."
+msgstr "Novi prepis je pripravljen, vendar nekaterih imen, ki ste jih dodali, ni mogoče povezati z njim."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "If you replace the original, you'll need to add these names again. The other names you added stay."
+msgstr "Če zamenjate izvirnik, boste morali ta imena dodati znova. Druga imena, ki ste jih dodali, ostanejo."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Keep original"
+msgstr "Obdrži izvirnik"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace original"
+msgstr "Zamenjaj izvirnik"
+
+#: src/meeting/upload.rs
+msgid "The transcript changed, so nothing was replaced."
+msgstr "Prepis se je spremenil, zato ni bilo nič zamenjano."

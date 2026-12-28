@@ -12512,3 +12512,31 @@ msgstr "Das Ergebnis überschreitet 16 MiB"
 #: src/application/startup.rs
 msgid "Email {name}"
 msgstr "E-Mail an {name}"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace the original transcript?"
+msgstr "Ursprüngliches Transkript ersetzen?"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but it isn't clear where these people speak:"
+msgstr "Das neue Transkript ist fertig, aber es ist nicht klar, wo diese Personen sprechen:"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but some names you added can't be matched to it."
+msgstr "Das neue Transkript ist fertig, aber einige der von Ihnen hinzugefügten Namen lassen sich darin nicht zuordnen."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "If you replace the original, you'll need to add these names again. The other names you added stay."
+msgstr "Wenn Sie das Original ersetzen, müssen Sie diese Namen neu hinzufügen. Die anderen von Ihnen hinzugefügten Namen bleiben erhalten."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Keep original"
+msgstr "Original behalten"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace original"
+msgstr "Original ersetzen"
+
+#: src/meeting/upload.rs
+msgid "The transcript changed, so nothing was replaced."
+msgstr "Das Transkript wurde geändert, daher wurde nichts ersetzt."

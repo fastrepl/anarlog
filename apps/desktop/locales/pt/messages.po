@@ -13216,3 +13216,31 @@ msgstr "Não foi possível salvar as últimas edições desta nota, então ela n
 #: src/workspace/undo_delete.rs
 msgid "Note deleted, but its shared link could not be removed."
 msgstr "A nota foi excluída, mas não foi possível remover o link compartilhado dela."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace the original transcript?"
+msgstr "Substituir a transcrição original?"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but it isn't clear where these people speak:"
+msgstr "A nova transcrição está pronta, mas não está claro onde estas pessoas falam:"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but some names you added can't be matched to it."
+msgstr "A nova transcrição está pronta, mas alguns nomes que você adicionou não podem ser associados a ela."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "If you replace the original, you'll need to add these names again. The other names you added stay."
+msgstr "Se você substituir a original, precisará adicionar estes nomes de novo. Os outros nomes que você adicionou permanecem."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Keep original"
+msgstr "Manter a original"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace original"
+msgstr "Substituir a original"
+
+#: src/meeting/upload.rs
+msgid "The transcript changed, so nothing was replaced."
+msgstr "A transcrição mudou, então nada foi substituído."

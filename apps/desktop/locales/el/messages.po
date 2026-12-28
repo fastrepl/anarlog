@@ -11354,3 +11354,31 @@ msgstr "Η ενότητα «Φωνή» μοιράζεται το κλειδί Op
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Ο διαχειριστής IT απενεργοποίησε το Google Antigravity."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace the original transcript?"
+msgstr "Αντικατάσταση της αρχικής μεταγραφής;"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but it isn't clear where these people speak:"
+msgstr "Η νέα μεταγραφή είναι έτοιμη, αλλά δεν είναι σαφές πού μιλούν αυτά τα άτομα:"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but some names you added can't be matched to it."
+msgstr "Η νέα μεταγραφή είναι έτοιμη, αλλά ορισμένα ονόματα που προσθέσατε δεν μπορούν να αντιστοιχιστούν σε αυτήν."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "If you replace the original, you'll need to add these names again. The other names you added stay."
+msgstr "Αν αντικαταστήσετε την αρχική, θα πρέπει να προσθέσετε ξανά αυτά τα ονόματα. Τα άλλα ονόματα που προσθέσατε παραμένουν."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Keep original"
+msgstr "Διατήρηση αρχικής"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace original"
+msgstr "Αντικατάσταση αρχικής"
+
+#: src/meeting/upload.rs
+msgid "The transcript changed, so nothing was replaced."
+msgstr "Η μεταγραφή άλλαξε, οπότε δεν αντικαταστάθηκε τίποτα."

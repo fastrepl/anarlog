@@ -11577,3 +11577,31 @@ msgstr "Votz parteja la clau OpenRouter d'Intelligéncia sonque amb openrouter.a
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Vòstre administrator informatic a desactivat Google Antigravity."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace the original transcript?"
+msgstr "Remplaçar la transcripcion originala ?"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but it isn't clear where these people speak:"
+msgstr "La transcripcion novèla es prèsta, mas es pas clar ont parlan aquestas personas :"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but some names you added can't be matched to it."
+msgstr "La transcripcion novèla es prèsta, mas d'unes noms qu'avètz aponduts i pòdon pas èsser associats."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "If you replace the original, you'll need to add these names again. The other names you added stay."
+msgstr "Se remplaçatz l'originala, vos caldrà tornar apondre aquestes noms. Los autres noms qu'avètz aponduts demòran."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Keep original"
+msgstr "Gardar l'originala"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace original"
+msgstr "Remplaçar l'originala"
+
+#: src/meeting/upload.rs
+msgid "The transcript changed, so nothing was replaced."
+msgstr "La transcripcion a cambiat, doncas res es pas estat remplaçat."

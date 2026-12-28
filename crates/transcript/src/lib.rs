@@ -1,4 +1,5 @@
 mod batch_refine;
+mod carry_names;
 mod channel_state;
 mod label;
 mod live_materialize;
@@ -28,6 +29,7 @@ pub use batch_refine::{
     parse_stored_speaker_hints, parse_stored_transcript_words, reconcile_refined_speaker_clusters,
     refine_batch_transcript, render_input_from_stored,
 };
+pub use carry_names::{CarriedNames, carry_manual_names};
 pub use label::{SpeakerLabelContext, SpeakerLabeler, render_speaker_label};
 pub use live_materialize::{
     StoredLiveTranscriptDelta, apply_live_transcript_delta, coalesce_live_transcript_deltas,
