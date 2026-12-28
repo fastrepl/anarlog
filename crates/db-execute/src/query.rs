@@ -9,7 +9,19 @@ pub async fn run_query(
     params: &[serde_json::Value],
 ) -> std::result::Result<Vec<serde_json::Value>, sqlx::Error> {
     let rows = fetch_rows(db, sql, params).await?;
-    rows.iter().map(row_to_json).collect()
+    rows.iter().map(|row| row_to_json(row, None)).collect()
+}
+
+pub async fn run_display_query(
+    db: &Db,
+    sql: &str,
+    params: &[serde_json::Value],
+    text_column: &str,
+) -> std::result::Result<Vec<serde_json::Value>, sqlx::Error> {
+    let rows = fetch_rows(db, sql, params).await?;
+    rows.iter()
+        .map(|row| row_to_json(row, Some(text_column)))
+        .collect()
 }
 
 pub async fn run_query_proxy(
@@ -86,10 +98,17 @@ async fn fetch_rows(
 
 fn row_to_json(
     row: &sqlx::sqlite::SqliteRow,
+    display_column: Option<&str>,
 ) -> std::result::Result<serde_json::Value, sqlx::Error> {
     let mut map = serde_json::Map::new();
     for (index, column) in row.columns().iter().enumerate() {
-        let value = json_value_at(row, index)?;
+        let value = if display_column == Some(column.name()) {
+            row.try_get::<Option<Vec<u8>>, _>(index)?
+                .map(|text| String::from_utf8_lossy(&text).into())
+                .unwrap_or(serde_json::Value::Null)
+        } else {
+            json_value_at(row, index)?
+        };
         map.insert(column.name().to_string(), value);
     }
 

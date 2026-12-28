@@ -435,9 +435,10 @@ impl FoldersView {
                 };
                 let rows = async {
                     runtime
-                        .read_rows(
+                        .read_display_rows(
                             folders::FOLDER_NOTES_SQL.into(),
                             vec![path.to_string().into(), (limit + 1).into()],
+                            "title",
                         )?
                         .receive()
                         .await
@@ -2444,6 +2445,79 @@ mod tests {
             cx.run_until_parked();
             view.read_with(cx, |view, _| done(view))
         });
+    }
+
+    #[gpui::test]
+    fn an_unreadable_title_does_not_empty_or_freeze_an_open_folder(cx: &mut gpui::TestAppContext) {
+        use crate::workspace::shell::tests::{settle, shortcut_workspace};
+
+        let sql = |runtime: &RuntimeHandle, sql: &str| {
+            block_on(runtime.read_rows(sql.into(), vec![]).unwrap().receive()).unwrap()
+        };
+        let shows = |workspace: &Entity<crate::workspace::WorkspaceView>,
+                     expected: [&str; 2],
+                     cx: &mut gpui::VisualTestContext| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.folders.update(cx, |folders, cx| {
+                    folders.set_expanded("Clients".into(), true, cx)
+                })
+            });
+            settle(cx, |cx| {
+                workspace.read_with(cx, |workspace, cx| {
+                    workspace
+                        .folders
+                        .read(cx)
+                        .notes
+                        .get("Clients")
+                        .is_some_and(|page| {
+                            page.notes.iter().map(|(_, title)| &**title).eq(expected)
+                        })
+                })
+            })
+        };
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, _, window) = shortcut_workspace(cx, directory.path());
+        sql(
+            &runtime,
+            "INSERT INTO sessions(id,title,folder_path,created_at) VALUES
+             ('healthy','Budget','Clients','2026-01-02T00:00:00Z'),
+             ('damaged','Planning','Clients','2026-01-01T00:00:00Z')",
+        );
+        block_on(
+            folders::create(&runtime, "Clients".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        settle(window, |cx| {
+            workspace.read_with(cx, |workspace, cx| {
+                !workspace.folders.read(cx).library.paths.is_empty()
+            })
+        });
+        shows(&workspace, ["Budget", "Planning"], window);
+        for statement in [
+            "UPDATE sessions SET title=CAST(CAST(title AS BLOB) || x'20ff' AS TEXT) WHERE id='damaged'",
+            "UPDATE sessions SET title='Budget 예산' WHERE id='healthy'",
+        ] {
+            sql(&runtime, statement);
+        }
+        let refreshed = ["Budget 예산", "Planning \u{fffd}"];
+        shows(&workspace, refreshed, window);
+        block_on(runtime.shutdown()).unwrap();
+
+        let (runtime, workspace, _, window) = shortcut_workspace(cx, directory.path());
+        settle(window, |cx| {
+            workspace.read_with(cx, |workspace, cx| {
+                !workspace.folders.read(cx).library.paths.is_empty()
+            })
+        });
+        shows(&workspace, refreshed, window);
+        let stored = sql(
+            &runtime,
+            "SELECT hex(title) AS title FROM sessions WHERE id='damaged'",
+        );
+        assert_eq!(stored[0]["title"], "506C616E6E696E6720FF");
+        block_on(runtime.shutdown()).unwrap();
     }
 
     #[gpui::test]

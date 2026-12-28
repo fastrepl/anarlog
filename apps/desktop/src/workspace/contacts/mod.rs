@@ -479,7 +479,7 @@ impl Contacts {
                         return Err(error);
                     }
                     runtime
-                        .read_rows(read.into(), params.clone())?
+                        .read_display_rows(read.into(), params.clone(), "title")?
                         .receive()
                         .await
                 }
@@ -1179,6 +1179,68 @@ mod tests {
         });
         cancel.cancel();
         drop(view);
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn an_unreadable_title_does_not_empty_or_freeze_related_notes(cx: &mut gpui::TestAppContext) {
+        use futures::executor::block_on;
+
+        use crate::workspace::{
+            navigation::Route,
+            shell::tests::{settle, shortcut_workspace},
+        };
+
+        let sql = |runtime: &RuntimeHandle, sql: &str| {
+            block_on(runtime.read_rows(sql.into(), vec![]).unwrap().receive()).unwrap()
+        };
+        let shows = |workspace: &Entity<crate::workspace::WorkspaceView>,
+                     expected: [&str; 2],
+                     cx: &mut gpui::VisualTestContext| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.open_route(Route::Human("dana".into()), false, cx)
+            });
+            settle(cx, |cx| {
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+                workspace.read_with(cx, |workspace, cx| {
+                    let contacts = workspace.contacts.as_ref().unwrap().read(cx);
+                    matches!(&contacts.page, Page::Person(page) if page.id == "dana"
+                    && page.notes.as_ref().is_some_and(|notes| {
+                        notes.iter().map(|note| &*note.title).eq(expected)
+                    })) && !contacts.notes_failed
+                })
+            })
+        };
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, _, window) = shortcut_workspace(cx, directory.path());
+        for statement in [
+            "INSERT INTO humans(id,name) VALUES ('dana','Dana Whitfield')",
+            "INSERT INTO sessions(id,title,created_at) VALUES
+             ('healthy','Budget','2026-01-02T00:00:00Z'),
+             ('damaged','Planning','2026-01-01T00:00:00Z')",
+            "INSERT INTO session_participants(id,session_id,human_id,source)
+             SELECT id,id,'dana','auto' FROM sessions",
+        ] {
+            sql(&runtime, statement);
+        }
+        shows(&workspace, ["Budget", "Planning"], window);
+        for statement in [
+            "UPDATE sessions SET title=CAST(CAST(title AS BLOB) || x'20ff' AS TEXT) WHERE id='damaged'",
+            "UPDATE sessions SET title='Budget 예산' WHERE id='healthy'",
+        ] {
+            sql(&runtime, statement);
+        }
+        let refreshed = ["Budget 예산", "Planning \u{fffd}"];
+        shows(&workspace, refreshed, window);
+        block_on(runtime.shutdown()).unwrap();
+
+        let (runtime, workspace, _, window) = shortcut_workspace(cx, directory.path());
+        shows(&workspace, refreshed, window);
+        let stored = sql(
+            &runtime,
+            "SELECT hex(title) AS title FROM sessions WHERE id='damaged'",
+        );
+        assert_eq!(stored[0]["title"], "506C616E6E696E6720FF");
         block_on(runtime.shutdown()).unwrap();
     }
 

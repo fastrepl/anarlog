@@ -3,7 +3,7 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 use chrono::{DateTime, Datelike, Days, Local, Months, NaiveDate, NaiveDateTime, Utc};
 use chrono_tz::Tz;
 use desktop_runtime::{
-    CancellationToken, Generation, Reply, Result, RuntimeHandle, ServiceError, SessionId,
+    CancellationToken, Generation, Reply, Result, RuntimeHandle, ServiceError, Services, SessionId,
 };
 use futures::{
     FutureExt,
@@ -383,11 +383,23 @@ const ITEM_QUERY: &str = concat!(
     ORDER BY start, id LIMIT 1001"
 );
 
+const ITEM_CHANGES: &str = "SELECT EXISTS(SELECT 1 FROM events) AS events,
+    EXISTS(SELECT 1 FROM calendars) AS calendars, EXISTS(SELECT 1 FROM sessions) AS sessions,
+    EXISTS(SELECT 1 FROM app_settings) AS app_settings";
+
 fn query_bounds(from: NaiveDate, to: NaiveDate) -> [Value; 2] {
     [
         json!((from - Days::new(1)).to_string()),
         json!((to + Days::new(2)).to_string()),
     ]
+}
+
+async fn read_items(services: &Services, from: NaiveDate, to: NaiveDate) -> Result<Vec<Value>> {
+    services
+        .executor
+        .execute_for_display(ITEM_QUERY.into(), query_bounds(from, to).to_vec(), "title")
+        .await
+        .map_err(failure)
 }
 
 pub fn load_calendar(
@@ -397,11 +409,7 @@ pub fn load_calendar(
     cancel: CancellationToken,
 ) -> Result<Reply<CalendarPage>> {
     runtime.read(cancel, move |services| async move {
-        let rows = services
-            .executor
-            .execute(ITEM_QUERY.into(), query_bounds(from, to).to_vec())
-            .await
-            .map_err(failure)?;
+        let rows = read_items(&services, from, to).await?;
         let rules = services
             .executor
             .execute(calendar_rules::QUERY.into(), vec![])
@@ -1414,9 +1422,8 @@ impl CalendarView {
         self.watch_cancel.cancel();
         self.watch_cancel = CancellationToken::new();
         let cancel = self.watch_cancel.clone();
-        let reply = self
-            .runtime
-            .watch_query(ITEM_QUERY.into(), query_bounds(from, to).to_vec());
+        let runtime = self.runtime.clone();
+        let reply = runtime.watch_changes(ITEM_CHANGES.into(), vec![]);
         cx.spawn(async move |this, cx| {
             let result = match reply {
                 Ok(reply) => reply.receive().await,
@@ -1437,25 +1444,43 @@ impl CalendarView {
                     return;
                 }
             };
+            let mut shown = None;
             loop {
                 if cancel.is_cancelled() {
                     break;
                 }
                 watch.snapshots.borrow_and_update();
+                let result = async {
+                    if let Some(error) = watch
+                        .terminal_error()
+                        .or_else(|| watch.errors.try_recv().ok())
+                    {
+                        return Err(error);
+                    }
+                    runtime
+                        .read(cancel.clone(), move |services| async move {
+                            read_items(&services, from, to).await
+                        })?
+                        .receive()
+                        .await
+                }
+                .await;
                 if cancel.is_cancelled() {
                     break;
                 }
-                let error = watch
-                    .terminal_error()
-                    .or_else(|| watch.errors.try_recv().ok());
                 if this
-                    .update(cx, |this, cx| {
-                        if let Some(error) = error {
+                    .update(cx, |this, cx| match result {
+                        Ok(rows) => {
+                            if shown.as_ref() != Some(&rows) {
+                                shown = Some(rows);
+                                this.refresh(cx);
+                            }
+                        }
+                        Err(error) => {
+                            shown = None;
                             this.message =
                                 format!("Calendar watch failed: {error}. Previous dates retained.");
                             cx.notify();
-                        } else {
-                            this.refresh(cx);
                         }
                     })
                     .is_err()
@@ -3262,6 +3287,75 @@ mod tests {
         let midnight = |day: NaiveDate| day.and_hms_opt(0, 0, 0).unwrap().and_utc();
         assert!(from <= midnight(next[0]));
         assert!(to >= midnight(*next.last().unwrap() + Days::new(1)));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn an_unreadable_title_does_not_empty_or_freeze_the_calendar(cx: &mut gpui::TestAppContext) {
+        use crate::workspace::{
+            navigation::Route,
+            shell::tests::{settle, shortcut_workspace},
+        };
+
+        let sql = |runtime: &RuntimeHandle, sql: &str| {
+            futures::executor::block_on(runtime.read_rows(sql.into(), vec![]).unwrap().receive())
+                .unwrap()
+        };
+        let shows = |workspace: &Entity<crate::workspace::WorkspaceView>,
+                     expected: [&str; 3],
+                     cx: &mut gpui::VisualTestContext| {
+            settle(cx, |cx| {
+                workspace.read_with(cx, |workspace, cx| {
+                    let calendar = workspace.calendar.read(cx);
+                    calendar.message.is_empty()
+                        && calendar.page.as_ref().is_some_and(|page| {
+                            page.items.iter().map(|item| &*item.title).eq(expected)
+                        })
+                })
+            })
+        };
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, _, window) = shortcut_workspace(cx, directory.path());
+        for statement in [
+            "INSERT INTO sessions(id,title,created_at) VALUES
+             ('healthy','Budget',strftime('%Y-%m-%dT08:00:00Z','now')),
+             ('damaged','Planning',strftime('%Y-%m-%dT09:00:00Z','now'))",
+            "INSERT INTO events(id,title,started_at,ended_at) VALUES
+             ('event','Standup',strftime('%Y-%m-%dT10:00:00Z','now'),strftime('%Y-%m-%dT11:00:00Z','now'))",
+        ] {
+            sql(&runtime, statement);
+        }
+        workspace.update(window, |workspace, cx| {
+            workspace.open_route(Route::Calendar, false, cx)
+        });
+        shows(&workspace, ["Budget", "Planning", "Standup"], window);
+        sql(
+            &runtime,
+            "UPDATE sessions SET title=CAST(CAST(title AS BLOB) || x'20ff' AS TEXT) WHERE id='damaged'",
+        );
+        shows(
+            &workspace,
+            ["Budget", "Planning \u{fffd}", "Standup"],
+            window,
+        );
+        sql(
+            &runtime,
+            "UPDATE sessions SET title='Budget 예산' WHERE id='healthy'",
+        );
+        let refreshed = ["Budget 예산", "Planning \u{fffd}", "Standup"];
+        shows(&workspace, refreshed, window);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+
+        let (runtime, workspace, _, window) = shortcut_workspace(cx, directory.path());
+        workspace.update(window, |workspace, cx| {
+            workspace.open_route(Route::Calendar, false, cx)
+        });
+        shows(&workspace, refreshed, window);
+        let stored = sql(
+            &runtime,
+            "SELECT hex(title) AS title FROM sessions WHERE id='damaged'",
+        );
+        assert_eq!(stored[0]["title"], "506C616E6E696E6720FF");
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 

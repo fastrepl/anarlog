@@ -41,6 +41,14 @@ impl io::Write for SizeBound {
     }
 }
 
+fn bounded(rows: anlg_db_execute::Result<Vec<Value>>) -> Result<Vec<Value>> {
+    let rows = rows.map_err(failure)?;
+    if serde_json::to_writer(&mut SizeBound(0), &rows).is_err() {
+        return Err(ServiceError::Unsupported("Result exceeds 16 MiB".into()));
+    }
+    Ok(rows)
+}
+
 struct SerializedWatch {
     stop: CancellationToken,
     task: tokio::task::JoinHandle<()>,
@@ -453,16 +461,25 @@ impl RuntimeHandle {
     pub fn read_rows(&self, sql: String, params: Vec<Value>) -> Result<Reply<Vec<Value>>> {
         self.read(
             crate::CancellationToken::new(),
+            move |services| async move { bounded(services.executor.execute(sql, params).await) },
+        )
+    }
+
+    pub fn read_display_rows(
+        &self,
+        sql: String,
+        params: Vec<Value>,
+        text_column: &'static str,
+    ) -> Result<Reply<Vec<Value>>> {
+        self.read(
+            crate::CancellationToken::new(),
             move |services| async move {
-                let rows = services
-                    .executor
-                    .execute(sql, params)
-                    .await
-                    .map_err(failure)?;
-                if serde_json::to_writer(&mut SizeBound(0), &rows).is_err() {
-                    return Err(ServiceError::Unsupported("Result exceeds 16 MiB".into()));
-                }
-                Ok(rows)
+                bounded(
+                    services
+                        .executor
+                        .execute_for_display(sql, params, text_column)
+                        .await,
+                )
             },
         )
     }
