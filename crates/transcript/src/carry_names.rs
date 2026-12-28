@@ -154,7 +154,7 @@ struct Turn {
     channel: i64,
     speaker: Option<i64>,
     owner: Option<usize>,
-    said: Vec<(f64, f64)>,
+    said: Vec<(f64, f64, f64)>,
 }
 
 struct Piece {
@@ -417,7 +417,7 @@ fn old_turns(words: &[Speech<'_>], owners: &[Option<usize>], first_name: usize) 
                     && word.start - turn.end <= MAX_PAUSE_MS =>
             {
                 turn.end = turn.end.max(word.end);
-                turn.said.push((word.start, word.end));
+                turn.said.push((word.start, word.end, turn.end));
             }
             _ => turns.push(Turn {
                 start: word.start,
@@ -425,7 +425,7 @@ fn old_turns(words: &[Speech<'_>], owners: &[Option<usize>], first_name: usize) 
                 channel: word.channel,
                 speaker: word.speaker,
                 owner,
-                said: vec![(word.start, word.end)],
+                said: vec![(word.start, word.end, word.end)],
             }),
         }
     }
@@ -462,14 +462,22 @@ fn gather(
             continue;
         }
         crosses_layout |= word.channel != turn.channel;
-        other_voices |= word.channel != turn.channel || turn.speaker.is_some();
-        heard_before |= turn.said.iter().any(|(start, end)| {
-            substantial(
-                word.end.min(*end) - word.start.max(*start),
-                length,
-                end - start,
-            )
-        });
+        other_voices |= word.channel != turn.channel
+            || turn.speaker.is_some()
+            || turn.owner.is_some_and(|owner| names[owner].single_turn);
+        let nearest = turn
+            .said
+            .partition_point(|(_, _, reach)| *reach <= word.start);
+        heard_before |= turn.said[nearest..]
+            .iter()
+            .take_while(|(start, ..)| *start < word.end)
+            .any(|(start, end, _)| {
+                substantial(
+                    word.end.min(*end) - word.start.max(*start),
+                    length,
+                    end - start,
+                )
+            });
         evidence.pieces.push(Piece {
             owner: turn.owner,
             start: word.start.max(turn.start),
@@ -530,6 +538,27 @@ fn resolve<'a>(
     names: &'a [Name],
 ) -> Vec<Option<Carried<'a>>> {
     let mut carried = vec![None; next.len()];
+    let mut voices: HashMap<(i64, i64), Option<Option<&str>>> = HashMap::new();
+    for (word, evidence) in next.iter().zip(evidence.iter()) {
+        if let (Some(speaker), Some(owner)) = (word.speaker, evidence.clear) {
+            let human = owner.map(|owner| names[owner].human_id.as_str());
+            voices
+                .entry((word.channel, speaker))
+                .and_modify(|known| {
+                    if *known != Some(human) {
+                        *known = None;
+                    }
+                })
+                .or_insert(Some(human));
+        }
+    }
+    let one_person = |word: &Speech<'_>| {
+        word.speaker.is_some_and(|speaker| {
+            voices
+                .get(&(word.channel, speaker))
+                .is_some_and(Option::is_some)
+        })
+    };
     let order = in_channel_order(next);
     let mut end = f64::NEG_INFINITY;
     let turns = order.chunk_by(|(_, left), (_, right)| {
@@ -582,17 +611,6 @@ fn resolve<'a>(
         let alone = turn
             .iter()
             .all(|(index, _)| evidence[*index].pieces.iter().all(says));
-        let mostly = |evidence: &Evidence| {
-            let lead: f64 = evidence
-                .pieces
-                .iter()
-                .map(|piece| {
-                    let length = piece.end - piece.start;
-                    if says(piece) { length } else { -length }
-                })
-                .sum();
-            lead > 0.0
-        };
         let length = |word: &Speech<'_>| word.end - word.start;
         let total: f64 = turn.iter().map(|(_, word)| length(word)).sum();
         let backed: f64 = turn
@@ -607,11 +625,11 @@ fn resolve<'a>(
             } else if evidence.crowded {
                 false
             } else if evidence.pieces.is_empty() {
-                word.speaker.is_some()
-                    && alone
-                    && backed >= total * MIN_REFINED_ASSIGNMENT_COVERAGE_RATIO
+                one_person(word) && alone && backed >= total * MIN_REFINED_ASSIGNMENT_COVERAGE_RATIO
             } else {
-                mostly(evidence) && (word.speaker.is_some() || alone)
+                evidence.pieces.iter().all(says)
+                    && (one_person(word)
+                        || (alone && !(evidence.unheard && word.speaker.is_some())))
             };
             if belongs {
                 carried[*index] = Some(Carried {
@@ -991,6 +1009,26 @@ mod tests {
     }
 
     #[test]
+    fn a_word_that_spans_two_people_is_never_given_to_either() {
+        let said = [
+            ("hello", 0, 1_000, REMOTE, Some(0)),
+            ("okay", 1_000, 1_400, REMOTE, Some(1)),
+            ("good", 1_500, 1_900, REMOTE, Some(1)),
+        ];
+        let names = [voice("ana", REMOTE, Some(0)), voice("ben", REMOTE, Some(1))];
+        for start in [850, 550] {
+            let mut next = said;
+            next[0].2 = start;
+            next[1].1 = start;
+            next[1].4 = Some(0);
+            let old = named(transcript("o", &said), &names);
+            let (shown, unmatched, _) = carry(&[old], &transcript("n", &next));
+            assert_eq!(shown, "ana - ben", "{start}");
+            assert_eq!(unmatched, ["ana", "ben"], "{start}");
+        }
+    }
+
+    #[test]
     fn speech_first_heard_in_a_pause_is_not_given_to_the_person_who_paused() {
         let said = |channel, speaker, wait| {
             [
@@ -1018,11 +1056,86 @@ mod tests {
                 carry(std::slice::from_ref(&remote), &transcript("n", &next));
             assert_eq!((names.as_str(), unmatched.len()), (shown, lost), "{next:?}");
         }
-        let (shown, unmatched, _) = carry(
-            &[paused(MIC, None)],
-            &transcript("n", &said(MIC, None, None)),
-        );
+        let next = transcript("n", &said(MIC, None, None));
+        let (shown, unmatched, _) = carry(&[paused(MIC, None)], &next);
         assert_eq!((shown.as_str(), unmatched.len()), ("ana ana ana", 0));
+
+        let [hello, _, there] = said(MIC, None, None);
+        let turn = named(
+            transcript("o", &[hello, there]),
+            &[turn("ana", &["o0", "o1"])],
+        );
+        let (shown, unmatched, _) = carry(&[turn], &next);
+        assert_eq!((shown.as_str(), unmatched.len()), ("ana - ana", 1));
+    }
+
+    #[test]
+    fn a_speaker_number_used_for_two_people_never_names_unclear_speech() {
+        let pause = [
+            ("hello", 0, 400, REMOTE, Some(0)),
+            ("there", 1_200, 1_600, REMOTE, Some(0)),
+            ("good", 5_000, 5_400, REMOTE, Some(1)),
+            ("morning", 5_500, 5_900, REMOTE, Some(1)),
+        ];
+        let crossing = [
+            ("hello", 0, 1_000, REMOTE, Some(0)),
+            ("okay", 1_000, 1_400, REMOTE, Some(1)),
+            ("good", 5_000, 5_400, REMOTE, Some(1)),
+            ("morning", 5_500, 5_900, REMOTE, Some(1)),
+        ];
+        let heard = |mut said: Vec<Said>, speaker| {
+            for word in &mut said {
+                word.4 = Some(0);
+            }
+            for word in said.iter_mut().rev().take(2) {
+                word.4 = Some(speaker);
+            }
+            said
+        };
+        let mut waited = pause.to_vec();
+        waited.insert(1, ("wait", 500, 1_100, REMOTE, Some(0)));
+        let mut early = crossing.to_vec();
+        early[0].2 = 550;
+        early[1].1 = 550;
+        let names = [voice("ana", REMOTE, Some(0)), voice("ben", REMOTE, Some(1))];
+        for (old, next, names, shown, lost) in [
+            (
+                &pause,
+                heard(waited.clone(), 0),
+                &names[..],
+                "ana - ana ben ben",
+                vec!["ana"],
+            ),
+            (
+                &pause,
+                heard(waited.clone(), 0),
+                &names[..1],
+                "ana - ana - -",
+                vec!["ana"],
+            ),
+            (
+                &pause,
+                heard(waited, 1),
+                &names[..],
+                "ana ana ana ben ben",
+                vec![],
+            ),
+            (
+                &crossing,
+                heard(early, 0),
+                &names[..],
+                "ana - ben ben",
+                vec!["ana", "ben"],
+            ),
+        ] {
+            let old = named(transcript("o", old), names);
+            let (names, unmatched, _) = carry(&[old], &transcript("n", &next));
+            assert_eq!(
+                (names.as_str(), unmatched),
+                (shown, lost.into_iter().map(String::from).collect()),
+                "{next:?}"
+            );
+        }
     }
 
     #[test]
