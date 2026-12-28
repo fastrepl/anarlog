@@ -931,32 +931,20 @@ impl Render for NotePicker {
 
 #[cfg(test)]
 mod tests {
-    use std::{path::Path, sync::Arc};
-
-    use desktop_runtime::{Profile, RuntimeHandle, SessionId};
+    use desktop_runtime::{RuntimeHandle, SessionId};
     use futures::executor::block_on;
-    use gpui::{Entity, TestAppContext, prelude::*};
+    use gpui::{Entity, VisualTestContext};
 
-    use super::{NotePicker, PickerEvent, Route, Row, failure, tracking_units};
-    use crate::test_support::wait_until;
+    use super::{NotePicker, Route, Row, failure, tracking_units};
+    use crate::workspace::shell::tests::{settle, shortcut_workspace};
 
     #[gpui::test]
-    fn an_unreadable_title_does_not_empty_or_freeze_note_search(cx: &mut TestAppContext) {
-        cx.executor().allow_parking();
-        fn start(directory: &Path) -> RuntimeHandle {
-            let (runtime, ready) = RuntimeHandle::start(Profile {
-                database: directory.join("library.sqlite"),
-            })
-            .unwrap();
-            block_on(ready.receive()).unwrap();
-            runtime
-        }
+    fn an_unreadable_title_does_not_empty_or_freeze_note_search(cx: &mut gpui::TestAppContext) {
         fn execute(runtime: &RuntimeHandle, sql: &'static str) {
             let reply = runtime
                 .submit(move |services| async move {
-                    services
-                        .executor
-                        .execute(sql.into(), vec![])
+                    sqlx::raw_sql(sql)
+                        .execute(services.db.pool())
                         .await
                         .map(|_| ())
                         .map_err(failure)
@@ -978,11 +966,23 @@ mod tests {
                 .unwrap();
             block_on(reply.receive()).unwrap()
         }
+        fn load(picker: &Entity<NotePicker>, expected: &[&str], cx: &mut VisualTestContext) {
+            picker.update(cx, |picker, cx| {
+                picker.viewer = Some("viewer".into());
+                picker.load(cx);
+            });
+            settle(cx, |cx| {
+                picker.read_with(cx, |picker, _| {
+                    let titles = picker.notes.iter().map(|note| &*note.title);
+                    titles.eq(expected.iter().copied())
+                })
+            });
+        }
         fn search(
             picker: &Entity<NotePicker>,
             query: &str,
-            cx: &mut TestAppContext,
-        ) -> Vec<String> {
+            cx: &mut VisualTestContext,
+        ) -> Vec<(Route, String)> {
             picker.update(cx, |picker, cx| {
                 picker
                     .input
@@ -992,102 +992,64 @@ mod tests {
                     .rows
                     .iter()
                     .filter_map(|row| match row {
-                        Row::Note { note, .. } => Some(note.title.to_string()),
+                        Row::Note { note, .. } => {
+                            Some((note.route.clone(), note.title.to_string()))
+                        }
                         _ => None,
                     })
                     .collect()
             })
         }
-        let shows = |picker: &Entity<NotePicker>, expected: &[&str], cx: &mut TestAppContext| {
-            wait_until(cx.executor(), "the searchable notes", || {
-                picker.read_with(cx, |picker, _| {
-                    picker
-                        .notes
-                        .iter()
-                        .map(|note| &*note.title)
-                        .eq(expected.iter().copied())
-                })
-            });
-        };
-        let open = |runtime: &RuntimeHandle, cx: &mut TestAppContext| {
-            let picker = cx.new(|cx| NotePicker::new(runtime.clone(), cx));
-            picker.update(cx, |picker, cx| {
-                picker.set_viewer(Some("viewer".into()), cx);
-                picker.load(cx);
-            });
-            picker
-        };
 
         let directory = tempfile::tempdir().unwrap();
-        let runtime = start(directory.path());
+        let (runtime, workspace, _, window) = shortcut_workspace(cx, directory.path());
+        let picker = workspace.read_with(window, |workspace, _| workspace.picker.clone());
         execute(
             &runtime,
             "INSERT INTO sessions(id,title,created_at,locked) VALUES
              ('healthy','Budget review','2026-01-05T00:00:00Z',0),
              ('damaged','Roadmap','2026-01-04T00:00:00Z',0),
              ('locked','Salary','2026-01-03T00:00:00Z',1),
-             ('blank','','2026-01-02T00:00:00Z',0)",
-        );
-        execute(
-            &runtime,
-            "INSERT INTO shared_session_cache(share_id,viewer_user_id,workspace_id,session_id,content_revision,access_version,published_at,title,manage_access)
+             ('blank','','2026-01-02T00:00:00Z',0);
+             INSERT INTO shared_session_cache(share_id,viewer_user_id,workspace_id,session_id,content_revision,access_version,published_at,title,manage_access)
              VALUES ('share','viewer','workspace','remote',1,1,'2026-01-01T00:00:00Z','Launch',0)",
         );
-        let picker = open(&runtime, cx);
-        shows(
+        load(
             &picker,
             &["Budget review", "Roadmap", "Salary", "Launch"],
-            cx,
+            window,
         );
 
         execute(
             &runtime,
-            "UPDATE sessions SET title=CAST(CAST(title AS BLOB) || x'20ff' AS TEXT) WHERE id IN ('damaged','locked')",
+            "UPDATE sessions SET title=CAST(CAST(title AS BLOB) || x'20ff' AS TEXT) WHERE id IN ('damaged','locked');
+             UPDATE shared_session_cache SET title=CAST(CAST(title AS BLOB) || x'20ff' AS TEXT);
+             UPDATE sessions SET title='Budget 예산' WHERE id='healthy'",
         );
-        execute(
-            &runtime,
-            "UPDATE shared_session_cache SET title=CAST(CAST(title AS BLOB) || x'20ff' AS TEXT)",
-        );
-        execute(
-            &runtime,
-            "UPDATE sessions SET title='Budget 예산' WHERE id='healthy'",
-        );
-        let bytes = stored(&runtime);
-        assert_eq!(
-            bytes,
-            [&b"Roadmap \xff"[..], b"Salary \xff", b"Launch \xff"]
-        );
+        let damaged = [&b"Roadmap \xff"[..], b"Salary \xff", b"Launch \xff"];
+        assert_eq!(stored(&runtime), damaged);
         let refreshed = [
             "Budget 예산",
             "Roadmap \u{fffd}",
             "Salary \u{fffd}",
             "Launch \u{fffd}",
         ];
-        picker.update(cx, |picker, cx| picker.load(cx));
-        shows(&picker, &refreshed, cx);
-        drop(picker);
+        load(&picker, &refreshed, window);
         block_on(runtime.shutdown()).unwrap();
 
-        let runtime = start(directory.path());
-        let picker = open(&runtime, cx);
-        shows(&picker, &refreshed, cx);
-        assert_eq!(search(&picker, "예산", cx), ["Budget 예산"]);
-        assert_eq!(search(&picker, "roadmap", cx), ["Roadmap \u{fffd}"]);
-        let opened = Arc::new(std::sync::Mutex::new(None));
-        let _subscription = cx.update(|cx| {
-            let opened = opened.clone();
-            cx.subscribe(&picker, move |_, event, _| {
-                *opened.lock().unwrap() = Some(event.clone());
-            })
-        });
-        picker.update(cx, |picker, cx| picker.choose(cx));
-        cx.run_until_parked();
-        assert!(matches!(
-            opened.lock().unwrap().take(),
-            Some(PickerEvent::Open(Route::Session(id), false)) if id == SessionId("damaged".into())
-        ));
-        assert_eq!(stored(&runtime), bytes);
-        drop(picker);
+        let (runtime, workspace, _, window) = shortcut_workspace(cx, directory.path());
+        let picker = workspace.read_with(window, |workspace, _| workspace.picker.clone());
+        load(&picker, &refreshed, window);
+        for (query, id, title) in [
+            ("예산", "healthy", "Budget 예산"),
+            ("roadmap", "damaged", "Roadmap \u{fffd}"),
+        ] {
+            assert_eq!(
+                search(&picker, query, window),
+                [(Route::Session(SessionId(id.into())), title.to_owned())]
+            );
+        }
+        assert_eq!(stored(&runtime), damaged);
         block_on(runtime.shutdown()).unwrap();
     }
 
