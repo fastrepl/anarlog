@@ -140,6 +140,7 @@ struct Place {
     id: Arc<str>,
     path: Arc<str>,
     listed: bool,
+    detached: bool,
 }
 
 impl Place {
@@ -147,12 +148,22 @@ impl Place {
         if let Some(path) = library.path(&self.id) {
             self.path = path;
             self.listed = true;
+            self.detached = false;
             return true;
         }
         !self.listed && library.paths.contains(&self.path)
     }
 
-    fn replaced(&self, library: &Library, claims: &folders::Claims) -> bool {
+    fn replaced(&self, library: &Library, claims: &folders::Claims, moving: Option<&Move>) -> bool {
+        if self.detached {
+            return true;
+        }
+        if moving.is_some_and(|moving| {
+            self.listed
+                || ((moving.renamed.is_some() || moving.list_is_older) && moving.covers(self))
+        }) {
+            return false;
+        }
         match library.ids.get(&self.path) {
             Some(id) => *id != self.id,
             None => !self.listed && claims.get(&self.path).is_some_and(|id| *id != self.id),
@@ -171,6 +182,7 @@ struct Move {
     folder: Place,
     renamed: Option<Arc<str>>,
     skipped_list: bool,
+    list_is_older: bool,
 }
 
 impl Move {
@@ -241,6 +253,7 @@ impl Editor {
             id: self.id.as_ref().unwrap_or(&self.claim).clone(),
             path: self.path.clone(),
             listed: self.id.is_some(),
+            detached: false,
         }
     }
 }
@@ -778,7 +791,7 @@ impl FoldersView {
         self.follow_route(cx);
         if self.editor.as_ref().is_some_and(|editor| {
             !self.library.paths.contains(&editor.path)
-                || editor.place().replaced(&self.library, &self.claims)
+                || editor.place().replaced(&self.library, &self.claims, None)
                 || (editor.id.is_some() && !self.library.ids.contains_key(&editor.path))
         }) {
             if self.editor.as_ref().is_some_and(|editor| {
@@ -818,9 +831,11 @@ impl FoldersView {
 
     fn forget_missing_folders(&mut self) {
         let (library, claims, moving) = (&self.library, &self.claims, self.moving.as_ref());
-        let replaced = |folder: &Place| moving.is_none() && folder.replaced(library, claims);
+        let replaced = |folder: &Place| folder.replaced(library, claims, moving);
         let keep = |folder: &mut Place| {
-            folder.follow(library) || moving.is_some_and(|moving| moving.covers(folder))
+            let kept = folder.follow(library) || moving.is_some_and(|moving| moving.covers(folder));
+            folder.detached = replaced(folder);
+            kept
         };
         self.icon_choices.retain_mut(|choice| {
             keep(&mut choice.folder)
@@ -845,11 +860,7 @@ impl FoldersView {
     }
 
     fn is_replaced(&self, folder: &Place) -> bool {
-        folder.replaced(&self.library, &self.claims)
-            && self
-                .moving
-                .as_ref()
-                .is_none_or(|moving| !folder.listed && !moving.covers(folder))
+        folder.replaced(&self.library, &self.claims, self.moving.as_ref())
     }
 
     pub fn suspend(&mut self, cx: &mut Context<Self>) {
@@ -976,6 +987,7 @@ impl FoldersView {
                         .unwrap_or_else(new_claim),
                     path: path.into(),
                     listed: id.is_some(),
+                    detached: false,
                 }
             })
     }
@@ -1361,13 +1373,14 @@ impl FoldersView {
         self.busy = true;
         self.attempts += 1;
         let attempt = self.attempts;
+        let list_is_older = self.moving.is_some();
         self.moving = Some(Move {
             attempt,
             folder: folder.clone(),
             renamed: None,
             skipped_list: false,
+            list_is_older,
         });
-        let claims = self.claims.clone();
         let reply = folders::rename(
             &self.runtime,
             self.target(&folder),
@@ -1404,9 +1417,8 @@ impl FoldersView {
                         for place in places.filter(|place| {
                             !place.listed && folders::is_in_folder(&place.path, &path)
                         }) {
-                            let claimed = claims.get(&place.path) == Some(&place.id);
                             place.path = format!("{renamed}{}", &place.path[path.len()..]).into();
-                            if claimed {
+                            if !place.detached {
                                 this.claims.insert(place.path.clone(), place.id.clone());
                             }
                         }
@@ -1415,8 +1427,9 @@ impl FoldersView {
                             folder,
                             renamed: Some(renamed.clone()),
                             skipped_list: false,
+                            list_is_older,
                         })
-                        .filter(|moving| moving.awaits(&this.library));
+                        .filter(|moving| list_is_older || moving.awaits(&this.library));
                         if this.moving.is_some() {
                             this.list_renamed(attempt, cx);
                         }
@@ -1481,6 +1494,7 @@ impl FoldersView {
     }
 
     fn save_context(&mut self, mut folder: Place, text: Arc<str>, cx: &mut Context<Self>) {
+        folder.detached = self.is_replaced(&folder);
         if self.is_known(&mut folder) {
             self.unsaved_context.retain(|(other, _)| *other != folder);
             self.unsaved_context.push((folder.clone(), text.clone()));
@@ -4502,9 +4516,13 @@ mod tests {
             view.select("Inbox".into(), cx);
             rename_open_folder(view, "Mail", cx);
         });
-        settle(window, &runtime, &view, "the new name", |view| {
-            &*view.editor.as_ref().unwrap().path == "Mail"
-        });
+        copy(window, "Inbox/Sub");
+        let (release, hold) = hold_queue(&runtime);
+        window.run_until_parked();
+        assert!(view.read_with(window, |view, _| view.moving.is_some()));
+        copy(window, "Mail/Sub");
+        release.send(()).unwrap();
+        block_on(hold.receive()).unwrap();
         let listed = folders::decode_library(&run_sql(&runtime, folders::LIBRARY_SQL));
         view.update(window, |view, cx| {
             view.apply_library(listed, cx);
@@ -4517,6 +4535,55 @@ mod tests {
             "SELECT path FROM folders WHERE instructions = 'Old context'",
         );
         assert!(saved.is_empty());
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn context_follows_two_renames_answered_before_the_list_updates(cx: &mut gpui::TestAppContext) {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, _) = open_clients(cx, &directory);
+        for sql in [
+            "INSERT INTO folder_attachments (id, folder_path, filename)
+             VALUES ('memo', 'Clients/Sub', 'Memo.pdf')",
+            "CREATE TRIGGER refuse BEFORE INSERT ON folders
+             BEGIN SELECT RAISE(ABORT, 'refused'); END",
+        ] {
+            run_sql(&runtime, sql);
+        }
+        let view = open_unwatched(cx, &runtime, "Clients/Sub");
+        view.update(cx, |view, cx| {
+            save_typed_context(view, "Sub context", cx);
+            view.select("Clients".into(), cx);
+        });
+        block_on(runtime.flush().unwrap().receive()).unwrap();
+        cx.run_until_parked();
+        run_sql(&runtime, "DROP TRIGGER refuse");
+        let rename = |cx: &mut gpui::TestAppContext, name: &str| {
+            view.update(cx, |view, cx| rename_open_folder(view, name, cx));
+        };
+        rename(cx, "Customers");
+        let (release, first) = hold_queue(&runtime);
+        cx.run_until_parked();
+        rename(cx, "Partners");
+        release.send(()).unwrap();
+        block_on(first.receive()).unwrap();
+        let (release, second) = hold_queue(&runtime);
+        cx.run_until_parked();
+        let kept = |view: &FoldersView| {
+            assert_eq!(
+                failures(view),
+                [("Partners/Sub".to_owned(), "Context".to_owned())]
+            );
+            assert_eq!(&*view.unsaved_context[0].1, "Sub context");
+            assert!(!view.is_replaced(&view.unsaved_context[0].0));
+        };
+        view.read_with(cx, |view, _| kept(view));
+        release.send(()).unwrap();
+        block_on(second.receive()).unwrap();
+        settle(cx, &runtime, &view, "the last name", |view| {
+            view.library.ids.contains_key("Partners") && view.moving.is_none()
+        });
+        view.read_with(cx, |view, _| kept(view));
         block_on(runtime.shutdown()).unwrap();
     }
 
