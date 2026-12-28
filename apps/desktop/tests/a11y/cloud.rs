@@ -58,7 +58,7 @@ impl CloudHost for NoHost {
     }
 }
 
-fn signed_in(runtime: &RuntimeHandle, url: &str, user: &str) -> CloudServices {
+pub fn signed_in(runtime: &RuntimeHandle, url: &str, user: &str) -> CloudServices {
     let session = serde_json::json!({
         "access_token": "fixture-token",
         "refresh_token": "fixture-refresh",
