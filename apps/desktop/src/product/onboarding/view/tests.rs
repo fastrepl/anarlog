@@ -559,3 +559,59 @@ fn the_next_step_scrolls_to_the_top_of_a_short_window() {
 
     futures::executor::block_on(runtime.shutdown()).unwrap();
 }
+
+#[test]
+fn onboarding_still_opens_the_app_after_signing_in() {
+    use crate::product::{LaneContext, ProductPane, ProductRoute};
+
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("library.sqlite"),
+    })
+    .unwrap();
+    futures::executor::block_on(ready.receive()).unwrap();
+    let context = LaneContext {
+        runtime: runtime.clone(),
+    };
+    let window = TestA11yWindow::open(
+        size(px(910.), px(600.)),
+        |cx| {
+            cx.set_global(crate::i18n::LocaleState::default());
+            cx.set_global(OnboardingPreview::default());
+        },
+        move |window, cx| {
+            ProductPane::with_services(
+                context,
+                ProductRoute::Onboarding,
+                Arc::new(crate::product::services::UnavailableServices),
+                None,
+                Scope::default(),
+                window,
+                cx,
+            )
+        },
+    );
+    let (opened, opens) = mpsc::channel();
+    let _subscription = window.update_view(|_, _, cx| {
+        cx.subscribe(&cx.entity(), move |_, _, event: &ProductEvent, _| {
+            if let ProductEvent::OpenSession(session) = event {
+                opened.send(session.0.clone()).unwrap();
+            }
+        })
+    });
+    window.update_view(|pane, _, cx| {
+        pane.set_scope(
+            Scope {
+                account_id: Some("ada".into()),
+                ..Scope::default()
+            },
+            cx,
+        );
+        pane.onboarding.clone().unwrap().update(cx, |_, cx| {
+            cx.emit(ProductEvent::OpenSession("welcome".to_owned().into()))
+        });
+    });
+    assert_eq!(&*opens.try_recv().unwrap(), "welcome");
+
+    futures::executor::block_on(runtime.shutdown()).unwrap();
+}
