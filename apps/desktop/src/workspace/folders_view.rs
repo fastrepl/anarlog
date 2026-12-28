@@ -709,18 +709,15 @@ impl FoldersView {
     fn apply_library(&mut self, library: Library, cx: &mut Context<Self>) {
         self.library = Arc::new(library);
         let library = &self.library;
+        let renaming = self.busy;
+        let keep = |folder: &mut Place| folder.follow(library) || (renaming && folder.id.is_none());
         self.icon_choices.retain_mut(|choice| {
-            choice.folder.follow(library)
+            keep(&mut choice.folder)
                 && (!choice.saved || library.icon(&choice.folder.path) != choice.icon)
         });
-        self.problems.retain_mut(|problem| {
-            problem
-                .folder
-                .as_mut()
-                .is_none_or(|folder| folder.follow(library))
-        });
-        self.unsaved_context
-            .retain_mut(|(folder, _)| folder.follow(library));
+        self.problems
+            .retain_mut(|problem| problem.folder.as_mut().is_none_or(keep));
+        self.unsaved_context.retain_mut(|(folder, _)| keep(folder));
         if let Some(editor) = self.editor.as_mut().filter(|editor| editor.id.is_none()) {
             editor.id = library.ids.get(&editor.path).cloned();
         }
@@ -1058,26 +1055,44 @@ impl FoldersView {
         let reply = folders::materials(&self.runtime, path);
         self.run(
             reply,
-            move |this, materials, _| {
+            move |this, materials, cx| {
                 if this.materials_read != read {
                     return;
                 }
                 let Some(folder) = this.editor_at(generation).map(|editor| editor.place()) else {
                     return;
                 };
-                let listed = this.settle(Some(folder.clone()), Action::LoadMaterials, materials);
+                let listed = this.settle(Some(folder), Action::LoadMaterials, materials);
                 if let Some((editor, materials)) = this.editor_at(generation).zip(listed) {
-                    editor.materials = materials.clone();
-                    this.problems.retain(|problem| {
-                        problem.folder.as_ref() != Some(&folder)
-                            || match &problem.action {
-                                Action::RemoveFile { id, .. } => {
-                                    !folders::is_removed(&materials, id)
-                                }
-                                _ => true,
-                            }
-                    });
+                    editor.materials = materials;
+                    this.forget_removed(cx);
                 }
+            },
+            cx,
+        );
+    }
+
+    fn forget_removed(&mut self, cx: &mut Context<Self>) {
+        let failed = self
+            .problems
+            .iter()
+            .filter_map(|problem| match &problem.action {
+                Action::RemoveFile { id, .. } => Some(id.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        if failed.is_empty() {
+            return;
+        }
+        let reply = folders::live_materials(&self.runtime, failed.clone());
+        self.run(
+            reply,
+            move |this, live, _| {
+                let Ok(live) = live else { return };
+                this.problems.retain(|problem| match &problem.action {
+                    Action::RemoveFile { id, .. } => !failed.contains(id) || live.contains(id),
+                    _ => true,
+                });
             },
             cx,
         );
@@ -1107,7 +1122,7 @@ impl FoldersView {
     ) -> Option<T> {
         let listed = folder
             .as_mut()
-            .is_none_or(|folder| folder.follow(&self.library));
+            .is_none_or(|folder| folder.follow(&self.library) || folder.id.is_none());
         self.problems
             .retain(|problem| problem.folder != folder || problem.action != action);
         let error = match result {
@@ -1297,7 +1312,7 @@ impl FoldersView {
 
     fn save_context(&mut self, folder: Place, text: Arc<str>, cx: &mut Context<Self>) {
         let mut kept = folder.clone();
-        if kept.follow(&self.library) {
+        if kept.follow(&self.library) || kept.id.is_none() {
             self.unsaved_context.retain(|(other, _)| *other != kept);
             self.unsaved_context.push((kept, text.clone()));
         }
@@ -1409,9 +1424,13 @@ impl FoldersView {
         cx.spawn_in(window, async move |this, cx| {
             let mut result = async { reply?.receive().await }.await;
             if result.is_err() {
-                let listed =
-                    async { folders::materials(&runtime, path.clone())?.receive().await }.await;
-                if listed.is_ok_and(|listed| folders::is_removed(&listed, &id)) {
+                let live = async {
+                    folders::live_materials(&runtime, vec![id.clone()])?
+                        .receive()
+                        .await
+                }
+                .await;
+                if live.is_ok_and(|live| live.is_empty()) {
                     result = Ok(());
                 }
             }
@@ -4073,8 +4092,121 @@ mod tests {
         block_on(runtime.shutdown()).unwrap();
     }
 
+    fn rename_open_folder(view: &mut FoldersView, name: &str, cx: &mut Context<FoldersView>) {
+        let input = view.editor.as_ref().unwrap().name.clone();
+        input.update(cx, |input, cx| input.set_text(name.into(), cx));
+        view.commit_name(cx);
+    }
+
+    fn open_unwatched(
+        cx: &mut gpui::TestAppContext,
+        runtime: &RuntimeHandle,
+        path: &str,
+    ) -> Entity<FoldersView> {
+        let listed = folders::decode_library(&run_sql(runtime, folders::LIBRARY_SQL));
+        let view = cx.new(|cx| FoldersView::new(runtime.clone(), cx));
+        view.update(cx, |view, cx| {
+            view.apply_library(listed, cx);
+            view.select(path.into(), cx);
+        });
+        block_on(runtime.flush().unwrap().receive()).unwrap();
+        cx.run_until_parked();
+        view
+    }
+
+    const INFERRED: &str = "INSERT INTO folder_attachments (id, folder_path, filename)
+         VALUES ('memo', 'Inbox', 'Memo.pdf')";
+    const REFUSE_CONTEXT: &str = "CREATE TRIGGER refuse BEFORE UPDATE OF instructions ON folders
+         BEGIN SELECT RAISE(ABORT, 'refused'); END";
+
     #[gpui::test]
     fn renaming_a_folder_known_only_from_its_files_keeps_unsaved_context(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, _) = open_clients(cx, &directory);
+        for listed_first in [false, true] {
+            run_sql(&runtime, INFERRED);
+            run_sql(&runtime, REFUSE_CONTEXT);
+            let view = open_unwatched(cx, &runtime, "Inbox");
+            view.update(cx, |view, cx| {
+                assert!(view.editor.as_ref().unwrap().id.is_none());
+                save_typed_context(view, "Inbox context", cx);
+                rename_open_folder(view, "Mail", cx);
+            });
+            block_on(runtime.flush().unwrap().receive()).unwrap();
+            if !listed_first {
+                cx.run_until_parked();
+            }
+            let listed = folders::decode_library(&run_sql(&runtime, folders::LIBRARY_SQL));
+            assert!(listed.ids.contains_key("Mail"));
+            view.update(cx, |view, cx| view.apply_library(listed, cx));
+            cx.run_until_parked();
+            view.update(cx, |view, _| {
+                assert_eq!(
+                    view.unsaved(&view.place("Mail")).as_deref(),
+                    Some("Inbox context"),
+                    "listed first: {listed_first}"
+                );
+                assert_eq!(failures(view), [("Mail".to_owned(), "Context".to_owned())]);
+            });
+            for sql in [
+                "DROP TRIGGER refuse",
+                "DELETE FROM folder_attachments",
+                "DELETE FROM folders WHERE path = 'Mail'",
+            ] {
+                run_sql(&runtime, sql);
+            }
+        }
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn context_refused_before_a_new_name_is_listed_is_kept(cx: &mut gpui::TestAppContext) {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, _) = open_clients(cx, &directory);
+        run_sql(&runtime, INFERRED);
+        let view = open_unwatched(cx, &runtime, "Inbox");
+        view.update(cx, |view, cx| rename_open_folder(view, "Mail", cx));
+        settle(cx, &runtime, &view, "the new name", |view| {
+            &*view.editor.as_ref().unwrap().path == "Mail"
+        });
+        let listed = folders::decode_library(&run_sql(&runtime, folders::LIBRARY_SQL));
+        let (release, hold) = hold_queue(&runtime);
+        let waiting = fill_queue(&runtime);
+        view.update(cx, |view, cx| save_typed_context(view, "Mail context", cx));
+        cx.run_until_parked();
+        let kept = |view: &FoldersView| {
+            assert_eq!(
+                view.unsaved(&view.place("Mail")).as_deref(),
+                Some("Mail context")
+            );
+            assert_eq!(failures(view), [("Mail".to_owned(), "Context".to_owned())]);
+        };
+        view.update(cx, |view, cx| {
+            kept(view);
+            view.apply_library(listed, cx);
+            kept(view);
+        });
+        release.send(()).unwrap();
+        block_on(hold.receive()).unwrap();
+        for reply in waiting {
+            block_on(reply.receive()).unwrap();
+        }
+        view.update(cx, |view, cx| view.commit_instructions(cx));
+        settle(cx, &runtime, &view, "the context is saved", |view| {
+            view.problems.is_empty()
+        });
+        let saved = run_sql(
+            &runtime,
+            "SELECT instructions FROM folders WHERE path = 'Mail'",
+        );
+        assert_eq!(saved[0]["instructions"], "Mail context");
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_file_whose_folder_was_renamed_elsewhere_is_not_reported_as_removed(
         cx: &mut gpui::TestAppContext,
     ) {
         let directory = tempfile::tempdir().unwrap();
@@ -4082,34 +4214,58 @@ mod tests {
         run_sql(
             &runtime,
             "INSERT INTO folder_attachments (id, folder_path, filename)
-             VALUES ('memo', 'Inbox', 'Memo.pdf')",
+             VALUES ('brief', 'Clients', 'Brief.pdf')",
         );
-        run_sql(
-            &runtime,
-            "CREATE TRIGGER refuse BEFORE UPDATE OF instructions ON folders
-             BEGIN SELECT RAISE(ABORT, 'refused'); END",
-        );
-        let listed = || folders::decode_library(&run_sql(&runtime, folders::LIBRARY_SQL));
+        let listed = folders::decode_library(&run_sql(&runtime, folders::LIBRARY_SQL));
+        let cx = cx.add_empty_window();
         let view = cx.new(|cx| FoldersView::new(runtime.clone(), cx));
         view.update(cx, |view, cx| {
-            view.apply_library(listed(), cx);
-            view.select("Inbox".into(), cx);
-            assert!(view.editor.as_ref().unwrap().id.is_none());
-            save_typed_context(view, "Inbox context", cx);
-            let name = view.editor.as_ref().unwrap().name.clone();
-            name.update(cx, |input, cx| input.set_text("Mail".into(), cx));
-            view.commit_name(cx);
+            view.apply_library(listed, cx);
+            view.select("Clients".into(), cx);
         });
-        settle(cx, &runtime, &view, "the new name", |view| {
-            &*view.editor.as_ref().unwrap().path == "Mail"
+        settle(cx, &runtime, &view, "the file", |view| {
+            !view.editor.as_ref().unwrap().materials.is_empty()
         });
+        block_on(
+            folders::rename(&runtime, "Clients".into(), "Customers".into(), None)
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        view.update_in(cx, |view, window, cx| {
+            let brief = view.editor.as_ref().unwrap().materials[0].clone();
+            view.remove_material(brief, cx.focus_handle(), window, cx);
+        });
+        settle(cx, &runtime, &view, "the removal is answered", |view| {
+            !view.busy
+        });
+        block_on(runtime.flush().unwrap().receive()).unwrap();
+        cx.run_until_parked();
+        let failed = |folder: &str| [(folder.to_owned(), "Remove Brief.pdf".to_owned())];
+        assert_eq!(
+            view.read_with(cx, |view, _| failures(view)),
+            failed("Clients")
+        );
+        let listed = folders::decode_library(&run_sql(&runtime, folders::LIBRARY_SQL));
+        view.update(cx, |view, cx| view.apply_library(listed, cx));
+        block_on(runtime.flush().unwrap().receive()).unwrap();
+        cx.run_until_parked();
+        assert_eq!(
+            view.read_with(cx, |view, _| failures(view)),
+            failed("Customers")
+        );
+
+        run_sql(
+            &runtime,
+            "UPDATE folder_attachments SET deleted_at = '2026-12-08T00:00:00Z' WHERE id = 'brief'",
+        );
         view.update(cx, |view, cx| {
-            view.apply_library(listed(), cx);
-            assert_eq!(
-                view.unsaved(&view.place("Mail")).as_deref(),
-                Some("Inbox context")
-            );
-            assert_eq!(failures(view), [("Mail".to_owned(), "Context".to_owned())]);
+            view.select("Customers".into(), cx);
+            let editor = view.editor.as_ref().unwrap();
+            view.refresh_materials(editor.path.clone(), editor.generation, cx);
+        });
+        settle(cx, &runtime, &view, "a removal elsewhere", |view| {
+            view.problems.is_empty()
         });
         block_on(runtime.shutdown()).unwrap();
     }

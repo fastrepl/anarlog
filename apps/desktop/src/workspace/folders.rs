@@ -74,16 +74,29 @@ pub enum MaterialCommand {
     Remove(Arc<str>),
 }
 
-const MATERIAL_PAGE: usize = 100;
-
-pub fn is_removed(listed: &[Material], id: &str) -> bool {
-    listed.len() < MATERIAL_PAGE && listed.iter().all(|material| &*material.id != id)
-}
-
 pub fn materials(runtime: &RuntimeHandle, folder: Arc<str>) -> Result<Reply<Vec<Material>>> {
     runtime.read(CancellationToken::new(),move |services| async move {
-        let rows=services.executor.execute("SELECT id,filename FROM folder_attachments WHERE folder_path=? AND deleted_at IS NULL ORDER BY filename,id LIMIT ?".into(),vec![json!(folder),json!(MATERIAL_PAGE)]).await.map_err(failure)?;
+        let rows=services.executor.execute("SELECT id,filename FROM folder_attachments WHERE folder_path=? AND deleted_at IS NULL ORDER BY filename,id LIMIT 100".into(),vec![json!(folder)]).await.map_err(failure)?;
         Ok(rows.iter().filter_map(|row| Some(Material{id:row["id"].as_str()?.into(),name:row["filename"].as_str()?.into()})).collect())
+    })
+}
+
+pub fn live_materials(runtime: &RuntimeHandle, ids: Vec<Arc<str>>) -> Result<Reply<Vec<Arc<str>>>> {
+    runtime.read(CancellationToken::new(), move |services| async move {
+        let rows = services
+            .executor
+            .execute(
+                "SELECT id FROM folder_attachments
+                 WHERE deleted_at IS NULL AND id IN (SELECT value FROM json_each(?))"
+                    .into(),
+                vec![json!(json!(ids).to_string())],
+            )
+            .await
+            .map_err(failure)?;
+        Ok(rows
+            .iter()
+            .filter_map(|row| row["id"].as_str().map(Arc::from))
+            .collect())
     })
 }
 
