@@ -1198,7 +1198,7 @@ impl ApplicationView {
     }
 
     pub(super) fn resume_writers(&mut self, cx: &mut Context<Self>) {
-        self.writers_paused = false;
+        self.writers_paused &= self.drained;
         self.activities_frozen = None;
         self.sync_input_blocked(cx);
         if self.closing || self.drained || self.shutdown_begun() {

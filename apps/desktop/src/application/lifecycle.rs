@@ -3157,6 +3157,18 @@ mod tests {
             assert!(!message.contains("ApplicationState"), "{message}");
             assert!(!crate::application::toasts::can_dismiss("quit", cx));
         });
+        cx.update(|cx| {
+            fixture
+                .app_entity
+                .update(cx, |app, cx| app.resume_writers(cx));
+            assert!(
+                cx.update_window(fixture.main_window, |_, window, cx| {
+                    crate::ui::a11y::is_window_input_blocked(window, cx)
+                })
+                .unwrap(),
+                "a closed library must not accept input again"
+            );
+        });
 
         let notes = |cx: &mut gpui::TestAppContext| {
             cx.read(|cx| {
