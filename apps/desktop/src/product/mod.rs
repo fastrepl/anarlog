@@ -2009,7 +2009,7 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
-    struct LapsedCloud(RuntimeHandle);
+    struct LapsedCloud(RuntimeHandle, cloud::calls::SyncState);
 
     impl cloud::calls::CloudCalls for LapsedCloud {
         fn rpc(
@@ -2064,7 +2064,8 @@ mod tests {
             &self,
         ) -> futures::future::BoxFuture<'static, desktop_runtime::Result<cloud::calls::SyncState>>
         {
-            Box::pin(async { Ok(cloud::calls::SyncState::default()) })
+            let state = self.1.clone();
+            Box::pin(async { Ok(state) })
         }
         fn sync(
             &self,
@@ -2135,7 +2136,7 @@ mod tests {
             .unwrap()
         };
         home(true);
-        let cloud = LapsedCloud(runtime.clone());
+        let cloud = LapsedCloud(runtime.clone(), Default::default());
         let pane_runtime = runtime.clone();
         let window = TestA11yWindow::open(
             gpui::size(px(900.), px(1600.)),
@@ -2260,7 +2261,7 @@ mod tests {
         })
         .unwrap();
         futures::executor::block_on(ready.receive()).unwrap();
-        let cloud = LapsedCloud(runtime.clone());
+        let cloud = LapsedCloud(runtime.clone(), Default::default());
         let pane_runtime = runtime.clone();
         let window = TestA11yWindow::open(
             gpui::size(px(427.), px(900.)),
@@ -2319,6 +2320,85 @@ mod tests {
     }
 
     #[test]
+    fn narrow_sync_settings_keep_the_recovery_action_in_view_during_device_approval() {
+        use crate::{i18n, test_support::block_until, ui::a11y::TestA11yWindow};
+        use gpui::Role;
+
+        let label = i18n::t_for("de", "Use recovery key instead");
+        for block in [
+            cloud::calls::SyncBlock::ApprovalPending,
+            cloud::calls::SyncBlock::ApprovalDenied,
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let (runtime, ready) = RuntimeHandle::start(Profile {
+                database: directory.path().join("library.sqlite"),
+            })
+            .unwrap();
+            futures::executor::block_on(ready.receive()).unwrap();
+            let cloud = LapsedCloud(
+                runtime.clone(),
+                cloud::calls::SyncState {
+                    enabled: true,
+                    block: Some(block.clone()),
+                    ..Default::default()
+                },
+            );
+            let pane_runtime = runtime.clone();
+            let window = TestA11yWindow::open(
+                gpui::size(px(500.), px(900.)),
+                move |cx| {
+                    cx.set_global(i18n::LocaleState::new("de"));
+                    cx.set_global(cloud::calls::AccountCloud(Arc::new(cloud)));
+                    account::set(
+                        account::Account {
+                            user: Some(account::User {
+                                id: "synthetic-user".into(),
+                                email: Some("alex@example.com".into()),
+                                created_at: None,
+                            }),
+                            claims: Some(account::Claims {
+                                entitlements: vec!["hyprnote_pro".into()],
+                                ..account::Claims::default()
+                            }),
+                            workspaces: Some(Arc::from([])),
+                            ..account::Account::default()
+                        },
+                        cx,
+                    );
+                },
+                move |window, cx| {
+                    ProductPane::new(
+                        LaneContext {
+                            runtime: pane_runtime,
+                        },
+                        ProductRoute::CloudSync,
+                        window,
+                        cx,
+                    )
+                },
+            );
+            let button = || {
+                window
+                    .draw_tree()
+                    .try_find(Role::Button, &label)
+                    .map(|node| (node.id, node.raw().bounds().unwrap()))
+            };
+            block_until("the recovery action", || button().is_some());
+            let (id, bounds) = button().unwrap();
+            assert!(
+                bounds.x1 <= 485.,
+                "{block:?} puts the recovery action's edge at {}",
+                bounds.x1
+            );
+            window.press(id);
+            block_until("the recovery dialog", || {
+                !window.draw_tree().root().items(Role::Dialog).is_empty()
+            });
+            futures::executor::block_on(runtime.shutdown()).unwrap();
+        }
+    }
+
+    #[test]
     fn signed_in_sync_settings_are_tagged_with_the_language_they_are_shown_in() {
         use crate::{i18n, test_support::block_until, ui::a11y::TestA11yWindow};
         use gpui::Role;
@@ -2342,7 +2422,7 @@ mod tests {
                 .receive(),
         )
         .unwrap();
-        let cloud = LapsedCloud(runtime.clone());
+        let cloud = LapsedCloud(runtime.clone(), Default::default());
         let pane_runtime = runtime.clone();
         let window = TestA11yWindow::open(
             gpui::size(px(900.), px(1600.)),
