@@ -249,10 +249,12 @@ impl NoteWindow {
         lock: Option<EditorReadOnlyReason>,
         cx: &mut Context<Self>,
     ) -> BoxFuture<'static, Result<()>> {
+        let busy =
+            self.note.read(cx).has_unsaved_title(cx) || self.note.read(cx).is_versions_busy();
         if let Some(reason) = lock {
             self.lock_read_only(reason, cx);
         }
-        if self.note.read(cx).has_unsaved_title(cx) || self.note.read(cx).is_versions_busy() {
+        if busy {
             return Box::pin(async { Err(ServiceError::Busy) });
         }
         let mut flushes = self
