@@ -143,6 +143,25 @@ fn long_labels_keep_automation_actions_inside_the_narrowest_window() {
 }
 
 #[test]
+fn the_automations_title_keeps_its_words_whole_in_the_narrowest_window() {
+    use desktop_gpui::i18n;
+
+    let app = Harness::start();
+    app.open(Route::Automations);
+    for (locale, width, height) in [("en", 500., 34.), ("de", 500., 28.), ("de", 1280., 34.)] {
+        app.app.update(|cx| i18n::set_locale(locale, cx));
+        resize(&app, width, 800.);
+        let title = app
+            .tree()
+            .find(Role::Heading, &i18n::t_for(locale, "Automations"))
+            .raw()
+            .bounds()
+            .unwrap();
+        assert_eq!(title.height(), height, "{locale} at {width}: {title:?}");
+    }
+}
+
+#[test]
 fn the_sidebar_toggle_stays_put_as_the_sidebar_opens_and_closes() {
     let app = Harness::start();
     let bounds = |name| {

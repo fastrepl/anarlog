@@ -5,7 +5,8 @@ use desktop_runtime::{CancellationToken, Reply, RuntimeHandle};
 use gpui::{
     AnyElement, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
     Hsla, KeyDownEvent, MouseButton, Pixels, Point, Render, SharedString, Stateful, Subscription,
-    Transformation, Window, anchored, deferred, div, img, percentage, prelude::*, px, rgb, svg,
+    Transformation, Window, anchored, container_query, deferred, div, img, percentage, prelude::*,
+    px, rgb, svg,
 };
 
 use super::{
@@ -1074,14 +1075,23 @@ impl AutomationsView {
         cx.notify();
     }
 
-    fn render_overview(&self, colors: Theme, cx: &gpui::App) -> AnyElement {
+    fn render_overview(
+        width: Pixels,
+        colors: Theme,
+        window: &Window,
+        cx: &gpui::App,
+    ) -> AnyElement {
         let column = column()
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(page_title(crate::i18n::t("Automations", cx)))
+                    .child(page_title(
+                        crate::i18n::t("Automations", cx),
+                        width - px(48.),
+                        window,
+                    ))
                     .child(description(
                         crate::i18n::t(
                             "Automate what happens before, during, or after meetings based on the conditions you choose.",
@@ -3343,7 +3353,10 @@ impl Render for AutomationsView {
         let colors = theme(window);
         let current = self.current();
         let content = match &current {
-            None => self.render_overview(colors, cx),
+            None => container_query(move |size, window, cx| {
+                Self::render_overview(size.width, colors, window, cx)
+            })
+            .into_any_element(),
             Some(Selection::Starter(id)) => self.render_starter(*id, window, cx),
             Some(selection) => self.render_workflow(selection, window, cx),
         };
@@ -3631,11 +3644,29 @@ fn dropdown(menu: impl IntoElement) -> Div {
         .child(deferred(anchored().snap_to_window_with_margin(px(8.)).child(menu)).with_priority(1))
 }
 
-fn page_title(title: &'static str) -> Div {
+fn page_title(title: &'static str, width: Pixels, window: &Window) -> Stateful<Div> {
+    let font = crate::ui::theme::heading_font();
+    let words_fit = title.split_whitespace().all(|word| {
+        let run = gpui::TextRun {
+            len: word.len(),
+            font: font.clone(),
+            color: Hsla::default(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let line = window
+            .text_system()
+            .shape_line(word.into(), px(28.), &[run], None);
+        line.width <= width
+    });
+    let (size, line_height) = if words_fit { (28., 34.) } else { (20., 28.) };
     div()
-        .text_size(px(28.))
-        .line_height(px(34.))
-        .font(crate::ui::theme::heading_font())
+        .id("automations-title")
+        .a11y_heading(title, 1)
+        .text_size(px(size))
+        .line_height(px(line_height))
+        .font(font)
         .child(title)
 }
 
