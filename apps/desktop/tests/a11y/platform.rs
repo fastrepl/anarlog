@@ -24,6 +24,7 @@ pub struct WindowState {
     pub input_handler: Option<PlatformInputHandler>,
     #[cfg(target_os = "macos")]
     pub title_bar_double_clicks: usize,
+    pub title: String,
     pub tree: Option<accesskit::TreeUpdate>,
     pub callbacks: Option<A11yCallbacks>,
     pub decorations: Decorations,
@@ -477,7 +478,9 @@ impl PlatformWindow for Window {
         WindowBackgroundAppearance::Opaque
     }
 
-    fn set_title(&mut self, _: &str) {}
+    fn set_title(&mut self, title: &str) {
+        self.state.borrow_mut().title = title.to_owned();
+    }
 
     fn set_background_appearance(&self, _: WindowBackgroundAppearance) {}
 

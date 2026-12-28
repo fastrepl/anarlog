@@ -14,6 +14,7 @@ use sqlx::sqlite::LockedSqliteHandle;
 use crate::Error;
 
 static REGISTRATION_RESULT: OnceLock<c_int> = OnceLock::new();
+const LIST_FUNCTIONS_SQL: &[u8] = b"PRAGMA function_list\0";
 const TERMINATE_SQL: &[u8] = b"SELECT cloudsync_terminate()\0";
 const DEFAULT_WAL_AUTOCHECKPOINT_PAGES: c_int = 1_000;
 
@@ -220,6 +221,18 @@ fn strip_keyword<'a>(sql: &'a str, keyword: &str) -> Option<&'a str> {
 #[allow(unsafe_code)]
 unsafe fn terminate_cloudsync(connection: *mut sqlite3) {
     unsafe {
+        let mut listed = false;
+        let result = sqlite3_exec(
+            connection,
+            LIST_FUNCTIONS_SQL.as_ptr().cast(),
+            Some(stop_at_terminate_function),
+            (&raw mut listed).cast(),
+            ptr::null_mut(),
+        );
+        if listed && result == SQLITE_OK {
+            return;
+        }
+
         sqlite3_exec(
             connection,
             TERMINATE_SQL.as_ptr().cast(),
@@ -230,9 +243,92 @@ unsafe fn terminate_cloudsync(connection: *mut sqlite3) {
     }
 }
 
+#[allow(unsafe_code)]
+unsafe extern "C" fn stop_at_terminate_function(
+    listed: *mut c_void,
+    _column_count: c_int,
+    values: *mut *mut c_char,
+    _names: *mut *mut c_char,
+) -> c_int {
+    unsafe {
+        *listed.cast::<bool>() = true;
+        let name = *values;
+        c_int::from(!name.is_null() && CStr::from_ptr(name) == c"cloudsync_terminate")
+    }
+}
+
 #[cfg(test)]
+#[allow(unsafe_code)]
 mod tests {
+    use libsqlite3_sys::{
+        SQLITE_DENY, SQLITE_IGNORE, SQLITE_PRAGMA, SQLITE_UTF8, sqlite3_close, sqlite3_context,
+        sqlite3_create_function_v2, sqlite3_open, sqlite3_set_authorizer, sqlite3_user_data,
+        sqlite3_value,
+    };
+
     use super::*;
+
+    unsafe extern "C" fn count_terminate(
+        context: *mut sqlite3_context,
+        _argument_count: c_int,
+        _arguments: *mut *mut sqlite3_value,
+    ) {
+        unsafe { *sqlite3_user_data(context).cast::<u32>() += 1 };
+    }
+
+    unsafe extern "C" fn authorize_pragma(
+        result: *mut c_void,
+        action: c_int,
+        _first: *const c_char,
+        _second: *const c_char,
+        _database: *const c_char,
+        _source: *const c_char,
+    ) -> c_int {
+        if action == SQLITE_PRAGMA {
+            unsafe { *result.cast::<c_int>() }
+        } else {
+            SQLITE_OK
+        }
+    }
+
+    #[test]
+    fn terminates_on_close_even_when_functions_cannot_be_listed() {
+        for mut pragma_result in [SQLITE_OK, SQLITE_DENY, SQLITE_IGNORE] {
+            let mut terminated = 0u32;
+            let mut database = ptr::null_mut();
+            unsafe {
+                assert_eq!(sqlite3_open(c":memory:".as_ptr(), &mut database), SQLITE_OK);
+                assert_eq!(
+                    register_close_trace(database, ptr::null_mut(), ptr::null()),
+                    SQLITE_OK
+                );
+                assert_eq!(
+                    sqlite3_create_function_v2(
+                        database,
+                        c"cloudsync_terminate".as_ptr(),
+                        0,
+                        SQLITE_UTF8,
+                        (&raw mut terminated).cast(),
+                        Some(count_terminate),
+                        None,
+                        None,
+                        None,
+                    ),
+                    SQLITE_OK
+                );
+                assert_eq!(
+                    sqlite3_set_authorizer(
+                        database,
+                        Some(authorize_pragma),
+                        (&raw mut pragma_result).cast(),
+                    ),
+                    SQLITE_OK
+                );
+                assert_eq!(sqlite3_close(database), SQLITE_OK);
+            }
+            assert_eq!(terminated, 1, "pragma authorizer result {pragma_result}");
+        }
+    }
 
     #[test]
     fn distinguishes_full_and_savepoint_rollbacks() {

@@ -2990,6 +2990,17 @@ mod tests {
 
     #[tokio::test]
     async fn brief_streams_from_related_past_notes_and_their_current_key_facts() {
+        use chrono::TimeZone as _;
+
+        let local_noon = |month, day| {
+            json!(
+                Local
+                    .with_ymd_and_hms(2026, month, day, 12, 0, 0)
+                    .unwrap()
+                    .to_utc()
+                    .to_rfc3339()
+            )
+        };
         let directory = tempfile::tempdir().unwrap();
         let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
             database: directory.path().join("library.sqlite"),
@@ -3015,9 +3026,9 @@ mod tests {
         };
         sql(r#"INSERT INTO sessions(id,title,owner_user_id,created_at,event_json) VALUES
             ('next','Pricing sync','me','2026-11-01T09:00:00Z','{"started_at":"2099-01-01T09:00:00Z"}'),
-            ('past','Pricing sync','me','2026-03-10T12:00:00Z','{}'),
-            ('older','Kickoff','me','2026-02-01T12:00:00Z','{}'),
-            ('later','Pricing sync','me','2099-02-01T12:00:00Z','{}')"#, vec![]).await;
+            ('past','Pricing sync','me',?,'{}'),
+            ('older','Kickoff','me',?,'{}'),
+            ('later','Pricing sync','me','2099-02-01T12:00:00Z','{}')"#, vec![local_noon(3, 10), local_noon(2, 1)]).await;
         sql(
             "INSERT INTO humans(id,name) VALUES ('ana','Ana Lima'),('me','Me')",
             vec![],

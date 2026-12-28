@@ -5,7 +5,10 @@ use std::{
     collections::{HashMap, HashSet},
     ops::Range,
     rc::Rc,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use desktop_runtime::{
@@ -58,6 +61,7 @@ const EXTERNAL_AVAILABLE_MESSAGE: &str = "A remote revision is available. Your d
 const WATCH_STOPPED_PREFIX: &str = "Document watch stopped:";
 const WATCH_STOPPED_MESSAGE: &str =
     "This note stopped updating. Copy any unsaved text, then restart Anarlog.";
+static SAVE_CONFLICTS: AtomicU64 = AtomicU64::new(1);
 const SYNC_PROJECTION_MAX_UNITS: usize = 4_096;
 const ACTIVE_SYNC_PROJECTION_MAX_UNITS: usize = 32_768;
 
@@ -262,6 +266,7 @@ pub struct EditorPane {
     save_warning: Option<SaveWarning>,
     save_warnings: u64,
     announce_retry: bool,
+    pub(crate) newest_conflict: u64,
     pub(super) list: ListState,
     list_count: usize,
     pub(super) projection: HashMap<u64, Arc<ProjectedBlock>>,
@@ -297,6 +302,7 @@ pub struct EditorPane {
     pub(super) external_generation: u64,
     in_flight_external_reload: Option<ExternalRevision>,
     pub(super) watch_cancel: CancellationToken,
+    watch_resume: Arc<tokio::sync::Notify>,
     pub(super) link_input: Option<LinkEditor>,
     attachment_service: Option<super::AttachmentService>,
     pub(super) attachment_epoch: u64,
@@ -572,6 +578,7 @@ impl EditorPane {
             save_warning: None,
             save_warnings: 0,
             announce_retry: false,
+            newest_conflict: 0,
             list,
             list_count,
             projection: HashMap::new(),
@@ -612,6 +619,7 @@ impl EditorPane {
             external_generation: 0,
             in_flight_external_reload: None,
             watch_cancel: CancellationToken::new(),
+            watch_resume: Arc::default(),
             link_input: None,
             attachment_service: None,
             attachment_epoch: 0,
@@ -721,19 +729,28 @@ impl EditorPane {
         focus.focus(window, cx);
         let caret = Caret::new(&focus, window, cx);
         let watch_cancel = CancellationToken::new();
+        let watch_resume = Arc::<tokio::sync::Notify>::default();
         let (sender, mut receiver) = futures::channel::mpsc::channel(1);
         cx.background_executor()
             .spawn(super::services::watch(
                 context.runtime.clone(),
                 init.document.id.clone(),
                 watch_cancel.clone(),
+                watch_resume.clone(),
+                cx.background_executor().clone(),
                 sender,
             ))
             .detach();
         cx.spawn_in(window, async move |entity, cx| {
+            let mut stopped = false;
             while let Some(result) = receiver.next().await {
+                let resumed = stopped && result.is_ok();
+                stopped = result.is_err();
                 if entity
                     .update_in(cx, |this, window, cx| {
+                        if resumed {
+                            this.clear_watch_stopped();
+                        }
                         this.handle_watch_result(result, window, cx);
                         cx.notify();
                     })
@@ -953,6 +970,7 @@ impl EditorPane {
             save_warning: None,
             save_warnings: 0,
             announce_retry: false,
+            newest_conflict: 0,
             list: ListState::new(0, ListAlignment::Top, px(400.)),
             list_count: 0,
             projection: HashMap::new(),
@@ -989,6 +1007,7 @@ impl EditorPane {
             external_generation: 0,
             in_flight_external_reload: None,
             watch_cancel,
+            watch_resume,
             link_input: None,
             attachment_service: None,
             attachment_epoch: 0,
@@ -2110,7 +2129,14 @@ impl EditorPane {
                         self.warn_watch_stopped(&error);
                     }
                 }
-                DocumentLifecycle::Loaded(SyncState::RemotelyDeleted { .. }) => {}
+                DocumentLifecycle::Loaded(
+                    SyncState::RemotelyDeleted { .. }
+                    | SyncState::SaveError { .. }
+                    | SyncState::SaveConflict {
+                        remote: ConflictRemote::LoadFailed,
+                        ..
+                    },
+                ) => {}
                 _ => {
                     self.warn_watch_stopped(&error);
                 }
@@ -2184,6 +2210,7 @@ impl EditorPane {
     pub(super) fn handle_save_event(&mut self, event: SaveEvent, cx: &mut Context<Self>) {
         match event {
             SaveEvent::Saved { revision, snapshot } => {
+                self.resume_watch();
                 self.first_store = FirstStore::Settled;
                 let newer_same_content = self
                     .current_external()
@@ -3056,7 +3083,7 @@ impl EditorPane {
             if !self.is_remotely_deleted() {
                 self.message = error;
             }
-        } else if !self.is_remotely_deleted() {
+        } else if !self.is_remotely_deleted() && !self.is_watch_stopped_message() {
             self.message.clear();
         }
         let Some(model) = &mut self.model else {
@@ -5251,10 +5278,17 @@ impl EditorPane {
     }
 
     fn enter(&mut self, next: SyncState) {
-        let retired = match (
-            self.lifecycle.advance(DocumentLifecycle::Loaded(next)),
-            &self.lifecycle,
-        ) {
+        let conflicts = matches!(next, SyncState::SaveConflict { .. });
+        let previous = self.lifecycle.advance(DocumentLifecycle::Loaded(next));
+        if conflicts
+            && !matches!(
+                previous,
+                DocumentLifecycle::Loaded(SyncState::SaveConflict { .. })
+            )
+        {
+            self.newest_conflict = SAVE_CONFLICTS.fetch_add(1, Ordering::Relaxed);
+        }
+        let retired = match (previous, &self.lifecycle) {
             (
                 DocumentLifecycle::Loaded(SyncState::RemotelyDeleted { .. }),
                 DocumentLifecycle::Loaded(SyncState::RemotelyDeleted { .. }),
@@ -5318,7 +5352,23 @@ impl EditorPane {
         }
     }
 
-    fn is_watch_stopped_message(&self) -> bool {
+    pub(crate) fn resume_watch(&self) {
+        self.watch_resume.notify_one();
+    }
+
+    fn clear_watch_stopped(&mut self) {
+        if let DocumentLifecycle::Loading { watch_error, .. } = &mut self.lifecycle {
+            *watch_error = None;
+        }
+        if self.is_watch_stopped_message() {
+            self.message.clear();
+            if self.mergeable_external().is_some() {
+                self.set_external_available_message();
+            }
+        }
+    }
+
+    pub(crate) fn is_watch_stopped_message(&self) -> bool {
         self.message.starts_with(WATCH_STOPPED_PREFIX)
     }
 

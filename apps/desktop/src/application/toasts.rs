@@ -998,7 +998,7 @@ impl Toasts {
         }));
     }
 
-    fn close(&mut self, id: SharedString, cx: &mut Context<Self>) {
+    pub(crate) fn close(&mut self, id: SharedString, cx: &mut Context<Self>) {
         if self.dismiss(&id, Instant::now()) {
             self.watch(cx);
             cx.notify();
