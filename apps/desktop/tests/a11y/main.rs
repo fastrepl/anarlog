@@ -55,7 +55,11 @@ impl Harness {
             })
             .unwrap();
         futures::executor::block_on(reply.receive()).unwrap();
-        Self::open_main(profile, runtime, ready, |_| {})
+        let app = Self::open_main(profile, runtime, ready, |_| {});
+        app.until("the star prompt", |tree| {
+            tree.try_find(gpui::Role::Button, "Dismiss").map(|_| ())
+        });
+        app
     }
 
     fn start_with_fixtures(fixtures: bool) -> Self {
