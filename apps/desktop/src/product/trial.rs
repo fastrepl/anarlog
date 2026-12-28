@@ -116,13 +116,14 @@ pub fn can_refer(referrals: &Referrals) -> bool {
 }
 
 pub(super) fn took_focus_from(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
-    window
-        .root::<ApplicationView>()
-        .flatten()
-        .is_some_and(|app| {
-            let dialogs = app.read(cx).trial_dialogs().read(cx);
-            matches!(&dialogs.return_focus, Some(Some(previous)) if previous == focus)
-        })
+    window.is_window_active()
+        && window
+            .root::<ApplicationView>()
+            .flatten()
+            .is_some_and(|app| {
+                let dialogs = app.read(cx).trial_dialogs().read(cx);
+                matches!(&dialogs.return_focus, Some(Some(previous)) if previous == focus)
+            })
 }
 
 pub struct ReferFriend;
