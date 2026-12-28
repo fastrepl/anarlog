@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{cell::Cell, rc::Rc, sync::Arc};
 
 use desktop_runtime::{CancellationToken, RuntimeHandle};
 use futures::{
@@ -6,8 +6,8 @@ use futures::{
     future::{Either, select},
 };
 use gpui::{
-    AnyElement, Context, Hsla, IntoElement, SharedString, Stateful, Window, div, prelude::*, px,
-    rgb, svg,
+    AnyElement, Context, Hsla, IntoElement, Pixels, Point, SharedString, Stateful, Window, div,
+    prelude::*, px, rgb, svg,
 };
 use serde_json::Value;
 
@@ -649,15 +649,44 @@ pub fn scroll_into_view(
     gpui::canvas(
         move |bounds, window, cx| {
             window.defer(cx, move |_, cx| {
-                let visible = scroll.bounds();
-                let shift = if bounds.top() < visible.top() {
-                    visible.top() - bounds.top()
-                } else {
-                    (visible.bottom() - bounds.bottom()).min(px(0.))
-                };
-                scroll.set_offset(scroll.offset() + gpui::point(px(0.), shift));
+                scroll.set_offset(scroll.offset() + shift_into_view(bounds, &scroll));
                 done(cx);
             });
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .size_full()
+}
+
+fn shift_into_view(bounds: gpui::Bounds<Pixels>, scroll: &gpui::ScrollHandle) -> Point<Pixels> {
+    let visible = scroll.bounds();
+    let shift = if bounds.top() < visible.top() {
+        visible.top() - bounds.top()
+    } else {
+        (visible.bottom() - bounds.bottom()).min(px(0.))
+    };
+    gpui::point(px(0.), shift)
+}
+
+pub(super) fn keep_in_view(
+    scroll: gpui::ScrollHandle,
+    seen_at: Rc<Cell<Option<Point<Pixels>>>>,
+    stepped: bool,
+    view: gpui::EntityId,
+) -> impl IntoElement {
+    gpui::canvas(
+        move |bounds, window, cx| {
+            let offset = scroll.offset();
+            let shift = shift_into_view(bounds, &scroll);
+            let in_view = shift.y.abs() < px(0.5);
+            if !in_view && (stepped || seen_at.get() == Some(offset)) {
+                window.defer(cx, move |_, cx| {
+                    scroll.set_offset(offset + shift);
+                    cx.notify(view);
+                });
+            }
+            seen_at.set(in_view.then_some(offset));
         },
         |_, (), _, _| {},
     )
