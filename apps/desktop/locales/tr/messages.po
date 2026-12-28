@@ -9201,6 +9201,14 @@ msgstr "Varsayılan şablon güncellenemedi: {error}"
 msgid "Could not update templates: {error}"
 msgstr "Şablonlar güncellenemedi: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "Notun en son ayrıntıları yüklenemedi. Tekrar denemek için bu notu yeniden açın."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Not listesi yenilenemedi. Güncel olmayabilir."
+
 msgid "Did your meeting end?"
 msgstr "Toplantınız bitti mi?"
 

@@ -9190,6 +9190,14 @@ msgstr "Nem sikerült frissíteni az alapértelmezett sablont: {error}"
 msgid "Could not update templates: {error}"
 msgstr "Nem sikerült frissíteni a sablonokat: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "Nem sikerült betölteni a jegyzet legfrissebb adatait. Nyissa meg újra ezt a jegyzetet."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Nem sikerült frissíteni a jegyzetlistát. Lehet, hogy nem naprakész."
+
 msgid "Did your meeting end?"
 msgstr "Véget ért a megbeszélés?"
 
