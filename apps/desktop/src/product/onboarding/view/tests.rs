@@ -450,6 +450,88 @@ fn enter_on_open_anarlog_submits_once_and_keeps_focus_to_retry_a_failure() {
     futures::executor::block_on(runtime.shutdown()).unwrap();
 }
 
+struct FinishReplies(Mutex<mpsc::Receiver<oneshot::Receiver<Result<Outcome>>>>);
+
+impl ProductServices for FinishReplies {
+    fn load(&self, _: Surface, _: Request) -> BoxFuture<'static, Result<Panel>> {
+        Box::pin(async { Err(ServiceError::Busy) })
+    }
+
+    fn perform(&self, _: Surface, _: Request, _: Mutation) -> BoxFuture<'static, Result<Outcome>> {
+        let reply = self.0.lock().unwrap().try_recv().unwrap();
+        Box::pin(async move { reply.await.unwrap() })
+    }
+}
+
+#[test]
+fn each_failed_attempt_to_open_anarlog_is_announced_until_the_next_one_starts() {
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("library.sqlite"),
+    })
+    .unwrap();
+    futures::executor::block_on(ready.receive()).unwrap();
+    let window = permissions_window(&runtime, 500., 500.);
+    let (replies, received) = mpsc::channel();
+    let services = Arc::new(FinishReplies(Mutex::new(received)));
+    window.update_view(|view, _, _| {
+        view.services = services;
+        view.current = Step::Final;
+        view.live = true;
+    });
+    let alert = || {
+        window
+            .draw_tree()
+            .root()
+            .items(Role::Alert)
+            .first()
+            .map(|alert| (alert.id, alert.label().to_owned()))
+    };
+    let press = || {
+        let open = window.draw_tree().find(Role::Button, "Open Anarlog").id;
+        window.press(open);
+    };
+    let attempt = || {
+        let (reply, waiting) = oneshot::channel();
+        replies.send(waiting).unwrap();
+        press();
+        press();
+        let tree = window.draw_tree();
+        assert!(tree.find(Role::Button, "Open Anarlog").disabled());
+        assert!(tree.root().items(Role::Alert).is_empty());
+        reply
+    };
+    let failure = || Err(ServiceError::Failed("synthetic detail".into()));
+
+    assert_eq!(alert(), None);
+    attempt().send(failure()).unwrap();
+    window.platform.dispatcher.run_until_parked();
+    let (first, text) = alert().unwrap();
+    assert_eq!(text, "Couldn't open Anarlog. Please try again.");
+    assert!(
+        !window
+            .draw_tree()
+            .find(Role::Button, "Open Anarlog")
+            .disabled()
+    );
+
+    let (reply, waiting) = oneshot::channel();
+    replies.send(waiting).unwrap();
+    reply.send(failure()).unwrap();
+    press();
+    let (second, repeated) = alert().unwrap();
+    assert_eq!(repeated, text);
+    assert_ne!(first, second);
+
+    attempt()
+        .send(Ok(Outcome::OpenSession("welcome".to_owned().into())))
+        .unwrap();
+    window.platform.dispatcher.run_until_parked();
+    assert_eq!(alert(), None);
+
+    futures::executor::block_on(runtime.shutdown()).unwrap();
+}
+
 #[test]
 fn keyboard_requests_wait_for_a_press_and_never_carry_into_the_next_step() {
     let directory = tempfile::tempdir().unwrap();

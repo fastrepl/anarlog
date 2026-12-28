@@ -18,8 +18,8 @@ use crate::{
     product::{
         controls::{dropdown_focusing, icon, menu_panel},
         onboarding::{
-            Access, PRO_TRIAL_DAYS, Permission, Section, Step, TrialPhase, login_completed_title,
-            optional_completed_title, section,
+            Access, ConnectAction, PRO_TRIAL_DAYS, Permission, Section, Step, TrialPhase,
+            connect_action, login_completed_title, optional_completed_title, section,
         },
     },
     ui::theme::{Theme, is_dark, radius, system_font, theme},
@@ -67,13 +67,22 @@ fn text(size: f32, line: f32) -> Div {
     div().text_size(px(size)).line_height(px(line))
 }
 
-fn error_text(size: f32, line: f32, colors: &Theme) -> Div {
+fn error_text(
+    id: impl Into<ElementId>,
+    size: f32,
+    line: f32,
+    error: LocalizedText,
+    colors: &Theme,
+) -> Stateful<Div> {
     text(size, line)
+        .id(id)
+        .a11y_status_language(error.text, true, error.locale)
         .px_2()
         .py_1()
         .rounded(radius::MD)
         .bg(colors.alert)
         .text_color(colors.alert_foreground)
+        .child(error.text)
 }
 
 pub(super) fn settings_label(pane: &str, locale: &str) -> (String, &'static str) {
@@ -533,7 +542,7 @@ impl OnboardingView {
                         .child(
                             self.tracked(primary_button("onboarding-sign-in", colors), &sign_in, colors, cx)
                                 .a11y_button(get_started.text)
-                                .a11y_language(get_started.locale)
+                                .a11y_disabled_language(self.state.signing_in, get_started.locale)
                                 .when(self.state.signing_in, |button| {
                                     button.opacity(0.7).child(spinner(
                                         "onboarding-sign-in-spinner",
@@ -561,16 +570,22 @@ impl OnboardingView {
                     )
                 })
                 .when(on_device == Some(OnDevice::Failed), |column| {
-                    column.child(
-                        error_text(12., 16., colors)
-                            .child(i18n::t("Couldn't set up on-device AI. Please try again.", cx)),
-                    )
+                    column.child(error_text(
+                        ("onboarding-on-device-error", self.on_device_failures),
+                        12.,
+                        16.,
+                        i18n::t_resolved("Couldn't set up on-device AI. Please try again.", cx),
+                        colors,
+                    ))
                 })
                 .when(self.state.switch_failed, |column| {
-                    column.child(
-                        error_text(12., 16., colors)
-                            .child(i18n::t("Couldn't switch accounts. Please try again.", cx)),
-                    )
+                    column.child(error_text(
+                        ("onboarding-switch-error", self.switch_failures),
+                        12.,
+                        16.,
+                        i18n::t_resolved("Couldn't switch accounts. Please try again.", cx),
+                        colors,
+                    ))
                 })
                 .into_any_element();
         }
@@ -660,10 +675,13 @@ impl OnboardingView {
                         ),
                 )
                 .when(self.state.switch_failed, |column| {
-                    column.child(
-                        error_text(12., 16., colors)
-                            .child(i18n::t("Couldn't switch accounts. Please try again.", cx)),
-                    )
+                    column.child(error_text(
+                        ("onboarding-switch-error", self.switch_failures),
+                        12.,
+                        16.,
+                        i18n::t_resolved("Couldn't switch accounts. Please try again.", cx),
+                        colors,
+                    ))
                 })
                 .into_any_element();
         }
@@ -689,6 +707,7 @@ impl OnboardingView {
             TrialPhase::NotEligible => (StepStatus::Done, "Continuing without trial"),
             TrialPhase::Failed => (StepStatus::Failed, "Could not start trial"),
         };
+        let label = i18n::t_resolved(label, cx);
         let started = matches!(phase, TrialPhase::Started { .. });
         div()
             .flex()
@@ -702,7 +721,13 @@ impl OnboardingView {
                     colors,
                 ))
             })
-            .child(step_row("trial-phase", status, i18n::t(label, cx), colors))
+            .child(
+                step_row("trial-phase", status, label.text, colors)
+                    .id("onboarding-trial-phase")
+                    .when(status == StepStatus::Failed, |row| {
+                        row.a11y_status_language(label.text, true, label.locale)
+                    }),
+            )
             .into_any_element()
     }
 
@@ -753,6 +778,8 @@ impl OnboardingView {
 
     fn calendar(&self, colors: &Theme, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let signed_in = self.state.signed_in;
+        let ignored = connect_action(signed_in, self.state.calendar_opening.is_some())
+            == ConnectAction::Ignore;
         let outline = |id: &'static str| {
             let accent = colors.accent;
             calendar_tile(id)
@@ -878,7 +905,7 @@ impl OnboardingView {
             div().flex().flex_1().min_w(px(224.)).child(
                 self.tracked(control, &stop, colors, cx)
                     .a11y_button(a11y_label)
-                    .a11y_language(a11y_locale)
+                    .a11y_disabled_language(ignored, a11y_locale)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.connect_provider(id, cx)
                     })),
@@ -1069,11 +1096,15 @@ impl OnboardingView {
     ) -> AnyElement {
         let foreground = colors.foreground;
         let having_trouble = i18n::t_resolved("Having trouble?", cx);
-        let link = |id: &'static str, stop: Stop, resolved: LocalizedText, cx: &Context<Self>| {
+        let link = |id: &'static str,
+                    stop: Stop,
+                    resolved: LocalizedText,
+                    ignored: bool,
+                    cx: &Context<Self>| {
             self.tracked(div().id(id), &stop, colors, cx)
                 .rounded(radius::SM)
                 .a11y_button(resolved.text)
-                .a11y_language(resolved.locale)
+                .a11y_disabled_language(ignored, resolved.locale)
                 .underline()
                 .cursor_pointer()
                 .hover(move |style| style.text_color(foreground))
@@ -1088,12 +1119,17 @@ impl OnboardingView {
             let stop = Stop::new(trouble, window);
             return row
                 .child(
-                    link("onboarding-calendar-trouble", stop, having_trouble, cx).on_click(
-                        cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.troubleshooting_actions = true;
-                            cx.notify();
-                        }),
-                    ),
+                    link(
+                        "onboarding-calendar-trouble",
+                        stop,
+                        having_trouble,
+                        false,
+                        cx,
+                    )
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.troubleshooting_actions = true;
+                        cx.notify();
+                    })),
                 )
                 .into_any_element();
         }
@@ -1113,6 +1149,7 @@ impl OnboardingView {
                     "onboarding-calendar-request",
                     request,
                     i18n::t_resolved("Request", cx),
+                    self.state.pending.is_some(),
                     cx,
                 )
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -1127,6 +1164,7 @@ impl OnboardingView {
                     "onboarding-calendar-open",
                     open,
                     i18n::t_resolved("Open", cx),
+                    false,
                     cx,
                 )
                 .on_click(
@@ -1139,6 +1177,7 @@ impl OnboardingView {
                     "onboarding-calendar-back",
                     back,
                     i18n::t_resolved("Back", cx),
+                    false,
                     cx,
                 )
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
@@ -1193,7 +1232,10 @@ impl OnboardingView {
             .child(
                 self.tracked(div().id("onboarding-import-connect"), &connect, colors, cx)
                     .a11y_button(connect_a11y.text)
-                    .a11y_language(connect_a11y.locale)
+                    .a11y_disabled_language(
+                        !signed_in && self.state.signing_in,
+                        connect_a11y.locale,
+                    )
                     .group("import-connect")
                     .relative()
                     .flex_1()
@@ -1320,7 +1362,7 @@ impl OnboardingView {
                         .track_focus(&files.focus)
                         .when(files.visible, |item| item.bg(colors.accent))
                         .a11y_button(use_files.text)
-                        .a11y_language(use_files.locale)
+                        .a11y_disabled_language(self.state.importing, use_files.locale)
                         .flex()
                         .items_center()
                         .gap_2()
@@ -1551,7 +1593,7 @@ impl OnboardingView {
             .child(
                 primary_button("onboarding-finish", colors)
                     .a11y_button(open_anarlog.text)
-                    .a11y_language(open_anarlog.locale)
+                    .a11y_disabled_language(self.state.finishing, open_anarlog.locale)
                     .track_focus(&self.finish_focus)
                     .when(focus_visible, |button| button.shadow(focus_ring(colors)))
                     .children(self.revealed(&self.finish_focus, cx))
@@ -1566,10 +1608,13 @@ impl OnboardingView {
                     .child(open_anarlog.text),
             )
             .when(self.state.finish_failed, |column| {
-                column.child(
-                    error_text(14., 20., colors)
-                        .child(i18n::t("Couldn't open Anarlog. Please try again.", cx)),
-                )
+                column.child(error_text(
+                    ("onboarding-finish-error", self.finish_failures),
+                    14.,
+                    20.,
+                    i18n::t_resolved("Couldn't open Anarlog. Please try again.", cx),
+                    colors,
+                ))
             })
             .into_any_element()
     }
