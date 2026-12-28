@@ -1339,6 +1339,11 @@ impl NoteView {
         self.title_flush()
     }
 
+    pub(super) fn save_heading_title(&mut self, cx: &mut Context<Self>) -> Option<Flush> {
+        self.apply_saved_summary_headings(false, cx);
+        self.save_title(cx)
+    }
+
     fn title_flush(&mut self) -> Option<Flush> {
         let RenameState::Saving { waiters, .. } = &mut self.rename_state else {
             return None;
