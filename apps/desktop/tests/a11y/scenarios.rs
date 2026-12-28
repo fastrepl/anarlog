@@ -5978,6 +5978,57 @@ fn holding_escape_closes_only_the_menu_in_contacts_and_automations() {
 }
 
 #[test]
+fn typing_before_escape_is_released_keeps_every_letter() {
+    use desktop_gpui::chat::state::ChatEvent;
+
+    let app = Harness::start();
+    resize(&app, 1100., 1000.);
+    for (route, row, place) in [
+        (Route::Contacts, "Fabrikam Studio", "search"),
+        (Route::Contacts, "Fabrikam Studio", "new contact"),
+        (Route::Automations, "Post standup recaps", "search"),
+        (Route::Automations, "Post standup recaps", "chat"),
+    ] {
+        app.open(Route::Home);
+        app.open(route.clone());
+        let button = |name: &str| {
+            let tree = app.tree();
+            let button = tree
+                .root()
+                .items(Role::Button)
+                .into_iter()
+                .find(|node| node.label().starts_with(name))
+                .unwrap();
+            center(button.raw().bounds().unwrap())
+        };
+        match place {
+            "new contact" => app.click(button("Add contact")),
+            "chat" => {
+                app.chat(|chat, window, cx| chat.event(ChatEvent::OpenRightPanel, window, cx));
+                app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
+            }
+            _ => app.focus(app.tree().root().items(Role::TextInput)[0].id),
+        }
+        let field = app.tree().focus;
+
+        app.right_click(button(row));
+        assert_ne!(app.tree().focus, field);
+        app.key_down("escape", &[false]);
+        app.keys(&["a"]);
+        if place != "chat" {
+            app.key_down("escape", &[true]);
+        }
+        app.key_up("escape");
+        app.keys(&["b"]);
+        assert_eq!(current_route(&app), route);
+        let tree = app.tree();
+        assert_eq!(tree.focus, field, "{place}");
+        assert_eq!(tree.focused().value(), Some("ab"), "{place}");
+        app.keys(&["backspace", "backspace"]);
+    }
+}
+
+#[test]
 fn escape_closes_a_dropdown_before_leaving_contacts_or_automations() {
     let app = Harness::start();
     resize(&app, 910., 1000.);

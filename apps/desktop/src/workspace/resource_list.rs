@@ -480,11 +480,8 @@ pub struct MenuFocus {
     pub handle: FocusHandle,
     pub selected: Option<usize>,
     previous: Option<FocusHandle>,
-    outside: bool,
     blur: Option<Subscription>,
 }
-
-const MENU_PAGE: &str = "MenuPage";
 
 #[derive(Default)]
 struct HeldEscape {
@@ -514,19 +511,21 @@ impl HeldEscape {
 }
 
 pub fn menu_sidebar<E: InteractiveElement>(view: E) -> E {
-    view.key_context(MENU_PAGE)
-        .capture_key_down(|event, window, cx| {
-            if event.keystroke.key != "escape" {
-                HeldEscape::release(window, cx);
-            } else if HeldEscape::is_down(cx) {
-                cx.stop_propagation();
-            }
-        })
-        .capture_key_up(|event, window, cx| {
-            if event.keystroke.key == "escape" {
-                HeldEscape::release(window, cx);
-            }
-        })
+    view.capture_key_down(|event, window, cx| {
+        if !HeldEscape::is_down(cx) {
+            return;
+        }
+        if event.keystroke.key == "escape" {
+            cx.stop_propagation();
+        } else if cx.default_global::<HeldEscape>().waiting.is_some() {
+            HeldEscape::release(window, cx);
+        }
+    })
+    .capture_key_up(|event, window, cx| {
+        if event.keystroke.key == "escape" {
+            HeldEscape::release(window, cx);
+        }
+    })
 }
 
 pub fn menu_page<E: InteractiveElement>(view: E, cx: &App) -> E {
@@ -546,7 +545,6 @@ impl MenuFocus {
             handle: cx.focus_handle(),
             selected: None,
             previous: None,
-            outside: false,
             blur: None,
         }
     }
@@ -561,10 +559,6 @@ impl MenuFocus {
         HeldEscape::release(window, cx);
         if !self.handle.is_focused(window) {
             self.previous = window.focused(cx);
-            self.outside = !window
-                .context_stack()
-                .iter()
-                .any(|context| context.contains(MENU_PAGE));
         }
         self.handle = cx.focus_handle();
         self.blur = Some(cx.on_blur(&self.handle, window, dismiss));
@@ -581,7 +575,8 @@ impl MenuFocus {
         if !HeldEscape::is_down(cx) {
             return previous.focus(window, cx);
         }
-        let focus = if self.outside {
+        let waits = previous.contains(&self.handle, window);
+        let focus = if waits {
             cx.focus_handle()
         } else {
             previous.clone()
@@ -591,7 +586,7 @@ impl MenuFocus {
             HeldEscape::release(window, cx);
         });
         let held = cx.default_global::<HeldEscape>();
-        held.waiting = self.outside.then_some((focus, previous));
+        held.waiting = waits.then_some((focus, previous));
         held.focus_out = Some(focus_out);
     }
 
