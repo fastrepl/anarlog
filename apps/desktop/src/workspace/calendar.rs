@@ -1420,9 +1420,10 @@ impl CalendarView {
         self.watch_cancel.cancel();
         self.watch_cancel = CancellationToken::new();
         let cancel = self.watch_cancel.clone();
-        let reply = self
-            .runtime
-            .watch_query(ITEM_QUERY.into(), query_bounds(from, to).to_vec());
+        let runtime = self.runtime.clone();
+        let generation = self.generation;
+        let reply = runtime.watch_query(ITEM_QUERY.into(), query_bounds(from, to).to_vec());
+        let queue_full = matches!(reply, Err(ServiceError::Busy));
         cx.spawn(async move |this, cx| {
             let result = match reply {
                 Ok(reply) => reply.receive().await,
@@ -1440,6 +1441,13 @@ impl CalendarView {
                             cx.notify();
                         }
                     });
+                    if queue_full && runtime.queue_space().await.is_ok() {
+                        let _ = this.update(cx, |this, cx| {
+                            if generation == this.generation {
+                                this.refresh(cx);
+                            }
+                        });
+                    }
                     return;
                 }
             };
@@ -1505,8 +1513,8 @@ impl CalendarView {
         let runtime = self.runtime.clone();
         cx.spawn(async move |this, cx| {
             while let Ok(Some((generation, reply))) = this.update(cx, |this, _| this.next_load()) {
+                let queue_full = matches!(reply, Err(ServiceError::Busy));
                 let result = async { reply?.receive().await }.await;
-                let queue_full = matches!(result, Err(ServiceError::Busy));
                 let _ = this.update(cx, |this, cx| {
                     if generation != this.generation {
                         return;
@@ -3358,6 +3366,18 @@ pub(in crate::workspace) mod tests {
         release();
         wait_until(cx.executor(), "the refused load", || shows(cx, "Recovered"));
 
+        view.update(cx, |view, _| view.suspend());
+        run_queued(cx.executor(), &runtime);
+        let release = block("Loaded", false);
+        view.update(cx, |view, cx| view.activate(cx));
+        cx.run_until_parked();
+        release();
+        futures::executor::block_on(runtime.flush().unwrap().receive()).unwrap();
+        let release = block("Watched", true);
+        refused(cx);
+        release();
+        wait_until(cx.executor(), "the refused watch", || shows(cx, "Watched"));
+
         let release = block("Left", true);
         view.update(cx, |view, cx| view.load(cx));
         refused(cx);
@@ -3368,7 +3388,7 @@ pub(in crate::workspace) mod tests {
         assert_eq!(runtime.metrics().cancelled, cancelled);
         view.read_with(cx, |view, _| {
             assert!(view.watch_range.is_none());
-            assert_eq!(&*view.page.as_ref().unwrap().items[0].title, "Recovered");
+            assert_eq!(&*view.page.as_ref().unwrap().items[0].title, "Watched");
         });
 
         let release = block("Another month", true);
@@ -3394,6 +3414,29 @@ pub(in crate::workspace) mod tests {
         wait_until(cx.executor(), "the later load", || shows(cx, "Later load"));
         run_queued(cx.executor(), &runtime);
         assert!(shows(cx, "Later load"));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_page_without_a_free_watch_loads_once(cx: &mut gpui::TestAppContext) {
+        use crate::test_support::{run_queued, wait_until};
+
+        let (_directory, runtime) = library(cx);
+        let watches = std::iter::from_fn(|| {
+            let reply = runtime.watch_query("SELECT 1".into(), vec![]).unwrap();
+            futures::executor::block_on(reply.receive()).ok()
+        })
+        .collect::<Vec<_>>();
+        let sync = cx.new(|_| super::super::calendar_accounts::CalendarSync::new());
+        let view = cx.new(|cx| CalendarView::new(runtime.clone(), sync, cx));
+        view.update(cx, |view, cx| view.activate(cx));
+        wait_until(cx.executor(), "the refused watch", || {
+            view.read_with(cx, |view, _| view.message.contains("watch failed"))
+        });
+        let accepted = runtime.metrics().accepted;
+        run_queued(cx.executor(), &runtime);
+        assert_eq!(runtime.metrics().accepted, accepted + 3);
+        drop(watches);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 

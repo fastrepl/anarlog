@@ -475,7 +475,14 @@ impl CalendarSidebar {
         }
         let runtime = self.runtime.clone();
         cx.spawn(async move |this, cx| {
+            let mut retry = true;
             let mut watch = loop {
+                let Ok(true) = this.update(cx, |this, _| {
+                    this.watch_pending = retry && !this.watch_cancel.is_cancelled();
+                    this.watch_pending
+                }) else {
+                    return;
+                };
                 let reply = runtime.watch_query(CALENDAR_QUERY.into(), vec![]);
                 let queue_full = matches!(reply, Err(ServiceError::Busy));
                 match async { reply?.receive().await }.await {
@@ -487,16 +494,7 @@ impl CalendarSidebar {
                         });
                     }
                 }
-                let retry = queue_full && runtime.queue_space().await.is_ok();
-                let Ok(true) = this.update(cx, |this, cx| {
-                    this.watch_pending = retry && !this.watch_cancel.is_cancelled();
-                    if this.watch_pending {
-                        this.load_labels(cx);
-                    }
-                    this.watch_pending
-                }) else {
-                    return;
-                };
+                retry = queue_full && runtime.queue_space().await.is_ok();
             };
             let Ok(cancel) = this.update(cx, |this, _| {
                 this.watch_pending = false;
@@ -550,9 +548,24 @@ impl CalendarSidebar {
             return;
         }
         self.labels_pending = Some(viewer.clone());
-        let reply = read_labels(&self.runtime, &viewer);
+        let runtime = self.runtime.clone();
         cx.spawn(async move |this, cx| {
-            let result = async { reply?.receive().await }.await;
+            let result = loop {
+                let reply = read_labels(&runtime, &viewer);
+                let queue_full = matches!(reply, Err(ServiceError::Busy));
+                let result = async { reply?.receive().await }.await;
+                let retry = queue_full
+                    && runtime.queue_space().await.is_ok()
+                    && this
+                        .read_with(cx, |this, _| {
+                            this.viewer.as_ref() == Some(&viewer)
+                                && !this.watch_cancel.is_cancelled()
+                        })
+                        .unwrap_or(false);
+                if !retry {
+                    break result;
+                }
+            };
             let _ = this.update(cx, |this, cx| {
                 this.labels_pending.take_if(|pending| *pending == viewer);
                 if this.viewer.as_deref() == Some(&*viewer)
@@ -2159,6 +2172,16 @@ mod tests {
             shows(cx, "Recovered")
         });
 
+        let release = block("Freed at once", true);
+        sidebar.update(cx, |sidebar, cx| {
+            sidebar.labels.clear();
+            sidebar.activate(cx);
+        });
+        release();
+        wait_until(cx.executor(), "the refused labels", || {
+            shows(cx, "Freed at once")
+        });
+
         let release = block("Closed", true);
         sidebar.update(cx, |sidebar, cx| {
             sidebar.labels.clear();
@@ -2169,7 +2192,7 @@ mod tests {
         release();
         run_queued(cx.executor(), &runtime);
         sidebar.read_with(cx, |sidebar, _| {
-            assert_eq!(&*sidebar.calendars[0].name, "Recovered");
+            assert_eq!(&*sidebar.calendars[0].name, "Freed at once");
             assert!(sidebar.labels.is_empty());
         });
         futures::executor::block_on(runtime.shutdown()).unwrap();
