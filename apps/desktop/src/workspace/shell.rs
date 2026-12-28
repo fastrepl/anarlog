@@ -1802,7 +1802,7 @@ impl WorkspaceView {
             loop {
                 cx.background_executor().timer(STORE_RETRY).await;
                 let retry = this.update(cx, |this, cx| {
-                    this.has_draft(&id, cx)
+                    (this.current_route() == Route::Session(id.clone()) || this.has_draft(&id, cx))
                         .then(|| this.runtime.store_note(session.clone()))
                 });
                 let Ok(Some(retry)) = retry else {
@@ -1811,8 +1811,14 @@ impl WorkspaceView {
                 if let Ok(retry) = retry
                     && retry.receive().await.is_ok()
                 {
-                    return;
+                    break;
                 }
+            }
+            while let Ok(true) = this.update(cx, |this, cx| {
+                this.note
+                    .update(cx, |note, cx| note.resend_first_title(&id, cx))
+            }) {
+                cx.background_executor().timer(STORE_RETRY).await;
             }
         })
         .detach();
@@ -2667,6 +2673,10 @@ pub(super) mod tests {
     }
 
     fn stored_title(runtime: &RuntimeHandle, id: &SessionId) -> String {
+        stored_titles(runtime, id).remove(0)
+    }
+
+    fn stored_titles(runtime: &RuntimeHandle, id: &SessionId) -> Vec<String> {
         let id = id.0.clone();
         let rows = futures::executor::block_on(
             runtime
@@ -2684,7 +2694,9 @@ pub(super) mod tests {
                 .receive(),
         )
         .unwrap();
-        rows[0]["title"].as_str().unwrap_or_default().to_owned()
+        rows.iter()
+            .map(|row| row["title"].as_str().unwrap_or_default().to_owned())
+            .collect()
     }
 
     fn recordings_started(
@@ -2985,6 +2997,120 @@ pub(super) mod tests {
                 assert_eq!(route, Route::Home);
             }
             assert_eq!(*started.borrow(), []);
+            let _ = futures::executor::block_on(runtime.shutdown());
+        }
+    }
+
+    #[gpui::test]
+    fn a_title_entered_before_its_note_is_stored_saves_once_it_is(cx: &mut gpui::TestAppContext) {
+        for saving in [false, true] {
+            let directory = tempfile::tempdir().unwrap();
+            let (runtime, workspace, _, cx) = shortcut_workspace(cx, directory.path());
+            run_sql(
+                &runtime,
+                "CREATE TRIGGER refuse_note BEFORE INSERT ON sessions
+                 BEGIN SELECT RAISE(ABORT, 'disk is full'); END",
+            );
+            let release = hold(&runtime);
+            workspace.update(cx, |workspace, cx| {
+                workspace.create_note(false, None, "".into(), cx);
+                workspace.note.update(cx, |note, cx| {
+                    note.edit_title_draft("Typed early".into(), cx);
+                    note.rename(cx);
+                });
+            });
+            let Route::Session(id) = workspace.read_with(cx, |w, _| w.current_route()) else {
+                panic!("the note waits for the database");
+            };
+            release();
+            settle(cx, |cx| {
+                workspace.read_with(cx, |w, cx| !w.is_creating() && !w.note.read(cx).is_busy())
+            });
+            run_sql(&runtime, "DROP TRIGGER refuse_note");
+            let release = hold(&runtime);
+            if saving {
+                workspace.update(cx, |workspace, cx| {
+                    workspace.note.update(cx, |note, cx| note.rename(cx))
+                });
+            }
+            cx.executor().advance_clock(STORE_RETRY);
+            cx.run_until_parked();
+            release();
+            settle(cx, |cx| {
+                workspace.read_with(cx, |w, cx| !w.note.read(cx).has_unsaved_title(cx))
+            });
+            assert_eq!(
+                stored_title(&runtime, &id),
+                "Typed early",
+                "saving: {saving}"
+            );
+            let _ = futures::executor::block_on(runtime.shutdown());
+        }
+    }
+
+    #[gpui::test]
+    fn a_new_note_without_a_draft_is_stored_only_while_it_is_open(cx: &mut gpui::TestAppContext) {
+        for leave in ["stay", "home", "delete"] {
+            let directory = tempfile::tempdir().unwrap();
+            let (runtime, workspace, _, cx) = shortcut_workspace(cx, directory.path());
+            run_sql(
+                &runtime,
+                "CREATE TRIGGER refuse_note BEFORE INSERT ON sessions
+             BEGIN SELECT RAISE(ABORT, 'disk is full'); END",
+            );
+            let release = hold(&runtime);
+            let title = |text: &str, cx: &mut gpui::VisualTestContext| {
+                workspace.update(cx, |workspace, cx| {
+                    workspace
+                        .note
+                        .update(cx, |note, cx| note.edit_title_draft(text.into(), cx))
+                })
+            };
+            workspace.update(cx, |workspace, cx| {
+                workspace.create_note(false, None, "".into(), cx)
+            });
+            let Route::Session(id) = workspace.read_with(cx, |w, _| w.current_route()) else {
+                panic!("the note waits for the database");
+            };
+            title("Untitled notex", cx);
+            release();
+            settle(cx, |cx| workspace.read_with(cx, |w, _| !w.is_creating()));
+            title("Untitled note", cx);
+            let retry = |cx: &mut gpui::VisualTestContext| {
+                cx.executor().advance_clock(STORE_RETRY);
+                cx.run_until_parked();
+                drain(&runtime);
+                cx.run_until_parked();
+            };
+            retry(cx);
+            match leave {
+                "home" => workspace.update(cx, |workspace, cx| {
+                    workspace.open_route(Route::Home, false, cx)
+                }),
+                "delete" => workspace.update(cx, |workspace, cx| {
+                    workspace.delete_notes(std::slice::from_ref(&id), false, cx)
+                }),
+                _ => title("Typed later", cx),
+            }
+            run_sql(&runtime, "DROP TRIGGER refuse_note");
+            retry(cx);
+            if leave != "stay" {
+                retry(cx);
+                assert_eq!(
+                    stored_titles(&runtime, &id),
+                    Vec::<String>::new(),
+                    "{leave}"
+                );
+                let _ = futures::executor::block_on(runtime.shutdown());
+                continue;
+            }
+            workspace.update(cx, |workspace, cx| {
+                workspace.note.update(cx, |note, cx| note.rename(cx))
+            });
+            settle(cx, |cx| {
+                workspace.read_with(cx, |w, cx| !w.note.read(cx).has_unsaved_title(cx))
+            });
+            assert_eq!(stored_titles(&runtime, &id), ["Typed later"]);
             let _ = futures::executor::block_on(runtime.shutdown());
         }
     }
