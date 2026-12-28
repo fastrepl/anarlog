@@ -1601,9 +1601,10 @@ fn automation_editor_controls_are_named_and_reached_in_view_with_tab() {
         let focused = tree.focused();
         assert_eq!((focused.role(), focused.label()), (*role, label.as_str()));
         let control = focused.raw().bounds().unwrap();
-        let header = tree.find(Role::Button, &text("More")).raw().bounds();
+        let header = tree.find(Role::Button, &text("Share")).raw().bounds();
+        let top = if in_header { 0. } else { header.unwrap().y1 };
         assert!(
-            (in_header || control.y0 >= header.unwrap().y1) && control.y1 <= 320.,
+            control.y0 >= top && control.y1 <= 320.,
             "{key} to {label}: {control:?}"
         );
     };
@@ -1661,9 +1662,13 @@ fn automation_edits_from_the_keyboard_keep_focus_in_view() {
         let tree = app.tree();
         let focused = tree.focused();
         let bounds = focused.raw().bounds().unwrap();
-        let header = tree.find(Role::Button, "More").raw().bounds().unwrap();
+        let header = ["More", "Share", "Save & enable", "Disable"];
+        let top = match tree.try_find(Role::Button, "Share") {
+            Some(share) if !header.contains(&focused.label()) => share.raw().bounds().unwrap().y1,
+            _ => 0.,
+        };
         assert!(
-            (bounds.y1 <= header.y1 || bounds.y0 >= header.y1) && bounds.y1 <= 320.,
+            bounds.y0 >= top && bounds.y1 <= 320.,
             "{keys:?}: {bounds:?}"
         );
         (focused.role(), focused.label().to_owned())
@@ -1693,8 +1698,24 @@ fn automation_edits_from_the_keyboard_keep_focus_in_view() {
     );
     assert_eq!(press(&["enter"]), trigger);
     assert_eq!(app.tree().focused().value(), Some(summary));
+    app.key_press("enter");
+    app.key_press("down");
+    app.key_down("enter", &[false, true, true]);
+    app.key_up("enter");
+    assert!(app.tree().root().items(Role::ListBox).is_empty());
+    assert_eq!(app.tree().focused().label(), "Trigger");
 
     let filename = (Role::TextInput, "Filename".to_owned());
+    let shown = |tree: &crate::Tree| tree.find(Role::ComboBox, "Trigger").raw().bounds().unwrap();
+    let before = shown(&app.tree());
+    app.focus(app.tree().find(Role::TextInput, "Filename").id);
+    app.click(center(before));
+    app.key_press("down");
+    app.key_press("enter");
+    let after = shown(&app.tree());
+    assert_eq!(after, before, "a list opened with the mouse stays put");
+
+    app.focus(app.tree().find(Role::ComboBox, "Trigger").id);
     reach("tab", filename.clone());
     app.compose(Some("\u{314e}"));
     assert_eq!(press(&["tab"]), filename, "Tab belongs to the composition");
@@ -1724,6 +1745,24 @@ fn automation_edits_from_the_keyboard_keep_focus_in_view() {
         assert_eq!(press(&["enter"]), button("Disable"), "{name}");
         assert_eq!(app.tree().focus, toggle);
     }
+
+    open("Archive client calls");
+    reach("tab", button("Add step"));
+    app.key_press("enter");
+    app.key_press("up");
+    folder_rows(
+        &app,
+        "UPDATE app_settings SET value_json = replace(value_json, 'note_enhanced', 'before_meeting')
+         WHERE id = 'automation_workflows'",
+    );
+    app.until("fewer steps to choose from", |tree| {
+        let options = tree.root().items(Role::ListBoxOption);
+        let brief = options
+            .iter()
+            .find(|option| option.label() == "Pre-meeting brief")?;
+        (!brief.disabled()).then_some(())
+    });
+    assert_eq!(press(&["enter"]), button("Add step"));
 }
 
 #[test]

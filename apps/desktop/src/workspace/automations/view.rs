@@ -103,6 +103,7 @@ pub struct AutomationsView {
     list_scroll: ScrollHandle,
     details_scroll: ScrollHandle,
     add_step: FocusHandle,
+    menu_from_keyboard: bool,
     reveal: Option<FocusHandle>,
     created: Option<Arc<str>>,
     cancel: CancellationToken,
@@ -178,6 +179,7 @@ impl AutomationsView {
             list_scroll,
             details_scroll: ScrollHandle::new(),
             add_step: cx.focus_handle().tab_stop(true),
+            menu_from_keyboard: false,
             reveal: None,
             created: None,
             cancel: CancellationToken::new(),
@@ -1292,13 +1294,22 @@ impl AutomationsView {
     fn menu_trigger(control: Stateful<Div>, menu: Menu, cx: &mut Context<Self>) -> Stateful<Div> {
         let clicked = menu.clone();
         control
+            .capture_key_down(|event, window, _| {
+                if event.is_held {
+                    window.prevent_default();
+                }
+            })
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, _, window, cx| this.toggle(menu.clone(), window, cx)),
+                cx.listener(move |this, _, window, cx| {
+                    this.menu_from_keyboard = false;
+                    this.toggle(menu.clone(), window, cx)
+                }),
             )
             .on_click(
                 cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                     if event.is_keyboard() {
+                        this.menu_from_keyboard = true;
                         this.toggle(clicked.clone(), window, cx);
                     }
                 }),
@@ -1584,10 +1595,15 @@ impl AutomationsView {
                     let choice = view.update(cx, |this, cx| {
                         this.menu_choice(event, enabled.len(), window, cx)
                     });
-                    if let Ok(Some(index)) = choice {
-                        (choices[enabled[index]].on_select)(&Default::default(), window, cx);
+                    let chosen = choice.ok().flatten().and_then(|index| enabled.get(index));
+                    if let Some(index) = chosen {
+                        (choices[*index].on_select)(&Default::default(), window, cx);
                         let focused = window.focused(cx);
-                        let _ = view.update(cx, |this, _| this.reveal = focused);
+                        let _ = view.update(cx, |this, _| {
+                            if this.menu_from_keyboard {
+                                this.reveal = focused;
+                            }
+                        });
                     }
                 })
                 .mt_1()
@@ -3070,7 +3086,11 @@ impl AutomationsView {
                                     window,
                                     cx,
                                 )
-                                .on_click(cx.listener(|this, _, _, cx| this.search_notion(cx))),
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if !fetching {
+                                        this.search_notion(cx);
+                                    }
+                                })),
                             ),
                     )
                     .map(|view| match pages {
