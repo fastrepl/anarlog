@@ -1632,3 +1632,81 @@ async fn library_tracks_has_content_across_notes_transcripts_and_watches_saves()
     watch.unsubscribe().await.unwrap();
     runtime.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn a_document_try_does_not_wait_for_the_lock_or_change_later_waits() {
+    let directory = tempfile::tempdir().unwrap();
+    let profile = Profile {
+        database: directory.path().join("try.sqlite"),
+    };
+    let runtime = start(&profile).await;
+    let session = runtime
+        .create_note("Try".into())
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let base = session.note.unwrap();
+    let body: Arc<str> = r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"typed"}]}]}"#.into();
+    let attempt = || {
+        runtime
+            .try_save_document(SaveDocument {
+                base: base.clone(),
+                body: body.clone(),
+            })
+            .unwrap()
+            .receive()
+    };
+    let execute = |sql: &'static str| {
+        runtime
+            .submit(move |services| async move {
+                Ok(services.executor.execute(sql.into(), vec![]).await.unwrap())
+            })
+            .unwrap()
+            .receive()
+    };
+    const WAIT: &str = "PRAGMA busy_timeout";
+    let wait = execute(WAIT).await.unwrap();
+    let mut other = sqlx::SqliteConnection::connect_with(
+        &SqliteConnectOptions::new().filename(&profile.database),
+    )
+    .await
+    .unwrap();
+
+    sqlx::raw_sql("BEGIN IMMEDIATE")
+        .execute(&mut other)
+        .await
+        .unwrap();
+    assert!(matches!(attempt().await, Err(ServiceError::NotStarted(_))));
+    let waited = runtime
+        .submit(|services| async move {
+            let started = std::time::Instant::now();
+            services
+                .executor
+                .try_execute_write("DELETE FROM sessions".into(), vec![])
+                .await
+                .unwrap_err();
+            Ok(started.elapsed())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert!(waited < std::time::Duration::from_secs(4));
+    assert_eq!(execute(WAIT).await.unwrap(), wait);
+    sqlx::raw_sql("ROLLBACK").execute(&mut other).await.unwrap();
+
+    execute(
+        "CREATE TRIGGER broken AFTER UPDATE ON session_documents
+         BEGIN SELECT RAISE(ABORT, 'database is locked'); END",
+    )
+    .await
+    .unwrap();
+    assert!(matches!(attempt().await, Err(ServiceError::Failed(_))));
+    assert_eq!(execute(WAIT).await.unwrap(), wait);
+    execute("DROP TRIGGER broken").await.unwrap();
+
+    assert_eq!(attempt().await.unwrap().body, body);
+    assert_eq!(execute(WAIT).await.unwrap(), wait);
+    runtime.shutdown().await.unwrap();
+}

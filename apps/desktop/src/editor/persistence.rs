@@ -524,7 +524,7 @@ fn run(
     let mut registered = block_on(registered.receive());
     let guarded = registered.is_ok();
     loop {
-        let (draft, base, stopping) = {
+        let (draft, base, stopping, retrying) = {
             let mut state = shared.state.lock().expect("editor journal");
             loop {
                 match &state.phase {
@@ -541,7 +541,7 @@ fn run(
                                 queued: None,
                                 automatic: true,
                             };
-                            break (draft, state.base.clone(), false);
+                            break (draft, state.base.clone(), false, true);
                         }
                         state = shared
                             .wake
@@ -577,7 +577,7 @@ fn run(
                                 queued: None,
                                 automatic: false,
                             };
-                            break (saving_draft, state.base.clone(), state.stopped);
+                            break (saving_draft, state.base.clone(), state.stopped, false);
                         }
                         let wait = due.saturating_duration_since(now);
                         state = shared
@@ -596,9 +596,13 @@ fn run(
         let result = std::mem::replace(&mut registered, Ok(()))
             .and(body.clone())
             .and_then(|body| {
-                runtime
-                    .save_document(SaveDocument { base, body })
-                    .and_then(|reply| block_on(reply.receive()))
+                let input = SaveDocument { base, body };
+                if retrying {
+                    runtime.try_save_document(input)
+                } else {
+                    runtime.save_document(input)
+                }
+                .and_then(|reply| block_on(reply.receive()))
             });
         if let (Ok(snapshot), Ok(body)) = (&result, &body)
             && let Err(error) = super::tasks::sync(&runtime, snapshot, body)
@@ -620,6 +624,20 @@ fn run(
                 .err()
                 .filter(|_| guarded)
                 .and_then(unstarted_retry_delay);
+            if retrying && !automatic && retry_delay.is_some() {
+                let next_save_seq = state.save_seq + 1;
+                for waiter in &mut state.waiters {
+                    waiter.min_save_seq = waiter.min_save_seq.min(next_save_seq);
+                }
+                let now = Instant::now();
+                state.phase = JournalPhase::Pending {
+                    draft: queued.map_or(in_flight, |queued| queued.draft),
+                    first_dirty: now,
+                    last_edit: now,
+                    immediate: true,
+                };
+                continue;
+            }
             let wait_result = match &result {
                 Ok(snapshot) => {
                     state.base = snapshot.clone();
@@ -1152,6 +1170,48 @@ mod tests {
         ));
         assert!(waits_for_retry(), "after a later refused save");
         release.send(()).unwrap();
+        drop(journal);
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[test]
+    fn a_flush_during_an_automatic_try_still_waits_for_storage() {
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("editor.db");
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: database.clone(),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let session = block_on(runtime.create_note("fixture".into()).unwrap().receive()).unwrap();
+        let (journal, mut events) =
+            block_on(SaveJournal::start(runtime.clone(), session.note.unwrap())).unwrap();
+        let unlock = hold(database, "BEGIN IMMEDIATE");
+        let (release, _blocker) = block_queue(&runtime);
+        let held = fill_queue(&runtime);
+        journal.publish(1, text("first"));
+        assert!(matches!(
+            block_on(events.next()),
+            Some(SaveEvent::Failed(ServiceError::Busy))
+        ));
+        release.send(()).unwrap();
+        for reply in held {
+            block_on(reply.receive()).unwrap();
+        }
+        let (release, _blocker) = block_queue(&runtime);
+        crate::test_support::block_until("the automatic try", || journal.is_saving());
+        journal.publish(2, text("newest"));
+        let flush = journal.flush(2);
+        let refused = runtime.metrics().failures;
+        let started = Instant::now();
+        release.send(()).unwrap();
+        crate::test_support::block_until("the refused try", || {
+            runtime.metrics().failures > refused
+        });
+        assert!(started.elapsed() < Duration::from_secs(4));
+        unlock();
+        assert!(block_on(flush).unwrap().is_ok());
+        assert!(body(&runtime, &session.summary.id).contains("newest"));
         drop(journal);
         block_on(runtime.shutdown()).unwrap();
     }

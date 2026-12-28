@@ -1,7 +1,13 @@
+use std::time::Duration;
+
 use anlg_db_core::Db;
-use sqlx::{Column, Row, TypeInfo, ValueRef};
+use sqlx::{
+    Column, Connection, Row, Sqlite, Transaction, TypeInfo, ValueRef, pool::PoolConnection,
+};
 
 use crate::{Error, ProxyQueryMethod, ProxyQueryResult, TransactionStatement};
+
+const TRY_CONNECTION_WAIT: Duration = Duration::from_millis(250);
 
 pub async fn run_query(
     db: &Db,
@@ -47,11 +53,71 @@ pub async fn run_write(
     sql: &str,
     params: &[serde_json::Value],
 ) -> crate::Result<Vec<serde_json::Value>> {
-    let mut transaction = db
+    let transaction = db
         .pool()
         .begin_with("BEGIN IMMEDIATE")
         .await
         .map_err(begin_error)?;
+    write(transaction, sql, params).await
+}
+
+pub async fn try_run_write(
+    db: &Db,
+    sql: &str,
+    params: &[serde_json::Value],
+) -> crate::Result<Vec<serde_json::Value>> {
+    let connection = tokio::time::timeout(TRY_CONNECTION_WAIT, db.pool().acquire())
+        .await
+        .unwrap_or(Err(sqlx::Error::PoolTimedOut))
+        .map_err(begin_error)?;
+    let mut held = HeldConnection {
+        connection,
+        restored: false,
+    };
+    let HeldConnection {
+        connection,
+        restored,
+    } = &mut held;
+    let wait: i64 = sqlx::query_scalar("PRAGMA busy_timeout")
+        .fetch_one(&mut **connection)
+        .await?;
+    let restore = sqlx::AssertSqlSafe(format!("PRAGMA busy_timeout = {wait}"));
+    let refused = match connection
+        .begin_with("PRAGMA busy_timeout = 0; BEGIN IMMEDIATE")
+        .await
+    {
+        Ok(mut transaction) => {
+            sqlx::query(restore).execute(&mut *transaction).await?;
+            *restored = true;
+            return write(transaction, sql, params).await;
+        }
+        Err(error) => error,
+    };
+    *restored = sqlx::query(restore)
+        .execute(&mut **connection)
+        .await
+        .is_ok();
+    Err(begin_error(refused))
+}
+
+struct HeldConnection {
+    connection: PoolConnection<Sqlite>,
+    restored: bool,
+}
+
+impl Drop for HeldConnection {
+    fn drop(&mut self) {
+        if !self.restored {
+            self.connection.close_on_drop();
+        }
+    }
+}
+
+async fn write(
+    mut transaction: Transaction<'_, Sqlite>,
+    sql: &str,
+    params: &[serde_json::Value],
+) -> crate::Result<Vec<serde_json::Value>> {
     let rows = bind_params(sqlx::query(sqlx::AssertSqlSafe(sql)), params)
         .fetch_all(&mut *transaction)
         .await?
