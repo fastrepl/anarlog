@@ -6858,6 +6858,10 @@ mod tests {
                 .unwrap();
             assert!(body.contains("Edited"), "{body}");
         });
+        settle(cx, |cx| {
+            note.read_with(cx, |note, cx| !note.has_unsaved_summary(cx))
+        });
+        assert!(stored_body(&fixture.runtime, "second").contains("Edited"));
 
         execute(&fixture.runtime, "DROP TRIGGER refuse_removal", vec![]);
         note.update(cx, |note, cx| note.remove_summary("second".into(), cx));
