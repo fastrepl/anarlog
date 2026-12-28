@@ -599,7 +599,9 @@ pub struct MeetingInfo {
     saving_template: bool,
     stored_participants: Vec<Participant>,
     participants: Vec<Participant>,
-    removing: HashSet<Arc<str>>,
+    removing: HashMap<Arc<str>, CancellationToken>,
+    adding: HashMap<Arc<str>, CancellationToken>,
+    refocus: Option<(Arc<str>, FocusHandle)>,
     me: SelfIdentity,
     attended: bool,
     humans: Vec<Candidate>,
@@ -645,6 +647,7 @@ impl MeetingInfo {
             InputEvent::Changed => {
                 this.dropdown = true;
                 this.selected = 0;
+                this.refocus = None;
                 cx.notify();
             }
             InputEvent::Submitted => this.add_selected(cx),
@@ -690,7 +693,9 @@ impl MeetingInfo {
             saving_template: false,
             stored_participants: Vec::new(),
             participants: Vec::new(),
-            removing: HashSet::new(),
+            removing: HashMap::new(),
+            adding: HashMap::new(),
+            refocus: None,
             me: SelfIdentity::default(),
             attended: false,
             humans: Vec::new(),
@@ -804,7 +809,7 @@ impl MeetingInfo {
         self.participants = self
             .stored_participants
             .iter()
-            .filter(|participant| !self.removing.contains(&participant.id))
+            .filter(|participant| !self.removing.contains_key(&participant.id))
             .cloned()
             .collect();
     }
@@ -1025,14 +1030,19 @@ impl MeetingInfo {
         self.next_pending += 1;
         self.failure = None;
         let new = option.id.is_empty();
-        if !new {
+        let replaced = if new {
+            CancellationToken::new()
+        } else {
             for participant in &self.stored_participants {
-                if participant.human == option.id {
-                    self.removing.remove(&participant.id);
+                if participant.human == option.id
+                    && let Some(removal) = self.removing.remove(&participant.id)
+                {
+                    removal.cancel();
                 }
             }
             self.list_participants();
-        }
+            self.adding.entry(option.id.clone()).or_default().clone()
+        };
         self.pending.push(Pending {
             key,
             human: (!new).then(|| option.id.clone()),
@@ -1048,6 +1058,10 @@ impl MeetingInfo {
         let window = self.window;
         cx.spawn(async move |this, cx| {
             let result = async { reply?.receive().await }.await;
+            if replaced.is_cancelled() {
+                crate::log_err!(result);
+                return;
+            }
             let error = result.as_ref().err().cloned();
             let _ = this.update(cx, |this, cx| {
                 let added: Vec<Arc<str>> =
@@ -1088,34 +1102,36 @@ impl MeetingInfo {
         cx.notify();
     }
 
-    fn remove(
-        &mut self,
-        participant: Participant,
-        moved_focus: Option<(FocusHandle, FocusHandle)>,
-        cx: &mut Context<Self>,
-    ) {
-        let id = participant.id;
-        if !self.removing.insert(id.clone()) {
+    fn remove(&mut self, participant: Participant, cx: &mut Context<Self>) {
+        let Participant { id, human, .. } = participant;
+        if self.removing.contains_key(&id) {
             return;
         }
+        let replaced = CancellationToken::new();
+        self.removing.insert(id.clone(), replaced.clone());
+        if let Some(adding) = self.adding.remove(&human) {
+            adding.cancel();
+            self.pending
+                .retain(|pending| pending.human.as_ref() != Some(&human));
+        }
+        self.refocus = None;
         self.failure = None;
         self.list_participants();
-        let reply = remove_participant(
-            &self.runtime,
-            self.session.clone(),
-            id.clone(),
-            participant.human,
-        );
+        let reply = remove_participant(&self.runtime, self.session.clone(), id.clone(), human);
         let window = self.window;
         cx.spawn(async move |this, cx| {
             let result = async { reply?.receive().await }.await;
-            let listed = this.update(cx, |this, cx| {
-                if this.removing.remove(&id) && result.is_ok() {
+            if replaced.is_cancelled() {
+                crate::log_err!(result);
+                return;
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.removing.remove(&id);
+                if result.is_ok() {
                     this.stored_participants.retain(|p| p.id != id);
                 }
                 this.list_participants();
                 cx.notify();
-                this.participants.iter().any(|p| p.id == id)
             });
             if let Err(error) = result {
                 cx.update(|cx| {
@@ -1132,18 +1148,22 @@ impl MeetingInfo {
                         cx,
                     )
                 });
-                if let Some((from, to)) = moved_focus.filter(|_| listed.is_ok_and(|listed| listed))
-                {
-                    let _ = window.update(cx, |_, window, cx| {
-                        if to.is_focused(window) {
-                            from.focus(window, cx);
-                        }
-                    });
-                }
+                let _ = window.update(cx, |_, window, cx| {
+                    this.update(cx, |this, cx| this.return_focus(&id, window, cx))
+                });
             }
         })
         .detach();
         cx.notify();
+    }
+
+    fn return_focus(&mut self, id: &Arc<str>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((_, moved_to)) = self.refocus.take_if(|(person, _)| person == id)
+            && moved_to.is_focused(window)
+            && let Some(focus) = self.remove_focus.borrow().get(id)
+        {
+            focus.focus(window, cx);
+        }
     }
 
     fn edit_date(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1260,7 +1280,7 @@ impl MeetingInfo {
                     .rfind(|participant| !participant.is_me && participant.shown())
                     .cloned()
                 {
-                    self.remove(last, None, cx);
+                    self.remove(last, cx);
                 }
             }
             _ => return,
@@ -1273,6 +1293,7 @@ impl MeetingInfo {
         if event.keystroke.key != "tab" {
             return;
         }
+        self.refocus = None;
         let input = self.input.focus_handle(cx);
         if input.is_focused(window) && !self.input.read(cx).buffer.text.is_empty() {
             return;
@@ -1700,23 +1721,23 @@ impl MeetingInfo {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         let stops = this.remove_stops();
-                        let moved_focus = stops
+                        let next = stops
                             .iter()
                             .position(|(id, focus)| {
                                 *id == participant.id && focus.is_focused(window)
                             })
                             .map(|index| {
-                                let next = stops
+                                stops
                                     .get(index + 1)
                                     .or(index.checked_sub(1).and_then(|before| stops.get(before)))
                                     .map(|(_, focus)| focus.clone())
-                                    .unwrap_or_else(|| this.input.focus_handle(cx));
-                                (stops[index].1.clone(), next)
+                                    .unwrap_or_else(|| this.input.focus_handle(cx))
                             });
-                        if let Some((_, next)) = &moved_focus {
+                        this.remove(participant.clone(), cx);
+                        if let Some(next) = next {
                             next.focus(window, cx);
+                            this.refocus = Some((participant.id.clone(), next));
                         }
-                        this.remove(participant.clone(), moved_focus, cx);
                     }))
                     .child(
                         div()
@@ -3265,6 +3286,259 @@ mod tests {
         );
     }
 
+    struct Removals {
+        window: crate::ui::a11y::TestA11yWindow<MeetingInfo>,
+        runtime: RuntimeHandle,
+        _directory: tempfile::TempDir,
+    }
+
+    impl Removals {
+        fn start() -> Self {
+            let directory = tempfile::tempdir().unwrap();
+            let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+                database: directory.path().join("library.sqlite"),
+            })
+            .unwrap();
+            futures::executor::block_on(ready.receive()).unwrap();
+            let view_runtime = runtime.clone();
+            let window = crate::ui::a11y::TestA11yWindow::open(
+                gpui::size(px(320.), px(500.)),
+                |cx| cx.set_global(crate::i18n::LocaleState::new("en")),
+                move |window, cx| {
+                    MeetingInfo::new(
+                        view_runtime,
+                        SessionId("s".into()),
+                        Clock::default(),
+                        window.window_handle(),
+                        cx,
+                    )
+                },
+            );
+            let removals = Self {
+                window,
+                runtime,
+                _directory: directory,
+            };
+            removals.sql(
+                "INSERT INTO humans (id,name) VALUES ('h-jordan','Jordan Lee'), ('h-maya','Maya Chen');
+                 INSERT INTO sessions (id,title) VALUES ('s','Pricing sync');
+                 INSERT INTO session_participants (id,session_id,human_id,display_name,source) VALUES
+                 ('p-jordan','s','h-jordan','Jordan Lee','auto'), ('p-maya','s','h-maya','Maya Chen','auto');",
+            );
+            crate::test_support::block_until("both participants", || {
+                removals.window.draw_tree();
+                removals.listed() == ["Jordan Lee", "Maya Chen"]
+            });
+            removals.window.update_view(|view, _, _| view._watch = None);
+            removals
+        }
+
+        fn sql(&self, statement: &'static str) {
+            drop(
+                self.runtime
+                    .submit(move |services| async move {
+                        sqlx::raw_sql(statement)
+                            .execute(services.db.pool())
+                            .await
+                            .map_err(failure)
+                    })
+                    .unwrap(),
+            );
+        }
+
+        fn fail(&self) {
+            self.sql(
+                "CREATE TRIGGER fail_removal BEFORE UPDATE ON session_participants
+                 BEGIN SELECT RAISE(ABORT, 'synthetic'); END;",
+            );
+        }
+
+        fn hold(
+            &self,
+        ) -> (
+            futures::channel::oneshot::Receiver<()>,
+            futures::channel::oneshot::Sender<()>,
+        ) {
+            let (reached, reach) = futures::channel::oneshot::channel();
+            let (release, released) = futures::channel::oneshot::channel::<()>();
+            drop(
+                self.runtime
+                    .submit(move |_| async move {
+                        let _ = reached.send(());
+                        released.await.map_err(failure)
+                    })
+                    .unwrap(),
+            );
+            (reach, release)
+        }
+
+        fn finish(&self) {
+            futures::executor::block_on(self.runtime.flush().unwrap().receive()).unwrap();
+            self.window.platform.dispatcher.run_until_parked();
+            self.window.draw_tree();
+        }
+
+        fn remove(&self, name: &str) {
+            let remove = format!("Remove {name}");
+            let tree = self.window.draw_tree();
+            self.window.press(tree.find(gpui::Role::Button, &remove).id);
+            self.window.draw_tree();
+        }
+
+        fn focus(&self, id: &str) {
+            self.window.draw_tree();
+            self.window.update_view(|view, window, cx| {
+                let focus = view.remove_focus.borrow()[id].clone();
+                focus.focus(window, cx);
+            });
+        }
+
+        fn focused(&self, id: &str) -> bool {
+            self.window
+                .update_view(|view, window, _| view.remove_focus.borrow()[id].is_focused(window))
+        }
+
+        fn key(&self, key: &'static str) {
+            let handle: gpui::AnyWindowHandle = self.window.window.into();
+            self.window.app.update(|cx| {
+                cx.update_window(handle, |_, window, cx| {
+                    window.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap(), cx);
+                })
+                .unwrap()
+            });
+            self.window.draw_tree();
+        }
+
+        fn listed(&self) -> Vec<String> {
+            self.window.update_view(|view, _, _| {
+                view.participants
+                    .iter()
+                    .map(|participant| participant.name.to_string())
+                    .collect()
+            })
+        }
+
+        fn failed(&self) -> bool {
+            self.window.update_view(|view, _, _| view.failure.is_some())
+        }
+
+        fn adding(&self) -> bool {
+            self.window
+                .draw_tree()
+                .all()
+                .iter()
+                .any(|node| node.value() == Some("Adding Maya Chen"))
+        }
+    }
+
+    impl Drop for Removals {
+        fn drop(&mut self) {
+            let _ = futures::executor::block_on(self.runtime.shutdown());
+        }
+    }
+
+    #[test]
+    fn an_earlier_failed_removal_leaves_the_same_persons_later_removal_alone() {
+        for later_fails in [false, true] {
+            let removals = Removals::start();
+            removals.fail();
+            let (_, release_first) = removals.hold();
+            removals.focus("p-maya");
+            removals.remove("Maya Chen");
+            removals.window.update_view(|view, _, cx| {
+                view.add(human("h-maya", "Maya Chen", ""), cx);
+            });
+            if !later_fails {
+                removals.sql("DROP TRIGGER fail_removal;");
+            }
+            let (first_finished, release_later) = removals.hold();
+            removals.focus("p-maya");
+            removals.remove("Maya Chen");
+
+            release_first.send(()).unwrap();
+            futures::executor::block_on(first_finished).unwrap();
+            removals.window.platform.dispatcher.run_until_parked();
+            assert_eq!(removals.listed(), ["Jordan Lee"], "{later_fails}");
+            assert!(!removals.failed(), "{later_fails}");
+            assert!(!removals.adding(), "{later_fails}");
+            assert!(removals.focused("p-jordan"), "{later_fails}");
+
+            release_later.send(()).unwrap();
+            removals.finish();
+            assert_eq!(removals.failed(), later_fails);
+            assert!(!removals.adding(), "{later_fails}");
+            if later_fails {
+                assert_eq!(removals.listed(), ["Jordan Lee", "Maya Chen"]);
+                assert!(removals.focused("p-maya"));
+            } else {
+                assert_eq!(removals.listed(), ["Jordan Lee"]);
+                assert!(removals.focused("p-jordan"));
+            }
+        }
+    }
+
+    #[test]
+    fn a_failed_add_stays_quiet_once_the_person_is_removed_again() {
+        let removals = Removals::start();
+        removals.sql(
+            "CREATE TRIGGER fail_add BEFORE UPDATE OF source ON session_participants
+             WHEN NEW.source = 'manual' BEGIN SELECT RAISE(ABORT, 'synthetic'); END;",
+        );
+        let (_, release) = removals.hold();
+        removals.remove("Maya Chen");
+        removals.window.update_view(|view, _, cx| {
+            view.add(human("h-maya", "Maya Chen", ""), cx);
+        });
+        removals.remove("Maya Chen");
+        release.send(()).unwrap();
+        removals.finish();
+        assert_eq!(removals.listed(), ["Jordan Lee"]);
+        assert!(!removals.failed());
+        assert!(!removals.adding());
+    }
+
+    #[test]
+    fn a_failed_removal_leaves_focus_the_user_moved_or_is_typing_in() {
+        let removals = Removals::start();
+        removals.fail();
+        let (_, release) = removals.hold();
+        removals.focus("p-jordan");
+        removals.remove("Jordan Lee");
+        assert!(removals.focused("p-maya"));
+        removals.key("tab");
+        assert!(!removals.focused("p-maya"));
+        removals.key("shift-tab");
+        assert!(removals.focused("p-maya"));
+        release.send(()).unwrap();
+        removals.finish();
+        assert!(removals.failed());
+        assert_eq!(removals.listed(), ["Jordan Lee", "Maya Chen"]);
+        assert!(removals.focused("p-maya"));
+
+        let (_, release) = removals.hold();
+        removals.remove("Maya Chen");
+        assert!(removals.focused("p-jordan"));
+        removals.remove("Jordan Lee");
+        let input = removals
+            .window
+            .draw_tree()
+            .find(gpui::Role::TextInput, "Participants")
+            .id;
+        removals.window.a11y_action(gpui::accesskit::ActionRequest {
+            action: gpui::accesskit::Action::SetValue,
+            target_tree: gpui::accesskit::TreeId::ROOT,
+            target_node: input,
+            data: Some(gpui::accesskit::ActionData::Value("Ana".into())),
+        });
+        release.send(()).unwrap();
+        removals.finish();
+        assert!(removals.failed());
+        assert!(removals.window.update_view(|view, window, cx| {
+            view.input.focus_handle(cx).is_focused(window)
+                && view.input.read(cx).buffer.text == "Ana"
+        }));
+    }
+
     #[test]
     fn a_person_added_back_during_their_removal_stays_listed() {
         let directory = tempfile::tempdir().unwrap();
@@ -3297,7 +3571,7 @@ mod tests {
             view._watch = None;
             view.apply(&row, cx);
             let maya = view.participants[0].clone();
-            view.remove(maya, None, cx);
+            view.remove(maya, cx);
             assert!(view.participants.is_empty());
             view.add(human("h-maya", "Maya Chen", "maya@northwind.example"), cx);
             view.apply(&row, cx);
