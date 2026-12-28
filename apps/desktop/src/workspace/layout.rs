@@ -9,6 +9,7 @@ use super::{
         WorkspaceAction, WorkspaceView,
     },
 };
+use crate::application::{STARTUP_FAILED_TOAST, toasts};
 use crate::chat::state::ChatEvent;
 use crate::native_events::{NewRecording, Settings};
 use crate::ui::a11y::Accessible;
@@ -102,6 +103,72 @@ impl WorkspaceView {
 }
 
 impl WorkspaceView {
+    fn startup_retry_button(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
+        let colors = theme(window);
+        let retry = crate::i18n::t_resolved("Retry", cx);
+        div()
+            .id("native-startup-retry")
+            .debug_selector(|| "native-startup-retry".into())
+            .track_focus(&self.startup_retry)
+            .a11y_button(retry.text)
+            .a11y_language(retry.locale)
+            .h(px(32.))
+            .px_4()
+            .flex()
+            .items_center()
+            .rounded(radius::FULL)
+            .border_1()
+            .border_color(if self.startup_retry.is_focused(window) {
+                colors.ring
+            } else {
+                colors.border
+            })
+            .text_color(colors.foreground)
+            .cursor_pointer()
+            .hover(|style| style.bg(colors.accent))
+            .child(retry.text)
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(WorkspaceAction::RetryStartup)))
+    }
+
+    fn library_failure_notice(
+        &self,
+        (message, locale): (String, &'static str),
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let colors = theme(window);
+        div()
+            .relative()
+            .w_full()
+            .max_w(px(400.))
+            .px_4()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_3()
+            .text_sm()
+            .child(
+                div()
+                    .id("library-failure")
+                    .track_focus(&self.library_failure_focus)
+                    .a11y_status_language(message.clone(), true, locale)
+                    .w_full()
+                    .p_3()
+                    .rounded(radius::LG)
+                    .border_1()
+                    .border_color(if self.library_failure_focus.is_focused(window) {
+                        colors.ring
+                    } else {
+                        gpui::transparent_black()
+                    })
+                    .text_center()
+                    .text_color(colors.alert_foreground)
+                    .child(message),
+            )
+            .child(self.startup_retry_button(window, cx))
+            .child(toasts::stands_in_for(STARTUP_FAILED_TOAST))
+    }
+
     fn home(&mut self, bottom_inset: Pixels, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let colors = theme(window);
         let column = div().size_full().flex().justify_center();
@@ -167,6 +234,17 @@ impl WorkspaceView {
                     ),
             )
             .child(LibraryView::marquee_layer(self.library.clone(), cx))
+            .when_some(self.library_failure(cx), |view, failure| {
+                view.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(self.library_failure_notice(failure, window, cx)),
+                )
+            })
     }
 
     fn home_title_inset(beside: f32, chat_width: f32, window: &Window, cx: &gpui::App) -> Pixels {
@@ -548,7 +626,6 @@ impl Render for WorkspaceView {
                                             )
                                         },
                                     );
-                                let retry = crate::i18n::t_resolved("Retry", cx);
                                 view.child(
                                     div()
                                         .p_6()
@@ -569,34 +646,7 @@ impl Render for WorkspaceView {
                                                 .text_color(colors.muted_foreground)
                                                 .child("Retry restarts Anarlog."),
                                         )
-                                        .child(
-                                            div()
-                                                .id("native-startup-retry")
-                                                .debug_selector(|| "native-startup-retry".into())
-                                                .track_focus(&self.startup_retry)
-                                                .a11y_button(retry.text)
-                                                .a11y_language(retry.locale)
-                                                .h(px(32.))
-                                                .px_4()
-                                                .flex()
-                                                .items_center()
-                                                .rounded(radius::FULL)
-                                                .border_1()
-                                                .border_color(
-                                                    if self.startup_retry.is_focused(window) {
-                                                        colors.ring
-                                                    } else {
-                                                        colors.border
-                                                    },
-                                                )
-                                                .text_color(colors.foreground)
-                                                .cursor_pointer()
-                                                .hover(|style| style.bg(colors.accent))
-                                                .child(retry.text)
-                                                .on_click(cx.listener(|_, _, _, cx| {
-                                                    cx.emit(WorkspaceAction::RetryStartup)
-                                                })),
-                                        ),
+                                        .child(self.startup_retry_button(window, cx)),
                                 )
                             }
                             _ => view.child(
