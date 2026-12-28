@@ -2960,6 +2960,9 @@ impl Render for ApplicationView {
                 self.schedule_post_gate_focus_restore(pre_gate, window, cx);
             }
         }
+        let approving = self.device_approval.read(cx).is_open();
+        self.trial_dialogs
+            .update(cx, |dialogs, cx| dialogs.set_covered(approving, window, cx));
         let body = if let Some(gate) = startup::gate(window, cx) {
             gate.into_any_element()
         } else if let Some(gate) = lock_gate {
@@ -2975,7 +2978,20 @@ impl Render for ApplicationView {
                 .bg(colors.background)
                 .text_color(colors.foreground)
                 .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                    if !(this.closing || this.writers_paused) && this.chrome_key(event, window, cx)
+                    let ignored = this
+                        .trial_dialogs
+                        .update(cx, |dialogs, cx| dialogs.key_down(event, cx));
+                    if ignored
+                        || !(this.closing || this.writers_paused)
+                            && this.chrome_key(event, window, cx)
+                    {
+                        cx.stop_propagation();
+                    }
+                }))
+                .capture_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, cx| {
+                    if this
+                        .trial_dialogs
+                        .update(cx, |dialogs, cx| dialogs.key_up(event, cx))
                     {
                         cx.stop_propagation();
                     }
@@ -3044,8 +3060,15 @@ impl Render for ApplicationView {
                     |view, menu| view.child(menu),
                 )
                 .when(!input_blocked, |view| {
-                    view.child(self.trial_dialogs.clone())
-                        .child(self.device_approval.clone())
+                    view.child(
+                        div()
+                            .when(approving, |view| {
+                                view.capture_key_down(|_, _, cx| cx.stop_propagation())
+                                    .capture_key_up(|_, _, cx| cx.stop_propagation())
+                            })
+                            .child(self.trial_dialogs.clone()),
+                    )
+                    .child(self.device_approval.clone())
                 })
                 .into_any_element()
         };
