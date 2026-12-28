@@ -1678,21 +1678,18 @@ async fn a_document_try_does_not_wait_for_the_lock_or_change_later_waits() {
         .await
         .unwrap();
     assert!(matches!(attempt().await, Err(ServiceError::NotStarted(_))));
-    let waited = runtime
+    let refused = runtime
         .submit(|services| async move {
-            let started = std::time::Instant::now();
-            services
+            let attempt = services
                 .executor
-                .try_execute_write("DELETE FROM sessions".into(), vec![])
-                .await
-                .unwrap_err();
-            Ok(started.elapsed())
+                .try_execute_write("DELETE FROM sessions".into(), vec![]);
+            Ok(tokio::time::timeout(std::time::Duration::from_secs(4), attempt).await)
         })
         .unwrap()
         .receive()
         .await
         .unwrap();
-    assert!(waited < std::time::Duration::from_secs(4));
+    assert!(refused.expect("the try must not wait").is_err());
     assert_eq!(execute(WAIT).await.unwrap(), wait);
     sqlx::raw_sql("ROLLBACK").execute(&mut other).await.unwrap();
 

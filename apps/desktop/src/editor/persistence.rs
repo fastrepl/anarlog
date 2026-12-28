@@ -1202,13 +1202,16 @@ mod tests {
         crate::test_support::block_until("the automatic try", || journal.is_saving());
         journal.publish(2, text("newest"));
         let flush = journal.flush(2);
-        let refused = runtime.metrics().failures;
-        let started = Instant::now();
+        let (passed, next) = std::sync::mpsc::channel();
+        let _next = runtime
+            .submit(move |_| async move {
+                let _ = passed.send(());
+                Ok(())
+            })
+            .unwrap();
         release.send(()).unwrap();
-        crate::test_support::block_until("the refused try", || {
-            runtime.metrics().failures > refused
-        });
-        assert!(started.elapsed() < Duration::from_secs(4));
+        next.recv_timeout(Duration::from_secs(4))
+            .expect("an automatic try must not hold up other library work");
         unlock();
         assert!(block_on(flush).unwrap().is_ok());
         assert!(body(&runtime, &session.summary.id).contains("newest"));
