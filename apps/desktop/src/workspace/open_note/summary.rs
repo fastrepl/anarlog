@@ -1569,6 +1569,12 @@ impl NoteView {
     }
 
     pub(super) fn open_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .shown_summary()
+            .is_some_and(|id| self.summary_unstored(&id, cx))
+        {
+            return;
+        }
         let placeholder = crate::i18n::t("Search templates...", cx);
         let search = cx.new(|cx| TextInput::new(placeholder, cx).inline());
         let subscription = cx.subscribe(&search, |this, _, event, cx| match event {
