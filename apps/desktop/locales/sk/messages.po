@@ -10037,6 +10037,10 @@ msgstr "Formát automatického súhrnu"
 msgid "Choose template icon"
 msgstr "Vybrať ikonu šablóny"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Vybrať ikonu priečinka"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Pridať šablónu k obľúbeným"

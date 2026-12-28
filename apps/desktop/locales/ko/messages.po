@@ -11097,6 +11097,10 @@ msgstr "자동 요약 형식"
 msgid "Choose template icon"
 msgstr "템플릿 아이콘 선택"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "폴더 아이콘 선택"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "템플릿을 즐겨찾기에 추가"

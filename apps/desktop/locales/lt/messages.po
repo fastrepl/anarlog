@@ -7368,6 +7368,10 @@ msgstr "Automatinės santraukos formatas"
 msgid "Choose template icon"
 msgstr "Pasirinkti šablono piktogramą"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Pasirinkti aplanko piktogramą"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Įtraukti šabloną į mėgstamiausius"

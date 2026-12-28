@@ -10218,6 +10218,10 @@ msgstr "Format for automatisk samandrag"
 msgid "Choose template icon"
 msgstr "Vel malikon"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Vel mappeikon"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Legg til malen i favorittar"

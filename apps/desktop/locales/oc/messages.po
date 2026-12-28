@@ -10210,6 +10210,10 @@ msgstr "Format del resumit automatic"
 msgid "Choose template icon"
 msgstr "Causir l'icòna del gabarit"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Causir l'icòna del dossièr"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Apondre lo gabarit als favorits"

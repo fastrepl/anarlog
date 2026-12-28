@@ -10374,6 +10374,10 @@ msgstr "Format der automatischen Zusammenfassung"
 msgid "Choose template icon"
 msgstr "Icon der Vorlage auswählen"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Icon des Ordners auswählen"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Vorlage als Favorit markieren"
