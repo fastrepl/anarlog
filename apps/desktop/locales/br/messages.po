@@ -6413,6 +6413,14 @@ msgstr "N'eo ket skoret ar seurt ere-mañ gant ar rakwel."
 msgid "Finish pending work before starting capture."
 msgstr "Echuit al labourioù o c'hortoz a-raok kregiñ da enrollañ."
 
+#: src/application.rs
+msgid "Anarlog is still saving your changes and will quit when it's done."
+msgstr "Emañ Anarlog o warediñ ho kemmoù c'hoazh ha kuitaat a raio pa vo echu."
+
+#: src/application.rs
+msgid "Some recent changes may not be saved. Quit and reopen Anarlog to keep working."
+msgstr "Marteze n'eo ket bet gwaredet kemmoù nevez 'zo. Kuitait Anarlog hag addigorit anezhañ evit kenderc'hel da labourat."
+
 msgid "Meeting services failed to start: {error}"
 msgstr "N'eus ket bet gallet loc'hañ ar servijoù emvod: {error}"
 

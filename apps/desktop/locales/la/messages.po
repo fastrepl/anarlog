@@ -6088,6 +6088,14 @@ msgstr "Renovatio installari non potuit: {error}"
 msgid "Finish pending work before starting capture."
 msgstr "Perfice opera pendentia antequam registrare incipias."
 
+#: src/application.rs
+msgid "Anarlog is still saving your changes and will quit when it's done."
+msgstr "Anarlog mutationes tuas adhuc servat et, cum perfecerit, terminabitur."
+
+#: src/application.rs
+msgid "Some recent changes may not be saved. Quit and reopen Anarlog to keep working."
+msgstr "Fortasse quaedam mutationes recentes servatae non sunt. Ut opus pergas, Anarlog termina et iterum aperi."
+
 msgid "Finish resolving or restoring this note before changing tabs."
 msgstr "Repugnantias huius notae expedi aut restitutionem eius perfice antequam schedam mutes."
 

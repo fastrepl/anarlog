@@ -9084,6 +9084,14 @@ msgstr "Acaba o descarta la gravació pendent abans d'esborrar-ne la transcripci
 msgid "Finish pending work before starting capture."
 msgstr "Acaba la feina pendent abans de començar la captura."
 
+#: src/application.rs
+msgid "Anarlog is still saving your changes and will quit when it's done."
+msgstr "L'Anarlog encara està desant els teus canvis i es tancarà quan acabi."
+
+#: src/application.rs
+msgid "Some recent changes may not be saved. Quit and reopen Anarlog to keep working."
+msgstr "És possible que alguns canvis recents no s'hagin desat. Surt de l'Anarlog i torna'l a obrir per continuar treballant."
+
 msgid "Finish resolving or restoring this note before changing tabs."
 msgstr "Acaba de resoldre el conflicte o de restaurar aquesta nota abans de canviar de pestanya."
 

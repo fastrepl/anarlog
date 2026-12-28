@@ -6096,6 +6096,14 @@ msgstr "Non se puido instalar a actualización: {error}"
 msgid "Finish pending work before starting capture."
 msgstr "Remata o traballo pendente antes de iniciar a captura."
 
+#: src/application.rs
+msgid "Anarlog is still saving your changes and will quit when it's done."
+msgstr "Anarlog aínda está gardando os teus cambios e pecharase cando remate."
+
+#: src/application.rs
+msgid "Some recent changes may not be saved. Quit and reopen Anarlog to keep working."
+msgstr "Pode que algúns cambios recentes non se gardasen. Sae de Anarlog e volve abrilo para seguir traballando."
+
 msgid "Finish resolving or restoring this note before changing tabs."
 msgstr "Remata de resolver ou restaurar esta nota antes de cambiar de lapela."
 

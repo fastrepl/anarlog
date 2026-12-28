@@ -4172,6 +4172,14 @@ msgstr "Завершіть або відкиньте незавершений з
 msgid "Finish pending work before starting capture."
 msgstr "Завершіть поточні операції, перш ніж починати запис."
 
+#: src/application.rs
+msgid "Anarlog is still saving your changes and will quit when it's done."
+msgstr "Anarlog ще зберігає ваші зміни й закриється, коли завершить."
+
+#: src/application.rs
+msgid "Some recent changes may not be saved. Quit and reopen Anarlog to keep working."
+msgstr "Деякі нещодавні зміни могли не зберегтися. Щоб продовжити роботу, вийдіть з Anarlog і відкрийте його знову."
+
 msgid "Finish resolving or restoring this note before changing tabs."
 msgstr "Завершіть вирішення конфлікту або відновлення цієї нотатки, перш ніж змінювати вкладку."
 

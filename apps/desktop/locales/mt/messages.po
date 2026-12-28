@@ -8170,6 +8170,14 @@ msgstr "Lesti jew armi r-reġistrazzjoni pendenti qabel ma tbattal it-traskrizzj
 msgid "Finish pending work before starting capture."
 msgstr "Lesti x-xogħol pendenti qabel ma tibda l-qbid."
 
+#: src/application.rs
+msgid "Anarlog is still saving your changes and will quit when it's done."
+msgstr "Anarlog għadu qed jissejvja t-tibdiliet tiegħek u jingħalaq meta jlesti."
+
+#: src/application.rs
+msgid "Some recent changes may not be saved. Quit and reopen Anarlog to keep working."
+msgstr "Xi tibdiliet riċenti jista' jkun li ma ġewx issejvjati. Oħroġ minn Anarlog u erġa' iftħu biex tkompli taħdem."
+
 msgid "Finish resolving or restoring this note before changing tabs."
 msgstr "Lesti s-soluzzjoni jew ir-restawr ta' din in-nota qabel ma tibdel it-tab."
 

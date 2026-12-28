@@ -9744,6 +9744,14 @@ msgstr "Kon nie opdatering installeer nie: {error}"
 msgid "Finish pending work before starting capture."
 msgstr "Voltooi hangende werk voordat jy vaslegging begin."
 
+#: src/application.rs
+msgid "Anarlog is still saving your changes and will quit when it's done."
+msgstr "Anarlog stoor nog jou veranderinge en sal afsluit wanneer dit klaar is."
+
+#: src/application.rs
+msgid "Some recent changes may not be saved. Quit and reopen Anarlog to keep working."
+msgstr "Sommige onlangse veranderinge is dalk nie gestoor nie. Verlaat Anarlog en maak dit weer oop om voort te werk."
+
 msgid "Finish resolving or restoring this note before changing tabs."
 msgstr "Los eers hierdie nota se konflik op of voltooi die herstel voordat jy van oortjie verander."
 

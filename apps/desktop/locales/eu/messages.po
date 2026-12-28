@@ -6088,6 +6088,14 @@ msgstr "Ezin izan da eguneratzea instalatu: {error}"
 msgid "Finish pending work before starting capture."
 msgstr "Amaitu egiteke dagoena kapturatzen hasi aurretik."
 
+#: src/application.rs
+msgid "Anarlog is still saving your changes and will quit when it's done."
+msgstr "Anarlog zure aldaketak gordetzen ari da oraindik, eta amaitzean itxiko da."
+
+#: src/application.rs
+msgid "Some recent changes may not be saved. Quit and reopen Anarlog to keep working."
+msgstr "Baliteke azken aldaketa batzuk gorde ez izana. Lanean jarraitzeko, irten Anarlog-etik eta ireki berriro."
+
 msgid "Finish resolving or restoring this note before changing tabs."
 msgstr "Amaitu ohar hau ebazten edo leheneratzen fitxaz aldatu aurretik."
 

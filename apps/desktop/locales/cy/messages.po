@@ -6425,6 +6425,14 @@ msgid "Finish pending work before starting capture."
 msgstr "Gorffennwch y gwaith sydd ar y gweill cyn dechrau recordio."
 
 #: src/application.rs
+msgid "Anarlog is still saving your changes and will quit when it's done."
+msgstr "Mae Anarlog yn dal i gadw eich newidiadau a bydd yn cau ar ôl gorffen."
+
+#: src/application.rs
+msgid "Some recent changes may not be saved. Quit and reopen Anarlog to keep working."
+msgstr "Efallai nad yw rhai newidiadau diweddar wedi'u cadw. Gadewch Anarlog a'i ailagor i barhau i weithio."
+
+#: src/application.rs
 msgid "Meeting services failed to start: {error}"
 msgstr "Methwyd â chychwyn y gwasanaethau cyfarfod: {error}"
 

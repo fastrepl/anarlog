@@ -6475,6 +6475,14 @@ msgstr "Αποτυχία εγκατάστασης της ενημέρωσης: {
 msgid "Finish pending work before starting capture."
 msgstr "Ολοκληρώστε τις εκκρεμείς εργασίες πριν ξεκινήσετε την καταγραφή."
 
+#: src/application.rs
+msgid "Anarlog is still saving your changes and will quit when it's done."
+msgstr "Το Anarlog αποθηκεύει ακόμη τις αλλαγές σας και θα κλείσει μόλις ολοκληρώσει."
+
+#: src/application.rs
+msgid "Some recent changes may not be saved. Quit and reopen Anarlog to keep working."
+msgstr "Ορισμένες πρόσφατες αλλαγές ίσως δεν έχουν αποθηκευτεί. Για να συνεχίσετε, κλείστε το Anarlog και ανοίξτε το ξανά."
+
 msgid "Finish resolving or restoring this note before changing tabs."
 msgstr "Ολοκληρώστε την επίλυση της διένεξης ή την επαναφορά αυτής της σημείωσης πριν αλλάξετε καρτέλα."
 

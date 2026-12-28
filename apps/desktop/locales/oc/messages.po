@@ -8170,6 +8170,14 @@ msgstr "Acabatz o abandonatz l'enregistrament en espèra abans d'escafar sa tran
 msgid "Finish pending work before starting capture."
 msgstr "Acabatz lo trabalh en espèra abans de començar la captura."
 
+#: src/application.rs
+msgid "Anarlog is still saving your changes and will quit when it's done."
+msgstr "Anarlog es encara a salvar vòstras modificacions e se tamparà un còp acabat."
+
+#: src/application.rs
+msgid "Some recent changes may not be saved. Quit and reopen Anarlog to keep working."
+msgstr "Es possible que d'unas modificacions recentas sián pas estadas salvadas. Quitatz Anarlog e tornatz-lo dobrir per contunhar de trabalhar."
+
 msgid "Finish resolving or restoring this note before changing tabs."
 msgstr "Acabatz de resòlvre o de restablir aquesta nòta abans de cambiar d'onglet."
 

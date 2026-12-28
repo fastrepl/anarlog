@@ -8170,6 +8170,14 @@ msgstr "Սղագրությունը մաքրելուց առաջ ավարտեք կ
 msgid "Finish pending work before starting capture."
 msgstr "Ձայնագրումը սկսելուց առաջ ավարտեք ընթացող գործողությունները։"
 
+#: src/application.rs
+msgid "Anarlog is still saving your changes and will quit when it's done."
+msgstr "Anarlog-ը դեռ պահում է ձեր փոփոխությունները և կփակվի, երբ ավարտի։"
+
+#: src/application.rs
+msgid "Some recent changes may not be saved. Quit and reopen Anarlog to keep working."
+msgstr "Վերջին փոփոխությունների մի մասը կարող է պահված չլինել։ Աշխատանքը շարունակելու համար փակեք Anarlog-ը և նորից բացեք։"
+
 msgid "Finish resolving or restoring this note before changing tabs."
 msgstr "Այլ ներդիր անցնելուց առաջ ավարտեք այս նշման հակասության լուծումը կամ վերականգնումը։"
 

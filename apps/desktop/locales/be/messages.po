@@ -9292,6 +9292,14 @@ msgstr "Не ўдалося ўсталяваць абнаўленне: {error}"
 msgid "Finish pending work before starting capture."
 msgstr "Завяршыце бягучую працу, перш чым пачынаць запіс."
 
+#: src/application.rs
+msgid "Anarlog is still saving your changes and will quit when it's done."
+msgstr "Anarlog яшчэ захоўвае вашы змены і закрыецца, калі скончыць."
+
+#: src/application.rs
+msgid "Some recent changes may not be saved. Quit and reopen Anarlog to keep working."
+msgstr "Некаторыя нядаўнія змены маглі не захавацца. Каб працаваць далей, выйдзіце з Anarlog і адкрыйце яго зноў."
+
 msgid "Finish resolving or restoring this note before changing tabs."
 msgstr "Скончыце вырашэнне канфлікту або аднаўленне гэтай нататкі, перш чым пераключаць укладкі."
 

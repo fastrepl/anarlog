@@ -8178,6 +8178,14 @@ msgstr "Përfundo ose hidh poshtë regjistrimin në pritje para se të pastrosh 
 msgid "Finish pending work before starting capture."
 msgstr "Përfundo punën në pritje para se të nisësh regjistrimin."
 
+#: src/application.rs
+msgid "Anarlog is still saving your changes and will quit when it's done."
+msgstr "Anarlog po i ruan ende ndryshimet e tua dhe do të mbyllet kur të përfundojë."
+
+#: src/application.rs
+msgid "Some recent changes may not be saved. Quit and reopen Anarlog to keep working."
+msgstr "Disa ndryshime të fundit mund të mos jenë ruajtur. Dil nga Anarlog dhe hape përsëri për të vazhduar punën."
+
 msgid "Finish resolving or restoring this note before changing tabs."
 msgstr "Përfundo zgjidhjen e konfliktit ose rikthimin e këtij shënimi para se të ndërrosh skedën."
 

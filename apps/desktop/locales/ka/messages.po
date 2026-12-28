@@ -8170,6 +8170,14 @@ msgstr "ტრანსკრიპტის გასუფთავება�
 msgid "Finish pending work before starting capture."
 msgstr "ჩაწერის დაწყებამდე დაასრულეთ მიმდინარე სამუშაო."
 
+#: src/application.rs
+msgid "Anarlog is still saving your changes and will quit when it's done."
+msgstr "Anarlog ჯერ ინახავს თქვენს ცვლილებებს და დასრულების შემდეგ დაიხურება."
+
+#: src/application.rs
+msgid "Some recent changes may not be saved. Quit and reopen Anarlog to keep working."
+msgstr "ზოგიერთი ბოლო ცვლილება შესაძლოა არ შენახულიყო. მუშაობის გასაგრძელებლად გადით Anarlog-იდან და ხელახლა გახსენით."
+
 msgid "Finish resolving or restoring this note before changing tabs."
 msgstr "ჩანართის შეცვლამდე დაასრულეთ ამ ჩანიშვნის კონფლიქტის მოგვარება ან აღდგენა."
 

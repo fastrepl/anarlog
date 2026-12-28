@@ -6096,6 +6096,14 @@ msgstr "Den Update konnt net installéiert ginn: {error}"
 msgid "Finish pending work before starting capture."
 msgstr "Schléisst déi oppen Aarbechten of, ier Dir d'Opnam start."
 
+#: src/application.rs
+msgid "Anarlog is still saving your changes and will quit when it's done."
+msgstr "Anarlog späichert Är Ännerungen nach a gëtt zougemaach, wann et fäerdeg ass."
+
+#: src/application.rs
+msgid "Some recent changes may not be saved. Quit and reopen Anarlog to keep working."
+msgstr "E puer rezent Ännerunge sinn eventuell net gespäichert. Verloosst Anarlog a maacht et nees op, fir weiderzeschaffen."
+
 msgid "Finish resolving or restoring this note before changing tabs."
 msgstr "Kläert oder restauréiert dës Notiz fir d'éischt, ier Dir den Tab wiesselt."
 

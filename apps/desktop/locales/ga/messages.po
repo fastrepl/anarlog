@@ -6433,6 +6433,14 @@ msgid "Finish pending work before starting capture."
 msgstr "Críochnaigh an obair ar feitheamh sula dtosaíonn tú ag taifeadadh."
 
 #: src/application.rs
+msgid "Anarlog is still saving your changes and will quit when it's done."
+msgstr "Tá Anarlog fós ag sábháil do chuid athruithe agus scoirfidh sé nuair a bheidh sé críochnaithe."
+
+#: src/application.rs
+msgid "Some recent changes may not be saved. Quit and reopen Anarlog to keep working."
+msgstr "Seans nár sábháladh roinnt athruithe le déanaí. Scoir de Anarlog agus oscail arís é chun leanúint ar aghaidh ag obair."
+
+#: src/application.rs
 msgid "Meeting services failed to start: {error}"
 msgstr "Theip ar thosú na seirbhísí cruinnithe: {error}"
 

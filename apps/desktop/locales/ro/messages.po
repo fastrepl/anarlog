@@ -9219,6 +9219,14 @@ msgstr "Instalarea actualizării a eșuat: {error}"
 msgid "Finish pending work before starting capture."
 msgstr "Finalizați operațiunile în așteptare înainte de a începe capturarea."
 
+#: src/application.rs
+msgid "Anarlog is still saving your changes and will quit when it's done."
+msgstr "Anarlog încă vă salvează modificările și se va închide când termină."
+
+#: src/application.rs
+msgid "Some recent changes may not be saved. Quit and reopen Anarlog to keep working."
+msgstr "Este posibil ca unele modificări recente să nu fie salvate. Ieșiți din Anarlog și redeschideți-l pentru a continua lucrul."
+
 msgid "Finish resolving or restoring this note before changing tabs."
 msgstr "Finalizați rezolvarea sau restaurarea acestei note înainte de a schimba fila."
 
