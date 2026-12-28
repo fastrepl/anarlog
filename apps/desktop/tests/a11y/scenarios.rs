@@ -9858,3 +9858,65 @@ fn team_member_actions_are_named_and_reached_from_the_keyboard() {
         assert!(read.iter().any(|read| path.contains(read)), "{path}");
     }
 }
+
+#[test]
+fn a_trial_dialog_over_a_half_typed_workspace_name_does_not_save_it() {
+    use desktop_gpui::product::account::{self, Account, Claims};
+
+    let app = Harness::start();
+    let tokio = tokio::runtime::Runtime::new().unwrap();
+    let server = tokio.block_on(wiremock::MockServer::start());
+    team_settings(&app, &server);
+    let sent = || {
+        let asked = tokio.block_on(server.received_requests()).unwrap();
+        asked
+            .iter()
+            .filter(|request| request.url.path().ends_with("/rename_workspace"))
+            .map(|request| request.body_json::<serde_json::Value>().unwrap()["p_name"].clone())
+            .collect::<Vec<_>>()
+    };
+    let name = {
+        let tree = app.tree();
+        let fields = tree.root().items(Role::TextInput);
+        let name = fields
+            .iter()
+            .find(|field| field.value() == Some("Northwind"));
+        center(name.unwrap().raw().bounds().unwrap())
+    };
+    app.click(name);
+    app.key_press("end");
+    app.compose(Some("\u{d55c}"));
+
+    app.app.update(|cx| {
+        let claims = Claims {
+            subscription_status: Some("trialing".into()),
+            trial_end: Some(account::now() + 14 * 86_400),
+            ..Claims::default()
+        };
+        account::set(
+            Account {
+                claims: Some(claims),
+                workspaces: Some(Vec::new().into()),
+                ..account::current(cx)
+            },
+            cx,
+        )
+    });
+    app.until("the trial dialog", |tree| {
+        tree.try_find(Role::Dialog, "Your Pro trial just started")
+            .map(|_| ())
+    });
+    assert_eq!(app.tree().focused().label(), "Your Pro trial just started");
+    assert!(sent().is_empty(), "{:?}", sent());
+    app.key_press("escape");
+    assert_eq!(app.tree().focused().value(), Some("Northwind\u{d55c}"));
+    app.compose(Some("\u{ae00}"));
+    app.compose(None);
+    app.key_press("tab");
+    app.until("the finished name", |_| {
+        sent()
+            .contains(&"Northwind\u{d55c}\u{ae00}".into())
+            .then_some(())
+    });
+    assert_eq!(sent().len(), 1, "{:?}", sent());
+}
