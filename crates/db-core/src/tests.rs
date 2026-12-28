@@ -739,6 +739,21 @@ async fn dropping_db_stops_background_task_best_effort() {
 }
 
 #[tokio::test]
+async fn opening_a_locked_database_does_not_wait_for_the_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.db");
+    let owner = Db::connect_local_plain(&path).await.unwrap();
+    let _lock = owner.pool().begin_with("BEGIN EXCLUSIVE").await.unwrap();
+
+    tokio::time::timeout(std::time::Duration::from_secs(1), async {
+        Db::connect_local_plain(&path).await.unwrap();
+        Db::connect_local_read_only(&path).await.unwrap();
+    })
+    .await
+    .expect("opening should leave the lock wait to the first query");
+}
+
+#[tokio::test]
 async fn emits_table_changes_for_local_writes() {
     let db = Db::connect_memory_plain().await.unwrap();
     let notifier = db.change_notifier();
