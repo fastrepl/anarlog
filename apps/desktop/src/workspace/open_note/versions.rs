@@ -64,6 +64,7 @@ struct Conflict {
     id: Arc<str>,
     title: bool,
     at_ms: i64,
+    arrived_ms: i64,
     value: Arc<str>,
     body_format: Arc<str>,
     from_here: bool,
@@ -730,8 +731,11 @@ impl NoteView {
         if self.versions.viewing.is_some() {
             return None;
         }
-        let oldest = self.versions.kept().last()?;
-        Some(self.kept_version_notice(oldest.id.clone(), colors, cx))
+        let first = self
+            .versions
+            .kept()
+            .min_by_key(|conflict| (conflict.arrived_ms, &conflict.id))?;
+        Some(self.kept_version_notice(first.id.clone(), colors, cx))
     }
 
     fn save_conflict_banner(
@@ -821,7 +825,7 @@ impl NoteView {
 
     fn kept_version_notice(
         &self,
-        oldest: Arc<str>,
+        first: Arc<str>,
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -852,7 +856,7 @@ impl NoteView {
                     .child(icon("editor/HistoryIcon.svg", 13., colors.muted_foreground))
                     .child(
                         div()
-                            .id((gpui::ElementId::from("kept-version-message"), oldest))
+                            .id((gpui::ElementId::from("kept-version-message"), first))
                             .a11y_status(text, false)
                             .child(text),
                     )
@@ -1369,12 +1373,12 @@ fn conflict(row: &Value) -> Option<Conflict> {
         } else {
             "markdown".into()
         };
+    let arrived_ms = timestamp(row["created_at"].as_str().unwrap_or_default());
     Some(Conflict {
         id: row["id"].as_str()?.into(),
         title,
-        at_ms: row["edited_at_ms"]
-            .as_i64()
-            .unwrap_or_else(|| timestamp(row["created_at"].as_str().unwrap_or_default())),
+        at_ms: row["edited_at_ms"].as_i64().unwrap_or(arrived_ms),
+        arrived_ms,
         value,
         body_format,
         from_here: row["from_here"].as_i64() == Some(1),

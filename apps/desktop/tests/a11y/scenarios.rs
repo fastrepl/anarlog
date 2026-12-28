@@ -7225,7 +7225,7 @@ fn each_version_kept_from_another_device_is_announced_once() {
     const NOTICE: &str = "Also edited on another device";
     const KEPT: &str = "INSERT INTO e2ee_field_conflicts
            (id, table_name, row_id, field_name, edited_at_ms, value_json)
-         SELECT 'kept-' || count(*), 'sessions', 's-hiring', 'title', count(*), '\"Theirs\"'
+         SELECT 'kept-' || count(*), 'sessions', 's-hiring', 'title', -count(*), '\"Theirs\"'
          FROM e2ee_field_conflicts;";
     let app = Harness::start();
     app.open(Route::Session(SessionId("s-hiring".into())));
