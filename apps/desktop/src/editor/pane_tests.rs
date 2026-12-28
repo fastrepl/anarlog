@@ -1,6 +1,8 @@
 use std::{cell::RefCell, path::PathBuf, rc::Rc, time::Duration};
 
-use desktop_runtime::{DocumentSnapshot, Profile, RuntimeHandle, SessionId};
+use desktop_runtime::{
+    DocumentSnapshot, OpenSession, Profile, RuntimeHandle, ServiceError, SessionId,
+};
 use futures::executor::block_on;
 use gpui::{
     Context, Entity, ExternalPaths, FileDropEvent, Focusable, Modifiers, MouseButton, Render,
@@ -5108,4 +5110,156 @@ fn returning_to_the_note_reports_an_unmoved_caret(cx: &mut TestAppContext) {
     });
     assert_eq!(caret_reports(cx), 1);
     assert_eq!(reported_caret(&editor, cx), caret);
+}
+
+#[gpui::test]
+fn a_draft_typed_before_its_note_was_stored_saves_only_over_that_note(cx: &mut TestAppContext) {
+    const NOT_SAVED: &str = "What you typed isn't saved yet. Copy it before you close Anarlog.";
+    let (fixture, cx) = fixture(cx, vec![]);
+    let runtime = fixture._runtime.clone();
+    let execute = |sql: &'static str, params: Vec<Value>| {
+        block_on(
+            runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute(sql.into(), params)
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap()
+    };
+    let doc = |text| json!({"type": "doc", "content": [paragraph(text)]}).to_string();
+    let other = doc("Written elsewhere");
+    for case in [
+        "stored",
+        "stored behind the save",
+        "changed",
+        "changed unwatched",
+        "deleted",
+    ] {
+        let session = OpenSession::unstored(case.into(), "".into());
+        let id = session.summary.id.clone();
+        let base = session.note.clone().unwrap();
+        let context = LaneContext {
+            runtime: runtime.clone(),
+        };
+        let editor = cx.update(|window, cx| {
+            let init = EditorInit {
+                session_id: id.clone(),
+                document: base.clone(),
+                return_focus: cx.focus_handle(),
+            };
+            cx.new(|cx| EditorPane::new(context, init, window, cx))
+        });
+        settle(cx, |cx| {
+            editor.read_with(cx, |editor, _| editor.is_loaded())
+        });
+        let (release, held) = futures::channel::oneshot::channel::<()>();
+        let hold = runtime
+            .submit(move |_| async move {
+                let _ = held.await;
+                Ok(())
+            })
+            .unwrap();
+        editor.update(cx, |editor, cx| {
+            let model = editor.model.as_mut().unwrap();
+            let before = model.revision;
+            let result = Document::parse(doc("Typed early").into())
+                .and_then(|document| model.replace_all(document));
+            editor.edited(before, result, cx);
+        });
+        let flush = editor.update(cx, |editor, _| editor.flush());
+        let behind = case == "stored behind the save";
+        if behind {
+            settle(cx, |cx| {
+                editor.read_with(cx, |editor, _| editor.journal.as_ref().unwrap().is_saving())
+            });
+        }
+        release.send(()).unwrap();
+        if behind {
+            block_on(runtime.store_note(session.clone()).unwrap().receive()).unwrap();
+        }
+        block_on(hold.receive()).unwrap();
+        let flushed = block_on(flush).unwrap();
+        if !behind {
+            assert!(matches!(flushed, Err(ServiceError::Conflict)), "{case}");
+            settle(cx, |cx| {
+                editor.read_with(cx, |editor, _| editor.shows_retry_save())
+            });
+            editor.read_with(cx, |editor, _| {
+                assert!(
+                    editor.can_mutate_document() && !editor.save_conflict(),
+                    "{case}"
+                );
+                assert_eq!(editor.message, NOT_SAVED, "{case}");
+            });
+        }
+        match case {
+            "stored" => block_on(runtime.store_note(session.clone()).unwrap().receive()).unwrap(),
+            "changed" | "changed unwatched" => {
+                if case == "changed unwatched" {
+                    editor.read_with(cx, |editor, _| editor.watch_cancel.cancel());
+                }
+                let mut changed = session.clone();
+                changed.note.as_mut().unwrap().body = other.as_str().into();
+                block_on(runtime.store_note(changed).unwrap().receive()).unwrap();
+                if case == "changed unwatched" {
+                    editor.update(cx, |editor, cx| editor.retry_save(cx));
+                }
+            }
+            "deleted" => {
+                execute(
+                    "INSERT INTO sessions (id, title, deleted_at) VALUES (?1, 'Deleted', ?2)",
+                    vec![json!(id), json!(base.updated_at)],
+                );
+                execute(
+                    "INSERT INTO session_documents (id, session_id, kind, body_format, body, updated_at, deleted_at)
+                     VALUES (?1, ?1, 'note', 'prosemirror_json', ?2, ?3, ?3)",
+                    vec![json!(id), json!(base.body), json!(base.updated_at)],
+                );
+                let retried = editor.update(cx, |editor, _| editor.flush());
+                assert!(matches!(
+                    block_on(retried).unwrap(),
+                    Err(ServiceError::Conflict)
+                ));
+            }
+            _ => {}
+        }
+        settle(cx, |cx| {
+            editor.read_with(cx, |editor, _| match case {
+                "changed" | "changed unwatched" => editor.save_conflict(),
+                "deleted" => editor.shows_retry_save(),
+                _ => !editor.is_dirty(),
+            })
+        });
+        if case.starts_with("changed") {
+            editor.read_with(cx, |editor, cx| {
+                assert_eq!(editor.message, "", "{case}");
+                assert!(
+                    matches!(
+                        editor.flush_error(ServiceError::Conflict, cx),
+                        ServiceError::Conflict
+                    ),
+                    "{case}"
+                );
+            });
+        }
+        let row = execute(
+            "SELECT body, deleted_at IS NOT NULL AS deleted FROM session_documents WHERE id = ?",
+            vec![json!(id)],
+        )
+        .remove(0);
+        let stored = row["body"].as_str().unwrap();
+        match case {
+            "changed" | "changed unwatched" => assert_eq!(stored, other),
+            "deleted" => assert_eq!(stored, base.body.as_ref()),
+            _ => assert!(stored.contains("Typed early"), "{case}: {stored}"),
+        }
+        assert_eq!(row["deleted"], json!(i32::from(case == "deleted")));
+        assert_eq!(texts(&editor, cx), ["Typed early"], "{case}");
+    }
 }

@@ -9,7 +9,7 @@ use chrono_tz::Tz;
 use desktop_runtime::{CancellationToken, Result, RuntimeHandle, SessionId};
 use gpui::{
     Context, Entity, EventEmitter, FocusHandle, Focusable, Hsla, KeyDownEvent, Pixels, Render,
-    SharedString, Subscription, Task, Window, div, prelude::*, px, rgb,
+    SharedString, Subscription, Task, WeakEntity, Window, div, prelude::*, px, rgb,
 };
 use serde_json::{Value, json};
 use sqlx::SqliteConnection;
@@ -34,6 +34,7 @@ use crate::{
         components::{Button, ButtonVariant, floating},
         input::{InputEvent, TextInput, TitleDate},
         theme::{MEDIUM, Theme, radius, theme},
+        wrapped_text::wrapped_text,
     },
 };
 
@@ -573,6 +574,22 @@ struct Pending {
     name: Arc<str>,
 }
 
+struct Removing {
+    human: Arc<str>,
+    replaced: CancellationToken,
+}
+
+struct Adding {
+    rows: Vec<Arc<str>>,
+    replaced: CancellationToken,
+}
+
+struct Failure {
+    number: usize,
+    text: SharedString,
+    locale: &'static str,
+}
+
 pub struct MeetingInfo {
     runtime: RuntimeHandle,
     session: SessionId,
@@ -590,7 +607,11 @@ pub struct MeetingInfo {
     refocus_template: bool,
     picking_template: bool,
     saving_template: bool,
+    stored_participants: Vec<Participant>,
     participants: Vec<Participant>,
+    removing: HashMap<Arc<str>, Removing>,
+    adding: HashMap<Arc<str>, Adding>,
+    refocus: Option<(Arc<str>, FocusHandle)>,
     me: SelfIdentity,
     attended: bool,
     humans: Vec<Candidate>,
@@ -602,6 +623,8 @@ pub struct MeetingInfo {
     date: Option<(Entity<TextInput>, Subscription)>,
     date_error: Option<&'static str>,
     message: Option<crate::i18n::LocalizedText>,
+    failure: Option<Failure>,
+    failures: usize,
     window: gpui::AnyWindowHandle,
     enriched: HashSet<Arc<str>>,
     enriching: Option<Task<()>>,
@@ -634,6 +657,7 @@ impl MeetingInfo {
             InputEvent::Changed => {
                 this.dropdown = true;
                 this.selected = 0;
+                this.refocus = None;
                 cx.notify();
             }
             InputEvent::Submitted => this.add_selected(cx),
@@ -677,7 +701,11 @@ impl MeetingInfo {
             refocus_template: false,
             picking_template: false,
             saving_template: false,
+            stored_participants: Vec::new(),
             participants: Vec::new(),
+            removing: HashMap::new(),
+            adding: HashMap::new(),
+            refocus: None,
             me: SelfIdentity::default(),
             attended: false,
             humans: Vec::new(),
@@ -689,6 +717,8 @@ impl MeetingInfo {
             date: None,
             date_error: None,
             message: None,
+            failure: None,
+            failures: 0,
             window,
             enriched: HashSet::new(),
             enriching: None,
@@ -703,6 +733,11 @@ impl MeetingInfo {
         this.watch(cx);
         this.load_humans(cx);
         this
+    }
+
+    pub(super) fn cancel_on_drop(&self) -> Subscription {
+        let cancel = self.cancel.clone();
+        Subscription::new(move || cancel.cancel())
     }
 
     pub fn set_clock(&mut self, clock: Clock, cx: &mut Context<Self>) {
@@ -767,10 +802,11 @@ impl MeetingInfo {
         }
         let people = people(row);
         self.me = people.me;
-        self.participants = people.participants;
+        self.stored_participants = people.participants;
+        self.list_participants();
         self.attended = people.attended;
         self.remove_focus.borrow_mut().retain(|id, _| {
-            self.participants.iter().any(|participant| {
+            self.stored_participants.iter().any(|participant| {
                 &participant.id == id && !participant.is_me && participant.shown()
             })
         });
@@ -782,6 +818,15 @@ impl MeetingInfo {
                 .is_none_or(|human| !added.contains(human))
         });
         self.enrich(cx);
+    }
+
+    fn list_participants(&mut self) {
+        self.participants = self
+            .stored_participants
+            .iter()
+            .filter(|participant| !self.removing.contains_key(&participant.id))
+            .cloned()
+            .collect();
     }
 
     fn enrich(&mut self, cx: &mut Context<Self>) {
@@ -894,6 +939,7 @@ impl MeetingInfo {
             return;
         }
         self.saving_template = true;
+        self.failure = None;
         let runtime = self.runtime.clone();
         let series = self.series_id.clone();
         let window = self.window;
@@ -915,7 +961,7 @@ impl MeetingInfo {
             });
             if let Err(error) = result {
                 cx.update(|cx| {
-                    let (error, _) = crate::i18n::service_error(&error, cx);
+                    let (error, _) = crate::i18n::action_error(&error, cx);
                     fail(
                         window,
                         TEMPLATE_FAILED,
@@ -924,6 +970,7 @@ impl MeetingInfo {
                             &[("error", &error)],
                             cx,
                         ),
+                        &this,
                         cx,
                     )
                 });
@@ -996,7 +1043,30 @@ impl MeetingInfo {
     fn add(&mut self, option: Candidate, cx: &mut Context<Self>) {
         let key = self.next_pending;
         self.next_pending += 1;
+        self.failure = None;
         let new = option.id.is_empty();
+        let replaced = CancellationToken::new();
+        let row: Arc<str> = uuid::Uuid::new_v4().to_string().into();
+        if !new {
+            let mut rows = self.cancel_add(&option.id);
+            rows.push(row.clone());
+            self.removing.retain(|id, removing| {
+                if removing.human != option.id {
+                    return true;
+                }
+                removing.replaced.cancel();
+                rows.push(id.clone());
+                false
+            });
+            self.adding.insert(
+                option.id.clone(),
+                Adding {
+                    rows,
+                    replaced: replaced.clone(),
+                },
+            );
+            self.list_participants();
+        }
         self.pending.push(Pending {
             key,
             human: (!new).then(|| option.id.clone()),
@@ -1006,12 +1076,17 @@ impl MeetingInfo {
         let reply = add_participant(
             &self.runtime,
             self.session.clone(),
+            row,
             (!new).then(|| option.id.clone()),
             option.name.clone(),
         );
         let window = self.window;
         cx.spawn(async move |this, cx| {
             let result = async { reply?.receive().await }.await;
+            if replaced.is_cancelled() {
+                crate::log_err!(result);
+                return;
+            }
             let error = result.as_ref().err().cloned();
             let _ = this.update(cx, |this, cx| {
                 let added: Vec<Arc<str>> =
@@ -1033,7 +1108,7 @@ impl MeetingInfo {
             });
             if let Some(error) = error {
                 cx.update(|cx| {
-                    let (error, _) = crate::i18n::service_error(&error, cx);
+                    let (error, _) = crate::i18n::action_error(&error, cx);
                     fail(
                         window,
                         ADD_FAILED,
@@ -1042,6 +1117,7 @@ impl MeetingInfo {
                             &[("error", &error)],
                             cx,
                         ),
+                        &this,
                         cx,
                     )
                 });
@@ -1052,18 +1128,52 @@ impl MeetingInfo {
     }
 
     fn remove(&mut self, participant: Participant, cx: &mut Context<Self>) {
-        self.participants.retain(|p| p.id != participant.id);
-        let reply = remove_participant(
-            &self.runtime,
-            self.session.clone(),
-            participant.id,
-            participant.human,
-        );
+        let Participant { id, human, .. } = participant;
+        if self.removing.contains_key(&id) {
+            return;
+        }
+        let replaced = CancellationToken::new();
+        let mut rows = if self
+            .adding
+            .get(&human)
+            .is_some_and(|adding| adding.rows.contains(&id))
+        {
+            self.cancel_add(&human)
+        } else {
+            Vec::new()
+        };
+        rows.push(id);
+        for row in &rows {
+            self.removing.insert(
+                row.clone(),
+                Removing {
+                    human: human.clone(),
+                    replaced: replaced.clone(),
+                },
+            );
+        }
+        self.refocus = None;
+        self.failure = None;
+        self.list_participants();
+        let reply = remove_participant(&self.runtime, self.session.clone(), rows.clone(), human);
         let window = self.window;
-        cx.spawn(async move |_, cx| {
-            if let Err(error) = async { reply?.receive().await }.await {
+        cx.spawn(async move |this, cx| {
+            let result = async { reply?.receive().await }.await;
+            if replaced.is_cancelled() {
+                crate::log_err!(result);
+                return;
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.removing.retain(|id, _| !rows.contains(id));
+                if result.is_ok() {
+                    this.stored_participants.retain(|p| !rows.contains(&p.id));
+                }
+                this.list_participants();
+                cx.notify();
+            });
+            if let Err(error) = result {
                 cx.update(|cx| {
-                    let (error, _) = crate::i18n::service_error(&error, cx);
+                    let (error, _) = crate::i18n::action_error(&error, cx);
                     fail(
                         window,
                         REMOVE_FAILED,
@@ -1072,13 +1182,43 @@ impl MeetingInfo {
                             &[("error", &error)],
                             cx,
                         ),
+                        &this,
                         cx,
                     )
+                });
+                let _ = window.update(cx, |_, window, cx| {
+                    this.update(cx, |this, cx| this.return_focus(&rows, window, cx))
                 });
             }
         })
         .detach();
         cx.notify();
+    }
+
+    fn cancel_add(&mut self, human: &Arc<str>) -> Vec<Arc<str>> {
+        let Some(adding) = self.adding.remove(human) else {
+            return Vec::new();
+        };
+        adding.replaced.cancel();
+        self.pending
+            .retain(|pending| pending.human.as_ref() != Some(human));
+        adding.rows
+    }
+
+    fn return_focus(&mut self, rows: &[Arc<str>], window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((_, moved_to)) = self.refocus.take_if(|(removed, _)| rows.contains(removed))
+            && moved_to.is_focused(window)
+            && let Some(participant) = self
+                .participants
+                .iter()
+                .find(|p| rows.contains(&p.id) && !p.is_me && p.shown())
+        {
+            self.remove_focus
+                .borrow_mut()
+                .entry(participant.id.clone())
+                .or_insert_with(|| cx.focus_handle())
+                .focus(window, cx);
+        }
     }
 
     fn edit_date(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1134,6 +1274,7 @@ impl MeetingInfo {
             .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
             .into();
         self.date = None;
+        self.failure = None;
         self.pending_created_at = Some(value.clone());
         let session = self.session.clone();
         let reply = self.runtime.submit(move |services| async move {
@@ -1162,7 +1303,7 @@ impl MeetingInfo {
             if saved.is_err() {
                 cx.update(|cx| {
                     let message = crate::i18n::t_resolved("Could not update the note date.", cx);
-                    fail(window, DATE_FAILED, message, cx)
+                    fail(window, DATE_FAILED, message, &this, cx)
                 });
             }
         })
@@ -1207,6 +1348,7 @@ impl MeetingInfo {
         if event.keystroke.key != "tab" {
             return;
         }
+        self.refocus = None;
         let input = self.input.focus_handle(cx);
         if input.is_focused(window) && !self.input.read(cx).buffer.text.is_empty() {
             return;
@@ -1634,21 +1776,23 @@ impl MeetingInfo {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         let stops = this.remove_stops();
-                        let next = stops
-                            .iter()
-                            .position(|(id, focus)| {
-                                *id == participant.id && focus.is_focused(window)
-                            })
-                            .map(|index| {
-                                stops
-                                    .get(index + 1)
-                                    .or(index.checked_sub(1).and_then(|before| stops.get(before)))
-                                    .map(|(_, focus)| focus.clone())
-                                    .unwrap_or_else(|| this.input.focus_handle(cx))
-                            });
+                        let index = stops.iter().position(|(id, focus)| {
+                            *id == participant.id && focus.is_focused(window)
+                        });
                         this.remove(participant.clone(), cx);
-                        if let Some(next) = next {
+                        if let Some(index) = index {
+                            let left = this.remove_stops();
+                            let listed = |(id, _): &&(Arc<str>, FocusHandle)| {
+                                left.iter().any(|(other, _)| other == id)
+                            };
+                            let next = stops[index..]
+                                .iter()
+                                .find(listed)
+                                .or_else(|| stops[..index].iter().rfind(listed))
+                                .map(|(_, focus)| focus.clone())
+                                .unwrap_or_else(|| this.input.focus_handle(cx));
                             next.focus(window, cx);
+                            this.refocus = Some((participant.id.clone(), next));
                         }
                     }))
                     .child(
@@ -2021,32 +2165,56 @@ impl Render for MeetingInfo {
             .track_focus(&self.focus)
             .capture_key_down(cx.listener(Self::tab_key))
             .max_h(window.viewport_size().height * 0.8)
-            .overflow_y_scroll()
+            .flex()
+            .flex_col()
             .text_color(colors.popover_foreground)
             .child(
                 div()
-                    .flex()
-                    .min_w_0()
-                    .flex_col()
-                    .gap_4()
-                    .p_4()
-                    .map(|view| match &event {
-                        Some(event) => view.child(self.event_display(event, colors, window, cx)),
-                        None => view
-                            .child(self.date_editor(colors, cx))
-                            .child(self.participants_view(colors, window, cx)),
-                    })
-                    .when_some(self.message, |view, message| {
-                        view.child(
-                            div()
-                                .id("meeting-info-failed")
-                                .a11y_status_language(message.text, false, message.locale)
-                                .text_xs()
-                                .text_color(colors.muted_foreground)
-                                .child(message.text),
-                        )
-                    }),
+                    .id("meeting-info-content")
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(
+                        div()
+                            .flex()
+                            .min_w_0()
+                            .flex_col()
+                            .gap_4()
+                            .p_4()
+                            .map(|view| match &event {
+                                Some(event) => {
+                                    view.child(self.event_display(event, colors, window, cx))
+                                }
+                                None => view
+                                    .child(self.date_editor(colors, cx))
+                                    .child(self.participants_view(colors, window, cx)),
+                            })
+                            .when_some(self.message, |view, message| {
+                                view.child(
+                                    div()
+                                        .id("meeting-info-failed")
+                                        .a11y_status_language(message.text, false, message.locale)
+                                        .text_xs()
+                                        .text_color(colors.muted_foreground)
+                                        .child(message.text),
+                                )
+                            }),
+                    ),
             )
+            .when_some(self.failure.as_ref(), |view, failure| {
+                view.child(
+                    div()
+                        .id(("meeting-info-failure", failure.number))
+                        .a11y_status_language(failure.text.clone(), true, failure.locale)
+                        .flex_shrink_0()
+                        .px_4()
+                        .py_3()
+                        .border_t_1()
+                        .border_color(colors.accent)
+                        .text_xs()
+                        .text_color(colors.alert_foreground)
+                        .child(wrapped_text(failure.text.clone())),
+                )
+            })
     }
 }
 
@@ -2054,10 +2222,26 @@ fn fail(
     window: gpui::AnyWindowHandle,
     id: &'static str,
     message: impl Into<toasts::Localized>,
+    view: &WeakEntity<MeetingInfo>,
     cx: &mut gpui::App,
 ) {
     let (text, locale) = message.into().parts();
-    toasts::show_for(window, toasts::Toast::error(text).locale(locale).id(id), cx);
+    let shown = view.update(cx, |view, cx| {
+        if view.cancel.is_cancelled() {
+            return false;
+        }
+        view.failures += 1;
+        view.failure = Some(Failure {
+            number: view.failures,
+            text: text.clone(),
+            locale,
+        });
+        cx.notify();
+        true
+    });
+    if !shown.unwrap_or(false) {
+        toasts::show_for(window, toasts::Toast::error(text).locale(locale).id(id), cx);
+    }
 }
 
 fn separator(colors: Theme) -> gpui::Div {
@@ -2150,6 +2334,7 @@ fn icon(path: &'static str, size: f32, color: Hsla) -> gpui::Svg {
 fn add_participant(
     runtime: &RuntimeHandle,
     session: SessionId,
+    row: Arc<str>,
     human: Option<Arc<str>>,
     name: Arc<str>,
 ) -> Result<desktop_runtime::Reply<Arc<str>>> {
@@ -2186,9 +2371,8 @@ fn add_participant(
             )
             .await
             .map_err(failure)?;
-            let id = uuid::Uuid::new_v4().to_string();
             anlg_db_app::insert_manual_session_participant(
-                conn, &id, &session.0, &human, "manual", &now,
+                conn, &row, &session.0, &human, "manual", &now,
             )
             .await
             .map_err(failure)?;
@@ -2211,7 +2395,7 @@ fn add_participant(
 fn remove_participant(
     runtime: &RuntimeHandle,
     session: SessionId,
-    mapping: Arc<str>,
+    rows: Vec<Arc<str>>,
     human: Arc<str>,
 ) -> Result<desktop_runtime::Reply<()>> {
     runtime.submit(move |services| async move {
@@ -2248,9 +2432,21 @@ fn remove_participant(
                 .map_err(failure)?;
             }
         }
-        anlg_db_app::remove_session_participant_mapping(conn, &mapping, &now)
+        for row in rows {
+            let excluded: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM session_participants
+                 WHERE id = ? AND source = 'excluded')",
+            )
+            .bind(row.as_ref())
+            .fetch_one(&mut *conn)
             .await
             .map_err(failure)?;
+            if !excluded {
+                anlg_db_app::remove_session_participant_mapping(conn, &row, &now)
+                    .await
+                    .map_err(failure)?;
+            }
+        }
         transaction.commit().await.map_err(failure)
     })
 }
@@ -2531,16 +2727,17 @@ mod tests {
             sql("INSERT INTO session_participants(id,session_id,human_id,display_name,source) VALUES ('p','s','maya','Maya Chen','auto')").await;
             sql(r#"INSERT INTO transcripts(id,session_id,speaker_hints_json) VALUES ('t','s','[{"type":"user_speaker_assignment","value":"{\"human_id\":\"maya\"}"}]')"#).await;
             let session = SessionId("s".into());
-            let human = add_participant(&runtime, session.clone(), None, "Lee".into())
-                .unwrap()
-                .receive()
-                .await
-                .unwrap();
+            let human =
+                add_participant(&runtime, session.clone(), "lee".into(), None, "Lee".into())
+                    .unwrap()
+                    .receive()
+                    .await
+                    .unwrap();
             let added = sql("SELECT h.name, p.source FROM session_participants p JOIN humans h ON h.id = p.human_id WHERE p.session_id = 's' AND h.name = 'Lee' AND p.deleted_at IS NULL").await;
             assert_eq!(added.len(), 1);
             assert_eq!(added[0]["source"], "manual");
             assert!(!human.is_empty());
-            remove_participant(&runtime, session, "p".into(), "maya".into())
+            remove_participant(&runtime, session, vec!["p".into()], "maya".into())
                 .unwrap()
                 .receive()
                 .await
@@ -3144,15 +3341,13 @@ mod tests {
             },
         );
         window.update_view(|view, _, _| view._watch = None);
-        let stack =
-            window.update_view(|_, window, cx| toasts::window_stack(window.window_handle(), cx));
         futures::executor::block_on(runtime.shutdown()).unwrap();
 
         window.update_view(|view, _, cx| {
             view.add(human("h-maya", "Maya Chen", "maya@northwind.example"), cx)
         });
         crate::test_support::block_until("the add fail", || {
-            window.update_view(|_, _, cx| stack.read(cx).showing(ADD_FAILED))
+            window.update_view(|view, _, _| view.failure.is_some())
         });
         let tree = window.draw_tree();
         assert!(
@@ -3162,6 +3357,569 @@ mod tests {
             "{}",
             tree.outline()
         );
+    }
+
+    #[test]
+    fn a_removal_that_fails_before_the_closed_panel_is_released_is_still_reported() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let open = futures::executor::block_on(
+            runtime
+                .create_note("Pricing sync".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let view_runtime = runtime.clone();
+        let window = crate::ui::a11y::TestA11yWindow::open(
+            gpui::size(px(500.), px(500.)),
+            |cx| {
+                cx.set_global(crate::i18n::LocaleState::new("en"));
+                toasts::install(cx);
+            },
+            move |window, cx| super::super::NoteView::new(view_runtime, window, cx),
+        );
+        window.update_view(|note, _, cx| note.open(open.summary.id.clone(), cx));
+        crate::test_support::block_until("the note", || {
+            window.platform.dispatcher.run_until_parked();
+            window.update_view(|note, _, _| note.current.is_some())
+        });
+        let info = window.update_view(|note, window, cx| {
+            note.open_meeting_info(window, cx);
+            note.meeting_info.as_ref().unwrap().0.clone()
+        });
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+        window.update_view(|note, _, cx| {
+            info.update(cx, |info, cx| {
+                info.remove(
+                    Participant {
+                        id: "p-maya".into(),
+                        human: "h-maya".into(),
+                        name: "Maya Chen".into(),
+                        own_name: "".into(),
+                        is_me: false,
+                        contact: true,
+                        avatar: None,
+                    },
+                    cx,
+                )
+            });
+            note.drop_meeting_info();
+        });
+        window.platform.dispatcher.run_until_parked();
+        assert!(window.update_view(|_, _, cx| toasts::is_showing(REMOVE_FAILED, cx)));
+        drop(info);
+    }
+
+    struct Removals {
+        window: crate::ui::a11y::TestA11yWindow<MeetingInfo>,
+        runtime: RuntimeHandle,
+        _directory: tempfile::TempDir,
+    }
+
+    impl Removals {
+        fn start() -> Self {
+            let removals = Self::watching();
+            removals.window.update_view(|view, _, _| view._watch = None);
+            removals
+        }
+
+        fn watching() -> Self {
+            let directory = tempfile::tempdir().unwrap();
+            let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+                database: directory.path().join("library.sqlite"),
+            })
+            .unwrap();
+            futures::executor::block_on(ready.receive()).unwrap();
+            let view_runtime = runtime.clone();
+            let window = crate::ui::a11y::TestA11yWindow::open(
+                gpui::size(px(320.), px(500.)),
+                |cx| cx.set_global(crate::i18n::LocaleState::new("en")),
+                move |window, cx| {
+                    MeetingInfo::new(
+                        view_runtime,
+                        SessionId("s".into()),
+                        Clock::default(),
+                        window.window_handle(),
+                        cx,
+                    )
+                },
+            );
+            let removals = Self {
+                window,
+                runtime,
+                _directory: directory,
+            };
+            removals.sql(
+                "INSERT INTO humans (id,name) VALUES ('h-jordan','Jordan Lee'), ('h-maya','Maya Chen');
+                 INSERT INTO sessions (id,title) VALUES ('s','Pricing sync');
+                 INSERT INTO session_participants (id,session_id,human_id,display_name,source) VALUES
+                 ('p-jordan','s','h-jordan','Jordan Lee','auto'), ('p-maya','s','h-maya','Maya Chen','auto');",
+            );
+            crate::test_support::block_until("both participants", || {
+                removals.window.draw_tree();
+                removals.listed() == ["Jordan Lee", "Maya Chen"]
+            });
+            removals
+        }
+
+        fn sql(&self, statement: &'static str) {
+            drop(
+                self.runtime
+                    .submit(move |services| async move {
+                        sqlx::raw_sql(statement)
+                            .execute(services.db.pool())
+                            .await
+                            .map_err(failure)
+                    })
+                    .unwrap(),
+            );
+        }
+
+        fn live(&self) -> Vec<String> {
+            futures::executor::block_on(
+                self.runtime
+                    .submit(|services| async move {
+                        sqlx::query_scalar(
+                            "SELECT id FROM session_participants
+                             WHERE human_id = 'h-maya' AND deleted_at IS NULL
+                               AND source <> 'excluded' ORDER BY id",
+                        )
+                        .fetch_all(services.db.pool())
+                        .await
+                        .map_err(failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        }
+
+        fn fail(&self) {
+            self.sql(
+                "CREATE TRIGGER fail_removal BEFORE UPDATE ON session_participants
+                 BEGIN SELECT RAISE(ABORT, 'synthetic'); END;",
+            );
+        }
+
+        fn hold(
+            &self,
+        ) -> (
+            futures::channel::oneshot::Receiver<()>,
+            futures::channel::oneshot::Sender<()>,
+        ) {
+            let (reached, reach) = futures::channel::oneshot::channel();
+            let (release, released) = futures::channel::oneshot::channel::<()>();
+            drop(
+                self.runtime
+                    .submit(move |_| async move {
+                        let _ = reached.send(());
+                        released.await.map_err(failure)
+                    })
+                    .unwrap(),
+            );
+            (reach, release)
+        }
+
+        fn finish(&self) {
+            futures::executor::block_on(self.runtime.flush().unwrap().receive()).unwrap();
+            self.window.platform.dispatcher.run_until_parked();
+            self.window.draw_tree();
+        }
+
+        fn remove(&self, name: &str) {
+            let remove = format!("Remove {name}");
+            let tree = self.window.draw_tree();
+            self.window.press(tree.find(gpui::Role::Button, &remove).id);
+            self.window.draw_tree();
+        }
+
+        fn focus(&self, id: &str) {
+            self.window.draw_tree();
+            self.window.update_view(|view, window, cx| {
+                let focus = view.remove_focus.borrow()[id].clone();
+                focus.focus(window, cx);
+            });
+        }
+
+        fn focused(&self, id: &str) -> bool {
+            self.window
+                .update_view(|view, window, _| view.remove_focus.borrow()[id].is_focused(window))
+        }
+
+        fn key(&self, key: &'static str) {
+            let handle: gpui::AnyWindowHandle = self.window.window.into();
+            self.window.app.update(|cx| {
+                cx.update_window(handle, |_, window, cx| {
+                    window.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap(), cx);
+                })
+                .unwrap()
+            });
+            self.window.draw_tree();
+        }
+
+        fn listed(&self) -> Vec<String> {
+            self.window.update_view(|view, _, _| {
+                view.participants
+                    .iter()
+                    .map(|participant| participant.name.to_string())
+                    .collect()
+            })
+        }
+
+        fn failed(&self) -> bool {
+            self.window.update_view(|view, _, _| view.failure.is_some())
+        }
+
+        fn adding(&self) -> bool {
+            self.window
+                .draw_tree()
+                .all()
+                .iter()
+                .any(|node| node.value() == Some("Adding Maya Chen"))
+        }
+    }
+
+    impl Drop for Removals {
+        fn drop(&mut self) {
+            let _ = futures::executor::block_on(self.runtime.shutdown());
+        }
+    }
+
+    #[test]
+    fn an_earlier_failed_removal_leaves_the_same_persons_later_removal_alone() {
+        for later_fails in [false, true] {
+            let removals = Removals::start();
+            removals.fail();
+            let (_, release_first) = removals.hold();
+            removals.focus("p-maya");
+            removals.remove("Maya Chen");
+            removals.window.update_view(|view, _, cx| {
+                view.add(human("h-maya", "Maya Chen", ""), cx);
+            });
+            if !later_fails {
+                removals.sql("DROP TRIGGER fail_removal;");
+            }
+            let (first_finished, release_later) = removals.hold();
+            removals.focus("p-maya");
+            removals.remove("Maya Chen");
+
+            release_first.send(()).unwrap();
+            futures::executor::block_on(first_finished).unwrap();
+            removals.window.platform.dispatcher.run_until_parked();
+            assert_eq!(removals.listed(), ["Jordan Lee"], "{later_fails}");
+            assert!(!removals.failed(), "{later_fails}");
+            assert!(!removals.adding(), "{later_fails}");
+            assert!(removals.focused("p-jordan"), "{later_fails}");
+
+            release_later.send(()).unwrap();
+            removals.finish();
+            assert_eq!(removals.failed(), later_fails);
+            assert!(!removals.adding(), "{later_fails}");
+            if later_fails {
+                assert_eq!(removals.listed(), ["Jordan Lee", "Maya Chen"]);
+                assert!(removals.focused("p-maya"));
+            } else {
+                assert_eq!(removals.listed(), ["Jordan Lee"]);
+                assert!(removals.focused("p-jordan"));
+            }
+        }
+    }
+
+    #[test]
+    fn a_person_added_by_hand_and_added_back_during_their_removal_can_be_removed_again() {
+        for later_fails in [false, true] {
+            let removals = Removals::watching();
+            removals.sql("UPDATE session_participants SET source = 'manual';");
+            let (_, release_first) = removals.hold();
+            removals.focus("p-maya");
+            removals.remove("Maya Chen");
+            removals.window.update_view(|view, _, cx| {
+                view.add(human("h-maya", "Maya Chen", ""), cx);
+            });
+            if later_fails {
+                removals.fail();
+            }
+            let (_, release_later) = removals.hold();
+            removals.focus("p-maya");
+            removals.remove("Maya Chen");
+            release_first.send(()).unwrap();
+            let stored = || {
+                removals.window.update_view(|view, _, _| {
+                    view.stored_participants
+                        .iter()
+                        .find(|participant| participant.human.as_ref() == "h-maya")
+                        .map(|participant| participant.id.to_string())
+                })
+            };
+            let mut added = String::new();
+            crate::test_support::block_until("the new row", || {
+                removals.window.draw_tree();
+                added = stored().unwrap_or_default();
+                !added.is_empty() && added != "p-maya"
+            });
+            assert_eq!(removals.listed(), ["Jordan Lee"], "{later_fails}");
+
+            release_later.send(()).unwrap();
+            removals.finish();
+            assert_eq!(removals.live().len(), usize::from(later_fails));
+            assert_eq!(removals.failed(), later_fails);
+            if later_fails {
+                assert_eq!(removals.listed(), ["Jordan Lee", "Maya Chen"]);
+                assert!(removals.focused(&added));
+            } else {
+                assert_eq!(removals.listed(), ["Jordan Lee"]);
+                assert!(removals.focused("p-jordan"));
+            }
+        }
+    }
+
+    #[test]
+    fn removing_one_of_two_rows_of_a_contact_keeps_the_other() {
+        for name in ["Maya Chen", ""] {
+            let removals = Removals::watching();
+            removals.sql(
+                "INSERT INTO session_participants (id,session_id,human_id,display_name,source)
+                 VALUES ('p-maya-2','s','h-maya','Priya Patel','manual');",
+            );
+            if name.is_empty() {
+                removals.sql("UPDATE humans SET name = '' WHERE id = 'h-maya';");
+            }
+            let other = if name.is_empty() { "Priya Patel" } else { name };
+            crate::test_support::block_until("the second row", || {
+                removals.window.draw_tree();
+                removals.listed() == ["Jordan Lee", "Maya Chen", other]
+            });
+            removals.window.update_view(|view, _, cx| {
+                let maya = view.participants[1].clone();
+                assert_eq!(maya.id.as_ref(), "p-maya");
+                view.remove(maya, cx);
+            });
+            assert_eq!(removals.listed(), ["Jordan Lee", other]);
+            removals.finish();
+            assert_eq!(removals.listed(), ["Jordan Lee", other]);
+            assert_eq!(removals.live(), ["p-maya-2"]);
+        }
+    }
+
+    #[test]
+    fn removing_a_synced_row_keeps_the_one_just_added() {
+        let removals = Removals::watching();
+        removals.sql("UPDATE session_participants SET deleted_at = 'now' WHERE id = 'p-maya';");
+        let rows = |count: usize| {
+            crate::test_support::block_until("the rows", || {
+                removals.window.draw_tree();
+                removals.listed().len() == count
+            });
+        };
+        rows(1);
+        removals.window.update_view(|view, _, cx| {
+            view.add(human("h-maya", "Maya Chen", ""), cx);
+        });
+        rows(2);
+        let added = removals.live();
+        removals.sql(
+            "INSERT INTO session_participants (id,session_id,human_id,display_name,source)
+             VALUES ('p-synced','s','h-maya','Maya Chen','manual');",
+        );
+        rows(3);
+        removals.window.update_view(|view, _, cx| {
+            let synced = view
+                .participants
+                .iter()
+                .find(|participant| participant.id.as_ref() == "p-synced")
+                .cloned()
+                .unwrap();
+            view.remove(synced, cx);
+        });
+        assert_eq!(removals.listed(), ["Jordan Lee", "Maya Chen"]);
+        removals.finish();
+        assert_eq!(removals.live(), added);
+    }
+
+    #[test]
+    fn a_failed_second_removal_keeps_every_added_row_in_reach() {
+        let removals = Removals::start();
+        removals.sql("UPDATE session_participants SET source = 'manual';");
+        let add = || {
+            removals.window.update_view(|view, _, cx| {
+                view.add(human("h-maya", "Maya Chen", ""), cx);
+            });
+        };
+        let (_, release) = removals.hold();
+        removals.remove("Maya Chen");
+        add();
+        removals.fail();
+        removals.remove("Maya Chen");
+        removals.sql("DROP TRIGGER fail_removal;");
+        add();
+        removals.remove("Maya Chen");
+        release.send(()).unwrap();
+        removals.finish();
+        assert_eq!(removals.listed(), ["Jordan Lee"]);
+        assert!(!removals.failed());
+        assert!(removals.live().is_empty());
+    }
+
+    #[test]
+    fn adding_someone_back_after_their_removal_was_saved_keeps_them() {
+        let removals = Removals::start();
+        let (_, release) = removals.hold();
+        removals.remove("Maya Chen");
+        removals.window.update_view(|view, _, cx| {
+            let maya = view
+                .stored_participants
+                .iter()
+                .position(|participant| participant.id.as_ref() == "p-maya")
+                .unwrap();
+            let maya = view.stored_participants.remove(maya);
+            view.add(human("h-maya", "Maya Chen", ""), cx);
+            view.stored_participants.push(maya);
+            view.list_participants();
+        });
+        assert_eq!(removals.listed(), ["Jordan Lee", "Maya Chen"]);
+        release.send(()).unwrap();
+        removals.finish();
+        assert_eq!(removals.listed(), ["Jordan Lee", "Maya Chen"]);
+        assert_eq!(removals.live(), ["p-maya"]);
+    }
+
+    #[test]
+    fn an_earlier_failed_add_leaves_the_same_persons_later_add_alone() {
+        let removals = Removals::start();
+        removals.sql(
+            "INSERT INTO humans (id,name) VALUES ('h-priya','Priya Patel');
+             CREATE TRIGGER fail_add BEFORE INSERT ON session_participants
+             BEGIN SELECT RAISE(ABORT, 'synthetic'); END;",
+        );
+        let (_, release) = removals.hold();
+        let add = || {
+            removals.window.update_view(|view, _, cx| {
+                view.add(human("h-priya", "Priya Patel", ""), cx);
+            });
+        };
+        add();
+        removals.sql("DROP TRIGGER fail_add;");
+        add();
+        release.send(()).unwrap();
+        removals.finish();
+        assert!(!removals.failed());
+        assert_eq!(
+            removals.window.update_view(|view, _, _| view.pending.len()),
+            1
+        );
+    }
+
+    #[test]
+    fn a_failed_add_stays_quiet_once_the_person_is_removed_again() {
+        let removals = Removals::start();
+        removals.sql(
+            "CREATE TRIGGER fail_add BEFORE UPDATE OF source ON session_participants
+             WHEN NEW.source = 'manual' BEGIN SELECT RAISE(ABORT, 'synthetic'); END;",
+        );
+        let (_, release) = removals.hold();
+        removals.remove("Maya Chen");
+        removals.window.update_view(|view, _, cx| {
+            view.add(human("h-maya", "Maya Chen", ""), cx);
+        });
+        removals.remove("Maya Chen");
+        release.send(()).unwrap();
+        removals.finish();
+        assert_eq!(removals.listed(), ["Jordan Lee"]);
+        assert!(!removals.failed());
+        assert!(!removals.adding());
+    }
+
+    #[test]
+    fn a_failed_removal_leaves_focus_the_user_moved_or_is_typing_in() {
+        let removals = Removals::start();
+        removals.fail();
+        let (_, release) = removals.hold();
+        removals.focus("p-jordan");
+        removals.remove("Jordan Lee");
+        assert!(removals.focused("p-maya"));
+        removals.key("tab");
+        assert!(!removals.focused("p-maya"));
+        removals.key("shift-tab");
+        assert!(removals.focused("p-maya"));
+        release.send(()).unwrap();
+        removals.finish();
+        assert!(removals.failed());
+        assert_eq!(removals.listed(), ["Jordan Lee", "Maya Chen"]);
+        assert!(removals.focused("p-maya"));
+
+        let (_, release) = removals.hold();
+        removals.remove("Maya Chen");
+        assert!(removals.focused("p-jordan"));
+        removals.remove("Jordan Lee");
+        let input = removals
+            .window
+            .draw_tree()
+            .find(gpui::Role::TextInput, "Participants")
+            .id;
+        removals.window.a11y_action(gpui::accesskit::ActionRequest {
+            action: gpui::accesskit::Action::SetValue,
+            target_tree: gpui::accesskit::TreeId::ROOT,
+            target_node: input,
+            data: Some(gpui::accesskit::ActionData::Value("Ana".into())),
+        });
+        release.send(()).unwrap();
+        removals.finish();
+        assert!(removals.failed());
+        assert!(removals.window.update_view(|view, window, cx| {
+            view.input.focus_handle(cx).is_focused(window)
+                && view.input.read(cx).buffer.text == "Ana"
+        }));
+    }
+
+    #[test]
+    fn a_person_added_back_during_their_removal_stays_listed() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let view_runtime = runtime.clone();
+        let window = crate::ui::a11y::TestA11yWindow::open(
+            gpui::size(px(320.), px(500.)),
+            |cx| cx.set_global(crate::i18n::LocaleState::new("en")),
+            move |window, cx| {
+                MeetingInfo::new(
+                    view_runtime,
+                    SessionId("s".into()),
+                    Clock::default(),
+                    window.window_handle(),
+                    cx,
+                )
+            },
+        );
+        let row = json!({
+            "participants": json!([
+                {"id": "p-maya", "human_id": "h-maya", "contact": "h-maya", "name": "Maya Chen"}
+            ])
+            .to_string()
+        });
+        window.update_view(|view, _, cx| {
+            view._watch = None;
+            view.apply(&row, cx);
+            let maya = view.participants[0].clone();
+            view.remove(maya, cx);
+            assert!(view.participants.is_empty());
+            view.add(human("h-maya", "Maya Chen", "maya@northwind.example"), cx);
+            view.apply(&row, cx);
+        });
+        crate::test_support::block_until("both changes to finish", || {
+            let metrics = runtime.metrics();
+            metrics.completed >= metrics.accepted
+        });
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+        window.platform.dispatcher.run_until_parked();
+        window.update_view(|view, _, _| assert_eq!(view.participants.len(), 1));
     }
 
     #[test]

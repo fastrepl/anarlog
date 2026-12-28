@@ -8069,6 +8069,98 @@ msgid "Could not update templates: {error}"
 msgstr "Det gick inte att uppdatera mallarna: {error}"
 
 #: src/workspace/open_note.rs
+msgid "The note was changed or deleted, so the title wasn't saved. {restore} will replace what you typed with the saved title."
+msgstr "Anteckningen ändrades eller togs bort, så titeln sparades inte. ”{restore}” ersätter det du har skrivit med den sparade titeln."
+
+#: src/workspace/open_note.rs
+msgid "Couldn't load the saved title. {restore} will replace what you typed with the saved title."
+msgstr "Det gick inte att läsa in den sparade titeln. ”{restore}” ersätter det du har skrivit med den sparade titeln."
+
+#: src/workspace/open_note.rs
+msgid "Title not saved: {error}"
+msgstr "Titeln sparades inte: {error}"
+
+#: src/i18n.rs
+msgid "Something went wrong. Try again."
+msgstr "Något gick fel. Försök igen."
+
+#: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Något gick fel. Starta om Anarlog för att försöka igen."
+
+#: src/i18n.rs
+msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
+msgstr "Något gick fel. Kopiera text som inte har sparats och starta sedan om Anarlog."
+
+#: src/i18n.rs
+msgid "Something was changed or deleted in the meantime. Check it, then try again."
+msgstr "Något ändrades eller togs bort under tiden. Kontrollera det och försök igen."
+
+#: src/i18n.rs
+msgid "Your disk is full. Free up some space, then try again."
+msgstr "Din disk är full. Frigör utrymme och försök igen."
+
+#: src/i18n.rs
+msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
+msgstr "Anarlog kan inte använda sin datamapp. Kontrollera mappens behörigheter och försök igen."
+
+#: src/workspace/open_note/versions.rs
+msgid "This version of Anarlog can't read it. Updating Anarlog may help."
+msgstr "Den här versionen av Anarlog kan inte läsa den. Det kan hjälpa att uppdatera Anarlog."
+
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "Den här anteckningen har ingen mapp på den här enheten."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "Det du har skrivit är inte sparat än. Kopiera det innan du stänger Anarlog."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Något gick fel. Stäng de här uppgifterna, öppna dem igen och försök på nytt."
+
+#: src/workspace/open_note/memo.rs
+msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
+msgstr "Mallen finns i din anteckning, men sammanfattningen kanske inte använder den. Du kan välja den igen i sammanfattningen."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "Det gick inte att öppna dina anteckningar: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "En annan kopia av Anarlog använder dina anteckningar. Stäng den och öppna sedan Anarlog igen."
+
+#: src/workspace/open_note.rs
+msgid "Could not remove the summary: {error}"
+msgstr "Det gick inte att ta bort sammanfattningen: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not show the other version: {error}"
+msgstr "Det gick inte att visa den andra versionen: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not resolve the conflict: {error}"
+msgstr "Det gick inte att lösa konflikten: {error}"
+
+#: src/i18n.rs
+msgid "Document is read-only"
+msgstr "Dokumentet är skrivskyddat"
+
+#: src/i18n.rs
+msgid "Finish composition before restoring."
+msgstr "Slutför den pågående textinmatningen innan du återställer."
+
+#: src/i18n.rs
+msgid "The note changed while restoring. Try again."
+msgstr "Anteckningen ändrades under återställningen. Försök igen."
+
+#: src/i18n.rs
+msgid "The note is still loading."
+msgstr "Anteckningen läses fortfarande in."
+
+#: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Det gick inte att läsa in de senaste uppgifterna om anteckningen. Öppna anteckningen igen för att försöka på nytt."
 
@@ -10024,6 +10116,10 @@ msgstr "Format för automatisk sammanfattning"
 msgid "Choose template icon"
 msgstr "Välj mallikon"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Välj mappikon"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Lägg till mallen i favoriter"
@@ -10954,6 +11050,18 @@ msgstr "GGUF-modeller för transcribe.cpp stöds inte än. Välj en .bin-modell 
 #: src/application/lock.rs
 msgid "unlock this note"
 msgstr "låsa upp den här anteckningen"
+
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "öppna Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "öppna den här anteckningen"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "visa den här anteckningens mapp"
 
 msgid "voice recording failed: {error}"
 msgstr "röstinspelningen misslyckades: {error}"

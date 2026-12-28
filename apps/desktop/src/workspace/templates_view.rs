@@ -211,8 +211,15 @@ impl TemplatesView {
             }
             cx.notify();
         });
+        let list_scroll = ScrollHandle::new();
         let shared_library = cx.new(|cx| {
-            SharedLibrary::new(runtime.clone(), ResourceKind::Template, search.clone(), cx)
+            SharedLibrary::new(
+                runtime.clone(),
+                ResourceKind::Template,
+                search.clone(),
+                list_scroll.clone(),
+                cx,
+            )
         });
         Self {
             runtime,
@@ -242,7 +249,7 @@ impl TemplatesView {
             add_section: cx.focus_handle().tab_stop(true),
             save_format: cx.focus_handle(),
             reveal: None,
-            list_scroll: ScrollHandle::new(),
+            list_scroll,
             form_scroll: ScrollHandle::new(),
             auto_scroll: ScrollHandle::new(),
             _subscriptions: vec![subscription, locale_subscription],
@@ -491,6 +498,8 @@ impl TemplatesView {
             self.dismiss_overlay(window, cx);
         }
         self.reveal = window.focused(cx);
+        self.shared_library
+            .update(cx, |library, cx| library.reveal_focused(window, cx));
         cx.stop_propagation();
         cx.notify();
     }
@@ -1373,7 +1382,12 @@ impl TemplatesView {
                     .child(
                         list::list_rows()
                             .map(|view| {
-                                if items.is_empty() {
+                                if searching
+                                    && items.is_empty()
+                                    && self.shared_library.read(cx).has_matches(cx)
+                                {
+                                    view
+                                } else if items.is_empty() {
                                     view.child(
                                         list::empty_list(
                                             "BookOpenTextIcon",
@@ -2625,17 +2639,28 @@ impl Render for TemplatesView {
             .size_full()
             .on_key_down(cx.listener(Self::step_key))
             .on_key_down(cx.listener(Self::tab))
-            .child(content)
-            .when(!self.message.is_empty(), |view| {
-                view.child(
-                    div()
-                        .absolute()
-                        .bottom_2()
-                        .left_6()
-                        .text_xs()
-                        .text_color(colors.alert_foreground)
-                        .child(self.message.clone()),
-                )
+            .flex()
+            .flex_col()
+            .child(div().flex_1().min_h_0().child(content))
+            .map(|view| {
+                let line = div().text_xs().text_color(colors.alert_foreground);
+                match super::library_not_opened(&self.runtime, cx) {
+                    Some((message, locale)) => view.child(
+                        line.id("templates-library-unavailable")
+                            .a11y_status_language(message.clone(), false, locale)
+                            .flex_shrink_0()
+                            .px_6()
+                            .py_2()
+                            .child(wrapped_text(message)),
+                    ),
+                    None if self.message.is_empty() => view,
+                    None => view.child(
+                        line.absolute()
+                            .bottom_2()
+                            .left_6()
+                            .child(self.message.clone()),
+                    ),
+                }
             })
             .when_some(self.sharing.as_ref(), |view, (dialog, _)| {
                 view.child(list::modal(window, dialog.clone().into_any_element()))

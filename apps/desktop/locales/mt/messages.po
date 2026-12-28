@@ -7567,6 +7567,98 @@ msgid "Could not update templates: {error}"
 msgstr "It-templates ma setgħux jiġu aġġornati: {error}"
 
 #: src/workspace/open_note.rs
+msgid "The note was changed or deleted, so the title wasn't saved. {restore} will replace what you typed with the saved title."
+msgstr "In-nota nbidlet jew tħassret, għalhekk it-titlu ma ġiex issejvjat. “{restore}” se tibdel dak li ktibt bit-titlu ssejvjat."
+
+#: src/workspace/open_note.rs
+msgid "Couldn't load the saved title. {restore} will replace what you typed with the saved title."
+msgstr "It-titlu ssejvjat ma setax jitgħabba. “{restore}” se tibdel dak li ktibt bit-titlu ssejvjat."
+
+#: src/workspace/open_note.rs
+msgid "Title not saved: {error}"
+msgstr "It-titlu ma ġiex issejvjat: {error}"
+
+#: src/i18n.rs
+msgid "Something went wrong. Try again."
+msgstr "Xi ħaġa marret ħażin. Erġa' pprova."
+
+#: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Xi ħaġa marret ħażin. Erġa' ibda Anarlog biex terġa' tipprova."
+
+#: src/i18n.rs
+msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
+msgstr "Xi ħaġa marret ħażin. Ikkopja kull test li mhux issejvjat, imbagħad erġa' ibda Anarlog."
+
+#: src/i18n.rs
+msgid "Something was changed or deleted in the meantime. Check it, then try again."
+msgstr "Sadanittant xi ħaġa nbidlet jew tħassret. Iċċekkja, imbagħad erġa' pprova."
+
+#: src/i18n.rs
+msgid "Your disk is full. Free up some space, then try again."
+msgstr "Id-disk tiegħek huwa mimli. Ħalli ftit spazju, imbagħad erġa' pprova."
+
+#: src/i18n.rs
+msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
+msgstr "Anarlog ma jistax juża l-folder tad-data tiegħu. Iċċekkja l-permessi tal-folder, imbagħad erġa' pprova."
+
+#: src/workspace/open_note/versions.rs
+msgid "This version of Anarlog can't read it. Updating Anarlog may help."
+msgstr "Din il-verżjoni ta' Anarlog ma tistax taqraha. Jista' jgħin li taġġorna Anarlog."
+
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "Din in-nota m'għandhiex folder fuq dan l-apparat."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "Dak li ktibt għadu ma ġiex issejvjat. Ikkopjah qabel tagħlaq Anarlog."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Xi ħaġa marret ħażin. Agħlaq dawn id-dettalji u erġa' iftaħhom, imbagħad erġa' pprova."
+
+#: src/workspace/open_note/memo.rs
+msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
+msgstr "It-template jinsab fin-nota tiegħek, iżda s-sommarju jista' ma jużahx. Tista' terġa' tagħżlu fis-sommarju."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "In-noti tiegħek ma setgħux jinfetħu: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "Kopja oħra ta' Anarlog qed tuża n-noti tiegħek. Agħlaqha, imbagħad erġa' iftaħ Anarlog."
+
+#: src/workspace/open_note.rs
+msgid "Could not remove the summary: {error}"
+msgstr "Is-sommarju ma setax jitneħħa: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not show the other version: {error}"
+msgstr "Il-verżjoni l-oħra ma setgħetx tintwera: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not resolve the conflict: {error}"
+msgstr "Il-kunflitt ma setax jiġi solvut: {error}"
+
+#: src/i18n.rs
+msgid "Document is read-only"
+msgstr "Id-dokument huwa għall-qari biss"
+
+#: src/i18n.rs
+msgid "Finish composition before restoring."
+msgstr "Lesti l-kompożizzjoni qabel ma tirrestawra."
+
+#: src/i18n.rs
+msgid "The note changed while restoring. Try again."
+msgstr "In-nota nbidlet waqt ir-restawr. Erġa' pprova."
+
+#: src/i18n.rs
+msgid "The note is still loading."
+msgstr "In-nota għadha qed titgħabba."
+
+#: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "L-aħħar dettalji tan-nota ma setgħux jitgħabbew. Erġa' iftaħ din in-nota biex terġa' tipprova."
 
@@ -10210,6 +10302,10 @@ msgstr "Format tas-sommarju awtomatiku"
 msgid "Choose template icon"
 msgstr "Agħżel l-ikona tat-template"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Agħżel l-ikona tal-folder"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Żid it-template mal-favoriti"
@@ -11461,6 +11557,18 @@ msgstr "Il-mudelli GGUF ta' transcribe.cpp għadhom mhumiex appoġġjati. Minflo
 #: src/application/lock.rs
 msgid "unlock this note"
 msgstr "jiftaħ il-lokk ta' din in-nota"
+
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "jiftaħ Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "jiftaħ din in-nota"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "juri l-folder ta' din in-nota"
 
 #. Placeholders hold raw paths, OS errors, provider text, ids or counts inserted verbatim; {status} is digits.
 msgid "voice recording failed: {error}"

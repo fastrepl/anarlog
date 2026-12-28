@@ -6557,6 +6557,18 @@ msgstr "prennañ an notenn-mañ"
 msgid "unlock this note"
 msgstr "dibrennañ an notenn-mañ"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "digeriñ Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "digeriñ an notenn-mañ"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "diskouez teuliad an notenn-mañ"
+
 #: src/application/notifications.rs
 msgid "Updated to Anarlog {0}"
 msgstr "Hizivaet da Anarlog {0}"
@@ -7622,6 +7634,10 @@ msgstr "Furmad an diverradenn emgefre"
 #: src/workspace/templates_view.rs
 msgid "Choose template icon"
 msgstr "Dibab arlun ar patrom"
+
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Dibab arlun an teuliad"
 
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
@@ -9405,6 +9421,98 @@ msgstr "N'eus ket bet gallet gwarediñ ar patrom: {error}"
 
 msgid "Could not update templates: {error}"
 msgstr "N'eus ket bet gallet hizivaat ar patromoù: {error}"
+
+#: src/workspace/open_note.rs
+msgid "The note was changed or deleted, so the title wasn't saved. {restore} will replace what you typed with the saved title."
+msgstr "Cheñchet pe dilamet eo bet an notenn, setu n'eo ket bet gwaredet an titl. \"{restore}\" a lakao an titl gwaredet e-lec'h ar pezh hoc'h eus skrivet."
+
+#: src/workspace/open_note.rs
+msgid "Couldn't load the saved title. {restore} will replace what you typed with the saved title."
+msgstr "N'eus ket bet gallet kargañ an titl gwaredet. \"{restore}\" a lakao an titl gwaredet e-lec'h ar pezh hoc'h eus skrivet."
+
+#: src/workspace/open_note.rs
+msgid "Title not saved: {error}"
+msgstr "N'eo ket bet gwaredet an titl: {error}"
+
+#: src/i18n.rs
+msgid "Something went wrong. Try again."
+msgstr "Ur gudenn a zo bet. Esaeit adarre."
+
+#: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Ur gudenn a zo bet. Adlañsit Anarlog evit esaeañ adarre."
+
+#: src/i18n.rs
+msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
+msgstr "Ur gudenn a zo bet. Eilit an destenn n'eo ket gwaredet, ha goude-se adlañsit Anarlog."
+
+#: src/i18n.rs
+msgid "Something was changed or deleted in the meantime. Check it, then try again."
+msgstr "Un dra bennak a zo bet cheñchet pe dilamet er c'heit-se. Gwiriit ha goude-se esaeit adarre."
+
+#: src/i18n.rs
+msgid "Your disk is full. Free up some space, then try again."
+msgstr "Leun eo ho pladenn. Dieubit un tamm plas ha goude-se esaeit adarre."
+
+#: src/i18n.rs
+msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
+msgstr "N'hall ket Anarlog implijout e deuliad roadennoù. Gwiriit aotreoù an teuliad ha goude-se esaeit adarre."
+
+#: src/workspace/open_note/versions.rs
+msgid "This version of Anarlog can't read it. Updating Anarlog may help."
+msgstr "N'hall ket ar stumm-mañ eus Anarlog lenn anezhañ. Hizivaat Anarlog a c'hallfe sikour."
+
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "N'eus teuliad ebet evit an notenn-mañ war an trevnad-mañ."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "N'eo ket gwaredet c'hoazh ar pezh hoc'h eus skrivet. Eilit anezhañ a-raok serriñ Anarlog."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Ur gudenn a zo bet. Serrit ar munudoù-mañ, digorit anezho adarre ha goude-se esaeit c'hoazh."
+
+#: src/workspace/open_note/memo.rs
+msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
+msgstr "Emañ ar patrom en ho notenn, met marteze ne vo ket implijet gant an diverradenn. Gallout a rit e zibab adarre en diverradenn."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "N'eus ket bet gallet digeriñ ho notennoù: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "Un eilenn all eus Anarlog a zo oc'h implijout ho notennoù. Serrit anezhi ha digorit Anarlog adarre."
+
+#: src/workspace/open_note.rs
+msgid "Could not remove the summary: {error}"
+msgstr "N'eus ket bet gallet dilemel an diverradenn: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not show the other version: {error}"
+msgstr "N'eus ket bet gallet diskouez ar stumm all: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not resolve the conflict: {error}"
+msgstr "N'eus ket bet gallet diskoulmañ an diglotadur: {error}"
+
+#: src/i18n.rs
+msgid "Document is read-only"
+msgstr "Da lenn hepken eo an teul"
+
+#: src/i18n.rs
+msgid "Finish composition before restoring."
+msgstr "Echuit da vizskrivañ a-raok assevel."
+
+#: src/i18n.rs
+msgid "The note changed while restoring. Try again."
+msgstr "Cheñchet eo an notenn e-pad an assevel. Esaeit adarre."
+
+#: src/i18n.rs
+msgid "The note is still loading."
+msgstr "Emañ an notenn o kargañ c'hoazh."
 
 #: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."

@@ -237,6 +237,59 @@ pub fn is_rtl(locale: &str) -> bool {
     )
 }
 
+fn turkic_lowercase(text: &str) -> String {
+    text.replace('I', "ı").replace('İ', "i").to_lowercase()
+}
+
+fn greek_uppercase(text: &str) -> String {
+    let mut capitals = String::with_capacity(text.len());
+    for word in text.split_inclusive(|letter: char| !letter.is_alphabetic()) {
+        if matches!(
+            word.trim_end_matches(|letter: char| !letter.is_alphabetic()),
+            "ή" | "Ή"
+        ) {
+            capitals.push_str(&word.to_uppercase());
+            continue;
+        }
+        let mut accent_dropped = false;
+        for letter in word.chars() {
+            let unaccented = match letter {
+                'ά' | 'Ά' => Some('Α'),
+                'έ' | 'Έ' => Some('Ε'),
+                'ή' | 'Ή' => Some('Η'),
+                'ί' | 'Ί' => Some('Ι'),
+                'ό' | 'Ό' => Some('Ο'),
+                'ύ' | 'Ύ' => Some('Υ'),
+                'ώ' | 'Ώ' => Some('Ω'),
+                'ΐ' => Some('Ϊ'),
+                'ΰ' => Some('Ϋ'),
+                _ => None,
+            };
+            match (unaccented, letter) {
+                (Some(capital), _) => capitals.push(capital),
+                (None, 'ι' | 'Ι') if accent_dropped => capitals.push('Ϊ'),
+                (None, 'υ' | 'Υ') if accent_dropped => capitals.push('Ϋ'),
+                _ => capitals.extend(letter.to_uppercase()),
+            }
+            accent_dropped = unaccented.is_some();
+        }
+    }
+    capitals
+}
+
+pub fn label_folds(locale: &str) -> &'static [fn(&str) -> String] {
+    match resolve_display_locale(locale) {
+        "az" | "tr" => &[str::to_lowercase, turkic_lowercase],
+        _ => &[str::to_lowercase],
+    }
+}
+
+pub fn label_contains(label: &str, query: &str, locale: &str) -> bool {
+    label_folds(locale)
+        .iter()
+        .any(|fold| fold(label).contains(&fold(query)))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LocaleState {
     locale: &'static str,
@@ -304,6 +357,14 @@ impl LocalizedText {
         Self {
             text,
             locale: SOURCE_LOCALE,
+        }
+    }
+
+    pub fn to_uppercase(self) -> String {
+        match self.locale {
+            "az" | "tr" => self.text.replace('i', "İ").to_uppercase(),
+            "el" => greek_uppercase(self.text),
+            _ => self.text.to_uppercase(),
         }
     }
 }
@@ -445,7 +506,6 @@ pub const USER_ENVIRONMENT_OPEN_FAILED: &str = "Could not open the user environm
 pub const WEBHOOK_LIMIT_REACHED: &str = "at most {max} webhook endpoints can be configured";
 pub const WEBHOOK_NOT_FOUND: &str = "webhook '{id}' not found";
 pub const INTEGRATION_SIGN_IN_TIMED_OUT: &str = "{name} sign-in timed out. Try again.";
-pub const NOTE_FOLDER_UNAVAILABLE: &str = "Note folder is unavailable: {error}";
 pub const NATIVE_STARTUP_TIMED_OUT: &str = "native services did not start within {seconds} seconds";
 pub const CLOUD_API_REQUEST_FAILED: &str = "Cloud API request failed ({status}).";
 pub const PROVIDER_REQUEST_FAILED: &str = "Provider returned HTTP {status}.";
@@ -515,7 +575,6 @@ const MESSAGE_TEMPLATES: &[&str] = &[
     WEBHOOK_LIMIT_REACHED,
     WEBHOOK_NOT_FOUND,
     INTEGRATION_SIGN_IN_TIMED_OUT,
-    NOTE_FOLDER_UNAVAILABLE,
     NATIVE_STARTUP_TIMED_OUT,
     CLOUD_API_REQUEST_FAILED,
     PROVIDER_REQUEST_FAILED,
@@ -714,6 +773,89 @@ fn capture_slots<'a>(
         }
     }
     found
+}
+
+const ACTION_REASONS: &[&str] = &[
+    "Choose an existing folder",
+    "Document is read-only",
+    "Finish composition before restoring.",
+    "The note changed while restoring. Try again.",
+    "The note is still loading.",
+    "This note has no folder on this device.",
+    "This note is unavailable",
+    "This note is unavailable.",
+];
+
+fn is_storage_full(message: &str) -> bool {
+    message.contains("database or disk is full")
+        || message.ends_with(if cfg!(windows) {
+            "(os error 112)"
+        } else {
+            "(os error 28)"
+        })
+}
+
+fn is_storage_denied(message: &str) -> bool {
+    let codes: &[&str] = if cfg!(windows) {
+        &["(os error 5)", "(os error 19)"]
+    } else {
+        &["(os error 1)", "(os error 13)", "(os error 30)"]
+    };
+    message.contains("attempt to write a readonly database")
+        || codes.iter().any(|code| message.ends_with(code))
+}
+
+pub fn action_error(error: &desktop_runtime::ServiceError, cx: &App) -> (String, &'static str) {
+    action_error_or(error, "Something went wrong. Try again.", cx)
+}
+
+pub fn action_error_or(
+    error: &desktop_runtime::ServiceError,
+    fallback: &'static str,
+    cx: &App,
+) -> (String, &'static str) {
+    use desktop_runtime::ServiceError;
+    let message = match error {
+        ServiceError::Unsupported(_) => return service_error(error, cx),
+        ServiceError::Busy | ServiceError::Cancelled => fallback,
+        ServiceError::Closed => {
+            "Something went wrong. Copy any unsaved text, then restart Anarlog."
+        }
+        ServiceError::Conflict => {
+            "Something was changed or deleted in the meantime. Check it, then try again."
+        }
+        ServiceError::Failed(message) if is_storage_full(message) => {
+            "Your disk is full. Free up some space, then try again."
+        }
+        ServiceError::Failed(message) if is_storage_denied(message) => {
+            "Anarlog can't use its data folder. Check the folder's permissions, then try again."
+        }
+        ServiceError::Failed(message) => ACTION_REASONS
+            .iter()
+            .copied()
+            .find(|reason| *reason == message.as_ref())
+            .unwrap_or(fallback),
+    };
+    tf_resolved(message, &[], cx)
+}
+
+const UNSAVED_TEXT: &str = "What you typed isn't saved yet. Copy it before you close Anarlog.";
+
+pub fn unsaved_text_error(
+    error: &desktop_runtime::ServiceError,
+    cx: &App,
+) -> (String, &'static str) {
+    use desktop_runtime::ServiceError;
+    let unsaved = t_resolved(UNSAVED_TEXT, cx);
+    if matches!(error, ServiceError::Conflict) {
+        return (unsaved.text.to_owned(), unsaved.locale);
+    }
+    let (reason, locale) = action_error_or(error, UNSAVED_TEXT, cx);
+    if reason == unsaved.text || matches!(error, ServiceError::Closed) {
+        (reason, locale)
+    } else {
+        (format!("{reason} {}", unsaved.text), unsaved.locale)
+    }
 }
 
 pub fn message_resolved(message: &str, cx: &App) -> (String, &'static str) {
@@ -973,6 +1115,28 @@ mod tests {
     }
 
     #[test]
+    fn labels_match_in_the_case_rules_of_turkish_and_azerbaijani() {
+        for (query, label, locale, found) in [
+            ("izinler", "İzinler", "tr", true),
+            ("TAKVİM", "Takvim", "tr", true),
+            ("KİŞİLER", "Kişiler", "tr-TR", true),
+            ("DIŞA AKTAR", "Markdown olarak dışa aktar", "tr", true),
+            ("icazələr", "İcazələr", "az", true),
+            ("QISAYOLLAR", "Qısayollar", "az", true),
+            ("IMPORTS", "Imports", "az", true),
+            ("imports", "Imports", "tr", true),
+            ("varsayilan", "Varsayılan", "tr", false),
+            ("izinler", "İzinler", "de", false),
+        ] {
+            assert_eq!(
+                label_contains(label, query, locale),
+                found,
+                "{query} in {locale}"
+            );
+        }
+    }
+
+    #[test]
     fn resolve_display_locale_matches_desktop_locales_ts() {
         assert_eq!(resolve_display_locale("fil-PH"), "tl");
         assert_eq!(resolve_display_locale("fil"), "tl");
@@ -1047,6 +1211,25 @@ mod tests {
             tf_resolved_for("ko", "Nonexistent {0}", &[("0", "Korean")]),
             ("Nonexistent Korean".into(), "en")
         );
+    }
+
+    #[test]
+    fn capitals_follow_the_language_the_label_is_shown_in() {
+        for (locale, text, capitals) in [
+            ("tr", "Kitaplık", "KİTAPLIK"),
+            ("az", "İştirakçılar", "İŞTİRAKÇILAR"),
+            ("en", "Library", "LIBRARY"),
+            ("de", "Bibliothek", "BIBLIOTHEK"),
+            ("el", "Βιβλιοθήκη", "ΒΙΒΛΙΟΘΗΚΗ"),
+            ("el", "Όλες οι σημειώσεις", "ΟΛΕΣ ΟΙ ΣΗΜΕΙΩΣΕΙΣ"),
+            ("el", "Μοντέλα AI", "ΜΟΝΤΕΛΑ AI"),
+            ("el", "Προϊόντα", "ΠΡΟΪΟΝΤΑ"),
+            ("el", "Μάιος", "ΜΑΪΟΣ"),
+            ("el", "Άυλα", "ΑΫΛΑ"),
+            ("el", "Φάκελοι ή άτομα", "ΦΑΚΕΛΟΙ Ή ΑΤΟΜΑ"),
+        ] {
+            assert_eq!(LocalizedText { text, locale }.to_uppercase(), capitals);
+        }
     }
 
     #[test]
@@ -1162,6 +1345,46 @@ mod tests {
             rich_segments("한<0>글"),
             vec![RichSegment::Text("한<0>글".into())]
         );
+    }
+
+    #[gpui::test]
+    fn action_errors_keep_only_reasons_a_person_can_act_on(cx: &mut gpui::TestAppContext) {
+        use desktop_runtime::ServiceError;
+        let code = |unix: &'static str, windows: &'static str| {
+            if cfg!(windows) { windows } else { unix }
+        };
+        for (raw, shown) in [
+            (
+                "error returned from database: (code: 13) database or disk is full",
+                "Your disk is full. Free up some space, then try again.",
+            ),
+            (
+                code(
+                    "No space left on device (os error 28)",
+                    "There is not enough space on the disk. (os error 112)",
+                ),
+                "Your disk is full. Free up some space, then try again.",
+            ),
+            (
+                code(
+                    "Permission denied (os error 13)",
+                    "Access is denied. (os error 5)",
+                ),
+                "Anarlog can't use its data folder. Check the folder's permissions, then try again.",
+            ),
+            (
+                "error returned from database: (code: 8) attempt to write a readonly database",
+                "Anarlog can't use its data folder. Check the folder's permissions, then try again.",
+            ),
+            ("Choose an existing folder", "Choose an existing folder"),
+            (
+                "error returned from database: (code: 1) no such table: sessions",
+                "Something went wrong. Try again.",
+            ),
+        ] {
+            let error = ServiceError::Failed(raw.into());
+            assert_eq!(cx.update(|cx| action_error(&error, cx).0), shown, "{raw}");
+        }
     }
 
     #[test]

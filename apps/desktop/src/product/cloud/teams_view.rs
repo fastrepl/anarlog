@@ -2,9 +2,11 @@ use std::{future::Future, sync::Arc, time::Duration};
 
 use desktop_runtime::Result;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    KeyDownEvent, MouseButton, Render, SharedString, Stateful, Subscription, Task, Window, div,
-    prelude::*, px,
+    AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, EventEmitter, FocusHandle,
+    Focusable, KeyDownEvent, MouseButton, Render, ScrollHandle, SharedString, Stateful,
+    Subscription, Task, Window, div,
+    prelude::{FluentBuilder, *},
+    px,
 };
 use serde_json::json;
 
@@ -267,6 +269,9 @@ pub struct TeamsView {
     advanced: bool,
     dialog_focus: FocusHandle,
     return_focus: Option<Option<FocusHandle>>,
+    menu_focus: FocusHandle,
+    reveal: Option<FocusHandle>,
+    scroll: ScrollHandle,
     _subscriptions: Vec<Subscription>,
     _poll: Task<()>,
 }
@@ -338,6 +343,9 @@ impl TeamsView {
             advanced: false,
             dialog_focus: cx.focus_handle(),
             return_focus: None,
+            menu_focus: cx.focus_handle(),
+            reveal: None,
+            scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
             _poll: poll,
         };
@@ -350,6 +358,10 @@ impl TeamsView {
             self.advanced = true;
             cx.notify();
         }
+    }
+
+    pub fn set_scroll(&mut self, scroll: ScrollHandle) {
+        self.scroll = scroll;
     }
 
     pub fn has_unsaved(&self) -> bool {
@@ -581,6 +593,23 @@ impl TeamsView {
                 }
                 if let Some(invitations) = invitations {
                     panel.invitations = invitations.into();
+                }
+                let listed = match &panel.menu {
+                    Some(Menu::Role(id) | Menu::Member(id)) => {
+                        panel.members.as_ref().is_some_and(|members| {
+                            members.as_ref().is_ok_and(|members| {
+                                members.iter().any(|member| member.user_id == *id)
+                            })
+                        })
+                    }
+                    Some(Menu::Invitation(id)) => panel
+                        .invitations
+                        .iter()
+                        .any(|invitation| invitation.invitation_id == *id),
+                    None => false,
+                };
+                if !listed {
+                    panel.menu = None;
                 }
                 if usage.is_some() {
                     panel.usage = usage;
@@ -1414,7 +1443,7 @@ impl TeamsView {
         match event.keystroke.key.as_str() {
             "escape" | "tab" if composing => {}
             "escape" => self.cancel_dialog(cx),
-            "tab" => self.step_dialog_focus(modifiers.shift, window, cx),
+            "tab" => step_focus_within(&self.dialog_focus, modifiers.shift, window, cx),
             _ => return,
         }
         cx.stop_propagation();
@@ -1433,25 +1462,161 @@ impl TeamsView {
         }
     }
 
-    fn step_dialog_focus(&self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let mut outside = None;
-        loop {
+    fn page_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let modifiers = event.keystroke.modifiers;
+        if modifiers.control || modifiers.alt || modifiers.platform || modifiers.function {
+            return;
+        }
+        let menu_open = self
+            .panel
+            .as_ref()
+            .is_some_and(|panel| panel.menu.is_some());
+        match event.keystroke.key.as_str() {
+            "tab" => self.tab(modifiers.shift, window, cx),
+            key @ ("up" | "down") if menu_open => {
+                step_focus_within(&self.menu_focus, key == "up", window, cx);
+                cx.stop_propagation();
+            }
+            _ => {}
+        }
+    }
+
+    pub fn tab(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.composing(window, cx) {
+            return;
+        }
+        let Some(panel) = &mut self.panel else {
+            return;
+        };
+        cx.stop_propagation();
+        if panel.dialog.is_some() {
+            step_focus_within(&self.dialog_focus, back, window, cx);
+            return;
+        }
+        if panel.menu.take().is_none() {
             if back {
                 window.focus_prev(cx);
             } else {
                 window.focus_next(cx);
             }
-            if self.dialog_focus.contains_focused(window, cx) {
-                return;
-            }
-            let focused = window.focused(cx);
-            if focused.is_none() || focused == outside {
-                self.dialog_focus.focus(window, cx);
-                return;
-            }
-            outside = outside.or(focused);
+            self.reveal = window.focused(cx);
         }
+        cx.notify();
     }
+
+    fn composing(&self, window: &Window, cx: &App) -> bool {
+        self.panel.as_ref().is_some_and(|panel| {
+            let policy = panel.policy_form.as_ref();
+            [&panel.name, &panel.new_domain, &panel.invite_email]
+                .into_iter()
+                .chain(panel.slug.as_ref().map(|slug| &slug.input))
+                .chain(policy.map(|form| &form.retention))
+                .chain(policy.map(|form| &form.domain))
+                .chain(policy.map(|form| &form.scim))
+                .any(|input| {
+                    input.focus_handle(cx).is_focused(window)
+                        && input.read(cx).buffer.marked.is_some()
+                })
+        })
+    }
+
+    fn tab_stop<E: Accessible + ParentElement + Styled + FluentBuilder>(
+        &self,
+        element: E,
+        id: impl Into<ElementId>,
+        enabled: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (E, FocusHandle) {
+        let focus = window
+            .use_keyed_state(id, cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
+        let view = cx.weak_entity();
+        let revealed = self.reveal.as_ref() == Some(&focus);
+        let element = element
+            .relative()
+            .track_focus(&focus.clone().tab_stop(enabled))
+            .when(revealed, |element| {
+                element.child(
+                    div()
+                        .absolute()
+                        .inset(px(-24.))
+                        .child(list::scroll_into_view(self.scroll.clone(), move |cx| {
+                            let _ = view.update(cx, |this, cx| {
+                                this.reveal = None;
+                                cx.notify();
+                            });
+                        })),
+                )
+            });
+        (element, focus)
+    }
+
+    fn opener<E: Accessible + ParentElement + Styled + FluentBuilder>(
+        &self,
+        element: E,
+        id: impl Into<ElementId>,
+        enabled: bool,
+        colors: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        open: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> E {
+        let (element, focus) = self.tab_stop(element, id, enabled, window, cx);
+        let ring = colors.ring;
+        element
+            .when(
+                focus.is_focused(window) && window.last_input_was_keyboard(),
+                |element| {
+                    element.child(
+                        div()
+                            .absolute()
+                            .inset(px(-3.))
+                            .rounded(radius::FULL)
+                            .border_2()
+                            .border_color(ring),
+                    )
+                },
+            )
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .when(enabled, |element| {
+                element.on_click(cx.listener(move |this, _, window, cx| {
+                    focus.focus(window, cx);
+                    open(this, cx);
+                }))
+            })
+    }
+}
+
+pub(in crate::product) fn step_focus_within(
+    container: &FocusHandle,
+    back: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let mut outside = None;
+    loop {
+        if back {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
+        }
+        if container.contains_focused(window, cx) {
+            return;
+        }
+        let focused = window.focused(cx);
+        if focused.is_none() || focused == outside {
+            container.focus(window, cx);
+            return;
+        }
+        outside = outside.or(focused);
+    }
+}
+
+fn name_for(msgid: &'static str, person: &str, cx: &App) -> (String, &'static str) {
+    let label = i18n::t_resolved(msgid, cx);
+    (format!("{}, {person}", label.text), label.locale)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1761,7 +1926,7 @@ fn logo_mark(logo: Option<&str>, size: f32, colors: &Theme) -> Div {
 fn menu_item(
     id: impl Into<gpui::ElementId>,
     icon: Option<&'static str>,
-    label: impl Into<SharedString>,
+    label: i18n::LocalizedText,
     destructive: bool,
     colors: &Theme,
 ) -> Stateful<Div> {
@@ -1772,6 +1937,10 @@ fn menu_item(
     };
     div()
         .id(id)
+        .a11y_menu_item(label.text)
+        .a11y_language(label.locale)
+        .tab_index(0)
+        .relative()
         .w_full()
         .px_3()
         .py(px(6.))
@@ -1783,10 +1952,12 @@ fn menu_item(
         .text_color(color)
         .cursor_pointer()
         .hover(|style| style.bg(hover))
+        .focus_visible(|style| style.bg(hover))
+        .a11y_press_when_uncovered()
         .when_some(icon, |view, icon| {
             view.child(controls::icon(icon, 16., color))
         })
-        .child(label.into())
+        .child(label.text)
 }
 
 fn skeleton(colors: &Theme) -> Div {
@@ -2161,7 +2332,7 @@ impl TeamsView {
             controls::disclosure_section(
                 self.advanced_toggle(colors, cx),
                 self.advanced
-                    .then(|| self.render_auto_join(panel, caps, colors, cx)),
+                    .then(|| self.render_auto_join(panel, caps, colors, window, cx)),
             )
         });
         let footer = div()
@@ -2185,7 +2356,7 @@ impl TeamsView {
                         cx,
                     )),
             )
-            .child(
+            .child(self.opener(
                 button(
                     "leave-or-delete-workspace",
                     i18n::t_resolved(
@@ -2201,13 +2372,16 @@ impl TeamsView {
                     None,
                     busy.is_none(),
                     colors,
-                )
-                .when(busy.is_none(), |view| {
-                    view.on_click(cx.listener(move |this, _, _, cx| {
-                        this.open_dialog(if primary { Dialog::Delete } else { Dialog::Leave }, cx)
-                    }))
-                }),
-            );
+                ),
+                "leave-or-delete-workspace",
+                busy.is_none(),
+                colors,
+                window,
+                cx,
+                move |this, cx| {
+                    this.open_dialog(if primary { Dialog::Delete } else { Dialog::Leave }, cx)
+                },
+            ));
 
         Some(
             div()
@@ -2325,7 +2499,7 @@ impl TeamsView {
             .gap_3()
             .child(controls::section_title(i18n::t_resolved("Members", cx)))
             .when(caps.manage_members, |view| {
-                view.child(
+                view.child(self.opener(
                     button(
                         "add-members",
                         i18n::t_resolved("Add members", cx),
@@ -2334,8 +2508,13 @@ impl TeamsView {
                         Some("product/PlusIcon.svg"),
                         true,
                         colors,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    ),
+                    "add-members",
+                    true,
+                    colors,
+                    window,
+                    cx,
+                    |this, cx| {
                         if let Some(panel) = &this.panel {
                             panel
                                 .invite_email
@@ -2343,8 +2522,8 @@ impl TeamsView {
                                 .update(cx, |input, cx| input.set_text(String::new(), cx));
                         }
                         this.open_dialog(Dialog::Invite, cx)
-                    })),
-                )
+                    },
+                ))
             });
 
         let transfer_status = ownership.as_ref().map(|request| {
@@ -2368,10 +2547,15 @@ impl TeamsView {
                     cx,
                 ))
                 .when(target, |view| {
-                    view.child(
-                        button("review-transfer", i18n::t_resolved("Review transfer", cx), Variant::Primary, true, None, enabled, colors)
-                            .when(enabled, |view| view.on_click(cx.listener(|this, _, _, cx| this.open_dialog(Dialog::AcceptTransfer, cx)))),
-                    )
+                    view.child(self.opener(
+                        button("review-transfer", i18n::t_resolved("Review transfer", cx), Variant::Primary, true, None, enabled, colors),
+                        "review-transfer",
+                        enabled,
+                        colors,
+                        window,
+                        cx,
+                        |this, cx| this.open_dialog(Dialog::AcceptTransfer, cx),
+                    ))
                     .child(
                         button("decline-transfer", i18n::t_resolved("Decline", cx), Variant::Outline, true, None, enabled, colors)
                             .when(enabled, |view| view.on_click(cx.listener(move |this, _, _, cx| this.respond_transfer(&decline, "decline", cx)))),
@@ -2445,6 +2629,7 @@ impl TeamsView {
         panel: &Panel,
         caps: Caps,
         colors: &Theme,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let idle = panel.busy.is_none();
@@ -2477,10 +2662,7 @@ impl TeamsView {
         });
         let label = i18n::t_resolved("Join automatically with a work email", cx);
         let allowed = setting.is_some() && idle;
-        let switch_row = controls::setting_row(
-            label.text,
-            detail,
-            false,
+        let (switch, _) = self.tab_stop(
             controls::switch(
                 "auto-join-switch",
                 enabled,
@@ -2490,9 +2672,13 @@ impl TeamsView {
             )
             .aria_label(label.text)
             .a11y_disabled_language(!allowed, label.locale),
-            colors,
-        )
-        .a11y_language(label.locale);
+            "auto-join-switch",
+            allowed,
+            window,
+            cx,
+        );
+        let switch_row = controls::setting_row(label.text, detail, false, switch, colors)
+            .a11y_language(label.locale);
 
         let dark = colors.background.l < 0.5;
         let emerald: gpui::Hsla = gpui::rgb(if dark { 0x34d399 } else { 0x059669 }).into();
@@ -2765,13 +2951,33 @@ impl TeamsView {
                 .flex_col()
                 .justify_center()
         };
+        let narrow = window.viewport_size().width < px(880.);
         let row = |cells: [Div; 4]| {
             let [name, email, permissions, actions] = cells;
-            div()
-                .flex()
-                .items_stretch()
-                .child(name.flex_1().border_r_1().border_color(border))
-                .child(email.flex_1().border_r_1().border_color(border))
+            let actions = actions.w(px(64.)).flex_shrink_0();
+            let row = div().flex().items_stretch();
+            if narrow {
+                return row
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .border_r_1()
+                            .border_color(border)
+                            .child(name.pb_0())
+                            .child(email.pt_2())
+                            .child(permissions.pt_0().whitespace_normal()),
+                    )
+                    .child(actions);
+            }
+            row.child(name.flex_auto().min_w_0().border_r_1().border_color(border))
+                .child(
+                    email
+                        .flex_auto()
+                        .min_w_0()
+                        .border_r_1()
+                        .border_color(border),
+                )
                 .child(
                     permissions
                         .w(px(192.))
@@ -2780,7 +2986,7 @@ impl TeamsView {
                         .border_r_1()
                         .border_color(border),
                 )
-                .child(actions.w(px(64.)).flex_shrink_0())
+                .child(actions)
         };
         let head = |label: &'static str| {
             cell()
@@ -2792,8 +2998,13 @@ impl TeamsView {
         let transfer_disabled = panel.ownership.as_ref().is_none_or(|value| value.is_err())
             || ownership.is_some()
             || panel.busy == Some(Busy::Transfer);
-        let mut rows = vec![
+        let headings = if narrow {
+            div().child(head("Name"))
+        } else {
             row([head("Name"), head("Email"), head("Permissions"), cell()])
+        };
+        let mut rows = vec![
+            headings
                 .bg(colors.muted.opacity(0.4))
                 .text_color(colors.muted_foreground)
                 .border_b_1()
@@ -2825,7 +3036,7 @@ impl TeamsView {
                                     .text_sm()
                                     .line_height(px(20.))
                                     .font_weight(MEDIUM)
-                                    .whitespace_nowrap()
+                                    .truncate()
                                     .child(member.name.as_deref().unwrap_or("—").to_owned()),
                             )
                             .when(is_viewer, |view| {
@@ -2843,11 +3054,12 @@ impl TeamsView {
                 .text_sm()
                 .line_height(px(20.))
                 .text_color(colors.muted_foreground)
-                .child(member.email.to_string());
+                .child(div().truncate().child(member.email.to_string()));
             let permissions = cell()
                 .child(self.render_role(
                     panel,
                     member,
+                    &label,
                     member_primary,
                     controls,
                     transfer_disabled,
@@ -2877,24 +3089,25 @@ impl TeamsView {
                 view.child(
                     div()
                         .relative()
-                        .child(
-                            self.dots(
-                                SharedString::from(format!("member-actions-{}", member.user_id)),
-                                true,
-                                colors,
-                            )
-                            .on_click(
-                                cx.listener(move |this, _, _, cx| this.open_menu(menu.clone(), cx)),
-                            ),
-                        )
+                        .child(self.dots(
+                            SharedString::from(format!("member-actions-{}", member.user_id)),
+                            &label,
+                            menu,
+                            open,
+                            true,
+                            colors,
+                            window,
+                            cx,
+                        ))
                         .child(self.menu(
                             SharedString::from(format!("member-menu-{}", member.user_id)),
+                            &label,
                             open.then(|| {
                                 vec![
                                     menu_item(
                                         "remove-member",
                                         Some("product/TrashIcon.svg"),
-                                        i18n::t("Remove member", cx),
+                                        i18n::t_resolved("Remove member", cx),
                                         true,
                                         colors,
                                     )
@@ -2926,7 +3139,7 @@ impl TeamsView {
                         menu_item(
                             "resend-invitation",
                             Some("product/SentIcon.svg"),
-                            i18n::t("Resend invitation", cx),
+                            i18n::t_resolved("Resend invitation", cx),
                             false,
                             colors,
                         )
@@ -2939,7 +3152,7 @@ impl TeamsView {
                     menu_item(
                         "cancel-invitation",
                         Some("product/TrashIcon.svg"),
-                        i18n::t("Cancel invitation", cx),
+                        i18n::t_resolved("Cancel invitation", cx),
                         true,
                         colors,
                     )
@@ -2956,8 +3169,9 @@ impl TeamsView {
                             .child(facehash(&invitation.email, 32.))
                             .child(
                                 div()
+                                    .min_w_0()
                                     .text_sm()
-                                    .whitespace_nowrap()
+                                    .whitespace_normal()
                                     .text_color(colors.muted_foreground)
                                     .child(i18n::t("Invitation pending", cx)),
                             ),
@@ -2966,7 +3180,7 @@ impl TeamsView {
                         .text_sm()
                         .line_height(px(20.))
                         .text_color(colors.muted_foreground)
-                        .child(invitation.email.to_string()),
+                        .child(div().truncate().child(invitation.email.to_string())),
                     cell()
                         .text_sm()
                         .text_color(colors.muted_foreground)
@@ -2974,26 +3188,25 @@ impl TeamsView {
                     cell().child(
                         div()
                             .relative()
-                            .child(
-                                self.dots(
-                                    SharedString::from(format!(
-                                        "invitation-actions-{}",
-                                        invitation.invitation_id
-                                    )),
-                                    enabled,
-                                    colors,
-                                )
-                                .when(enabled, |view| {
-                                    view.on_click(cx.listener(move |this, _, _, cx| {
-                                        this.open_menu(menu.clone(), cx)
-                                    }))
-                                }),
-                            )
+                            .child(self.dots(
+                                SharedString::from(format!(
+                                    "invitation-actions-{}",
+                                    invitation.invitation_id
+                                )),
+                                &invitation.email,
+                                menu,
+                                open,
+                                enabled,
+                                colors,
+                                window,
+                                cx,
+                            ))
                             .child(self.menu(
                                 SharedString::from(format!(
                                     "invitation-menu-{}",
                                     invitation.invitation_id
                                 )),
+                                &invitation.email,
                                 open.then_some(items),
                                 colors,
                                 window,
@@ -3020,6 +3233,7 @@ impl TeamsView {
         &self,
         panel: &Panel,
         member: &Member,
+        person: &str,
         member_primary: bool,
         controls: MemberControls,
         transfer_disabled: bool,
@@ -3062,19 +3276,21 @@ impl TeamsView {
                     selected,
                     colors,
                 )
-                .a11y_language(label.locale)
+                .a11y_disabled_language(disabled, label.locale)
                 .when(disabled, |view| view.opacity(0.5))
                 .when(!disabled, |view| {
-                    view.on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(panel) = &mut this.panel {
-                            panel.menu = None;
-                        }
-                        match action {
-                            _ if selected => cx.notify(),
-                            Some(role) => this.set_role(user.clone(), role, cx),
-                            None => this.open_dialog(Dialog::Transfer(target.clone()), cx),
-                        }
-                    }))
+                    view.tab_index(0)
+                        .focus_visible(|style| style.bg(colors.accent))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(panel) = &mut this.panel {
+                                panel.menu = None;
+                            }
+                            match action {
+                                _ if selected => cx.notify(),
+                                Some(role) => this.set_role(user.clone(), role, cx),
+                                None => this.open_dialog(Dialog::Transfer(target.clone()), cx),
+                            }
+                        }))
                 }),
             );
         };
@@ -3111,26 +3327,27 @@ impl TeamsView {
             member_primary,
             Some(Role::Member),
         );
-        let role_aria = i18n::t_resolved("Role", cx);
+        let (role_aria, role_locale) = name_for("Role", person, cx);
+        let id = SharedString::from(format!("role-select-{}", member.user_id));
         div()
             .relative()
             .w(px(160.))
+            .max_w_full()
             .child(
-                controls::select_trigger(
-                    SharedString::from(format!("role-select-{}", member.user_id)),
-                    Some(label.into()),
-                    "",
+                self.opener(
+                    controls::select_trigger(id.clone(), Some(label.into()), "", enabled, colors)
+                        .aria_label(role_aria)
+                        .aria_expanded(open)
+                        .a11y_disabled_language(!enabled, role_locale)
+                        .when(enabled, Accessible::a11y_press_when_uncovered)
+                        .h(px(32.)),
+                    id,
                     enabled,
                     colors,
-                )
-                .aria_label(role_aria.text)
-                .a11y_disabled_language(!enabled, role_aria.locale)
-                .h(px(32.))
-                .when(enabled, |view| {
-                    view.a11y_press_when_uncovered().on_click(
-                        cx.listener(move |this, _, _, cx| this.open_menu(menu.clone(), cx)),
-                    )
-                }),
+                    window,
+                    cx,
+                    move |this, cx| this.open_menu(menu.clone(), cx),
+                ),
             )
             .child(self.select_menu(
                 SharedString::from(format!("role-menu-{}", member.user_id)),
@@ -3141,9 +3358,23 @@ impl TeamsView {
             ))
     }
 
-    fn dots(&self, id: SharedString, enabled: bool, colors: &Theme) -> Stateful<Div> {
-        div()
-            .id(id)
+    fn dots(
+        &self,
+        id: SharedString,
+        person: &str,
+        menu: Menu,
+        open: bool,
+        enabled: bool,
+        colors: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let (label, locale) = name_for("More options", person, cx);
+        let button = div()
+            .id(id.clone())
+            .a11y_button(label)
+            .aria_expanded(open)
+            .a11y_disabled_language(!enabled, locale)
             .size(px(32.))
             .flex()
             .items_center()
@@ -3156,22 +3387,37 @@ impl TeamsView {
             ))
             .when(!enabled, |view| view.opacity(0.5))
             .when(enabled, |view| {
-                view.cursor_pointer().hover(|style| style.bg(colors.accent))
-            })
+                view.cursor_pointer()
+                    .hover(|style| style.bg(colors.accent))
+                    .a11y_press_when_uncovered()
+            });
+        self.opener(button, id, enabled, colors, window, cx, move |this, cx| {
+            this.open_menu(menu.clone(), cx)
+        })
     }
 
     fn menu(
         &self,
         id: SharedString,
+        person: &str,
         items: Option<Vec<Stateful<Div>>>,
         colors: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        controls::dropdown(
+        let (label, locale) = name_for("More options", person, cx);
+        controls::dropdown_focusing(
             id,
-            items.map(|items| controls::menu_panel(colors).w(px(192.)).children(items)),
+            items.map(|items| {
+                controls::menu_panel(colors)
+                    .a11y_group(gpui::Role::Menu, label)
+                    .a11y_language(locale)
+                    .track_focus(&self.menu_focus)
+                    .w(px(192.))
+                    .children(items)
+            }),
             true,
+            Some(self.menu_focus.clone()),
             close_menu,
             window,
             cx,
@@ -3186,10 +3432,15 @@ impl TeamsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        controls::dropdown(
+        controls::dropdown_focusing(
             id,
-            items.map(|items| controls::menu_panel(colors).children(items)),
+            items.map(|items| {
+                controls::menu_panel(colors)
+                    .track_focus(&self.menu_focus)
+                    .children(items)
+            }),
             false,
+            Some(self.menu_focus.clone()),
             close_menu,
             window,
             cx,
@@ -3200,7 +3451,7 @@ impl TeamsView {
         &self,
         panel: &Panel,
         caps: Caps,
-        _window: &mut Window,
+        window: &mut Window,
         colors: &Theme,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
@@ -3235,6 +3486,42 @@ impl TeamsView {
             let require_sso_label = i18n::t_resolved("Require SSO", cx);
             let allow_link_label = i18n::t_resolved("Allow anyone-with-the-link sharing", cx);
             let allow_public_label = i18n::t_resolved("Allow public indexing", cx);
+            let (require_sso_switch, _) = self.tab_stop(
+                controls::switch("require-sso", require_sso, true, colors, cx.listener(move |this, _, _, cx| {
+                    if let Some(form) = this.panel.as_mut().and_then(|p| p.policy_form.as_mut()) {
+                        form.require_sso = !require_sso;
+                        cx.notify();
+                    }
+                })).aria_label(require_sso_label.text).a11y_language(require_sso_label.locale),
+                "require-sso",
+                gated,
+                window,
+                cx,
+            );
+            let (allow_link_switch, _) = self.tab_stop(
+                controls::switch("allow-link", allow_link, true, colors, cx.listener(move |this, _, _, cx| {
+                    if let Some(form) = this.panel.as_mut().and_then(|p| p.policy_form.as_mut()) {
+                        form.allow_link = !allow_link;
+                        cx.notify();
+                    }
+                })).aria_label(allow_link_label.text).a11y_language(allow_link_label.locale),
+                "allow-link",
+                true,
+                window,
+                cx,
+            );
+            let (allow_public_switch, _) = self.tab_stop(
+                controls::switch("allow-public", allow_public, true, colors, cx.listener(move |this, _, _, cx| {
+                    if let Some(form) = this.panel.as_mut().and_then(|p| p.policy_form.as_mut()) {
+                        form.allow_public = !allow_public;
+                        cx.notify();
+                    }
+                })).aria_label(allow_public_label.text).a11y_language(allow_public_label.locale),
+                "allow-public",
+                true,
+                window,
+                cx,
+            );
             let enterprise = div()
                 .flex()
                 .flex_col()
@@ -3243,12 +3530,7 @@ impl TeamsView {
                     require_sso_label.text,
                     Some(i18n::t_shared("Members on a claimed email domain must sign in with SSO instead of Google, GitHub, or email.", cx)),
                     false,
-                    controls::switch("require-sso", require_sso, true, colors, cx.listener(move |this, _, _, cx| {
-                        if let Some(form) = this.panel.as_mut().and_then(|p| p.policy_form.as_mut()) {
-                            form.require_sso = !require_sso;
-                            cx.notify();
-                        }
-                    })).aria_label(require_sso_label.text).a11y_language(require_sso_label.locale),
+                    require_sso_switch,
                     colors,
                 ).a11y_language(require_sso_label.locale))
                 .child(
@@ -3319,24 +3601,14 @@ impl TeamsView {
                     allow_link_label.text,
                     None,
                     false,
-                    controls::switch("allow-link", allow_link, true, colors, cx.listener(move |this, _, _, cx| {
-                        if let Some(form) = this.panel.as_mut().and_then(|p| p.policy_form.as_mut()) {
-                            form.allow_link = !allow_link;
-                            cx.notify();
-                        }
-                    })).aria_label(allow_link_label.text).a11y_language(allow_link_label.locale),
+                    allow_link_switch,
                     colors,
                 ).a11y_language(allow_link_label.locale))
                 .child(controls::setting_row(
                     allow_public_label.text,
                     None,
                     false,
-                    controls::switch("allow-public", allow_public, true, colors, cx.listener(move |this, _, _, cx| {
-                        if let Some(form) = this.panel.as_mut().and_then(|p| p.policy_form.as_mut()) {
-                            form.allow_public = !allow_public;
-                            cx.notify();
-                        }
-                    })).aria_label(allow_public_label.text).a11y_language(allow_public_label.locale),
+                    allow_public_switch,
                     colors,
                 ).a11y_language(allow_public_label.locale))
                 .child(plan_gate(gated, enterprise, cx.listener(|_, _, _, cx| cx.emit(PlanRequired))))
@@ -3719,6 +3991,7 @@ impl Render for TeamsView {
         }
         div()
             .on_key_down(cx.listener(Self::dialog_key))
+            .on_key_down(cx.listener(Self::page_key))
             .child(
                 div()
                     .id("team-page")

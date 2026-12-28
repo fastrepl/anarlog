@@ -56,6 +56,7 @@ const REMOTELY_DELETED_MESSAGE: &str =
     "This document was removed remotely; local content retained.";
 const EXTERNAL_AVAILABLE_MESSAGE: &str = "A remote revision is available. Your draft and composition are retained; resolve before saving.";
 const WATCH_STOPPED_PREFIX: &str = "Document watch stopped:";
+const WATCH_STOPPED_MESSAGE: &str = "Document watch stopped.";
 const SYNC_PROJECTION_MAX_UNITS: usize = 4_096;
 const ACTIVE_SYNC_PROJECTION_MAX_UNITS: usize = 32_768;
 
@@ -175,6 +176,13 @@ pub(super) enum SyncState {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FirstStore {
+    Missing,
+    Seen,
+    Settled,
+}
+
 #[derive(Clone, Debug)]
 pub(super) enum DocumentLifecycle {
     Loading {
@@ -228,6 +236,13 @@ struct DropImportContext {
 
 type FirstBlock = Rc<dyn Fn(gpui::AnyElement, &mut Window, &mut App) -> gpui::AnyElement>;
 
+struct SaveWarning {
+    shown: String,
+    spoken: SharedString,
+    locale: &'static str,
+    announce: bool,
+}
+
 pub struct EditorPane {
     pub context: LaneContext,
     pub init: EditorInit,
@@ -241,7 +256,11 @@ pub struct EditorPane {
     pub(super) caret: Entity<Caret>,
     pub(super) journal: Option<SaveJournal>,
     pub(super) lifecycle: DocumentLifecycle,
+    first_store: FirstStore,
     pub(super) message: String,
+    save_warning: Option<SaveWarning>,
+    save_warnings: u64,
+    announce_retry: bool,
     pub(super) list: ListState,
     list_count: usize,
     pub(super) projection: HashMap<u64, Arc<ProjectedBlock>>,
@@ -276,7 +295,7 @@ pub struct EditorPane {
     clipboard_generation: u64,
     pub(super) external_generation: u64,
     in_flight_external_reload: Option<ExternalRevision>,
-    watch_cancel: CancellationToken,
+    pub(super) watch_cancel: CancellationToken,
     pub(super) link_input: Option<LinkEditor>,
     attachment_service: Option<super::AttachmentService>,
     pub(super) attachment_epoch: u64,
@@ -547,7 +566,11 @@ impl EditorPane {
             brief_preview_base_model: None,
             journal: None,
             lifecycle: DocumentLifecycle::Loaded(SyncState::Clean),
+            first_store: FirstStore::Settled,
             message: String::new(),
+            save_warning: None,
+            save_warnings: 0,
+            announce_retry: false,
             list,
             list_count,
             projection: HashMap::new(),
@@ -852,7 +875,7 @@ impl EditorPane {
                                 model.read_only = true;
                                 this.model = Some(model);
                                 this.reset_list(cx);
-                                this.message = REMOTELY_DELETED_MESSAGE.into();
+                                this.warn(REMOTELY_DELETED_MESSAGE);
                                 this.apply_read_only(cx);
                             }
                             Some(PendingWatchUpdate::Revision(snapshot)) => {
@@ -861,7 +884,7 @@ impl EditorPane {
                                 this.apply_read_only(cx);
                                 this.reset_list(cx);
                                 if let Some(error) = watch_error {
-                                    this.message = format!("{WATCH_STOPPED_PREFIX} {error}");
+                                    this.warn_watch_stopped(&error);
                                 } else {
                                     this.message.clear();
                                 }
@@ -873,7 +896,7 @@ impl EditorPane {
                                 this.apply_read_only(cx);
                                 this.reset_list(cx);
                                 if let Some(error) = watch_error {
-                                    this.message = format!("{WATCH_STOPPED_PREFIX} {error}");
+                                    this.warn_watch_stopped(&error);
                                 } else {
                                     this.message.clear();
                                 }
@@ -904,6 +927,11 @@ impl EditorPane {
         })
         .detach();
         let tracks_share_revisions = title.is_some();
+        let first_store = if init.document.awaits_first_store() {
+            FirstStore::Missing
+        } else {
+            FirstStore::Settled
+        };
         Self {
             context,
             init,
@@ -919,7 +947,11 @@ impl EditorPane {
                 pending_watch: None,
                 watch_error: None,
             },
+            first_store,
             message: String::new(),
+            save_warning: None,
+            save_warnings: 0,
+            announce_retry: false,
             list: ListState::new(0, ListAlignment::Top, px(400.)),
             list_count: 0,
             projection: HashMap::new(),
@@ -1944,7 +1976,7 @@ impl EditorPane {
         }
     }
 
-    pub(super) fn shows_retry_save(&self) -> bool {
+    pub(crate) fn shows_retry_save(&self) -> bool {
         matches!(
             self.lifecycle,
             DocumentLifecycle::Loaded(
@@ -2055,10 +2087,15 @@ impl EditorPane {
         }
         match result {
             Ok(DocumentWatchEvent::Present(snapshot)) => {
+                if self.first_store == FirstStore::Missing {
+                    self.first_store = FirstStore::Seen;
+                    self.resend_first_draft(cx);
+                }
                 self.apply_external_revision(snapshot, window, cx)
             }
             Ok(DocumentWatchEvent::Absent { observed_seq })
-                if self.init.document.is_unsaved() && !self.journal_saved_before(observed_seq) => {}
+                if (self.init.document.is_unsaved() || self.first_store == FirstStore::Missing)
+                    && !self.journal_saved_before(observed_seq) => {}
             Ok(DocumentWatchEvent::Absent { observed_seq }) => {
                 self.mark_remotely_deleted(observed_seq, cx)
             }
@@ -2069,15 +2106,34 @@ impl EditorPane {
                 } => {
                     if !matches!(pending_watch, Some(PendingWatchUpdate::Deleted { .. })) {
                         *watch_error = Some(error.clone());
-                        self.message = format!("{WATCH_STOPPED_PREFIX} {error}");
+                        self.warn_watch_stopped(&error);
                     }
                 }
                 DocumentLifecycle::Loaded(SyncState::RemotelyDeleted { .. }) => {}
                 _ => {
-                    self.message = format!("{WATCH_STOPPED_PREFIX} {error}");
+                    self.warn_watch_stopped(&error);
                 }
             },
         }
+    }
+
+    fn resend_first_draft(&mut self, cx: &mut Context<Self>) -> bool {
+        match self.lifecycle {
+            DocumentLifecycle::Loaded(SyncState::SaveError { .. }) => {}
+            DocumentLifecycle::Loaded(SyncState::SaveConflict { .. })
+                if self
+                    .journal
+                    .as_ref()
+                    .is_some_and(SaveJournal::reopen_conflict_for_retry) =>
+            {
+                self.next_external_generation();
+                self.enter(SyncState::SaveError { external: None });
+            }
+            _ => return false,
+        }
+        self.first_store = FirstStore::Settled;
+        self.retry_save(cx);
+        true
     }
 
     fn mark_remotely_deleted(&mut self, observed_seq: Option<u64>, cx: &mut Context<Self>) {
@@ -2120,13 +2176,14 @@ impl EditorPane {
         }
         self.in_flight_external_reload = None;
         self.attachment_import.pending_insert = None;
-        self.message = REMOTELY_DELETED_MESSAGE.into();
+        self.warn(REMOTELY_DELETED_MESSAGE);
         self.apply_read_only(cx);
     }
 
     pub(super) fn handle_save_event(&mut self, event: SaveEvent, cx: &mut Context<Self>) {
         match event {
             SaveEvent::Saved { revision, snapshot } => {
+                self.first_store = FirstStore::Settled;
                 let newer_same_content = self
                     .current_external()
                     .filter(|ext| {
@@ -2264,9 +2321,7 @@ impl EditorPane {
                         self.enter(SyncState::SaveError {
                             external: existing_external,
                         });
-                        self.message = format!(
-                            "Unsaved changes: {error} Draft retained; retry or resolve the external revision."
-                        );
+                        self.warn_not_saved(&error, cx);
                     }
                 }
                 cx.emit(EditorEvent::SaveFailed {
@@ -2274,6 +2329,22 @@ impl EditorPane {
                     error,
                 });
             }
+        }
+    }
+
+    pub(crate) fn has_failed_save(&self) -> bool {
+        self.journal
+            .as_ref()
+            .is_some_and(|journal| journal.status() == JournalStatus::Failed)
+    }
+
+    pub(crate) fn flush_error(&self, error: ServiceError, cx: &gpui::App) -> ServiceError {
+        if (self.first_store == FirstStore::Missing || !matches!(error, ServiceError::Conflict))
+            && !self.model.as_ref().is_some_and(|model| model.composing())
+        {
+            ServiceError::Failed(crate::i18n::unsaved_text_error(&error, cx).0.into())
+        } else {
+            error
         }
     }
 
@@ -4993,6 +5064,9 @@ impl EditorPane {
                     return;
                 }
                 match result {
+                    Ok(DocumentWatchEvent::Present(_))
+                        if this.first_store != FirstStore::Settled
+                            && this.resend_first_draft(cx) => {}
                     Ok(DocumentWatchEvent::Present(snapshot)) => {
                         this.enter(SyncState::SaveConflict {
                             generation,
@@ -5003,6 +5077,16 @@ impl EditorPane {
                         });
                         this.message.clear();
                     }
+                    Ok(DocumentWatchEvent::Absent { .. })
+                        if this.first_store == FirstStore::Missing
+                            && this
+                                .journal
+                                .as_ref()
+                                .is_some_and(SaveJournal::reopen_conflict_for_retry) =>
+                    {
+                        this.enter(SyncState::SaveError { external: None });
+                        this.warn_not_saved(&ServiceError::Conflict, cx);
+                    }
                     Ok(DocumentWatchEvent::Absent { observed_seq }) => {
                         if this.init.document.is_unsaved()
                             && !this.journal_saved_before(observed_seq)
@@ -5012,9 +5096,9 @@ impl EditorPane {
                                 .is_some_and(SaveJournal::reopen_unsaved_conflict_for_retry)
                         {
                             this.enter(SyncState::SaveError { external: None });
-                            this.message =
-                                "Unsaved changes: Competing note was removed. Draft retained; retry save to create this note."
-                                    .into();
+                            this.warn(
+                                "Unsaved changes: Competing note was removed. Draft retained; retry save to create this note.",
+                            );
                         } else {
                             this.mark_remotely_deleted(observed_seq, cx);
                         }
@@ -5024,8 +5108,11 @@ impl EditorPane {
                             generation,
                             remote: ConflictRemote::LoadFailed,
                         });
-                        this.message = format!(
-                            "Draft retained. Cannot load the conflicting revision: {error}"
+                        this.warn_as(
+                            format!(
+                                "Draft retained. Cannot load the conflicting revision: {error}"
+                            ),
+                            "Draft retained. Cannot load the conflicting revision.",
                         );
                     }
                 }
@@ -5044,7 +5131,7 @@ impl EditorPane {
             return;
         };
         if model.composing() || model.read_only || self.read_only {
-            self.message = "Finish composition and enable editing before merging".into();
+            self.warn("Finish composition and enable editing before merging");
             cx.notify();
             return;
         }
@@ -5098,7 +5185,7 @@ impl EditorPane {
                         .as_ref()
                         .is_none_or(|model| model.revision != revision || model.composing() || model.read_only)
                 {
-                    this.message = "Draft changed during merge. Retry merge when typing has stopped.".into();
+                    this.warn("Draft changed during merge. Retry merge when typing has stopped.");
                     cx.notify();
                     return;
                 }
@@ -5134,7 +5221,7 @@ impl EditorPane {
                                 this.projection.clear();
                                 this.invalidate_spellcheck();
                                 this.record_share_source_edit(cx);
-                                this.message = "Nonoverlapping changes merged; saving. Undo history reset after merge.".into();
+                                this.warn("Nonoverlapping changes merged; saving. Undo history reset after merge.");
                                 if !was_dirty {
                                     cx.emit(EditorEvent::Dirty {
                                         session_id: this.init.session_id.clone(),
@@ -5143,15 +5230,15 @@ impl EditorPane {
                                 }
                             }
                             Some(ApplyMergeOutcome::Busy) => {
-                                this.message = ServiceError::Busy.to_string();
+                                this.warn(ServiceError::Busy.to_string());
                             }
                             Some(ApplyMergeOutcome::StaleBase) => {
-                                this.message =
-                                    "The saved base changed during merge. Both drafts retained; retry merge."
-                                        .into();
+                                this.warn(
+                                    "The saved base changed during merge. Both drafts retained; retry merge.",
+                                );
                             }
                             None => {
-                                this.message = ServiceError::Closed.to_string();
+                                this.warn(ServiceError::Closed.to_string());
                             }
                         }
                     }
@@ -5183,6 +5270,47 @@ impl EditorPane {
         self.clear_banner(retired);
     }
 
+    pub(super) fn warn(&mut self, message: impl Into<String>) {
+        let message = message.into();
+        self.warn_as(message.clone(), message);
+    }
+
+    fn warn_as(&mut self, shown: String, spoken: impl Into<SharedString>) {
+        self.show_warning(SaveWarning {
+            shown,
+            spoken: spoken.into(),
+            locale: crate::i18n::SOURCE_LOCALE,
+            announce: true,
+        });
+    }
+
+    fn show_warning(&mut self, warning: SaveWarning) {
+        if self.message != warning.shown {
+            self.save_warnings += 1;
+            self.message = warning.shown.clone();
+        }
+        self.save_warning = Some(warning);
+    }
+
+    fn warn_watch_stopped(&mut self, error: &str) {
+        self.warn_as(
+            format!("{WATCH_STOPPED_PREFIX} {error}"),
+            WATCH_STOPPED_MESSAGE,
+        );
+    }
+
+    fn warn_not_saved(&mut self, error: &ServiceError, cx: &App) {
+        let (message, locale) = crate::i18n::unsaved_text_error(error, cx);
+        let retried = std::mem::take(&mut self.announce_retry);
+        let announce = retried || self.first_store != FirstStore::Missing;
+        self.show_warning(SaveWarning {
+            spoken: message.clone().into(),
+            shown: message,
+            locale,
+            announce,
+        });
+    }
+
     fn clear_banner(&mut self, banner: &str) {
         if self.message == banner {
             self.message.clear();
@@ -5195,7 +5323,7 @@ impl EditorPane {
 
     fn set_external_available_message(&mut self) {
         if !self.is_watch_stopped_message() {
-            self.message = EXTERNAL_AVAILABLE_MESSAGE.into();
+            self.warn(EXTERNAL_AVAILABLE_MESSAGE);
         }
     }
 
@@ -5375,9 +5503,7 @@ impl EditorPane {
                         }
                         Some(JournalStatus::Failed) => {
                             self.enter(SyncState::SaveError { external: None });
-                            self.message =
-                                "Unsaved changes: Draft retained; retry or resolve the external revision."
-                                    .into();
+                            self.warn_not_saved(&ServiceError::Conflict, cx);
                             self.apply_read_only(cx);
                         }
                         Some(JournalStatus::Clean { acknowledged }) => {
@@ -5522,7 +5648,7 @@ impl EditorPane {
         }
         let generation = self.next_external_generation();
         if snapshot.body_format.as_ref() != "prosemirror_json" {
-            self.message = "Unsupported remote format retained; local document unchanged".into();
+            self.warn("Unsupported remote format retained; local document unchanged");
             self.set_deferred_external(ExternalRevision {
                 generation,
                 snapshot,
@@ -7025,8 +7151,26 @@ impl Render for EditorPane {
                 }),
             )
             .when(!self.message.is_empty(), |container| {
+                let warning = self
+                    .save_warning
+                    .as_ref()
+                    .filter(|warning| warning.shown == self.message);
                 container.child(crate::chat::note_width(
-                    div().p_2().text_sm().child(self.message.clone()),
+                    div()
+                        .id(("editor-message", self.save_warnings))
+                        .when_some(warning, |view, warning| {
+                            let spoken = warning.spoken.clone();
+                            if warning.announce {
+                                view.a11y_status_language(spoken, false, warning.locale)
+                            } else {
+                                view.role(gpui::Role::Status)
+                                    .aria_label(spoken)
+                                    .a11y_language(warning.locale)
+                            }
+                        })
+                        .p_2()
+                        .text_sm()
+                        .child(self.message.clone()),
                     self.full_width,
                 ))
             })
@@ -7283,7 +7427,10 @@ impl Render for EditorPane {
                         .text_sm()
                         .px_2()
                         .cursor_pointer()
-                        .on_click(cx.listener(|this, _, _, cx| this.retry_save(cx)))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.announce_retry = true;
+                            this.retry_save(cx)
+                        }))
                         .child("Unsaved · Retry save"),
                     self.full_width,
                 ))

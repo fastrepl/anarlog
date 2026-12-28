@@ -32,6 +32,7 @@ use crate::ui::a11y::Accessible;
 use crate::ui::{
     components::{Button, ButtonVariant, floating},
     theme::{Theme, monospace_font, radius, theme},
+    wrapped_text::wrapped_text,
 };
 
 const COMPACT_PAST_DAYS: u64 = 42;
@@ -1707,7 +1708,12 @@ impl CalendarView {
                 match result {
                     Ok(()) => this.load(cx),
                     Err(error) => {
-                        this.message = format!("Could not update default template: {error}")
+                        let (error, _) = crate::i18n::action_error(&error, cx);
+                        this.message = crate::i18n::tf(
+                            "Could not update default template: {error}",
+                            &[("error", &error)],
+                            cx,
+                        )
                     }
                 }
                 cx.notify();
@@ -1888,7 +1894,14 @@ impl CalendarView {
                         cx.emit(CalendarOpen(id));
                         this.load(cx);
                     }
-                    Err(error) => this.message = format!("Could not open event: {error}"),
+                    Err(error) => {
+                        let (error, _) = crate::i18n::action_error(&error, cx);
+                        this.message = crate::i18n::tf(
+                            "Could not open event: {error}",
+                            &[("error", &error)],
+                            cx,
+                        )
+                    }
                 }
                 cx.notify();
             });
@@ -3130,16 +3143,22 @@ impl Render for CalendarView {
                     }),
                 ))
             })
-            .when(!self.message.is_empty(), |view| {
-                view.child(
-                    div()
-                        .px_3()
-                        .py_1()
-                        .flex_shrink_0()
-                        .text_xs()
-                        .text_color(colors.muted_foreground)
-                        .child(self.message.clone()),
-                )
+            .map(|view| {
+                let line = div()
+                    .px_3()
+                    .py_1()
+                    .flex_shrink_0()
+                    .text_xs()
+                    .text_color(colors.muted_foreground);
+                match super::library_not_opened(&self.runtime, cx) {
+                    Some((message, locale)) => view.child(
+                        line.id("calendar-library-unavailable")
+                            .a11y_status_language(message.clone(), false, locale)
+                            .child(wrapped_text(message)),
+                    ),
+                    None if self.message.is_empty() => view,
+                    None => view.child(line.child(self.message.clone())),
+                }
             })
             .child(
                 canvas(

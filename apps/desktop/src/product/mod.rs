@@ -3,7 +3,7 @@ mod account_view;
 pub mod assets;
 pub mod catalog_remote;
 pub mod cloud;
-mod controls;
+pub(crate) mod controls;
 pub mod crm;
 pub(crate) mod dictation_shortcut;
 mod insights;
@@ -102,6 +102,7 @@ pub struct ProductPane {
     _search_subscription: Subscription,
     _shortcut_search_subscriptions: [Subscription; 2],
     _download_subscriptions: Vec<Subscription>,
+    onboarding_subscription: Option<Subscription>,
     service_subscription: Option<Subscription>,
     settings_subscription: Option<Subscription>,
     plan_subscription: Option<Subscription>,
@@ -248,6 +249,7 @@ impl ProductPane {
             _search_subscription: subscription,
             _shortcut_search_subscriptions: shortcut_search_subscriptions,
             _download_subscriptions: download_subscriptions,
+            onboarding_subscription: None,
             service_subscription: None,
             settings_subscription: None,
             plan_subscription: None,
@@ -334,7 +336,7 @@ impl ProductPane {
                         cx,
                     )
                 });
-                self.service_subscription =
+                self.onboarding_subscription =
                     Some(cx.subscribe(&view, |_, _, event: &ProductEvent, cx| {
                         cx.emit(event.clone())
                     }));
@@ -418,6 +420,9 @@ impl ProductPane {
                     self.scope.clone(),
                     cx,
                 )
+            });
+            view.update(cx, |view, cx| {
+                view.set_scroll(self.content_scroll.clone(), cx)
             });
             self.service_subscription =
                 Some(cx.subscribe(&view, |_, _, event: &ProductEvent, cx| {
@@ -523,8 +528,13 @@ impl ProductPane {
             || modifiers.platform
             || modifiers.function
             || self.add_model
-            || self.service.is_some()
+            || self.search.focus_handle(cx).is_focused(window)
+                && self.search.read(cx).buffer.marked.is_some()
         {
+            return;
+        }
+        if let Some(service) = self.service.clone() {
+            service.update(cx, |view, cx| view.tab(modifiers.shift, window, cx));
             return;
         }
         let providers = self.ai_providers().cloned();
@@ -978,7 +988,7 @@ impl ProductPane {
                                 .line_height(px(16.5))
                                 .font(crate::ui::theme::heading_font())
                                 .text_color(muted.opacity(0.6))
-                                .child(group_label.text.to_uppercase()),
+                                .child(group_label.to_uppercase()),
                         )
                     })
                     .children(identity)

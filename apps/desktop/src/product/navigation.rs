@@ -576,14 +576,21 @@ pub fn matches(page: Page, query: &str, locale: &str) -> bool {
         .map(|(_, terms)| search_text(terms.iter(), locale))
         .unwrap_or_default();
     let text = search_text([page.group, page.label].iter().chain(page.terms), locale);
-    query.trim().to_lowercase().split_whitespace().all(|term| {
-        text.contains(term)
-            || words.match_indices(term).any(|(at, _)| {
-                words[..at]
-                    .chars()
-                    .next_back()
-                    .is_none_or(|before| !before.is_ascii_alphanumeric())
-            })
+    let folded = crate::i18n::label_folds(locale)
+        .iter()
+        .map(|fold| (fold, fold(&text), fold(&words)))
+        .collect::<Vec<_>>();
+    query.split_whitespace().all(|term| {
+        folded.iter().any(|(fold, text, words)| {
+            let term = fold(term);
+            text.contains(&term)
+                || words.match_indices(&term).any(|(at, _)| {
+                    words[..at]
+                        .chars()
+                        .next_back()
+                        .is_none_or(|before| !before.is_ascii_alphanumeric())
+                })
+        })
     })
 }
 
@@ -606,10 +613,8 @@ fn matches_terms<'a>(
 ) -> bool {
     let text = search_text(entries, locale);
     query
-        .trim()
-        .to_lowercase()
         .split_whitespace()
-        .all(|term| text.contains(term))
+        .all(|term| crate::i18n::label_contains(&text, term, locale))
 }
 
 fn search_text<'a>(entries: impl Iterator<Item = &'a &'static str>, locale: &str) -> String {
@@ -622,7 +627,7 @@ fn search_text<'a>(entries: impl Iterator<Item = &'a &'static str>, locale: &str
             parts.push(translated);
         }
     }
-    parts.join(" ").to_lowercase()
+    parts.join(" ")
 }
 
 #[cfg(test)]
@@ -732,5 +737,25 @@ mod tests {
         assert_eq!(found_in("メイン言語", "ja"), ["app"]);
         assert_eq!(found_in("地域", "ja"), ["app"]);
         assert!(found_in("기본 언어", "en").is_empty());
+    }
+
+    #[test]
+    fn search_ignores_case_of_turkish_and_azerbaijani_dotted_and_dotless_i() {
+        for (query, locale, page) in [
+            ("BİLDİRİMLER", "tr", "notifications"),
+            ("KULLANIM", "tr", "privacy"),
+            ("DİL", "tr-TR", "app"),
+            ("BİLDİRİŞLƏR", "az", "notifications"),
+            ("istifadə", "az", "privacy"),
+            ("DANIŞIQ", "az", "app"),
+            ("NOTIFICATIONS", "tr", "notifications"),
+            ("api", "az", "developers"),
+        ] {
+            assert!(
+                found_in(query, locale).contains(&page),
+                "{query} in {locale}"
+            );
+        }
+        assert!(found("BİLDİRİMLER").is_empty());
     }
 }

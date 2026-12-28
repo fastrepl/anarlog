@@ -1517,6 +1517,23 @@ impl LibraryView {
             .child(button)
     }
 
+    fn header_focus(&self) -> &FocusHandle {
+        if self.shows_scroll_top() {
+            &self.top_focus
+        } else {
+            &self.calendar_focus
+        }
+    }
+
+    pub(super) fn at_tab_edge(&self, back: bool, window: &Window) -> bool {
+        let edge = if back {
+            self.header_focus()
+        } else {
+            &self.focus
+        };
+        self.menu.is_none() && edge.is_focused(window)
+    }
+
     fn tab_to_header(
         &mut self,
         event: &gpui::KeyDownEvent,
@@ -1533,11 +1550,7 @@ impl LibraryView {
         {
             return;
         }
-        let header = if self.shows_scroll_top() {
-            &self.top_focus
-        } else {
-            &self.calendar_focus
-        };
+        let header = self.header_focus();
         let next = if header.is_focused(window) {
             &self.focus
         } else if self.focus.is_focused(window) {

@@ -8533,6 +8533,98 @@ msgid "Could not update templates: {error}"
 msgstr "Kunne ikke oppdatere malene: {error}"
 
 #: src/workspace/open_note.rs
+msgid "The note was changed or deleted, so the title wasn't saved. {restore} will replace what you typed with the saved title."
+msgstr "Notatet ble endret eller slettet, så tittelen ble ikke lagret. «{restore}» erstatter det du har skrevet, med den lagrede tittelen."
+
+#: src/workspace/open_note.rs
+msgid "Couldn't load the saved title. {restore} will replace what you typed with the saved title."
+msgstr "Kunne ikke laste inn den lagrede tittelen. «{restore}» erstatter det du har skrevet, med den lagrede tittelen."
+
+#: src/workspace/open_note.rs
+msgid "Title not saved: {error}"
+msgstr "Tittelen ble ikke lagret: {error}"
+
+#: src/i18n.rs
+msgid "Something went wrong. Try again."
+msgstr "Noe gikk galt. Prøv igjen."
+
+#: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Noe gikk galt. Start Anarlog på nytt for å prøve igjen."
+
+#: src/i18n.rs
+msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
+msgstr "Noe gikk galt. Kopier tekst som ikke er lagret, og start deretter Anarlog på nytt."
+
+#: src/i18n.rs
+msgid "Something was changed or deleted in the meantime. Check it, then try again."
+msgstr "Noe ble endret eller slettet i mellomtiden. Sjekk det, og prøv igjen."
+
+#: src/i18n.rs
+msgid "Your disk is full. Free up some space, then try again."
+msgstr "Disken din er full. Frigjør plass, og prøv igjen."
+
+#: src/i18n.rs
+msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
+msgstr "Anarlog kan ikke bruke datamappen sin. Sjekk mappens tillatelser, og prøv igjen."
+
+#: src/workspace/open_note/versions.rs
+msgid "This version of Anarlog can't read it. Updating Anarlog may help."
+msgstr "Denne versjonen av Anarlog kan ikke lese den. Det kan hjelpe å oppdatere Anarlog."
+
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "Dette notatet har ingen mappe på denne enheten."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "Det du har skrevet, er ikke lagret ennå. Kopier det før du lukker Anarlog."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Noe gikk galt. Lukk disse detaljene, åpne dem på nytt, og prøv igjen."
+
+#: src/workspace/open_note/memo.rs
+msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
+msgstr "Malen er i notatet ditt, men sammendraget bruker den kanskje ikke. Du kan velge den på nytt i sammendraget."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "Kunne ikke åpne notatene dine: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "En annen kopi av Anarlog bruker notatene dine. Lukk den, og åpne Anarlog på nytt."
+
+#: src/workspace/open_note.rs
+msgid "Could not remove the summary: {error}"
+msgstr "Kunne ikke fjerne sammendraget: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not show the other version: {error}"
+msgstr "Kunne ikke vise den andre versjonen: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not resolve the conflict: {error}"
+msgstr "Kunne ikke løse konflikten: {error}"
+
+#: src/i18n.rs
+msgid "Document is read-only"
+msgstr "Dokumentet er skrivebeskyttet"
+
+#: src/i18n.rs
+msgid "Finish composition before restoring."
+msgstr "Fullfør den pågående tekstinntastingen før du gjenoppretter."
+
+#: src/i18n.rs
+msgid "The note changed while restoring. Try again."
+msgstr "Notatet ble endret under gjenopprettingen. Prøv igjen."
+
+#: src/i18n.rs
+msgid "The note is still loading."
+msgstr "Notatet lastes fortsatt inn."
+
+#: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Kunne ikke laste inn de nyeste detaljene om notatet. Åpne dette notatet på nytt for å prøve igjen."
 
@@ -10694,6 +10786,10 @@ msgstr "Format for automatisk sammendrag"
 msgid "Choose template icon"
 msgstr "Velg malikon"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Velg mappeikon"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Legg til malen i favoritter"
@@ -11734,6 +11830,18 @@ msgstr "GGUF-modeller for transcribe.cpp støttes ikke ennå. Velg en .bin-model
 #: src/application/lock.rs
 msgid "unlock this note"
 msgstr "låse opp dette notatet"
+
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "åpne Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "åpne dette notatet"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "vise mappen til dette notatet"
 
 #. Template matched around a raw detail when the error is shown. Placeholders hold raw paths, OS errors, provider text, ids or counts inserted verbatim; {status} is digits.
 msgid "voice recording failed: {error}"

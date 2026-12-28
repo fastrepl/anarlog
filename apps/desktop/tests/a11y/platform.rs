@@ -43,6 +43,8 @@ pub struct A11yPlatform {
     pub windows: RefCell<Vec<(AnyWindowHandle, Rc<RefCell<WindowState>>)>>,
     clipboard: RefCell<Option<ClipboardItem>>,
     pub opened_urls: RefCell<Vec<String>>,
+    pub file_prompts: Cell<usize>,
+    pub picked_files: RefCell<Option<Vec<PathBuf>>>,
     pub quit: std::cell::Cell<bool>,
     pub button_layout: Cell<Option<WindowButtonLayout>>,
     appearance: Rc<Cell<WindowAppearance>>,
@@ -66,6 +68,8 @@ impl A11yPlatform {
             windows: RefCell::default(),
             clipboard: RefCell::default(),
             opened_urls: RefCell::default(),
+            file_prompts: Cell::default(),
+            picked_files: RefCell::default(),
             quit: Default::default(),
             button_layout: Cell::new(None),
             appearance: Rc::default(),
@@ -228,8 +232,9 @@ impl Platform for A11yPlatform {
         &self,
         _: PathPromptOptions,
     ) -> oneshot::Receiver<anyhow::Result<Option<Vec<PathBuf>>>> {
+        self.file_prompts.set(self.file_prompts.get() + 1);
         let (tx, rx) = oneshot::channel();
-        tx.send(Ok(None)).ok();
+        tx.send(Ok(self.picked_files.borrow_mut().take())).ok();
         rx
     }
 

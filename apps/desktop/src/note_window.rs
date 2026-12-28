@@ -284,6 +284,16 @@ impl NoteWindow {
         self.flush_with_lock(Some(EditorReadOnlyReason::WritersPaused), cx)
     }
 
+    pub(crate) fn flush_error(&self, error: ServiceError, cx: &gpui::App) -> ServiceError {
+        match &self.editor {
+            _ if matches!(error, ServiceError::Busy) => error,
+            Some(editor) if editor.read(cx).has_failed_save() => {
+                editor.read(cx).flush_error(error, cx)
+            }
+            _ => self.note.read(cx).flush_error(error, cx),
+        }
+    }
+
     pub fn note(&self) -> Entity<NoteView> {
         self.note.clone()
     }

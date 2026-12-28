@@ -7934,6 +7934,18 @@ msgstr "bloquear esta nota"
 msgid "unlock this note"
 msgstr "desbloquear esta nota"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "abrir o Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "abrir esta nota"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "mostrar a pasta desta nota"
+
 #: src/application/meeting_schedule.rs
 msgid "A participant declined recording. Anarlog stopped listening."
 msgstr "Um participante recusou a gravação. O Anarlog parou de ouvir."
@@ -9993,6 +10005,10 @@ msgstr "Formato do resumo automático"
 #: src/workspace/templates_view.rs
 msgid "Choose template icon"
 msgstr "Escolher ícone do template"
+
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Escolher ícone da pasta"
 
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
@@ -13180,6 +13196,98 @@ msgstr "Não foi possível salvar o template: {error}"
 #: src/workspace/templates_view.rs
 msgid "Could not update templates: {error}"
 msgstr "Não foi possível atualizar os templates: {error}"
+
+#: src/workspace/open_note.rs
+msgid "The note was changed or deleted, so the title wasn't saved. {restore} will replace what you typed with the saved title."
+msgstr "A nota foi alterada ou excluída, então o título não foi salvo. “{restore}” vai substituir o que você digitou pelo título salvo."
+
+#: src/workspace/open_note.rs
+msgid "Couldn't load the saved title. {restore} will replace what you typed with the saved title."
+msgstr "Não foi possível carregar o título salvo. “{restore}” vai substituir o que você digitou pelo título salvo."
+
+#: src/workspace/open_note.rs
+msgid "Title not saved: {error}"
+msgstr "Título não salvo: {error}"
+
+#: src/i18n.rs
+msgid "Something went wrong. Try again."
+msgstr "Algo deu errado. Tente de novo."
+
+#: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Algo deu errado. Reinicie o Anarlog para tentar de novo."
+
+#: src/i18n.rs
+msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
+msgstr "Algo deu errado. Copie o texto não salvo e depois reinicie o Anarlog."
+
+#: src/i18n.rs
+msgid "Something was changed or deleted in the meantime. Check it, then try again."
+msgstr "Nesse meio-tempo, algo foi alterado ou excluído. Verifique e tente de novo."
+
+#: src/i18n.rs
+msgid "Your disk is full. Free up some space, then try again."
+msgstr "Seu disco está cheio. Libere espaço e tente de novo."
+
+#: src/i18n.rs
+msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
+msgstr "O Anarlog não consegue usar a pasta de dados. Verifique as permissões da pasta e tente de novo."
+
+#: src/workspace/open_note/versions.rs
+msgid "This version of Anarlog can't read it. Updating Anarlog may help."
+msgstr "Esta versão do Anarlog não consegue lê-la. Atualizar o Anarlog pode ajudar."
+
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "Esta nota não tem pasta neste dispositivo."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "O que você digitou ainda não foi salvo. Copie antes de fechar o Anarlog."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Algo deu errado. Feche e reabra estes detalhes e tente de novo."
+
+#: src/workspace/open_note/memo.rs
+msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
+msgstr "O template está na sua nota, mas o resumo pode não usá-lo. Você pode escolhê-lo de novo no resumo."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "Não foi possível abrir suas notas: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "Outra cópia do Anarlog está usando suas notas. Feche-a e abra o Anarlog de novo."
+
+#: src/workspace/open_note.rs
+msgid "Could not remove the summary: {error}"
+msgstr "Não foi possível remover o resumo: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not show the other version: {error}"
+msgstr "Não foi possível mostrar a outra versão: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not resolve the conflict: {error}"
+msgstr "Não foi possível resolver o conflito: {error}"
+
+#: src/i18n.rs
+msgid "Document is read-only"
+msgstr "O documento é somente leitura"
+
+#: src/i18n.rs
+msgid "Finish composition before restoring."
+msgstr "Conclua a composição do texto antes de restaurar."
+
+#: src/i18n.rs
+msgid "The note changed while restoring. Try again."
+msgstr "A nota mudou durante a restauração. Tente de novo."
+
+#: src/i18n.rs
+msgid "The note is still loading."
+msgstr "A nota ainda está carregando."
 
 #: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."

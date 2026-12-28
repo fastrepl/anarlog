@@ -4,8 +4,9 @@ use chrono::{DateTime, Utc};
 use desktop_runtime::{CancellationToken, Reply, RuntimeHandle};
 use gpui::{
     AnyElement, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
-    Hsla, KeyDownEvent, MouseButton, Pixels, Point, Render, SharedString, Stateful, Subscription,
-    Transformation, Window, anchored, deferred, div, img, percentage, prelude::*, px, rgb, svg,
+    Hsla, KeyDownEvent, MouseButton, Pixels, Point, Render, ScrollHandle, SharedString, Stateful,
+    Subscription, Transformation, Window, anchored, container_query, deferred, div, img,
+    percentage, prelude::*, px, rgb, svg,
 };
 
 use super::{
@@ -15,6 +16,7 @@ use super::{
 };
 use crate::ui::a11y::Accessible;
 use crate::{
+    application::{STARTUP_FAILED_TOAST, toasts},
     contracts::ProductRoute,
     product::{
         account,
@@ -25,7 +27,7 @@ use crate::{
         },
     },
     ui::{
-        components::{Button, ButtonVariant as Variant, floating},
+        components::{BUTTON_HEIGHT, Button, ButtonVariant as Variant, floating},
         input::{InputEvent, TextInput},
         theme::{Theme, is_dark, radius, theme},
     },
@@ -86,9 +88,7 @@ pub struct AutomationsView {
     search: Entity<TextInput>,
     menu: Option<Menu>,
     context: Option<(Point<Pixels>, Selection)>,
-    context_focus: FocusHandle,
-    context_blur: Option<Subscription>,
-    return_focus: Option<FocusHandle>,
+    menu_focus: list::MenuFocus,
     show_preview: bool,
     pending: bool,
     client: Option<AutomationClient>,
@@ -100,6 +100,7 @@ pub struct AutomationsView {
     filenames: HashMap<Arc<str>, (Entity<TextInput>, Subscription)>,
     sharing: Option<(Entity<ResourceShareDialog>, Subscription)>,
     shared_library: Entity<SharedLibrary>,
+    list_scroll: ScrollHandle,
     cancel: CancellationToken,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -130,11 +131,14 @@ impl AutomationsView {
             }
             cx.notify();
         });
+        search.focus_handle(cx).tab_stop(true);
+        let list_scroll = ScrollHandle::new();
         let shared_library = cx.new(|cx| {
             SharedLibrary::new(
                 runtime.clone(),
                 ResourceKind::Automation,
                 search.clone(),
+                list_scroll.clone(),
                 cx,
             )
         });
@@ -146,9 +150,7 @@ impl AutomationsView {
             search,
             menu: None,
             context: None,
-            context_focus: cx.focus_handle(),
-            context_blur: None,
-            return_focus: None,
+            menu_focus: list::MenuFocus::new(cx),
             show_preview: false,
             pending: false,
             client: None,
@@ -160,10 +162,39 @@ impl AutomationsView {
             filenames: HashMap::new(),
             sharing: None,
             shared_library,
+            list_scroll,
             cancel: CancellationToken::new(),
             focus: cx.focus_handle(),
             _subscriptions: vec![subscription, locale_subscription],
         }
+    }
+
+    pub(crate) fn tab(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let modifiers = event.keystroke.modifiers;
+        if event.keystroke.key != "tab"
+            || modifiers.control
+            || modifiers.alt
+            || modifiers.platform
+            || modifiers.function
+            || self.sharing.is_some()
+            || self.search.read(cx).buffer.marked.is_some()
+        {
+            return;
+        }
+        if modifiers.shift {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
+        }
+        self.shared_library
+            .update(cx, |library, cx| library.reveal_focused(window, cx));
+        cx.stop_propagation();
+        cx.notify();
     }
 
     fn share(
@@ -207,9 +238,16 @@ impl AutomationsView {
             |this, rows, cx| {
                 match rows {
                     Ok(rows) => this.settings = Arc::new(Settings::decode(&rows)),
-                    Err(error) => {
-                        this.toast(Tone::Error, crate::i18n::message_resolved(&error, cx), cx)
-                    }
+                    Err(error) => match crate::workspace::library_not_opened(&this.runtime, cx) {
+                        Some(message) => {
+                            if !toasts::is_showing(STARTUP_FAILED_TOAST, cx) {
+                                this.toast(Tone::Error, message, cx)
+                            }
+                        }
+                        None => {
+                            this.toast(Tone::Error, crate::i18n::message_resolved(&error, cx), cx)
+                        }
+                    },
                 }
                 cx.notify();
             },
@@ -309,9 +347,14 @@ impl AutomationsView {
         cx.notify();
     }
 
-    fn toggle(&mut self, menu: Menu, cx: &mut Context<Self>) {
+    fn toggle(&mut self, menu: Menu, window: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
-        self.menu = (self.menu.as_ref() != Some(&menu)).then_some(menu);
+        if self.menu.as_ref() == Some(&menu) {
+            self.dismiss_menu(window, cx);
+        } else {
+            self.menu = Some(menu);
+            self.menu_focus.open(Self::dismiss_menu, window, cx);
+        }
         cx.notify();
     }
 
@@ -764,8 +807,10 @@ impl AutomationsView {
     }
 
     fn visible_items(&self, search: &str, cx: &gpui::App) -> Vec<Selection> {
-        let query = search.trim().to_lowercase();
+        let search = search.trim();
+        let query = search.to_lowercase();
         let matches = |text: &str| query.is_empty() || text.to_lowercase().contains(&query);
+        let locale = crate::i18n::current_locale(cx);
         let with_workflow = self
             .settings
             .workflows
@@ -775,10 +820,10 @@ impl AutomationsView {
         STARTERS
             .iter()
             .filter(|starter| {
-                matches(starter.title)
-                    || matches(crate::i18n::t(starter.title, cx))
-                    || matches(starter.description)
-                    || matches(crate::i18n::t(starter.description, cx))
+                [starter.title, starter.description]
+                    .into_iter()
+                    .flat_map(|text| [text, crate::i18n::t(text, cx)])
+                    .any(|text| crate::i18n::label_contains(text, search, locale))
             })
             .map(|starter| Selection::Starter(starter.id))
             .chain(
@@ -823,7 +868,7 @@ impl AutomationsView {
                 .gap(px(2.))
                 .child(list::section_label(title, colors))
         };
-        div()
+        list::menu_sidebar(div())
             .id("automations-nav")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
@@ -835,6 +880,7 @@ impl AutomationsView {
                     cx.stop_propagation();
                 }
             }))
+            .on_key_down(cx.listener(Self::tab))
             .size_full()
             .flex()
             .flex_col()
@@ -868,8 +914,11 @@ impl AutomationsView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .track_scroll(&self.list_scroll)
                     .child(list::list_rows().map(|view| {
-                        if items.is_empty() {
+                        if items.is_empty() && self.shared_library.read(cx).has_matches(cx) {
+                            view.child(self.shared_library.clone())
+                        } else if items.is_empty() {
                             view.child(list::empty_list(
                                 "ZapIcon",
                                 if searching {
@@ -914,20 +963,20 @@ impl AutomationsView {
                 let automations = crate::i18n::t_resolved("Automations", cx);
                 view.child(list::drawn_menu(
                     div()
-                        .id("automation-context-menu")
+                        .id(&self.menu_focus.handle)
                         .aria_label(automations.text)
                         .a11y_language(automations.locale)
-                        .track_focus(&self.context_focus)
-                        .on_key_down(cx.listener(Self::context_key)),
+                        .track_focus(&self.menu_focus.handle)
+                        .on_key_down(cx.listener(Self::menu_key)),
                     position,
                     Self::context_items(&item, cx),
-                    None,
+                    self.menu_focus.selected,
                     colors,
                     cx.listener(move |this, index: &usize, window, cx| {
-                        this.dismiss_context(window, cx);
+                        this.dismiss_menu(window, cx);
                         this.choose_context(item.clone(), *index, cx)
                     }),
-                    cx.listener(|this, _: &(), window, cx| this.dismiss_context(window, cx)),
+                    cx.listener(|this, _: &(), window, cx| this.dismiss_menu(window, cx)),
                 ))
             })
             .into_any_element()
@@ -1003,7 +1052,8 @@ impl AutomationsView {
                         cx,
                         move |this, index, _, cx| this.choose_context(chosen, index, cx),
                     ) {
-                        this.open_context(event.position, menu.clone(), window, cx);
+                        this.context = Some((event.position, menu.clone()));
+                        this.menu_focus.open(Self::dismiss_menu, window, cx);
                     }
                     cx.notify();
                 }),
@@ -1033,36 +1083,28 @@ impl AutomationsView {
         ]
     }
 
-    fn open_context(
-        &mut self,
-        position: Point<Pixels>,
-        item: Selection,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.context = Some((position, item));
-        self.context_blur = Some(cx.on_blur(&self.context_focus, window, Self::dismiss_context));
-        self.return_focus = window.focused(cx);
-        self.context_focus.focus(window, cx);
-    }
-
-    fn dismiss_context(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn dismiss_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu = None;
         self.context = None;
-        if self.context_focus.is_focused(window)
-            && let Some(focus) = self.return_focus.take()
-        {
-            focus.focus(window, cx);
-        }
+        self.menu_focus.close(window, cx);
         cx.notify();
     }
 
-    fn context_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        match event.keystroke.key.as_str() {
-            "tab" => {}
-            "escape" if !event.keystroke.modifiers.modified() => cx.stop_propagation(),
-            _ => return,
+    fn menu_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let items = self
+            .context
+            .as_ref()
+            .map_or(0, |(_, item)| Self::context_items(item, cx).len());
+        match self.menu_focus.key(event, items, cx) {
+            Some(list::MenuCommand::Dismiss) => self.dismiss_menu(window, cx),
+            Some(list::MenuCommand::Choose(index)) => {
+                if let Some((_, item)) = self.context.clone() {
+                    self.dismiss_menu(window, cx);
+                    self.choose_context(item, index, cx);
+                }
+            }
+            None => {}
         }
-        self.dismiss_context(window, cx);
     }
 
     fn choose_context(&mut self, item: Selection, index: usize, cx: &mut Context<Self>) {
@@ -1074,14 +1116,23 @@ impl AutomationsView {
         cx.notify();
     }
 
-    fn render_overview(&self, colors: Theme, cx: &gpui::App) -> AnyElement {
+    fn render_overview(
+        width: Pixels,
+        colors: Theme,
+        window: &Window,
+        cx: &gpui::App,
+    ) -> AnyElement {
         let column = column()
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(page_title(crate::i18n::t("Automations", cx)))
+                    .child(page_title(
+                        crate::i18n::t("Automations", cx),
+                        width - px(48.),
+                        window,
+                    ))
                     .child(description(
                         crate::i18n::t(
                             "Automate what happens before, during, or after meetings based on the conditions you choose.",
@@ -1143,11 +1194,11 @@ impl AutomationsView {
     }
 
     fn details(
-        &self,
         icon: AnyElement,
         title: SharedString,
         description: Option<SharedString>,
-        actions: AnyElement,
+        actions: Option<AnyElement>,
+        menu: AnyElement,
         body: AnyElement,
         colors: Theme,
     ) -> AnyElement {
@@ -1157,43 +1208,64 @@ impl AutomationsView {
             .flex_col()
             .child(
                 div()
-                    .h(px(48.))
+                    .min_h(px(48.))
                     .flex_shrink_0()
                     .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
+                    .gap_2()
+                    .py_2()
                     .pr_1()
                     .pl_3()
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .h_full()
                             .flex()
+                            .flex_wrap()
                             .items_center()
-                            .gap_2()
+                            .gap_x_3()
                             .child(
                                 div()
-                                    .size(px(28.))
-                                    .flex_shrink_0()
+                                    .flex_auto()
+                                    .min_w_0()
+                                    .min_h(BUTTON_HEIGHT)
                                     .flex()
                                     .items_center()
-                                    .justify_center()
-                                    .child(icon),
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .size(px(28.))
+                                            .flex_shrink_0()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(icon),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("automation-title")
+                                            .min_w_0()
+                                            .max_h(px(120.))
+                                            .overflow_y_scroll()
+                                            .text_sm()
+                                            .line_height(px(20.))
+                                            .font(crate::ui::theme::heading_font())
+                                            .child(title),
+                                    )
+                                    .children(
+                                        crate::platform::windows::title_bar_space()
+                                            .map(|space| space.h_auto().self_stretch().mt(px(-8.))),
+                                    ),
                             )
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_sm()
-                                    .line_height(px(20.))
-                                    .font(crate::ui::theme::heading_font())
-                                    .child(title),
-                            )
-                            .children(crate::platform::windows::title_bar_space()),
+                            .children(actions),
                     )
-                    .child(actions),
+                    .child(
+                        div()
+                            .h(BUTTON_HEIGHT)
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .child(menu),
+                    ),
             )
             .child(scroll_area(
                 "automation-details",
@@ -1214,13 +1286,18 @@ impl AutomationsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let open = self.menu == Some(Menu::Actions);
+        let more = crate::i18n::t_resolved("More", cx);
         div()
             .relative()
             .child(
                 list::ghost_icon_button("automation-actions", "MoreHorizontalIcon", colors)
+                    .a11y_button(more.text)
+                    .a11y_language(more.locale)
+                    .a11y_pointer_press()
+                    .aria_expanded(open)
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|this, _, _, cx| this.toggle(Menu::Actions, cx)),
+                        cx.listener(|this, _, window, cx| this.toggle(Menu::Actions, window, cx)),
                     ),
             )
             .when(open, |view| {
@@ -1233,7 +1310,11 @@ impl AutomationsView {
                                 .child(
                                     floating::ring(colors)
                                         .min_w(px(128.))
-                                        .id("automation-actions-menu")
+                                        .id(&self.menu_focus.handle)
+                                        .a11y_group(gpui::Role::Menu, more.text)
+                                        .a11y_language(more.locale)
+                                        .track_focus(&self.menu_focus.handle)
+                                        .on_key_down(cx.listener(Self::menu_key))
                                         .occlude()
                                         .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                             cx.stop_propagation()
@@ -1247,9 +1328,12 @@ impl AutomationsView {
                                                     false,
                                                     colors,
                                                 )
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    this.delete(selection.clone(), cx)
-                                                })),
+                                                .on_click(cx.listener(
+                                                    move |this, _, window, cx| {
+                                                        this.dismiss_menu(window, cx);
+                                                        this.delete(selection.clone(), cx)
+                                                    },
+                                                )),
                                             ),
                                         ),
                                 ),
@@ -1259,6 +1343,81 @@ impl AutomationsView {
                 )
             })
             .into_any_element()
+    }
+
+    fn select_menu(
+        &self,
+        label: &'static str,
+        options: Vec<SelectOption>,
+        width: Option<f32>,
+        colors: Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        dropdown(
+            div()
+                .id(&self.menu_focus.handle)
+                .a11y_group(gpui::Role::ListBox, label)
+                .track_focus(&self.menu_focus.handle)
+                .on_key_down(cx.listener(Self::menu_key))
+                .mt_1()
+                .min_w(px(width.unwrap_or(128.).max(128.)))
+                .p_1()
+                .rounded(radius::LG)
+                .flex()
+                .flex_col()
+                .border_1()
+                .border_color(colors.border)
+                .bg(colors.popover)
+                .text_color(colors.popover_foreground)
+                .shadow_md()
+                .occlude()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .children(options.into_iter().map(|option| {
+                    let dismiss = cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                        this.dismiss_menu(window, cx)
+                    });
+                    div()
+                        .id(ElementId::Name(option.key))
+                        .a11y_option(option.label.clone(), option.selected)
+                        .a11y_disabled(!option.enabled)
+                        .relative()
+                        .w_full()
+                        .py(px(6.))
+                        .pl_3()
+                        .pr(px(36.))
+                        .rounded(radius::FULL)
+                        .text_sm()
+                        .line_height(px(20.))
+                        .whitespace_nowrap()
+                        .when(option.selected, |item| item.bg(colors.accent))
+                        .map(|item| {
+                            if option.enabled {
+                                item.cursor_pointer()
+                                    .hover(|style| style.bg(colors.accent))
+                                    .on_click(move |event, window, cx| {
+                                        dismiss(event, window, cx);
+                                        (option.on_select)(event, window, cx);
+                                    })
+                            } else {
+                                item.opacity(0.5)
+                            }
+                        })
+                        .child(option.label)
+                        .when(option.selected, |item| {
+                            item.child(
+                                div()
+                                    .absolute()
+                                    .right_3()
+                                    .top_0()
+                                    .bottom_0()
+                                    .flex()
+                                    .items_center()
+                                    .child(list::icon("CheckIcon", 16., colors.foreground)),
+                            )
+                        })
+                })),
+        )
+        .into_any_element()
     }
 
     fn render_workflow(
@@ -1300,8 +1459,12 @@ impl AutomationsView {
         let toggle = workflow.clone();
         let enable_disabled = !ready_billing || self.pending || (pro && !workflow.ready());
         let actions = div()
+            .max_w_full()
+            .ml_auto()
             .flex()
+            .flex_wrap()
             .items_center()
+            .justify_end()
             .gap_2()
             .child(
                 list::share_button("automation-share", colors, cx).on_click({
@@ -1343,19 +1506,20 @@ impl AutomationsView {
                     }
                 }))
             })
-            .child(self.actions_menu(
-                crate::i18n::t("Delete automation", cx),
-                selection.clone(),
-                colors,
-                cx,
-            ))
             .into_any_element();
+        let menu = self.actions_menu(
+            crate::i18n::t("Delete automation", cx),
+            selection.clone(),
+            colors,
+            cx,
+        );
         let body = self.render_builder(&workflow, window, cx);
-        self.details(
+        Self::details(
             list::icon("ZapIcon", 16., rgb(0x8b5cf6).into()).into_any_element(),
             title,
             description,
-            actions,
+            Some(actions),
+            menu,
             body,
             colors,
         )
@@ -1387,7 +1551,7 @@ impl AutomationsView {
                 .aria_label(crate::i18n::t("Trigger", cx))
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(|this, _, _, cx| this.toggle(Menu::Trigger, cx)),
+                    cx.listener(|this, _, window, cx| this.toggle(Menu::Trigger, window, cx)),
                 ),
             )
             .when(trigger_open, |view| {
@@ -1422,7 +1586,13 @@ impl AutomationsView {
                     }
                 })
                 .collect();
-                view.child(select_menu(options, Some(320.), colors))
+                view.child(self.select_menu(
+                    crate::i18n::t("Trigger", cx),
+                    options,
+                    Some(320.),
+                    colors,
+                    cx,
+                ))
             });
         let mut cards = vec![workflow_card(
             WorkflowCardKind::Trigger,
@@ -1482,11 +1652,12 @@ impl AutomationsView {
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .items_center()
                             .gap_2()
                             .child(
                                 div()
-                                    .truncate()
+                                    .min_w_0()
                                     .text_sm()
                                     .line_height(px(20.))
                                     .font(crate::ui::theme::heading_font())
@@ -1551,6 +1722,7 @@ impl AutomationsView {
         div()
             .p_4()
             .flex()
+            .flex_wrap()
             .items_center()
             .justify_between()
             .gap_3()
@@ -1562,6 +1734,7 @@ impl AutomationsView {
             .bg(colors.muted.opacity(0.2))
             .child(
                 div()
+                    .min_w_0()
                     .child(
                         div()
                             .text_sm()
@@ -1585,16 +1758,17 @@ impl AutomationsView {
                 div()
                     .relative()
                     .w(px(176.))
-                    .flex_shrink_0()
+                    .max_w_full()
                     .child(
                         div()
                             .id("add-step")
                             .a11y_button(add_step.text)
                             .a11y_language(add_step.locale)
-                            .h(px(32.))
+                            .min_h(px(32.))
                             .w_full()
                             .px_3()
-                            .rounded(radius::FULL)
+                            .py(px(5.))
+                            .rounded(radius::WRAPPING_FIELD)
                             .flex()
                             .items_center()
                             .justify_between()
@@ -1602,20 +1776,24 @@ impl AutomationsView {
                             .border_color(colors.input)
                             .shadow_xs()
                             .text_xs()
+                            .line_height(px(16.))
                             .text_color(colors.muted_foreground)
                             .cursor_pointer()
                             .child(
                                 div()
+                                    .min_w_0()
                                     .flex()
                                     .items_center()
                                     .gap(px(6.))
                                     .child(list::icon("PlusIcon", 12., colors.muted_foreground))
-                                    .child(add_step.text),
+                                    .child(div().min_w_0().child(add_step.text)),
                             )
                             .child(caret(colors))
                             .on_mouse_down(
                                 MouseButton::Left,
-                                cx.listener(|this, _, _, cx| this.toggle(Menu::AddStep, cx)),
+                                cx.listener(|this, _, window, cx| {
+                                    this.toggle(Menu::AddStep, window, cx)
+                                }),
                             ),
                     )
                     .when(open, |view| {
@@ -1642,7 +1820,7 @@ impl AutomationsView {
                                 }
                             })
                             .collect();
-                        view.child(select_menu(options, Some(176.), colors))
+                        view.child(self.select_menu(add_step.text, options, Some(176.), colors, cx))
                     }),
             )
             .into_any_element()
@@ -1677,7 +1855,9 @@ impl AutomationsView {
                     MouseButton::Left,
                     cx.listener({
                         let step_id = step_id.clone();
-                        move |this, _, _, cx| this.toggle(Menu::StepType(step_id.clone()), cx)
+                        move |this, _, window, cx| {
+                            this.toggle(Menu::StepType(step_id.clone()), window, cx)
+                        }
                     }),
                 ),
             )
@@ -1707,7 +1887,7 @@ impl AutomationsView {
                         }
                     })
                     .collect();
-                view.child(select_menu(options, Some(320.), colors))
+                view.child(self.select_menu("Step", options, Some(320.), colors, cx))
             });
         let config = self.render_step_config(Some(workflow), step, window, cx);
         div()
@@ -1825,10 +2005,12 @@ impl AutomationsView {
         let field = |label: &'static str,
                      checked: bool,
                      apply: fn(&mut MarkdownOptions, bool),
+                     example: Option<Div>,
                      cx: &mut Context<Self>| {
             let (workflow, step) = (workflow.clone(), step.clone());
             div()
                 .id(label)
+                .max_w_full()
                 .flex()
                 .items_center()
                 .gap(px(6.))
@@ -1836,7 +2018,15 @@ impl AutomationsView {
                 .line_height(px(16.))
                 .cursor_pointer()
                 .child(checkbox(checked, colors))
-                .child(crate::i18n::t(label, cx))
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex()
+                        .flex_wrap()
+                        .gap_x(px(6.))
+                        .child(div().min_w_0().child(crate::i18n::t(label, cx)))
+                        .children(example),
+                )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.edit_step(
                         &workflow,
@@ -1881,23 +2071,26 @@ impl AutomationsView {
                                     .flex_wrap()
                                     .gap_x_4()
                                     .gap_y_2()
-                                    .child(field("Memo", options.memo, |o, v| o.memo = v, cx))
+                                    .child(field("Memo", options.memo, |o, v| o.memo = v, None, cx))
                                     .child(field(
                                         "Summary",
                                         options.summary,
                                         |o, v| o.summary = v,
+                                        None,
                                         cx,
                                     ))
                                     .child(field(
                                         "Transcript",
                                         options.transcript,
                                         |o, v| o.transcript = v,
+                                        None,
                                         cx,
                                     ))
                                     .child(field(
                                         "Collect action items",
                                         options.action_items,
                                         |o, v| o.action_items = v,
+                                        None,
                                         cx,
                                     )),
                             )
@@ -1956,33 +2149,33 @@ impl AutomationsView {
                             .text_color(colors.muted_foreground)
                             .child(
                                 div()
+                                    .max_w_full()
                                     .flex()
                                     .items_center()
                                     .gap(px(6.))
                                     .child(code("{title}"))
-                                    .child(crate::i18n::t("Session title", cx)),
+                                    .child(
+                                        div().min_w_0().child(crate::i18n::t("Session title", cx)),
+                                    ),
                             )
                             .child(
                                 div()
+                                    .max_w_full()
                                     .flex()
                                     .items_center()
                                     .gap(px(6.))
                                     .child(code("{date}"))
-                                    .child(crate::i18n::t("Date", cx)),
+                                    .child(div().min_w_0().child(crate::i18n::t("Date", cx))),
                             ),
                     ),
             )
-            .child(
-                div().flex().flex_col().gap_2().child(
-                    field(
-                        "Include meeting ID",
-                        options.id_suffix,
-                        |o, v| o.id_suffix = v,
-                        cx,
-                    )
-                    .child(code("(a1b2c3d4)").text_color(colors.muted_foreground)),
-                ),
-            )
+            .child(div().flex().flex_col().gap_2().child(field(
+                "Include meeting ID",
+                options.id_suffix,
+                |o, v| o.id_suffix = v,
+                Some(code("(a1b2c3d4)").text_color(colors.muted_foreground)),
+                cx,
+            )))
             .into_any_element()
     }
 
@@ -2114,6 +2307,7 @@ impl AutomationsView {
         let lead_select = div()
             .relative()
             .w(px(208.))
+            .max_w_full()
             .child(
                 select_trigger(
                     ElementId::Name(format!("brief-lead-{menu_key}").into()),
@@ -2127,7 +2321,9 @@ impl AutomationsView {
                     MouseButton::Left,
                     cx.listener({
                         let menu_key = menu_key.clone();
-                        move |this, _, _, cx| this.toggle(Menu::BriefLead(menu_key.clone()), cx)
+                        move |this, _, window, cx| {
+                            this.toggle(Menu::BriefLead(menu_key.clone()), window, cx)
+                        }
                     }),
                 ),
             )
@@ -2152,13 +2348,14 @@ impl AutomationsView {
                         }
                     })
                     .collect();
-                view.child(select_menu(options, Some(208.), colors))
+                view.child(self.select_menu(when_label, options, Some(208.), colors, cx))
             })
             .into_any_element();
 
         let crm_select = div()
             .relative()
             .w(px(208.))
+            .max_w_full()
             .child(
                 select_trigger(
                     ElementId::Name(format!("brief-crm-{menu_key}").into()),
@@ -2172,7 +2369,9 @@ impl AutomationsView {
                     MouseButton::Left,
                     cx.listener({
                         let menu_key = menu_key.clone();
-                        move |this, _, _, cx| this.toggle(Menu::BriefCrm(menu_key.clone()), cx)
+                        move |this, _, window, cx| {
+                            this.toggle(Menu::BriefCrm(menu_key.clone()), window, cx)
+                        }
                     }),
                 ),
             )
@@ -2211,7 +2410,7 @@ impl AutomationsView {
                         })),
                     });
                 }
-                view.child(select_menu(options, Some(208.), colors))
+                view.child(self.select_menu(crm_context_label, options, Some(208.), colors, cx))
             })
             .into_any_element();
 
@@ -2307,6 +2506,7 @@ impl AutomationsView {
         let picker = div()
             .relative()
             .w(px(208.))
+            .max_w_full()
             .child(
                 select_trigger(
                     ElementId::Name(format!("targets-{menu_key}").into()),
@@ -2322,7 +2522,9 @@ impl AutomationsView {
                     MouseButton::Left,
                     cx.listener({
                         let menu_key = menu_key.clone();
-                        move |this, _, _, cx| this.toggle(Menu::Targets(menu_key.clone()), cx)
+                        move |this, _, window, cx| {
+                            this.toggle(Menu::Targets(menu_key.clone()), window, cx)
+                        }
                     }),
                 ),
             )
@@ -2347,7 +2549,7 @@ impl AutomationsView {
                         }
                     })
                     .collect();
-                view.child(select_menu(options, Some(208.), colors))
+                view.child(self.select_menu(choose_crm, options, Some(208.), colors, cx))
             })
             .into_any_element();
 
@@ -2505,6 +2707,7 @@ impl AutomationsView {
                 div()
                     .relative()
                     .w(px(208.))
+                    .max_w_full()
                     .child(
                         select_trigger(
                             ElementId::Name(format!("targets-{menu_key}").into()),
@@ -2518,9 +2721,9 @@ impl AutomationsView {
                             MouseButton::Left,
                             cx.listener({
                                 let menu_key = menu_key.clone();
-                                move |this, _, _, cx| {
+                                move |this, _, window, cx| {
                                     if !loading {
-                                        this.toggle(Menu::Targets(menu_key.clone()), cx);
+                                        this.toggle(Menu::Targets(menu_key.clone()), window, cx);
                                     }
                                 }
                             }),
@@ -2552,7 +2755,7 @@ impl AutomationsView {
                                 }
                             })
                             .collect();
-                        view.child(select_menu(options, Some(208.), colors))
+                        view.child(self.select_menu(placeholder, options, Some(208.), colors, cx))
                     })
                     .into_any_element()
             }
@@ -2749,14 +2952,15 @@ impl AutomationsView {
                             colors,
                         )
                         .aria_label(file_format)
-                        .h(px(36.))
+                        .min_h(px(36.))
                         .text_sm()
+                        .line_height(px(20.))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener({
                                 let key = key.clone();
-                                move |this, _, _, cx| {
-                                    this.toggle(Menu::DriveFormat(key.clone()), cx)
+                                move |this, _, window, cx| {
+                                    this.toggle(Menu::DriveFormat(key.clone()), window, cx)
                                 }
                             }),
                         ),
@@ -2777,7 +2981,7 @@ impl AutomationsView {
                                 }
                             })
                             .collect();
-                        view.child(select_menu(options, None, colors))
+                        view.child(self.select_menu(file_format, options, None, colors, cx))
                     }),
             );
         let gate = self.gate("google-drive", "Google Drive", cx, colors);
@@ -2951,16 +3155,24 @@ impl AutomationsView {
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .items_center()
                             .gap_2()
-                            .child(list::icon("ZapIcon", 17., colors.primary))
                             .child(
                                 div()
-                                    .truncate()
-                                    .text_sm()
-                                    .line_height(px(20.))
-                                    .font(crate::ui::theme::heading_font())
-                                    .child(crate::i18n::t(starter.title, cx)),
+                                    .min_w_0()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(list::icon("ZapIcon", 17., colors.primary))
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .text_sm()
+                                            .line_height(px(20.))
+                                            .font(crate::ui::theme::heading_font())
+                                            .child(crate::i18n::t(starter.title, cx)),
+                                    ),
                             )
                             .child(badge(
                                 crate::i18n::t(if enabled { "Enabled" } else { "Draft" }, cx),
@@ -3077,6 +3289,7 @@ impl AutomationsView {
                 div()
                     .p_4()
                     .flex()
+                    .flex_wrap()
                     .items_start()
                     .gap_3()
                     .rounded(radius::LG)
@@ -3106,7 +3319,8 @@ impl AutomationsView {
                     )
                     .child(
                         div()
-                            .flex_1()
+                            .flex_grow_1()
+                            .flex_basis(px(100.))
                             .min_w_0()
                             .child(
                                 div()
@@ -3116,6 +3330,7 @@ impl AutomationsView {
                                     .gap_2()
                                     .child(
                                         div()
+                                            .min_w_0()
                                             .text_sm()
                                             .line_height(px(20.))
                                             .font(crate::ui::theme::heading_font())
@@ -3230,6 +3445,8 @@ impl AutomationsView {
                                 )
                                 .child(
                                     div()
+                                        .flex_1()
+                                        .min_w_0()
                                         .child(
                                             div()
                                                 .text_xs()
@@ -3249,17 +3466,18 @@ impl AutomationsView {
                         ),
                 )
             });
-        let actions = self.actions_menu(
+        let menu = self.actions_menu(
             crate::i18n::t("Remove automation", cx),
             Selection::Starter(id),
             colors,
             cx,
         );
-        self.details(
+        Self::details(
             starter_icon(id, 16., true, colors),
             crate::i18n::t_shared(starter.title, cx),
             Some(crate::i18n::t_shared(starter.description, cx)),
-            actions,
+            None,
+            menu,
             section.into_any_element(),
             colors,
         )
@@ -3283,11 +3501,14 @@ impl Render for AutomationsView {
         let colors = theme(window);
         let current = self.current();
         let content = match &current {
-            None => self.render_overview(colors, cx),
+            None => container_query(move |size, window, cx| {
+                Self::render_overview(size.width, colors, window, cx)
+            })
+            .into_any_element(),
             Some(Selection::Starter(id)) => self.render_starter(*id, window, cx),
             Some(selection) => self.render_workflow(selection, window, cx),
         };
-        div()
+        list::menu_page(div(), cx)
             .id("automations")
             .relative()
             .size_full()
@@ -3297,10 +3518,9 @@ impl Render for AutomationsView {
             .when(is_dark(window), |view| view.bg(colors.accent))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
+                cx.listener(|this, _, window, cx| {
                     if this.menu.is_some() {
-                        this.menu = None;
-                        cx.notify();
+                        this.dismiss_menu(window, cx);
                     }
                 }),
             )
@@ -3398,8 +3618,14 @@ fn button(
     colors: Theme,
 ) -> Button {
     Button::new(id, variant, &colors)
+        .h_auto()
+        .min_h(BUTTON_HEIGHT)
+        .max_w_full()
+        .py(px(5.))
+        .rounded(radius::WRAPPING_FIELD)
+        .whitespace_normal()
         .when_some(icon, |button, icon| button.icon(icon, 14.))
-        .child(label.into())
+        .child(div().min_w_0().text_center().child(label.into()))
         .disabled(!enabled)
 }
 
@@ -3426,9 +3652,10 @@ fn button_ghost_icon(id: &str, colors: Theme) -> Stateful<Div> {
 fn badge(label: &'static str, small: bool, colors: Theme) -> Div {
     div()
         .flex_shrink_0()
+        .max_w_full()
         .px(px(if small { 7. } else { 9. }))
         .py(px(1.))
-        .rounded(radius::FULL)
+        .rounded(px(10.))
         .border_1()
         .border_color(colors.border)
         .text_xs()
@@ -3460,10 +3687,11 @@ fn select_trigger(
         .aria_value(label.clone())
         .a11y_disabled(!enabled)
         .a11y_pointer_press()
-        .h(px(32.))
+        .min_h(px(32.))
         .w_full()
         .px_3()
-        .rounded(radius::FULL)
+        .py(px(5.))
+        .rounded(radius::WRAPPING_FIELD)
         .flex()
         .items_center()
         .justify_between()
@@ -3472,10 +3700,10 @@ fn select_trigger(
         .border_color(colors.input)
         .shadow_xs()
         .text_xs()
+        .line_height(px(16.))
         .child(
             div()
                 .min_w_0()
-                .truncate()
                 .when(placeholder, |view| view.text_color(colors.muted_foreground))
                 .child(label),
         )
@@ -3499,63 +3727,6 @@ struct SelectOption {
     on_select: Handler,
 }
 
-fn select_menu(options: Vec<SelectOption>, width: Option<f32>, colors: Theme) -> AnyElement {
-    dropdown(
-        div()
-            .id("select-menu")
-            .mt_1()
-            .min_w(px(width.unwrap_or(128.).max(128.)))
-            .p_1()
-            .rounded(radius::LG)
-            .flex()
-            .flex_col()
-            .border_1()
-            .border_color(colors.border)
-            .bg(colors.popover)
-            .text_color(colors.popover_foreground)
-            .shadow_md()
-            .occlude()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .children(options.into_iter().map(|option| {
-                div()
-                    .id(ElementId::Name(option.key))
-                    .relative()
-                    .w_full()
-                    .py(px(6.))
-                    .pl_3()
-                    .pr(px(36.))
-                    .rounded(radius::FULL)
-                    .text_sm()
-                    .line_height(px(20.))
-                    .whitespace_nowrap()
-                    .when(option.selected, |item| item.bg(colors.accent))
-                    .map(|item| {
-                        if option.enabled {
-                            item.cursor_pointer()
-                                .hover(|style| style.bg(colors.accent))
-                                .on_click(option.on_select)
-                        } else {
-                            item.opacity(0.5)
-                        }
-                    })
-                    .child(option.label)
-                    .when(option.selected, |item| {
-                        item.child(
-                            div()
-                                .absolute()
-                                .right_3()
-                                .top_0()
-                                .bottom_0()
-                                .flex()
-                                .items_center()
-                                .child(list::icon("CheckIcon", 16., colors.foreground)),
-                        )
-                    })
-            })),
-    )
-    .into_any_element()
-}
-
 fn dropdown(menu: impl IntoElement) -> Div {
     div()
         .absolute()
@@ -3564,11 +3735,29 @@ fn dropdown(menu: impl IntoElement) -> Div {
         .child(deferred(anchored().snap_to_window_with_margin(px(8.)).child(menu)).with_priority(1))
 }
 
-fn page_title(title: &'static str) -> Div {
+fn page_title(title: &'static str, width: Pixels, window: &Window) -> Stateful<Div> {
+    let font = crate::ui::theme::heading_font();
+    let words_fit = title.split_whitespace().all(|word| {
+        let run = gpui::TextRun {
+            len: word.len(),
+            font: font.clone(),
+            color: Hsla::default(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let line = window
+            .text_system()
+            .shape_line(word.into(), px(28.), &[run], None);
+        line.width <= width
+    });
+    let (size, line_height) = if words_fit { (28., 34.) } else { (20., 28.) };
     div()
-        .text_size(px(28.))
-        .line_height(px(34.))
-        .font(crate::ui::theme::heading_font())
+        .id("automations-title")
+        .a11y_heading(title, 1)
+        .text_size(px(size))
+        .line_height(px(line_height))
+        .font(font)
         .child(title)
 }
 
@@ -3620,7 +3809,6 @@ fn config_row(
                 .child(
                     div()
                         .mt_1()
-                        .truncate()
                         .text_xs()
                         .line_height(px(16.))
                         .text_color(colors.muted_foreground)
@@ -3686,6 +3874,7 @@ fn workflow_card(
     div()
         .p_4()
         .flex()
+        .flex_wrap()
         .items_start()
         .gap_3()
         .rounded(radius::LG)
@@ -3713,7 +3902,8 @@ fn workflow_card(
         )
         .child(
             div()
-                .flex_1()
+                .flex_grow_1()
+                .flex_basis(px(100.))
                 .min_w_0()
                 .child(
                     div()
@@ -3723,6 +3913,7 @@ fn workflow_card(
                         .gap_2()
                         .child(
                             div()
+                                .min_w_0()
                                 .text_sm()
                                 .line_height(px(20.))
                                 .font(crate::ui::theme::heading_font())
@@ -3749,7 +3940,6 @@ fn last_run_line(
     Some(
         div()
             .mt_3()
-            .truncate()
             .text_xs()
             .line_height(px(16.))
             .text_color(if run.success {

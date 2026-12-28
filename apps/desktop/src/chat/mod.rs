@@ -2862,6 +2862,50 @@ mod tests {
     }
 
     #[gpui::test]
+    fn declining_a_requested_summary_edit_is_reported_while_the_database_queue_is_full(
+        cx: &mut TestAppContext,
+    ) {
+        let (_directory, runtime, _, chat) = chat_with_model(cx);
+        let (session, _note) = summary_note(cx, &runtime);
+        let approvals = cx.update(|cx| cx.global::<AiViewServices>().approvals.clone());
+        let result = edit_summary_with(
+            cx,
+            &runtime,
+            &session,
+            "call-busy",
+            Some("summary-1"),
+            Arc::new(|_| true),
+        );
+        wait(cx, |_| approvals.is_pending("call-busy"));
+        let (release, held) = futures::channel::oneshot::channel::<()>();
+        let mut queued = vec![
+            runtime
+                .submit(move |_| async move {
+                    let _ = held.await;
+                    Ok(())
+                })
+                .unwrap(),
+        ];
+        while let Ok(reply) = runtime.submit(|_| async { Ok(()) }) {
+            queued.push(reply);
+        }
+        chat.update(cx, |chat, cx| {
+            chat.review_edit("call-busy".into(), false, cx)
+        });
+        assert_eq!(
+            outcome(cx, &result),
+            serde_json::json!({"status": "declined"})
+        );
+        release.send(()).unwrap();
+        for reply in queued {
+            futures::executor::block_on(reply.receive()).unwrap();
+        }
+        assert_eq!(status(&runtime, "call-busy"), None);
+        assert_eq!(summary_body(&runtime, &session), ORIGINAL_SUMMARY);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
     fn the_first_decision_on_a_summary_edit_wins_and_the_second_is_refused(
         cx: &mut TestAppContext,
     ) {

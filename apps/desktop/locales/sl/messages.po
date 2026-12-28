@@ -7544,6 +7544,18 @@ msgstr "zakleniti ta zapisek"
 msgid "unlock this note"
 msgstr "odkleniti ta zapisek"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "odpreti Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "odpreti ta zapisek"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "prikazati mapo tega zapiska"
+
 #: src/application/startup.rs
 msgid "Your data was updated by a newer version of Anarlog, such as Anarlog Nightly, and this version cannot open it yet. Your existing data was left unchanged. Install the latest version of Anarlog, or keep using the newer app until this version catches up."
 msgstr "Vaše podatke je posodobila novejša različica Anarloga, na primer Anarlog Nightly, zato jih ta različica še ne more odpreti. Vaši obstoječi podatki so ostali nespremenjeni. Namestite najnovejšo različico Anarloga ali uporabljajte novejšo aplikacijo, dokler je ta različica ne dohiti."
@@ -8253,6 +8265,10 @@ msgstr "Oblika samodejnega povzetka"
 #: src/workspace/templates_view.rs
 msgid "Choose template icon"
 msgstr "Izberi ikono predloge"
+
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Izberi ikono mape"
 
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
@@ -9191,6 +9207,98 @@ msgstr "Privzete predloge ni bilo mogoče posodobiti: {error}"
 
 msgid "Could not update templates: {error}"
 msgstr "Predlog ni bilo mogoče posodobiti: {error}"
+
+#: src/workspace/open_note.rs
+msgid "The note was changed or deleted, so the title wasn't saved. {restore} will replace what you typed with the saved title."
+msgstr "Zapisek je bil spremenjen ali izbrisan, zato naslov ni shranjen. »{restore}« bo to, kar ste vnesli, zamenjal s shranjenim naslovom."
+
+#: src/workspace/open_note.rs
+msgid "Couldn't load the saved title. {restore} will replace what you typed with the saved title."
+msgstr "Shranjenega naslova ni bilo mogoče naložiti. »{restore}« bo to, kar ste vnesli, zamenjal s shranjenim naslovom."
+
+#: src/workspace/open_note.rs
+msgid "Title not saved: {error}"
+msgstr "Naslov ni shranjen: {error}"
+
+#: src/i18n.rs
+msgid "Something went wrong. Try again."
+msgstr "Nekaj je šlo narobe. Poskusite znova."
+
+#: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Nekaj je šlo narobe. Znova zaženite Anarlog in poskusite še enkrat."
+
+#: src/i18n.rs
+msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
+msgstr "Nekaj je šlo narobe. Kopirajte neshranjeno besedilo in nato znova zaženite Anarlog."
+
+#: src/i18n.rs
+msgid "Something was changed or deleted in the meantime. Check it, then try again."
+msgstr "Medtem je bilo nekaj spremenjeno ali izbrisano. Preverite in poskusite znova."
+
+#: src/i18n.rs
+msgid "Your disk is full. Free up some space, then try again."
+msgstr "Vaš disk je poln. Sprostite nekaj prostora in poskusite znova."
+
+#: src/i18n.rs
+msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
+msgstr "Anarlog ne more uporabljati svoje mape s podatki. Preverite dovoljenja mape in poskusite znova."
+
+#: src/workspace/open_note/versions.rs
+msgid "This version of Anarlog can't read it. Updating Anarlog may help."
+msgstr "Ta različica Anarloga je ne more prebrati. Morda bo pomagala posodobitev Anarloga."
+
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "Ta zapisek v tej napravi nima mape."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "To, kar ste vnesli, še ni shranjeno. Kopirajte to, preden zaprete Anarlog."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Nekaj je šlo narobe. Zaprite in znova odprite te podrobnosti, nato poskusite še enkrat."
+
+#: src/workspace/open_note/memo.rs
+msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
+msgstr "Predloga je v vašem zapisku, vendar je povzetek morda ne bo uporabil. V povzetku jo lahko znova izberete."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "Vaših zapiskov ni bilo mogoče odpreti: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "Vaše zapiske uporablja druga kopija Anarloga. Zaprite jo in nato znova odprite Anarlog."
+
+#: src/workspace/open_note.rs
+msgid "Could not remove the summary: {error}"
+msgstr "Povzetka ni bilo mogoče odstraniti: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not show the other version: {error}"
+msgstr "Druge različice ni bilo mogoče prikazati: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not resolve the conflict: {error}"
+msgstr "Spora ni bilo mogoče razrešiti: {error}"
+
+#: src/i18n.rs
+msgid "Document is read-only"
+msgstr "Dokument je samo za branje"
+
+#: src/i18n.rs
+msgid "Finish composition before restoring."
+msgstr "Pred obnovitvijo različice dokončajte vnos znakov."
+
+#: src/i18n.rs
+msgid "The note changed while restoring. Try again."
+msgstr "Zapisek se je med obnavljanjem spremenil. Poskusite znova."
+
+#: src/i18n.rs
+msgid "The note is still loading."
+msgstr "Zapisek se še nalaga."
 
 #: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
