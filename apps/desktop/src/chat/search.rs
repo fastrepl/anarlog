@@ -184,19 +184,27 @@ async fn readable_hits(
 ) -> Result<Vec<SearchHit>> {
     let mut hits = query(runtime, request.clone(), cancel.clone()).await?.hits;
     loop {
-        let found = hits.len();
+        let exhausted = hits.len() < request.limit;
         retain_stored_titles(runtime, &mut hits, cancel.clone()).await?;
-        if hits.len() >= LIMIT || found < request.limit {
-            hits.truncate(LIMIT);
-            return Ok(hits);
+        if exhausted || hits.len() >= LIMIT {
+            break;
         }
         request.limit *= 2;
-        hits = runtime
-            .search(request.clone(), cancel.clone())?
-            .receive()
-            .await?
-            .hits;
+        let wider = match runtime.search(request.clone(), cancel.clone()) {
+            Ok(reply) => reply.receive().await,
+            Err(error) => Err(error),
+        };
+        match wider {
+            Ok(wider) => hits = wider.hits,
+            Err(ServiceError::Cancelled) => return Err(ServiceError::Cancelled),
+            Err(error) => {
+                tracing::debug!(%error, "wider mention search failed; keeping the matches already checked");
+                break;
+            }
+        }
     }
+    hits.truncate(LIMIT);
+    Ok(hits)
 }
 
 async fn retain_stored_titles(
@@ -213,8 +221,32 @@ async fn retain_stored_titles(
     if ids.is_empty() {
         return Ok(());
     }
-    let ids = json!(ids).to_string();
-    let stored = runtime
+    let stored = match stored_titles(runtime, json!(ids).to_string(), cancel).await {
+        Ok(stored) => stored,
+        Err(ServiceError::Cancelled) => return Err(ServiceError::Cancelled),
+        Err(error) => {
+            tracing::debug!(%error, "mention titles could not be checked; leaving out the unchecked ones");
+            HashSet::new()
+        }
+    };
+    hits.retain(|hit| {
+        let document = &hit.document;
+        !replaced(hit)
+            || stored.contains(&(
+                document.doc_type.clone(),
+                document.id.clone(),
+                document.title.clone(),
+            ))
+    });
+    Ok(())
+}
+
+async fn stored_titles(
+    runtime: &RuntimeHandle,
+    ids: String,
+    cancel: CancellationToken,
+) -> Result<HashSet<(String, String, String)>> {
+    let titles = runtime
         .read(cancel, |services| async move {
             sqlx::query_as::<_, (String, String, Vec<u8>)>(
                 "SELECT 'session', id, title FROM sessions WHERE id IN (SELECT value FROM json_each(?1))
@@ -227,22 +259,13 @@ async fn retain_stored_titles(
             .map_err(failure)
         })?
         .receive()
-        .await?
+        .await?;
+    Ok(titles
         .into_iter()
         .filter_map(|(kind, id, title)| {
             Some((kind, id, String::from_utf8(title).ok()?.trim().to_owned()))
         })
-        .collect::<HashSet<_>>();
-    hits.retain(|hit| {
-        let document = &hit.document;
-        !replaced(hit)
-            || stored.contains(&(
-                document.doc_type.clone(),
-                document.id.clone(),
-                document.title.clone(),
-            ))
-    });
-    Ok(())
+        .collect())
 }
 
 pub fn mentions(
@@ -277,7 +300,10 @@ pub fn mentions(
                     collection: None,
                     filters: SearchFilters::default(),
                     limit: LIMIT,
-                    options: SearchOptions::default(),
+                    options: SearchOptions {
+                        titles_only: Some(true),
+                        ..SearchOptions::default()
+                    },
                 },
                 cancel,
             )

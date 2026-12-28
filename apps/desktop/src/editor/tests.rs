@@ -961,6 +961,33 @@ fn unreadable_names_leave_only_their_own_entries_out_of_mentions() {
     let runtime = start();
     check(&runtime);
     assert_eq!(stored(&runtime), before);
+
+    let reply = runtime
+        .submit(|services| async move {
+            sqlx::raw_sql("ALTER TABLE organizations RENAME TO unavailable")
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+            Ok(())
+        })
+        .unwrap();
+    block_on(reply.receive()).unwrap();
+    let unchecked = block_on(crate::chat::search::mentions(
+        &runtime,
+        "budget".into(),
+        CancellationToken::new(),
+    ))
+    .unwrap();
+    assert!(
+        unchecked.iter().map(|item| item.label.as_str()).eq([
+            "Budget",
+            "Budget 1",
+            "Budget owner",
+            "Budget/2026",
+            "Budget 3",
+        ]),
+        "{unchecked:?}"
+    );
     block_on(runtime.shutdown()).unwrap();
 }
 
