@@ -58,6 +58,8 @@ const EXTERNAL_AVAILABLE_MESSAGE: &str = "A remote revision is available. Your d
 const WATCH_STOPPED_PREFIX: &str = "Document watch stopped:";
 const WATCH_STOPPED_MESSAGE: &str =
     "This note stopped updating. Copy any unsaved text, then restart Anarlog.";
+pub(crate) const FLUSH_NOT_READY: &str =
+    "Finish composition and loading before flushing the editor";
 const SYNC_PROJECTION_MAX_UNITS: usize = 4_096;
 const ACTIVE_SYNC_PROJECTION_MAX_UNITS: usize = 32_768;
 
@@ -3004,9 +3006,7 @@ impl EditorPane {
             return journal.flush(model.revision);
         }
         let (sender, receiver) = oneshot::channel();
-        let _ = sender.send(Err(ServiceError::Failed(
-            "Finish composition and loading before flushing the editor".into(),
-        )));
+        let _ = sender.send(Err(ServiceError::Failed(FLUSH_NOT_READY.into())));
         receiver
     }
 

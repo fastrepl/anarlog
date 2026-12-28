@@ -1042,6 +1042,14 @@ impl Toasts {
     }
 
     #[cfg(test)]
+    pub(crate) fn message(&self, id: &str) -> Option<String> {
+        self.items
+            .iter()
+            .find(|item| item.toast.id.as_ref() == id && item.leaving.is_none())
+            .map(|item| item.toast.message.to_string())
+    }
+
+    #[cfg(test)]
     pub(crate) fn has_active_action(&self, id: &str) -> bool {
         self.items.iter().any(|item| {
             item.toast.id.as_ref() == id && item.leaving.is_none() && item.toast.action.is_some()
@@ -1067,12 +1075,7 @@ pub(crate) fn is_showing(id: &str, cx: &App) -> bool {
 
 #[cfg(test)]
 pub(crate) fn message(id: &str, cx: &App) -> Option<String> {
-    let store = cx.try_global::<ToastStore>()?.0.read(cx);
-    let item = store
-        .items
-        .iter()
-        .find(|item| item.toast.id.as_ref() == id && item.leaving.is_none())?;
-    Some(item.toast.message.to_string())
+    cx.try_global::<ToastStore>()?.0.read(cx).message(id)
 }
 
 #[cfg(test)]

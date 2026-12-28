@@ -839,7 +839,8 @@ pub fn action_error_or(
     tf_resolved(message, &[], cx)
 }
 
-const UNSAVED_TEXT: &str = "What you typed isn't saved yet. Copy it before you close Anarlog.";
+pub(crate) const UNSAVED_TEXT: &str =
+    "What you typed isn't saved yet. Copy it before you close Anarlog.";
 
 pub fn unsaved_text_error(
     error: &desktop_runtime::ServiceError,

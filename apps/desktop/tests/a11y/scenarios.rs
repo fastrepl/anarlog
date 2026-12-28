@@ -7812,6 +7812,7 @@ fn a_note_window_announces_every_close_refused_until_the_title_saves() {
     };
 
     const REFUSED: &str = "Close paused; the title was not saved.";
+    const UNSAVED: &str = "Close paused; draft retained: What you typed isn't saved yet. Copy it before you close Anarlog.";
 
     let app = Harness::start();
     app.app.update(|cx| {
@@ -7852,7 +7853,7 @@ fn a_note_window_announces_every_close_refused_until_the_title_saves() {
             .unwrap()
         });
     };
-    let refused = |earlier: Option<NodeId>| {
+    let refused = |warning: &str, earlier: Option<NodeId>| {
         for _ in 0..50 {
             futures::executor::block_on(app.runtime.flush().unwrap().receive()).unwrap();
             app.platform.dispatcher.run_until_parked();
@@ -7861,7 +7862,7 @@ fn a_note_window_announces_every_close_refused_until_the_title_saves() {
                 .root()
                 .items(Role::Alert)
                 .into_iter()
-                .filter(|alert| alert.label() == REFUSED)
+                .filter(|alert| alert.label() == warning)
                 .map(|alert| alert.id)
                 .collect::<Vec<_>>();
             if let [alert] = alerts[..]
@@ -7891,9 +7892,9 @@ fn a_note_window_announces_every_close_refused_until_the_title_saves() {
         Some(ActionData::Value("Mine".into())),
     );
     close();
-    let first = refused(None);
+    let first = refused(REFUSED, None);
     close();
-    refused(Some(first));
+    refused(REFUSED, Some(first));
     let tree = app.window_tree(note);
     let draft = tree.find(Role::TextInput, "Session title");
     assert_eq!(draft.value(), Some("Mine"));
@@ -7908,6 +7909,36 @@ fn a_note_window_announces_every_close_refused_until_the_title_saves() {
             .try_find(Role::Alert, REFUSED)
             .is_none()
     );
+
+    run_sql(
+        &app,
+        "CREATE TRIGGER fail_text BEFORE UPDATE ON session_documents
+         BEGIN SELECT RAISE(ABORT, 'no such column'); END;",
+    );
+    let memo = app.window_tree(note).root().items(Role::MultilineTextInput)[0].id;
+    act(
+        memo,
+        Action::SetValue,
+        Some(ActionData::Value("Kept".into())),
+    );
+    close();
+    let first = refused(UNSAVED, None);
+    close();
+    refused(UNSAVED, Some(first));
+    let tree = app.window_tree(note);
+    assert!(!tree.outline().contains("no such column"));
+    run_sql(&app, "DROP TRIGGER fail_text;");
+    act(
+        tree.find(Role::Button, "Unsaved · Retry save").id,
+        Action::Click,
+        None,
+    );
+    app.until("the saved text", |_| {
+        app.window_tree(note)
+            .try_find(Role::Alert, UNSAVED)
+            .is_none()
+            .then_some(())
+    });
 
     act(
         title,
