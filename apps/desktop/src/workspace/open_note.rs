@@ -3323,6 +3323,22 @@ impl NoteView {
             .collect()
     }
 
+    pub(crate) fn flush_error(
+        &self,
+        error: desktop_runtime::ServiceError,
+        cx: &gpui::App,
+    ) -> desktop_runtime::ServiceError {
+        match self
+            .summary_editors
+            .values()
+            .map(|summary| summary.editor.read(cx))
+            .find(|editor| editor.has_failed_save())
+        {
+            Some(editor) => editor.flush_error(error, cx),
+            None => error,
+        }
+    }
+
     pub fn flush_transcript(&mut self, read_only: bool, cx: &mut Context<Self>) -> Vec<Flush> {
         let Some(transcript) = &self.transcript else {
             return Vec::new();

@@ -2500,6 +2500,8 @@ mod tests {
         wait(cx, "save error", |cx| {
             editor.read_with(cx, |editor, _| editor.shows_retry_save())
         });
+        let not_saved = "What you typed isn't saved yet. Copy it before you close Anarlog.";
+        editor.read_with(cx, |editor, _| assert_eq!(editor.message, not_saved));
 
         window
             .update(cx, |editor, window, cx| {
@@ -2556,6 +2558,7 @@ mod tests {
             })
         });
         editor.read_with(cx, |editor, _| {
+            assert_eq!(editor.message, not_saved);
             assert!(
                 editor.is_read_only() && editor.pending_composition_publish,
                 "external read-only lock must keep pending IME edit deferred until unlock"

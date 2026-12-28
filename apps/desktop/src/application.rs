@@ -2511,7 +2511,7 @@ impl ApplicationView {
                             .flatten();
                         match title {
                             Some(title) => futures::future::Either::Right((handle, title)),
-                            None => futures::future::Either::Left(view.pause(cx)),
+                            None => futures::future::Either::Left((handle, view.pause(cx))),
                         }
                     })
                     .ok()
@@ -2576,18 +2576,25 @@ impl ApplicationView {
                 }
                 for (flush, memo) in flush.into_iter().chain(summaries.into_iter().map(|flush| (flush, None))).chain(left) {
                     let result = flush.await.map_err(|_| ServiceError::Closed).and_then(|result| result);
-                    saved.push(match memo {
-                        Some(memo) => result.map_err(|error| cx.update(|cx| memo.read(cx).flush_error(error, cx))),
-                        None => result,
-                    });
+                    saved.push(result.map_err(|error| cx.update(|cx| match memo {
+                        Some(memo) => memo.read(cx).flush_error(error, cx),
+                        None => note.read(cx).flush_error(error, cx),
+                    })));
                 }
+                let flush_error = |window: gpui::WindowHandle<crate::note_window::NoteWindow>, error: ServiceError, cx: &gpui::AsyncApp| {
+                    window
+                        .read_with(cx, |view, cx| view.flush_error(error.clone(), cx))
+                        .unwrap_or(error)
+                };
                 for note in notes {
                     saved.push(match note {
-                        futures::future::Either::Left(paused) => paused.await,
+                        futures::future::Either::Left((window, paused)) => {
+                            paused.await.map_err(|error| flush_error(window, error, cx))
+                        }
                         futures::future::Either::Right((window, title)) => {
                             match title.await.map_err(|_| ServiceError::Closed).and_then(|result| result) {
                                 Ok(()) => match window.update(cx, |view, _, cx| view.pause(cx)) {
-                                    Ok(paused) => paused.await,
+                                    Ok(paused) => paused.await.map_err(|error| flush_error(window, error, cx)),
                                     Err(_) => Err(ServiceError::Closed),
                                 },
                                 Err(error) => Err(error),
