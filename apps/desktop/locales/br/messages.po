@@ -6557,6 +6557,18 @@ msgstr "prennañ an notenn-mañ"
 msgid "unlock this note"
 msgstr "dibrennañ an notenn-mañ"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "digeriñ Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "digeriñ an notenn-mañ"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "diskouez teuliad an notenn-mañ"
+
 #: src/application/notifications.rs
 msgid "Updated to Anarlog {0}"
 msgstr "Hizivaet da Anarlog {0}"

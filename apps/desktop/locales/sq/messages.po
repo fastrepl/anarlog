@@ -11566,6 +11566,18 @@ msgstr "Modelet GGUF të transcribe.cpp nuk mbështeten ende. Zgjidh një model 
 msgid "unlock this note"
 msgstr "të shkyçë këtë shënim"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "të hapë Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "të hapë këtë shënim"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "të shfaqë dosjen e këtij shënimi"
+
 #. Placeholders hold raw paths, OS errors, provider text, ids or counts inserted verbatim; {status} is digits.
 msgid "voice recording failed: {error}"
 msgstr "regjistrimi i zërit dështoi: {error}"

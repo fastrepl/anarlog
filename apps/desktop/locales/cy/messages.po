@@ -6598,6 +6598,18 @@ msgstr "cloi'r nodyn hwn"
 msgid "unlock this note"
 msgstr "datgloi'r nodyn hwn"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "agor Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "agor y nodyn hwn"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "dangos ffolder y nodyn hwn"
+
 #: src/application/notifications.rs
 msgid "Updated to Anarlog {0}"
 msgstr "Diweddarwyd i Anarlog {0}"

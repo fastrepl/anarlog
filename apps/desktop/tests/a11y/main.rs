@@ -145,10 +145,9 @@ impl Harness {
     pub fn unopenable() -> Self {
         desktop_gpui::platform::os::go_headless();
         let profile = tempfile::tempdir().unwrap();
-        let (runtime, ready) = desktop_gpui::runtime_bridge::start(Profile {
-            database: profile.path().to_path_buf(),
-        })
-        .unwrap();
+        let database = profile.path().join("library.sqlite");
+        std::fs::create_dir(&database).unwrap();
+        let (runtime, ready) = desktop_gpui::runtime_bridge::start(Profile { database }).unwrap();
         Self::open_main(profile, runtime, ready, |_| {})
     }
 

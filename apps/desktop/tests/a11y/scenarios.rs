@@ -1654,6 +1654,158 @@ fn the_open_sidebar_scrolls_to_the_focused_folder_in_a_short_window() {
     }
 }
 
+fn seed(app: &Harness, sql: &'static str) {
+    let seed = app
+        .runtime
+        .submit(move |services| async move {
+            services
+                .executor
+                .execute(sql.into(), vec![])
+                .await
+                .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))
+        })
+        .unwrap();
+    futures::executor::block_on(seed.receive()).unwrap();
+}
+
+#[test]
+fn show_more_from_the_keyboard_focuses_the_first_new_note() {
+    for route in [Route::Home, Route::Folder("f-research".into())] {
+        let app = Harness::start();
+        seed(
+            &app,
+            "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 119)
+             INSERT INTO sessions (id, title, folder_path, created_at)
+             SELECT 'many-' || i, printf('Candidate %03d', i), 'Hiring',
+                 datetime('2020-01-02', '-' || i || ' minutes') FROM n",
+        );
+        app.open(route.clone());
+        show_sidebar(&app);
+        resize(&app, 709., 500.);
+        let find = |label: &str| {
+            let tree = app.tree();
+            let list = tree.find(Role::List, "Folders");
+            list.try_find(Role::Button, label)
+                .map(|row| (row.id, row.raw().bounds().unwrap()))
+        };
+        let expect_focus = |label: &str| {
+            let tree = app.tree();
+            assert_eq!(tree.focused().label(), label, "on {route:?}");
+            let row = tree.focused().raw().bounds().unwrap();
+            let list = tree.find(Role::List, "Folders").raw().bounds().unwrap();
+            assert!(
+                row.y0 >= list.y0 && row.y1 <= list.y1,
+                "{label} at {row:?} outside {list:?} on {route:?}"
+            );
+            assert_eq!(current_route(&app), route);
+        };
+        app.focus(find("Hiring").unwrap().0);
+        app.key_press("right");
+        app.until("the first notes", |_| find("Candidate 049"));
+
+        for (last, next, after) in [
+            ("Candidate 049", "Candidate 050", "Candidate 051"),
+            ("Candidate 099", "Candidate 100", "Candidate 101"),
+        ] {
+            app.focus(find(last).unwrap().0);
+            app.key_press("tab");
+            expect_focus("Show more");
+            app.key_press("enter");
+            app.until("the next notes", |_| find(next));
+            expect_focus(next);
+            app.key_press("shift-tab");
+            expect_focus(last);
+            app.key_press("tab");
+            expect_focus(next);
+            app.key_press("tab");
+            expect_focus(after);
+        }
+        assert!(find("Show more").is_none());
+
+        app.focus(find("Hiring").unwrap().0);
+        app.key_press("left");
+        app.key_press("right");
+        app.until("the first notes again", |_| find("Show more"));
+        app.focus(find("Candidate 049").unwrap().0);
+        app.key_press("tab");
+        let (_, more) = find("Show more").unwrap();
+        app.click(center(more));
+        app.until("the notes after a click", |_| find("Candidate 050"));
+        assert_eq!(app.tree().focused().label(), "Show more");
+        assert_eq!(find("Candidate 050").unwrap().1, more);
+    }
+}
+
+#[test]
+fn a_shorter_window_keeps_the_keyboard_focused_folder_in_view() {
+    for route in [Route::Home, Route::Folder("f-research".into())] {
+        let app = Harness::start();
+        seed(
+            &app,
+            "WITH RECURSIVE n(i) AS (SELECT 10 UNION ALL SELECT i + 1 FROM n WHERE i < 29)
+             INSERT INTO folders (id, path) SELECT 'f-' || i, 'Team ' || i FROM n",
+        );
+        app.open(route.clone());
+        show_sidebar(&app);
+        resize(&app, 709., 860.);
+        app.until("the added folders", |tree| {
+            tree.try_find(Role::Button, "Team 29").map(|_| ())
+        });
+        let bounds = |label: &str| {
+            let tree = app.tree();
+            let list = tree.find(Role::List, "Folders");
+            let row = list.find(Role::Button, label).raw().bounds().unwrap();
+            (row, list.raw().bounds().unwrap())
+        };
+        let in_view = |label: &str| {
+            let (row, list) = bounds(label);
+            row.y0 >= list.y0 && row.y1 <= list.y1
+        };
+
+        app.focus(app.tree().find(Role::Button, "Team 28").id);
+        app.keys(&["tab", "tab"]);
+        assert_eq!(app.tree().focused().label(), "Team 29");
+        app.pointer([gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+            position: gpui::point(gpui::px(600.), gpui::px(300.)),
+            pressed_button: None,
+            modifiers: gpui::Modifiers::default(),
+        })]);
+        for height in [860., 700., 500.] {
+            resize(&app, 709., height);
+            assert!(in_view("Team 29"), "{height} on {route:?}");
+        }
+        assert_eq!(app.tree().focused().label(), "Team 29");
+
+        app.wheel(center(bounds("Clients").1), 1000.);
+        let (scrolled, _) = bounds("Clients");
+        resize(&app, 709., 480.);
+        assert_eq!(bounds("Clients").0, scrolled, "the wheel wins on {route:?}");
+
+        resize(&app, 709., 860.);
+        app.focus(app.tree().find(Role::Button, "Team 27").id);
+        app.keys(&["tab", "tab"]);
+        app.click(center(bounds("Team 28").0));
+        assert_eq!(app.tree().focused().label(), "Team 28");
+        resize(&app, 709., 500.);
+        assert_eq!(bounds("Clients").0, scrolled, "a click on {route:?}");
+
+        app.wheel(center(bounds("Clients").1), -1000.);
+        app.focus(app.tree().find(Role::Button, "Team 17").id);
+        app.keys(&["shift-tab", "shift-tab", "shift-tab", "shift-tab"]);
+        assert_eq!(app.tree().focused().label(), "Team 15");
+        seed(
+            &app,
+            "DELETE FROM folders WHERE id IN ('f-10', 'f-11', 'f-12')",
+        );
+        app.until("the shorter list", |tree| {
+            tree.try_find(Role::Button, "Team 12")
+                .is_none()
+                .then_some(())
+        });
+        assert!(in_view("Team 15"), "a shorter list on {route:?}");
+    }
+}
+
 #[test]
 fn the_empty_sidebar_opens_on_request_and_creates_a_folder_without_leaving_home() {
     let app = Harness::start_with_fixtures(false);
@@ -7460,15 +7612,15 @@ fn save_warnings_beside_a_draft_are_read_without_repeating_alerts_or_database_te
     run_sql(&app, FAIL);
     app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
     app.keys(&["h", "i"]);
-    let unsaved = "Unsaved changes: Draft retained; retry or resolve the external revision.";
-    let first = warning(&app, unsaved, "en", None);
+    let (unsaved, tag) = i18n::tf_resolved_for("ko", unsaved, &[]);
+    let first = warning(&app, &unsaved, tag, None);
     assert_eq!(first.1, Some(Live::Polite));
     retry(&app);
-    let retried = warning(&app, unsaved, "en", Some(first.0));
+    let retried = warning(&app, &unsaved, tag, Some(first.0));
     assert_eq!(retried.1, Some(Live::Polite));
     run_sql(&app, RECOVER);
     retry(&app);
-    recovered(&app, unsaved);
+    recovered(&app, &unsaved);
 
     let app = Harness::start();
     app.open(Route::Session(SessionId("s-hiring".into())));
@@ -8718,6 +8870,39 @@ fn a_library_that_fails_to_open_says_why() {
     let tree = app.tree();
     assert_eq!(alerts(&tree), [(message.into(), Some("en".into()))]);
     tree.find(Role::Button, "Retry");
+}
+
+#[test]
+fn record_points_to_the_library_error_home_keeps_showing() {
+    let app = Harness::unopenable();
+    let message = "Couldn't open your notes: Something went wrong. Restart Anarlog to try again.";
+    app.until("the library error", |tree| {
+        tree.try_find(Role::Alert, message).map(|_| ())
+    });
+    let tree = app.tree();
+    assert!(
+        tree.try_find(Role::Button, "Dismiss").is_none(),
+        "Home explains it itself, not in a notice that goes away:\n{}",
+        tree.outline()
+    );
+
+    app.press(tree.find(Role::Button, "Record").id);
+    let tree = app.tree();
+    assert_eq!(alerts(&tree).len(), 1);
+    assert_eq!(tree.focused().label(), message);
+    app.keys(&["tab"]);
+    assert_eq!(app.tree().focused().label(), "Retry");
+    app.keys(&["secondary-n"]);
+    assert_eq!(app.tree().focused().label(), message);
+
+    app.open(Route::Calendar);
+    assert!(alerts(&app.tree()).iter().all(|(text, _)| text != message));
+    app.keys(&["secondary-n"]);
+    let tree = app.tree();
+    tree.find(Role::Alert, message);
+    tree.find(Role::Button, "Retry");
+    app.open(Route::Home);
+    assert_eq!(alerts(&app.tree()).len(), 1, "the notice gives way to Home");
 }
 
 fn alerts(tree: &crate::tree::Tree) -> Vec<(String, Option<String>)> {

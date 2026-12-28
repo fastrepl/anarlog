@@ -277,16 +277,21 @@ impl ApplicationView {
                     this.pending_product = None;
                 }
             }),
-            cx.subscribe_in(&workspace, window, |this, _, event, window, cx| {
-                if matches!(event, WorkspaceAction::SidebarChanged) {
-                    this.fit_page(window, cx);
-                }
-            }),
+            cx.subscribe_in(
+                &workspace,
+                window,
+                |this, _, event, window, cx| match event {
+                    WorkspaceAction::SidebarChanged => this.fit_page(window, cx),
+                    WorkspaceAction::LibraryNotOpened => this.show_library_failure(window, cx),
+                    _ => {}
+                },
+            ),
             cx.subscribe(&workspace, |this, _, event, cx| match event {
                 WorkspaceAction::SidebarChanged => cx.notify(),
                 WorkspaceAction::OpenShared(id) => this.mount_shared(id.to_string(), false, cx),
                 WorkspaceAction::OpenNoteWindow(id) => this.open_note_window(id.clone(), cx),
                 WorkspaceAction::RetryStartup => this.relaunch(cx),
+                WorkspaceAction::LibraryNotOpened => {}
                 WorkspaceAction::PinnedChanged(routes) => this.save_pins(routes.clone(), cx),
                 WorkspaceAction::OpenFloatingPanel => {
                     this.floating_pinned_session = this
@@ -1739,12 +1744,26 @@ impl ApplicationView {
             &[("error", &crate::i18n::message_resolved(&error, cx).0)],
             cx,
         );
-        self.startup_failed_toast(message, cx);
+        let workspace = self.workspace.read(cx);
+        if workspace.library_failure(cx).is_none() || workspace.current_route() != Route::Home {
+            self.startup_failed_toast(message, cx);
+        }
         self.startup_error = Some(error);
         if crate::workspace::library_not_opened(&self.runtime, cx).is_none() {
             self.watch_preferences(cx);
         }
         self.watch_updates(cx);
+    }
+
+    fn show_library_failure(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let workspace = self.workspace.read(cx);
+        let notice = workspace.library_failure_focus.clone();
+        if notice.is_rendered(window) {
+            notice.focus(window, cx);
+            cx.notify();
+        } else if let Some(message) = workspace.library_failure(cx) {
+            self.startup_failed_toast(message, cx);
+        }
     }
 
     fn startup_failed_toast(&mut self, message: (String, &'static str), cx: &mut Context<Self>) {
@@ -2511,7 +2530,7 @@ impl ApplicationView {
                             .flatten();
                         match title {
                             Some(title) => futures::future::Either::Right((handle, title)),
-                            None => futures::future::Either::Left(view.pause(cx)),
+                            None => futures::future::Either::Left((handle, view.pause(cx))),
                         }
                     })
                     .ok()
@@ -2576,18 +2595,25 @@ impl ApplicationView {
                 }
                 for (flush, memo) in flush.into_iter().chain(summaries.into_iter().map(|flush| (flush, None))).chain(left) {
                     let result = flush.await.map_err(|_| ServiceError::Closed).and_then(|result| result);
-                    saved.push(match memo {
-                        Some(memo) => result.map_err(|error| cx.update(|cx| memo.read(cx).flush_error(error, cx))),
-                        None => result,
-                    });
+                    saved.push(result.map_err(|error| cx.update(|cx| match memo {
+                        Some(memo) => memo.read(cx).flush_error(error, cx),
+                        None => note.read(cx).flush_error(error, cx),
+                    })));
                 }
+                let flush_error = |window: gpui::WindowHandle<crate::note_window::NoteWindow>, error: ServiceError, cx: &gpui::AsyncApp| {
+                    window
+                        .read_with(cx, |view, cx| view.flush_error(error.clone(), cx))
+                        .unwrap_or(error)
+                };
                 for note in notes {
                     saved.push(match note {
-                        futures::future::Either::Left(paused) => paused.await,
+                        futures::future::Either::Left((window, paused)) => {
+                            paused.await.map_err(|error| flush_error(window, error, cx))
+                        }
                         futures::future::Either::Right((window, title)) => {
                             match title.await.map_err(|_| ServiceError::Closed).and_then(|result| result) {
                                 Ok(()) => match window.update(cx, |view, _, cx| view.pause(cx)) {
-                                    Ok(paused) => paused.await,
+                                    Ok(paused) => paused.await.map_err(|error| flush_error(window, error, cx)),
                                     Err(_) => Err(ServiceError::Closed),
                                 },
                                 Err(error) => Err(error),

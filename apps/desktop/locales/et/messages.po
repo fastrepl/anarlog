@@ -11450,6 +11450,18 @@ msgstr "transcribe.cpp GGUF-mudeleid veel ei toetata. Valige selle asemel whispe
 msgid "unlock this note"
 msgstr "seda märget lukust avada"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "Anarlogi avada"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "seda märget avada"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "selle märkme kausta kuvada"
+
 msgid "voice recording failed: {error}"
 msgstr "hääle salvestamine ebaõnnestus: {error}"
 

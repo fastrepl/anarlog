@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{cell::Cell, rc::Rc, sync::Arc};
 
 use desktop_runtime::{CancellationToken, Reply, RuntimeHandle};
 use gpui::{
@@ -52,6 +52,17 @@ fn step_focus(event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
     }
 }
 
+fn row_focus(id: gpui::ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
+    window
+        .use_keyed_state(id, cx, |_, cx| cx.focus_handle().tab_stop(true))
+        .read(cx)
+        .clone()
+}
+
+fn note_row_id(id: &desktop_runtime::SessionId) -> SharedString {
+    format!("nav-folder-note-{}", id.0).into()
+}
+
 fn capture(cx: &App) -> Option<CaptureService> {
     cx.try_global::<crate::meeting::MeetingServices>()
         .map(|services| services.capture.clone())
@@ -78,6 +89,19 @@ struct Editor {
     _subscriptions: Vec<Subscription>,
 }
 
+#[derive(Default)]
+struct OutlineFocus {
+    row: Option<FocusHandle>,
+    by_keyboard: bool,
+    seen_at: Rc<Cell<Option<Pixels>>>,
+}
+
+struct ShowMore {
+    folder: Arc<str>,
+    button: FocusHandle,
+    shown: FolderNotes,
+}
+
 pub struct FoldersView {
     runtime: RuntimeHandle,
     library: Arc<Library>,
@@ -85,6 +109,8 @@ pub struct FoldersView {
     note_limits: std::collections::HashMap<Arc<str>, usize>,
     stale_notes: std::collections::HashSet<Arc<str>>,
     reading_notes: bool,
+    showing_more: Option<ShowMore>,
+    outline_focus: OutlineFocus,
     expanded: std::collections::HashSet<Arc<str>>,
     folder_menu: Option<(Point<Pixels>, Arc<str>)>,
     menu_index: Option<usize>,
@@ -176,6 +202,8 @@ impl FoldersView {
             note_limits: Default::default(),
             stale_notes: Default::default(),
             reading_notes: false,
+            showing_more: None,
+            outline_focus: Default::default(),
             expanded: std::collections::HashSet::new(),
             folder_menu: None,
             menu_index: None,
@@ -500,11 +528,49 @@ impl FoldersView {
         self.refresh_notes(opened, cx);
     }
 
-    fn show_more_notes(&mut self, path: Arc<str>, cx: &mut Context<Self>) {
+    fn show_more_notes(
+        &mut self,
+        path: Arc<str>,
+        event: &gpui::ClickEvent,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.outline_focus = OutlineFocus::default();
+        self.showing_more = window
+            .focused(cx)
+            .filter(|_| event.is_keyboard())
+            .zip(self.notes.get(&path).cloned())
+            .map(|(button, shown)| ShowMore {
+                folder: path.clone(),
+                button,
+                shown,
+            });
         if let Some(limit) = self.note_limits.get_mut(&path) {
             *limit += folders::NOTE_PAGE;
             self.refresh_notes([path], cx);
         }
+    }
+
+    fn focus_shown_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(more) = self
+            .showing_more
+            .take_if(|more| self.notes.get(&more.folder) != Some(&more.shown))
+        else {
+            return;
+        };
+        let Some(notes) = self
+            .notes
+            .get(&more.folder)
+            .map(|page| &page.notes)
+            .filter(|notes| !notes.is_empty() && more.button.is_focused(window))
+        else {
+            return;
+        };
+        let next = notes
+            .iter()
+            .rposition(|(id, _)| more.shown.notes.iter().any(|(shown, _)| shown == id))
+            .map_or(0, |last| (last + 1).min(notes.len() - 1));
+        row_focus(note_row_id(&notes[next].0).into(), window, cx).focus(window, cx);
     }
 
     fn apply_library(&mut self, library: Library, cx: &mut Context<Self>) {
@@ -1291,10 +1357,19 @@ impl FoldersView {
         query: &str,
         route: Option<&Route>,
         reveal: Option<&Arc<str>>,
-        focused: Option<(FocusHandle, gpui::ScrollHandle)>,
+        scroll: &gpui::ScrollHandle,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (Vec<AnyElement>, Option<usize>) {
+        let by_keyboard = window.last_input_was_keyboard();
+        let moved = window.focused(cx) != self.outline_focus.row;
+        if moved {
+            self.outline_focus = OutlineFocus::default();
+        }
+        let stepped = moved && by_keyboard;
+        self.focus_shown_note(window, cx);
+        self.outline_focus.row = window.focused(cx);
+        self.outline_focus.by_keyboard |= by_keyboard;
         let colors = theme(window);
         let in_nav = route.is_none();
         let query = query.trim().to_lowercase();
@@ -1318,31 +1393,22 @@ impl FoldersView {
         let open = self.active();
         let indent = |depth: usize| px(7. + FOLDER_INDENT * depth as f32);
         let mut tab_stop = |element: gpui::Stateful<gpui::Div>, cx: &mut Context<Self>| {
-            let focus = gpui::Element::id(&element).map(|id| {
-                window
-                    .use_keyed_state(id, cx, |_, cx| cx.focus_handle().tab_stop(true))
-                    .read(cx)
-                    .clone()
-            });
+            let focus = gpui::Element::id(&element).map(|id| row_focus(id, window, cx));
             element.relative().when_some(focus, |element, focus| {
-                let element = element.track_focus(&focus);
-                if in_nav {
-                    return element.children(self.revealed(&focus, &self.list_scroll, cx));
-                }
-                let view = cx.entity_id();
-                element.children(
-                    focused
-                        .as_ref()
-                        .filter(|(focused, _)| *focused == focus)
-                        .map(|(_, scroll)| {
-                            div()
-                                .absolute()
-                                .inset(px(-1.))
-                                .child(list::scroll_into_view(scroll.clone(), move |cx| {
-                                    cx.notify(view)
-                                }))
-                        }),
-                )
+                let kept = &self.outline_focus;
+                let keep = kept.by_keyboard && kept.row.as_ref() == Some(&focus);
+                let element = element.track_focus(&focus).on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, _| this.outline_focus = OutlineFocus::default()),
+                );
+                element.when(keep, |element| {
+                    element.child(div().absolute().inset(px(-1.)).child(list::keep_in_view(
+                        scroll.clone(),
+                        kept.seen_at.clone(),
+                        stepped,
+                        cx.entity_id(),
+                    )))
+                })
             })
         };
         let focus_ring = |row: gpui::Stateful<gpui::Div>| {
@@ -1506,29 +1572,25 @@ impl FoldersView {
                     } else {
                         title.to_string()
                     });
-                    focus_ring(super::nav_item(
-                        SharedString::from(format!("nav-folder-note-{}", id.0)),
-                        active,
-                        colors,
-                    ))
-                    .map(|row| tab_stop(row, cx))
-                    .a11y_row(title.clone(), active)
-                    .aria_level(depth + 1)
-                    .pl(indent(depth))
-                    .child(
-                        div()
-                            .size(px(16.))
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(icon("FileTextIcon", 14., colors.muted_foreground)),
-                    )
-                    .child(div().flex_1().min_w_0().truncate().child(title))
-                    .on_click(
-                        cx.listener(move |_, _, _, cx| cx.emit(FoldersEvent::OpenNote(id.clone()))),
-                    )
-                    .into_any_element()
+                    focus_ring(super::nav_item(note_row_id(&id), active, colors))
+                        .map(|row| tab_stop(row, cx))
+                        .a11y_row(title.clone(), active)
+                        .aria_level(depth + 1)
+                        .pl(indent(depth))
+                        .child(
+                            div()
+                                .size(px(16.))
+                                .flex_shrink_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(icon("FileTextIcon", 14., colors.muted_foreground)),
+                        )
+                        .child(div().flex_1().min_w_0().truncate().child(title))
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(FoldersEvent::OpenNote(id.clone()))
+                        }))
+                        .into_any_element()
                 }
                 OutlineRow::More { folder, depth } => {
                     let label = SharedString::from(crate::i18n::t("Show more", cx));
@@ -1543,9 +1605,9 @@ impl FoldersView {
                     .text_color(colors.muted_foreground)
                     .child(div().size(px(16.)).flex_shrink_0())
                     .child(div().flex_1().min_w_0().truncate().child(label))
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.show_more_notes(folder.clone(), cx)),
-                    )
+                    .on_click(cx.listener(move |this, event, window, cx| {
+                        this.show_more_notes(folder.clone(), event, window, cx)
+                    }))
                     .into_any_element()
                 }
                 OutlineRow::Empty { folder, depth } => {
@@ -1610,7 +1672,8 @@ impl FoldersView {
     pub fn render_nav(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = theme(window);
         let search = self.search.read(cx).buffer.text.clone();
-        let (rows, _) = self.render_outline(&search, None, None, None, window, cx);
+        let scroll = self.list_scroll.clone();
+        let (rows, _) = self.render_outline(&search, None, None, &scroll, window, cx);
         let focused = self.search.focus_handle(cx).is_focused(window);
         let composing = self.search.read(cx).buffer.marked.is_some();
         let new_folder = crate::i18n::t_resolved("New folder", cx);

@@ -45,6 +45,7 @@ pub enum WorkspaceAction {
     PinnedChanged(Arc<[Route]>),
     OpenFloatingPanel,
     RetryStartup,
+    LibraryNotOpened,
 }
 
 pub(crate) const KEY_CONTEXT: &str = "Workspace";
@@ -172,6 +173,7 @@ pub struct WorkspaceView {
     pub(super) title_bar: Option<AnyView>,
     pub(super) native_startup: Option<Result<(), SharedString>>,
     pub(crate) startup_retry: FocusHandle,
+    pub(crate) library_failure_focus: FocusHandle,
     pub(super) pin_persistence: bool,
     pub(super) deletions: Vec<super::undo_delete::Pending>,
     pub(super) abandoned: HashMap<SessionId, super::undo_delete::Abandoned>,
@@ -677,6 +679,7 @@ impl WorkspaceView {
             title_bar,
             native_startup: None,
             startup_retry: cx.focus_handle().tab_stop(true),
+            library_failure_focus: cx.focus_handle(),
             pin_persistence: false,
             deletions: Vec::new(),
             abandoned: HashMap::new(),
@@ -1675,7 +1678,18 @@ impl WorkspaceView {
         cx.notify();
     }
 
+    pub(crate) fn library_failure(&self, cx: &App) -> Option<(String, &'static str)> {
+        if self.ready {
+            return None;
+        }
+        library_not_opened(&self.runtime, cx)
+    }
+
     pub fn new_recording(&mut self, cx: &mut Context<Self>) {
+        if self.library_failure(cx).is_some() {
+            cx.emit(WorkspaceAction::LibraryNotOpened);
+            return;
+        }
         self.create_note(true, None, "".into(), cx);
     }
 

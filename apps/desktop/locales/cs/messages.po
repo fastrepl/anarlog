@@ -11345,6 +11345,18 @@ msgstr "Modely transcribe.cpp GGUF zatím nejsou podporovány. Vyberte místo to
 msgid "unlock this note"
 msgstr "odemknout tuto poznámku"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "otevřít aplikaci Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "otevřít tuto poznámku"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "zobrazit složku této poznámky"
+
 msgid "voice recording failed: {error}"
 msgstr "nahrávání hlasu se nezdařilo: {error}"
 
