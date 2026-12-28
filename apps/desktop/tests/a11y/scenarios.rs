@@ -5968,13 +5968,14 @@ fn holding_escape_closes_only_the_menu_in_contacts_and_automations() {
         app.open(route.clone());
         let bounds = app.tree().find(Role::Button, button).raw().bounds();
         app.focus(app.tree().root().items(Role::TextInput)[0].id);
+        app.keys(&["a"]);
         app.click(center(bounds.unwrap()));
         app.key_down("escape", &[false]);
         app.open(Route::Home);
         app.key_up("escape");
         app.open(route);
         app.focus(app.tree().root().items(Role::TextInput)[0].id);
-        app.keys(&["a"]);
+        assert_eq!(app.tree().focused().value(), Some("a"), "{button}");
         app.key_press("escape");
         assert_eq!(app.tree().focused().value(), Some(""), "{button}");
     }
