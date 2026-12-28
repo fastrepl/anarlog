@@ -127,6 +127,7 @@ impl NoteWindow {
                 |this, _, event: &NoteEvent, window, cx| match event {
                     NoteEvent::TitleUpdated(session) => {
                         this.title = session.summary.title.clone();
+                        this.clear_close_warning(cx);
                         window.set_window_title(window_title(&this.title, cx));
                         if this.close_state == CloseState::WaitingForTitle {
                             this.close_state = CloseState::Open;
@@ -381,12 +382,16 @@ impl NoteWindow {
     fn move_status_to_toast(&mut self, cx: &mut Context<Self>) {
         let message = crate::i18n::t_resolved(std::mem::take(&mut self.status), cx);
         let warning = toasts::Toast::error(message.text).locale(message.locale);
-        let earlier = self.close_warning.replace(warning.id_ref().clone());
-        if let Some(earlier) = earlier {
-            self.toasts
-                .update(cx, |toasts, cx| toasts.close(earlier, cx));
-        }
+        self.clear_close_warning(cx);
+        self.close_warning = Some(warning.id_ref().clone());
         toasts::show_in(&self.toasts, warning, cx);
+    }
+
+    fn clear_close_warning(&mut self, cx: &mut Context<Self>) {
+        if let Some(warning) = self.close_warning.take() {
+            self.toasts
+                .update(cx, |toasts, cx| toasts.close(warning, cx));
+        }
     }
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {

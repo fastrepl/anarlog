@@ -7642,7 +7642,7 @@ fn failed_title_summary_and_conflict_actions_hide_database_text_and_can_be_retri
 }
 
 #[test]
-fn a_note_window_announces_every_close_refused_by_an_unsaved_title() {
+fn a_note_window_announces_every_close_refused_until_the_title_saves() {
     use gpui::{
         AppContext as _,
         accesskit::{Action, ActionData, ActionRequest, NodeId, TreeId},
@@ -7736,6 +7736,19 @@ fn a_note_window_announces_every_close_refused_by_an_unsaved_title() {
     assert_eq!(draft.value(), Some("Mine"));
 
     run_sql(&app, "DROP TRIGGER fail_title;");
+    act(tree.find(Role::Button, "Retry").id, Action::Click, None);
+    app.until("the saved title", |_| {
+        let tree = app.window_tree(note);
+        tree.try_find(Role::Button, "Retry").is_none().then(|| {
+            assert!(tree.try_find(Role::Alert, REFUSED).is_none());
+        })
+    });
+
+    act(
+        title,
+        Action::SetValue,
+        Some(ActionData::Value("Ours".into())),
+    );
     close();
     app.until("the note window to close", |_| {
         app.app
