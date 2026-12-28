@@ -318,6 +318,13 @@ impl WorkspaceView {
         flushes
     }
 
+    pub(crate) fn save_titles(&mut self, cx: &mut Context<Self>) -> Vec<Flush> {
+        self.notes(cx)
+            .into_iter()
+            .filter_map(|note| note.update(cx, |note, cx| note.save_heading_title(cx)))
+            .collect()
+    }
+
     fn flush_summary_renames(&mut self, ids: &[SessionId], cx: &mut Context<Self>) -> Vec<Flush> {
         let mut flushes = Vec::new();
         for note in self.notes(cx) {

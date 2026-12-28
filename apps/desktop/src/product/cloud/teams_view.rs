@@ -820,14 +820,9 @@ impl TeamsView {
             return;
         };
         let name = panel.name.clone();
-        if !trial::took_focus_from(&name.focus_handle(cx), window, cx) {
+        if !trial::interrupted(&name, window, cx) {
             self.submit_rename(cx);
-            return;
         }
-        name.update(cx, |input, cx| {
-            input.buffer.unmark();
-            cx.notify();
-        });
     }
 
     fn set_logo(&mut self, logo: Option<String>, cx: &mut Context<Self>) {
