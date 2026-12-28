@@ -1,15 +1,22 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use chrono::DateTime;
 use desktop_runtime::{
-    CancellationToken, Result, RuntimeHandle, SearchFilters, SearchOptions, SearchRequest,
-    SearchResult, ServiceError,
+    CancellationToken, Result, RuntimeHandle, SearchFilters, SearchHit, SearchOptions,
+    SearchRequest, SearchResult, ServiceError, Services,
 };
+use futures::TryStreamExt;
 use serde_json::{Value, json};
 
 use crate::meeting::model::failure;
 
 pub(crate) const LIMIT: usize = 100;
+const MENTIONS: usize = 5;
+const SAVED_MENTIONS: [&str; 3] = [
+    "SELECT id, title, 'session' FROM sessions WHERE deleted_at IS NULL AND title != '' ORDER BY created_at, id LIMIT ?1",
+    "SELECT id, name, 'human' FROM humans WHERE deleted_at IS NULL AND name != '' ORDER BY name, email, id LIMIT ?1",
+    "SELECT id, name, 'organization' FROM organizations WHERE deleted_at IS NULL AND name != '' ORDER BY name, id LIMIT ?1",
+];
 
 pub async fn query(
     runtime: &RuntimeHandle,
@@ -140,6 +147,128 @@ fn interleave(lists: Vec<Vec<MentionItem>>) -> Vec<MentionItem> {
     items
 }
 
+pub(crate) async fn readable_mentions(
+    services: &Services,
+    sql: &'static str,
+    query: Option<&str>,
+) -> Result<Vec<(String, String, String)>> {
+    let mut found = Vec::new();
+    for limit in [MENTIONS as i64, -1] {
+        found.clear();
+        let mut saved = sqlx::query_as::<_, (Vec<u8>, Vec<u8>, String)>(sql).bind(limit);
+        if let Some(query) = query {
+            saved = saved.bind(query);
+        }
+        let mut rows = saved.fetch(services.db.pool());
+        let mut read = 0;
+        while let Some((id, label, kind)) = rows.try_next().await.map_err(failure)? {
+            read += 1;
+            if let (Ok(id), Ok(label)) = (String::from_utf8(id), String::from_utf8(label)) {
+                found.push((id, label, kind));
+            }
+            if found.len() == MENTIONS {
+                return Ok(found);
+            }
+        }
+        if read < MENTIONS {
+            break;
+        }
+    }
+    Ok(found)
+}
+
+async fn readable_hits(
+    runtime: &RuntimeHandle,
+    mut request: SearchRequest,
+    cancel: CancellationToken,
+) -> Result<Vec<SearchHit>> {
+    let mut hits = query(runtime, request.clone(), cancel.clone()).await?.hits;
+    let mut stored = HashSet::new();
+    loop {
+        let exhausted = hits.len() < request.limit;
+        retain_stored_titles(runtime, &mut hits, &mut stored, cancel.clone()).await?;
+        if exhausted || hits.len() >= LIMIT {
+            break;
+        }
+        request.limit *= 2;
+        let wider = match runtime.search(request.clone(), cancel.clone()) {
+            Ok(reply) => reply.receive().await,
+            Err(error) => Err(error),
+        };
+        match wider {
+            Ok(wider) => hits = wider.hits,
+            Err(ServiceError::Cancelled) => return Err(ServiceError::Cancelled),
+            Err(error) => {
+                tracing::debug!(%error, "wider mention search failed; keeping the matches already checked");
+                break;
+            }
+        }
+    }
+    hits.truncate(LIMIT);
+    Ok(hits)
+}
+
+async fn retain_stored_titles(
+    runtime: &RuntimeHandle,
+    hits: &mut Vec<SearchHit>,
+    stored: &mut HashSet<(String, String, String)>,
+    cancel: CancellationToken,
+) -> Result<()> {
+    let replaced = |hit: &SearchHit| hit.document.title.contains(char::REPLACEMENT_CHARACTER);
+    let ids = hits
+        .iter()
+        .filter(|hit| replaced(hit))
+        .map(|hit| hit.document.id.as_str())
+        .collect::<Vec<_>>();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    match stored_titles(runtime, json!(ids).to_string(), cancel).await {
+        Ok(titles) => *stored = titles,
+        Err(ServiceError::Cancelled) => return Err(ServiceError::Cancelled),
+        Err(error) => {
+            tracing::debug!(%error, "mention titles could not be checked; leaving out the unchecked ones");
+        }
+    }
+    hits.retain(|hit| {
+        let document = &hit.document;
+        !replaced(hit)
+            || stored.contains(&(
+                document.doc_type.clone(),
+                document.id.clone(),
+                document.title.clone(),
+            ))
+    });
+    Ok(())
+}
+
+async fn stored_titles(
+    runtime: &RuntimeHandle,
+    ids: String,
+    cancel: CancellationToken,
+) -> Result<HashSet<(String, String, String)>> {
+    let titles = runtime
+        .read(cancel, |services| async move {
+            sqlx::query_as::<_, (String, String, Vec<u8>)>(
+                "SELECT 'session', id, title FROM sessions WHERE id IN (SELECT value FROM json_each(?1))
+                 UNION ALL SELECT 'human', id, name FROM humans WHERE id IN (SELECT value FROM json_each(?1))
+                 UNION ALL SELECT 'organization', id, name FROM organizations WHERE id IN (SELECT value FROM json_each(?1))",
+            )
+            .bind(ids)
+            .fetch_all(services.db.pool())
+            .await
+            .map_err(failure)
+        })?
+        .receive()
+        .await?;
+    Ok(titles
+        .into_iter()
+        .filter_map(|(kind, id, title)| {
+            Some((kind, id, String::from_utf8(title).ok()?.trim().to_owned()))
+        })
+        .collect())
+}
+
 pub fn mentions(
     runtime: &RuntimeHandle,
     search_query: String,
@@ -149,15 +278,11 @@ pub fn mentions(
     Box::pin(async move {
         let folders = runtime
             .read(cancel.clone(), |services| async move {
-                services.executor.execute("SELECT folder_path FROM sessions WHERE deleted_at IS NULL AND folder_path != '' UNION SELECT folder_path FROM folder_attachments WHERE deleted_at IS NULL AND folder_path != '' UNION SELECT path FROM folders WHERE deleted_at IS NULL AND path != ''".into(), vec![]).await.map_err(failure)
+                sqlx::query_scalar::<_, Vec<u8>>("SELECT folder_path FROM sessions WHERE deleted_at IS NULL AND folder_path != '' UNION SELECT folder_path FROM folder_attachments WHERE deleted_at IS NULL AND folder_path != '' UNION SELECT path FROM folders WHERE deleted_at IS NULL AND path != ''").fetch_all(services.db.pool()).await.map_err(failure)
             })?
             .receive()
             .await?;
-        let folders = folder_paths(
-            folders
-                .iter()
-                .filter_map(|row| row.as_object()?.values().next()?.as_str()),
-        );
+        let folders = folder_paths(folders.iter().map(|path| readable_folder(path)));
         let needle = search_query.trim().to_lowercase();
         if !needle.is_empty() {
             let folders = folders
@@ -169,20 +294,23 @@ pub fn mentions(
                     label: path,
                 })
                 .collect();
-            let hits = match query(
+            let hits = match readable_hits(
                 &runtime,
                 SearchRequest {
                     query: desktop_runtime::escape_literal_query(&normalize(&search_query)),
                     collection: None,
                     filters: SearchFilters::default(),
                     limit: LIMIT,
-                    options: SearchOptions::default(),
+                    options: SearchOptions {
+                        titles_only: Some(true),
+                        ..SearchOptions::default()
+                    },
                 },
                 cancel,
             )
             .await
             {
-                Ok(result) => result.hits,
+                Ok(hits) => hits,
                 Err(ServiceError::Cancelled) => return Err(ServiceError::Cancelled),
                 Err(error) => {
                     tracing::debug!(
@@ -215,26 +343,28 @@ pub fn mentions(
             let mut lists = vec![folders];
             lists.extend(groups);
             let mut items = interleave(lists);
-            items.truncate(5);
+            items.truncate(MENTIONS);
             return Ok(items);
         }
-        let rows = runtime
+        let mut lists = runtime
             .read(cancel, |services| async move {
-                services.executor.execute("SELECT * FROM (SELECT 'session' AS kind, id, title AS label FROM sessions WHERE deleted_at IS NULL AND title != '' ORDER BY created_at, id LIMIT 5) UNION ALL SELECT * FROM (SELECT 'human', id, name FROM humans WHERE deleted_at IS NULL AND name != '' ORDER BY name, email, id LIMIT 5) UNION ALL SELECT * FROM (SELECT 'organization', id, name FROM organizations WHERE deleted_at IS NULL AND name != '' ORDER BY name, id LIMIT 5)".into(), vec![]).await.map_err(failure)
+                let mut lists = Vec::new();
+                for sql in SAVED_MENTIONS {
+                    let saved = readable_mentions(&services, sql, None).await?;
+                    lists.push(
+                        saved
+                            .into_iter()
+                            .filter_map(|(id, label, kind)| {
+                                let kind = MentionKind::parse(&kind)?;
+                                Some(MentionItem { id, kind, label })
+                            })
+                            .collect(),
+                    );
+                }
+                Ok(lists)
             })?
             .receive()
             .await?;
-        let mut lists = vec![Vec::new(), Vec::new(), Vec::new()];
-        for row in &rows {
-            let Some(kind) = row["kind"].as_str().and_then(MentionKind::parse) else {
-                continue;
-            };
-            lists[kind as usize].push(MentionItem {
-                id: row["id"].as_str().unwrap_or_default().into(),
-                kind,
-                label: row["label"].as_str().unwrap_or_default().into(),
-            });
-        }
         lists.push(
             folders
                 .into_iter()
@@ -246,13 +376,23 @@ pub fn mentions(
                 .collect(),
         );
         let mut items = interleave(lists);
-        items.truncate(5);
+        items.truncate(MENTIONS);
         Ok(items)
     })
 }
 
 pub fn normalize(query: &str) -> String {
     query.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn readable_folder(path: &[u8]) -> &str {
+    match std::str::from_utf8(path) {
+        Ok(path) => path,
+        Err(error) => std::str::from_utf8(&path[..error.valid_up_to()])
+            .ok()
+            .and_then(|readable| readable.rsplit_once('/'))
+            .map_or("", |(parents, _)| parents),
+    }
 }
 
 fn folder_paths<'a>(paths: impl Iterator<Item = &'a str>) -> Vec<String> {
