@@ -8237,6 +8237,10 @@ msgstr "Μορφή αυτόματης σύνοψης"
 msgid "Choose template icon"
 msgstr "Επιλογή εικονιδίου προτύπου"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Επιλογή εικονιδίου φακέλου"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Προσθήκη προτύπου στα αγαπημένα"

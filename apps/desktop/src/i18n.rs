@@ -248,6 +248,12 @@ pub fn label_folds(locale: &str) -> &'static [fn(&str) -> String] {
     }
 }
 
+pub fn label_contains(label: &str, query: &str, locale: &str) -> bool {
+    label_folds(locale)
+        .iter()
+        .any(|fold| fold(label).contains(&fold(query)))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LocaleState {
     locale: &'static str,
@@ -315,6 +321,13 @@ impl LocalizedText {
         Self {
             text,
             locale: SOURCE_LOCALE,
+        }
+    }
+
+    pub fn to_uppercase(self) -> String {
+        match self.locale {
+            "az" | "tr" => self.text.replace('i', "İ").to_uppercase(),
+            _ => self.text.to_uppercase(),
         }
     }
 }
@@ -1046,6 +1059,28 @@ mod tests {
     }
 
     #[test]
+    fn labels_match_in_the_case_rules_of_turkish_and_azerbaijani() {
+        for (query, label, locale, found) in [
+            ("izinler", "İzinler", "tr", true),
+            ("TAKVİM", "Takvim", "tr", true),
+            ("KİŞİLER", "Kişiler", "tr-TR", true),
+            ("DIŞA AKTAR", "Markdown olarak dışa aktar", "tr", true),
+            ("icazələr", "İcazələr", "az", true),
+            ("QISAYOLLAR", "Qısayollar", "az", true),
+            ("IMPORTS", "Imports", "az", true),
+            ("imports", "Imports", "tr", true),
+            ("varsayilan", "Varsayılan", "tr", false),
+            ("izinler", "İzinler", "de", false),
+        ] {
+            assert_eq!(
+                label_contains(label, query, locale),
+                found,
+                "{query} in {locale}"
+            );
+        }
+    }
+
+    #[test]
     fn resolve_display_locale_matches_desktop_locales_ts() {
         assert_eq!(resolve_display_locale("fil-PH"), "tl");
         assert_eq!(resolve_display_locale("fil"), "tl");
@@ -1120,6 +1155,18 @@ mod tests {
             tf_resolved_for("ko", "Nonexistent {0}", &[("0", "Korean")]),
             ("Nonexistent Korean".into(), "en")
         );
+    }
+
+    #[test]
+    fn capitals_follow_the_language_the_label_is_shown_in() {
+        for (locale, text, capitals) in [
+            ("tr", "Kitaplık", "KİTAPLIK"),
+            ("az", "İştirakçılar", "İŞTİRAKÇILAR"),
+            ("en", "Library", "LIBRARY"),
+            ("de", "Bibliothek", "BIBLIOTHEK"),
+        ] {
+            assert_eq!(LocalizedText { text, locale }.to_uppercase(), capitals);
+        }
     }
 
     #[test]

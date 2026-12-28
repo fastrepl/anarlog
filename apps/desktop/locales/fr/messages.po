@@ -9314,6 +9314,10 @@ msgstr "Format du résumé automatique"
 msgid "Choose template icon"
 msgstr "Choisir l'icône du modèle"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Choisir l'icône du dossier"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Ajouter le modèle aux favoris"

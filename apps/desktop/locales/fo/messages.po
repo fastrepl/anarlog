@@ -10307,6 +10307,10 @@ msgstr "Snið til sjálvvirkandi samandrátt"
 msgid "Choose template icon"
 msgstr "Vel ímynd til skabilónina"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Vel ímynd til mappuna"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Legg skabilónina í yndislistan"

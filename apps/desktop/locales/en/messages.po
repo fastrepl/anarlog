@@ -8042,6 +8042,10 @@ msgstr "Auto summary format"
 msgid "Choose template icon"
 msgstr "Choose template icon"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Choose folder icon"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Favorite template"

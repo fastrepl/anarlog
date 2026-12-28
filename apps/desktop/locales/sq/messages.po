@@ -10310,6 +10310,10 @@ msgstr "Formati i përmbledhjes automatike"
 msgid "Choose template icon"
 msgstr "Zgjidh ikonën e shabllonit"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Zgjidh ikonën e dosjes"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Shto shabllonin te të preferuarat"

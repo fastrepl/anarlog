@@ -9154,6 +9154,10 @@ msgstr "Format automatycznego podsumowania"
 msgid "Choose template icon"
 msgstr "Wybierz ikonę szablonu"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Wybierz ikonę folderu"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Dodaj szablon do ulubionych"

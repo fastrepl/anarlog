@@ -10474,6 +10474,10 @@ msgstr "Indeling van automatische samenvatting"
 msgid "Choose template icon"
 msgstr "Pictogram van sjabloon kiezen"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Pictogram van map kiezen"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Sjabloon toevoegen aan favorieten"

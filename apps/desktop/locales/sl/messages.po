@@ -8254,6 +8254,10 @@ msgstr "Oblika samodejnega povzetka"
 msgid "Choose template icon"
 msgstr "Izberi ikono predloge"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Izberi ikono mape"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Dodaj predlogo med priljubljene"

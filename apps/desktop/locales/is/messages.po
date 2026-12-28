@@ -10315,6 +10315,10 @@ msgstr "Snið sjálfvirkrar samantektar"
 msgid "Choose template icon"
 msgstr "Velja tákn sniðmáts"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Velja tákn möppu"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Setja sniðmát í uppáhald"

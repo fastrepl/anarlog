@@ -1939,20 +1939,8 @@ impl WorkspaceView {
             && !modifiers.platform
             && !modifiers.alt
             && !modifiers.function
-            && !self.shows_star_prompt()
-            && self.new_folder_focus.is_rendered(window)
+            && self.step_tab(modifiers.shift, window, cx)
         {
-            if self.focus.is_focused(window) {
-                self.new_folder_focus.focus(window, cx);
-            } else if self.new_folder_focus.is_focused(window) {
-                if modifiers.shift {
-                    self.focus.focus(window, cx);
-                } else {
-                    window.focus_next(cx);
-                }
-            } else {
-                return;
-            }
             cx.stop_propagation();
             cx.notify();
             return;

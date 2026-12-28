@@ -10405,6 +10405,10 @@ msgstr "Format for automatisk opsummering"
 msgid "Choose template icon"
 msgstr "Vælg skabelonikon"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Vælg mappeikon"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Føj skabelonen til favoritter"

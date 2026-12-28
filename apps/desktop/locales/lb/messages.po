@@ -7670,6 +7670,10 @@ msgstr "Format vum automatesche Resumé"
 msgid "Choose template icon"
 msgstr "Ikon vun der Virlag auswielen"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Ikon vum Dossier auswielen"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Virlag bei d'Favoritten derbäisetzen"

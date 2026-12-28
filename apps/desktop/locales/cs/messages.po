@@ -10137,6 +10137,10 @@ msgstr "Formát automatického souhrnu"
 msgid "Choose template icon"
 msgstr "Vybrat ikonu šablony"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Vybrat ikonu složky"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Přidat šablonu k oblíbeným"

@@ -10302,6 +10302,10 @@ msgstr "ავტომატური შეჯამების ფორმ�
 msgid "Choose template icon"
 msgstr "შაბლონის ხატულის არჩევა"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "საქაღალდის ხატულის არჩევა"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "შაბლონის რჩეულებში დამატება"

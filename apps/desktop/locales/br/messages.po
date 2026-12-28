@@ -7623,6 +7623,10 @@ msgstr "Furmad an diverradenn emgefre"
 msgid "Choose template icon"
 msgstr "Dibab arlun ar patrom"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Dibab arlun an teuliad"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Ouzhpennañ ar patrom d'ar sinedoù"

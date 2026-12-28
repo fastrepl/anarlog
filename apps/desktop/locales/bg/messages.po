@@ -8237,6 +8237,10 @@ msgstr "Формат на автоматичното резюме"
 msgid "Choose template icon"
 msgstr "Избор на икона на шаблона"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Избор на икона на папката"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Добавяне на шаблона в любими"

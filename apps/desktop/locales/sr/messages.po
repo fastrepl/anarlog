@@ -7410,6 +7410,10 @@ msgstr "Формат аутоматског резимеа"
 msgid "Choose template icon"
 msgstr "Изабери икону шаблона"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Изабери икону фасцикле"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Додај шаблон у омиљене"

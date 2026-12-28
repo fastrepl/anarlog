@@ -7647,6 +7647,10 @@ msgstr "Formaat van outomatiese opsomming"
 msgid "Choose template icon"
 msgstr "Kies sjabloonikoon"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Kies vouerikoon"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Voeg sjabloon by gunstelinge"

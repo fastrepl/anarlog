@@ -8116,6 +8116,10 @@ msgstr "Формат автоматического конспекта"
 msgid "Choose template icon"
 msgstr "Выбрать значок шаблона"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Выбрать значок папки"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Добавить шаблон в избранное"

@@ -480,9 +480,7 @@ impl Render for SeriesTemplatePicker {
 
 fn matches_default(query: &str, label: &str, locale: &str) -> bool {
     "default (auto)".contains(&query.to_lowercase())
-        || crate::i18n::label_folds(locale)
-            .iter()
-            .any(|fold| fold(label).contains(&fold(query)))
+        || crate::i18n::label_contains(label, query, locale)
 }
 
 fn icon(path: &'static str, size: f32, color: gpui::Hsla) -> gpui::Svg {

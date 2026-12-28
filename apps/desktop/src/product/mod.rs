@@ -3,7 +3,7 @@ mod account_view;
 pub mod assets;
 pub mod catalog_remote;
 pub mod cloud;
-mod controls;
+pub(crate) mod controls;
 pub mod crm;
 pub(crate) mod dictation_shortcut;
 mod insights;
@@ -988,7 +988,7 @@ impl ProductPane {
                                 .line_height(px(16.5))
                                 .font(crate::ui::theme::heading_font())
                                 .text_color(muted.opacity(0.6))
-                                .child(group_label.text.to_uppercase()),
+                                .child(group_label.to_uppercase()),
                         )
                     })
                     .children(identity)

@@ -7410,6 +7410,10 @@ msgstr "Format automatskog sažetka"
 msgid "Choose template icon"
 msgstr "Odaberi ikonu predloška"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Odaberi ikonu mape"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Dodaj predložak u favorite"

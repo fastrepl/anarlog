@@ -612,11 +612,9 @@ fn matches_terms<'a>(
     locale: &str,
 ) -> bool {
     let text = search_text(entries, locale);
-    query.split_whitespace().all(|term| {
-        crate::i18n::label_folds(locale)
-            .iter()
-            .any(|fold| fold(&text).contains(&fold(term)))
-    })
+    query
+        .split_whitespace()
+        .all(|term| crate::i18n::label_contains(&text, term, locale))
 }
 
 fn search_text<'a>(entries: impl Iterator<Item = &'a &'static str>, locale: &str) -> String {

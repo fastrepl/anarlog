@@ -10786,6 +10786,10 @@ msgstr "Format del resum automàtic"
 msgid "Choose template icon"
 msgstr "Tria la icona de la plantilla"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Tria la icona de la carpeta"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Afegeix la plantilla a preferits"

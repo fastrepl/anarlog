@@ -7694,6 +7694,10 @@ msgstr "Fformat y crynodeb awtomatig"
 msgid "Choose template icon"
 msgstr "Dewis eicon y templed"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Dewis eicon y ffolder"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Ychwanegu'r templed at ffefrynnau"

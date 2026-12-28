@@ -10786,6 +10786,10 @@ msgstr "Format for automatisk sammendrag"
 msgid "Choose template icon"
 msgstr "Velg malikon"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Velg mappeikon"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Legg til malen i favoritter"

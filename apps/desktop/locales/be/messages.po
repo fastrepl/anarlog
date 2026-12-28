@@ -7410,6 +7410,10 @@ msgstr "Фармат аўтаматычнай зводкі"
 msgid "Choose template icon"
 msgstr "Выбраць значок шаблона"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Выбраць значок папкі"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Дадаць шаблон у абранае"
