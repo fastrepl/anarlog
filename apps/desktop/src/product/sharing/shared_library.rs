@@ -311,7 +311,7 @@ async fn import_folder(runtime: &RuntimeHandle, payload: &Value) -> desktop_runt
     {
         folders::update(
             runtime,
-            root.clone(),
+            root.clone().into(),
             folders::Update::Instructions(instructions.into()),
         )?
         .receive()
