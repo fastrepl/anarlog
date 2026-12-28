@@ -3162,6 +3162,132 @@ fn open_research_settings(app: &Harness) {
 }
 
 #[test]
+fn folder_settings_are_used_from_the_keyboard() {
+    let app = Harness::start();
+    let press = |keys: &[&'static str]| {
+        for key in keys {
+            app.key_press(key);
+        }
+        let tree = app.tree();
+        let node = tree.focused();
+        (node.role(), node.label().to_owned())
+    };
+    let stored = |sql: &'static str| {
+        let reply = app.runtime.submit(move |services| async move {
+            services
+                .executor
+                .execute(sql.into(), vec![])
+                .await
+                .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))
+        });
+        futures::executor::block_on(reply.unwrap().receive()).unwrap()
+    };
+    let context = || {
+        stored("SELECT instructions FROM folders WHERE id = 'f-research'")[0]["instructions"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let button = |label: &str| (Role::Button, label.to_owned());
+    let menu = (Role::Menu, "More".to_owned());
+    let route = Route::Folder("f-research".into());
+
+    app.open(route.clone());
+    assert_eq!(press(&["tab"]), button("Share"));
+    assert_eq!(press(&["tab"]), button("More"));
+    assert_eq!(press(&["tab"]).0, Role::MultilineTextInput);
+    let before = context();
+    app.keys(&["secondary-a", "a", "enter", "b"]);
+    assert_eq!(press(&["ctrl-tab"]).0, Role::MultilineTextInput);
+    app.compose(Some("\u{314e}"));
+    assert_eq!(
+        press(&["tab"]).0,
+        Role::MultilineTextInput,
+        "Tab belongs to the input method"
+    );
+    app.compose(None);
+    assert_eq!(context(), before);
+    assert_eq!(press(&["tab"]), button("Add file"));
+    app.until("the saved context", |_| {
+        (context() == "a\nb\u{314e}").then_some(())
+    });
+    assert_eq!(press(&["shift-tab"]).0, Role::MultilineTextInput);
+    press(&["tab"]);
+
+    let files = || {
+        stored(
+            "SELECT filename FROM folder_attachments WHERE folder_path = 'Research' AND deleted_at IS NULL",
+        )
+    };
+    let had = files().len();
+    assert_eq!(press(&["enter"]), button("Add file"));
+    assert_eq!(app.platform.file_prompts.get(), 1);
+    assert_eq!(files().len(), had, "a cancelled dialog adds nothing");
+    let picked = tempfile::tempdir().unwrap();
+    let file = picked.path().join("keyboard-brief.md");
+    std::fs::write(&file, "synthetic").unwrap();
+    *app.platform.picked_files.borrow_mut() = Some(vec![file]);
+    assert_eq!(press(&["space"]), button("Add file"));
+    assert_eq!(app.platform.file_prompts.get(), 2);
+    app.until("the added file", |_| {
+        let files = files();
+        (files.len() == had + 1
+            && files
+                .iter()
+                .any(|file| file["filename"] == "keyboard-brief.md"))
+        .then_some(())
+    });
+
+    assert_eq!(press(&["shift-tab", "shift-tab"]), button("More"));
+    assert_eq!(press(&["enter"]), menu);
+    assert_eq!(press(&["enter"]), menu, "nothing is preselected");
+    assert_eq!(press(&["down"]), (Role::MenuItem, "New note".into()));
+    assert_eq!(press(&["down"]), (Role::MenuItem, "Delete".into()));
+    assert_eq!(press(&["down"]), (Role::MenuItem, "New note".into()));
+    assert_eq!(press(&["escape"]), button("More"));
+    assert!(app.tree().try_find(Role::Menu, "More").is_none());
+    assert_eq!(current_route(&app), route);
+    assert_eq!(press(&["space", "shift-tab"]), button("Share"));
+    assert!(app.tree().try_find(Role::Menu, "More").is_none());
+
+    assert_eq!(press(&["tab", "enter"]), menu);
+    press(&["up", "enter", "enter"]);
+    app.tree().find(Role::Button, "Delete folder");
+    press(&["escape"]);
+    assert!(app.tree().try_find(Role::Button, "Delete folder").is_none());
+    assert_eq!(current_route(&app), route);
+    assert_eq!(
+        stored("SELECT id FROM folders WHERE id = 'f-research' AND deleted_at IS NULL").len(),
+        1
+    );
+
+    app.focus(app.tree().find(Role::Button, "More").id);
+    assert_eq!(press(&["enter"]), menu);
+    press(&["down", "enter"]);
+    assert!(matches!(current_route(&app), Route::Session(_)));
+}
+
+#[test]
+fn tabbing_to_a_folder_setting_scrolls_it_into_view() {
+    let app = Harness::start();
+    app.open(Route::Folder("f-research".into()));
+    resize(&app, 820., 260.);
+    app.keys(&["tab", "tab"]);
+    for (key, role) in [
+        ("tab", Role::MultilineTextInput),
+        ("tab", Role::Button),
+        ("shift-tab", Role::MultilineTextInput),
+    ] {
+        app.key_press(key);
+        let tree = app.tree();
+        let bounds = tree.focused().raw().bounds().unwrap();
+        let header = tree.find(Role::Button, "More").raw().bounds().unwrap();
+        assert_eq!(tree.focused().role(), role);
+        assert!(bounds.y0 >= header.y1 && bounds.y1 <= 260., "{bounds:?}");
+    }
+}
+
+#[test]
 fn the_blank_folder_header_is_title_bar_space_and_leaves_rename_to_the_name() {
     let app = Harness::start();
     app.open(Route::Folders);

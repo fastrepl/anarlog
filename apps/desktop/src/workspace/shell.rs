@@ -1985,7 +1985,7 @@ impl WorkspaceView {
             Route::Templates => self
                 .templates
                 .update(cx, |templates, cx| templates.tab(event, window, cx)),
-            Route::Folders => self
+            Route::Folders | Route::Folder(_) => self
                 .folders
                 .update(cx, |folders, cx| folders.tab(event, window, cx)),
             _ => {}
