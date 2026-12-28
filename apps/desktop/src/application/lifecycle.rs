@@ -9426,6 +9426,232 @@ mod tests {
     }
 
     #[gpui::test]
+    fn retry_after_undoing_a_delete_keeps_names_or_asks_even_after_a_restart(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::meeting::{MeetingServices, capture::CaptureService, resend, upload::Uploads};
+
+        let _capture_lock =
+            futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        for (matches, restarted, replace) in [
+            (true, false, false),
+            (true, true, false),
+            (false, true, false),
+            (false, true, true),
+        ] {
+            let fixture = open_app_with_detached_note(cx);
+            let note = fixture.session_id.clone();
+            let provider = held_transcriber();
+            let rows = |runtime: &desktop_runtime::RuntimeHandle,
+                        sql: &'static str,
+                        params: Vec<Value>| {
+                futures::executor::block_on(
+                    runtime
+                        .submit(move |services| async move {
+                            services
+                                .executor
+                                .execute(sql.into(), params)
+                                .await
+                                .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                        })
+                        .unwrap()
+                        .receive(),
+                )
+                .unwrap()
+            };
+            for (key, value) in [
+                ("current_stt_provider", json!("deepgram")),
+                ("current_stt_model", json!("nova-3")),
+                (
+                    "ai_provider:stt:deepgram",
+                    json!({ "base_url": provider.url }),
+                ),
+            ] {
+                rows(
+                    &fixture.runtime,
+                    "INSERT OR REPLACE INTO app_settings (id, value_json) VALUES (?, ?)",
+                    vec![json!(key), json!(value.to_string())],
+                );
+            }
+            rows(
+                &fixture.runtime,
+                "INSERT INTO humans (id, name) VALUES ('ana', 'Ana Lima')",
+                vec![],
+            );
+            let start = if matches { 0 } else { 60_000 };
+            let speaker = json!({ "channel": 0, "speaker_index": 0 });
+            let named =
+                json!({ "human_id": "ana", "scope": "speaker", "channel": 0, "speaker_index": 0 });
+            rows(
+                &fixture.runtime,
+                "INSERT INTO transcripts (id, session_id, started_at_ms, words_json, speaker_hints_json) VALUES ('old', ?, 0, ?, ?)",
+                vec![
+                    json!(note),
+                    json!(json!([{ "id": "w", "text": " transcribed", "channel": 0, "start_ms": start, "end_ms": start + 200 }]).to_string()),
+                    json!(json!([
+                        { "id": "n", "word_id": "w", "type": "provider_speaker_index", "value": speaker.to_string() },
+                        { "id": "u", "word_id": "w", "type": "user_speaker_assignment", "value": named.to_string() },
+                    ]).to_string()),
+                ],
+            );
+            install_capture(
+                &fixture,
+                Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
+                cx,
+            );
+            let vault = cx.read(|cx| cx.global::<MeetingServices>().vault.clone());
+            let directory = crate::meeting::retention::session_directory(&vault, &note).unwrap();
+            std::fs::create_dir_all(&directory).unwrap();
+            let mut wav = hound::WavWriter::create(
+                directory.join("audio.wav"),
+                hound::WavSpec {
+                    channels: 1,
+                    sample_rate: 16_000,
+                    bits_per_sample: 16,
+                    sample_format: hound::SampleFormat::Int,
+                },
+            )
+            .unwrap();
+            for _ in 0..3_200 {
+                wav.write_sample(0i16).unwrap();
+            }
+            wav.finalize().unwrap();
+            let set_provider = |runtime: &desktop_runtime::RuntimeHandle,
+                                cx: &mut gpui::TestAppContext| {
+                let services = crate::meeting::config::ProviderServices {
+                    runtime: runtime.clone(),
+                    api_url: provider.url.clone(),
+                    cloud: Arc::new(|| Box::pin(async { Err(ServiceError::Closed) })),
+                    local: Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
+                    on_device: Arc::new(|| Box::pin(async { Default::default() })),
+                    secret: Arc::new(|_, _| Box::pin(async { Ok(Some("fixture-key".into())) })),
+                    secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
+                    subscription_coordinator: Default::default(),
+                    antigravity: None,
+                };
+                cx.update(|cx| cx.set_global(services))
+            };
+            set_provider(&fixture.runtime, cx);
+            let mut uploads = cx.update(Uploads::global);
+            uploads.update(cx, |uploads, cx| {
+                uploads.retranscribe(&fixture.runtime, note.clone(), cx)
+            });
+            wait_until(cx, |_| provider.requests.load(Ordering::SeqCst) == 1);
+
+            let press = |toast: String, cx: &mut gpui::TestAppContext| {
+                gpui::VisualTestContext::from_window(fixture.main_window, cx).update(
+                    |window, cx| crate::application::toasts::trigger_action(&toast, window, cx),
+                )
+            };
+            let retry = format!("transcription-retry-{}", note.0);
+            let offered = |cx: &mut gpui::TestAppContext| {
+                cx.read(|cx| crate::application::toasts::is_showing(&retry, cx))
+            };
+            let workspace = cx.read(|cx| fixture.app_entity.read(cx).workspace.clone());
+            workspace.update(cx, |workspace, cx| {
+                workspace.handle_note(
+                    &crate::workspace::OpenNote::Delete(Arc::from([note.clone()])),
+                    cx,
+                )
+            });
+            wait_until(cx, |_| provider.dropped.load(Ordering::SeqCst) == 1);
+            provider.answer.store(true, Ordering::SeqCst);
+            assert!(press(format!("undo-delete:{}", note.0), cx));
+            wait_until(cx, |cx| offered(cx));
+            assert_eq!(provider.requests.load(Ordering::SeqCst), 1);
+
+            let mut runtime = fixture.runtime.clone();
+            if restarted {
+                futures::executor::block_on(runtime.shutdown()).unwrap();
+                resend::forget(&note);
+                cx.update(|cx| crate::application::toasts::dismiss(&retry, cx));
+                let (reopened, ready) = crate::runtime_bridge::start(desktop_runtime::Profile {
+                    database: fixture._profile.path().join("library.sqlite"),
+                })
+                .unwrap();
+                futures::executor::block_on(ready.receive()).unwrap();
+                runtime = reopened;
+                let capture = CaptureService::spawn(
+                    runtime.clone(),
+                    Arc::new(anlg_audio_mock::MockAudio::new(1)),
+                    Arc::new(super::super::ProfileStorage {
+                        root: fixture._profile.path().to_path_buf(),
+                        vault: vault.clone(),
+                    }),
+                    Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
+                )
+                .unwrap();
+                cx.update(|cx| cx.global_mut::<MeetingServices>().capture = capture);
+                set_provider(&runtime, cx);
+                uploads = cx.new(|_| Uploads::default());
+                uploads.update(cx, |uploads, cx| {
+                    uploads.offer_retry(&runtime, note.clone(), cx)
+                });
+                wait_until(cx, |cx| offered(cx));
+                assert_eq!(provider.requests.load(Ordering::SeqCst), 1);
+            }
+
+            assert!(press(retry.clone(), cx));
+            let settled = |cx: &mut gpui::TestAppContext| {
+                uploads.read_with(cx, |uploads, _| {
+                    !uploads.running(&note) && !uploads.retrying(&note)
+                })
+            };
+            wait_until(cx, |cx| {
+                provider.requests.load(Ordering::SeqCst) == 2 && settled(cx)
+            });
+            let stored = || {
+                rows(
+                    &runtime,
+                    "SELECT id, speaker_hints_json FROM transcripts WHERE session_id = ? AND deleted_at IS NULL",
+                    vec![json!(note)],
+                )
+            };
+            let asks = |cx: &mut gpui::TestAppContext| {
+                uploads.read_with(cx, |uploads, _| uploads.unmatched_names(&note).is_some())
+            };
+            let transcript = stored();
+            assert_eq!(asks(cx), !matches);
+            assert_eq!(transcript[0]["id"] != "old", matches);
+            assert!(
+                transcript[0]["speaker_hints_json"]
+                    .as_str()
+                    .unwrap()
+                    .contains("ana")
+            );
+            if !matches {
+                rows(
+                    &runtime,
+                    "INSERT INTO app_settings (id, value_json) VALUES ('capture_retry:' || ?, '[\"saved\"]')",
+                    vec![json!(note)],
+                );
+                uploads.update(cx, |uploads, cx| {
+                    uploads.offer_retry(&runtime, note.clone(), cx)
+                });
+                wait_until(cx, |cx| offered(cx));
+                uploads.update(cx, |uploads, cx| {
+                    if replace {
+                        uploads.replace_original(&runtime, note.clone(), cx)
+                    } else {
+                        uploads.keep_original(&runtime, &note, cx)
+                    }
+                });
+                wait_until(cx, |cx| settled(cx));
+                assert!(!asks(cx));
+                assert_eq!(stored()[0]["id"] != "old", replace);
+                assert!(!offered(cx));
+            }
+            assert!(!futures::executor::block_on(resend::waiting(&runtime, &note)).unwrap());
+            assert_eq!(provider.requests.load(Ordering::SeqCst), 2);
+
+            for window in [fixture.main_window, fixture.detached_window] {
+                let _ = cx.update_window(window, |_, window, _| window.remove_window());
+            }
+            let _ = futures::executor::block_on(runtime.shutdown());
+        }
+    }
+
+    #[gpui::test]
     fn undoing_a_delete_restarts_an_import_only_if_its_audio_never_left_the_device(
         cx: &mut gpui::TestAppContext,
     ) {

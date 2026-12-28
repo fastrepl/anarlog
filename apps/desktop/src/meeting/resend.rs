@@ -114,6 +114,21 @@ fn settle_where(runtime: &RuntimeHandle, session: &SessionId, settles: impl Fn(&
     }
 }
 
+pub(super) fn answered_saved_audio(runtime: &RuntimeHandle, session: &SessionId) {
+    let id = setting(&session.0);
+    write(
+        runtime,
+        vec![
+            statement(
+                REMOVE,
+                vec![json!(id), json!(json!([SAVED_AUDIO]).to_string())],
+                None,
+            ),
+            statement(DROP_EMPTY, vec![json!(id)], None),
+        ],
+    );
+}
+
 pub(super) fn keep_saved_audio(session: &SessionId) -> [TransactionStatement; 2] {
     let id = setting(&session.0);
     [

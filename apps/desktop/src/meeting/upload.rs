@@ -1537,7 +1537,7 @@ type OriginalWords = Shared<BoxFuture<'static, Result<u64>>>;
 #[derive(Clone)]
 enum Request {
     Import,
-    Retry,
+    Retry { words: OriginalWords },
     Retranscribe { words: OriginalWords },
 }
 
@@ -1988,9 +1988,20 @@ impl Uploads {
             .map(|unmatched| unmatched.people.as_slice())
     }
 
-    pub fn keep_original(&mut self, session: &SessionId, cx: &mut Context<Self>) {
+    pub fn keep_original(
+        &mut self,
+        runtime: &RuntimeHandle,
+        session: &SessionId,
+        cx: &mut Context<Self>,
+    ) {
         if self.unmatched_names(session).is_some() {
             self.unmatched_names.remove(session);
+            resend::answered_saved_audio(runtime, session);
+            let offer = retry_toast_id(session);
+            if toasts::is_showing(&offer, cx) {
+                toasts::dismiss(&offer, cx);
+                self.offer_retry(runtime, session.clone(), cx);
+            }
             self.clear_failed(session, cx);
             cx.notify();
         }
@@ -2091,10 +2102,12 @@ impl Uploads {
         self.offers.remove(&session);
         toasts::dismiss(&retry_toast_id(&session), cx);
         crate::application::lock::stop_recovery(&session, cx);
+        let words = original_words(runtime, &session);
         let released = resend::release(runtime, &session);
         let runtime = runtime.clone();
         cx.spawn(async move |this, cx| {
             let released = async { released?.receive().await }.await;
+            let original_read = words.clone().await.is_ok();
             let _ = this.update(cx, |this, cx| {
                 if !this.retrying.contains(&session) {
                     return;
@@ -2104,8 +2117,11 @@ impl Uploads {
                     Ok(Some(_)) if note_access(&session, cx) != NoteAccess::Open => {
                         this.ask_again(&runtime, session, cx)
                     }
+                    Ok(Some(resend::Retry::SavedAudio)) if !original_read => {
+                        this.ask_again(&runtime, session, cx)
+                    }
                     Ok(Some(resend::Retry::SavedAudio)) => {
-                        this.restart(&runtime, session, Request::Retry, cx)
+                        this.restart(&runtime, session, Request::Retry { words }, cx)
                     }
                     Ok(Some(resend::Retry::Capture)) => {
                         crate::application::lock::resume_deferred_recovery(session.clone(), cx);
@@ -2240,10 +2256,12 @@ impl Uploads {
                         None => host.activities.acquire(session.clone())?,
                     };
                     let names = match request {
-                        Request::Import | Request::Retry => Names::Discard,
-                        Request::Retranscribe { words } => Names::Carry {
-                            words: words.await?,
-                        },
+                        Request::Import => Names::Discard,
+                        Request::Retry { words } | Request::Retranscribe { words } => {
+                            Names::Carry {
+                                words: words.await?,
+                            }
+                        }
                     };
                     transcribe_and_retain(&host, session, audio, updates, cancellation, names).await
                 })

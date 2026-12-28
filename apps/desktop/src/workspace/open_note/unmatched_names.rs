@@ -54,7 +54,10 @@ impl NoteView {
             return;
         }
         if let Some(session) = self.session_id().cloned() {
-            Uploads::global(cx).update(cx, |uploads, cx| uploads.keep_original(&session, cx));
+            let runtime = self.runtime.clone();
+            Uploads::global(cx).update(cx, |uploads, cx| {
+                uploads.keep_original(&runtime, &session, cx)
+            });
         }
     }
 
@@ -462,6 +465,40 @@ mod tests {
             self.window
                 .update_view(|_, _, cx| cx.set_global(TranscriberGlobal(transcriber)));
             answers
+        }
+
+        fn retry(&self) {
+            self.window.update_view(|_, _, cx| {
+                Uploads::global(cx).update(cx, |uploads, cx| {
+                    uploads.retry(&self.runtime, self.session.clone(), cx)
+                })
+            });
+        }
+
+        fn retrying(&self) -> bool {
+            self.window
+                .update_view(|_, _, cx| Uploads::global(cx).read(cx).retrying(&self.session))
+        }
+
+        fn offer(&self, audio: Value, capture_pending: bool) {
+            self.sql(
+                "INSERT INTO app_settings (id, value_json) VALUES ('capture_retry:' || ?, ?)",
+                vec![json!(self.session), json!(audio.to_string())],
+            );
+            if capture_pending {
+                self.sql(
+                    "INSERT INTO app_settings (id, value_json) VALUES ('capture_lifecycle_pending:' || ?, '{}')",
+                    vec![json!(self.session)],
+                );
+            }
+        }
+
+        fn offered(&self) -> bool {
+            futures::executor::block_on(crate::meeting::resend::waiting(
+                &self.runtime,
+                &self.session,
+            ))
+            .unwrap()
         }
 
         fn failed(&self) -> bool {
@@ -913,6 +950,98 @@ mod tests {
             assert_eq!(recording.sent(), sent + 1);
         }
         recording.close();
+    }
+
+    #[test]
+    fn retry_keeps_names_and_words_edited_after_it_was_pressed() {
+        for case in ["matched", "unmatched", "edited", "named"] {
+            let recording = Recording::new(&[voice("ana", 0), voice("ben", 1)]);
+            recording.sql(
+                "INSERT INTO humans (id, name) VALUES ('cleo', 'Cleo Park')",
+                vec![],
+            );
+            let answers = recording.hold_answers();
+            if case == "unmatched" {
+                recording.hears(without_ben);
+            }
+            recording.offer(json!(["saved"]), false);
+            recording.retry();
+            if case == "edited" {
+                recording.edit("howdy");
+            }
+            block_until("the send", || {
+                recording.window.draw_tree();
+                recording.sent() == 1
+            });
+            if case == "named" {
+                recording.name("cleo", 1);
+            }
+            let before = recording.transcripts();
+            answers.add_permits(1);
+            block_until("the answer", || {
+                recording.saved() || recording.asks() || recording.failed()
+            });
+            let kept = recording.transcripts() == before;
+            assert_eq!(kept, matches!(case, "unmatched" | "edited"), "{case}");
+            assert_eq!(recording.asks(), case == "unmatched", "{case}");
+            assert!(!recording.offered(), "{case}");
+            assert_eq!(recording.sent(), 1, "{case}");
+            if matches!(case, "matched" | "named") {
+                let person = if case == "named" {
+                    "Cleo Park"
+                } else {
+                    "Ana Lima"
+                };
+                assert_eq!(recording.shown()[1].0, person);
+                assert_eq!(recording.shown()[2].0, "Ben Ortiz");
+            }
+            recording.close();
+        }
+    }
+
+    #[test]
+    fn retry_is_offered_again_unsent_if_it_cant_read_the_original() {
+        let recording = Recording::new(&[voice("ana", 0), voice("ben", 1)]);
+        recording.offer(json!(["saved"]), false);
+        recording.sql(
+            "ALTER TABLE transcript_live_deltas RENAME TO moved_deltas",
+            vec![],
+        );
+        recording.retry();
+        block_until("the offer", || {
+            recording.window.draw_tree();
+            recording.offered() && !recording.retrying()
+        });
+        assert_eq!(recording.sent(), 0);
+        recording.sql(
+            "ALTER TABLE moved_deltas RENAME TO transcript_live_deltas",
+            vec![],
+        );
+        recording.retry();
+        block_until("the save", || recording.saved());
+        assert_eq!(recording.sent(), 1);
+        assert!(!recording.offered());
+        recording.close();
+    }
+
+    #[test]
+    fn keeping_the_original_ends_only_the_answered_retry() {
+        for (audio, capture_pending, offered) in [
+            (json!(["saved"]), false, false),
+            (json!(["saved", "live:part"]), true, true),
+            (json!(["live:part"]), true, true),
+        ] {
+            let recording = Recording::new(&[voice("ana", 0), voice("ben", 1)]);
+            recording.hears(without_ben);
+            recording.offer(audio, capture_pending);
+            recording.retranscribe();
+            block_until("the question", || recording.asks());
+            assert!(recording.offered());
+            recording.press("Keep original");
+            assert_eq!(recording.offered(), offered);
+            assert_eq!(recording.sent(), 1);
+            recording.close();
+        }
     }
 
     #[test]
