@@ -6060,6 +6060,98 @@ msgid "Could not update templates: {error}"
 msgstr "Formulae renovari non potuerunt: {error}"
 
 #: src/workspace/open_note.rs
+msgid "The note was changed or deleted, so the title wasn't saved. {restore} will replace what you typed with the saved title."
+msgstr "Nota mutata vel deleta est, itaque titulus servatus non est. \"{restore}\" ea quae scripsisti titulo servato substituet."
+
+#: src/workspace/open_note.rs
+msgid "Couldn't load the saved title. {restore} will replace what you typed with the saved title."
+msgstr "Titulus servatus onerari non potuit. \"{restore}\" ea quae scripsisti titulo servato substituet."
+
+#: src/workspace/open_note.rs
+msgid "Title not saved: {error}"
+msgstr "Titulus servatus non est: {error}"
+
+#: src/i18n.rs
+msgid "Something went wrong. Try again."
+msgstr "Aliquid male evenit. Iterum conare."
+
+#: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Aliquid male evenit. Anarlog iterum incipe ut denuo coneris."
+
+#: src/i18n.rs
+msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
+msgstr "Aliquid male evenit. Exscribe textum nondum servatum, deinde Anarlog iterum incipe."
+
+#: src/i18n.rs
+msgid "Something was changed or deleted in the meantime. Check it, then try again."
+msgstr "Interea aliquid mutatum vel deletum est. Inspice, deinde iterum conare."
+
+#: src/i18n.rs
+msgid "Your disk is full. Free up some space, then try again."
+msgstr "Discus tuus plenus est. Spatium libera, deinde iterum conare."
+
+#: src/i18n.rs
+msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
+msgstr "Anarlog scrinio datorum suo uti non potest. Permissiones scrinii inspice, deinde iterum conare."
+
+#: src/workspace/open_note/versions.rs
+msgid "This version of Anarlog can't read it. Updating Anarlog may help."
+msgstr "Haec versio Anarlog eam legere non potest. Anarlog renovare fortasse iuvabit."
+
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "Haec nota scrinium in hoc instrumento non habet."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "Quae scripsisti nondum servata sunt. Exscribe ea antequam Anarlog claudas."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Aliquid male evenit. Has notitias claude et iterum aperi, deinde iterum conare."
+
+#: src/workspace/open_note/memo.rs
+msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
+msgstr "Formula in nota tua est, sed fortasse summarium ea non utetur. Eam in summario iterum eligere potes."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "Notae tuae aperiri non potuerunt: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "Aliud exemplar Anarlog notis tuis utitur. Id claude, deinde Anarlog iterum aperi."
+
+#: src/workspace/open_note.rs
+msgid "Could not remove the summary: {error}"
+msgstr "Summarium removeri non potuit: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not show the other version: {error}"
+msgstr "Altera versio ostendi non potuit: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not resolve the conflict: {error}"
+msgstr "Repugnantia expediri non potuit: {error}"
+
+#: src/i18n.rs
+msgid "Document is read-only"
+msgstr "Documentum tantum legi potest"
+
+#: src/i18n.rs
+msgid "Finish composition before restoring."
+msgstr "Perfice compositionem antequam restituas."
+
+#: src/i18n.rs
+msgid "The note changed while restoring. Try again."
+msgstr "Nota mutata est dum restituitur. Iterum conare."
+
+#: src/i18n.rs
+msgid "The note is still loading."
+msgstr "Nota adhuc oneratur."
+
+#: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Novissimae notitiae notae onerari non potuerunt. Iterum aperi hanc notam ut denuo coneris."
 
@@ -7569,6 +7661,10 @@ msgstr "Forma summarii automatici"
 #: src/workspace/templates_view.rs
 msgid "Choose template icon"
 msgstr "Iconem formulae eligere"
+
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Iconem scrinii eligere"
 
 #: src/workspace/templates_view.rs
 msgid "Favorite template"

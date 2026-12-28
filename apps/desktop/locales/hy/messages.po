@@ -7567,6 +7567,98 @@ msgid "Could not update templates: {error}"
 msgstr "Չհաջողվեց թարմացնել ձևանմուշները՝ {error}"
 
 #: src/workspace/open_note.rs
+msgid "The note was changed or deleted, so the title wasn't saved. {restore} will replace what you typed with the saved title."
+msgstr "Նշումը փոխվել կամ ջնջվել է, ուստի վերնագիրը չի պահվել։ «{restore}» կոճակը ձեր մուտքագրածը կփոխարինի պահված վերնագրով։"
+
+#: src/workspace/open_note.rs
+msgid "Couldn't load the saved title. {restore} will replace what you typed with the saved title."
+msgstr "Չհաջողվեց բեռնել պահված վերնագիրը։ «{restore}» կոճակը ձեր մուտքագրածը կփոխարինի պահված վերնագրով։"
+
+#: src/workspace/open_note.rs
+msgid "Title not saved: {error}"
+msgstr "Վերնագիրը չի պահվել՝ {error}"
+
+#: src/i18n.rs
+msgid "Something went wrong. Try again."
+msgstr "Սխալ առաջացավ։ Նորից փորձեք։"
+
+#: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Սխալ առաջացավ։ Նորից փորձելու համար վերագործարկեք Anarlog-ը։"
+
+#: src/i18n.rs
+msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
+msgstr "Սխալ առաջացավ։ Պատճենեք չպահված տեքստը, ապա վերագործարկեք Anarlog-ը։"
+
+#: src/i18n.rs
+msgid "Something was changed or deleted in the meantime. Check it, then try again."
+msgstr "Այդ ընթացքում ինչ-որ բան փոխվել կամ ջնջվել է։ Ստուգեք և նորից փորձեք։"
+
+#: src/i18n.rs
+msgid "Your disk is full. Free up some space, then try again."
+msgstr "Ձեր սկավառակը լցված է։ Տեղ ազատեք և նորից փորձեք։"
+
+#: src/i18n.rs
+msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
+msgstr "Anarlog-ը չի կարողանում օգտագործել իր տվյալների պանակը։ Ստուգեք պանակի թույլտվությունները և նորից փորձեք։"
+
+#: src/workspace/open_note/versions.rs
+msgid "This version of Anarlog can't read it. Updating Anarlog may help."
+msgstr "Anarlog-ի այս տարբերակը չի կարող կարդալ այն։ Anarlog-ի թարմացումը կարող է օգնել։"
+
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "Այս նշումն այս սարքում պանակ չունի։"
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "Ձեր մուտքագրածը դեռ պահված չէ։ Պատճենեք այն, նախքան Anarlog-ը փակելը։"
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Սխալ առաջացավ։ Փակեք և նորից բացեք այս մանրամասները, ապա կրկին փորձեք։"
+
+#: src/workspace/open_note/memo.rs
+msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
+msgstr "Ձևանմուշը ձեր նշման մեջ է, բայց ամփոփումը կարող է այն չօգտագործել։ Կարող եք այն նորից ընտրել ամփոփման մեջ։"
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "Չհաջողվեց բացել ձեր նշումները՝ {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "Anarlog-ի մեկ այլ պատճեն օգտագործում է ձեր նշումները։ Փակեք այն և նորից բացեք Anarlog-ը։"
+
+#: src/workspace/open_note.rs
+msgid "Could not remove the summary: {error}"
+msgstr "Չհաջողվեց հեռացնել ամփոփումը՝ {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not show the other version: {error}"
+msgstr "Չհաջողվեց ցույց տալ մյուս տարբերակը՝ {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not resolve the conflict: {error}"
+msgstr "Չհաջողվեց լուծել հակասությունը՝ {error}"
+
+#: src/i18n.rs
+msgid "Document is read-only"
+msgstr "Փաստաթուղթը միայն ընթերցման համար է"
+
+#: src/i18n.rs
+msgid "Finish composition before restoring."
+msgstr "Վերականգնելուց առաջ ավարտեք նիշերի մուտքագրումը։"
+
+#: src/i18n.rs
+msgid "The note changed while restoring. Try again."
+msgstr "Վերականգնելիս նշումը փոխվել է։ Նորից փորձեք։"
+
+#: src/i18n.rs
+msgid "The note is still loading."
+msgstr "Նշումը դեռ բեռնվում է։"
+
+#: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Չհաջողվեց բեռնել նշման վերջին տվյալները։ Նորից բացեք այս նշումը։"
 
@@ -10209,6 +10301,10 @@ msgstr "Ավտոմատ ամփոփման ձևաչափ"
 #: src/workspace/templates_view.rs
 msgid "Choose template icon"
 msgstr "Ընտրել ձևանմուշի պատկերակը"
+
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Ընտրել պանակի պատկերակը"
 
 #: src/workspace/templates_view.rs
 msgid "Favorite template"

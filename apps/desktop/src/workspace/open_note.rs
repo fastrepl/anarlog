@@ -174,6 +174,7 @@ pub struct NoteView {
     current: Option<Arc<OpenSession>>,
     content: Option<AnyView>,
     message: String,
+    message_locale: &'static str,
     load_phase: NoteLoadPhase,
     load_generation: Generation,
     rename_state: RenameState,
@@ -721,9 +722,10 @@ impl NoteView {
                     }
                     window.blur(cx);
                 }
-                InputEvent::Rejected => {
-                    this.message = "Title input is limited to 4096 bytes.".into()
-                }
+                InputEvent::Rejected => this.report((
+                    "Title input is limited to 4096 bytes.".into(),
+                    crate::i18n::SOURCE_LOCALE,
+                )),
                 InputEvent::Changed => {
                     if let Some(session_id) = this.current.as_ref().map(|s| s.summary.id.clone()) {
                         EditorRevisions::record_title_edit(&session_id, cx);
@@ -849,6 +851,7 @@ impl NoteView {
             message: "Select a note from your local library.".into(),
             load_phase: NoteLoadPhase::Idle,
             load_generation: Generation::default(),
+            message_locale: crate::i18n::SOURCE_LOCALE,
             rename_state: RenameState::Idle,
             rename_generation: 0,
             newer_session: None,
@@ -1480,9 +1483,7 @@ impl NoteView {
             });
             self.observe_memo(&content, cx);
             self.content = Some(content);
-            if !self.rename_state.is_failed() {
-                self.message.clear();
-            }
+            self.clear_message();
             cx.notify();
         }
     }
@@ -1626,7 +1627,7 @@ impl NoteView {
             cancel,
             failed: self.rename_state.failed_source().cloned(),
         });
-        self.message = "Loading saved title…".into();
+        self.report(("Loading saved title…".into(), crate::i18n::SOURCE_LOCALE));
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = match reply {
@@ -1660,9 +1661,7 @@ impl NoteView {
                         cx.emit(NoteEvent::TitleUpdated(session));
                     }
                     Err(error) => {
-                        this.message = format!(
-                            "Could not load the saved title: {error}. Your input is preserved."
-                        );
+                        this.report(this.title_not_loaded(&error, cx));
                         cx.emit(NoteEvent::RenameFailed);
                     }
                 }
@@ -1673,19 +1672,57 @@ impl NoteView {
         .detach();
     }
 
+    fn report(&mut self, (message, locale): (String, &'static str)) {
+        self.message = message;
+        self.message_locale = locale;
+    }
+
+    fn clear_message(&mut self) {
+        if !self.rename_state.is_failed() {
+            self.message.clear();
+        }
+    }
+
+    fn title_not_loaded(
+        &self,
+        error: &desktop_runtime::ServiceError,
+        cx: &gpui::App,
+    ) -> (String, &'static str) {
+        if matches!(error, desktop_runtime::ServiceError::Conflict) {
+            return crate::i18n::tf_resolved("This note is unavailable.", &[], cx);
+        }
+        if !self.rename_state.is_failed() {
+            return crate::i18n::tf_resolved(DETAILS_FAILED, &[], cx);
+        }
+        crate::i18n::tf_resolved(
+            "Couldn't load the saved title. {restore} will replace what you typed with the saved title.",
+            &[("restore", crate::i18n::t("Restore", cx))],
+            cx,
+        )
+    }
+
     pub fn open(&mut self, id: SessionId, cx: &mut Context<Self>) {
         if self.versions.is_busy() {
-            self.message = "Finish resolving or restoring this note before changing notes.".into();
+            self.report((
+                "Finish resolving or restoring this note before changing notes.".into(),
+                crate::i18n::SOURCE_LOCALE,
+            ));
             cx.notify();
             return;
         }
         if self.has_unsaved_title(cx) {
-            self.message = "Save or restore your title before changing notes.".into();
+            self.report((
+                "Save or restore your title before changing notes.".into(),
+                crate::i18n::SOURCE_LOCALE,
+            ));
             cx.notify();
             return;
         }
         if self.has_unsaved_summary(cx) {
-            self.message = "Save or restore your summary edits before changing notes.".into();
+            self.report((
+                "Save or restore your summary edits before changing notes.".into(),
+                crate::i18n::SOURCE_LOCALE,
+            ));
             cx.notify();
             return;
         }
@@ -1716,9 +1753,11 @@ impl NoteView {
                             || this.has_unsaved_summary(cx)
                             || this.versions.is_busy()
                         {
-                            this.message =
+                            this.report((
                                 "The note changed while opening another. Save or restore it first."
-                                    .into();
+                                    .into(),
+                                crate::i18n::SOURCE_LOCALE,
+                            ));
                             cx.emit(NoteEvent::Failed);
                             cx.notify();
                         } else {
@@ -2271,8 +2310,7 @@ impl NoteView {
                         }
                     }
                     Err(error) => {
-                        this.message =
-                            format!("Title not saved: {error}. Your input is preserved.");
+                        this.report(title_not_saved(&error, cx));
                         cx.emit(NoteEvent::RenameFailed);
                         let reason: Arc<str> = error.to_string().into();
                         resolve_rename_waiters(waiters, || {
@@ -2778,6 +2816,7 @@ impl NoteView {
     }
 
     fn remove_summary(&mut self, id: Arc<str>, cx: &mut Context<Self>) {
+        self.clear_message();
         let session = self.session_id().cloned();
         let removed = id.clone();
         let tabs = self.tabs();
@@ -2806,15 +2845,20 @@ impl NoteView {
         cx.spawn(async move |this, cx| {
             if let Err(error) = async { reply?.receive().await }.await {
                 let _ = this.update(cx, |this, cx| {
-                    let message = format!("Could not remove the summary: {error}");
+                    let (reason, _) = crate::i18n::action_error(&error, cx);
+                    let message = crate::i18n::tf_resolved(
+                        "Could not remove the summary: {error}",
+                        &[("error", &reason)],
+                        cx,
+                    );
                     if this.session_id() != session.as_ref() || this.load_phase.is_opening() {
-                        toasts::localized_error((message, crate::i18n::current_locale(cx)), cx);
+                        toasts::localized_error(message, cx);
                         return;
                     }
                     if this.removing_summary.take_if(|id| *id == removed).is_some() {
                         this.view = Some(NoteTab::Summary(removed));
                     }
-                    this.message = message;
+                    this.report(message);
                     cx.notify();
                 });
             }
@@ -2949,8 +2993,10 @@ impl NoteView {
             MenuAction::VersionHistory => self.open_history(window, cx),
             MenuAction::Delete => {
                 if self.versions.is_busy() {
-                    self.message =
-                        "Finish resolving or restoring this note before deleting it.".into();
+                    self.report((
+                        "Finish resolving or restoring this note before deleting it.".into(),
+                        crate::i18n::SOURCE_LOCALE,
+                    ));
                     cx.notify();
                 } else {
                     cx.emit(NoteEvent::Request(OpenNote::Delete(vec![id].into())));
@@ -4495,6 +4541,21 @@ fn loading_skeleton(colors: Theme) -> impl IntoElement {
         )
 }
 
+fn title_not_saved(
+    error: &desktop_runtime::ServiceError,
+    cx: &gpui::App,
+) -> (String, &'static str) {
+    if matches!(error, desktop_runtime::ServiceError::Conflict) {
+        return crate::i18n::tf_resolved(
+            "The note was changed or deleted, so the title wasn't saved. {restore} will replace what you typed with the saved title.",
+            &[("restore", crate::i18n::t("Restore", cx))],
+            cx,
+        );
+    }
+    let (reason, _) = crate::i18n::action_error(error, cx);
+    crate::i18n::tf_resolved("Title not saved: {error}", &[("error", &reason)], cx)
+}
+
 fn resolve_rename_waiters(
     waiters: Vec<futures::channel::oneshot::Sender<desktop_runtime::Result<()>>>,
     result: impl Fn() -> desktop_runtime::Result<()>,
@@ -4692,7 +4753,11 @@ impl Render for NoteView {
                 view.child(note_width(
                     div()
                         .id("note-message")
-                        .a11y_status(self.message.clone(), rename_error)
+                        .a11y_status_language(
+                            self.message.clone(),
+                            rename_error,
+                            self.message_locale,
+                        )
                         .px_3()
                         .py_1()
                         .text_sm()
@@ -6845,8 +6910,7 @@ mod tests {
             note.remove_summary("second".into(), cx);
             note.show(next.clone(), cx);
         });
-        let failure =
-            "Could not remove the summary: error returned from database: (code: 1811) busy";
+        let failure = "Could not remove the summary: Something went wrong. Try again.";
         settle(cx, |cx| cx.update(|_, cx| toasts::is_showing(failure, cx)));
         note.read_with(cx, |note, _| {
             assert_eq!(note.session_id(), Some(&next.summary.id));
@@ -8468,11 +8532,7 @@ mod tests {
         let (fixture, cx, events) = retype_the_stored_title_during_a_reload(cx, true);
         let note = fixture.note.clone();
         note.read_with(cx, |note, cx| {
-            assert!(
-                note.message.starts_with("Could not load the saved title:"),
-                "{}",
-                note.message
-            );
+            assert_eq!(note.message, "This note is unavailable.");
             assert_eq!(note.current.as_ref().unwrap().summary.title.as_ref(), "Old");
             assert!(!note.has_unsaved_title(cx));
         });

@@ -648,7 +648,6 @@ impl Render for WorkspaceView {
             )
             .capture_key_down(cx.listener(Self::shortcuts))
             .on_key_down(cx.listener(Self::dismiss_overlay))
-            .on_key_down(cx.listener(Self::tab_through_star_prompt))
             .on_key_down(cx.listener(Self::tab_into_list))
             .children(sidebar)
             .child(

@@ -915,7 +915,7 @@ impl MeetingInfo {
             });
             if let Err(error) = result {
                 cx.update(|cx| {
-                    let (error, _) = crate::i18n::service_error(&error, cx);
+                    let (error, _) = crate::i18n::action_error(&error, cx);
                     fail(
                         window,
                         TEMPLATE_FAILED,
@@ -1033,7 +1033,7 @@ impl MeetingInfo {
             });
             if let Some(error) = error {
                 cx.update(|cx| {
-                    let (error, _) = crate::i18n::service_error(&error, cx);
+                    let (error, _) = crate::i18n::action_error(&error, cx);
                     fail(
                         window,
                         ADD_FAILED,
@@ -1063,7 +1063,11 @@ impl MeetingInfo {
         cx.spawn(async move |_, cx| {
             if let Err(error) = async { reply?.receive().await }.await {
                 cx.update(|cx| {
-                    let (error, _) = crate::i18n::service_error(&error, cx);
+                    let (error, _) = crate::i18n::action_error_or(
+                        &error,
+                        "Something went wrong. Close and reopen these details, then try again.",
+                        cx,
+                    );
                     fail(
                         window,
                         REMOVE_FAILED,

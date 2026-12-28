@@ -229,9 +229,13 @@ impl NoteView {
                 .map_err(failure)
         });
         cx.spawn(async move |this, cx| {
-            if let Err(error) = async { reply?.receive().await }.await {
+            if async { reply?.receive().await }.await.is_err() {
                 let _ = this.update(cx, |this, cx| {
-                    this.message = format!("Template not recorded on the memo: {error}");
+                    this.report(crate::i18n::tf_resolved(
+                        "The template is in your note, but your summary may not use it. You can choose it again on the summary.",
+                        &[],
+                        cx,
+                    ));
                     cx.notify();
                 });
             }

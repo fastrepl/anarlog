@@ -67,6 +67,258 @@ async fn a_meeting_kind_refreshes_the_library_and_an_unknown_one_reads_as_none()
 }
 
 #[tokio::test]
+async fn an_unreadable_title_does_not_stop_the_notes_list_from_refreshing() {
+    let directory = tempfile::tempdir().unwrap();
+    let profile = Profile {
+        database: directory.path().join("damaged.sqlite"),
+    };
+    async fn execute(runtime: &RuntimeHandle, sql: &'static str) {
+        runtime
+            .submit(move |services| async move {
+                services.executor.execute(sql.into(), vec![]).await.unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+    async fn titles(runtime: &RuntimeHandle) -> Vec<String> {
+        runtime
+            .library(LibraryQuery::default(), CancellationToken::new())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+            .items
+            .iter()
+            .map(|item| item.title.to_string())
+            .collect()
+    }
+    async fn stored(runtime: &RuntimeHandle) -> Vec<u8> {
+        runtime
+            .submit(|services| async move {
+                Ok(
+                    sqlx::query_scalar("SELECT title FROM sessions WHERE id='damaged'")
+                        .fetch_one(services.db.pool())
+                        .await
+                        .unwrap(),
+                )
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+    }
+    let runtime = start(&profile).await;
+    execute(
+        &runtime,
+        "INSERT INTO sessions(id,title,created_at,updated_at) VALUES
+         ('damaged','Roadmap','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z'),
+         ('healthy','Before','2026-01-02T00:00:00Z','2026-01-02T00:00:00Z'),
+         ('deleted','Removed','2026-01-03T00:00:00Z','2026-01-03T00:00:00Z')",
+    )
+    .await;
+    let damaged = SessionId("damaged".into());
+    let opened = runtime
+        .open_session(damaged.clone(), CancellationToken::new())
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let open_note = runtime
+        .follow_query(
+            "SELECT title FROM sessions WHERE id='damaged'".into(),
+            vec![],
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let mut watch = runtime.watch_library().unwrap().receive().await.unwrap();
+    watch.snapshots.borrow_and_update();
+    for (sql, expected) in [
+        (
+            "UPDATE sessions SET title=CAST(x'526f61646d617020ff' AS TEXT), updated_at='2027-01-01T00:00:00Z' WHERE id='damaged'",
+            vec!["Removed", "Before", "Roadmap \u{fffd}"],
+        ),
+        (
+            "UPDATE sessions SET title='After' WHERE id='healthy'",
+            vec!["Removed", "After", "Roadmap \u{fffd}"],
+        ),
+        (
+            "UPDATE sessions SET deleted_at='2026-01-04T00:00:00Z' WHERE id='deleted'",
+            vec!["After", "Roadmap \u{fffd}"],
+        ),
+    ] {
+        execute(&runtime, sql).await;
+        tokio::time::timeout(std::time::Duration::from_secs(5), watch.snapshots.changed())
+            .await
+            .expect("the notes list was not told to refresh")
+            .unwrap();
+        watch.snapshots.borrow_and_update();
+        assert!(watch.errors.try_recv().is_err());
+        assert_eq!(titles(&runtime).await, expected);
+    }
+    assert!(matches!(
+        runtime
+            .rename_session(RenameSession {
+                base: opened.summary,
+                title: "Overwrite".into(),
+            })
+            .unwrap()
+            .receive()
+            .await,
+        Err(ServiceError::Conflict)
+    ));
+    assert!(
+        runtime
+            .open_session(damaged, CancellationToken::new())
+            .unwrap()
+            .receive()
+            .await
+            .is_err()
+    );
+    open_note.unsubscribe().await.unwrap();
+    watch.unsubscribe().await.unwrap();
+    runtime.shutdown().await.unwrap();
+
+    let runtime = start(&profile).await;
+    let watch = runtime.watch_library().unwrap().receive().await.unwrap();
+    assert_eq!(titles(&runtime).await, ["After", "Roadmap \u{fffd}"]);
+    assert_eq!(stored(&runtime).await, b"Roadmap \xff");
+    watch.unsubscribe().await.unwrap();
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_unreadable_body_or_tag_does_not_stop_the_notes_list_from_refreshing() {
+    const STORED: &str = "SELECT hex(body) AS bytes FROM session_documents WHERE session_id='body'
+         UNION ALL SELECT hex(name) FROM tags WHERE id='damaged'";
+    let directory = tempfile::tempdir().unwrap();
+    let profile = Profile {
+        database: directory.path().join("damaged.sqlite"),
+    };
+    async fn execute(runtime: &RuntimeHandle, sql: &'static str) -> Vec<serde_json::Value> {
+        runtime
+            .submit(move |services| async move {
+                Ok(services.executor.execute(sql.into(), vec![]).await.unwrap())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+    }
+    async fn rows(runtime: &RuntimeHandle) -> Vec<(String, String, bool)> {
+        runtime
+            .library(LibraryQuery::default(), CancellationToken::new())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+            .items
+            .iter()
+            .map(|item| {
+                (
+                    item.title.to_string(),
+                    item.tag_line.to_string(),
+                    item.has_content,
+                )
+            })
+            .collect()
+    }
+    let row = |title: &str, tags: &str, has_content| (title.into(), tags.into(), has_content);
+    let runtime = start(&profile).await;
+    for sql in [
+        "INSERT INTO sessions(id,title,created_at) VALUES
+         ('body','Body','2026-01-01T00:00:00Z'),
+         ('tag','Tag','2026-01-02T00:00:00Z'),
+         ('healthy','Before','2026-01-03T00:00:00Z')",
+        "INSERT INTO session_documents(id,session_id,body_format,body) VALUES
+         ('body','body','prosemirror_json','{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\"}]}')",
+        "INSERT INTO tags(id,name) VALUES ('damaged','launch'),('prep','prep')",
+        "INSERT INTO session_tags(id,session_id,tag_id) VALUES ('a','tag','damaged'),('b','tag','prep')",
+    ] {
+        execute(&runtime, sql).await;
+    }
+    let mut watch = runtime.watch_library().unwrap().receive().await.unwrap();
+    watch.snapshots.borrow_and_update();
+    assert_eq!(
+        rows(&runtime).await,
+        [
+            row("Before", "", false),
+            row("Tag", "#launch #prep", true),
+            row("Body", "", false),
+        ]
+    );
+    for (sql, healthy, tags) in [
+        (
+            "UPDATE session_documents SET body=CAST(x'7b2274797065223a22646f63222c2278223a22ff227d' AS TEXT)",
+            "Before",
+            "#launch #prep",
+        ),
+        (
+            "UPDATE tags SET name=CAST(x'6c61756e636820ff' AS TEXT) WHERE id='damaged'",
+            "Before",
+            "#launch \u{fffd} #prep",
+        ),
+        (
+            "UPDATE sessions SET title='After' WHERE id='healthy'",
+            "After",
+            "#launch \u{fffd} #prep",
+        ),
+    ] {
+        execute(&runtime, sql).await;
+        tokio::time::timeout(std::time::Duration::from_secs(5), watch.snapshots.changed())
+            .await
+            .expect("the notes list was not told to refresh")
+            .unwrap();
+        watch.snapshots.borrow_and_update();
+        assert!(watch.errors.try_recv().is_err());
+        assert_eq!(
+            rows(&runtime).await,
+            [
+                row(healthy, "", false),
+                row("Tag", tags, true),
+                row("Body", "", true),
+            ]
+        );
+    }
+    let stored = execute(&runtime, STORED).await;
+    for id in ["body", "tag"] {
+        assert!(
+            runtime
+                .open_session(SessionId(id.into()), CancellationToken::new())
+                .unwrap()
+                .receive()
+                .await
+                .is_err()
+        );
+    }
+    watch.unsubscribe().await.unwrap();
+    runtime.shutdown().await.unwrap();
+
+    let runtime = start(&profile).await;
+    assert_eq!(
+        rows(&runtime).await,
+        [
+            row("After", "", false),
+            row("Tag", "#launch \u{fffd} #prep", true),
+            row("Body", "", true),
+        ]
+    );
+    assert_eq!(execute(&runtime, STORED).await, stored);
+    assert_eq!(
+        stored,
+        [
+            json!({"bytes": "7B2274797065223A22646F63222C2278223A22FF227D"}),
+            json!({"bytes": "6C61756E636820FF"}),
+        ]
+    );
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn opening_the_library_clears_the_kinds_of_deleted_notes() {
     let directory = tempfile::tempdir().unwrap();
     let profile = Profile {

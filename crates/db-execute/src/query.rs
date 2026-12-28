@@ -9,7 +9,7 @@ pub async fn run_query(
     params: &[serde_json::Value],
 ) -> std::result::Result<Vec<serde_json::Value>, sqlx::Error> {
     let rows = fetch_rows(db, sql, params).await?;
-    Ok(rows.iter().map(row_to_json).collect())
+    rows.iter().map(row_to_json).collect()
 }
 
 pub async fn run_query_proxy(
@@ -30,11 +30,12 @@ pub async fn run_query_proxy(
         ProxyQueryMethod::Get => rows
             .first()
             .map(row_to_json_array)
-            .and_then(|value| value.as_array().cloned())
+            .transpose()?
             .unwrap_or_default(),
-        ProxyQueryMethod::All | ProxyQueryMethod::Values => {
-            rows.iter().map(row_to_json_array).collect()
-        }
+        ProxyQueryMethod::All | ProxyQueryMethod::Values => rows
+            .iter()
+            .map(|row| row_to_json_array(row).map(serde_json::Value::Array))
+            .collect::<std::result::Result<_, _>>()?,
         ProxyQueryMethod::Run => Vec::new(),
     };
 
@@ -83,52 +84,55 @@ async fn fetch_rows(
         .await
 }
 
-fn row_to_json(row: &sqlx::sqlite::SqliteRow) -> serde_json::Value {
+fn row_to_json(
+    row: &sqlx::sqlite::SqliteRow,
+) -> std::result::Result<serde_json::Value, sqlx::Error> {
     let mut map = serde_json::Map::new();
     for (index, column) in row.columns().iter().enumerate() {
-        let value = json_value_at(row, index);
+        let value = json_value_at(row, index)?;
         map.insert(column.name().to_string(), value);
     }
 
-    serde_json::Value::Object(map)
+    Ok(serde_json::Value::Object(map))
 }
 
-fn row_to_json_array(row: &sqlx::sqlite::SqliteRow) -> serde_json::Value {
-    serde_json::Value::Array(
-        row.columns()
-            .iter()
-            .enumerate()
-            .map(|(index, _)| json_value_at(row, index))
-            .collect(),
-    )
+fn row_to_json_array(
+    row: &sqlx::sqlite::SqliteRow,
+) -> std::result::Result<Vec<serde_json::Value>, sqlx::Error> {
+    (0..row.columns().len())
+        .map(|index| json_value_at(row, index))
+        .collect()
 }
 
-fn json_value_at(row: &sqlx::sqlite::SqliteRow, index: usize) -> serde_json::Value {
-    match row.try_get_raw(index) {
+fn json_value_at(
+    row: &sqlx::sqlite::SqliteRow,
+    index: usize,
+) -> std::result::Result<serde_json::Value, sqlx::Error> {
+    Ok(match row.try_get_raw(index) {
         Ok(raw) if !raw.is_null() => match raw.type_info().name() {
             "BOOLEAN" => row
-                .get::<Option<bool>, _>(index)
+                .try_get::<Option<bool>, _>(index)?
                 .map(serde_json::Value::from)
                 .unwrap_or(serde_json::Value::Null),
             "INTEGER" | "INT" => row
-                .get::<Option<i64>, _>(index)
+                .try_get::<Option<i64>, _>(index)?
                 .map(serde_json::Value::from)
                 .unwrap_or(serde_json::Value::Null),
             "REAL" => row
-                .get::<Option<f64>, _>(index)
+                .try_get::<Option<f64>, _>(index)?
                 .map(serde_json::Value::from)
                 .unwrap_or(serde_json::Value::Null),
             "BLOB" => row
-                .get::<Option<Vec<u8>>, _>(index)
+                .try_get::<Option<Vec<u8>>, _>(index)?
                 .map(serde_json::Value::from)
                 .unwrap_or(serde_json::Value::Null),
             _ => row
-                .get::<Option<String>, _>(index)
+                .try_get::<Option<String>, _>(index)?
                 .map(serde_json::Value::String)
                 .unwrap_or(serde_json::Value::Null),
         },
         _ => serde_json::Value::Null,
-    }
+    })
 }
 
 fn bind_params<'q>(

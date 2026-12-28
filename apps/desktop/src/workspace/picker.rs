@@ -9,6 +9,7 @@ use gpui::{
     ListAlignment, ListState, MouseButton, Pixels, Render, SharedString, Subscription, Task,
     TextRun, Window, div, list, prelude::*, px, svg,
 };
+use serde::Deserialize;
 use serde_json::json;
 
 use super::{
@@ -28,7 +29,7 @@ use crate::{
 };
 
 pub(super) const NOTES_QUERY: &str = "WITH base AS (
-    SELECT id, substr(title,1,4096) AS title, created_at, event_id, owner_user_id, locked,
+    SELECT id, CAST(substr(title,1,4096) AS BLOB) AS title, created_at, event_id, owner_user_id, locked,
         CASE WHEN json_valid(event_json) THEN event_json END AS saved,
         CASE WHEN event_id <> '' OR event_json <> '' THEN 1 ELSE 0 END AS has_event
     FROM sessions WHERE deleted_at IS NULL
@@ -86,7 +87,7 @@ SELECT kind, id, title, created_at, event_start, event_end, has_event, has_relat
             AS participants
     FROM local_sessions s
     UNION ALL
-    SELECT 'shared', c.share_id, substr(c.title,1,4096), c.published_at, 1,
+    SELECT 'shared', c.share_id, CAST(substr(c.title,1,4096) AS BLOB), c.published_at, 1,
         '', '', '', 0, 1, '', '', ''
     FROM shared_session_cache c WHERE c.viewer_user_id = ?1
         AND NOT (c.manage_access = 1 AND EXISTS(
@@ -264,7 +265,7 @@ impl NotePicker {
                             );
                         !super::timeline::is_empty_past_session_fields(
                             super::timeline::SessionActivity {
-                                title: row["title"].as_str().unwrap_or_default(),
+                                title: &display_title(row),
                                 created_at: row["created_at"].as_str().unwrap_or_default(),
                                 event_start: row["event_start"].as_str().unwrap_or_default(),
                                 event_end: row["event_end"].as_str().unwrap_or_default(),
@@ -518,7 +519,7 @@ impl NotePicker {
                                 .line_height(px(16.))
                                 .font(heading_font())
                                 .text_color(muted)
-                                .children(tracked(&heading.text.to_uppercase(), 12., window)),
+                                .children(tracked(&heading.to_uppercase(), 12., window)),
                         )
                         .into_any_element();
                 }
@@ -637,9 +638,14 @@ pub(super) fn note(row: &serde_json::Value) -> Note {
         } else {
             Route::Session(SessionId(id.into()))
         },
-        title: row["title"].as_str().unwrap_or_default().into(),
+        title: display_title(row).into(),
         participants: search::participant_words(row["participants"].as_str().unwrap_or_default()),
     }
+}
+
+fn display_title(row: &serde_json::Value) -> String {
+    let stored = Vec::<u8>::deserialize(&row["title"]).unwrap_or_default();
+    String::from_utf8_lossy(&stored).into_owned()
 }
 
 pub(super) fn entity(row: &serde_json::Value) -> search::Entity {
@@ -925,7 +931,127 @@ impl Render for NotePicker {
 
 #[cfg(test)]
 mod tests {
-    use super::tracking_units;
+    use desktop_runtime::{RuntimeHandle, SessionId};
+    use futures::executor::block_on;
+    use gpui::{Entity, VisualTestContext};
+
+    use super::{NotePicker, Route, Row, failure, tracking_units};
+    use crate::workspace::shell::tests::{settle, shortcut_workspace};
+
+    #[gpui::test]
+    fn an_unreadable_title_does_not_empty_or_freeze_note_search(cx: &mut gpui::TestAppContext) {
+        fn execute(runtime: &RuntimeHandle, sql: &'static str) {
+            let reply = runtime
+                .submit(move |services| async move {
+                    sqlx::raw_sql(sql)
+                        .execute(services.db.pool())
+                        .await
+                        .map(|_| ())
+                        .map_err(failure)
+                })
+                .unwrap();
+            block_on(reply.receive()).unwrap();
+        }
+        fn stored(runtime: &RuntimeHandle) -> Vec<Vec<u8>> {
+            let reply = runtime
+                .submit(|services| async move {
+                    sqlx::query_scalar(
+                        "SELECT CAST(title AS BLOB) FROM sessions WHERE id IN ('damaged','locked')
+                         UNION ALL SELECT CAST(title AS BLOB) FROM shared_session_cache",
+                    )
+                    .fetch_all(services.db.pool())
+                    .await
+                    .map_err(failure)
+                })
+                .unwrap();
+            block_on(reply.receive()).unwrap()
+        }
+        fn load(picker: &Entity<NotePicker>, expected: &[&str], cx: &mut VisualTestContext) {
+            picker.update(cx, |picker, cx| {
+                picker.viewer = Some("viewer".into());
+                picker.load(cx);
+            });
+            settle(cx, |cx| {
+                picker.read_with(cx, |picker, _| {
+                    let titles = picker.notes.iter().map(|note| &*note.title);
+                    titles.eq(expected.iter().copied())
+                })
+            });
+        }
+        fn search(
+            picker: &Entity<NotePicker>,
+            query: &str,
+            cx: &mut VisualTestContext,
+        ) -> Vec<(Route, String)> {
+            picker.update(cx, |picker, cx| {
+                picker
+                    .input
+                    .update(cx, |input, cx| input.set_text(query.into(), cx));
+                picker.refilter(false, cx);
+                picker
+                    .rows
+                    .iter()
+                    .filter_map(|row| match row {
+                        Row::Note { note, .. } => {
+                            Some((note.route.clone(), note.title.to_string()))
+                        }
+                        _ => None,
+                    })
+                    .collect()
+            })
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, _, window) = shortcut_workspace(cx, directory.path());
+        let picker = workspace.read_with(window, |workspace, _| workspace.picker.clone());
+        execute(
+            &runtime,
+            "INSERT INTO sessions(id,title,created_at,locked) VALUES
+             ('healthy','Budget review','2026-01-05T00:00:00Z',0),
+             ('damaged','Roadmap','2026-01-04T00:00:00Z',0),
+             ('locked','Salary','2026-01-03T00:00:00Z',1),
+             ('blank','','2026-01-02T00:00:00Z',0);
+             INSERT INTO shared_session_cache(share_id,viewer_user_id,workspace_id,session_id,content_revision,access_version,published_at,title,manage_access)
+             VALUES ('share','viewer','workspace','remote',1,1,'2026-01-01T00:00:00Z','Launch',0)",
+        );
+        load(
+            &picker,
+            &["Budget review", "Roadmap", "Salary", "Launch"],
+            window,
+        );
+
+        execute(
+            &runtime,
+            "UPDATE sessions SET title=CAST(CAST(title AS BLOB) || x'20ff' AS TEXT) WHERE id IN ('damaged','locked');
+             UPDATE shared_session_cache SET title=CAST(CAST(title AS BLOB) || x'20ff' AS TEXT);
+             UPDATE sessions SET title='Budget 예산' WHERE id='healthy'",
+        );
+        let damaged = [&b"Roadmap \xff"[..], b"Salary \xff", b"Launch \xff"];
+        assert_eq!(stored(&runtime), damaged);
+        let refreshed = [
+            "Budget 예산",
+            "Roadmap \u{fffd}",
+            "Salary \u{fffd}",
+            "Launch \u{fffd}",
+        ];
+        load(&picker, &refreshed, window);
+        block_on(runtime.shutdown()).unwrap();
+
+        let (runtime, workspace, _, window) = shortcut_workspace(cx, directory.path());
+        let picker = workspace.read_with(window, |workspace, _| workspace.picker.clone());
+        load(&picker, &refreshed, window);
+        for (query, id, title) in [
+            ("예산", "healthy", "Budget 예산"),
+            ("roadmap", "damaged", "Roadmap \u{fffd}"),
+        ] {
+            assert_eq!(
+                search(&picker, query, window),
+                [(Route::Session(SessionId(id.into())), title.to_owned())]
+            );
+        }
+        assert_eq!(stored(&runtime), damaged);
+        block_on(runtime.shutdown()).unwrap();
+    }
 
     #[test]
     fn tracking_keeps_scripts_the_heading_font_breaks_whole() {

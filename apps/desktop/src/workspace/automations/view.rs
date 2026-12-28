@@ -798,8 +798,10 @@ impl AutomationsView {
     }
 
     fn visible_items(&self, search: &str, cx: &gpui::App) -> Vec<Selection> {
-        let query = search.trim().to_lowercase();
+        let search = search.trim();
+        let query = search.to_lowercase();
         let matches = |text: &str| query.is_empty() || text.to_lowercase().contains(&query);
+        let locale = crate::i18n::current_locale(cx);
         let with_workflow = self
             .settings
             .workflows
@@ -809,10 +811,10 @@ impl AutomationsView {
         STARTERS
             .iter()
             .filter(|starter| {
-                matches(starter.title)
-                    || matches(crate::i18n::t(starter.title, cx))
-                    || matches(starter.description)
-                    || matches(crate::i18n::t(starter.description, cx))
+                [starter.title, starter.description]
+                    .into_iter()
+                    .flat_map(|text| [text, crate::i18n::t(text, cx)])
+                    .any(|text| crate::i18n::label_contains(text, search, locale))
             })
             .map(|starter| Selection::Starter(starter.id))
             .chain(

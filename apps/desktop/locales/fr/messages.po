@@ -7595,6 +7595,98 @@ msgid "Could not update templates: {error}"
 msgstr "Impossible de mettre à jour les modèles : {error}"
 
 #: src/workspace/open_note.rs
+msgid "The note was changed or deleted, so the title wasn't saved. {restore} will replace what you typed with the saved title."
+msgstr "La note a été modifiée ou supprimée : le titre n'a donc pas été enregistré. « {restore} » remplacera ce que vous avez saisi par le titre enregistré."
+
+#: src/workspace/open_note.rs
+msgid "Couldn't load the saved title. {restore} will replace what you typed with the saved title."
+msgstr "Impossible de charger le titre enregistré. « {restore} » remplacera ce que vous avez saisi par le titre enregistré."
+
+#: src/workspace/open_note.rs
+msgid "Title not saved: {error}"
+msgstr "Titre non enregistré : {error}"
+
+#: src/i18n.rs
+msgid "Something went wrong. Try again."
+msgstr "Une erreur s'est produite. Réessayez."
+
+#: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Une erreur s'est produite. Redémarrez Anarlog pour réessayer."
+
+#: src/i18n.rs
+msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
+msgstr "Une erreur s'est produite. Copiez le texte non enregistré, puis redémarrez Anarlog."
+
+#: src/i18n.rs
+msgid "Something was changed or deleted in the meantime. Check it, then try again."
+msgstr "Quelque chose a été modifié ou supprimé entre-temps. Vérifiez, puis réessayez."
+
+#: src/i18n.rs
+msgid "Your disk is full. Free up some space, then try again."
+msgstr "Votre disque est plein. Libérez de l'espace, puis réessayez."
+
+#: src/i18n.rs
+msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
+msgstr "Anarlog ne peut pas utiliser son dossier de données. Vérifiez les autorisations du dossier, puis réessayez."
+
+#: src/workspace/open_note/versions.rs
+msgid "This version of Anarlog can't read it. Updating Anarlog may help."
+msgstr "Cette version d'Anarlog ne peut pas la lire. Mettre à jour Anarlog peut aider."
+
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "Cette note n'a pas de dossier sur cet appareil."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "Ce que vous avez saisi n'est pas encore enregistré. Copiez-le avant de fermer Anarlog."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Une erreur s'est produite. Fermez ces détails, rouvrez-les, puis réessayez."
+
+#: src/workspace/open_note/memo.rs
+msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
+msgstr "Le modèle est dans votre note, mais votre résumé ne l'utilisera peut-être pas. Vous pouvez le choisir de nouveau dans le résumé."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "Impossible d'ouvrir vos notes : {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "Une autre copie d'Anarlog utilise vos notes. Fermez-la, puis rouvrez Anarlog."
+
+#: src/workspace/open_note.rs
+msgid "Could not remove the summary: {error}"
+msgstr "Impossible de supprimer le résumé : {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not show the other version: {error}"
+msgstr "Impossible d'afficher l'autre version : {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not resolve the conflict: {error}"
+msgstr "Impossible de résoudre le conflit : {error}"
+
+#: src/i18n.rs
+msgid "Document is read-only"
+msgstr "Le document est en lecture seule"
+
+#: src/i18n.rs
+msgid "Finish composition before restoring."
+msgstr "Terminez la saisie en cours avant de restaurer."
+
+#: src/i18n.rs
+msgid "The note changed while restoring. Try again."
+msgstr "La note a changé pendant la restauration. Réessayez."
+
+#: src/i18n.rs
+msgid "The note is still loading."
+msgstr "La note est encore en cours de chargement."
+
+#: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Impossible de charger les derniers détails de la note. Rouvrez cette note pour réessayer."
 
@@ -9221,6 +9313,10 @@ msgstr "Format du résumé automatique"
 #: src/workspace/templates_view.rs
 msgid "Choose template icon"
 msgstr "Choisir l'icône du modèle"
+
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Choisir l'icône du dossier"
 
 #: src/workspace/templates_view.rs
 msgid "Favorite template"

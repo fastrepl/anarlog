@@ -175,6 +175,13 @@ pub(super) enum SyncState {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FirstStore {
+    Missing,
+    Seen,
+    Settled,
+}
+
 #[derive(Clone, Debug)]
 pub(super) enum DocumentLifecycle {
     Loading {
@@ -241,6 +248,7 @@ pub struct EditorPane {
     pub(super) caret: Entity<Caret>,
     pub(super) journal: Option<SaveJournal>,
     pub(super) lifecycle: DocumentLifecycle,
+    first_store: FirstStore,
     pub(super) message: String,
     pub(super) list: ListState,
     list_count: usize,
@@ -276,7 +284,7 @@ pub struct EditorPane {
     clipboard_generation: u64,
     pub(super) external_generation: u64,
     in_flight_external_reload: Option<ExternalRevision>,
-    watch_cancel: CancellationToken,
+    pub(super) watch_cancel: CancellationToken,
     pub(super) link_input: Option<LinkEditor>,
     attachment_service: Option<super::AttachmentService>,
     pub(super) attachment_epoch: u64,
@@ -547,6 +555,7 @@ impl EditorPane {
             brief_preview_base_model: None,
             journal: None,
             lifecycle: DocumentLifecycle::Loaded(SyncState::Clean),
+            first_store: FirstStore::Settled,
             message: String::new(),
             list,
             list_count,
@@ -904,6 +913,11 @@ impl EditorPane {
         })
         .detach();
         let tracks_share_revisions = title.is_some();
+        let first_store = if init.document.awaits_first_store() {
+            FirstStore::Missing
+        } else {
+            FirstStore::Settled
+        };
         Self {
             context,
             init,
@@ -919,6 +933,7 @@ impl EditorPane {
                 pending_watch: None,
                 watch_error: None,
             },
+            first_store,
             message: String::new(),
             list: ListState::new(0, ListAlignment::Top, px(400.)),
             list_count: 0,
@@ -1944,7 +1959,7 @@ impl EditorPane {
         }
     }
 
-    pub(super) fn shows_retry_save(&self) -> bool {
+    pub(crate) fn shows_retry_save(&self) -> bool {
         matches!(
             self.lifecycle,
             DocumentLifecycle::Loaded(
@@ -2055,10 +2070,15 @@ impl EditorPane {
         }
         match result {
             Ok(DocumentWatchEvent::Present(snapshot)) => {
+                if self.first_store == FirstStore::Missing {
+                    self.first_store = FirstStore::Seen;
+                    self.resend_first_draft(cx);
+                }
                 self.apply_external_revision(snapshot, window, cx)
             }
             Ok(DocumentWatchEvent::Absent { observed_seq })
-                if self.init.document.is_unsaved() && !self.journal_saved_before(observed_seq) => {}
+                if (self.init.document.is_unsaved() || self.first_store == FirstStore::Missing)
+                    && !self.journal_saved_before(observed_seq) => {}
             Ok(DocumentWatchEvent::Absent { observed_seq }) => {
                 self.mark_remotely_deleted(observed_seq, cx)
             }
@@ -2078,6 +2098,25 @@ impl EditorPane {
                 }
             },
         }
+    }
+
+    fn resend_first_draft(&mut self, cx: &mut Context<Self>) -> bool {
+        match self.lifecycle {
+            DocumentLifecycle::Loaded(SyncState::SaveError { .. }) => {}
+            DocumentLifecycle::Loaded(SyncState::SaveConflict { .. })
+                if self
+                    .journal
+                    .as_ref()
+                    .is_some_and(SaveJournal::reopen_conflict_for_retry) =>
+            {
+                self.next_external_generation();
+                self.enter(SyncState::SaveError { external: None });
+            }
+            _ => return false,
+        }
+        self.first_store = FirstStore::Settled;
+        self.retry_save(cx);
+        true
     }
 
     fn mark_remotely_deleted(&mut self, observed_seq: Option<u64>, cx: &mut Context<Self>) {
@@ -2127,6 +2166,7 @@ impl EditorPane {
     pub(super) fn handle_save_event(&mut self, event: SaveEvent, cx: &mut Context<Self>) {
         match event {
             SaveEvent::Saved { revision, snapshot } => {
+                self.first_store = FirstStore::Settled;
                 let newer_same_content = self
                     .current_external()
                     .filter(|ext| {
@@ -2264,9 +2304,13 @@ impl EditorPane {
                         self.enter(SyncState::SaveError {
                             external: existing_external,
                         });
-                        self.message = format!(
-                            "Unsaved changes: {error} Draft retained; retry or resolve the external revision."
-                        );
+                        self.message = if self.first_store == FirstStore::Missing {
+                            crate::i18n::unsaved_text_error(&error, cx)
+                        } else {
+                            format!(
+                                "Unsaved changes: {error} Draft retained; retry or resolve the external revision."
+                            )
+                        };
                     }
                 }
                 cx.emit(EditorEvent::SaveFailed {
@@ -2274,6 +2318,16 @@ impl EditorPane {
                     error,
                 });
             }
+        }
+    }
+
+    pub(crate) fn flush_error(&self, error: ServiceError, cx: &gpui::App) -> ServiceError {
+        if self.first_store == FirstStore::Missing
+            && !self.model.as_ref().is_some_and(|model| model.composing())
+        {
+            ServiceError::Failed(crate::i18n::unsaved_text_error(&error, cx).into())
+        } else {
+            error
         }
     }
 
@@ -4993,6 +5047,9 @@ impl EditorPane {
                     return;
                 }
                 match result {
+                    Ok(DocumentWatchEvent::Present(_))
+                        if this.first_store != FirstStore::Settled
+                            && this.resend_first_draft(cx) => {}
                     Ok(DocumentWatchEvent::Present(snapshot)) => {
                         this.enter(SyncState::SaveConflict {
                             generation,
@@ -5002,6 +5059,17 @@ impl EditorPane {
                             }),
                         });
                         this.message.clear();
+                    }
+                    Ok(DocumentWatchEvent::Absent { .. })
+                        if this.first_store == FirstStore::Missing
+                            && this
+                                .journal
+                                .as_ref()
+                                .is_some_and(SaveJournal::reopen_conflict_for_retry) =>
+                    {
+                        this.enter(SyncState::SaveError { external: None });
+                        this.message =
+                            crate::i18n::unsaved_text_error(&ServiceError::Conflict, cx);
                     }
                     Ok(DocumentWatchEvent::Absent { observed_seq }) => {
                         if this.init.document.is_unsaved()

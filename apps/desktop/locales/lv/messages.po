@@ -7368,6 +7368,10 @@ msgstr "Automātiskā kopsavilkuma formāts"
 msgid "Choose template icon"
 msgstr "Izvēlēties veidnes ikonu"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Izvēlēties mapes ikonu"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Pievienot veidni izlasei"
@@ -9221,6 +9225,98 @@ msgstr "Neizdevās atjaunināt noklusējuma veidni: {error}"
 
 msgid "Could not update templates: {error}"
 msgstr "Neizdevās atjaunināt veidnes: {error}"
+
+#: src/workspace/open_note.rs
+msgid "The note was changed or deleted, so the title wasn't saved. {restore} will replace what you typed with the saved title."
+msgstr "Piezīme tika mainīta vai izdzēsta, tāpēc nosaukums nav saglabāts. “{restore}” aizstās jūsu ierakstīto ar saglabāto nosaukumu."
+
+#: src/workspace/open_note.rs
+msgid "Couldn't load the saved title. {restore} will replace what you typed with the saved title."
+msgstr "Neizdevās ielādēt saglabāto nosaukumu. “{restore}” aizstās jūsu ierakstīto ar saglabāto nosaukumu."
+
+#: src/workspace/open_note.rs
+msgid "Title not saved: {error}"
+msgstr "Nosaukums nav saglabāts: {error}"
+
+#: src/i18n.rs
+msgid "Something went wrong. Try again."
+msgstr "Radās kļūda. Mēģiniet vēlreiz."
+
+#: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Radās kļūda. Lai mēģinātu vēlreiz, restartējiet Anarlog."
+
+#: src/i18n.rs
+msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
+msgstr "Radās kļūda. Nokopējiet nesaglabāto tekstu un pēc tam restartējiet Anarlog."
+
+#: src/i18n.rs
+msgid "Something was changed or deleted in the meantime. Check it, then try again."
+msgstr "Pa to laiku kaut kas tika mainīts vai izdzēsts. Pārbaudiet un mēģiniet vēlreiz."
+
+#: src/i18n.rs
+msgid "Your disk is full. Free up some space, then try again."
+msgstr "Disks ir pilns. Atbrīvojiet vietu un mēģiniet vēlreiz."
+
+#: src/i18n.rs
+msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
+msgstr "Anarlog nevar izmantot savu datu mapi. Pārbaudiet mapes atļaujas un mēģiniet vēlreiz."
+
+#: src/workspace/open_note/versions.rs
+msgid "This version of Anarlog can't read it. Updating Anarlog may help."
+msgstr "Šī Anarlog versija nevar to nolasīt. Var palīdzēt Anarlog atjaunināšana."
+
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "Šai piezīmei šajā ierīcē nav mapes."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "Jūsu ierakstītais vēl nav saglabāts. Nokopējiet to, pirms aizverat Anarlog."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Radās kļūda. Aizveriet šo informāciju, atveriet to no jauna un mēģiniet vēlreiz."
+
+#: src/workspace/open_note/memo.rs
+msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
+msgstr "Veidne ir jūsu piezīmē, bet kopsavilkumā tā, iespējams, netiks izmantota. Kopsavilkumā varat to izvēlēties vēlreiz."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "Neizdevās atvērt jūsu piezīmes: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "Jūsu piezīmes izmanto cita Anarlog kopija. Aizveriet to un atveriet Anarlog no jauna."
+
+#: src/workspace/open_note.rs
+msgid "Could not remove the summary: {error}"
+msgstr "Neizdevās noņemt kopsavilkumu: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not show the other version: {error}"
+msgstr "Neizdevās parādīt otru versiju: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not resolve the conflict: {error}"
+msgstr "Neizdevās atrisināt konfliktu: {error}"
+
+#: src/i18n.rs
+msgid "Document is read-only"
+msgstr "Dokuments ir tikai lasāms"
+
+#: src/i18n.rs
+msgid "Finish composition before restoring."
+msgstr "Pirms atjaunošanas pabeidziet rakstzīmju ievadi."
+
+#: src/i18n.rs
+msgid "The note changed while restoring. Try again."
+msgstr "Atjaunošanas laikā piezīme mainījās. Mēģiniet vēlreiz."
+
+#: src/i18n.rs
+msgid "The note is still loading."
+msgstr "Piezīme vēl tiek ielādēta."
 
 #: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
