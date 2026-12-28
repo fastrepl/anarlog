@@ -522,7 +522,7 @@ impl MenuFocus {
         cx: &mut Context<T>,
     ) -> Option<MenuCommand> {
         let command = match event.keystroke.key.as_str() {
-            "tab" => return Some(MenuCommand::Dismiss),
+            "tab" => Some(MenuCommand::Dismiss),
             _ if event.keystroke.modifiers.modified() => return None,
             "escape" => Some(MenuCommand::Dismiss),
             key @ ("up" | "down") => {
