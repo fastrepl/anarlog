@@ -732,9 +732,14 @@ struct Replacement {
 
 #[derive(Clone, PartialEq, Eq)]
 struct Original {
-    transcripts: Vec<String>,
     words: u64,
-    content: u64,
+    names: u64,
+}
+
+struct Stored {
+    original: Original,
+    transcripts: Vec<BatchRefinementSource>,
+    readable: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -930,24 +935,87 @@ fn content_hash(content: &impl std::hash::Hash) -> u64 {
     hasher.finish()
 }
 
-impl Original {
-    fn read(previous: &[BatchRefinementSource], content: u64) -> Self {
-        let words: Vec<_> = previous
+impl Stored {
+    fn read(rows: Vec<anlg_db_app::BatchTranscriptRow>) -> Self {
+        let unreadable: Vec<_> = rows
             .iter()
-            .flat_map(|source| &source.words)
-            .map(|word| {
+            .filter(|row| !names_readable(row))
+            .map(|row| {
                 (
-                    word.text.as_deref().map(str::trim),
-                    word.start_ms.map(f64::to_bits),
-                    word.end_ms.map(f64::to_bits),
-                    word.channel.map(f64::to_bits),
+                    row.words_json.clone(),
+                    row.speaker_hints_json.clone(),
+                    row.pending_delta_jsons.clone(),
                 )
             })
             .collect();
+        let transcripts: Vec<_> = rows
+            .into_iter()
+            .map(|row| {
+                let (words, hints) = anlg_transcript::normalize_stored_transcript(
+                    &row.id,
+                    serde_json::from_str(&row.words_json).unwrap_or_default(),
+                    anlg_transcript::parse_stored_speaker_hints(&row.speaker_hints_json),
+                );
+                let deltas: Vec<StoredLiveTranscriptDelta> = row
+                    .pending_delta_jsons
+                    .iter()
+                    .filter_map(|delta| serde_json::from_str(delta).ok())
+                    .collect();
+                let (mut words, mut speaker_hints) =
+                    anlg_transcript::materialize_live_transcript(words, hints, &deltas);
+                anlg_transcript::normalize_legacy_batch_channels(
+                    &row.source,
+                    &row.provider,
+                    &mut words,
+                    &mut speaker_hints,
+                );
+                BatchRefinementSource {
+                    id: row.id,
+                    started_at: row.started_at_ms as f64,
+                    words,
+                    speaker_hints,
+                }
+            })
+            .collect();
+        let number = |value: Option<f64>| (value.unwrap_or_default() + 0.).to_bits();
+        let words: Vec<_> = transcripts
+            .iter()
+            .map(|source| {
+                let mut words: Vec<_> = source.words.iter().collect();
+                words.sort_by(|a, b| {
+                    let start = |word: &StoredTranscriptWord| word.start_ms.unwrap_or_default();
+                    start(a).total_cmp(&start(b))
+                });
+                let words: Vec<_> = words
+                    .into_iter()
+                    .map(|word| {
+                        let text = word.text.as_deref().unwrap_or_default();
+                        (
+                            text.split_whitespace().collect::<Vec<_>>(),
+                            number(word.start_ms),
+                            number(word.end_ms),
+                            number(word.channel),
+                        )
+                    })
+                    .collect();
+                (&source.id, number(Some(source.started_at)), words)
+            })
+            .collect();
+        let names: Vec<_> = transcripts
+            .iter()
+            .flat_map(|source| &source.speaker_hints)
+            .map(|hint| {
+                let value = hint.value.to_string();
+                (&hint.id, &hint.word_id, &hint.hint_type, value)
+            })
+            .collect();
         Self {
-            transcripts: previous.iter().map(|source| source.id.clone()).collect(),
-            words: content_hash(&words),
-            content,
+            original: Original {
+                words: content_hash(&(words, &unreadable)),
+                names: content_hash(&names),
+            },
+            readable: unreadable.is_empty(),
+            transcripts,
         }
     }
 }
@@ -956,11 +1024,14 @@ fn names_readable(row: &anlg_db_app::BatchTranscriptRow) -> bool {
     let hints = serde_json::from_str::<Vec<Value>>(&row.speaker_hints_json);
     hints.is_ok_and(|hints| {
         hints.len() == anlg_transcript::parse_stored_speaker_hints(&row.speaker_hints_json).len()
-    }) && serde_json::from_str::<Vec<Value>>(&row.words_json).is_ok()
-        && row
-            .pending_delta_jsons
-            .iter()
-            .all(|delta| serde_json::from_str::<StoredLiveTranscriptDelta>(delta).is_ok())
+    }) && serde_json::from_str::<Vec<Value>>(&row.words_json).is_ok_and(|stored| {
+        let count = stored.len();
+        let (words, _) = anlg_transcript::normalize_stored_transcript(&row.id, stored, Vec::new());
+        words.len() == count
+    }) && row
+        .pending_delta_jsons
+        .iter()
+        .all(|delta| serde_json::from_str::<StoredLiveTranscriptDelta>(delta).is_ok())
 }
 
 async fn save_whole_session(
@@ -974,50 +1045,13 @@ async fn save_whole_session(
     let rows = anlg_db_app::load_session_batch_transcripts(&mut transaction, &session)
         .await
         .map_err(failure)?;
-    let content: Vec<_> = rows
-        .iter()
-        .map(|row| {
-            (
-                &row.words_json,
-                &row.speaker_hints_json,
-                &row.pending_delta_jsons,
-            )
-        })
-        .collect();
-    let content = content_hash(&content);
-    let readable = rows.iter().all(names_readable);
-    let previous: Vec<_> = rows
-        .into_iter()
-        .map(|row| {
-            let (words, hints) = anlg_transcript::normalize_stored_transcript(
-                &row.id,
-                serde_json::from_str(&row.words_json).unwrap_or_default(),
-                anlg_transcript::parse_stored_speaker_hints(&row.speaker_hints_json),
-            );
-            let deltas: Vec<StoredLiveTranscriptDelta> = row
-                .pending_delta_jsons
-                .iter()
-                .filter_map(|delta| serde_json::from_str(delta).ok())
-                .collect();
-            let (mut words, mut speaker_hints) =
-                anlg_transcript::materialize_live_transcript(words, hints, &deltas);
-            anlg_transcript::normalize_legacy_batch_channels(
-                &row.source,
-                &row.provider,
-                &mut words,
-                &mut speaker_hints,
-            );
-            BatchRefinementSource {
-                id: row.id,
-                started_at: row.started_at_ms as f64,
-                words,
-                speaker_hints,
-            }
-        })
-        .collect();
-    let original = Original::read(&previous, content);
+    let Stored {
+        original,
+        transcripts: previous,
+        readable,
+    } = Stored::read(rows);
     if let Names::CarryAndLoseUnmatched(confirmed) = &names
-        && (&confirmed.transcripts, confirmed.words) != (&original.transcripts, original.words)
+        && confirmed.words != original.words
     {
         transaction.rollback().await.map_err(failure)?;
         return Ok(Some(Replaced::OriginalChanged));

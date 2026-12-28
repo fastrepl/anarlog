@@ -1,4 +1,6 @@
-use gpui::{AnyElement, Context, FocusHandle, KeyDownEvent, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, ClickEvent, Context, FocusHandle, KeyDownEvent, Window, div, prelude::*, px,
+};
 
 use super::{NoteView, Theme, Uploads};
 use crate::{
@@ -196,8 +198,10 @@ impl NoteView {
                         Button::new("unmatched-names-replace", ButtonVariant::Outline, &colors)
                             .label(i18n::t("Replace original", cx))
                             .track_focus(&dialog.replace)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.replace_original_transcript(window, cx)
+                            .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                                if event.click_count() == 1 {
+                                    this.replace_original_transcript(window, cx)
+                                }
                             })),
                     ),
             );
@@ -433,6 +437,40 @@ mod tests {
                 },
             });
             futures::executor::block_on(named.unwrap().receive()).unwrap();
+        }
+
+        fn click_replace(&self, click_count: usize) {
+            let tree = self.window.draw_tree();
+            let button = tree.find(Role::Button, "Replace original");
+            let bounds = button.raw().bounds().unwrap();
+            self.window.update_view(|_, window, cx| {
+                let scale = window.scale_factor();
+                let position = gpui::point(
+                    px((bounds.x0 + bounds.x1) as f32 / 2. / scale),
+                    px((bounds.y0 + bounds.y1) as f32 / 2. / scale),
+                );
+                cx.spawn_in(window, async move |_, cx| {
+                    let _ = cx.update(|window, cx| {
+                        window.dispatch_event(
+                            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                                position,
+                                click_count,
+                                ..Default::default()
+                            }),
+                            cx,
+                        );
+                        window.dispatch_event(
+                            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                                position,
+                                click_count,
+                                ..Default::default()
+                            }),
+                            cx,
+                        );
+                    });
+                })
+                .detach();
+            });
         }
 
         fn replace_twice(&self) {
@@ -763,6 +801,61 @@ mod tests {
             assert_eq!(recording.sent(), 1);
             recording.close();
         }
+    }
+
+    #[test]
+    fn saving_a_line_unchanged_while_the_question_is_open_does_not_ask_again() {
+        let recording = Recording::new(&[voice("ben", 1)]);
+        recording.hears(without_ben);
+        recording.retranscribe();
+        block_until("the question", || recording.asks());
+
+        recording.edit("hello");
+        recording.replace_twice();
+        assert!(recording.saved());
+        assert_eq!(recording.sent(), 1);
+        recording.close();
+    }
+
+    #[test]
+    fn replacing_never_overwrites_a_change_the_app_cannot_read() {
+        let recording = Recording::new(&[voice("ana", 0)]);
+        recording.sql(
+            "UPDATE transcripts SET words_json = json_insert(words_json, '$[#]', json(?)) WHERE id = 'old'",
+            vec![json!(r#"{"id":"odd","text":7}"#)],
+        );
+        recording.retranscribe();
+        block_until("the question", || recording.asks());
+
+        recording.sql(
+            "UPDATE transcripts SET words_json = json_replace(words_json, '$[#-1].text', ?) WHERE id = 'old'",
+            vec![json!(8)],
+        );
+        let changed = recording.transcripts();
+        recording.replace_twice();
+        assert_eq!(recording.transcripts(), changed);
+        assert_eq!(recording.sent(), 1);
+        recording.close();
+    }
+
+    #[test]
+    fn a_double_click_never_answers_a_question_that_just_changed() {
+        let recording = Recording::new(&[voice("ana", 0), voice("ben", 1)]);
+        recording.hears(without_ben);
+        recording.retranscribe();
+        block_until("the question", || recording.asks());
+
+        recording.name("ben", 1);
+        let renamed = recording.transcripts();
+        for click_count in [1, 2] {
+            recording.click_replace(click_count);
+            block_until("the decision", || recording.asks());
+        }
+        assert_eq!(recording.transcripts(), renamed);
+        recording.click_replace(1);
+        block_until("the new transcript", || recording.saved());
+        assert_eq!(recording.sent(), 1);
+        recording.close();
     }
 
     #[test]
