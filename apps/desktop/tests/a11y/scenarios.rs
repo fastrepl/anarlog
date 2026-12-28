@@ -8118,6 +8118,119 @@ fn save_warnings_beside_a_draft_are_read_without_repeating_alerts_or_database_te
     recovered(&app, not_loaded);
 }
 
+fn announced_as_new(app: &Harness, text: &str, seen: &mut Vec<gpui::accesskit::NodeId>) {
+    let id = app.until("a notice with an ID not seen before", |tree| {
+        let notices = tree.root().items(Role::Status);
+        let notice = notices.into_iter().find(|item| item.label() == text)?;
+        assert_eq!(notice.raw().live(), Some(gpui::accesskit::Live::Polite));
+        (!seen.contains(&notice.id)).then_some(notice.id)
+    });
+    seen.push(id);
+}
+
+#[test]
+fn each_save_conflict_in_a_note_is_announced_once() {
+    const NOTICE: &str = "This note was changed somewhere else while you were editing. Your edits are not saved yet.";
+    const ELSEWHERE: &str = "DROP TRIGGER IF EXISTS hold_text;
+         UPDATE session_documents
+         SET body = json_set(body, '$.content[0].content[0].text', 'Elsewhere ' || hex(randomblob(4))),
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', max(updated_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), '+0.001 seconds')
+         WHERE id IN ('s-hiring', 's-pricing', 's-critique-summary');";
+    let app = Harness::start();
+    run_sql(
+        &app,
+        r#"INSERT INTO session_documents (id, session_id, kind, body_format, body)
+           SELECT id, id, 'note', 'prosemirror_json',
+             '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Mine"}]}]}'
+           FROM sessions WHERE id IN ('s-hiring', 's-pricing');"#,
+    );
+    let notices = || {
+        app.tree()
+            .root()
+            .items(Role::Status)
+            .into_iter()
+            .filter(|item| item.label() == NOTICE)
+            .map(|item| item.id)
+            .collect::<Vec<_>>()
+    };
+
+    let open = |session: &str| app.open(Route::Session(SessionId(session.into())));
+    let start_conflict = |session, seen: &mut Vec<_>| {
+        open(session);
+        app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
+        run_sql(
+            &app,
+            "CREATE TRIGGER hold_text BEFORE UPDATE ON session_documents
+             BEGIN SELECT RAISE(ABORT, 'held'); END;",
+        );
+        app.keys(&["down", "h"]);
+        let retry = app.until("the draft held back", |tree| {
+            tree.try_find(Role::Button, "Unsaved · Retry save")
+                .map(|retry| retry.id)
+        });
+        run_sql(&app, ELSEWHERE);
+        app.press(retry);
+        announced_as_new(&app, NOTICE, seen);
+        [*seen.last().unwrap()]
+    };
+
+    let mut seen = Vec::new();
+    for (session, action) in [
+        ("s-hiring", "Keep this version"),
+        ("s-hiring", "Use the other version"),
+        ("s-hiring", "Keep this version"),
+        ("s-critique", "Keep this version"),
+        ("s-critique", "Keep this version"),
+    ] {
+        let shown = start_conflict(session, &mut seen);
+        let focus = app.tree().focus;
+
+        app.keys(&["down", "i"]);
+        assert_eq!(notices(), shown, "typing");
+        run_sql(&app, ELSEWHERE);
+        assert_eq!(notices(), shown, "a newer version elsewhere");
+        assert_eq!(app.tree().focus, focus);
+
+        app.press(app.tree().find(Role::Button, action).id);
+        app.until("the settled conflict", |_| {
+            notices().is_empty().then_some(())
+        });
+    }
+
+    let hiring = start_conflict("s-hiring", &mut seen);
+    start_conflict("s-pricing", &mut seen);
+    open("s-hiring");
+    app.until("the same conflict after another note", |_| {
+        (notices() == hiring).then_some(())
+    });
+}
+
+#[test]
+fn each_version_kept_from_another_device_is_announced_once() {
+    const NOTICE: &str = "Also edited on another device";
+    const KEPT: &str = "INSERT INTO e2ee_field_conflicts
+           (id, table_name, row_id, field_name, edited_at_ms, value_json)
+         SELECT 'kept-' || count(*), 'sessions', 's-hiring', 'title', -count(*), '\"Theirs\"'
+         FROM e2ee_field_conflicts;";
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-hiring".into())));
+    let mut seen = Vec::new();
+    for _ in 0..3 {
+        run_sql(&app, KEPT);
+        announced_as_new(&app, NOTICE, &mut seen);
+        run_sql(&app, KEPT);
+        assert_eq!(
+            app.tree().find(Role::Status, NOTICE).id,
+            *seen.last().unwrap(),
+            "another version while the notice is up"
+        );
+        app.press(app.tree().find(Role::Button, "Dismiss").id);
+        app.until("the dismissed notice", |tree| {
+            tree.try_find(Role::Status, NOTICE).is_none().then_some(())
+        });
+    }
+}
+
 #[test]
 fn a_note_that_stops_updating_says_what_to_do_until_a_failed_save_matters_more() {
     use desktop_gpui::i18n;
