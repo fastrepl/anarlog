@@ -1461,7 +1461,14 @@ fn personal_automations_are_reached_in_view_and_opened_from_the_keyboard() {
     app.focus(chat);
     press("tab");
     assert_eq!(press("shift-tab"), chat);
-    app.key_press("enter");
+    let enter = gpui::Keystroke::parse("enter").unwrap();
+    let down = gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+        keystroke: enter.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    let up = gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke: enter });
+    app.key_events([down.clone(), up.clone(), down, up]);
     app.until("the saved row to stay focused in view", |tree| {
         let row = tree.focused();
         let bounds = row.raw().bounds()?;

@@ -307,9 +307,9 @@ impl AutomationsView {
                 .any(|workflow| workflow.chat_group_id.as_ref() == Some(group))
             {
                 let workflow = Workflow::empty(None, Some(group.clone()), &title);
-                let id = workflow.id.clone();
                 let reply = super::ensure(&self.runtime, workflow);
-                self.write(reply, move |this, _, _| this.created = Some(id), cx);
+                let group = group.clone();
+                self.write(reply, move |this, _, _| this.created = Some(group), cx);
             }
         }
         cx.notify();
@@ -1054,13 +1054,21 @@ impl AutomationsView {
             Some(subtitle) => SharedString::from(format!("{title}, {subtitle}")),
             None => title.clone(),
         };
-        let from_chat = key.starts_with("chat-");
         let focus = window
             .use_keyed_state(key.clone(), cx, |_, cx| cx.focus_handle().tab_stop(true))
             .read(cx)
             .clone();
-        let created = matches!(item, Selection::Workflow(id) if self.created.as_ref() == Some(id))
-            && (!from_chat || focus.is_focused(window));
+        let created = match item {
+            Selection::Workflow(id) => match self
+                .settings
+                .workflow(id)
+                .and_then(|workflow| workflow.chat_group_id.as_ref())
+            {
+                Some(group) => self.created.as_ref() == Some(group) && focus.is_focused(window),
+                None => self.created.as_ref() == Some(id),
+            },
+            _ => false,
+        };
         let revealed = created || self.reveal.as_ref() == Some(&focus);
         let view = cx.weak_entity();
         list::list_row(key, label, selected, subtitle.is_some(), colors)
