@@ -9208,6 +9208,14 @@ msgstr "Standardvorlage konnte nicht aktualisiert werden: {error}"
 msgid "Could not update templates: {error}"
 msgstr "Vorlagen konnten nicht aktualisiert werden: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "Die neuesten Details zur Notiz konnten nicht geladen werden. Öffnen Sie diese Notiz erneut, um es noch einmal zu versuchen."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Die Notizenliste konnte nicht aktualisiert werden. Sie ist möglicherweise nicht auf dem neuesten Stand."
+
 #: src/meeting/schedule/auto_stop.rs
 msgid "Did your meeting end?"
 msgstr "Ist Ihr Meeting beendet?"
@@ -12000,6 +12008,48 @@ msgstr "Der Anbieter hat einen Fehler zurückgegeben (HTTP {status})."
 
 msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
 msgstr "Der Anbieter hat einen Fehler zurückgegeben (HTTP {status}). Verbinden Sie {provider} unter Einstellungen → Intelligenz erneut."
+
+msgid "LiteLLM returned HTTP {status}."
+msgstr "LiteLLM hat HTTP {status} zurückgegeben."
+
+msgid "The LiteLLM gateway or its upstream provider failed (HTTP {status}). Try again, or check the gateway's logs."
+msgstr "Beim LiteLLM-Gateway oder dessen vorgelagertem Anbieter ist ein Fehler aufgetreten (HTTP {status}). Versuchen Sie es erneut oder prüfen Sie die Protokolle des Gateways."
+
+msgid "ChatGPT returned HTTP {status}."
+msgstr "ChatGPT hat HTTP {status} zurückgegeben."
+
+msgid "You've reached the ChatGPT plan limit for Anarlog. Check usage in ChatGPT Settings → Usage ({url})."
+msgstr "Sie haben das Limit Ihres ChatGPT-Tarifs für Anarlog erreicht. Prüfen Sie die Nutzung in den ChatGPT-Einstellungen → Nutzung ({url})."
+
+msgid "ChatGPT plan usage doesn't support this request."
+msgstr "Der ChatGPT-Tarif unterstützt diese Anfrage nicht."
+
+msgid "{provider} subscription changed while refreshing. Try again."
+msgstr "Das Abonnement von {provider} hat sich während der Aktualisierung geändert. Versuchen Sie es erneut."
+
+msgid "{provider} subscription was disconnected."
+msgstr "Die Verbindung zum Abonnement von {provider} wurde getrennt."
+
+msgid "{provider} subscription is disconnected."
+msgstr "Das Abonnement von {provider} ist nicht verbunden."
+
+msgid "Could not reach {provider} to refresh your subscription. Check your connection and try again."
+msgstr "{provider} konnte nicht erreicht werden, um Ihr Abonnement zu aktualisieren. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut."
+
+msgid "{provider} subscription refresh failed (HTTP {status}). Try again."
+msgstr "Das Abonnement von {provider} konnte nicht aktualisiert werden (HTTP {status}). Versuchen Sie es erneut."
+
+msgid "Your {provider} subscription session expired. Reconnect {provider} in Settings → Intelligence."
+msgstr "Die Sitzung Ihres Abonnements bei {provider} ist abgelaufen. Verbinden Sie {provider} unter Einstellungen → Intelligenz erneut."
+
+msgid "Google Antigravity ended the reply without finishing it."
+msgstr "Google Antigravity hat die Antwort beendet, ohne sie abzuschließen."
+
+msgid "Couldn't prepare Google Antigravity: {detail}"
+msgstr "Google Antigravity konnte nicht vorbereitet werden: {detail}"
+
+msgid "Couldn't delete Google Antigravity's copy of the conversation: {detail}"
+msgstr "Die bei Google Antigravity gespeicherte Kopie der Unterhaltung konnte nicht gelöscht werden: {detail}"
 
 #: src/meeting/ai.rs
 msgid "Malformed tool input."

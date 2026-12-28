@@ -1388,7 +1388,7 @@ impl WorkspaceView {
                 Ok(watch) => watch,
                 Err(error) => {
                     let _ = this.update(cx, |this, cx| {
-                        this.set_status(crate::i18n::service_error(&error, cx), cx);
+                        this.report_load_failure("Library", &error, cx);
                         this.reload(cx);
                     });
                     return;
@@ -1403,19 +1403,9 @@ impl WorkspaceView {
                     .terminal_error()
                     .or_else(|| watch.errors.try_recv().ok());
                 if this
-                    .update(cx, |this, cx| {
-                        if let Some(error) = error {
-                            this.set_status(
-                                crate::i18n::tf_resolved(
-                                    "Library watch failed: {error}",
-                                    &[("error", &crate::i18n::service_error(&error, cx).0)],
-                                    cx,
-                                ),
-                                cx,
-                            );
-                        } else {
-                            this.reload(cx);
-                        }
+                    .update(cx, |this, cx| match error {
+                        Some(error) => this.report_load_failure("Library", &error, cx),
+                        None => this.reload(cx),
                     })
                     .is_err()
                 {
@@ -1439,6 +1429,18 @@ impl WorkspaceView {
         .detach();
     }
 
+    fn report_load_failure(
+        &mut self,
+        source: &'static str,
+        error: &ServiceError,
+        cx: &mut Context<Self>,
+    ) {
+        tracing::debug!(%error, source, "workspace data could not be loaded");
+        let problem = crate::i18n::t_resolved("Something went wrong", cx);
+        let text = format!("{} · {}", crate::i18n::t(source, cx), problem.text);
+        self.set_status((text, problem.locale), cx);
+    }
+
     fn reload_events(&mut self, cx: &mut Context<Self>) {
         self.events_cancel.cancel();
         self.events_cancel = CancellationToken::new();
@@ -1455,14 +1457,7 @@ impl WorkspaceView {
                     .library
                     .update(cx, |library, cx| library.set_events(events, cx)),
                 Err(desktop_runtime::ServiceError::Cancelled) => {}
-                Err(error) => this.set_status(
-                    crate::i18n::tf_resolved(
-                        "Calendar events failed: {error}",
-                        &[("error", &crate::i18n::service_error(&error, cx).0)],
-                        cx,
-                    ),
-                    cx,
-                ),
+                Err(error) => this.report_load_failure("Calendar", &error, cx),
             });
         })
         .detach();
@@ -1477,19 +1472,15 @@ impl WorkspaceView {
         self.events_watch = Some((cancel.clone(), today));
         let reply = super::timeline::watch_events(&self.runtime, today);
         cx.spawn(async move |this, cx| {
-            let mut watch = match reply {
-                Ok(reply) => match reply.receive().await {
-                    Ok(watch) => watch,
-                    Err(error) => {
-                        let _ = this.update(cx, |this, cx| {
-                            this.set_status(crate::i18n::service_error(&error, cx), cx)
-                        });
-                        return;
-                    }
-                },
+            let watch = match reply {
+                Ok(reply) => reply.receive().await,
+                Err(error) => Err(error),
+            };
+            let mut watch = match watch {
+                Ok(watch) => watch,
                 Err(error) => {
                     let _ = this.update(cx, |this, cx| {
-                        this.set_status(crate::i18n::service_error(&error, cx), cx)
+                        this.report_load_failure("Calendar", &error, cx)
                     });
                     return;
                 }
@@ -1584,14 +1575,18 @@ impl WorkspaceView {
                 match result {
                     Ok(page) => this.show_page(page, cx),
                     Err(error) => {
-                        this.set_status(
-                            crate::i18n::tf_resolved(
-                                "Library refresh failed: {error}. Previous notes retained.",
-                                &[("error", &crate::i18n::service_error(&error, cx).0)],
+                        if this.page.is_some() {
+                            tracing::debug!(%error, "notes list could not be refreshed");
+                            this.set_status(
+                                crate::i18n::t_resolved(
+                                    "Couldn't refresh the notes list. It may be out of date.",
+                                    cx,
+                                ),
                                 cx,
-                            ),
-                            cx,
-                        );
+                            );
+                        } else {
+                            this.report_load_failure("Library", &error, cx);
+                        }
                         cx.notify();
                     }
                 }
@@ -1978,15 +1973,23 @@ impl WorkspaceView {
         }
     }
 
-    pub(super) fn tab_into_templates(
+    pub(super) fn tab_into_list(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.current_route() == Route::Templates && self.focus.is_focused(window) {
-            self.templates
-                .update(cx, |templates, cx| templates.tab(event, window, cx));
+        if !self.focus.is_focused(window) {
+            return;
+        }
+        match self.current_route() {
+            Route::Templates => self
+                .templates
+                .update(cx, |templates, cx| templates.tab(event, window, cx)),
+            Route::Folders => self
+                .folders
+                .update(cx, |folders, cx| folders.tab(event, window, cx)),
+            _ => {}
         }
     }
 

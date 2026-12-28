@@ -35,8 +35,7 @@ impl HookState {
             return;
         }
 
-        let seq = self.change_tracker.next_seq();
-        self.change_tracker.record_committed(&pending, seq);
+        let seq = self.change_tracker.record_committed(&pending);
         for (table, kind) in pending {
             let _ = self.tx.send(TableChange { table, kind, seq });
         }
@@ -54,10 +53,6 @@ pub(crate) struct ChangeTracker {
 }
 
 impl ChangeTracker {
-    fn next_seq(&self) -> u64 {
-        self.current_seq.fetch_add(1, Ordering::SeqCst) + 1
-    }
-
     pub(crate) fn current_seq(&self) -> u64 {
         self.current_seq.load(Ordering::SeqCst)
     }
@@ -66,10 +61,36 @@ impl ChangeTracker {
         self.latest_by_table.lock().unwrap().get(table).copied()
     }
 
-    fn record_committed(&self, pending: &HashMap<String, TableChangeKind>, seq: u64) {
+    fn record_committed(&self, pending: &HashMap<String, TableChangeKind>) -> u64 {
         let mut latest = self.latest_by_table.lock().unwrap();
+        let seq = self.current_seq.fetch_add(1, Ordering::SeqCst) + 1;
         for table in pending.keys() {
             latest.insert(table.clone(), seq);
         }
+        seq
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn concurrent_commits_never_leave_a_table_behind_the_current_seq() {
+        let tracker = ChangeTracker::default();
+        let pending = HashMap::from([("events".to_string(), TableChangeKind::Insert)]);
+
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    for _ in 0..10_000 {
+                        let committed = tracker.record_committed(&pending);
+                        let current = tracker.current_seq();
+                        let latest = tracker.latest_table_seq("events").unwrap();
+                        assert!(current >= committed && latest >= current);
+                    }
+                });
+            }
+        });
     }
 }

@@ -206,6 +206,7 @@ pub struct NoteView {
     transcript: Option<Entity<TranscriptView>>,
     details_task: Option<Task<()>>,
     details_pending: bool,
+    details_failed: bool,
     share: Option<(SessionId, Entity<SharePopover>, Subscription)>,
     share_comments: Option<(SessionId, String, Entity<CommentsController>, Subscription)>,
     published_share_summary_id: Option<DocumentId>,
@@ -533,6 +534,8 @@ impl MenuItem {
     }
 }
 
+const DETAILS_FAILED: &str =
+    "Couldn't load the latest note details. Reopen this note to try again.";
 const NOTE_MENU_WIDTH: f32 = 224.;
 const SUBMENU_GAP: f32 = 4.;
 
@@ -874,6 +877,7 @@ impl NoteView {
             transcript: None,
             details_task: None,
             details_pending: false,
+            details_failed: false,
             share: None,
             share_comments: None,
             published_share_summary_id: None,
@@ -1537,6 +1541,7 @@ impl NoteView {
         self.details = Details::default();
         self.details_task = None;
         self.details_pending = false;
+        self.details_failed = false;
         self.view = None;
         self.tab_slide = None;
         self.stopped = false;
@@ -1716,7 +1721,7 @@ impl NoteView {
                         }
                     }
                     Err(error) => {
-                        this.message = error.to_string();
+                        tracing::debug!(%error, "note could not be opened");
                         cx.emit(NoteEvent::Failed);
                         cx.notify();
                     }
@@ -1821,8 +1826,9 @@ impl NoteView {
                 Ok(watch) => watch,
                 Err(error) => {
                     let _ = this.update(cx, |this, cx| {
+                        tracing::debug!(%error, "note details could not be loaded");
                         this.details_pending = false;
-                        this.message = format!("Note details unavailable: {error}");
+                        this.details_failed = true;
                         cx.notify();
                     });
                     return;
@@ -1845,7 +1851,8 @@ impl NoteView {
                         }
                         this.details_pending = false;
                         if let Some(error) = error {
-                            this.message = format!("Note details unavailable: {error}");
+                            tracing::debug!(%error, "note details could not be loaded");
+                            this.details_failed = true;
                         } else if let Some(row) = rows.first() {
                             this.apply_details(row);
                             this.attach_share_comments_to_summary(cx);
@@ -4114,7 +4121,6 @@ impl NoteView {
         let entity = cx.entity().downgrade();
         let measured = self.menu_bounds;
         let more = crate::i18n::t_resolved("More", cx);
-        let red = neutral(colors, 0xdc2626, 0xf87171);
         let move_to_top = menu_row_top(&items, MenuAction::MoveTo).filter(|_| self.folder_open);
         floating::ring(colors)
             .id("note-actions")
@@ -4211,7 +4217,7 @@ impl NoteView {
                         .rounded(floating::inner_radius(floating::MENU_PADDING))
                         .text_sm()
                         .line_height(px(20.))
-                        .when(destructive, |view| view.text_color(red))
+                        .when(destructive, |view| view.text_color(colors.alert_foreground))
                         .on_hover(cx.listener(move |this, hovering: &bool, window, cx| {
                             if !*hovering {
                                 return;
@@ -4250,7 +4256,7 @@ impl NoteView {
                             item.icon,
                             16.,
                             if destructive {
-                                red
+                                colors.alert_foreground
                             } else {
                                 colors.popover_foreground
                             },
@@ -4287,7 +4293,10 @@ impl NoteView {
                             .pb_0()
                             .occlude()
                             .on_key_down(|event: &gpui::KeyDownEvent, _, cx| {
-                                if event.keystroke.key != "escape" {
+                                if matches!(
+                                    event.keystroke.key.as_str(),
+                                    "up" | "down" | "left" | "right" | "enter" | "tab"
+                                ) {
                                     cx.stop_propagation();
                                 }
                             })
@@ -4708,6 +4717,23 @@ impl Render for NoteView {
                     full_width,
                 ))
             })
+            .when(
+                self.details_failed && self.message.is_empty() && !loading,
+                |view| {
+                    let failed = crate::i18n::t_resolved(DETAILS_FAILED, cx);
+                    view.child(note_width(
+                        div()
+                            .id("note-details-failed")
+                            .a11y_status_language(failed.text, false, failed.locale)
+                            .px_3()
+                            .py_1()
+                            .text_sm()
+                            .text_color(colors.muted_foreground)
+                            .child(failed.text),
+                        full_width,
+                    ))
+                },
+            )
             .children(
                 ready
                     .then(|| self.conflict_banner(colors, cx))
@@ -5849,6 +5875,7 @@ mod tests {
             "a list longer than the picker scrolls instead of squeezing its rows"
         );
         cx.simulate_input("Clients");
+        settle(cx, |cx| cx.debug_bounds("folder-picker:Team 01").is_none());
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
         let (ids, folder, create) = moves.borrow_mut().pop().expect("picking a folder moves");

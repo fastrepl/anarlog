@@ -1,7 +1,8 @@
 use std::collections::HashSet;
 
 use gpui::{
-    AnyWindowHandle, App, Global, Role, SharedString, StatefulInteractiveElement, Toggled, Window,
+    AnyWindowHandle, App, Global, HitboxBehavior, MouseButton, MouseDownEvent, MouseUpEvent,
+    PlatformInput, Role, SharedString, StatefulInteractiveElement, Styled, Toggled, Window,
     accesskit,
 };
 
@@ -168,8 +169,58 @@ pub trait Accessible: StatefulInteractiveElement {
         })
     }
 
+    fn a11y_press_when_uncovered(self) -> Self
+    where
+        Self: gpui::ParentElement,
+    {
+        let hitbox = std::rc::Rc::new(std::cell::OnceCell::<gpui::Hitbox>::new());
+        let placed = hitbox.clone();
+        self.child(
+            gpui::canvas(
+                move |bounds, window, _| {
+                    let _ = placed.set(window.insert_hitbox(bounds, HitboxBehavior::Normal));
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        )
+        .on_a11y_action(accesskit::Action::Click, move |_, window, cx| {
+            let Some(hitbox) = hitbox.get() else {
+                return;
+            };
+            let position = hitbox.bounds.center();
+            if is_window_input_blocked(window, cx) || !hitbox.is_hovered_at(position, window) {
+                return;
+            }
+            window.dispatch_event(
+                PlatformInput::MouseDown(MouseDownEvent {
+                    button: MouseButton::Left,
+                    position,
+                    click_count: 1,
+                    ..MouseDownEvent::default()
+                }),
+                cx,
+            );
+            window.dispatch_event(
+                PlatformInput::MouseUp(MouseUpEvent {
+                    button: MouseButton::Left,
+                    position,
+                    click_count: 1,
+                    ..MouseUpEvent::default()
+                }),
+                cx,
+            );
+        })
+    }
+
     fn a11y_pointer_press(self) -> Self {
         self.on_click(|_, _, _| {})
+    }
+
+    fn a11y_hidden(self) -> Self {
+        self.role(Role::Group)
+            .a11y_synthetic_children(|builder| builder.parent_node().set_hidden())
     }
 
     fn a11y_disabled(self, disabled: bool) -> Self {

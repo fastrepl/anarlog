@@ -15,11 +15,14 @@ use super::{
         UNVERIFIED_DEVICE,
     },
     sync_view::grouped,
-    teams_view::{Variant, button, spinner},
+    teams_view::{Variant, spinner},
 };
 use crate::{
     application::toasts,
-    ui::theme::{Theme, monospace_font, radius, theme},
+    ui::{
+        components::Button,
+        theme::{Theme, monospace_font, radius, theme},
+    },
     workspace::resource_list as list,
 };
 
@@ -82,6 +85,10 @@ fn update(cx: &mut App, update: impl FnOnce(&mut DeviceApproval, &mut Context<De
 }
 
 impl DeviceApproval {
+    pub fn is_open(&self) -> bool {
+        self.prompt.is_some()
+    }
+
     pub fn set_clock(&mut self, use_24_hour_time: bool, timezone: Option<Tz>) {
         self.use_24_hour_time = use_24_hour_time;
         self.timezone = timezone;
@@ -298,7 +305,10 @@ impl Render for DeviceApproval {
                       variant: Variant,
                       act: fn(&mut Self, &mut Context<Self>),
                       cx: &mut Context<Self>| {
-            button(id, label, variant, false, None, !pending, &colors)
+            Button::new(id, variant, &colors)
+                .large()
+                .child(label)
+                .disabled(pending)
                 .when(!pending, |view| {
                     view.on_click(cx.listener(move |this, _, _, cx| act(this, cx)))
                 })
@@ -455,7 +465,7 @@ impl Render for DeviceApproval {
                     div()
                         .text_xs()
                         .line_height(px(16.))
-                        .text_color(colors.destructive)
+                        .text_color(colors.alert_foreground)
                         .child(error)
                 }))
                 .child(div().flex().justify_end().gap_2().children(buttons))

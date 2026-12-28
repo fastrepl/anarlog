@@ -1220,7 +1220,7 @@ impl CalendarSidebar {
                     .pb_2()
                     .text_xs()
                     .line_height(px(20.))
-                    .text_color(rgb(RED_600))
+                    .text_color(colors.alert_foreground)
                     .child(crate::i18n::t("Failed to load integration status", cx)),
             );
         }
@@ -1317,8 +1317,8 @@ impl CalendarSidebar {
                         Self::link(
                             SharedString::from(format!("calendar-disconnect:{}", connection.id)),
                             disconnect_label.text,
-                            rgb(RED_500).into(),
-                            rgb(RED_700).into(),
+                            colors.alert_foreground,
+                            colors.alert_foreground,
                             self.opening == Some((provider, Flow::Disconnect)),
                             opening,
                         )
@@ -1733,7 +1733,7 @@ impl CalendarSidebar {
                                     .text_xs()
                                     .line_height(px(16.))
                                     .text_color(if dialog.failed {
-                                        colors.destructive
+                                        colors.alert_foreground
                                     } else {
                                         colors.muted_foreground
                                     })
@@ -1899,9 +1899,6 @@ fn spinner(size: f32, color: Hsla) -> impl IntoElement {
         )
 }
 
-const RED_500: u32 = 0xfb2c36;
-const RED_600: u32 = 0xe7000b;
-const RED_700: u32 = 0xc10007;
 const AMBER_500: u32 = 0xfe9a00;
 const AMBER_700: u32 = 0xbb4d00;
 

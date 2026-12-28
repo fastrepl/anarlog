@@ -848,7 +848,7 @@ impl DevelopersView {
                     .mt_1()
                     .text_xs()
                     .line_height(px(16.))
-                    .text_color(colors.destructive)
+                    .text_color(colors.alert_foreground)
                     .child(i18n::tf(
                         "Could not check the CLI: {0}",
                         &[("0", error)],
@@ -1132,7 +1132,7 @@ impl DevelopersView {
                         .mt_2()
                         .text_xs()
                         .line_height(px(16.))
-                        .text_color(colors.destructive)
+                        .text_color(colors.alert_foreground)
                         .child(error),
                 )
             })
@@ -1435,10 +1435,9 @@ impl DevelopersView {
                                     .child(
                                         Button::new(
                                             SharedString::from(format!("revoke-{}", key.id)),
-                                            ButtonVariant::Ghost,
+                                            ButtonVariant::GhostDestructive,
                                             colors,
                                         )
-                                        .text_color(colors.destructive)
                                         .child(i18n::t("Revoke", cx))
                                         .on_click(
                                             cx.listener(move |this, _, _, cx| {
@@ -1588,7 +1587,7 @@ impl DevelopersView {
                             .child(controls::icon(
                                 "sharing/TrashIcon.svg",
                                 14.,
-                                colors.destructive,
+                                colors.alert_foreground,
                             ))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.webhook_action(id.clone(), WebhookAction::Delete, cx)

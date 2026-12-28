@@ -1264,7 +1264,7 @@ impl NoteView {
                         .a11y_status(error.clone(), true)
                         .text_xs()
                         .line_height(px(16.))
-                        .text_color(rgb(0xef4444))
+                        .text_color(colors.alert_foreground)
                         .child(error)
                 }))
                 .child(

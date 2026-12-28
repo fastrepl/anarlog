@@ -493,7 +493,7 @@ impl Render for ResourceShareDialog {
             )
             .into_any_element()
         } else {
-            self.form(paid, colors, window, cx).into_any_element()
+            self.form(paid, colors, cx).into_any_element()
         };
         glass_dialog(colors)
             .a11y_dialog_language(title, title_locale)
@@ -513,13 +513,7 @@ impl Render for ResourceShareDialog {
 }
 
 impl ResourceShareDialog {
-    fn form(
-        &mut self,
-        paid: bool,
-        colors: Theme,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    fn form(&mut self, paid: bool, colors: Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let workspace = self.selected_workspace();
         let workspace_label: SharedString = workspace
             .as_ref()
@@ -739,12 +733,12 @@ impl ResourceShareDialog {
                             .a11y_status(error.clone(), true)
                             .text_xs()
                             .line_height(px(16.))
-                            .text_color(colors.destructive)
+                            .text_color(colors.alert_foreground)
                             .child(error),
                     )
                 },
             )
-            .child(self.footer(colors, window, cx))
+            .child(self.footer(colors, cx))
     }
 
     fn team_menu(
@@ -926,12 +920,7 @@ impl ResourceShareDialog {
             }))
     }
 
-    fn footer(&self, colors: Theme, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let red = if crate::ui::theme::is_dark(window) {
-            gpui::rgb(0xf87171)
-        } else {
-            gpui::rgb(0xdc2626)
-        };
+    fn footer(&self, colors: Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let stopping = self.pending == Some(Pending::Stop);
         let stop = i18n::t_resolved("Stop sharing", cx);
         div()
@@ -941,25 +930,28 @@ impl ResourceShareDialog {
             .child(match &self.owned {
                 Some(owned) => {
                     let share = owned.share_id.clone();
-                    Button::new("resource-share-stop", ButtonVariant::Ghost, &colors)
-                        .text_color(red)
-                        .disabled(stopping)
-                        .when(!stopping, |b| {
-                            b.on_click(cx.listener(move |this, _, _, cx| {
-                                this.run(
-                                    Pending::Stop,
-                                    ResourceCommand::StopSharing(share.clone()),
-                                    cx,
-                                )
-                            }))
-                        })
-                        .child(icon("sharing/TrashIcon.svg", 16., red.into()))
-                        .a11y_button(stop.text)
-                        .a11y_disabled_language(stopping, stop.locale)
-                        .tab_index(0)
-                        .tab_stop(!stopping)
-                        .child(stop.text)
-                        .into_any_element()
+                    Button::new(
+                        "resource-share-stop",
+                        ButtonVariant::GhostDestructive,
+                        &colors,
+                    )
+                    .disabled(stopping)
+                    .when(!stopping, |b| {
+                        b.on_click(cx.listener(move |this, _, _, cx| {
+                            this.run(
+                                Pending::Stop,
+                                ResourceCommand::StopSharing(share.clone()),
+                                cx,
+                            )
+                        }))
+                    })
+                    .icon("sharing/TrashIcon.svg", 16.)
+                    .a11y_button(stop.text)
+                    .a11y_disabled_language(stopping, stop.locale)
+                    .tab_index(0)
+                    .tab_stop(!stopping)
+                    .child(stop.text)
+                    .into_any_element()
                 }
                 None => div().into_any_element(),
             })

@@ -4155,6 +4155,54 @@ msgstr "Заштити синхронизацију са облаком"
 msgid "provided by {0}"
 msgstr "обезбеђује: {0}"
 
+msgid "Provider returned HTTP {status}."
+msgstr "Провајдер је вратио грешку (HTTP {status})."
+
+msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
+msgstr "Провајдер је вратио грешку (HTTP {status}). Поново повежите {provider} у одељку Подешавања → AI модели."
+
+msgid "LiteLLM returned HTTP {status}."
+msgstr "LiteLLM је вратио HTTP {status}."
+
+msgid "The LiteLLM gateway or its upstream provider failed (HTTP {status}). Try again, or check the gateway's logs."
+msgstr "LiteLLM мрежни пролаз или његов надређени провајдер није успео да обради захтев (HTTP {status}). Покушајте поново или проверите евиденције мрежног пролаза."
+
+msgid "ChatGPT returned HTTP {status}."
+msgstr "ChatGPT је вратио HTTP {status}."
+
+msgid "You've reached the ChatGPT plan limit for Anarlog. Check usage in ChatGPT Settings → Usage ({url})."
+msgstr "Достигли сте ограничење ChatGPT плана за Anarlog. Проверите коришћење у одељку ChatGPT Settings → Usage ({url})."
+
+msgid "ChatGPT plan usage doesn't support this request."
+msgstr "Коришћење преко ChatGPT плана не подржава овај захтев."
+
+msgid "{provider} subscription changed while refreshing. Try again."
+msgstr "Претплата за {provider} се променила током освежавања. Покушајте поново."
+
+msgid "{provider} subscription was disconnected."
+msgstr "Веза са претплатом за {provider} је прекинута."
+
+msgid "{provider} subscription is disconnected."
+msgstr "Претплата за {provider} није повезана."
+
+msgid "Could not reach {provider} to refresh your subscription. Check your connection and try again."
+msgstr "Претплата није могла да се освежи јер {provider} није доступан. Проверите везу и покушајте поново."
+
+msgid "{provider} subscription refresh failed (HTTP {status}). Try again."
+msgstr "Освежавање претплате за {provider} није успело (HTTP {status}). Покушајте поново."
+
+msgid "Your {provider} subscription session expired. Reconnect {provider} in Settings → Intelligence."
+msgstr "Сесија ваше претплате за {provider} је истекла. Поново повежите {provider} у одељку Подешавања → AI модели."
+
+msgid "Google Antigravity ended the reply without finishing it."
+msgstr "Google Antigravity је прекинуо одговор пре него што га је завршио."
+
+msgid "Couldn't prepare Google Antigravity: {detail}"
+msgstr "Google Antigravity није могао да се припреми: {detail}"
+
+msgid "Couldn't delete Google Antigravity's copy of the conversation: {detail}"
+msgstr "Копија разговора коју је сачувао Google Antigravity није могла да се избрише: {detail}"
+
 #: src/session-sharing/general-access.tsx
 msgid "Public on the web"
 msgstr "Јавно на вебу"
@@ -9215,6 +9263,14 @@ msgstr "Подразумевани шаблон није могао да се а
 
 msgid "Could not update templates: {error}"
 msgstr "Шаблони нису могли да се ажурирају: {error}"
+
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "Најновији подаци о белешци нису могли да се учитају. Поново отворите ову белешку да бисте покушали опет."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Листа белешки није могла да се освежи. Можда није ажурна."
 
 msgid "Did your meeting end?"
 msgstr "Да ли се ваш састанак завршио?"

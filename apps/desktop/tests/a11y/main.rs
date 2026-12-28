@@ -1,5 +1,6 @@
 #![cfg(not(target_os = "windows"))]
 
+mod cloud;
 #[cfg(debug_assertions)]
 mod journey;
 mod platform;
@@ -394,6 +395,17 @@ impl Harness {
                 .unwrap()
             });
             self.platform.dispatcher.run_until_parked();
+        }
+        self.settle();
+    }
+
+    pub fn compose(&self, marked: Option<&str>) {
+        self.draw();
+        let state = self.platform.window(self.window.into());
+        let mut input = state.borrow_mut().input_handler.take().unwrap();
+        match marked {
+            Some(text) => input.replace_and_mark_text_in_range(None, text, None),
+            None => input.unmark_text(),
         }
         self.settle();
     }

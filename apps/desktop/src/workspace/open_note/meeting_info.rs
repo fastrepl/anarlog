@@ -601,7 +601,7 @@ pub struct MeetingInfo {
     next_pending: usize,
     date: Option<(Entity<TextInput>, Subscription)>,
     date_error: Option<&'static str>,
-    message: Option<String>,
+    message: Option<crate::i18n::LocalizedText>,
     window: gpui::AnyWindowHandle,
     enriched: HashSet<Arc<str>>,
     enriching: Option<Task<()>>,
@@ -730,7 +730,8 @@ impl MeetingInfo {
                 if this
                     .update(cx, |this, cx| {
                         if let Some(error) = &terminal {
-                            this.message = Some(format!("Meeting info unavailable: {error}"));
+                            tracing::debug!(%error, "meeting info could not be loaded");
+                            this.message = Some(crate::i18n::t_resolved(super::DETAILS_FAILED, cx));
                         } else if let Some(row) = rows.first() {
                             this.apply(row, cx);
                         }
@@ -1254,7 +1255,6 @@ impl MeetingInfo {
     fn date_editor(&self, colors: Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
         let muted = colors.muted_foreground;
         if let Some((input, _)) = &self.date {
-            let red: Hsla = rgb(0xdc2626).into();
             let dark = colors.background.l < 0.5;
             return div()
                 .flex()
@@ -1332,7 +1332,7 @@ impl MeetingInfo {
                             .id("date-error")
                             .a11y_status(error.text, true)
                             .text_xs()
-                            .text_color(red)
+                            .text_color(colors.alert_foreground)
                             .child(error.text),
                     ))
                 })
@@ -2036,12 +2036,14 @@ impl Render for MeetingInfo {
                             .child(self.date_editor(colors, cx))
                             .child(self.participants_view(colors, window, cx)),
                     })
-                    .when_some(self.message.clone(), |view, message| {
+                    .when_some(self.message, |view, message| {
                         view.child(
                             div()
+                                .id("meeting-info-failed")
+                                .a11y_status_language(message.text, false, message.locale)
                                 .text_xs()
                                 .text_color(colors.muted_foreground)
-                                .child(message),
+                                .child(message.text),
                         )
                     }),
             )
@@ -3225,7 +3227,7 @@ mod tests {
             }
             panic!(
                 "meeting info did not settle: message={:?} series_id={:?} loaded={} picking={} saving={} rules={:?}",
-                window.update_view(|view, _, _| view.message.clone()),
+                window.update_view(|view, _, _| view.message),
                 window.update_view(|view, _, _| view.series_id.clone()),
                 window.update_view(|view, _, _| view.series_templates_loaded),
                 window.update_view(|view, _, _| view.picking_template),

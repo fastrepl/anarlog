@@ -3514,6 +3514,7 @@ dependencies = [
  "db-execute",
  "db-migrate",
  "e2ee",
+ "libsqlite3-sys",
  "serde",
  "serde_json",
  "sqlx",

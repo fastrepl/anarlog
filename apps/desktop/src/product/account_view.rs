@@ -726,6 +726,7 @@ impl ProductPane {
                             .text_color(colors.muted_foreground)
                             .cursor_pointer()
                             .hover(move |style| style.text_color(email_hover))
+                            .a11y_press_when_uncovered()
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.open_web("/app/account", vec![], None, cx)
                             }))

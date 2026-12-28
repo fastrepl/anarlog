@@ -7518,6 +7518,14 @@ msgstr "Tað bar ikki til at dagføra deilda ljóðið."
 msgid "Could not update templates: {error}"
 msgstr "Tað bar ikki til at dagføra skabilónirnar: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "Tað bar ikki til at heinta nýggjastu upplýsingarnar um notatið. Lat hetta notatið upp aftur fyri at royna umaftur."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Tað bar ikki til at endurlesa notatlistan. Hann er møguliga ikki dagførdur."
+
 #. Placeholders hold raw paths, OS errors, provider text, ids or counts inserted verbatim; {status} is digits.
 msgid "Could not update the user PATH: {error}"
 msgstr "Tað bar ikki til at dagføra PATH hjá brúkaranum: {error}"
@@ -9512,6 +9520,48 @@ msgstr "Veitarin gav ein feil aftur (HTTP {status})."
 
 msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
 msgstr "Veitarin gav ein feil aftur (HTTP {status}). Sambind {provider} umaftur í Innstillingar → Vitlíki."
+
+msgid "LiteLLM returned HTTP {status}."
+msgstr "LiteLLM svaraði við HTTP {status}."
+
+msgid "The LiteLLM gateway or its upstream provider failed (HTTP {status}). Try again, or check the gateway's logs."
+msgstr "LiteLLM-portrið ella veitarin aftan fyri tað miseydnaðist (HTTP {status}). Royn aftur, ella kanna skránna hjá portrinum."
+
+msgid "ChatGPT returned HTTP {status}."
+msgstr "ChatGPT svaraði við HTTP {status}."
+
+msgid "You've reached the ChatGPT plan limit for Anarlog. Check usage in ChatGPT Settings → Usage ({url})."
+msgstr "Tú ert komin upp á markið í ChatGPT-haldinum fyri Anarlog. Kanna nýtsluna í ChatGPT-innstillingunum → Usage ({url})."
+
+msgid "ChatGPT plan usage doesn't support this request."
+msgstr "ChatGPT-haldið stuðlar ikki hesum fyrispurninginum."
+
+msgid "{provider} subscription changed while refreshing. Try again."
+msgstr "{provider}-haldið varð broytt undir endurnýggjanini. Royn aftur."
+
+msgid "{provider} subscription was disconnected."
+msgstr "Sambandið við {provider}-haldið varð slitið."
+
+msgid "{provider} subscription is disconnected."
+msgstr "{provider}-haldið er ikki sambundið."
+
+msgid "Could not reach {provider} to refresh your subscription. Check your connection and try again."
+msgstr "Tað bar ikki til at fáa samband við {provider} fyri at endurnýggja haldið hjá tær. Kanna sambandið, og royn aftur."
+
+msgid "{provider} subscription refresh failed (HTTP {status}). Try again."
+msgstr "Tað miseydnaðist at endurnýggja {provider}-haldið (HTTP {status}). Royn aftur."
+
+msgid "Your {provider} subscription session expired. Reconnect {provider} in Settings → Intelligence."
+msgstr "{provider}-haldsetan hjá tær er útgingin. Sambind {provider} umaftur í Innstillingar → Vitlíki."
+
+msgid "Google Antigravity ended the reply without finishing it."
+msgstr "Google Antigravity endaði svarið uttan at gera tað liðugt."
+
+msgid "Couldn't prepare Google Antigravity: {detail}"
+msgstr "Tað bar ikki til at fyrireika Google Antigravity: {detail}"
+
+msgid "Couldn't delete Google Antigravity's copy of the conversation: {detail}"
+msgstr "Tað bar ikki til at strika avritið av samrøðuni hjá Google Antigravity: {detail}"
 
 #: src/product/providers.rs
 msgid "Provider saved. API keys are stored in the system keyring."

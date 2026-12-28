@@ -392,7 +392,7 @@ impl WorkspaceView {
     pub(super) fn library_nav(
         &mut self,
         route: &Route,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let folders = !route.custom_sidebar();
@@ -423,7 +423,7 @@ impl WorkspaceView {
     pub(super) fn navigation(
         &mut self,
         route: &Route,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let colors = theme(window);
@@ -504,7 +504,7 @@ impl WorkspaceView {
     fn folder_rows(
         &mut self,
         route: &Route,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<gpui::AnyElement> {
         let reveal = self.sidebar_folders.reveal.clone();

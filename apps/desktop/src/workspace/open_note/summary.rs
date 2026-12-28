@@ -1882,6 +1882,7 @@ impl NoteView {
     fn enhance_error(&self, error: String, colors: Theme, cx: &mut Context<Self>) -> AnyElement {
         let failed = crate::i18n::t_resolved("Summary generation failed", cx);
         let retry = crate::i18n::t_resolved("Retry", cx);
+        let (detail, _) = crate::i18n::message_resolved(&error, cx);
         let reconnect = crate::meeting::subscription::asks_to_reconnect(&error)
             .then(|| crate::i18n::t_resolved("Open Settings", cx));
         centered()
@@ -1910,7 +1911,7 @@ impl NoteView {
                         div()
                             .id("summary-failed")
                             .a11y_status(failed.text, true)
-                            .aria_description(error.clone())
+                            .aria_description(detail.clone())
                             .text_base()
                             .line_height(px(24.))
                             .font_weight(crate::ui::theme::MEDIUM)
@@ -1922,7 +1923,7 @@ impl NoteView {
                             .text_sm()
                             .line_height(px(22.75))
                             .text_color(colors.muted_foreground)
-                            .child(error),
+                            .child(detail),
                     ),
             )
             .child(

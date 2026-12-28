@@ -8532,6 +8532,14 @@ msgstr "Kunne ikke oppdatere standardmalen: {error}"
 msgid "Could not update templates: {error}"
 msgstr "Kunne ikke oppdatere malene: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "Kunne ikke laste inn de nyeste detaljene om notatet. Åpne dette notatet på nytt for å prøve igjen."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Kunne ikke oppdatere notatlisten. Den kan være utdatert."
+
 #. Template matched around a raw detail when the error is shown. Placeholders hold raw paths, OS errors, provider text, ids or counts inserted verbatim; {status} is digits.
 msgid "Could not update the user PATH: {error}"
 msgstr "Kunne ikke oppdatere PATH for brukeren: {error}"
@@ -10165,6 +10173,48 @@ msgstr "Leverandøren returnerte en feil (HTTP {status})."
 
 msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
 msgstr "Leverandøren returnerte en feil (HTTP {status}). Koble til {provider} på nytt i Innstillinger → Intelligens."
+
+msgid "LiteLLM returned HTTP {status}."
+msgstr "LiteLLM returnerte HTTP {status}."
+
+msgid "The LiteLLM gateway or its upstream provider failed (HTTP {status}). Try again, or check the gateway's logs."
+msgstr "LiteLLM-gatewayen eller leverandøren bak den sviktet (HTTP {status}). Prøv igjen, eller se i loggene for gatewayen."
+
+msgid "ChatGPT returned HTTP {status}."
+msgstr "ChatGPT returnerte HTTP {status}."
+
+msgid "You've reached the ChatGPT plan limit for Anarlog. Check usage in ChatGPT Settings → Usage ({url})."
+msgstr "Du har nådd grensen i ChatGPT-planen for Anarlog. Se forbruket i ChatGPT under Innstillinger → Bruk ({url})."
+
+msgid "ChatGPT plan usage doesn't support this request."
+msgstr "ChatGPT-planen støtter ikke denne forespørselen."
+
+msgid "{provider} subscription changed while refreshing. Try again."
+msgstr "{provider}-abonnementet ble endret under oppdateringen. Prøv igjen."
+
+msgid "{provider} subscription was disconnected."
+msgstr "{provider}-abonnementet ble koblet fra."
+
+msgid "{provider} subscription is disconnected."
+msgstr "{provider}-abonnementet er frakoblet."
+
+msgid "Could not reach {provider} to refresh your subscription. Check your connection and try again."
+msgstr "Fikk ikke kontakt med {provider} for å oppdatere abonnementet. Kontroller tilkoblingen, og prøv igjen."
+
+msgid "{provider} subscription refresh failed (HTTP {status}). Try again."
+msgstr "Kunne ikke oppdatere {provider}-abonnementet (HTTP {status}). Prøv igjen."
+
+msgid "Your {provider} subscription session expired. Reconnect {provider} in Settings → Intelligence."
+msgstr "Økten for {provider}-abonnementet er utløpt. Koble til {provider} på nytt i Innstillinger → Intelligens."
+
+msgid "Google Antigravity ended the reply without finishing it."
+msgstr "Google Antigravity avsluttet svaret uten å fullføre det."
+
+msgid "Couldn't prepare Google Antigravity: {detail}"
+msgstr "Kunne ikke klargjøre Google Antigravity: {detail}"
+
+msgid "Couldn't delete Google Antigravity's copy of the conversation: {detail}"
+msgstr "Kunne ikke slette Google Antigravitys kopi av samtalen: {detail}"
 
 #: src/product/providers.rs
 msgid "Provider saved. API keys are stored in the system keyring."

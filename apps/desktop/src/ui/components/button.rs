@@ -62,7 +62,7 @@ impl Button {
             ButtonVariant::Muted => (None, colors.muted_foreground),
             ButtonVariant::Link => (None, colors.primary),
             ButtonVariant::Destructive => (Some(colors.destructive), colors.destructive_foreground),
-            ButtonVariant::GhostDestructive => (None, colors.destructive),
+            ButtonVariant::GhostDestructive => (None, colors.alert_foreground),
         };
         let outlined = matches!(
             variant,
@@ -126,7 +126,7 @@ impl RenderOnce for Button {
             ButtonVariant::OutlineDestructive => style
                 .bg(colors.destructive.opacity(0.1))
                 .border_color(colors.destructive)
-                .text_color(colors.destructive),
+                .text_color(colors.alert_foreground),
             ButtonVariant::GhostDestructive => style.bg(colors.destructive.opacity(0.1)),
         };
         self.base.when_else(

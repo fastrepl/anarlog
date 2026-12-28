@@ -113,6 +113,7 @@ impl Contacts {
         let count = members.len();
         div()
             .size_full()
+            .min_h_0()
             .flex()
             .flex_col()
             .child(header)

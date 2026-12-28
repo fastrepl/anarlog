@@ -86,6 +86,9 @@ pub struct AutomationsView {
     search: Entity<TextInput>,
     menu: Option<Menu>,
     context: Option<(Point<Pixels>, Selection)>,
+    context_focus: FocusHandle,
+    context_blur: Option<Subscription>,
+    return_focus: Option<FocusHandle>,
     show_preview: bool,
     pending: bool,
     client: Option<AutomationClient>,
@@ -143,6 +146,9 @@ impl AutomationsView {
             search,
             menu: None,
             context: None,
+            context_focus: cx.focus_handle(),
+            context_blur: None,
+            return_focus: None,
             show_preview: false,
             pending: false,
             client: None,
@@ -905,18 +911,23 @@ impl AutomationsView {
                     })),
             )
             .when_some(self.context.clone(), |view, (position, item)| {
-                view.child(list::drawn_context_menu(
-                    "automation-context-menu",
+                let automations = crate::i18n::t_resolved("Automations", cx);
+                view.child(list::drawn_menu(
+                    div()
+                        .id("automation-context-menu")
+                        .aria_label(automations.text)
+                        .a11y_language(automations.locale)
+                        .track_focus(&self.context_focus)
+                        .on_key_down(cx.listener(Self::context_key)),
                     position,
                     Self::context_items(&item, cx),
+                    None,
                     colors,
-                    cx.listener(move |this, index: &usize, _, cx| {
+                    cx.listener(move |this, index: &usize, window, cx| {
+                        this.dismiss_context(window, cx);
                         this.choose_context(item.clone(), *index, cx)
                     }),
-                    cx.listener(|this, _: &(), _, cx| {
-                        this.context = None;
-                        cx.notify();
-                    }),
+                    cx.listener(|this, _: &(), window, cx| this.dismiss_context(window, cx)),
                 ))
             })
             .into_any_element()
@@ -992,7 +1003,7 @@ impl AutomationsView {
                         cx,
                         move |this, index, _, cx| this.choose_context(chosen, index, cx),
                     ) {
-                        this.context = Some((event.position, menu.clone()));
+                        this.open_context(event.position, menu.clone(), window, cx);
                     }
                     cx.notify();
                 }),
@@ -1022,8 +1033,39 @@ impl AutomationsView {
         ]
     }
 
-    fn choose_context(&mut self, item: Selection, index: usize, cx: &mut Context<Self>) {
+    fn open_context(
+        &mut self,
+        position: Point<Pixels>,
+        item: Selection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.context = Some((position, item));
+        self.context_blur = Some(cx.on_blur(&self.context_focus, window, Self::dismiss_context));
+        self.return_focus = window.focused(cx);
+        self.context_focus.focus(window, cx);
+    }
+
+    fn dismiss_context(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.context = None;
+        if self.context_focus.is_focused(window)
+            && let Some(focus) = self.return_focus.take()
+        {
+            focus.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn context_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event.keystroke.key.as_str() {
+            "tab" => {}
+            "escape" if !event.keystroke.modifiers.modified() => cx.stop_propagation(),
+            _ => return,
+        }
+        self.dismiss_context(window, cx);
+    }
+
+    fn choose_context(&mut self, item: Selection, index: usize, cx: &mut Context<Self>) {
         if index == 0 {
             self.select(item, cx);
         } else {
@@ -1168,7 +1210,6 @@ impl AutomationsView {
         &self,
         label: &'static str,
         selection: Selection,
-        window: &Window,
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1204,7 +1245,6 @@ impl AutomationsView {
                                                     label,
                                                     false,
                                                     false,
-                                                    window,
                                                     colors,
                                                 )
                                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -1306,7 +1346,6 @@ impl AutomationsView {
             .child(self.actions_menu(
                 crate::i18n::t("Delete automation", cx),
                 selection.clone(),
-                window,
                 colors,
                 cx,
             ))
@@ -1867,7 +1906,7 @@ impl AutomationsView {
                                     div()
                                         .text_xs()
                                         .line_height(px(16.))
-                                        .text_color(colors.destructive)
+                                        .text_color(colors.alert_foreground)
                                         .child(crate::i18n::t(
                                             "Choose at least one section to export.",
                                             cx,
@@ -2797,7 +2836,7 @@ impl AutomationsView {
                             div()
                                 .text_xs()
                                 .line_height(px(16.))
-                                .text_color(colors.destructive)
+                                .text_color(colors.alert_foreground)
                                 .child(crate::i18n::t(
                                     "Your Google account changed. Choose a folder again.",
                                     cx,
@@ -2832,7 +2871,7 @@ impl AutomationsView {
                         .on_click(move |_, _, cx| cx.open_url(&url)),
                     ),
                     None => view
-                        .child(div().text_color(colors.destructive).child(
+                        .child(div().text_color(colors.alert_foreground).child(
                             if run.detail.is_empty() {
                                 crate::i18n::t("Google Drive export did not finish.", cx).to_owned()
                             } else {
@@ -3213,7 +3252,6 @@ impl AutomationsView {
         let actions = self.actions_menu(
             crate::i18n::t("Remove automation", cx),
             Selection::Starter(id),
-            window,
             colors,
             cx,
         );
@@ -3717,7 +3755,7 @@ fn last_run_line(
             .text_color(if run.success {
                 colors.muted_foreground
             } else {
-                colors.destructive
+                colors.alert_foreground
             })
             .child(if run.success {
                 crate::i18n::tf(

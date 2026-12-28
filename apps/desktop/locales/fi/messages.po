@@ -7471,6 +7471,14 @@ msgstr "Jaettua ääntä ei voitu päivittää."
 msgid "Could not update templates: {error}"
 msgstr "Mallipohjia ei voitu päivittää: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "Muistiinpanon uusimpia tietoja ei voitu ladata. Yritä uudelleen avaamalla tämä muistiinpano uudestaan."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Muistiinpanoluetteloa ei voitu päivittää. Se ei ehkä ole ajan tasalla."
+
 msgid "Could not update the user PATH: {error}"
 msgstr "Käyttäjän PATH-muuttujaa ei voitu päivittää: {error}"
 
@@ -9435,6 +9443,48 @@ msgstr "Palveluntarjoaja palautti virheen (HTTP {status})."
 
 msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
 msgstr "Palveluntarjoaja palautti virheen (HTTP {status}). Yhdistä {provider} uudelleen kohdassa Asetukset → Tekoäly."
+
+msgid "LiteLLM returned HTTP {status}."
+msgstr "LiteLLM palautti HTTP-tilan {status}."
+
+msgid "The LiteLLM gateway or its upstream provider failed (HTTP {status}). Try again, or check the gateway's logs."
+msgstr "LiteLLM-yhdyskäytävässä tai sen taustalla olevassa palvelussa tapahtui virhe (HTTP {status}). Yritä uudelleen tai tarkista yhdyskäytävän lokit."
+
+msgid "ChatGPT returned HTTP {status}."
+msgstr "ChatGPT palautti HTTP-tilan {status}."
+
+msgid "You've reached the ChatGPT plan limit for Anarlog. Check usage in ChatGPT Settings → Usage ({url})."
+msgstr "Olet saavuttanut Anarlogin käyttörajan ChatGPT-paketissasi. Tarkista käyttö ChatGPT:ssä kohdassa Asetukset → Käyttö ({url})."
+
+msgid "ChatGPT plan usage doesn't support this request."
+msgstr "ChatGPT-paketti ei tue tätä pyyntöä."
+
+msgid "{provider} subscription changed while refreshing. Try again."
+msgstr "Palvelun {provider} tilaus muuttui tietojen päivityksen aikana. Yritä uudelleen."
+
+msgid "{provider} subscription was disconnected."
+msgstr "Palvelun {provider} tilauksen yhteys katkaistiin."
+
+msgid "{provider} subscription is disconnected."
+msgstr "Palvelun {provider} tilausta ei ole yhdistetty."
+
+msgid "Could not reach {provider} to refresh your subscription. Check your connection and try again."
+msgstr "Palveluun {provider} ei saatu yhteyttä tilauksesi tietojen päivittämiseksi. Tarkista yhteytesi ja yritä uudelleen."
+
+msgid "{provider} subscription refresh failed (HTTP {status}). Try again."
+msgstr "Palvelun {provider} tilauksen tietojen päivitys epäonnistui (HTTP {status}). Yritä uudelleen."
+
+msgid "Your {provider} subscription session expired. Reconnect {provider} in Settings → Intelligence."
+msgstr "Palvelun {provider} tilausistuntosi on vanhentunut. Yhdistä {provider} uudelleen kohdassa Asetukset → Tekoäly."
+
+msgid "Google Antigravity ended the reply without finishing it."
+msgstr "Google Antigravity lopetti vastauksen kesken."
+
+msgid "Couldn't prepare Google Antigravity: {detail}"
+msgstr "Google Antigravitya ei voitu valmistella: {detail}"
+
+msgid "Couldn't delete Google Antigravity's copy of the conversation: {detail}"
+msgstr "Google Antigravityn kopiota keskustelusta ei voitu poistaa: {detail}"
 
 #: src/product/providers.rs
 msgid "Provider saved. API keys are stored in the system keyring."

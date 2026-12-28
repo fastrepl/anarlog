@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
 use gdk::prelude::*;
-use gtk::gdk::NotifyType;
+use gtk::gdk::{CrossingMode, NotifyType};
 use gtk::prelude::*;
 use gtk::{
     Align, Box as GtkBox, Button, CssProvider, EventBox, Image, Label, Menu, MenuButton, MenuItem,
@@ -40,6 +40,7 @@ struct NotificationInstance {
     timeout_source: Option<glib::SourceId>,
     dismiss_timer: Option<DismissTimer>,
     is_hovered: bool,
+    parked_at: Option<(i32, i32)>,
     is_expanded: bool,
     message_label: Option<Label>,
     expanded_timer_label: Option<Label>,
@@ -105,6 +106,7 @@ impl NotificationInstance {
         close_button.set_halign(Align::Start);
         close_button.set_margin_start(6);
         close_button.set_margin_top(6);
+        close_button.set_opacity(f64::from(self.is_hovered));
         let close_key = self.key.clone();
         close_button.connect_clicked(move |_| {
             NotificationManager::dismiss_global(&close_key, DismissReason::User);
@@ -112,30 +114,8 @@ impl NotificationInstance {
         overlay.add_overlay(&close_button);
         self.close_button = Some(close_button);
 
-        let hover_box = EventBox::new();
-        hover_box.set_visible_window(false);
-        hover_box.add(&overlay);
-        hover_box.add_events(gdk::EventMask::ENTER_NOTIFY_MASK | gdk::EventMask::LEAVE_NOTIFY_MASK);
-        let hover_key = self.key.clone();
-        hover_box.connect_enter_notify_event(move |_, event| {
-            if event.detail() != NotifyType::Inferior {
-                NotificationManager::set_hovered(&hover_key, true);
-            }
-            glib::Propagation::Proceed
-        });
-        let hover_key = self.key.clone();
-        hover_box.connect_leave_notify_event(move |_, event| {
-            if event.detail() != NotifyType::Inferior {
-                NotificationManager::set_hovered(&hover_key, false);
-            }
-            glib::Propagation::Proceed
-        });
-
-        self.window.add(&hover_box);
+        self.window.add(&overlay);
         self.window.show_all();
-        if let Some(close_button) = &self.close_button {
-            close_button.set_visible(self.is_hovered);
-        }
     }
 
     fn build_root(&mut self) -> GtkBox {
@@ -505,6 +485,29 @@ impl NotificationManager {
             window.style_context().add_class("dark");
         }
 
+        window.add_events(
+            gdk::EventMask::ENTER_NOTIFY_MASK
+                | gdk::EventMask::LEAVE_NOTIFY_MASK
+                | gdk::EventMask::POINTER_MOTION_MASK,
+        );
+        let hover_key = key.clone();
+        window.connect_enter_notify_event(move |_, event| {
+            NotificationManager::pointer_crossed(&hover_key, event, true);
+            glib::Propagation::Proceed
+        });
+        let hover_key = key.clone();
+        window.connect_leave_notify_event(move |_, event| {
+            NotificationManager::pointer_crossed(&hover_key, event, false);
+            glib::Propagation::Proceed
+        });
+        let hover_key = key.clone();
+        window.connect_motion_notify_event(move |_, _| {
+            NOTIFICATION_MANAGER.with(|manager| {
+                manager.borrow_mut().pointer_moved(&hover_key);
+            });
+            glib::Propagation::Proceed
+        });
+
         let timeout = notification.timeout.filter(|timeout| !timeout.is_zero());
         let mut instance = NotificationInstance {
             key: key.clone(),
@@ -514,6 +517,7 @@ impl NotificationManager {
             timeout_source: None,
             dismiss_timer: timeout.map(DismissTimer::new),
             is_hovered: false,
+            parked_at: None,
             is_expanded: false,
             message_label: None,
             expanded_timer_label: None,
@@ -611,9 +615,14 @@ impl NotificationManager {
         }
         instance.is_hovered = hovered;
         if let Some(close_button) = &instance.close_button {
-            close_button.set_visible(hovered);
+            close_button.set_opacity(f64::from(hovered));
         }
         if instance.is_expanded {
+            return;
+        }
+        instance.parked_at =
+            pointer_position().filter(|_| hovered && instance.payload.shows_stop_countdown());
+        if instance.parked_at.is_some() {
             return;
         }
         if let Some(timer) = &mut instance.dismiss_timer {
@@ -622,6 +631,22 @@ impl NotificationManager {
             } else {
                 timer.resume(Instant::now());
             }
+        }
+    }
+
+    fn pointer_moved(&mut self, key: &str) {
+        let Some(instance) = self.active_notifications.get_mut(key) else {
+            return;
+        };
+        let Some(((from_x, from_y), (x, y))) = instance.parked_at.zip(pointer_position()) else {
+            return;
+        };
+        if !instance.window.drag_check_threshold(from_x, from_y, x, y) {
+            return;
+        }
+        instance.parked_at = None;
+        if let Some(timer) = &mut instance.dismiss_timer {
+            timer.pause(Instant::now());
         }
     }
 
@@ -725,7 +750,10 @@ impl NotificationManager {
         });
     }
 
-    fn set_hovered(key: &str, hovered: bool) {
+    fn pointer_crossed(key: &str, event: &gdk::EventCrossing, hovered: bool) {
+        if event.detail() == NotifyType::Inferior || event.mode() == CrossingMode::StateChanged {
+            return;
+        }
         NOTIFICATION_MANAGER.with(|manager| {
             manager.borrow_mut().set_hover(key, hovered);
         });
@@ -754,6 +782,12 @@ fn overlay_origin(window: &Window, occupied: i32) -> Option<(i32, i32)> {
         (geometry.x() + geometry.width() - width - RIGHT_MARGIN).max(geometry.x()),
         geometry.y() + TOP_MARGIN + occupied,
     ))
+}
+
+fn pointer_position() -> Option<(i32, i32)> {
+    let pointer = gdk::Display::default()?.default_seat()?.pointer()?;
+    let (_, x, y) = pointer.position();
+    Some((x, y))
 }
 
 fn prefers_dark_theme() -> bool {

@@ -385,7 +385,7 @@ impl LocalSettingsView {
                 .cloned();
             let warning = !granted && id != "screen_recording";
             let tint = if warning {
-                gpui::rgb(0xef4444).into()
+                colors.alert_foreground
             } else {
                 colors.foreground
             };
@@ -554,7 +554,7 @@ impl Render for LocalSettingsView {
                     view.child(
                         div()
                             .text_xs()
-                            .text_color(gpui::rgb(0xef4444))
+                            .text_color(colors.alert_foreground)
                             .child(self.error.clone()),
                     )
                 })
@@ -573,7 +573,7 @@ impl Render for LocalSettingsView {
                 view.child(
                     div()
                         .text_sm()
-                        .text_color(colors.destructive)
+                        .text_color(colors.alert_foreground)
                         .child(self.error.clone()),
                 )
             })

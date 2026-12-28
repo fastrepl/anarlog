@@ -8812,6 +8812,14 @@ msgstr "无法更新默认模板：{error}"
 msgid "Could not update templates: {error}"
 msgstr "无法更新模板：{error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "无法加载笔记的最新详细信息。重新打开此笔记重试。"
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "无法刷新笔记列表。列表可能不是最新的。"
+
 #: src/meeting/schedule/auto_stop.rs
 msgid "Did your meeting end?"
 msgstr "会议结束了吗？"
@@ -11729,6 +11737,48 @@ msgstr "服务商返回了错误（HTTP {status}）。"
 
 msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
 msgstr "服务商返回了错误（HTTP {status}）。请在“设置 → 智能助手”中重新连接 {provider}。"
+
+msgid "LiteLLM returned HTTP {status}."
+msgstr "LiteLLM 返回了 HTTP {status}。"
+
+msgid "The LiteLLM gateway or its upstream provider failed (HTTP {status}). Try again, or check the gateway's logs."
+msgstr "LiteLLM 网关或其上游服务商出错（HTTP {status}）。请重试，或查看网关日志。"
+
+msgid "ChatGPT returned HTTP {status}."
+msgstr "ChatGPT 返回了 HTTP {status}。"
+
+msgid "You've reached the ChatGPT plan limit for Anarlog. Check usage in ChatGPT Settings → Usage ({url})."
+msgstr "你已达到 Anarlog 的 ChatGPT 订阅方案用量上限。请在 ChatGPT 设置 → 用量（{url}）中查看用量。"
+
+msgid "ChatGPT plan usage doesn't support this request."
+msgstr "ChatGPT 订阅方案不支持此请求。"
+
+msgid "{provider} subscription changed while refreshing. Try again."
+msgstr "刷新期间 {provider} 订阅发生了变化。请重试。"
+
+msgid "{provider} subscription was disconnected."
+msgstr "{provider} 订阅已被断开连接。"
+
+msgid "{provider} subscription is disconnected."
+msgstr "{provider} 订阅已断开连接。"
+
+msgid "Could not reach {provider} to refresh your subscription. Check your connection and try again."
+msgstr "无法连接 {provider} 以刷新你的订阅。请检查网络连接后重试。"
+
+msgid "{provider} subscription refresh failed (HTTP {status}). Try again."
+msgstr "{provider} 订阅刷新失败（HTTP {status}）。请重试。"
+
+msgid "Your {provider} subscription session expired. Reconnect {provider} in Settings → Intelligence."
+msgstr "你的 {provider} 订阅会话已过期。请在“设置 → 智能助手”中重新连接 {provider}。"
+
+msgid "Google Antigravity ended the reply without finishing it."
+msgstr "Google Antigravity 未完成回复就结束了。"
+
+msgid "Couldn't prepare Google Antigravity: {detail}"
+msgstr "无法准备 Google Antigravity：{detail}"
+
+msgid "Couldn't delete Google Antigravity's copy of the conversation: {detail}"
+msgstr "无法删除 Google Antigravity 中的对话副本：{detail}"
 
 #: src/meeting/provider.rs:612
 msgid "Provider stopped before completing its response."

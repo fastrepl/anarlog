@@ -527,17 +527,28 @@ impl ProductPane {
         {
             return;
         }
-        let Some(providers) = self.ai_providers().cloned() else {
+        let providers = self.ai_providers().cloned();
+        if providers.is_none() && self.onboarding.is_none() {
             return;
-        };
-        providers.update(cx, |view, cx| view.leave_picker(window, cx));
+        }
+        if let Some(providers) = &providers {
+            providers.update(cx, |view, cx| view.leave_picker(window, cx));
+        }
         if modifiers.shift {
             window.focus_prev(cx);
         } else {
             window.focus_next(cx);
         }
-        if providers.read(cx).model_focus.is_focused(window) {
+        if let Some(providers) = providers
+            && providers.read(cx).model_focus.is_focused(window)
+        {
             self.reveal_model(&providers, cx);
+        }
+        if let Some(onboarding) = &self.onboarding {
+            onboarding.update(cx, |view, cx| {
+                view.reveal = window.focused(cx);
+                cx.notify();
+            });
         }
     }
 
@@ -1351,7 +1362,7 @@ impl ProductPane {
                 .debug_selector(|| "settings-notice".into())
                 .a11y_status(self.notice.clone(), true)
                 .text_sm()
-                .text_color(colors.destructive)
+                .text_color(colors.alert_foreground)
                 .child(self.notice.clone())
         })
     }
@@ -2293,6 +2304,119 @@ mod tests {
                 "{name} is {} tall",
                 button.height()
             );
+        }
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[test]
+    fn signed_in_sync_settings_are_tagged_with_the_language_they_are_shown_in() {
+        use crate::{i18n, test_support::block_until, ui::a11y::TestA11yWindow};
+        use gpui::Role;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        futures::executor::block_on(
+            runtime
+                .submit(|services| async move {
+                    sqlx::query("INSERT INTO folders (id, path) VALUES ('clients', 'Clients')")
+                        .execute(services.db.pool())
+                        .await
+                        .unwrap();
+                    Ok(())
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let cloud = LapsedCloud(runtime.clone());
+        let pane_runtime = runtime.clone();
+        let window = TestA11yWindow::open(
+            gpui::size(px(900.), px(1600.)),
+            move |cx| {
+                cx.set_global(i18n::LocaleState::new("en"));
+                cx.set_global(cloud::calls::AccountCloud(Arc::new(cloud)));
+                account::set(
+                    account::Account {
+                        user: Some(account::User {
+                            id: "synthetic-user".into(),
+                            email: Some("alex@example.com".into()),
+                            created_at: None,
+                        }),
+                        claims: Some(account::Claims {
+                            entitlements: vec!["hyprnote_pro".into()],
+                            ..account::Claims::default()
+                        }),
+                        workspaces: Some(Arc::from([])),
+                        ..account::Account::default()
+                    },
+                    cx,
+                );
+            },
+            move |window, cx| {
+                ProductPane::new(
+                    LaneContext {
+                        runtime: pane_runtime,
+                    },
+                    ProductRoute::CloudSync,
+                    window,
+                    cx,
+                )
+            },
+        );
+        block_until("where notes are kept", || {
+            window
+                .draw_tree()
+                .try_find(Role::Group, "New notes")
+                .is_some()
+        });
+        for locale in ["ko", "ar", "en"] {
+            window.set_locale(locale);
+            let tree = window.draw_tree();
+            for (role, msgid) in [
+                (Role::Switch, "Cloud sync"),
+                (Role::Button, "Sync now"),
+                (Role::Button, "Add device"),
+                (Role::Group, "New notes"),
+            ] {
+                let text = i18n::t_resolved_for(locale, msgid);
+                assert_eq!(
+                    tree.find(role, text.text).effective_language(),
+                    Some(text.locale),
+                    "{msgid} in {locale}"
+                );
+            }
+            let folders = i18n::t_resolved_for(locale, "Folders");
+            assert!(tree.all().into_iter().any(|node| {
+                node.label() == folders.text
+                    && node.expanded().is_some()
+                    && node.effective_language() == Some(folders.locale)
+            }));
+            let personal = i18n::t_resolved_for(locale, "Personal");
+            let picker = tree
+                .all()
+                .into_iter()
+                .find(|node| node.role() == Role::ComboBox && node.value() == Some(personal.text))
+                .unwrap();
+            assert_eq!(picker.effective_language(), Some(personal.locale));
+            assert_eq!(
+                picker.label(),
+                i18n::t_resolved_for(locale, "New notes").text
+            );
+            let sync_now = tree.find(Role::Button, i18n::t_resolved_for(locale, "Sync now").text);
+            assert!(sync_now.disabled());
+            window.press(picker.id);
+            assert_eq!(
+                window
+                    .draw_tree()
+                    .find(Role::ListBoxOption, personal.text)
+                    .effective_language(),
+                Some(personal.locale)
+            );
+            window.press(picker.id);
         }
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }

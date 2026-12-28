@@ -9222,6 +9222,14 @@ msgstr "Nepavyko atnaujinti numatytojo šablono: {error}"
 msgid "Could not update templates: {error}"
 msgstr "Nepavyko atnaujinti šablonų: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "Nepavyko įkelti naujausios užrašo informacijos. Atidarykite šį užrašą iš naujo ir bandykite dar kartą."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Nepavyko atnaujinti užrašų sąrašo. Jis gali būti pasenęs."
+
 msgid "Did your meeting end?"
 msgstr "Ar jūsų susitikimas baigėsi?"
 
@@ -10835,6 +10843,48 @@ msgstr "Teikėjas grąžino klaidą (HTTP {status})."
 
 msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
 msgstr "Teikėjas grąžino klaidą (HTTP {status}). Iš naujo prijunkite „{provider}“ skiltyje Nustatymai → Intelektas."
+
+msgid "LiteLLM returned HTTP {status}."
+msgstr "„LiteLLM“ grąžino HTTP {status}."
+
+msgid "The LiteLLM gateway or its upstream provider failed (HTTP {status}). Try again, or check the gateway's logs."
+msgstr "Įvyko „LiteLLM“ tinklų sietuvo arba jo pirminio teikėjo triktis (HTTP {status}). Bandykite dar kartą arba patikrinkite tinklų sietuvo žurnalus."
+
+msgid "ChatGPT returned HTTP {status}."
+msgstr "„ChatGPT“ grąžino HTTP {status}."
+
+msgid "You've reached the ChatGPT plan limit for Anarlog. Check usage in ChatGPT Settings → Usage ({url})."
+msgstr "Pasiekėte „ChatGPT“ plano ribą, taikomą „Anarlog“. Naudojimą patikrinkite skiltyje „ChatGPT“ Settings → Usage ({url})."
+
+msgid "ChatGPT plan usage doesn't support this request."
+msgstr "„ChatGPT“ planas nepalaiko šios užklausos."
+
+msgid "{provider} subscription changed while refreshing. Try again."
+msgstr "Atnaujinant „{provider}“ prenumeratos duomenis prenumerata pasikeitė. Bandykite dar kartą."
+
+msgid "{provider} subscription was disconnected."
+msgstr "„{provider}“ prenumerata atjungta."
+
+msgid "{provider} subscription is disconnected."
+msgstr "„{provider}“ prenumerata neprijungta."
+
+msgid "Could not reach {provider} to refresh your subscription. Check your connection and try again."
+msgstr "Nepavyko pasiekti „{provider}“, kad būtų atnaujinti jūsų prenumeratos duomenys. Patikrinkite ryšį ir bandykite dar kartą."
+
+msgid "{provider} subscription refresh failed (HTTP {status}). Try again."
+msgstr "Nepavyko atnaujinti „{provider}“ prenumeratos duomenų (HTTP {status}). Bandykite dar kartą."
+
+msgid "Your {provider} subscription session expired. Reconnect {provider} in Settings → Intelligence."
+msgstr "Jūsų „{provider}“ prenumeratos seansas baigėsi. Iš naujo prijunkite „{provider}“ skiltyje Nustatymai → Intelektas."
+
+msgid "Google Antigravity ended the reply without finishing it."
+msgstr "„Google Antigravity“ nutraukė atsakymą jo nebaigusi."
+
+msgid "Couldn't prepare Google Antigravity: {detail}"
+msgstr "Nepavyko parengti „Google Antigravity“: {detail}"
+
+msgid "Couldn't delete Google Antigravity's copy of the conversation: {detail}"
+msgstr "Nepavyko ištrinti „Google Antigravity“ saugomos pokalbio kopijos: {detail}"
 
 #: src/meeting/provider.rs
 msgid "Provider stopped before completing its response."

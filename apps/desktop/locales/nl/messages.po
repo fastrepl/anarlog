@@ -9216,6 +9216,14 @@ msgstr "Kan het standaardsjabloon niet bijwerken: {error}"
 msgid "Could not update templates: {error}"
 msgstr "Kan sjablonen niet bijwerken: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "Kan de nieuwste details van de notitie niet laden. Open deze notitie opnieuw om het nog eens te proberen."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Kan de notitielijst niet vernieuwen. Mogelijk is die niet actueel."
+
 #: src/meeting/schedule/auto_stop.rs
 msgid "Did your meeting end?"
 msgstr "Is je vergadering afgelopen?"
@@ -12008,6 +12016,48 @@ msgstr "De provider gaf een fout terug (HTTP {status})."
 
 msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
 msgstr "De provider gaf een fout terug (HTTP {status}). Verbind {provider} opnieuw in Instellingen → Intelligentie."
+
+msgid "LiteLLM returned HTTP {status}."
+msgstr "LiteLLM gaf HTTP {status} terug."
+
+msgid "The LiteLLM gateway or its upstream provider failed (HTTP {status}). Try again, or check the gateway's logs."
+msgstr "Er is een fout opgetreden bij de LiteLLM-gateway of de achterliggende provider (HTTP {status}). Probeer het opnieuw of controleer de logboeken van de gateway."
+
+msgid "ChatGPT returned HTTP {status}."
+msgstr "ChatGPT gaf HTTP {status} terug."
+
+msgid "You've reached the ChatGPT plan limit for Anarlog. Check usage in ChatGPT Settings → Usage ({url})."
+msgstr "Je hebt de limiet van je ChatGPT-abonnement voor Anarlog bereikt. Controleer het verbruik in de ChatGPT-instellingen → Gebruik ({url})."
+
+msgid "ChatGPT plan usage doesn't support this request."
+msgstr "Het ChatGPT-abonnement ondersteunt dit verzoek niet."
+
+msgid "{provider} subscription changed while refreshing. Try again."
+msgstr "Het abonnement van {provider} is gewijzigd tijdens het vernieuwen. Probeer het opnieuw."
+
+msgid "{provider} subscription was disconnected."
+msgstr "De verbinding met het abonnement van {provider} is verbroken."
+
+msgid "{provider} subscription is disconnected."
+msgstr "Het abonnement van {provider} is niet verbonden."
+
+msgid "Could not reach {provider} to refresh your subscription. Check your connection and try again."
+msgstr "Kan {provider} niet bereiken om je abonnement te vernieuwen. Controleer je verbinding en probeer het opnieuw."
+
+msgid "{provider} subscription refresh failed (HTTP {status}). Try again."
+msgstr "Kan het abonnement van {provider} niet vernieuwen (HTTP {status}). Probeer het opnieuw."
+
+msgid "Your {provider} subscription session expired. Reconnect {provider} in Settings → Intelligence."
+msgstr "De sessie van je abonnement bij {provider} is verlopen. Verbind {provider} opnieuw in Instellingen → Intelligentie."
+
+msgid "Google Antigravity ended the reply without finishing it."
+msgstr "Google Antigravity heeft het antwoord beëindigd zonder het af te maken."
+
+msgid "Couldn't prepare Google Antigravity: {detail}"
+msgstr "Kan Google Antigravity niet voorbereiden: {detail}"
+
+msgid "Couldn't delete Google Antigravity's copy of the conversation: {detail}"
+msgstr "Kan de kopie van het gesprek bij Google Antigravity niet verwijderen: {detail}"
 
 #: src/meeting/ai.rs
 msgid "Malformed tool input."

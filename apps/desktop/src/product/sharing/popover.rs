@@ -1044,7 +1044,15 @@ pub(super) fn select_item(
         .when_some(color, |item, color| item.text_color(color))
         .when_else(
             enabled,
-            |item| item.cursor_pointer().hover(|s| s.bg(colors.accent)),
+            |item| {
+                item.cursor_pointer().hover(|s| {
+                    s.bg(if color.is_some() {
+                        colors.alert
+                    } else {
+                        colors.accent
+                    })
+                })
+            },
             |item| item.opacity(0.5),
         )
         .child(label)
@@ -2037,7 +2045,7 @@ impl SharePopover {
                     i18n::t("Remove", cx),
                     false,
                     true,
-                    Some(colors.destructive),
+                    Some(colors.alert_foreground),
                     colors,
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {

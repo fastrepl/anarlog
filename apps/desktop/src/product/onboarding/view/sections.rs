@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt, AnyElement, App, BoxShadow, ClickEvent, Context, Div, ElementId,
-    FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, Transformation, Window, div, img,
+    FocusHandle, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Render,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, Transformation, Window, div, img,
     linear_color_stop, linear_gradient, percentage, point, prelude::FluentBuilder, px, relative,
     rgb, rgba,
 };
@@ -33,9 +33,6 @@ const GREEN_600: u32 = 0x00a63e;
 const EMERALD_600: u32 = 0x009966;
 const AMBER_800: u32 = 0x973c00;
 const AMBER_900: u32 = 0x7b3306;
-const RED_400: u32 = 0xff6467;
-const RED_500: u32 = 0xfb2c36;
-const RED_600: u32 = 0xe7000b;
 const SHADOW: u32 = 0x57534e;
 const FRAME: (f32, f32) = (832., 464.);
 
@@ -49,8 +46,24 @@ fn shadow(color: u32, alpha: f32, y: f32, blur: f32, spread: f32) -> BoxShadow {
     }
 }
 
+fn focus_ring(colors: &Theme) -> Vec<BoxShadow> {
+    vec![
+        BoxShadow::new(px(0.), px(0.), colors.ring).spread_radius(px(3.)),
+        BoxShadow::new(px(0.), px(0.), colors.card).spread_radius(px(2.)),
+    ]
+}
+
 fn text(size: f32, line: f32) -> Div {
     div().text_size(px(size)).line_height(px(line))
+}
+
+fn error_text(size: f32, line: f32, colors: &Theme) -> Div {
+    text(size, line)
+        .px_2()
+        .py_1()
+        .rounded(radius::MD)
+        .bg(colors.alert)
+        .text_color(colors.alert_foreground)
 }
 
 pub(super) fn settings_label(pane: &str, locale: &str) -> (String, &'static str) {
@@ -114,13 +127,14 @@ fn step_row(
             .into_any_element(),
             StepStatus::Active => spinner(id, 16., colors.muted_foreground).into_any_element(),
             StepStatus::Failed => {
-                icon("product/CancelCircleIcon.svg", 16., rgb(RED_400).into()).into_any_element()
+                icon("product/CancelCircleIcon.svg", 16., colors.alert_foreground)
+                    .into_any_element()
             }
         })
         .child(
             text(14., 20.)
                 .text_color(if status == StepStatus::Failed {
-                    rgb(RED_500).into()
+                    colors.alert_foreground
                 } else {
                     colors.muted_foreground
                 })
@@ -523,15 +537,13 @@ impl OnboardingView {
                 })
                 .when(on_device == Some(OnDevice::Failed), |column| {
                     column.child(
-                        text(12., 16.)
-                            .text_color(rgb(RED_600))
+                        error_text(12., 16., colors)
                             .child(i18n::t("Couldn't set up on-device AI. Please try again.", cx)),
                     )
                 })
                 .when(self.state.switch_failed, |column| {
                     column.child(
-                        text(12., 16.)
-                            .text_color(rgb(RED_600))
+                        error_text(12., 16., colors)
                             .child(i18n::t("Couldn't switch accounts. Please try again.", cx)),
                     )
                 })
@@ -612,8 +624,7 @@ impl OnboardingView {
                 )
                 .when(self.state.switch_failed, |column| {
                     column.child(
-                        text(12., 16.)
-                            .text_color(rgb(RED_600))
+                        error_text(12., 16., colors)
                             .child(i18n::t("Couldn't switch accounts. Please try again.", cx)),
                     )
                 })
@@ -1306,8 +1317,13 @@ impl OnboardingView {
             .into_any_element()
     }
 
-    fn final_description(&self, colors: &Theme, cx: &App) -> AnyElement {
-        let social = |id: &'static str, path: &'static str, size: f32, url: &'static str| {
+    fn final_description(&self, colors: &Theme, cx: &Context<Self>) -> AnyElement {
+        let [discord, github, x] = &self.social_focus;
+        let social = |id: &'static str,
+                      path: &'static str,
+                      size: f32,
+                      url: &'static str,
+                      focus: &FocusHandle| {
             div()
                 .id(id)
                 .a11y_link(match id {
@@ -1316,10 +1332,15 @@ impl OnboardingView {
                     _ => "X",
                 })
                 .a11y_language(i18n::SOURCE_LOCALE)
+                .track_focus(focus)
+                .children(self.revealed(focus, cx))
+                .relative()
                 .size(px(20.))
                 .flex()
                 .items_center()
                 .justify_center()
+                .rounded(radius::SM)
+                .focus_visible(|style| style.shadow(focus_ring(colors)))
                 .cursor_pointer()
                 .on_click(move |_, _, cx: &mut App| cx.open_url(url))
                 .child(icon(path, size, colors.muted_foreground))
@@ -1330,7 +1351,11 @@ impl OnboardingView {
             .items_center()
             .gap_x_3()
             .gap_y_2()
-            .child(i18n::t("Join our community and stay updated:", cx))
+            .child(
+                div()
+                    .min_w_0()
+                    .child(i18n::t("Join our community and stay updated:", cx)),
+            )
             .child(
                 div()
                     .flex()
@@ -1341,25 +1366,35 @@ impl OnboardingView {
                         "product/DiscordLogo.svg",
                         18.,
                         "https://anarlog.so/discord",
+                        discord,
                     ))
                     .child(social(
                         "onboarding-github",
                         "product/GithubLogo.svg",
                         18.,
                         "https://github.com/fastrepl/anarlog",
+                        github,
                     ))
                     .child(social(
                         "onboarding-x",
                         "product/XLogo.svg",
                         14.,
                         "https://x.com/anarlogapp",
+                        x,
                     )),
             )
             .into_any_element()
     }
 
-    fn finish_section(&self, colors: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn finish_section(
+        &self,
+        colors: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let open_anarlog = i18n::t_resolved("Open Anarlog", cx);
+        let focus_visible =
+            self.finish_focus.is_focused(window) && window.last_input_was_keyboard();
         div()
             .flex()
             .flex_col()
@@ -1369,6 +1404,9 @@ impl OnboardingView {
                 primary_button("onboarding-finish", colors)
                     .a11y_button(open_anarlog.text)
                     .a11y_language(open_anarlog.locale)
+                    .track_focus(&self.finish_focus)
+                    .when(focus_visible, |button| button.shadow(focus_ring(colors)))
+                    .children(self.revealed(&self.finish_focus, cx))
                     .when(self.state.finishing, |button| {
                         button.opacity(0.7).child(spinner(
                             "onboarding-finish-spinner",
@@ -1381,8 +1419,7 @@ impl OnboardingView {
             )
             .when(self.state.finish_failed, |column| {
                 column.child(
-                    text(14., 20.)
-                        .text_color(rgb(RED_500))
+                    error_text(14., 20., colors)
                         .child(i18n::t("Couldn't open Anarlog. Please try again.", cx)),
                 )
             })
@@ -1538,7 +1575,7 @@ impl Render for OnboardingView {
                 },
                 &colors,
                 cx,
-                |this, colors, cx| this.finish_section(colors, cx),
+                |this, colors, cx| this.finish_section(colors, window, cx),
             ),
         ];
         let backdrop = self.backdrop(window, &colors);
@@ -1569,8 +1606,10 @@ impl Render for OnboardingView {
                             .id("onboarding-mute")
                             .a11y_button(mute_label.text)
                             .a11y_language(mute_label.locale)
+                            .tab_index(0)
                             .p(px(6.))
                             .rounded(radius::FULL)
+                            .focus_visible(|style| style.shadow(focus_ring(&colors)))
                             .cursor_pointer()
                             .hover(|style| style.bg(colors.accent))
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.set_muted(cx)))

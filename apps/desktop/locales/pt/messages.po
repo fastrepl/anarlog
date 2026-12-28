@@ -9341,6 +9341,48 @@ msgstr "O provedor retornou um erro (HTTP {status})."
 msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
 msgstr "O provedor retornou um erro (HTTP {status}). Reconecte {provider} em Configurações → Inteligência."
 
+msgid "LiteLLM returned HTTP {status}."
+msgstr "O LiteLLM retornou HTTP {status}."
+
+msgid "The LiteLLM gateway or its upstream provider failed (HTTP {status}). Try again, or check the gateway's logs."
+msgstr "Falha no gateway LiteLLM ou no provedor que ele usa (HTTP {status}). Tente de novo ou verifique os logs do gateway."
+
+msgid "ChatGPT returned HTTP {status}."
+msgstr "O ChatGPT retornou HTTP {status}."
+
+msgid "You've reached the ChatGPT plan limit for Anarlog. Check usage in ChatGPT Settings → Usage ({url})."
+msgstr "Você atingiu o limite do plano do ChatGPT para o Anarlog. Confira o uso nas configurações do ChatGPT, em Settings → Usage ({url})."
+
+msgid "ChatGPT plan usage doesn't support this request."
+msgstr "O plano do ChatGPT não aceita esta solicitação."
+
+msgid "{provider} subscription changed while refreshing. Try again."
+msgstr "A assinatura do {provider} mudou durante a atualização. Tente de novo."
+
+msgid "{provider} subscription was disconnected."
+msgstr "A assinatura do {provider} foi desconectada."
+
+msgid "{provider} subscription is disconnected."
+msgstr "A assinatura do {provider} está desconectada."
+
+msgid "Could not reach {provider} to refresh your subscription. Check your connection and try again."
+msgstr "Não foi possível acessar {provider} para atualizar sua assinatura. Verifique sua conexão e tente de novo."
+
+msgid "{provider} subscription refresh failed (HTTP {status}). Try again."
+msgstr "Falha ao atualizar a assinatura do {provider} (HTTP {status}). Tente de novo."
+
+msgid "Your {provider} subscription session expired. Reconnect {provider} in Settings → Intelligence."
+msgstr "A sessão da sua assinatura do {provider} expirou. Reconecte {provider} em Configurações → Inteligência."
+
+msgid "Google Antigravity ended the reply without finishing it."
+msgstr "O Google Antigravity encerrou a resposta sem concluí-la."
+
+msgid "Couldn't prepare Google Antigravity: {detail}"
+msgstr "Não foi possível preparar o Google Antigravity: {detail}"
+
+msgid "Couldn't delete Google Antigravity's copy of the conversation: {detail}"
+msgstr "Não foi possível excluir a cópia da conversa no Google Antigravity: {detail}"
+
 #: src/meeting/ai.rs
 msgid "Summary context exceeds the bounded provider input."
 msgstr "O contexto do resumo excede o limite de entrada do provedor."
@@ -13146,6 +13188,14 @@ msgstr "Não foi possível salvar o template: {error}"
 #: src/workspace/templates_view.rs
 msgid "Could not update templates: {error}"
 msgstr "Não foi possível atualizar os templates: {error}"
+
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "Não foi possível carregar os detalhes mais recentes da nota. Reabra esta nota para tentar de novo."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Não foi possível atualizar a lista de notas. Ela pode estar desatualizada."
 
 #: src/workspace/templates_view.rs
 msgid "Create my first template"

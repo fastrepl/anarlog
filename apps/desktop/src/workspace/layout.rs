@@ -553,7 +553,7 @@ impl Render for WorkspaceView {
                                             div()
                                                 .id("native-startup-error")
                                                 .a11y_status(message.clone(), true)
-                                                .text_color(colors.destructive)
+                                                .text_color(colors.alert_foreground)
                                                 .child(message),
                                         )
                                         .child(
@@ -649,7 +649,7 @@ impl Render for WorkspaceView {
             .capture_key_down(cx.listener(Self::shortcuts))
             .on_key_down(cx.listener(Self::dismiss_overlay))
             .on_key_down(cx.listener(Self::tab_through_star_prompt))
-            .on_key_down(cx.listener(Self::tab_into_templates))
+            .on_key_down(cx.listener(Self::tab_into_list))
             .children(sidebar)
             .child(
                 div()

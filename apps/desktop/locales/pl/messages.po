@@ -2863,6 +2863,14 @@ msgstr "Nie udało się zaktualizować udostępnionego nagrania."
 msgid "Could not update templates: {error}"
 msgstr "Nie udało się zaktualizować szablonów: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "Nie udało się wczytać najnowszych szczegółów notatki. Otwórz tę notatkę ponownie, aby spróbować jeszcze raz."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Nie udało się odświeżyć listy notatek. Może być nieaktualna."
+
 #: src/settings/automations/index.tsx
 #: src/settings/automations/workflow-builder.tsx
 msgid "Could not update the automation"
@@ -7292,6 +7300,48 @@ msgstr "Dostawca zwrócił błąd (HTTP {status})."
 
 msgid "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence."
 msgstr "Dostawca zwrócił błąd (HTTP {status}). Połącz ponownie {provider} w Ustawieniach → Modele AI."
+
+msgid "LiteLLM returned HTTP {status}."
+msgstr "LiteLLM zwrócił błąd HTTP {status}."
+
+msgid "The LiteLLM gateway or its upstream provider failed (HTTP {status}). Try again, or check the gateway's logs."
+msgstr "Wystąpił błąd bramy LiteLLM lub dostawcy, z którego ona korzysta (HTTP {status}). Spróbuj ponownie lub sprawdź logi bramy."
+
+msgid "ChatGPT returned HTTP {status}."
+msgstr "ChatGPT zwrócił błąd HTTP {status}."
+
+msgid "You've reached the ChatGPT plan limit for Anarlog. Check usage in ChatGPT Settings → Usage ({url})."
+msgstr "Osiągnięto limit planu ChatGPT dla Anarlog. Sprawdź użycie w ChatGPT: Ustawienia → Użycie ({url})."
+
+msgid "ChatGPT plan usage doesn't support this request."
+msgstr "W ramach planu ChatGPT nie można wykonać tego żądania."
+
+msgid "{provider} subscription changed while refreshing. Try again."
+msgstr "Subskrypcja {provider} zmieniła się podczas odświeżania. Spróbuj ponownie."
+
+msgid "{provider} subscription was disconnected."
+msgstr "Subskrypcja {provider} została odłączona."
+
+msgid "{provider} subscription is disconnected."
+msgstr "Subskrypcja {provider} jest odłączona."
+
+msgid "Could not reach {provider} to refresh your subscription. Check your connection and try again."
+msgstr "Nie udało się połączyć z {provider}, aby odświeżyć subskrypcję. Sprawdź połączenie i spróbuj ponownie."
+
+msgid "{provider} subscription refresh failed (HTTP {status}). Try again."
+msgstr "Nie udało się odświeżyć subskrypcji {provider} (HTTP {status}). Spróbuj ponownie."
+
+msgid "Your {provider} subscription session expired. Reconnect {provider} in Settings → Intelligence."
+msgstr "Sesja subskrypcji {provider} wygasła. Połącz ponownie {provider} w Ustawieniach → Modele AI."
+
+msgid "Google Antigravity ended the reply without finishing it."
+msgstr "Google Antigravity przerwał odpowiedź przed jej ukończeniem."
+
+msgid "Couldn't prepare Google Antigravity: {detail}"
+msgstr "Nie udało się przygotować Google Antigravity: {detail}"
+
+msgid "Couldn't delete Google Antigravity's copy of the conversation: {detail}"
+msgstr "Nie udało się usunąć kopii rozmowy z Google Antigravity: {detail}"
 
 #: src/product/providers.rs
 msgid "Provider saved. API keys are stored in the system keyring."

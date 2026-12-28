@@ -16,7 +16,7 @@ use crate::ui::a11y::Accessible;
 use crate::ui::{
     components::{BUTTON_HEIGHT, Button, ButtonVariant, floating},
     input::TextInput,
-    theme::{Theme, inset, is_dark, radius},
+    theme::{Theme, inset, radius},
 };
 
 pub fn watch<T: 'static>(
@@ -382,6 +382,33 @@ pub fn section_label(title: impl Into<SharedString>, colors: Theme) -> gpui::Div
 }
 
 pub fn empty_list(icon_name: &'static str, message: &'static str, colors: Theme) -> gpui::Div {
+    empty_state(
+        icon_name,
+        div().id("empty-list").a11y_text(message).child(message),
+        colors,
+    )
+}
+
+pub fn empty_results(
+    icon_name: &'static str,
+    message: crate::i18n::LocalizedText,
+    announce: bool,
+    colors: Theme,
+) -> gpui::Div {
+    let label = if announce {
+        div()
+            .id("empty-results")
+            .a11y_status_language(message.text, false, message.locale)
+    } else {
+        div()
+            .id("empty-results-composing")
+            .a11y_text(message.text)
+            .a11y_language(message.locale)
+    };
+    empty_state(icon_name, label.child(message.text), colors)
+}
+
+fn empty_state(icon_name: &'static str, label: Stateful<gpui::Div>, colors: Theme) -> gpui::Div {
     div()
         .px_3()
         .py_8()
@@ -391,13 +418,10 @@ pub fn empty_list(icon_name: &'static str, message: &'static str, colors: Theme)
         .text_color(colors.muted_foreground)
         .child(icon(icon_name, 32., colors.muted_foreground.opacity(0.7)).mb_2())
         .child(
-            div()
-                .id("empty-list")
-                .a11y_text(message)
+            label
                 .font(crate::ui::theme::heading_font())
                 .text_sm()
-                .line_height(px(20.))
-                .child(message),
+                .line_height(px(20.)),
         )
 }
 
@@ -406,14 +430,8 @@ pub fn menu_item(
     label: &'static str,
     destructive: bool,
     disabled: bool,
-    window: &Window,
     colors: Theme,
 ) -> Stateful<gpui::Div> {
-    let red: Hsla = if is_dark(window) {
-        rgb(0xf87171).into()
-    } else {
-        rgb(0xdc2626).into()
-    };
     div()
         .id(id)
         .a11y_menu_item(label)
@@ -425,11 +443,19 @@ pub fn menu_item(
         .items_center()
         .text_sm()
         .line_height(px(20.))
-        .when(destructive, |item| item.text_color(red))
+        .when(destructive, |item| item.text_color(colors.alert_foreground))
         .when_else(
             disabled,
             |item| item.opacity(0.5),
-            |item| item.cursor_pointer().hover(|style| style.bg(colors.accent)),
+            |item| {
+                item.cursor_pointer().hover(|style| {
+                    style.bg(if destructive {
+                        colors.alert
+                    } else {
+                        colors.accent
+                    })
+                })
+            },
         )
         .child(label)
 }
@@ -517,16 +543,31 @@ pub fn drawn_context_menu(
     on_select: impl Fn(&usize, &mut Window, &mut gpui::App) + 'static,
     on_dismiss: impl Fn(&(), &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
+    drawn_menu(
+        div().id(id),
+        position,
+        items,
+        None,
+        colors,
+        on_select,
+        on_dismiss,
+    )
+}
+
+pub fn drawn_menu(
+    menu: Stateful<gpui::Div>,
+    position: gpui::Point<gpui::Pixels>,
+    items: impl IntoIterator<Item = MenuItem>,
+    selected: Option<usize>,
+    colors: Theme,
+    on_select: impl Fn(&usize, &mut Window, &mut gpui::App) + 'static,
+    on_dismiss: impl Fn(&(), &mut Window, &mut gpui::App) + 'static,
+) -> impl IntoElement {
     const ROW_HEIGHT: gpui::Pixels = px(30.);
     let on_select = std::rc::Rc::new(on_select);
-    let dark = colors.background.l < 0.5;
-    let red: Hsla = rgb(if dark { 0xf87171 } else { 0xdc2626 }).into();
-    let red_hover: Hsla = rgb(if dark { 0x450a0a } else { 0xfef2f2 }).into();
     gpui::deferred(
         gpui::anchored().position(position).snap_to_window().child(
-            div()
-                .id(id)
-                .role(gpui::Role::Menu)
+            menu.role(gpui::Role::Menu)
                 .w(px(224.))
                 .p(inset::MENU)
                 .rounded(ROW_HEIGHT / 2. + inset::MENU + floating::BORDER)
@@ -539,6 +580,11 @@ pub fn drawn_context_menu(
                 .on_mouse_down_out(move |_, window, cx| on_dismiss(&(), window, cx))
                 .children(items.into_iter().enumerate().map(|(index, item)| {
                     let on_select = on_select.clone();
+                    let highlight = if item.destructive {
+                        colors.alert
+                    } else {
+                        colors.accent
+                    };
                     div()
                         .when(item.separator, |row| {
                             row.child(div().my_1().h(px(1.)).bg(colors.border))
@@ -555,12 +601,17 @@ pub fn drawn_context_menu(
                                 .items_center()
                                 .gap_2()
                                 .text_sm()
-                                .when(item.destructive, |row| row.text_color(red))
+                                .when(item.destructive, |row| {
+                                    row.text_color(colors.alert_foreground)
+                                })
+                                .when(selected == Some(index), |row| {
+                                    row.bg(highlight).aria_active_descendant()
+                                })
                                 .when_some(item.icon, |row, path| {
                                     row.child(
                                         svg().path(path).size(px(16.)).flex_shrink_0().text_color(
                                             if item.destructive {
-                                                red
+                                                colors.alert_foreground
                                             } else {
                                                 colors.popover_foreground
                                             },
@@ -572,13 +623,7 @@ pub fn drawn_context_menu(
                                         row.opacity(0.5)
                                     } else {
                                         row.cursor_pointer()
-                                            .hover(move |style| {
-                                                style.bg(if item.destructive {
-                                                    red_hover
-                                                } else {
-                                                    colors.accent
-                                                })
-                                            })
+                                            .hover(move |style| style.bg(highlight))
                                             .on_click(move |_, window, cx| {
                                                 cx.stop_propagation();
                                                 on_select(&index, window, cx)
