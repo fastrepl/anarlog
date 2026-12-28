@@ -584,10 +584,12 @@ impl MenuFocus {
         if !HeldEscape::is_down(cx) {
             return;
         }
-        let contexts = window.context_stack();
-        let on_page = contexts.iter().any(|context| context.contains(MENU_PAGE));
-        let previous_is_gone = contexts.is_empty();
-        let waits = !on_page && (previous_is_gone || previous.contains(&self.handle, window));
+        let on_page = window
+            .context_stack()
+            .iter()
+            .any(|context| context.contains(MENU_PAGE));
+        let waits =
+            !on_page && (!previous.is_rendered(window) || previous.contains(&self.handle, window));
         if !on_page && !waits {
             return HeldEscape::release(window, cx);
         }
