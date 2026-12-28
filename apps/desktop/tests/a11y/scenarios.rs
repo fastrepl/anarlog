@@ -857,6 +857,66 @@ fn the_folder_menu_has_new_ids_every_time_it_opens() {
 }
 
 #[test]
+fn home_folders_stay_in_the_tab_order_with_and_without_the_star_prompt() {
+    let app = Harness::start_with_star_prompt();
+    show_sidebar(&app);
+    let walk = |key: &'static str, stops: &[&str]| {
+        for stop in stops {
+            app.key_press(key);
+            let tree = app.tree();
+            assert_eq!(tree.focused().label(), *stop, "{key}\n{}", tree.outline());
+        }
+    };
+    let folders = [
+        "New folder",
+        "Clients",
+        "Folder actions",
+        "Hiring",
+        "Folder actions",
+        "Research",
+        "Folder actions",
+        "Open calendar",
+        "Timeline",
+    ];
+    let back = folders.iter().rev().skip(1).copied().collect::<Vec<_>>();
+
+    walk("tab", &["Star on GitHub", "Dismiss"]);
+    walk("tab", &folders);
+    app.key_press("tab");
+    walk("tab", &["Star on GitHub", "Dismiss"]);
+    walk("tab", &folders);
+    walk("shift-tab", &back);
+    walk("shift-tab", &["Dismiss", "Star on GitHub"]);
+    walk("tab", &["Dismiss"]);
+    app.key_press("space");
+    assert!(app.tree().try_find(Role::Button, "Dismiss").is_none());
+
+    walk("tab", &folders);
+    walk("shift-tab", &back);
+    walk("tab", &folders[1..]);
+    app.key_press("tab");
+    walk("tab", &folders[..2]);
+}
+
+#[test]
+fn the_star_prompt_stays_readable_beside_the_sidebar_in_a_narrow_window() {
+    let app = Harness::start_with_star_prompt();
+    show_sidebar(&app);
+    resize(&app, 500., 600.);
+    let tree = app.tree();
+    let card = tree.find(Role::Group, "Enjoying Anarlog?");
+    let bounds = card.raw().bounds().unwrap();
+    assert!(bounds.height() < 140., "{bounds:?}");
+    for name in ["Star on GitHub", "Dismiss"] {
+        let button = card.find(Role::Button, name).raw().bounds().unwrap();
+        assert!(
+            button.x0 >= bounds.x0 && button.x1 <= bounds.x1,
+            "{name} {button:?} in {bounds:?}"
+        );
+    }
+}
+
+#[test]
 fn closing_the_sidebar_from_the_keyboard_drops_its_folder_menu() {
     let app = Harness::start();
     show_sidebar(&app);
