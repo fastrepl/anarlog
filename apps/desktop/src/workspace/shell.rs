@@ -1840,15 +1840,17 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) {
         let reason = if kept {
-            crate::i18n::action_error_or(
-                error,
-                "What you typed isn't saved yet. Copy it before you close Anarlog.",
-                cx,
-            )
+            let unsaved = "What you typed isn't saved yet. Copy it before you close Anarlog.";
+            let (reason, _) = crate::i18n::action_error_or(error, unsaved, cx);
+            let unsaved = crate::i18n::t_resolved(unsaved, cx);
+            if reason == unsaved.text || matches!(error, ServiceError::Closed) {
+                reason
+            } else {
+                format!("{reason} {}", unsaved.text)
+            }
         } else {
-            crate::i18n::action_error(error, cx)
-        }
-        .0;
+            crate::i18n::action_error(error, cx).0
+        };
         self.set_status(
             crate::i18n::tf_resolved("Note not created: {error}", &[("error", &reason)], cx),
             cx,

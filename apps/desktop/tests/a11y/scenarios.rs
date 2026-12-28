@@ -6201,8 +6201,71 @@ fn failed_title_summary_and_conflict_actions_hide_database_text_and_can_be_retri
     });
 }
 
+fn hold_runtime(app: &Harness) -> impl FnOnce() {
+    let (release, held) = futures::channel::oneshot::channel::<()>();
+    let hold = app
+        .runtime
+        .submit(move |_| async move {
+            let _ = held.await;
+            Ok(())
+        })
+        .unwrap();
+    move || {
+        release.send(()).unwrap();
+        futures::executor::block_on(hold.receive()).unwrap();
+    }
+}
+
 #[test]
-fn failed_note_event_and_participant_actions_hide_database_text() {
+fn a_new_note_that_cannot_be_saved_says_what_was_typed_is_unsaved_and_why() {
+    use desktop_gpui::i18n;
+
+    let unsaved = i18n::t_for(
+        "ko",
+        "What you typed isn't saved yet. Copy it before you close Anarlog.",
+    );
+    let full = i18n::t_for(
+        "ko",
+        "Your disk is full. Free up some space, then try again.",
+    );
+    let denied = i18n::t_for(
+        "ko",
+        "Anarlog can't use its data folder. Check the folder's permissions, then try again.",
+    );
+    for (fail, reason) in [
+        (
+            "CREATE TRIGGER fail_note BEFORE INSERT ON sessions
+             BEGIN SELECT RAISE(ABORT, 'no such column'); END;",
+            unsaved.to_string(),
+        ),
+        (
+            "CREATE TRIGGER fail_note BEFORE INSERT ON sessions
+             BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END;",
+            format!("{full} {unsaved}"),
+        ),
+        (
+            "CREATE TRIGGER fail_note BEFORE INSERT ON sessions
+             BEGIN SELECT RAISE(ABORT, 'attempt to write a readonly database'); END;",
+            format!("{denied} {unsaved}"),
+        ),
+    ] {
+        let app = Harness::start();
+        app.app.update(|cx| i18n::set_locale("ko", cx));
+        run_sql(&app, fail);
+        let release = hold_runtime(&app);
+        app.keys(&["secondary-n", "h", "i"]);
+        release();
+        expect_korean(
+            &app,
+            Role::Alert,
+            "Note not created: {error}",
+            Some(("error", &reason)),
+        );
+    }
+}
+
+#[test]
+fn failed_event_and_participant_actions_hide_database_text() {
     use desktop_gpui::i18n;
 
     let app = Harness::start();
@@ -6225,27 +6288,6 @@ fn failed_note_event_and_participant_actions_hide_database_text() {
         Role::Alert,
         "Could not open event: {error}",
         TRY_AGAIN,
-    );
-
-    let (release, held) = futures::channel::oneshot::channel::<()>();
-    let hold = app
-        .runtime
-        .submit(move |_| async move {
-            let _ = held.await;
-            Ok(())
-        })
-        .unwrap();
-    app.keys(&["secondary-n", "h", "i"]);
-    release.send(()).unwrap();
-    futures::executor::block_on(hold.receive()).unwrap();
-    expect_korean(
-        &app,
-        Role::Alert,
-        "Note not created: {error}",
-        Some((
-            "error",
-            "What you typed isn't saved yet. Copy it before you close Anarlog.",
-        )),
     );
 
     app.open(Route::Session(SessionId("s-hiring".into())));
