@@ -174,7 +174,7 @@ pub struct NoteView {
     current: Option<Arc<OpenSession>>,
     content: Option<AnyView>,
     message: String,
-    message_locale: Option<&'static str>,
+    message_locale: &'static str,
     load_phase: NoteLoadPhase,
     load_generation: Generation,
     rename_state: RenameState,
@@ -721,9 +721,10 @@ impl NoteView {
                     }
                     window.blur(cx);
                 }
-                InputEvent::Rejected => {
-                    this.message = "Title input is limited to 4096 bytes.".into()
-                }
+                InputEvent::Rejected => this.report((
+                    "Title input is limited to 4096 bytes.".into(),
+                    crate::i18n::SOURCE_LOCALE,
+                )),
                 InputEvent::Changed => {
                     if let Some(session_id) = this.current.as_ref().map(|s| s.summary.id.clone()) {
                         EditorRevisions::record_title_edit(&session_id, cx);
@@ -848,7 +849,7 @@ impl NoteView {
             message: "Select a note from your local library.".into(),
             load_phase: NoteLoadPhase::Idle,
             load_generation: Generation::default(),
-            message_locale: None,
+            message_locale: crate::i18n::SOURCE_LOCALE,
             rename_state: RenameState::Idle,
             rename_generation: 0,
             newer_session: None,
@@ -1621,7 +1622,7 @@ impl NoteView {
             cancel,
             failed: self.rename_state.failed_source().cloned(),
         });
-        self.message = "Loading saved title…".into();
+        self.report(("Loading saved title…".into(), crate::i18n::SOURCE_LOCALE));
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = match reply {
@@ -1668,7 +1669,7 @@ impl NoteView {
 
     fn report(&mut self, (message, locale): (String, &'static str)) {
         self.message = message;
-        self.message_locale = Some(locale);
+        self.message_locale = locale;
     }
 
     fn clear_message(&mut self) {
@@ -1697,17 +1698,26 @@ impl NoteView {
 
     pub fn open(&mut self, id: SessionId, cx: &mut Context<Self>) {
         if self.versions.is_busy() {
-            self.message = "Finish resolving or restoring this note before changing notes.".into();
+            self.report((
+                "Finish resolving or restoring this note before changing notes.".into(),
+                crate::i18n::SOURCE_LOCALE,
+            ));
             cx.notify();
             return;
         }
         if self.has_unsaved_title(cx) {
-            self.message = "Save or restore your title before changing notes.".into();
+            self.report((
+                "Save or restore your title before changing notes.".into(),
+                crate::i18n::SOURCE_LOCALE,
+            ));
             cx.notify();
             return;
         }
         if self.has_unsaved_summary(cx) {
-            self.message = "Save or restore your summary edits before changing notes.".into();
+            self.report((
+                "Save or restore your summary edits before changing notes.".into(),
+                crate::i18n::SOURCE_LOCALE,
+            ));
             cx.notify();
             return;
         }
@@ -1738,9 +1748,11 @@ impl NoteView {
                             || this.has_unsaved_summary(cx)
                             || this.versions.is_busy()
                         {
-                            this.message =
+                            this.report((
                                 "The note changed while opening another. Save or restore it first."
-                                    .into();
+                                    .into(),
+                                crate::i18n::SOURCE_LOCALE,
+                            ));
                             cx.emit(NoteEvent::Failed);
                             cx.notify();
                         } else {
@@ -2965,8 +2977,10 @@ impl NoteView {
             MenuAction::VersionHistory => self.open_history(window, cx),
             MenuAction::Delete => {
                 if self.versions.is_busy() {
-                    self.message =
-                        "Finish resolving or restoring this note before deleting it.".into();
+                    self.report((
+                        "Finish resolving or restoring this note before deleting it.".into(),
+                        crate::i18n::SOURCE_LOCALE,
+                    ));
                     cx.notify();
                 } else {
                     cx.emit(NoteEvent::Request(OpenNote::Delete(vec![id].into())));
@@ -4725,8 +4739,7 @@ impl Render for NoteView {
                         .a11y_status_language(
                             self.message.clone(),
                             rename_error,
-                            self.message_locale
-                                .unwrap_or_else(|| crate::i18n::current_locale(cx)),
+                            self.message_locale,
                         )
                         .px_3()
                         .py_1()

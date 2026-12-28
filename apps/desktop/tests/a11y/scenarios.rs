@@ -6159,7 +6159,15 @@ fn failed_title_summary_and_conflict_actions_hide_database_text_and_can_be_retri
         &app,
         "ALTER TABLE session_participants_gone RENAME TO session_participants;",
     );
+    let release = hold_runtime(&app);
     press("Restore");
+    let loading = app
+        .tree()
+        .find(Role::Alert, "Loading saved title…")
+        .effective_language()
+        .map(str::to_owned);
+    assert_eq!(loading.as_deref(), Some("en"));
+    release();
     app.until("the saved title", |_| (title() == "Theirs").then_some(()));
 
     run_sql(&app, FAIL);

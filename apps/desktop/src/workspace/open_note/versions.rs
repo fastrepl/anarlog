@@ -554,7 +554,10 @@ impl NoteView {
         if conflict.title {
             let restored = id.clone();
             if self.has_unsaved_title(cx) || self.rename_state.is_reloading() {
-                self.message = "Save or restore your title before using the other version.".into();
+                self.report((
+                    "Save or restore your title before using the other version.".into(),
+                    crate::i18n::SOURCE_LOCALE,
+                ));
                 cx.notify();
                 return;
             }
