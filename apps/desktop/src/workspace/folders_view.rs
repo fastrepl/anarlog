@@ -167,6 +167,7 @@ struct Move {
     attempt: usize,
     folder: Place,
     renamed: Option<Arc<str>>,
+    skipped_list: bool,
 }
 
 impl Move {
@@ -741,11 +742,10 @@ impl FoldersView {
     }
 
     fn apply_library(&mut self, library: Library, cx: &mut Context<Self>) {
-        if self
-            .moving
-            .as_ref()
-            .is_some_and(|moving| moving.awaits(&library))
+        if let Some(moving) = &mut self.moving
+            && moving.awaits(&library)
         {
+            moving.skipped_list = true;
             return;
         }
         self.moving.take_if(|moving| moving.renamed.is_some());
@@ -790,11 +790,15 @@ impl FoldersView {
         self.run(
             reply,
             move |this, library, cx| {
-                if this
-                    .moving
-                    .take_if(|moving| moving.attempt == attempt)
-                    .is_none()
-                {
+                let Some(moving) = this.moving.take_if(|moving| moving.attempt == attempt) else {
+                    return;
+                };
+                if moving.skipped_list && library.is_ok() {
+                    this.moving = Some(Move {
+                        skipped_list: false,
+                        ..moving
+                    });
+                    this.list_renamed(attempt, cx);
                     return;
                 }
                 match library {
@@ -852,6 +856,8 @@ impl FoldersView {
         }
         self.route = id.clone();
         let Some(id) = id else { return };
+        self.problems
+            .retain(|problem| problem.action != Action::Open);
         let shown = id.clone();
         let reply = self
             .runtime
@@ -1139,7 +1145,7 @@ impl FoldersView {
                 if this.unsaved(&folder).is_some() {
                     return;
                 }
-                let unlisted = !this.library.paths.contains(&path);
+                let unlisted = this.moving.is_none() && !this.library.paths.contains(&path);
                 if let Some((editor, stored)) = this.editor_at(generation).zip(stored) {
                     let text = stored.text;
                     let typed = editor.instructions.read(cx).buffer.text.as_str();
@@ -1348,6 +1354,7 @@ impl FoldersView {
             attempt,
             folder: folder.clone(),
             renamed: None,
+            skipped_list: false,
         });
         let reply = folders::rename(
             &self.runtime,
@@ -1392,6 +1399,7 @@ impl FoldersView {
                             attempt,
                             folder,
                             renamed: Some(renamed.clone()),
+                            skipped_list: false,
                         })
                         .filter(|moving| moving.awaits(&this.library));
                         if this.moving.is_some() {
@@ -4540,6 +4548,29 @@ mod tests {
         view.read_with(cx, |view, _| {
             assert!(view.library.ids.contains_key("Clients"));
             assert!(!view.library.ids.contains_key("Customers"));
+        });
+
+        let view = open_unwatched(cx, &runtime, "Clients");
+        view.update(cx, |view, cx| rename_open_folder(view, "Customers", cx));
+        let (release, hold) = hold_queue(&runtime);
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |view, _| view.moving.is_some()));
+        release.send(()).unwrap();
+        block_on(hold.receive()).unwrap();
+        block_on(runtime.flush().unwrap().receive()).unwrap();
+        for sql in [
+            "UPDATE folders SET path = 'Clients' WHERE path = 'Customers'",
+            "INSERT INTO folders (id, path) VALUES ('newest', 'Newest')",
+        ] {
+            run_sql(&runtime, sql);
+        }
+        let listed = folders::decode_library(&run_sql(&runtime, folders::LIBRARY_SQL));
+        view.update(cx, |view, cx| {
+            view.apply_library(listed, cx);
+            assert!(!view.library.ids.contains_key("Newest"));
+        });
+        settle(cx, &runtime, &view, "the newest folder", |view| {
+            view.library.ids.contains_key("Newest") && view.moving.is_none()
         });
         block_on(runtime.shutdown()).unwrap();
     }
