@@ -8585,6 +8585,14 @@ msgstr "No s'ha pogut actualitzar la plantilla predeterminada: {error}"
 msgid "Could not update templates: {error}"
 msgstr "No s'han pogut actualitzar les plantilles: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "No s'han pogut carregar els detalls més recents de la nota. Torna a obrir aquesta nota per provar-ho de nou."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "No s'ha pogut actualitzar la llista de notes. Pot ser que no estigui al dia."
+
 #. Template matched around a raw detail when the error is shown. Placeholders hold raw paths, OS errors, provider text, ids or counts inserted verbatim; {status} is digits.
 msgid "Could not update the user PATH: {error}"
 msgstr "No s'ha pogut actualitzar el PATH de l'usuari: {error}"

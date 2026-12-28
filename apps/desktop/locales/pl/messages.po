@@ -2863,6 +2863,14 @@ msgstr "Nie udało się zaktualizować udostępnionego nagrania."
 msgid "Could not update templates: {error}"
 msgstr "Nie udało się zaktualizować szablonów: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "Nie udało się wczytać najnowszych szczegółów notatki. Otwórz tę notatkę ponownie, aby spróbować jeszcze raz."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Nie udało się odświeżyć listy notatek. Może być nieaktualna."
+
 #: src/settings/automations/index.tsx
 #: src/settings/automations/workflow-builder.tsx
 msgid "Could not update the automation"

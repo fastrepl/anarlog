@@ -9511,6 +9511,14 @@ msgstr "Doedd dim modd cadw'r templed: {error}"
 msgid "Could not update templates: {error}"
 msgstr "Doedd dim modd diweddaru'r templedi: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "Doedd dim modd llwytho manylion diweddaraf y nodyn. Ailagorwch y nodyn hwn i geisio eto."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Doedd dim modd adnewyddu'r rhestr nodiadau. Efallai nad yw'n gyfredol."
+
 #: src/workspace/undo_delete.rs
 msgid "Note deleted, but its shared link could not be removed."
 msgstr "Dilëwyd y nodyn, ond doedd dim modd tynnu ei ddolen rannu."

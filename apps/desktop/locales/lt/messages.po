@@ -9222,6 +9222,14 @@ msgstr "Nepavyko atnaujinti numatytojo šablono: {error}"
 msgid "Could not update templates: {error}"
 msgstr "Nepavyko atnaujinti šablonų: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "Nepavyko įkelti naujausios užrašo informacijos. Atidarykite šį užrašą iš naujo ir bandykite dar kartą."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Nepavyko atnaujinti užrašų sąrašo. Jis gali būti pasenęs."
+
 msgid "Did your meeting end?"
 msgstr "Ar jūsų susitikimas baigėsi?"
 

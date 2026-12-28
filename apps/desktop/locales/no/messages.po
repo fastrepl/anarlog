@@ -8532,6 +8532,14 @@ msgstr "Kunne ikke oppdatere standardmalen: {error}"
 msgid "Could not update templates: {error}"
 msgstr "Kunne ikke oppdatere malene: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "Kunne ikke laste inn de nyeste detaljene om notatet. Åpne dette notatet på nytt for å prøve igjen."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Kunne ikke oppdatere notatlisten. Den kan være utdatert."
+
 #. Template matched around a raw detail when the error is shown. Placeholders hold raw paths, OS errors, provider text, ids or counts inserted verbatim; {status} is digits.
 msgid "Could not update the user PATH: {error}"
 msgstr "Kunne ikke oppdatere PATH for brukeren: {error}"

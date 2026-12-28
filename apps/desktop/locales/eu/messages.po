@@ -6059,6 +6059,14 @@ msgstr "Ezin izan da txantiloi lehenetsia eguneratu: {error}"
 msgid "Could not update templates: {error}"
 msgstr "Ezin izan dira txantiloiak eguneratu: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "Ezin izan dira oharraren azken xehetasunak kargatu. Ireki ohar hau berriz saiatzeko."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Ezin izan da oharren zerrenda freskatu. Baliteke eguneratuta ez egotea."
+
 msgid "Did your meeting end?"
 msgstr "Amaitu da bilera?"
 

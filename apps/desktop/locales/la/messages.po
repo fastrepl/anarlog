@@ -6059,6 +6059,14 @@ msgstr "Formula praedefinita renovari non potuit: {error}"
 msgid "Could not update templates: {error}"
 msgstr "Formulae renovari non potuerunt: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "Novissimae notitiae notae onerari non potuerunt. Iterum aperi hanc notam ut denuo coneris."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Index notarum renovari non potuit. Fortasse obsoletus est."
+
 msgid "Did your meeting end?"
 msgstr "Finitusne est conventus tuus?"
 

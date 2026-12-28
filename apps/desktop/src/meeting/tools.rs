@@ -142,6 +142,9 @@ impl Approvals {
             return Some(None);
         };
         waiting[index].stage = stage;
+        if matches!(step, Step::Release) {
+            waiting[index].edit.direct = false;
+        }
         Some(Some(waiting[index].edit.clone()))
     }
 

@@ -13181,6 +13181,14 @@ msgstr "Impossibile salvare il template: {error}"
 msgid "Could not update templates: {error}"
 msgstr "Impossibile aggiornare i template: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "Impossibile caricare i dettagli più recenti della nota. Riapri questa nota per riprovare."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Impossibile aggiornare l'elenco delle note. Potrebbe non essere aggiornato."
+
 #: src/workspace/templates_view.rs
 msgid "Create my first template"
 msgstr "Crea il mio primo template"

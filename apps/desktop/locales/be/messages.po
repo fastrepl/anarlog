@@ -9263,6 +9263,14 @@ msgstr "Не ўдалося абнавіць прадвызначаны шабл
 msgid "Could not update templates: {error}"
 msgstr "Не ўдалося абнавіць шаблоны: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "Не ўдалося загрузіць апошнія звесткі пра нататку. Адкрыйце гэту нататку зноў."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Не ўдалося абнавіць спіс нататак. Ён можа быць неактуальным."
+
 msgid "Did your meeting end?"
 msgstr "Сустрэча скончылася?"
 

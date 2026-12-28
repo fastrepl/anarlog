@@ -2828,6 +2828,103 @@ mod tests {
     }
 
     #[gpui::test]
+    fn declining_a_requested_summary_edit_before_the_chat_takes_it_leaves_the_summary_alone(
+        cx: &mut TestAppContext,
+    ) {
+        let (_directory, runtime, _, chat) = chat_with_model(cx);
+        let (session, note) = summary_note(cx, &runtime);
+        chat.update(cx, |chat, cx| {
+            chat.set_note(note.downgrade());
+            chat.set_route(Route::Session(session.clone()), cx);
+        });
+        let approvals = cx.update(|cx| cx.global::<AiViewServices>().approvals.clone());
+        let result = edit_summary_with(
+            cx,
+            &runtime,
+            &session,
+            "call-early",
+            Some("summary-1"),
+            Arc::new(|_| true),
+        );
+        wait(cx, |_| approvals.is_pending("call-early"));
+        chat.update(cx, |chat, cx| {
+            chat.review_edit("call-early".into(), false, cx);
+            let _ = chat.reviews.unbounded_send("call-early".into());
+        });
+        assert_eq!(
+            outcome(cx, &result),
+            serde_json::json!({"status": "declined"})
+        );
+        cx.run_until_parked();
+        assert_eq!(receipt(cx, "call-early"), None);
+        assert_eq!(summary_body(&runtime, &session), ORIGINAL_SUMMARY);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn the_first_decision_on_a_summary_edit_wins_and_the_second_is_refused(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::{application::toasts, workspace::edit_review};
+        const REFUSED: &str = "This edit is no longer pending.";
+        let (_directory, runtime, _, chat) = chat_with_model(cx);
+        let (session, _note) = summary_note(cx, &runtime);
+        let toasts = cx.update(toasts::install);
+        for (call, approved, decided) in [
+            ("call-decline-first", false, "declined"),
+            ("call-apply-first", true, "applied"),
+        ] {
+            let result = waits_for_review(cx, &chat, &runtime, &session, call, None);
+            let tab = cx.update(|cx| {
+                edit_review::decide(
+                    runtime.clone(),
+                    WeakEntity::new_invalid(),
+                    call.into(),
+                    approved,
+                    cx,
+                )
+            });
+            chat.update(cx, |chat, cx| chat.review_edit(call.into(), !approved, cx));
+            assert_eq!(outcome(cx, &result), serde_json::json!({"status": decided}));
+            futures::executor::block_on(tab).unwrap();
+            assert_eq!(status(&runtime, call).as_deref(), Some(decided));
+            assert_eq!(
+                summary_body(&runtime, &session) != ORIGINAL_SUMMARY,
+                approved
+            );
+            assert!(toasts.read_with(cx, |toasts, _| toasts.showing(REFUSED)));
+            cx.update(|cx| toasts::dismiss(REFUSED, cx));
+        }
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn leaving_the_review_tab_while_an_edit_is_applying_does_not_decline_it(
+        cx: &mut TestAppContext,
+    ) {
+        let (_directory, runtime, _, chat) = chat_with_model(cx);
+        let (session, _note) = summary_note(cx, &runtime);
+        let result = waits_for_review(cx, &chat, &runtime, &session, "call-leave", None);
+        let review = cx.new(|cx| {
+            crate::workspace::edit_review::EditReview::new(
+                "call-leave".into(),
+                runtime.clone(),
+                WeakEntity::new_invalid(),
+                cx,
+            )
+        });
+        review.update(cx, |review, cx| review.review(true, cx));
+        drop(review);
+        assert_eq!(
+            outcome(cx, &result),
+            serde_json::json!({"status": "applied"})
+        );
+        assert_eq!(status(&runtime, "call-leave").as_deref(), Some("applied"));
+        assert!(summary_body(&runtime, &session).contains("next release"));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
     fn a_requested_summary_edit_waits_for_review_when_its_note_is_left_while_checking_sharing(
         cx: &mut TestAppContext,
     ) {

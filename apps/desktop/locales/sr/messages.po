@@ -9264,6 +9264,14 @@ msgstr "Подразумевани шаблон није могао да се а
 msgid "Could not update templates: {error}"
 msgstr "Шаблони нису могли да се ажурирају: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "Најновији подаци о белешци нису могли да се учитају. Поново отворите ову белешку да бисте покушали опет."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Листа белешки није могла да се освежи. Можда није ажурна."
+
 msgid "Did your meeting end?"
 msgstr "Да ли се ваш састанак завршио?"
 

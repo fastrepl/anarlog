@@ -1,5 +1,6 @@
 mod app_db;
 mod cloudsync;
+mod initialization;
 
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -23,6 +24,7 @@ pub use crate::cloudsync::{
     cloudsync_receive_error,
 };
 use crate::cloudsync::{CloudsyncInterruptHandle, CloudsyncRuntimeState};
+use crate::initialization::initialize_sqlite;
 pub use anlg_cloudsync::report_initialization_failures as report_cloudsync_initialization_failures;
 
 #[derive(Clone, Copy, Debug)]
@@ -133,7 +135,7 @@ impl Db {
         if let Some(parent) = path.as_ref().parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let options = apply_internal_connect_policy(SqliteConnectOptions::new())
+        let options = apply_internal_connect_policy(SqliteConnectOptions::new())?
             .filename(path)
             .create_if_missing(true)
             .pragma("journal_mode", "WAL");
@@ -166,7 +168,7 @@ impl Db {
 
     pub async fn connect_memory() -> Result<Self, anlg_cloudsync::Error> {
         let options =
-            apply_internal_connect_policy(SqliteConnectOptions::from_str("sqlite::memory:")?);
+            apply_internal_connect_policy(SqliteConnectOptions::from_str("sqlite::memory:")?)?;
         let (options, cloudsync_path) = anlg_cloudsync::apply(options)?;
         let (change_notifier, pool_options) = anlg_db_change::ChangeNotifier::disabled();
         let pool = apply_internal_pool_policy(pool_options)
@@ -195,7 +197,7 @@ impl Db {
         if let Some(parent) = path.as_ref().parent() {
             std::fs::create_dir_all(parent).map_err(sqlx::Error::Io)?;
         }
-        let options = apply_internal_connect_policy(SqliteConnectOptions::new())
+        let options = apply_internal_connect_policy(SqliteConnectOptions::new())?
             .filename(path)
             .create_if_missing(true)
             .pragma("foreign_keys", "ON");
@@ -229,7 +231,7 @@ impl Db {
             )));
         }
 
-        let options = apply_internal_connect_policy(SqliteConnectOptions::new())
+        let options = apply_internal_connect_policy(SqliteConnectOptions::new())?
             .filename(path)
             .create_if_missing(false)
             .pragma("foreign_keys", "ON")
@@ -256,7 +258,7 @@ impl Db {
     }
 
     pub async fn connect_local_read_only(path: impl AsRef<Path>) -> Result<Self, sqlx::Error> {
-        let options = apply_internal_connect_policy(SqliteConnectOptions::new())
+        let options = apply_internal_connect_policy(SqliteConnectOptions::new())?
             .filename(path)
             .read_only(true)
             .pragma("foreign_keys", "ON")
@@ -284,7 +286,7 @@ impl Db {
 
     pub async fn connect_memory_plain() -> Result<Self, sqlx::Error> {
         let options =
-            apply_internal_connect_policy(SqliteConnectOptions::from_str("sqlite::memory:")?)
+            apply_internal_connect_policy(SqliteConnectOptions::from_str("sqlite::memory:")?)?
                 .pragma("foreign_keys", "ON");
         let (change_notifier, pool_options) = anlg_db_change::ChangeNotifier::new();
         let pool = apply_internal_pool_policy(pool_options)
@@ -328,12 +330,12 @@ async fn connect_with_options(
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            apply_internal_connect_policy(SqliteConnectOptions::new())
+            apply_internal_connect_policy(SqliteConnectOptions::new())?
                 .filename(path)
                 .create_if_missing(true)
         }
         DbStorage::Memory => {
-            apply_internal_connect_policy(SqliteConnectOptions::from_str("sqlite::memory:")?)
+            apply_internal_connect_policy(SqliteConnectOptions::from_str("sqlite::memory:")?)?
         }
     };
 
@@ -389,8 +391,11 @@ async fn connect_with_options(
     })
 }
 
-fn apply_internal_connect_policy(connect_options: SqliteConnectOptions) -> SqliteConnectOptions {
-    connect_options.busy_timeout(SQLITE_BUSY_TIMEOUT)
+fn apply_internal_connect_policy(
+    connect_options: SqliteConnectOptions,
+) -> Result<SqliteConnectOptions, sqlx::Error> {
+    initialize_sqlite()?;
+    Ok(connect_options.busy_timeout(SQLITE_BUSY_TIMEOUT))
 }
 
 fn apply_internal_pool_policy(pool_options: SqlitePoolOptions) -> SqlitePoolOptions {

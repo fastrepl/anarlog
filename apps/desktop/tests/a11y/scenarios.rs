@@ -780,7 +780,7 @@ fn folder_actions_are_chosen_from_the_keyboard_and_return_focus() {
     assert_eq!(press(&["up"]), delete);
     assert_eq!(press(&["escape"]), button);
     assert!(closed());
-    assert!(app.tree().try_find(Role::Dialog, "").is_none());
+    assert!(app.tree().try_find(Role::Dialog, "Delete folder").is_none());
 
     open_menu();
     assert_eq!(press(&["shift-tab"]), (Role::Button, "Research".into()));
@@ -798,9 +798,9 @@ fn folder_actions_are_chosen_from_the_keyboard_and_return_focus() {
 
     open_menu();
     press(&["up", "enter", "enter"]);
-    app.tree().find(Role::Dialog, "");
+    app.tree().find(Role::Dialog, "Delete folder");
     app.key_press("escape");
-    assert!(app.tree().try_find(Role::Dialog, "").is_none());
+    assert!(app.tree().try_find(Role::Dialog, "Delete folder").is_none());
     app.tree()
         .find(Role::List, "Folders")
         .find(Role::Button, "Research");
@@ -1528,6 +1528,81 @@ fn the_folder_sidebar_stays_closed_until_requested_as_folders_come_and_go() {
             .then_some(())
     });
     app.tree().find(Role::Button, "Hide sidebar");
+}
+
+#[test]
+fn the_delete_folder_dialog_keeps_tab_inside_and_returns_focus() {
+    let app = Harness::start();
+    let press = |keys: &[&'static str]| {
+        for key in keys {
+            app.key_press(key);
+        }
+        let tree = app.tree();
+        (tree.focused().role(), tree.focused().label().to_owned())
+    };
+    let button = |label: &str| (Role::Button, label.to_owned());
+    let research = |tree: &crate::tree::Tree| {
+        tree.find(Role::List, "Folders")
+            .try_find(Role::Button, "Research")
+            .map(|row| row.find(Role::Button, "Folder actions").id)
+    };
+    let ask = || {
+        let actions = research(&app.tree()).unwrap();
+        app.focus(actions);
+        let (role, _) = press(&["enter", "up", "enter", "enter", "space"]);
+        assert_eq!(role, Role::Dialog, "opening it chooses nothing");
+        actions
+    };
+
+    app.open(Route::Folders);
+    let actions = ask();
+    let warning = desktop_gpui::i18n::t_resolved_for(
+        "en",
+        "Notes stay in All notes. Materials in this folder will be deleted.",
+    );
+    assert_eq!(
+        app.tree()
+            .find(Role::Dialog, "Delete folder")
+            .children()
+            .iter()
+            .map(|node| (node.role(), node.value().unwrap_or(node.label()).to_owned()))
+            .collect::<Vec<_>>(),
+        [
+            (Role::Label, warning.text.to_owned()),
+            button("Cancel"),
+            button("Delete folder"),
+        ]
+    );
+    assert_eq!(press(&["tab"]), button("Cancel"));
+    let cancel = app.tree().focus;
+    assert_eq!(press(&["tab"]), button("Delete folder"));
+    assert_eq!(press(&["tab"]), button("Cancel"));
+    assert_eq!(press(&["shift-tab"]), button("Delete folder"));
+    press(&["escape"]);
+    assert_eq!(app.tree().focus, actions);
+
+    ask();
+    assert_eq!(press(&["tab"]), button("Cancel"));
+    assert_ne!(
+        app.tree().focus,
+        cancel,
+        "Orca stays silent on a control that returns under its old ID"
+    );
+    press(&["enter"]);
+    assert_eq!(app.tree().focus, actions);
+    assert!(app.tree().root().items(Role::Dialog).is_empty());
+
+    app.open(Route::Home);
+    show_sidebar(&app);
+    let actions = ask();
+    press(&["escape"]);
+    assert_eq!(app.tree().focus, actions);
+    ask();
+    press(&["tab", "tab", "enter"]);
+    app.until("the folder to be deleted", |tree| {
+        research(tree).is_none().then_some(())
+    });
+    assert!(app.tree().root().items(Role::Dialog).is_empty());
 }
 
 #[test]
@@ -5173,6 +5248,98 @@ fn a_failed_library_watch_is_announced_without_database_text_and_recovers() {
             && tree.try_find(Role::Alert, &notice).is_none())
         .then_some(())
     });
+}
+
+#[test]
+fn failed_note_details_list_and_calendar_loads_hide_database_text_and_recover() {
+    use desktop_gpui::i18n;
+
+    let app = Harness::start();
+    app.app.update(|cx| i18n::set_locale("ko", cx));
+    let sql = |statement: &'static str| {
+        let reply = app
+            .runtime
+            .submit(move |services| async move {
+                sqlx::raw_sql(statement)
+                    .execute(services.db.pool())
+                    .await
+                    .map_err(|error| {
+                        desktop_runtime::ServiceError::Failed(error.to_string().into())
+                    })?;
+                Ok(())
+            })
+            .unwrap();
+        futures::executor::block_on(reply.receive()).unwrap();
+    };
+    let shown = |what: &str, role: Role, text: &str, count: usize| {
+        app.until(what, |tree| {
+            let outline = tree.outline();
+            assert!(!outline.contains("no such"), "{outline}");
+            let found: Vec<_> = tree
+                .root()
+                .items(role)
+                .into_iter()
+                .filter(|item| item.label() == text)
+                .collect();
+            (found.len() == count
+                && found
+                    .iter()
+                    .all(|item| item.effective_language() == Some("ko")))
+            .then_some(())
+        })
+    };
+    let details = i18n::t_for(
+        "ko",
+        "Couldn't load the latest note details. Reopen this note to try again.",
+    );
+    let list = i18n::t_for(
+        "ko",
+        "Couldn't refresh the notes list. It may be out of date.",
+    );
+    let unopened = i18n::t_for(
+        "ko",
+        "Could not open the destination. The current tab is unchanged.",
+    );
+    let calendar = format!(
+        "{} · {}",
+        i18n::t_for("ko", "Calendar"),
+        i18n::t_for("ko", "Something went wrong")
+    );
+
+    app.open(Route::Session(SessionId("s-hiring".into())));
+    app.press(app.tree().find(Role::Button, "Hiring debrief").id);
+    sql(
+        "ALTER TABLE session_participants RENAME TO session_participants_gone;
+         UPDATE sessions SET title = title;",
+    );
+    shown("both failed note views", Role::Status, &details, 2);
+
+    app.open(Route::Session(SessionId("s-standup".into())));
+    shown("the note that did not open", Role::Alert, &unopened, 1);
+
+    sql("ALTER TABLE session_participants_gone RENAME TO session_participants;");
+    app.open(Route::Home);
+    app.open(Route::Session(SessionId("s-hiring".into())));
+    shown("the recovered note", Role::Status, &details, 0);
+
+    app.open(Route::Home);
+    sql(
+        "ALTER TABLE session_meeting_kinds RENAME COLUMN kind TO kind_gone;
+         UPDATE sessions SET title = 'Renamed while failing' WHERE id = 's-hiring';",
+    );
+    shown("the failed list refresh", Role::Alert, &list, 1);
+    sql(
+        "ALTER TABLE session_meeting_kinds RENAME COLUMN kind_gone TO kind;
+         UPDATE sessions SET title = 'Renamed after recovery' WHERE id = 's-hiring';",
+    );
+    app.until("the refreshed list", |tree| {
+        tree.outline()
+            .contains("Renamed after recovery")
+            .then_some(())
+    });
+
+    sql("ALTER TABLE calendars RENAME TO calendars_gone; UPDATE sessions SET title = title;");
+    shown("the failed calendar load", Role::Alert, &calendar, 1);
 }
 
 #[test]

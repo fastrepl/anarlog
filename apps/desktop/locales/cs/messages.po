@@ -7446,6 +7446,14 @@ msgstr "Sdílený zvuk se nepodařilo aktualizovat."
 msgid "Could not update templates: {error}"
 msgstr "Šablony se nepodařilo aktualizovat: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "Nejnovější podrobnosti o poznámce se nepodařilo načíst. Otevřete tuto poznámku znovu."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Seznam poznámek se nepodařilo obnovit. Nemusí být aktuální."
+
 msgid "Could not update the user PATH: {error}"
 msgstr "Uživatelskou proměnnou PATH se nepodařilo aktualizovat: {error}"
 
