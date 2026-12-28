@@ -225,6 +225,7 @@ struct Panel {
     menu: Option<Menu>,
     dialog: Option<Dialog>,
     busy: Option<Busy>,
+    rename_waiting: bool,
     dialog_error: Option<String>,
     subscriptions: Vec<Subscription>,
     blur: Option<Subscription>,
@@ -272,6 +273,7 @@ pub struct TeamsView {
     menu_focus: FocusHandle,
     reveal: Option<FocusHandle>,
     scroll: ScrollHandle,
+    refreshing: Task<()>,
     _subscriptions: Vec<Subscription>,
     _poll: Task<()>,
 }
@@ -340,6 +342,7 @@ impl TeamsView {
             menu_focus: cx.focus_handle(),
             reveal: None,
             scroll: ScrollHandle::new(),
+            refreshing: Task::ready(()),
             _subscriptions: subscriptions,
             _poll: poll,
         };
@@ -371,7 +374,7 @@ impl TeamsView {
             return;
         }
         let calls = self.calls.clone();
-        cx.spawn(async move |this, cx| {
+        self.refreshing = cx.spawn(async move |this, cx| {
             let (workspaces, invitations) = futures::join!(
                 client::list_my_workspaces(&*calls),
                 client::list_my_invitations(&*calls)
@@ -390,8 +393,7 @@ impl TeamsView {
                 this.sync_panel(cx);
                 cx.notify();
             });
-        })
-        .detach();
+        });
         if self.panel.is_some() {
             self.load_panel(cx);
         }
@@ -451,10 +453,14 @@ impl TeamsView {
                 }
                 cx.notify();
             }),
-            cx.subscribe(&name, |this, _, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Submitted) {
-                    this.submit_rename(cx);
+            cx.subscribe(&name, |this, _, event: &InputEvent, cx| match event {
+                InputEvent::Submitted => this.submit_rename(cx),
+                InputEvent::Changed => {
+                    if let Some(panel) = &mut this.panel {
+                        panel.rename_waiting = false;
+                    }
                 }
+                InputEvent::Rejected => {}
             }),
             cx.subscribe(&invite_email, |this, _, event: &InputEvent, cx| {
                 match event {
@@ -510,6 +516,7 @@ impl TeamsView {
             dialog_error: None,
             subscriptions,
             blur: None,
+            rename_waiting: false,
         });
         if let Some(slug) = self.panel.as_ref().and_then(|panel| panel.slug.as_ref()) {
             let input = slug.input.clone();
@@ -657,6 +664,9 @@ impl TeamsView {
                     return;
                 };
                 let renaming = panel.busy.take() == Some(Busy::Rename);
+                if renaming && result.is_err() {
+                    panel.rename_waiting = false;
+                }
                 match result {
                     Ok(value) => {
                         done(this, value, cx);
@@ -670,6 +680,7 @@ impl TeamsView {
                         }
                     }
                 }
+                this.send_waiting_rename(cx);
                 cx.notify();
             });
         })
@@ -779,8 +790,16 @@ impl TeamsView {
         cx.notify();
     }
 
+    fn send_waiting_rename(&mut self, cx: &mut Context<Self>) {
+        if let Some(panel) = &mut self.panel
+            && std::mem::take(&mut panel.rename_waiting)
+        {
+            self.submit_rename(cx);
+        }
+    }
+
     fn submit_rename(&mut self, cx: &mut Context<Self>) {
-        let Some(panel) = &self.panel else {
+        let Some(panel) = &mut self.panel else {
             return;
         };
         let draft = panel.name.read(cx).buffer.text.trim().to_owned();
@@ -790,6 +809,10 @@ impl TeamsView {
                 .name
                 .clone()
                 .update(cx, |input, cx| input.set_text(current, cx));
+            return;
+        }
+        if panel.busy.is_some() {
+            panel.rename_waiting = true;
             return;
         }
         let id = panel.workspace.id.clone();
@@ -1052,6 +1075,7 @@ impl TeamsView {
                     Err(error) => panel.auto_join_error = Some(error.to_string()),
                 }
                 this.load_panel(cx);
+                this.send_waiting_rename(cx);
                 cx.notify();
             });
         })
@@ -1624,13 +1648,6 @@ impl TeamsView {
     }
 }
 
-fn stop_focus(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> FocusHandle {
-    window
-        .use_keyed_state(id, cx, |_, cx| cx.focus_handle())
-        .read(cx)
-        .clone()
-}
-
 fn step_focus_within(container: &FocusHandle, back: bool, window: &mut Window, cx: &mut App) {
     let mut outside = None;
     loop {
@@ -1649,6 +1666,13 @@ fn step_focus_within(container: &FocusHandle, back: bool, window: &mut Window, c
         }
         outside = outside.or(focused);
     }
+}
+
+fn stop_focus(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> FocusHandle {
+    window
+        .use_keyed_state(id, cx, |_, cx| cx.focus_handle())
+        .read(cx)
+        .clone()
 }
 
 fn name_for(msgid: &'static str, person: &str, cx: &App) -> (String, &'static str) {
@@ -4909,7 +4933,12 @@ mod tests {
         use crate::ui::a11y::TestA11yWindow;
         use gpui::{EntityInputHandler, KeyDownEvent, Keystroke, PlatformInput};
 
-        let cloud = Cloud::holding(&["workspaces", "rename_workspace"]);
+        let cloud = Cloud::holding(&[
+            "workspaces",
+            "rename_workspace",
+            "set_workspace_email_auto_join",
+            "set_workspace_logo",
+        ]);
         let calls = cloud.clone();
         let window = TestA11yWindow::open(
             gpui::size(px(900.), px(900.)),
@@ -5005,12 +5034,41 @@ mod tests {
         settle();
         press("enter", true);
         assert_eq!(renames(), 0, "holding Enter sends the failed name again");
+        window.update_view(|view, _, cx| view.refresh(cx));
+        settle();
+        let stale = cloud.take("workspaces");
         press("enter", false);
+        press("tab", false);
         cloud.take("rename_workspace").send(Value::Null).unwrap();
         settle();
-        press("tab", false);
-        assert!(!state().1);
         assert_eq!(renames(), 0, "the saved name is sent again");
+        let _ = stale.send(workspaces("Renamed elsewhere"));
+        settle();
+        assert_eq!(state(), ("Renamed elsewhere한".into(), false));
+
+        let leave_while_busy = || {
+            focus();
+            window.update_view(|_, window, cx| {
+                name.update(cx, |input, cx| {
+                    input.replace_text_in_range(None, "x", window, cx)
+                })
+            });
+            press("tab", false);
+            assert_eq!(renames(), 0);
+        };
+        let answer = |name: &str| {
+            cloud.take(name).send(Value::Null).unwrap();
+            settle();
+            assert_eq!(renames(), 1, "the edit left behind by {name} is lost");
+        };
+        window.update_view(|view, _, cx| view.set_auto_join(true, cx));
+        leave_while_busy();
+        answer("set_workspace_email_auto_join");
+        cloud.take("rename_workspace").send(Value::Null).unwrap();
+        settle();
+        window.update_view(|view, _, cx| view.set_logo(None, cx));
+        leave_while_busy();
+        answer("set_workspace_logo");
     }
 
     #[test]
