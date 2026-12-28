@@ -3088,6 +3088,7 @@ impl AutomationsView {
                                 )
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     if !fetching {
+                                        cx.notify();
                                         this.search_notion(cx);
                                     }
                                 })),
