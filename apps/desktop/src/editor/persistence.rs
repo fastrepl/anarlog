@@ -1199,7 +1199,9 @@ mod tests {
             block_on(reply.receive()).unwrap();
         }
         let (release, _blocker) = block_queue(&runtime);
-        crate::test_support::block_until("the automatic try", || journal.is_saving());
+        crate::test_support::block_until("the queued automatic try", || {
+            runtime.metrics().queued == 1
+        });
         journal.publish(2, text("newest"));
         let flush = journal.flush(2);
         let (passed, next) = std::sync::mpsc::channel();
