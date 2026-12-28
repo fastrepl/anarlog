@@ -7738,11 +7738,13 @@ fn a_note_window_announces_every_close_refused_until_the_title_saves() {
     run_sql(&app, "DROP TRIGGER fail_title;");
     act(tree.find(Role::Button, "Retry").id, Action::Click, None);
     app.until("the saved title", |_| {
-        let tree = app.window_tree(note);
-        tree.try_find(Role::Button, "Retry").is_none().then(|| {
-            assert!(tree.try_find(Role::Alert, REFUSED).is_none());
-        })
+        (app.platform.window(note).borrow().title == "Mine").then_some(())
     });
+    assert!(
+        app.window_tree(note)
+            .try_find(Role::Alert, REFUSED)
+            .is_none()
+    );
 
     act(
         title,
