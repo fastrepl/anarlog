@@ -8348,6 +8348,65 @@ fn a_library_that_fails_to_open_says_why() {
             .any(|node| node.label().starts_with("Couldn't open your notes: "))
             .then_some(())
     });
+    app.settle();
+    let message = "Couldn't open your notes: Something went wrong. Restart Anarlog to try again.";
+    let tree = app.tree();
+    assert_eq!(alerts(&tree), [(message.into(), Some("en".into()))]);
+    tree.find(Role::Button, "Retry");
+}
+
+fn alerts(tree: &crate::tree::Tree) -> Vec<(String, Option<String>)> {
+    tree.root()
+        .items(Role::Alert)
+        .iter()
+        .map(|alert| {
+            (
+                alert.label().to_owned(),
+                alert.effective_language().map(str::to_owned),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_library_another_copy_has_open_is_explained_without_raw_errors() {
+    let app = Harness::in_use("ko");
+    let message = (
+        "다른 Anarlog가 노트를 사용하고 있어요. 그 앱을 닫은 후 Anarlog를 다시 여세요.".to_owned(),
+        Some("ko".to_owned()),
+    );
+    app.until("the explanation", |tree| {
+        alerts(tree).contains(&message).then_some(())
+    });
+    for (route, most) in [
+        (Route::Home, 1),
+        (Route::settings("app"), 2),
+        (Route::Automations, 1),
+    ] {
+        app.open(route.clone());
+        let shown = alerts(&app.tree());
+        assert!(shown.len() <= most, "{route:?}: {shown:?}");
+        assert!(
+            shown.iter().all(|alert| *alert == message),
+            "{route:?}: {shown:?}"
+        );
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_meeting_failure_with_an_open_library_keeps_its_own_notice() {
+    let (app, release) = Harness::held_startup();
+    release
+        .send(Err(desktop_runtime::ServiceError::Failed(
+            "no audio device".into(),
+        )))
+        .unwrap();
+    app.until("the meeting failure", |tree| {
+        tree.try_find(Role::Alert, "Meeting startup failed: no audio device")
+            .and(tree.try_find(Role::Button, "Retry"))
+            .map(|_| ())
+    });
 }
 
 #[test]

@@ -16,6 +16,7 @@ use super::{
 };
 use crate::ui::a11y::Accessible;
 use crate::{
+    application::{STARTUP_FAILED_TOAST, toasts},
     contracts::ProductRoute,
     product::{
         account,
@@ -241,9 +242,16 @@ impl AutomationsView {
             |this, rows, cx| {
                 match rows {
                     Ok(rows) => this.settings = Arc::new(Settings::decode(&rows)),
-                    Err(error) => {
-                        this.toast(Tone::Error, crate::i18n::message_resolved(&error, cx), cx)
-                    }
+                    Err(error) => match crate::workspace::library_not_opened(&this.runtime, cx) {
+                        Some(message) => {
+                            if !toasts::is_showing(STARTUP_FAILED_TOAST, cx) {
+                                this.toast(Tone::Error, message, cx)
+                            }
+                        }
+                        None => {
+                            this.toast(Tone::Error, crate::i18n::message_resolved(&error, cx), cx)
+                        }
+                    },
                 }
                 cx.notify();
             },

@@ -152,6 +152,24 @@ impl Harness {
         Self::open_main(profile, runtime, ready, |_| {})
     }
 
+    pub fn in_use(locale: &str) -> Self {
+        desktop_gpui::platform::os::go_headless();
+        let profile = tempfile::tempdir().unwrap();
+        let held = std::fs::File::create(profile.path().join("library.sqlite.gpui.lock")).unwrap();
+        held.try_lock().unwrap();
+        let (runtime, ready) = desktop_gpui::runtime_bridge::start(Profile {
+            database: profile.path().join("library.sqlite"),
+        })
+        .unwrap();
+        let mut state = runtime.state();
+        while matches!(*state.borrow_and_update(), RuntimeState::Starting) {
+            futures::executor::block_on(state.changed()).unwrap();
+        }
+        Self::open_main(profile, runtime, ready, |cx| {
+            desktop_gpui::i18n::set_locale(locale, cx);
+        })
+    }
+
     fn open_main(
         profile: tempfile::TempDir,
         runtime: RuntimeHandle,
