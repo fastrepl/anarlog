@@ -403,6 +403,7 @@ impl NoteHomesView {
                     .aria_label(name)
                     .aria_expanded(open)
                     .a11y_language(label.locale)
+                    .a11y_press_when_uncovered()
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.menu = if this.menu.as_ref() == Some(&toggle) {
                             None
@@ -784,6 +785,92 @@ mod tests {
             window.update_view(|view, _, _| view.settings.as_ref().unwrap().device.clone());
         assert_eq!(saved, device.as_ref());
         assert_eq!(window.update_view(|view, _, _| view.error.clone()), None);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[test]
+    fn pressing_a_covered_picker_never_picks_from_the_menu_over_it() {
+        use gpui::Role;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        futures::executor::block_on(
+            runtime
+                .submit(|services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "INSERT INTO calendars (id, provider, connection_id, source, name, enabled) VALUES
+                               ('work', 'google', 'conn-1', 'Mail', 'Work', 1),
+                               ('team', 'google', 'conn-1', 'Mail', 'Team', 1)"
+                                .into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(failure)
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let view_runtime = runtime.clone();
+        let window = TestA11yWindow::open(
+            gpui::size(px(800.), px(900.)),
+            |cx| {
+                cx.set_global(i18n::LocaleState::new("en"));
+                cx.set_global(account::Account {
+                    user: Some(account::User {
+                        id: "user".into(),
+                        email: None,
+                        created_at: None,
+                    }),
+                    claims: Some(account::Claims {
+                        entitlements: vec!["hyprnote_pro".into()],
+                        ..account::Claims::default()
+                    }),
+                    ..account::Account::default()
+                });
+            },
+            move |_, cx| NoteHomesView::new(view_runtime, cx),
+        );
+        block_until("the settings", || {
+            window.update_view(|view, _, _| view.settings.is_some())
+        });
+        let loaded = window.update_view(|view, _, _| view.settings.clone());
+
+        window.press(window.draw_tree().find(Role::ComboBox, "Mail").id);
+        let tree = window.draw_tree();
+        let covered = tree.find(Role::ComboBox, "Team");
+        let at = covered.raw().bounds().unwrap();
+        let (x, y) = ((at.x0 + at.x1) / 2., (at.y0 + at.y1) / 2.);
+        assert!(
+            tree.root()
+                .items(Role::ListBoxOption)
+                .iter()
+                .filter_map(|option| option.raw().bounds())
+                .any(|b| b.x0 < x && x < b.x1 && b.y0 < y && y < b.y1),
+            "{}",
+            tree.outline()
+        );
+        window.press(covered.id);
+        window.update_view(|view, _, cx| {
+            assert_eq!(
+                view.menu,
+                Some(Menu::Account("google:conn-1".into())),
+                "the open menu took the press"
+            );
+            view.menu = None;
+            cx.notify();
+        });
+        window.press(window.draw_tree().find(Role::ComboBox, "Team").id);
+        window.update_view(|view, _, _| {
+            assert_eq!(view.menu, Some(Menu::Calendar("team".into())));
+            assert_eq!(view.settings, loaded);
+        });
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 

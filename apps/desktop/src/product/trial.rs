@@ -177,6 +177,10 @@ impl TrialDialogs {
         this
     }
 
+    pub fn is_open(&self) -> bool {
+        self.open.is_some()
+    }
+
     pub fn set_cloud(&mut self, cloud: CloudServices) {
         self.cloud = Some(cloud);
     }
