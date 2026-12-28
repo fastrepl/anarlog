@@ -239,7 +239,7 @@ fn replace_embeds_with_names(node: &mut Value, format: Format, names: &mut Vec<(
             let name = if plain {
                 label
             } else {
-                escape_markdown(&label)
+                escape_markdown(&label, !marks.is_empty())
             };
             names.push((marker.clone(), name));
             marker
@@ -260,13 +260,16 @@ fn replace_embeds_with_names(node: &mut Value, format: Format, names: &mut Vec<(
     }
 }
 
-fn escape_markdown(text: &str) -> String {
+fn escape_markdown(text: &str, marked: bool) -> String {
+    let space = if marked { "&#x20;" } else { " " };
     let indented = text.starts_with(' ');
     let text = text.trim_start_matches(' ');
+    let trailing = text.ends_with(' ');
+    let text = text.trim_end_matches(' ');
     let digits = text.bytes().take_while(u8::is_ascii_digit).count();
     let mut escaped = String::with_capacity(text.len());
     if indented {
-        escaped.push(' ');
+        escaped.push_str(space);
     }
     for (index, ch) in text.char_indices() {
         let starts_block = (index == 0 && "#+-=>(".contains(ch))
@@ -281,6 +284,9 @@ fn escape_markdown(text: &str) -> String {
             escaped.push('\\');
         }
         escaped.push(ch);
+    }
+    if trailing {
+        escaped.push_str(space);
     }
     escaped
 }

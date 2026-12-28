@@ -2692,8 +2692,9 @@ fn exports_show_mentions_by_their_saved_label_only() {
             serde_json::from_str(&editor.document.serialize_for_save().unwrap()).unwrap();
         blocks.push(saved["content"][0].clone());
     }
-    for mark in ["bold", "code"] {
-        let mut marked = mention(json!("a*b_c"));
+    let marked_labels = [("bold", "a*b_c"), ("code", "a*b_c"), ("italic", " c*d ")];
+    for (mark, label) in marked_labels {
+        let mut marked = mention(json!(label));
         marked["marks"] = json!([{"type": mark}]);
         blocks.push(json!({"type":"paragraph","content":[
             marked, {"type":"text","text":" about it"}
@@ -2704,7 +2705,7 @@ fn exports_show_mentions_by_their_saved_label_only() {
     ]}));
     let shown: Vec<_> = labels
         .into_iter()
-        .chain(["a*b_c", "a*b_c"])
+        .chain(marked_labels.map(|(_, label)| label))
         .map(|label| format!("{label} about it").trim().to_owned())
         .chain(["about it last".to_owned()])
         .collect();
