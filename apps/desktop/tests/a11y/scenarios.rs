@@ -7475,6 +7475,10 @@ fn team_settings(app: &Harness, server: &wiremock::MockServer) {
                     "invitee_email": "priya@example.invalid", "accepted_at": null,
                     "revoked_at": null, "expires_at": "2099-12-01T00:00:00Z"}]),
             ),
+            (
+                "/rest/v1/rpc/get_workspace_email_auto_join",
+                serde_json::json!([{"domain": "example.invalid", "enabled": false}]),
+            ),
         ] {
             Mock::given(path(at))
                 .respond_with(ResponseTemplate::new(200).set_body_json(body))
@@ -7560,11 +7564,17 @@ fn team_member_actions_are_named_and_reached_from_the_keyboard() {
     let role = |person: &str| (Role::ComboBox, format!("Role, {person}"));
     let invitation = button("More options, priya@example.invalid");
     let stops = [
+        button("Northwind"),
+        button("Create a shared workspace"),
+        button("Change photo"),
+        (Role::TextInput, "Workspace name".to_owned()),
+        button("Manage workspace billing"),
         button("Add members"),
         role("Alex Rivera"),
         role(LONG_MEMBER),
         button(&format!("More options, {LONG_MEMBER}")),
         invitation.clone(),
+        button("Advanced"),
         button("Delete workspace"),
     ];
     for stop in &stops {
@@ -7575,6 +7585,11 @@ fn team_member_actions_are_named_and_reached_from_the_keyboard() {
             "{stop:?} is out of view: {at:?}"
         );
     }
+    assert_eq!(press("shift-tab"), button("Advanced"));
+    assert_eq!(press("enter"), button("Advanced"));
+    let join = "Join automatically with a work email".to_owned();
+    assert_eq!(press("tab"), (Role::Switch, join));
+    assert_eq!(press("shift-tab"), button("Advanced"));
     assert_eq!(press("shift-tab"), invitation);
 
     let menu = (Role::Menu, "More options, priya@example.invalid".to_owned());
@@ -7608,10 +7623,12 @@ fn team_member_actions_are_named_and_reached_from_the_keyboard() {
     app.compose(Some("t"));
     assert_eq!(press("tab"), search, "Tab belongs to the composition");
     app.compose(None);
-    assert_eq!(press("tab"), button("Add members"));
+    assert_eq!(press("tab"), button("Northwind"));
 
-    app.press(app.tree().find(invitation.0, &invitation.1).id);
-    app.tree().find(menu.0, &menu.1);
+    for _ in 0..4 {
+        press("shift-tab");
+    }
+    assert_eq!(press("enter"), menu);
     tokio.block_on(
         wiremock::Mock::given(wiremock::matchers::path(
             "/rest/v1/rpc/list_workspace_invitations",
@@ -7623,7 +7640,7 @@ fn team_member_actions_are_named_and_reached_from_the_keyboard() {
     app.until("the invitation to go", |tree| {
         tree.root().items(Role::Menu).is_empty().then_some(())
     });
-    assert_eq!(press("tab"), button("Add members"), "its menu is gone too");
+    assert_eq!(press("tab"), button("Northwind"), "its menu is gone too");
 
     let asked = tokio.block_on(server.received_requests()).unwrap();
     for request in asked {

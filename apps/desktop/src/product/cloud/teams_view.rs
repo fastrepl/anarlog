@@ -227,7 +227,7 @@ struct Panel {
     busy: Option<Busy>,
     dialog_error: Option<String>,
     subscriptions: Vec<Subscription>,
-    blur: Option<[Subscription; 2]>,
+    blur: Option<Subscription>,
 }
 
 impl Panel {
@@ -300,12 +300,6 @@ impl TeamsView {
                 {
                     let keep_forever = i18n::t("Keep forever", cx);
                     retention.update(cx, |input, _| input.set_placeholder(keep_forever));
-                }
-                if let Some(panel) = &this.panel {
-                    let domain_label = i18n::t("Email domain", cx);
-                    panel
-                        .new_domain
-                        .update(cx, |input, _| input.set_label(domain_label));
                 }
                 cx.notify();
             }),
@@ -433,6 +427,11 @@ impl TeamsView {
         if let Some(panel) = &mut self.panel
             && panel.workspace.id == workspace.id
         {
+            let shown = &panel.workspace.name;
+            if *shown != workspace.name && *panel.name.read(cx).buffer.text == **shown {
+                let name = workspace.name.to_string();
+                panel.name.update(cx, |input, cx| input.set_text(name, cx));
+            }
             panel.workspace = workspace;
             return;
         }
@@ -444,12 +443,7 @@ impl TeamsView {
         });
         let invite_email = cx.new(|cx| TextInput::new("teammate@company.com", cx).inline());
         invite_email.focus_handle(cx).tab_stop(true);
-        let domain_label = i18n::t("Email domain", cx);
-        let new_domain = cx.new(|cx| {
-            TextInput::new("company.com", cx)
-                .inline()
-                .label(domain_label)
-        });
+        let new_domain = cx.new(|cx| TextInput::new("company.com", cx).inline());
         let subscriptions = vec![
             cx.subscribe(&new_domain, |this, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Submitted) {
@@ -799,6 +793,7 @@ impl TeamsView {
             return;
         }
         let id = panel.workspace.id.clone();
+        let saved = Arc::from(draft.as_str());
         let calls = self.calls.clone();
         self.mutate(
             Busy::Rename,
@@ -810,7 +805,12 @@ impl TeamsView {
                 )
                 .await
             },
-            |this, (), cx| this.calls.refresh_account(cx),
+            move |this, (), cx| {
+                if let Some(panel) = &mut this.panel {
+                    panel.workspace.name = saved;
+                }
+                this.calls.refresh_account(cx);
+            },
             cx,
         );
     }
@@ -1449,13 +1449,16 @@ impl TeamsView {
         cx.stop_propagation();
     }
 
-    fn end_composition(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(panel) = &self.panel else {
-            return;
-        };
-        let email = panel.invite_email.clone();
-        if !email.focus_handle(cx).is_focused(window) && email.read(cx).buffer.marked.is_some() {
-            email.update(cx, |input, cx| {
+    fn end_compositions(&self, window: &Window, cx: &mut Context<Self>) {
+        let left = self
+            .fields()
+            .filter(|input| {
+                !input.focus_handle(cx).is_focused(window) && input.read(cx).buffer.marked.is_some()
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        for input in left {
+            input.update(cx, |input, cx| {
                 input.buffer.unmark();
                 cx.notify();
             });
@@ -1482,42 +1485,90 @@ impl TeamsView {
     }
 
     pub fn tab(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
         if self.composing(window, cx) {
             return;
         }
-        let Some(panel) = &mut self.panel else {
-            return;
-        };
-        cx.stop_propagation();
-        if panel.dialog.is_some() {
-            step_focus_within(&self.dialog_focus, back, window, cx);
-            return;
-        }
-        if panel.menu.take().is_none() {
-            if back {
-                window.focus_prev(cx);
-            } else {
-                window.focus_next(cx);
-            }
-            self.reveal = window.focused(cx);
-        }
         cx.notify();
+        if let Some(panel) = &mut self.panel {
+            if panel.dialog.is_some() {
+                step_focus_within(&self.dialog_focus, back, window, cx);
+                return;
+            }
+            if panel.menu.take().is_some() {
+                return;
+            }
+        }
+        if back {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
+        }
+        self.reveal = window.focused(cx);
+    }
+
+    fn fields(&self) -> impl Iterator<Item = &Entity<TextInput>> {
+        let panel = self.panel.as_ref();
+        let policy = panel.and_then(|panel| panel.policy_form.as_ref());
+        let slug = panel.and_then(|panel| panel.slug.as_ref());
+        std::iter::once(&self.create_name)
+            .chain(
+                panel
+                    .into_iter()
+                    .flat_map(|panel| [&panel.name, &panel.new_domain, &panel.invite_email]),
+            )
+            .chain(slug.map(|slug| &slug.input))
+            .chain(
+                policy
+                    .into_iter()
+                    .flat_map(|form| [&form.retention, &form.domain, &form.scim]),
+            )
     }
 
     fn composing(&self, window: &Window, cx: &App) -> bool {
-        self.panel.as_ref().is_some_and(|panel| {
-            let policy = panel.policy_form.as_ref();
-            [&panel.name, &panel.new_domain, &panel.invite_email]
-                .into_iter()
-                .chain(panel.slug.as_ref().map(|slug| &slug.input))
-                .chain(policy.map(|form| &form.retention))
-                .chain(policy.map(|form| &form.domain))
-                .chain(policy.map(|form| &form.scim))
-                .any(|input| {
-                    input.focus_handle(cx).is_focused(window)
-                        && input.read(cx).buffer.marked.is_some()
-                })
+        self.fields().any(|input| {
+            input.focus_handle(cx).is_focused(window) && input.read(cx).buffer.marked.is_some()
         })
+    }
+
+    fn revealed(
+        &self,
+        focus: &FocusHandle,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        self.reveal.as_ref().filter(|reveal| *reveal == focus)?;
+        let view = cx.weak_entity();
+        Some(
+            div()
+                .absolute()
+                .inset(px(-24.))
+                .child(list::scroll_into_view(self.scroll.clone(), move |cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        this.reveal = None;
+                        cx.notify();
+                    });
+                })),
+        )
+    }
+
+    fn field_stop(
+        &self,
+        field: Div,
+        input: &Entity<TextInput>,
+        label: &'static str,
+        enabled: bool,
+        colors: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let focus = input.focus_handle(cx).tab_stop(enabled);
+        input.update(cx, |input, _| input.set_label(label));
+        field
+            .relative()
+            .when(focus.is_focused(window), |field| {
+                field.border_color(colors.ring)
+            })
+            .children(self.revealed(&focus, cx))
     }
 
     fn tab_stop<E: Accessible + ParentElement + Styled + FluentBuilder>(
@@ -1525,47 +1576,16 @@ impl TeamsView {
         element: E,
         id: impl Into<ElementId>,
         enabled: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> (E, FocusHandle) {
-        let focus = window
-            .use_keyed_state(id, cx, |_, cx| cx.focus_handle())
-            .read(cx)
-            .clone();
-        let view = cx.weak_entity();
-        let revealed = self.reveal.as_ref() == Some(&focus);
-        let element = element
-            .relative()
-            .track_focus(&focus.clone().tab_stop(enabled))
-            .when(revealed, |element| {
-                element.child(
-                    div()
-                        .absolute()
-                        .inset(px(-24.))
-                        .child(list::scroll_into_view(self.scroll.clone(), move |cx| {
-                            let _ = view.update(cx, |this, cx| {
-                                this.reveal = None;
-                                cx.notify();
-                            });
-                        })),
-                )
-            });
-        (element, focus)
-    }
-
-    fn opener<E: Accessible + ParentElement + Styled + FluentBuilder>(
-        &self,
-        element: E,
-        id: impl Into<ElementId>,
-        enabled: bool,
         colors: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
-        open: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) -> E {
-        let (element, focus) = self.tab_stop(element, id, enabled, window, cx);
+        let focus = stop_focus(id, window, cx);
         let ring = colors.ring;
         element
+            .relative()
+            .track_focus(&focus.clone().tab_stop(enabled))
+            .children(self.revealed(&focus, cx))
             .when(
                 focus.is_focused(window) && window.last_input_was_keyboard(),
                 |element| {
@@ -1580,6 +1600,21 @@ impl TeamsView {
                 },
             )
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+    }
+
+    fn opener<E: Accessible + ParentElement + Styled + FluentBuilder>(
+        &self,
+        element: E,
+        id: impl Into<ElementId>,
+        enabled: bool,
+        colors: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        open: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> E {
+        let id = id.into();
+        let focus = stop_focus(id.clone(), window, cx);
+        self.tab_stop(element, id, enabled, colors, window, cx)
             .when(enabled, |element| {
                 element.on_click(cx.listener(move |this, _, window, cx| {
                     focus.focus(window, cx);
@@ -1587,6 +1622,13 @@ impl TeamsView {
                 }))
             })
     }
+}
+
+fn stop_focus(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> FocusHandle {
+    window
+        .use_keyed_state(id, cx, |_, cx| cx.focus_handle())
+        .read(cx)
+        .clone()
 }
 
 fn step_focus_within(container: &FocusHandle, back: bool, window: &mut Window, cx: &mut App) {
@@ -1707,81 +1749,6 @@ fn waiting_record<'a>(
         .iter()
         .find(|record| record.domain == domain.domain && !record.verified)
         .filter(|_| !domain.verified)
-}
-
-fn domain_record(
-    id: impl Into<gpui::ElementId>,
-    claim: &client::DomainClaim,
-    instructions: &str,
-    colors: &Theme,
-    cx: &App,
-) -> Stateful<Div> {
-    let note = |text: String| {
-        div()
-            .text_xs()
-            .line_height(px(20.))
-            .text_color(colors.muted_foreground)
-            .child(text)
-    };
-    if claim.verified {
-        return note(i18n::tf("{0} is verified.", &[("0", &claim.domain)], cx)).id(id);
-    }
-    let row = |id: &'static str, label: &'static str, value: &Arc<str>| {
-        let copied = value.to_string();
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(
-                div()
-                    .w(px(48.))
-                    .flex_shrink_0()
-                    .text_xs()
-                    .text_color(colors.muted_foreground)
-                    .child(i18n::t(label, cx)),
-            )
-            .child(
-                div()
-                    .min_w_0()
-                    .flex_1()
-                    .overflow_hidden()
-                    .px(px(6.))
-                    .py(px(2.))
-                    .rounded(radius::SM)
-                    .bg(colors.muted)
-                    .font_family(crate::ui::theme::monospace_font(cx))
-                    .text_xs()
-                    .line_height(px(16.))
-                    .whitespace_nowrap()
-                    .child(SharedString::from(value.clone())),
-            )
-            .child(
-                button(
-                    id,
-                    i18n::t_resolved("Copy", cx),
-                    Variant::Ghost,
-                    true,
-                    None,
-                    true,
-                    colors,
-                )
-                .on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(copied.clone()))
-                }),
-            )
-    };
-    div()
-        .id(id)
-        .flex()
-        .flex_col()
-        .gap_2()
-        .p_3()
-        .rounded(radius::LG)
-        .border_1()
-        .border_color(colors.border)
-        .child(note(i18n::tf(instructions, &[("0", &claim.domain)], cx)))
-        .child(row("domain-record-name", "Name", &claim.record_name))
-        .child(row("domain-record-value", "Value", &claim.record_value))
 }
 
 pub(super) fn field(input: &Entity<TextInput>, colors: &Theme) -> Div {
@@ -1964,7 +1931,99 @@ fn skeleton(colors: &Theme) -> Div {
 }
 
 impl TeamsView {
-    fn render_invitations(&self, colors: &Theme, cx: &mut Context<Self>) -> Option<Div> {
+    fn domain_record(
+        &self,
+        id: SharedString,
+        claim: &client::DomainClaim,
+        instructions: &str,
+        colors: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let note = |text: String| {
+            div()
+                .text_xs()
+                .line_height(px(20.))
+                .text_color(colors.muted_foreground)
+                .child(text)
+        };
+        if claim.verified {
+            return note(i18n::tf("{0} is verified.", &[("0", &claim.domain)], cx)).id(id);
+        }
+        let rows = [
+            ("domain-record-name", "Name", &claim.record_name),
+            ("domain-record-value", "Value", &claim.record_value),
+        ]
+        .map(|(row, label, value)| {
+            let copied = value.to_string();
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .w(px(48.))
+                        .flex_shrink_0()
+                        .text_xs()
+                        .text_color(colors.muted_foreground)
+                        .child(i18n::t(label, cx)),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .overflow_hidden()
+                        .px(px(6.))
+                        .py(px(2.))
+                        .rounded(radius::SM)
+                        .bg(colors.muted)
+                        .font_family(crate::ui::theme::monospace_font(cx))
+                        .text_xs()
+                        .line_height(px(16.))
+                        .whitespace_nowrap()
+                        .child(SharedString::from(value.clone())),
+                )
+                .child(
+                    self.tab_stop(
+                        button(
+                            row,
+                            i18n::t_resolved("Copy", cx),
+                            Variant::Ghost,
+                            true,
+                            None,
+                            true,
+                            colors,
+                        )
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(copied.clone()))
+                        }),
+                        SharedString::from(format!("{id}-{row}")),
+                        true,
+                        colors,
+                        window,
+                        cx,
+                    ),
+                )
+        });
+        div()
+            .id(id)
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_3()
+            .rounded(radius::LG)
+            .border_1()
+            .border_color(colors.border)
+            .child(note(i18n::tf(instructions, &[("0", &claim.domain)], cx)))
+            .children(rows)
+    }
+
+    fn render_invitations(
+        &self,
+        colors: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
         if self.invitations.is_empty() {
             return None;
         }
@@ -2015,42 +2074,68 @@ impl TeamsView {
                                 .items_center()
                                 .gap_2()
                                 .child(
-                                    button(
+                                    self.tab_stop(
+                                        button(
+                                            SharedString::from(format!(
+                                                "accept-{}",
+                                                invitation.invitation_id
+                                            )),
+                                            i18n::t_resolved("Accept", cx),
+                                            Variant::Primary,
+                                            true,
+                                            responding.then_some("product/LoaderCircleIcon.svg"),
+                                            !busy,
+                                            colors,
+                                        )
+                                        .when(
+                                            !busy,
+                                            |view| {
+                                                view.on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.respond(accept.clone(), true, cx)
+                                                }))
+                                            },
+                                        ),
                                         SharedString::from(format!(
                                             "accept-{}",
                                             invitation.invitation_id
                                         )),
-                                        i18n::t_resolved("Accept", cx),
-                                        Variant::Primary,
-                                        true,
-                                        responding.then_some("product/LoaderCircleIcon.svg"),
                                         !busy,
                                         colors,
-                                    )
-                                    .when(!busy, |view| {
-                                        view.on_click(cx.listener(move |this, _, _, cx| {
-                                            this.respond(accept.clone(), true, cx)
-                                        }))
-                                    }),
+                                        window,
+                                        cx,
+                                    ),
                                 )
                                 .child(
-                                    button(
+                                    self.tab_stop(
+                                        button(
+                                            SharedString::from(format!(
+                                                "decline-{}",
+                                                invitation.invitation_id
+                                            )),
+                                            i18n::t_resolved("Decline", cx),
+                                            Variant::Ghost,
+                                            true,
+                                            None,
+                                            !busy,
+                                            colors,
+                                        )
+                                        .when(
+                                            !busy,
+                                            |view| {
+                                                view.on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.respond(decline.clone(), false, cx)
+                                                }))
+                                            },
+                                        ),
                                         SharedString::from(format!(
                                             "decline-{}",
                                             invitation.invitation_id
                                         )),
-                                        i18n::t_resolved("Decline", cx),
-                                        Variant::Ghost,
-                                        true,
-                                        None,
                                         !busy,
                                         colors,
-                                    )
-                                    .when(!busy, |view| {
-                                        view.on_click(cx.listener(move |this, _, _, cx| {
-                                            this.respond(decline.clone(), false, cx)
-                                        }))
-                                    }),
+                                        window,
+                                        cx,
+                                    ),
                                 ),
                         )
                 })),
@@ -2061,9 +2146,11 @@ impl TeamsView {
         &self,
         workspaces: &[MyWorkspace],
         colors: &Theme,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let shown = self.selected_workspace().map(|workspace| workspace.id);
+        let create = i18n::t_resolved("Create a shared workspace", cx);
         let muted = colors.muted;
         div()
             .flex()
@@ -2073,11 +2160,12 @@ impl TeamsView {
             .children(workspaces.iter().map(|workspace| {
                 let selected = shown.as_ref() == Some(&workspace.id);
                 let id = workspace.id.clone();
-                div()
-                    .id(SharedString::from(format!(
-                        "workspace-tab-{}",
-                        workspace.id
-                    )))
+                let key = SharedString::from(format!("workspace-tab-{id}"));
+                let tab = div()
+                    .id(key.clone())
+                    .a11y_row(workspace.name.to_string(), selected)
+                    .a11y_press_when_uncovered()
+                    .max_w_full()
                     .flex()
                     .items_center()
                     .gap_2()
@@ -2098,7 +2186,7 @@ impl TeamsView {
                             .hover(move |style| style.bg(muted.opacity(0.6)))
                     })
                     .child(logo_mark(workspace.logo.as_deref(), 20., colors))
-                    .child(workspace.name.to_string())
+                    .child(div().min_w_0().truncate().child(workspace.name.to_string()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if this.has_unsaved() {
                             return;
@@ -2107,42 +2195,53 @@ impl TeamsView {
                         this.selected = Some(id.clone());
                         this.sync_panel(cx);
                         cx.notify();
-                    }))
+                    }));
+                self.tab_stop(tab, key, true, colors, window, cx)
             }))
             .child(
-                div()
-                    .id("create-workspace-tab")
-                    .size(px(32.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(radius::FULL)
-                    .cursor_pointer()
-                    .when(self.creating, |view| view.bg(colors.muted))
-                    .when(!self.creating, |view| {
-                        view.hover(move |style| style.bg(muted.opacity(0.6)))
-                    })
-                    .child(controls::icon(
-                        "product/PlusIcon.svg",
-                        16.,
-                        if self.creating {
-                            colors.foreground
-                        } else {
-                            colors.muted_foreground
-                        },
-                    ))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if this.has_unsaved() {
-                            return;
-                        }
-                        this.creating = true;
-                        this.sync_panel(cx);
-                        cx.notify();
-                    })),
+                self.tab_stop(
+                    div()
+                        .id("create-workspace-tab")
+                        .a11y_row(create.text, self.creating)
+                        .a11y_language(create.locale)
+                        .a11y_press_when_uncovered()
+                        .size(px(32.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(radius::FULL)
+                        .cursor_pointer()
+                        .when(self.creating, |view| view.bg(colors.muted))
+                        .when(!self.creating, |view| {
+                            view.hover(move |style| style.bg(muted.opacity(0.6)))
+                        })
+                        .child(controls::icon(
+                            "product/PlusIcon.svg",
+                            16.,
+                            if self.creating {
+                                colors.foreground
+                            } else {
+                                colors.muted_foreground
+                            },
+                        ))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if this.has_unsaved() {
+                                return;
+                            }
+                            this.creating = true;
+                            this.sync_panel(cx);
+                            cx.notify();
+                        })),
+                    "create-workspace-tab",
+                    true,
+                    colors,
+                    window,
+                    cx,
+                ),
             )
     }
 
-    fn render_create(&self, colors: &Theme, cx: &mut Context<Self>) -> Div {
+    fn render_create(&self, colors: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let pro = account::is_pro(cx);
         let name = self.create_name.read(cx).buffer.text.trim().to_owned();
         let enabled = !name.is_empty() && !self.create_busy;
@@ -2172,25 +2271,40 @@ impl TeamsView {
                     .child(div().w(px(320.)).child(i18n::locale_scope(
                         "locale:create-workspace-name",
                         i18n::t_resolved("Acme", cx).locale,
-                        field(&self.create_name, colors),
+                        self.field_stop(
+                            field(&self.create_name, colors),
+                            &self.create_name,
+                            i18n::t("Workspace name", cx),
+                            pro,
+                            colors,
+                            window,
+                            cx,
+                        ),
                     )))
                     .child(
-                        button(
-                            "create-workspace",
-                            i18n::t_resolved("Create", cx),
-                            Variant::Primary,
-                            true,
-                            Some(if self.create_busy {
-                                "product/LoaderCircleIcon.svg"
-                            } else {
-                                "product/PlusIcon.svg"
+                        self.tab_stop(
+                            button(
+                                "create-workspace",
+                                i18n::t_resolved("Create", cx),
+                                Variant::Primary,
+                                true,
+                                Some(if self.create_busy {
+                                    "product/LoaderCircleIcon.svg"
+                                } else {
+                                    "product/PlusIcon.svg"
+                                }),
+                                enabled,
+                                colors,
+                            )
+                            .when(enabled, |view| {
+                                view.on_click(cx.listener(|this, _, _, cx| this.create(cx)))
                             }),
-                            enabled,
+                            "create-workspace",
+                            pro && enabled,
                             colors,
-                        )
-                        .when(enabled, |view| {
-                            view.on_click(cx.listener(|this, _, _, cx| this.create(cx)))
-                        }),
+                            window,
+                            cx,
+                        ),
                     ),
             )
             .children(self.create_error.as_ref().map(|error| {
@@ -2228,13 +2342,20 @@ impl TeamsView {
             .flex()
             .items_center()
             .gap_4()
-            .child(self.render_logo(caps.manage_workspace, busy == Some(Busy::Logo), colors, cx))
+            .child(self.render_logo(
+                caps.manage_workspace,
+                busy == Some(Busy::Logo),
+                colors,
+                window,
+                cx,
+            ))
             .child(if caps.manage_workspace {
                 div()
                     .w_full()
                     .max_w(px(384.))
                     .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                         if event.keystroke.key == "escape"
+                            && !this.composing(window, cx)
                             && let Some(panel) = &this.panel
                         {
                             let name = panel.workspace.name.to_string();
@@ -2245,7 +2366,15 @@ impl TeamsView {
                             window.blur(cx);
                         }
                     }))
-                    .child(field(&panel.name, colors))
+                    .child(self.field_stop(
+                        field(&panel.name, colors),
+                        &panel.name,
+                        i18n::t("Workspace name", cx),
+                        true,
+                        colors,
+                        window,
+                        cx,
+                    ))
             } else {
                 div()
                     .truncate()
@@ -2294,29 +2423,36 @@ impl TeamsView {
                 )
                 .child(
                     div().flex().child(
-                        button(
+                        self.tab_stop(
+                            button(
+                                "team-billing",
+                                if pending {
+                                    i18n::LocalizedText::english("")
+                                } else if caps.paid {
+                                    i18n::t_resolved("Manage workspace billing", cx)
+                                } else {
+                                    i18n::t_resolved("Continue to Pro checkout", cx)
+                                },
+                                Variant::Primary,
+                                true,
+                                (pending || busy == Some(Busy::Billing))
+                                    .then_some("product/LoaderCircleIcon.svg"),
+                                !pending && busy.is_none(),
+                                colors,
+                            )
+                            .when(pending, |view| {
+                                view.a11y_button(loading.text)
+                                    .a11y_disabled_language(true, loading.locale)
+                            })
+                            .when(!pending && busy.is_none(), |view| {
+                                view.on_click(cx.listener(|this, _, _, cx| this.open_billing(cx)))
+                            }),
                             "team-billing",
-                            if pending {
-                                i18n::LocalizedText::english("")
-                            } else if caps.paid {
-                                i18n::t_resolved("Manage workspace billing", cx)
-                            } else {
-                                i18n::t_resolved("Continue to Pro checkout", cx)
-                            },
-                            Variant::Primary,
-                            true,
-                            (pending || busy == Some(Busy::Billing))
-                                .then_some("product/LoaderCircleIcon.svg"),
                             !pending && busy.is_none(),
                             colors,
-                        )
-                        .when(pending, |view| {
-                            view.a11y_button(loading.text)
-                                .a11y_disabled_language(true, loading.locale)
-                        })
-                        .when(!pending && busy.is_none(), |view| {
-                            view.on_click(cx.listener(|this, _, _, cx| this.open_billing(cx)))
-                        }),
+                            window,
+                            cx,
+                        ),
                     ),
                 )
         });
@@ -2325,7 +2461,7 @@ impl TeamsView {
         let admin = self.render_admin(panel, caps, window, colors, cx);
         let advanced = (primary && caps.manage_members).then(|| {
             controls::disclosure_section(
-                self.advanced_toggle(colors, cx),
+                self.advanced_toggle(colors, window, cx),
                 self.advanced
                     .then(|| self.render_auto_join(panel, caps, colors, window, cx)),
             )
@@ -2400,6 +2536,7 @@ impl TeamsView {
         manage: bool,
         pending: bool,
         colors: &Theme,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let logo = self
@@ -2410,66 +2547,87 @@ impl TeamsView {
         if !manage {
             return div().flex_shrink_0().child(mark);
         }
+        let change = i18n::t_resolved("Change photo", cx);
+        let remove = i18n::t_resolved("Remove photo", cx);
         div()
             .relative()
             .flex_shrink_0()
             .child(
-                div()
-                    .id("workspace-logo")
-                    .group("workspace-logo")
-                    .relative()
-                    .cursor_pointer()
-                    .child(mark)
-                    .child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(radius::FULL)
-                            .bg(gpui::black().opacity(0.4))
-                            .when(!pending, |view| {
-                                view.opacity(0.)
-                                    .group_hover("workspace-logo", |style| style.opacity(1.))
-                            })
-                            .child(controls::icon(
-                                if pending {
-                                    "product/LoaderCircleIcon.svg"
-                                } else {
-                                    "product/Camera01Icon.svg"
-                                },
-                                16.,
-                                gpui::white(),
-                            )),
-                    )
-                    .when(!pending, |view| {
-                        view.on_click(cx.listener(|this, _, _, cx| this.pick_logo(cx)))
-                    }),
+                self.tab_stop(
+                    div()
+                        .id("workspace-logo")
+                        .a11y_button(change.text)
+                        .a11y_disabled_language(pending, change.locale)
+                        .group("workspace-logo")
+                        .relative()
+                        .cursor_pointer()
+                        .child(mark)
+                        .child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(radius::FULL)
+                                .bg(gpui::black().opacity(0.4))
+                                .when(!pending, |view| {
+                                    view.opacity(0.)
+                                        .group_hover("workspace-logo", |style| style.opacity(1.))
+                                })
+                                .child(controls::icon(
+                                    if pending {
+                                        "product/LoaderCircleIcon.svg"
+                                    } else {
+                                        "product/Camera01Icon.svg"
+                                    },
+                                    16.,
+                                    gpui::white(),
+                                )),
+                        )
+                        .when(!pending, |view| {
+                            view.a11y_press_when_uncovered()
+                                .on_click(cx.listener(|this, _, _, cx| this.pick_logo(cx)))
+                        }),
+                    "workspace-logo",
+                    !pending,
+                    colors,
+                    window,
+                    cx,
+                ),
             )
             .when(logo.is_some() && !pending, |view| {
                 view.child(
-                    div()
-                        .id("remove-workspace-logo")
-                        .absolute()
-                        .top(px(-4.))
-                        .right(px(-4.))
-                        .size(px(16.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(radius::FULL)
-                        .border_1()
-                        .border_color(colors.border)
-                        .bg(colors.background)
-                        .shadow_xs()
-                        .cursor_pointer()
-                        .child(controls::icon(
-                            "product/XIcon.svg",
-                            10.,
-                            colors.muted_foreground,
-                        ))
-                        .on_click(cx.listener(|this, _, _, cx| this.set_logo(None, cx))),
+                    div().absolute().top(px(-4.)).right(px(-4.)).child(
+                        self.tab_stop(
+                            div()
+                                .id("remove-workspace-logo")
+                                .a11y_button(remove.text)
+                                .a11y_language(remove.locale)
+                                .a11y_press_when_uncovered()
+                                .size(px(16.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(radius::FULL)
+                                .border_1()
+                                .border_color(colors.border)
+                                .bg(colors.background)
+                                .shadow_xs()
+                                .cursor_pointer()
+                                .child(controls::icon(
+                                    "product/XIcon.svg",
+                                    10.,
+                                    colors.muted_foreground,
+                                ))
+                                .on_click(cx.listener(|this, _, _, cx| this.set_logo(None, cx))),
+                            "remove-workspace-logo",
+                            true,
+                            colors,
+                            window,
+                            cx,
+                        ),
+                    ),
                 )
             })
     }
@@ -2552,14 +2710,28 @@ impl TeamsView {
                         |this, cx| this.open_dialog(Dialog::AcceptTransfer, cx),
                     ))
                     .child(
-                        button("decline-transfer", i18n::t_resolved("Decline", cx), Variant::Outline, true, None, enabled, colors)
-                            .when(enabled, |view| view.on_click(cx.listener(move |this, _, _, cx| this.respond_transfer(&decline, "decline", cx)))),
+                        self.tab_stop(
+                            button("decline-transfer", i18n::t_resolved("Decline", cx), Variant::Outline, true, None, enabled, colors)
+                                .when(enabled, |view| view.on_click(cx.listener(move |this, _, _, cx| this.respond_transfer(&decline, "decline", cx)))),
+                            "decline-transfer",
+                            enabled,
+                            colors,
+                            window,
+                            cx,
+                        ),
                     )
                 })
                 .when(!target && owner, |view| {
                     view.child(
-                        button("cancel-transfer", i18n::t_resolved("Cancel transfer", cx), Variant::Outline, true, None, enabled, colors)
-                            .when(enabled, |view| view.on_click(cx.listener(move |this, _, _, cx| this.respond_transfer(&request, "cancel", cx)))),
+                        self.tab_stop(
+                            button("cancel-transfer", i18n::t_resolved("Cancel transfer", cx), Variant::Outline, true, None, enabled, colors)
+                                .when(enabled, |view| view.on_click(cx.listener(move |this, _, _, cx| this.respond_transfer(&request, "cancel", cx)))),
+                            "cancel-transfer",
+                            enabled,
+                            colors,
+                            window,
+                            cx,
+                        ),
                     )
                 })
         });
@@ -2578,16 +2750,23 @@ impl TeamsView {
                         .child(i18n::t("Could not load workspace members.", cx)),
                 )
                 .child(
-                    button(
+                    self.tab_stop(
+                        button(
+                            "members-retry",
+                            i18n::t_resolved("Try again", cx),
+                            Variant::Outline,
+                            true,
+                            None,
+                            true,
+                            colors,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.load_panel(cx))),
                         "members-retry",
-                        i18n::t_resolved("Try again", cx),
-                        Variant::Outline,
-                        true,
-                        None,
                         true,
                         colors,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| this.load_panel(cx))),
+                        window,
+                        cx,
+                    ),
                 ),
             Some(Ok(members)) => {
                 self.render_table(panel, members, caps, primary, ownership, colors, window, cx)
@@ -2603,19 +2782,33 @@ impl TeamsView {
             .child(table)
     }
 
-    fn advanced_toggle(&self, colors: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn advanced_toggle(
+        &self,
+        colors: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let label = i18n::t_resolved("Advanced", cx);
-        controls::disclosure(
+        self.tab_stop(
+            controls::disclosure(
+                "advanced-team",
+                label.text,
+                self.advanced,
+                colors,
+                cx.listener(|this, _, _, cx| {
+                    this.advanced = !this.advanced;
+                    cx.notify();
+                }),
+            )
+            .mx(px(-8.))
+            .px_2()
+            .a11y_language(label.locale),
             "advanced-team",
-            label.text,
-            self.advanced,
+            true,
             colors,
-            cx.listener(|this, _, _, cx| {
-                this.advanced = !this.advanced;
-                cx.notify();
-            }),
+            window,
+            cx,
         )
-        .a11y_language(label.locale)
         .into_any_element()
     }
 
@@ -2657,7 +2850,7 @@ impl TeamsView {
         });
         let label = i18n::t_resolved("Join automatically with a work email", cx);
         let allowed = setting.is_some() && idle;
-        let (switch, _) = self.tab_stop(
+        let switch = self.tab_stop(
             controls::switch(
                 "auto-join-switch",
                 enabled,
@@ -2669,6 +2862,7 @@ impl TeamsView {
             .a11y_disabled_language(!allowed, label.locale),
             "auto-join-switch",
             allowed,
+            colors,
             window,
             cx,
         );
@@ -2678,7 +2872,7 @@ impl TeamsView {
         let dark = colors.background.l < 0.5;
         let emerald: gpui::Hsla = gpui::rgb(if dark { 0x34d399 } else { 0x059669 }).into();
         let amber: gpui::Hsla = gpui::rgb(if dark { 0xfbbf24 } else { 0xb45309 }).into();
-        let status = |label: &'static str, color: gpui::Hsla| {
+        let status = |label: &'static str, color: gpui::Hsla, cx: &App| {
             div()
                 .flex_shrink_0()
                 .h(px(20.))
@@ -2715,16 +2909,23 @@ impl TeamsView {
                             .child(i18n::t("Could not load domains.", cx)),
                     )
                     .child(
-                        button(
+                        self.tab_stop(
+                            button(
+                                "domains-retry",
+                                i18n::t_resolved("Try again", cx),
+                                Variant::Outline,
+                                true,
+                                None,
+                                true,
+                                colors,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.load_panel(cx))),
                             "domains-retry",
-                            i18n::t_resolved("Try again", cx),
-                            Variant::Outline,
-                            true,
-                            None,
                             true,
                             colors,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| this.load_panel(cx))),
+                            window,
+                            cx,
+                        ),
                     ),
                 Some(Ok(domains)) => div().children(domains.iter().map(|domain| {
                     let name = domain.domain.clone();
@@ -2779,56 +2980,71 @@ impl TeamsView {
                                                 .font_weight(MEDIUM)
                                                 .child(SharedString::from(name.clone())),
                                         )
-                                        .child(status(state, color)),
+                                        .child(status(state, color, cx)),
                                 )
                                 .when(!is_verified, |view| {
                                     view.child(
-                                        button(
+                                        self.tab_stop(
+                                            button(
+                                                SharedString::from(format!("verify-domain-{name}")),
+                                                i18n::t_resolved(
+                                                    if record.is_some() { "Check again" } else { "Verify" },
+                                                    cx,
+                                                ),
+                                                Variant::Ghost,
+                                                true,
+                                                None,
+                                                idle,
+                                                colors,
+                                            )
+                                            .a11y_button(verify_name)
+                                            .a11y_disabled_language(!idle, verify_locale)
+                                            .when(idle, |view| {
+                                                view.on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.verify_auto_join_domain(verify.clone(), cx)
+                                                }))
+                                            }),
                                             SharedString::from(format!("verify-domain-{name}")),
-                                            i18n::t_resolved(
-                                                if record.is_some() { "Check again" } else { "Verify" },
-                                                cx,
-                                            ),
+                                            idle,
+                                            colors,
+                                            window,
+                                            cx,
+                                        ),
+                                    )
+                                })
+                                .child(
+                                    self.tab_stop(
+                                        button(
+                                            SharedString::from(format!("remove-domain-{name}")),
+                                            i18n::t_resolved("Remove", cx),
                                             Variant::Ghost,
                                             true,
                                             None,
                                             idle,
                                             colors,
                                         )
-                                        .a11y_button(verify_name)
-                                        .a11y_disabled_language(!idle, verify_locale)
+                                        .a11y_button(remove_name)
+                                        .a11y_disabled_language(!idle, remove_locale)
                                         .when(idle, |view| {
                                             view.on_click(cx.listener(move |this, _, _, cx| {
-                                                this.verify_auto_join_domain(verify.clone(), cx)
+                                                this.remove_domain(remove.clone(), cx)
                                             }))
                                         }),
-                                    )
-                                })
-                                .child(
-                                    button(
                                         SharedString::from(format!("remove-domain-{name}")),
-                                        i18n::t_resolved("Remove", cx),
-                                        Variant::Ghost,
-                                        true,
-                                        None,
                                         idle,
                                         colors,
-                                    )
-                                    .a11y_button(remove_name)
-                                    .a11y_disabled_language(!idle, remove_locale)
-                                    .when(idle, |view| {
-                                        view.on_click(cx.listener(move |this, _, _, cx| {
-                                            this.remove_domain(remove.clone(), cx)
-                                        }))
-                                    }),
+                                        window,
+                                        cx,
+                                    ),
                                 ),
                         )
                         .when_some(record, |view, record| {
-                            view.child(domain_record(
+                            view.child(self.domain_record(
                                 SharedString::from(format!("domain-record-{name}")),
                                 record,
                                 "Add this TXT record to the DNS for {0}, then select Check again. DNS changes can take a few minutes to show up.",
                                 colors,
+                                window,
                                 cx,
                             ))
                         })
@@ -2885,21 +3101,36 @@ impl TeamsView {
                                 .child(div().flex_1().min_w_0().child(i18n::locale_scope(
                                     "locale:new-domain",
                                     i18n::t_resolved("Email domain", cx).locale,
-                                    field(&panel.new_domain, colors),
+                                    self.field_stop(
+                                        field(&panel.new_domain, colors),
+                                        &panel.new_domain,
+                                        i18n::t("Email domain", cx),
+                                        true,
+                                        colors,
+                                        window,
+                                        cx,
+                                    ),
                                 )))
                                 .child(
-                                    button(
+                                    self.tab_stop(
+                                        button(
+                                            "add-domain",
+                                            i18n::t_resolved("Add domain", cx),
+                                            Variant::Outline,
+                                            false,
+                                            Some("product/PlusIcon.svg"),
+                                            add,
+                                            colors,
+                                        )
+                                        .when(add, |view| {
+                                            view.on_click(cx.listener(|this, _, _, cx| this.add_domain(cx)))
+                                        }),
                                         "add-domain",
-                                        i18n::t_resolved("Add domain", cx),
-                                        Variant::Outline,
-                                        false,
-                                        Some("product/PlusIcon.svg"),
                                         add,
                                         colors,
-                                    )
-                                    .when(add, |view| {
-                                        view.on_click(cx.listener(|this, _, _, cx| this.add_domain(cx)))
-                                    }),
+                                        window,
+                                        cx,
+                                    ),
                                 ),
                         ),
                 )
@@ -3481,7 +3712,7 @@ impl TeamsView {
             let require_sso_label = i18n::t_resolved("Require SSO", cx);
             let allow_link_label = i18n::t_resolved("Allow anyone-with-the-link sharing", cx);
             let allow_public_label = i18n::t_resolved("Allow public indexing", cx);
-            let (require_sso_switch, _) = self.tab_stop(
+            let require_sso_switch = self.tab_stop(
                 controls::switch("require-sso", require_sso, true, colors, cx.listener(move |this, _, _, cx| {
                     if let Some(form) = this.panel.as_mut().and_then(|p| p.policy_form.as_mut()) {
                         form.require_sso = !require_sso;
@@ -3490,10 +3721,11 @@ impl TeamsView {
                 })).aria_label(require_sso_label.text).a11y_language(require_sso_label.locale),
                 "require-sso",
                 gated,
+                colors,
                 window,
                 cx,
             );
-            let (allow_link_switch, _) = self.tab_stop(
+            let allow_link_switch = self.tab_stop(
                 controls::switch("allow-link", allow_link, true, colors, cx.listener(move |this, _, _, cx| {
                     if let Some(form) = this.panel.as_mut().and_then(|p| p.policy_form.as_mut()) {
                         form.allow_link = !allow_link;
@@ -3502,10 +3734,11 @@ impl TeamsView {
                 })).aria_label(allow_link_label.text).a11y_language(allow_link_label.locale),
                 "allow-link",
                 true,
+                colors,
                 window,
                 cx,
             );
-            let (allow_public_switch, _) = self.tab_stop(
+            let allow_public_switch = self.tab_stop(
                 controls::switch("allow-public", allow_public, true, colors, cx.listener(move |this, _, _, cx| {
                     if let Some(form) = this.panel.as_mut().and_then(|p| p.policy_form.as_mut()) {
                         form.allow_public = !allow_public;
@@ -3514,6 +3747,7 @@ impl TeamsView {
                 })).aria_label(allow_public_label.text).a11y_language(allow_public_label.locale),
                 "allow-public",
                 true,
+                colors,
                 window,
                 cx,
             );
@@ -3539,45 +3773,88 @@ impl TeamsView {
                         .child(i18n::locale_scope(
                             "locale:retention",
                             i18n::t_resolved("Keep forever", cx).locale,
-                            field(&form.retention, colors),
+                            self.field_stop(
+                                field(&form.retention, colors),
+                                &form.retention,
+                                i18n::t("Keep shared notes for (days)", cx),
+                                gated,
+                                colors,
+                                window,
+                                cx,
+                            ),
                         )),
                 )
                 .child(
                     div()
-                        .grid()
-                        .grid_cols(2)
+                        .flex()
+                        .flex_wrap()
                         .gap_6()
                         .child(
                             div()
+                                .flex_1()
+                                .min_w(px(200.))
                                 .flex()
                                 .flex_col()
                                 .gap_2()
-                                .child(div().flex().flex_col().gap_1().text_sm().child(i18n::t("Claim email domain", cx)).child(field(&form.domain, colors)))
+                                .child(div().flex().flex_col().gap_1().text_sm().child(i18n::t("Claim email domain", cx)).child(self.field_stop(
+                                    field(&form.domain, colors),
+                                    &form.domain,
+                                    i18n::t("Claim email domain", cx),
+                                    gated,
+                                    colors,
+                                    window,
+                                    cx,
+                                )))
                                 .child(div().flex().child(
-                                    button("verify-domain", i18n::t_resolved("Verify domain", cx), Variant::Outline, true, None, claim, colors)
-                                        .disabled(domain.is_empty() || busy == Some(Busy::Domain))
-                                        .when(claim, |view| view.on_click(cx.listener(|this, _, _, cx| this.claim_domain(cx)))),
+                                    self.tab_stop(
+                                        button("verify-domain", i18n::t_resolved("Verify domain", cx), Variant::Outline, true, None, claim, colors)
+                                            .disabled(domain.is_empty() || busy == Some(Busy::Domain))
+                                            .when(claim, |view| view.on_click(cx.listener(|this, _, _, cx| this.claim_domain(cx)))),
+                                        "verify-domain",
+                                        gated && claim,
+                                        colors,
+                                        window,
+                                        cx,
+                                    ),
                                 )),
                         )
                         .child(
                             div()
+                                .flex_1()
+                                .min_w(px(200.))
                                 .flex()
                                 .flex_col()
                                 .gap_2()
-                                .child(div().flex().flex_col().gap_1().text_sm().child(i18n::t("SCIM bearer token", cx)).child(field(&form.scim, colors)))
+                                .child(div().flex().flex_col().gap_1().text_sm().child(i18n::t("SCIM bearer token", cx)).child(self.field_stop(
+                                    field(&form.scim, colors),
+                                    &form.scim,
+                                    i18n::t("SCIM bearer token", cx),
+                                    gated,
+                                    colors,
+                                    window,
+                                    cx,
+                                )))
                                 .child(div().flex().child(
-                                    button("save-scim", i18n::t_resolved("Save SCIM token", cx), Variant::Outline, true, None, save_scim, colors)
-                                        .disabled(domain.is_empty() || token < 32 || busy == Some(Busy::Scim))
-                                        .when(save_scim, |view| view.on_click(cx.listener(|this, _, _, cx| this.save_scim(cx)))),
+                                    self.tab_stop(
+                                        button("save-scim", i18n::t_resolved("Save SCIM token", cx), Variant::Outline, true, None, save_scim, colors)
+                                            .disabled(domain.is_empty() || token < 32 || busy == Some(Busy::Scim))
+                                            .when(save_scim, |view| view.on_click(cx.listener(|this, _, _, cx| this.save_scim(cx)))),
+                                        "save-scim",
+                                        gated && save_scim,
+                                        colors,
+                                        window,
+                                        cx,
+                                    ),
                                 )),
                         ),
                 )
                 .when_some(domain_claim, |enterprise, claim| {
-                    enterprise.child(domain_record(
-                        "admin-domain-record",
+                    enterprise.child(self.domain_record(
+                        "admin-domain-record".into(),
                         &claim,
                         "Add this TXT record to the DNS for {0}, then select Verify domain again. Once it's verified, new sign-ups on {0} join this team and you can turn on Require SSO.",
                         colors,
+                        window,
                         cx,
                     ))
                 });
@@ -3608,23 +3885,30 @@ impl TeamsView {
                 ).a11y_language(allow_public_label.locale))
                 .child(plan_gate(gated, enterprise, cx.listener(|_, _, _, cx| cx.emit(PlanRequired))))
                 .child(div().flex().child(
-                    button(
+                    self.tab_stop(
+                        button(
+                            "save-policies",
+                            i18n::t_resolved("Save policies", cx),
+                            Variant::Primary,
+                            true,
+                            (busy == Some(Busy::Policy)).then_some("product/LoaderCircleIcon.svg"),
+                            busy.is_none(),
+                            colors,
+                        )
+                        .when(busy.is_none(), |view| view.on_click(cx.listener(|this, _, _, cx| this.save_policy(cx)))),
                         "save-policies",
-                        i18n::t_resolved("Save policies", cx),
-                        Variant::Primary,
-                        true,
-                        (busy == Some(Busy::Policy)).then_some("product/LoaderCircleIcon.svg"),
                         busy.is_none(),
                         colors,
-                    )
-                    .when(busy.is_none(), |view| view.on_click(cx.listener(|this, _, _, cx| this.save_policy(cx)))),
+                        window,
+                        cx,
+                    ),
                 ))
                 .children(panel.policy_error.as_ref().map(|error| div().text_xs().text_color(colors.alert_foreground).child(error.clone())))
         });
 
-        let domain = caps.custom_subdomain.then(|| {
+        let slug = panel.slug.as_ref().filter(|_| caps.custom_subdomain);
+        let domain = slug.map(|slug| {
             let status = self.slug_status(cx);
-            let slug = panel.slug.as_ref();
             let can_save = matches!(status, Some(SlugStatus::Available | SlugStatus::Error));
             let emerald = if colors.background.l < 0.5 {
                 gpui::rgb(0x34d399)
@@ -3647,38 +3931,40 @@ impl TeamsView {
                         )),
                 )
                 .child(
-                    div()
-                        .h(px(36.))
-                        .flex()
-                        .items_center()
-                        .overflow_hidden()
-                        .rounded(radius::FULL)
-                        .border_1()
-                        .border_color(colors.input)
-                        .bg(colors.card)
-                        .text_sm()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .px_3()
-                                .children(slug.map(|slug| slug.input.clone())),
-                        )
-                        .child(
-                            div()
-                                .h_full()
-                                .pl_3()
-                                .pr_4()
-                                .flex()
-                                .items_center()
-                                .rounded_r(radius::FULL)
-                                .border_l_1()
-                                .border_color(colors.input)
-                                .bg(colors.muted)
-                                .text_xs()
-                                .text_color(colors.muted_foreground)
-                                .child(".anarlog.so"),
-                        ),
+                    self.field_stop(
+                        div()
+                            .h(px(36.))
+                            .flex()
+                            .items_center()
+                            .overflow_hidden()
+                            .rounded(radius::FULL)
+                            .border_1()
+                            .border_color(colors.input)
+                            .bg(colors.card)
+                            .text_sm()
+                            .child(div().flex_1().min_w_0().px_3().child(slug.input.clone()))
+                            .child(
+                                div()
+                                    .h_full()
+                                    .pl_3()
+                                    .pr_4()
+                                    .flex()
+                                    .items_center()
+                                    .rounded_r(radius::FULL)
+                                    .border_l_1()
+                                    .border_color(colors.input)
+                                    .bg(colors.muted)
+                                    .text_xs()
+                                    .text_color(colors.muted_foreground)
+                                    .child(".anarlog.so"),
+                            ),
+                        &slug.input,
+                        i18n::t("Sharing domain", cx),
+                        true,
+                        colors,
+                        window,
+                        cx,
+                    ),
                 )
                 .children(status.map(|status| {
                     let (text, color) = match status {
@@ -3703,21 +3989,29 @@ impl TeamsView {
                 }))
                 .child(
                     div().flex().child(
-                        button(
+                        self.tab_stop(
+                            button(
+                                "save-subdomain",
+                                i18n::t_resolved("Save subdomain", cx),
+                                Variant::Outline,
+                                true,
+                                (busy == Some(Busy::Slug))
+                                    .then_some("product/LoaderCircleIcon.svg"),
+                                can_save && busy.is_none(),
+                                colors,
+                            )
+                            .when(can_save && busy.is_none(), |view| {
+                                view.on_click(cx.listener(|this, _, _, cx| this.save_slug(cx)))
+                            }),
                             "save-subdomain",
-                            i18n::t_resolved("Save subdomain", cx),
-                            Variant::Outline,
-                            true,
-                            (busy == Some(Busy::Slug)).then_some("product/LoaderCircleIcon.svg"),
                             can_save && busy.is_none(),
                             colors,
-                        )
-                        .when(can_save && busy.is_none(), |view| {
-                            view.on_click(cx.listener(|this, _, _, cx| this.save_slug(cx)))
-                        }),
+                            window,
+                            cx,
+                        ),
                     ),
                 )
-                .children(slug.and_then(|slug| slug.error.clone()).map(|error| {
+                .children(slug.error.clone().map(|error| {
                     div()
                         .text_xs()
                         .text_color(colors.alert_foreground)
@@ -3946,15 +4240,12 @@ impl TeamsView {
 impl Render for TeamsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme(window);
+        self.end_compositions(window, cx);
         if let Some(panel) = &self.panel
             && panel.blur.is_none()
         {
             let name = panel.name.focus_handle(cx);
-            let email = panel.invite_email.focus_handle(cx);
-            let blur = [
-                cx.on_blur(&name, window, |this, _, cx| this.submit_rename(cx)),
-                cx.on_blur(&email, window, Self::end_composition),
-            ];
+            let blur = cx.on_blur(&name, window, |this, _, cx| this.submit_rename(cx));
             if let Some(panel) = &mut self.panel {
                 panel.blur = Some(blur);
             }
@@ -3968,15 +4259,15 @@ impl Render for TeamsView {
                         .flex()
                         .flex_col()
                         .gap_8()
-                        .child(self.render_tabs(&workspaces, &colors, cx))
+                        .child(self.render_tabs(&workspaces, &colors, window, cx))
                         .children(if self.creating {
-                            Some(self.render_create(&colors, cx))
+                            Some(self.render_create(&colors, window, cx))
                         } else {
                             self.render_panel(window, &colors, cx)
                         }),
                 )
             }
-            _ => Some(self.render_create(&colors, cx)),
+            _ => Some(self.render_create(&colors, window, cx)),
         };
         let dialog = self.render_dialog(window, &colors, cx);
         if dialog.is_none() {
@@ -3985,6 +4276,11 @@ impl Render for TeamsView {
             cx.defer_in(window, Self::focus_dialog);
         }
         div()
+            .capture_key_down(|event, _, cx| {
+                if event.is_held && event.keystroke.key == "enter" {
+                    cx.stop_propagation();
+                }
+            })
             .on_key_down(cx.listener(Self::dialog_key))
             .on_key_down(cx.listener(Self::page_key))
             .child(
@@ -3994,7 +4290,7 @@ impl Render for TeamsView {
                     .flex()
                     .flex_col()
                     .gap_8()
-                    .children(self.render_invitations(&colors, cx))
+                    .children(self.render_invitations(&colors, window, cx))
                     .children(content),
             )
             .children(dialog)
@@ -4029,6 +4325,11 @@ mod tests {
     struct Cloud {
         hold: &'static [&'static str],
         held: Mutex<Vec<(&'static str, oneshot::Sender<Value>)>>,
+    }
+
+    fn workspaces(name: &str) -> Value {
+        json!([{"id": WORKSPACE, "name": name, "kind": "shared", "owner_user_id": VIEWER,
+            "share_slug": null, "logo_data": null, "workspace_memberships": [{"role": "owner"}]}])
     }
 
     impl Cloud {
@@ -4090,12 +4391,7 @@ mod tests {
             _: &'static str,
             _: Vec<(&'static str, String)>,
         ) -> BoxFuture<'static, Result<Value>> {
-            Box::pin(async {
-                Ok(
-                    json!([{"id": WORKSPACE, "name": "Acme", "kind": "shared", "owner_user_id": VIEWER,
-                    "share_slug": null, "logo_data": null, "workspace_memberships": [{"role": "owner"}]}]),
-                )
-            })
+            self.reply("workspaces", workspaces("Acme"))
         }
         fn open_web(
             &self,
@@ -4606,6 +4902,115 @@ mod tests {
         press("enter");
         assert!(!shown() && name_has_focus());
         assert_eq!(sent(), 0);
+    }
+
+    #[test]
+    fn passing_through_the_workspace_name_never_sends_a_rename_nobody_asked_for() {
+        use crate::ui::a11y::TestA11yWindow;
+        use gpui::{EntityInputHandler, KeyDownEvent, Keystroke, PlatformInput};
+
+        let cloud = Cloud::holding(&["workspaces", "rename_workspace"]);
+        let calls = cloud.clone();
+        let window = TestA11yWindow::open(
+            gpui::size(px(900.), px(900.)),
+            |cx| {
+                cx.set_global(i18n::LocaleState::new("en"));
+                cx.set_global(Account {
+                    user: Some(User {
+                        id: VIEWER.into(),
+                        email: Some("alex@acme.co".into()),
+                        created_at: None,
+                    }),
+                    ..Account::default()
+                });
+            },
+            |_, cx| TeamsView::new(calls, cx),
+        );
+        let settle = || {
+            window.platform.dispatcher.run_until_parked();
+            window.draw_tree();
+        };
+        let named = |name: &str| {
+            settle();
+            cloud.take("workspaces").send(workspaces(name)).unwrap();
+            settle();
+        };
+        let press = |key: &'static str, is_held: bool| {
+            let event = KeyDownEvent {
+                keystroke: Keystroke::parse(key).unwrap(),
+                is_held,
+                prefer_character_input: false,
+            };
+            window.app.update(|cx| {
+                cx.update_window(window.window.into(), |_, window, cx| {
+                    window.dispatch_event(PlatformInput::KeyDown(event), cx);
+                })
+                .unwrap()
+            });
+            settle();
+        };
+        let renames = || {
+            let held = cloud.held.lock().unwrap();
+            held.iter()
+                .filter(|(name, _)| *name == "rename_workspace")
+                .count()
+        };
+        named("Acme");
+        let name = window.update_view(|view, _, _| view.panel.as_ref().unwrap().name.clone());
+        let focus = || {
+            window.update_view(|_, window, cx| name.focus_handle(cx).focus(window, cx));
+            settle();
+        };
+        let state = || {
+            window.update_view(|_, window, cx| {
+                let focused = name.focus_handle(cx).is_focused(window);
+                (name.read(cx).buffer.text.clone(), focused)
+            })
+        };
+        let compose = |text: &str| {
+            window.update_view(|_, window, cx| {
+                name.update(cx, |input, cx| {
+                    input.replace_and_mark_text_in_range(None, text, None, window, cx)
+                })
+            })
+        };
+
+        window.update_view(|view, _, cx| view.refresh(cx));
+        named("Renamed elsewhere");
+        focus();
+        press("tab", false);
+        assert_eq!(state(), ("Renamed elsewhere".into(), false));
+        assert_eq!(renames(), 0);
+
+        focus();
+        compose("한");
+        for key in ["tab", "escape"] {
+            press(key, false);
+            assert_eq!(state(), ("Renamed elsewhere한".into(), true), "{key}");
+        }
+        window.update_view(|_, window, cx| window.blur(cx));
+        settle();
+        assert_eq!(renames(), 1);
+        drop(cloud.take("rename_workspace"));
+        settle();
+        focus();
+        press("tab", false);
+        assert!(!state().1, "an abandoned composition holds Tab");
+        drop(cloud.take("rename_workspace"));
+        settle();
+
+        focus();
+        press("enter", false);
+        drop(cloud.take("rename_workspace"));
+        settle();
+        press("enter", true);
+        assert_eq!(renames(), 0, "holding Enter sends the failed name again");
+        press("enter", false);
+        cloud.take("rename_workspace").send(Value::Null).unwrap();
+        settle();
+        press("tab", false);
+        assert!(!state().1);
+        assert_eq!(renames(), 0, "the saved name is sent again");
     }
 
     #[test]
