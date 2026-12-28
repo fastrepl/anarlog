@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use anlg_db_execute::TransactionStatement;
 use desktop_runtime::{
     CancellationToken, DocumentId, DocumentSnapshot, MAX_DOCUMENT_BYTES, Result, RuntimeHandle,
     SaveDocument, ServiceError, SessionId,
@@ -165,23 +166,6 @@ async fn insert(
         .await
 }
 
-async fn set_status(runtime: &RuntimeHandle, id: Arc<str>, status: &'static str) -> Result<()> {
-    runtime
-        .submit(move |services| async move {
-            services
-                .executor
-                .execute(
-                    "UPDATE session_proposals SET status = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND status = 'pending'".into(),
-                    vec![json!(status), json!(id)],
-                )
-                .await
-                .map_err(failure)?;
-            Ok(())
-        })?
-        .receive()
-        .await
-}
-
 #[derive(Clone, Debug)]
 pub struct Applied {
     pub before: DocumentSnapshot,
@@ -231,26 +215,83 @@ pub async fn apply(runtime: &RuntimeHandle, id: Arc<str>) -> Result<Option<Appli
         }
         None => return Err(failure("Summary not found")),
     };
-    let body: Arc<str> = anlg_tiptap::md_to_tiptap_json(&proposal.proposed)
-        .map_err(failure)?
-        .to_string()
-        .into();
+    if !matches!(base.body_format.as_ref(), "prosemirror_json" | "markdown") {
+        return Err(ServiceError::Unsupported(
+            "Document format is read-only.".into(),
+        ));
+    }
+    let body = proposed_body(&proposal)?;
+    let before = base.clone();
     let after = runtime
-        .save_document(SaveDocument {
-            base: base.clone(),
-            body,
+        .submit(move |services| async move {
+            let saved_at: Arc<str> = chrono::Utc::now()
+                .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+                .to_string()
+                .into();
+            let save = if base.is_unsaved() {
+                statement(
+                    "INSERT INTO session_documents (id, workspace_id, session_id, kind, body_format, body, created_by, updated_by, created_at, updated_at) SELECT ?1, workspace_id, id, 'note', 'prosemirror_json', ?2, owner_user_id, owner_user_id, ?4, ?4 FROM sessions WHERE id = ?3 AND deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM session_documents WHERE session_id = sessions.id AND kind = 'note' AND deleted_at IS NULL) ON CONFLICT(id) DO UPDATE SET kind = 'note', body_format = excluded.body_format, body = excluded.body, updated_by = excluded.updated_by, updated_at = excluded.updated_at, deleted_at = NULL WHERE session_documents.deleted_at IS NOT NULL AND session_documents.session_id = excluded.session_id",
+                    vec![json!(base.id), json!(body), json!(base.session_id), json!(saved_at)],
+                    Some(1),
+                )
+            } else {
+                statement(
+                    "UPDATE session_documents SET body = ?, body_format = 'prosemirror_json', updated_at = ? WHERE id = ? AND session_id = ? AND body = ? AND body_format = ? AND updated_at = ? AND deleted_at IS NULL AND EXISTS (SELECT 1 FROM sessions WHERE id = session_documents.session_id AND deleted_at IS NULL)",
+                    vec![
+                        json!(body),
+                        json!(saved_at),
+                        json!(base.id),
+                        json!(base.session_id),
+                        json!(base.body),
+                        json!(base.body_format),
+                        json!(base.updated_at),
+                    ],
+                    Some(1),
+                )
+            };
+            services
+                .executor
+                .execute_transaction(vec![save, mark_applied(&id)])
+                .await
+                .map_err(apply_error)?;
+            Ok(DocumentSnapshot {
+                observed_seq: Some(services.observe_document(&base.id, &base.session_id)),
+                body_format: "prosemirror_json".into(),
+                body,
+                updated_at: saved_at,
+                ..base
+            })
         })?
         .receive()
-        .await
-        .map_err(|error| match error {
-            ServiceError::Conflict => stale(),
-            error => error,
-        })?;
-    set_status(runtime, id, "applied").await?;
-    Ok(Some(Applied {
-        before: base,
-        after,
-    }))
+        .await?;
+    Ok(Some(Applied { before, after }))
+}
+
+fn proposed_body(proposal: &Proposal) -> Result<Arc<str>> {
+    let body = anlg_tiptap::md_to_tiptap_json(&proposal.proposed)
+        .map_err(failure)?
+        .to_string();
+    if body.len() > MAX_DOCUMENT_BYTES {
+        return Err(ServiceError::Unsupported(
+            "Document exceeds the 16 MiB save limit; original preserved.".into(),
+        ));
+    }
+    Ok(body.into())
+}
+
+fn mark_applied(id: &str) -> TransactionStatement {
+    statement(
+        "UPDATE session_proposals SET status = 'applied', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND status = 'pending'",
+        vec![json!(id)],
+        Some(1),
+    )
+}
+
+fn apply_error(error: anlg_db_execute::Error) -> ServiceError {
+    match error {
+        anlg_db_execute::Error::UnexpectedRowsAffected { .. } => stale(),
+        error => failure(error),
+    }
 }
 
 pub async fn apply_direct(
@@ -335,14 +376,7 @@ async fn create_summary(runtime: &RuntimeHandle, proposal: &Proposal) -> Result<
     if proposal.target_id.is_empty() {
         return Err(failure("Summary not found"));
     }
-    let body = anlg_tiptap::md_to_tiptap_json(&proposal.proposed)
-        .map_err(failure)?
-        .to_string();
-    if body.len() > MAX_DOCUMENT_BYTES {
-        return Err(ServiceError::Unsupported(
-            "Document exceeds the 16 MiB save limit; original preserved.".into(),
-        ));
-    }
+    let body = proposed_body(proposal)?;
     let (proposal_id, id, session) = (
         proposal.id.clone(),
         proposal.target_id.clone(),
@@ -358,17 +392,10 @@ async fn create_summary(runtime: &RuntimeHandle, proposal: &Proposal) -> Result<
                         vec![json!(id), json!(body), json!(session)],
                         Some(1),
                     ),
-                    statement(
-                        "UPDATE session_proposals SET status = 'applied', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND status = 'pending'",
-                        vec![json!(proposal_id)],
-                        Some(1),
-                    ),
+                    mark_applied(&proposal_id),
                 ])
                 .await
-                .map_err(|error| match error {
-                    anlg_db_execute::Error::UnexpectedRowsAffected { .. } => stale(),
-                    error => failure(error),
-                })?;
+                .map_err(apply_error)?;
             Ok(())
         })?
         .receive()
@@ -380,7 +407,20 @@ fn stale() -> ServiceError {
 }
 
 pub async fn decline(runtime: &RuntimeHandle, id: Arc<str>) -> Result<()> {
-    set_status(runtime, id, "declined").await
+    runtime
+        .submit(move |services| async move {
+            services
+                .executor
+                .execute(
+                    "UPDATE session_proposals SET status = 'declined', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND status = 'pending'".into(),
+                    vec![json!(id)],
+                )
+                .await
+                .map_err(failure)?;
+            Ok(())
+        })?
+        .receive()
+        .await
 }
 
 #[cfg(test)]
@@ -519,6 +559,58 @@ mod tests {
             .to_owned();
         assert!(body.contains("Edited by hand"), "{body}");
         assert_eq!(pending(&runtime, "s".into()).await.unwrap().len(), 1);
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_failed_status_write_leaves_the_document_unchanged_and_the_edit_still_applies() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("proposals.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        sql(
+            &runtime,
+            "INSERT INTO sessions (id, title) VALUES ('s', 'Sync'), ('empty', 'Empty memo')",
+        )
+        .await;
+        sql(&runtime, r#"INSERT INTO session_documents (id, session_id, kind, title, body, updated_at) VALUES ('d', 's', 'summary', 'Summary', '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Old"}]}]}', '2026-11-01T00:00:00.000Z'), ('s', 's', 'note', '', '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Old"}]}]}', '2026-11-01T00:00:00.000Z')"#).await;
+        for (id, session, kind, target) in [
+            ("summary", "s", SUMMARY, "d"),
+            ("memo", "s", MEMO, "s"),
+            ("unsaved-memo", "empty", MEMO, "empty"),
+        ] {
+            let proposal = NewProposal {
+                id: id.into(),
+                session_id: session.into(),
+                kind,
+                target_id: target.into(),
+                current: "Old".into(),
+                proposed: "From the agent".into(),
+            };
+            persist_chat(&runtime, proposal).await.unwrap();
+            let document = || {
+                rows(
+                    &runtime,
+                    "SELECT * FROM session_documents WHERE id = ?".into(),
+                    vec![json!(target)],
+                )
+            };
+            let before = document().await.unwrap();
+            sql(&runtime, "CREATE TRIGGER fail_status BEFORE UPDATE OF status ON session_proposals BEGIN SELECT RAISE(ABORT, 'status write failed'); END").await;
+            let error = apply(&runtime, id.into()).await.unwrap_err().to_string();
+            assert!(error.contains("status write failed"), "{id}: {error}");
+            assert_eq!(document().await.unwrap(), before, "{id}");
+            sql(&runtime, "DROP TRIGGER fail_status").await;
+
+            let applied = apply(&runtime, id.into()).await.unwrap().unwrap();
+            let after = document().await.unwrap();
+            assert_eq!(after[0]["body"], json!(applied.after.body), "{id}");
+            assert!(applied.after.body.contains("From the agent"), "{id}");
+            let proposal = load(&runtime, id.into()).await.unwrap().unwrap();
+            assert_eq!(proposal.status.as_ref(), "applied", "{id}");
+        }
         runtime.shutdown().await.unwrap();
     }
 
