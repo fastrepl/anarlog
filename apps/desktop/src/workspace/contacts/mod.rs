@@ -745,7 +745,7 @@ impl Contacts {
         let (pin_id, self_id, remove_id, delete_id) = (id.clone(), id.clone(), id.clone(), id);
         floating::ring(colors)
             .w(px(192.))
-            .id("contact-options-menu")
+            .id(&self.menu_focus.handle)
             .a11y_group(gpui::Role::Menu, options.text)
             .a11y_language(options.locale)
             .track_focus(&self.menu_focus.handle)

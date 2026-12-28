@@ -915,7 +915,7 @@ impl AutomationsView {
                 let automations = crate::i18n::t_resolved("Automations", cx);
                 view.child(list::drawn_menu(
                     div()
-                        .id("automation-context-menu")
+                        .id(&self.menu_focus.handle)
                         .aria_label(automations.text)
                         .a11y_language(automations.locale)
                         .track_focus(&self.menu_focus.handle)
@@ -1232,7 +1232,7 @@ impl AutomationsView {
                                 .child(
                                     floating::ring(colors)
                                         .min_w(px(128.))
-                                        .id("automation-actions-menu")
+                                        .id(&self.menu_focus.handle)
                                         .a11y_group(gpui::Role::Menu, more.text)
                                         .a11y_language(more.locale)
                                         .track_focus(&self.menu_focus.handle)
@@ -1277,7 +1277,7 @@ impl AutomationsView {
     ) -> AnyElement {
         dropdown(
             div()
-                .id("select-menu")
+                .id(&self.menu_focus.handle)
                 .a11y_group(gpui::Role::ListBox, label)
                 .track_focus(&self.menu_focus.handle)
                 .on_key_down(cx.listener(Self::menu_key))

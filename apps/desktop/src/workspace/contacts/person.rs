@@ -1386,7 +1386,7 @@ text_sm(div())
                                         32.,
                                         floating::ring(colors)
                                             .w(px(128.))
-                                            .id("related-sort-menu")
+                                            .id(&self.menu_focus.handle)
                                             .a11y_group(gpui::Role::Menu, sort_options.text)
                                             .a11y_language(sort_options.locale)
                                             .track_focus(&self.menu_focus.handle)

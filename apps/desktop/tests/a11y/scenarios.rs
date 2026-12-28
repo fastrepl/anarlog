@@ -5044,10 +5044,15 @@ fn right_click_menus_in_contacts_and_automations_are_chosen_from_the_keyboard() 
         ),
     ] {
         app.open(route.clone());
-        let right_click = |row| {
+        let mut seen = std::collections::HashSet::new();
+        let mut right_click = |row| {
             let bounds = app.tree().find(Role::Button, row).raw().bounds().unwrap();
             app.right_click(center(bounds));
             assert_eq!(app.tree().focused().role(), Role::Menu, "{row}");
+            assert!(
+                seen.insert(app.tree().focus),
+                "{row} reopens under an old ID"
+            );
         };
         let item = |name: &str| (Role::MenuItem, name.to_owned());
         app.focus(app.tree().root().items(Role::TextInput)[0].id);
@@ -5117,6 +5122,7 @@ fn escape_closes_a_dropdown_before_leaving_contacts_or_automations() {
         let searching = (search, Some("a".to_owned()));
         assert_eq!(focused(), searching);
 
+        let mut seen = std::collections::HashSet::new();
         for close in ["escape", "tab"] {
             click(role, trigger);
             assert_eq!(menus(), 1, "{trigger}");
@@ -5124,6 +5130,10 @@ fn escape_closes_a_dropdown_before_leaving_contacts_or_automations() {
                 app.tree().focused().label(),
                 trigger,
                 "the open list takes focus"
+            );
+            assert!(
+                seen.insert(app.tree().focus),
+                "{trigger} reopens under an old ID"
             );
             app.key_press(close);
             assert_eq!(menus(), 0, "{close} on {trigger}");

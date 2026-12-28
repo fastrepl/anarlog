@@ -540,7 +540,7 @@ impl ContactsList {
                         32.,
                         floating::ring(colors)
                             .w(px(128.))
-                            .id("contacts-sort-menu")
+                            .id(&self.menu_focus.handle)
                             .a11y_group(gpui::Role::Menu, sort_options.text)
                             .a11y_language(sort_options.locale)
                             .track_focus(&self.menu_focus.handle)
@@ -816,7 +816,7 @@ impl Render for ContactsList {
                 let options = crate::i18n::t_resolved("Contact options", cx);
                 view.child(drawn_menu(
                     div()
-                        .id("contacts-context-menu")
+                        .id(&self.menu_focus.handle)
                         .aria_label(options.text)
                         .a11y_language(options.locale)
                         .track_focus(&self.menu_focus.handle)

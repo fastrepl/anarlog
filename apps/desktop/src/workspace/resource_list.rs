@@ -500,10 +500,11 @@ impl MenuFocus {
         cx: &mut Context<T>,
     ) {
         self.selected = None;
-        self.blur = Some(cx.on_blur(&self.handle, window, dismiss));
         if !self.handle.is_focused(window) {
             self.previous = window.focused(cx);
         }
+        self.handle = cx.focus_handle();
+        self.blur = Some(cx.on_blur(&self.handle, window, dismiss));
         self.handle.focus(window, cx);
     }
 
