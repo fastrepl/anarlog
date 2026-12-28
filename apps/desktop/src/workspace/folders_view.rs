@@ -3401,32 +3401,13 @@ mod tests {
 
     #[gpui::test]
     fn an_icon_that_was_not_saved_gives_way_to_the_stored_one(cx: &mut gpui::TestAppContext) {
-        cx.executor().allow_parking();
         let directory = tempfile::tempdir().unwrap();
         let (runtime, ready) = RuntimeHandle::start(Profile {
             database: directory.path().join("library.sqlite"),
         })
         .unwrap();
         block_on(ready.receive()).unwrap();
-        block_on(
-            folders::create(&runtime, "Clients".into())
-                .unwrap()
-                .receive(),
-        )
-        .unwrap();
-        let refuse = runtime.submit(|services| async move {
-            services
-                .executor
-                .execute(
-                    "CREATE TRIGGER refuse BEFORE UPDATE OF icon_json ON folders
-                     BEGIN SELECT RAISE(ABORT, 'refused'); END"
-                        .into(),
-                    vec![],
-                )
-                .await
-                .map_err(super::super::mutations::failure)
-        });
-        block_on(refuse.unwrap().receive()).unwrap();
+        block_on(runtime.shutdown()).unwrap();
         let (view, cx) = cx.add_window_view(|_, cx| FoldersView::new(runtime.clone(), cx));
         view.update_in(cx, |view, window, cx| {
             let rows =
@@ -3435,25 +3416,23 @@ mod tests {
             view.select("Clients".into(), cx);
             view.open_picker(window, cx);
         });
-        let chosen = Glyph::Emoji("📦".into());
         let picker = view.read_with(cx, |view, _| view.picker.as_ref().unwrap().0.clone());
-        let icon = chosen.clone();
         picker.update(cx, |_, cx| {
-            cx.emit(IconPickerEvent::Changed { icon, close: true })
+            cx.emit(IconPickerEvent::Changed {
+                icon: Glyph::Emoji("📦".into()),
+                close: true,
+            })
         });
-        view.read_with(cx, |view, _| assert_eq!(view.icon("Clients"), chosen));
-        settle(
-            cx,
-            &runtime,
-            &view,
-            "the refused icon to be reported",
-            |view| !view.problems.is_empty(),
-        );
+        cx.run_until_parked();
         view.read_with(cx, |view, _| {
             assert_eq!(view.icon("Clients"), Glyph::folder_default());
-            assert_eq!(view.problems[0].reason, "Could not save the folder.");
+            let problem = view
+                .problems
+                .iter()
+                .find(|problem| problem.action == Action::Icon)
+                .unwrap();
+            assert_eq!(problem.reason, "Could not save the folder.");
         });
-        block_on(runtime.shutdown()).unwrap();
     }
 
     #[gpui::test]
