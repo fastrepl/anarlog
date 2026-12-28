@@ -7934,6 +7934,18 @@ msgstr "bloquear esta nota"
 msgid "unlock this note"
 msgstr "desbloquear esta nota"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "abrir o Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "abrir esta nota"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "mostrar a pasta desta nota"
+
 #: src/application/meeting_schedule.rs
 msgid "A participant declined recording. Anarlog stopped listening."
 msgstr "Um participante recusou a gravação. O Anarlog parou de ouvir."
@@ -13208,6 +13220,10 @@ msgstr "Algo deu errado. Reinicie o Anarlog para tentar de novo."
 #: src/i18n.rs
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Algo deu errado. Copie o texto não salvo e depois reinicie o Anarlog."
+
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Esta nota parou de ser atualizada. Copie o texto não salvo e depois reinicie o Anarlog."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."

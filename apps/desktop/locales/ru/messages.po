@@ -6887,6 +6887,10 @@ msgstr "Что-то пошло не так. Чтобы повторить поп
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Что-то пошло не так. Скопируйте несохранённый текст, затем перезапустите Anarlog."
 
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Эта заметка перестала обновляться. Скопируйте несохранённый текст, затем перезапустите Anarlog."
+
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
 msgstr "За это время что-то изменили или удалили. Проверьте и повторите попытку."
@@ -8077,6 +8081,18 @@ msgstr "заблокировать эту заметку"
 #: src/application/lock.rs:22
 msgid "unlock this note"
 msgstr "разблокировать эту заметку"
+
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "открыть Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "открыть эту заметку"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "показать папку этой заметки"
 
 msgid "Begins in {time}"
 msgstr "Начало через {time}"

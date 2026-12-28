@@ -7544,6 +7544,18 @@ msgstr "zakleniti ta zapisek"
 msgid "unlock this note"
 msgstr "odkleniti ta zapisek"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "odpreti Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "odpreti ta zapisek"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "prikazati mapo tega zapiska"
+
 #: src/application/startup.rs
 msgid "Your data was updated by a newer version of Anarlog, such as Anarlog Nightly, and this version cannot open it yet. Your existing data was left unchanged. Install the latest version of Anarlog, or keep using the newer app until this version catches up."
 msgstr "Vaše podatke je posodobila novejša različica Anarloga, na primer Anarlog Nightly, zato jih ta različica še ne more odpreti. Vaši obstoječi podatki so ostali nespremenjeni. Namestite najnovejšo različico Anarloga ali uporabljajte novejšo aplikacijo, dokler je ta različica ne dohiti."
@@ -9219,6 +9231,10 @@ msgstr "Nekaj je šlo narobe. Znova zaženite Anarlog in poskusite še enkrat."
 #: src/i18n.rs
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Nekaj je šlo narobe. Kopirajte neshranjeno besedilo in nato znova zaženite Anarlog."
+
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Ta zapisek se ne posodablja več. Kopirajte neshranjeno besedilo in nato znova zaženite Anarlog."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."

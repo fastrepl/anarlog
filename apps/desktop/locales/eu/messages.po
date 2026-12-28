@@ -6083,6 +6083,10 @@ msgstr "Zerbait gaizki joan da. Berrabiarazi Anarlog berriro saiatzeko."
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Zerbait gaizki joan da. Kopiatu gorde gabeko testua eta, ondoren, berrabiarazi Anarlog."
 
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Ohar hau ez da gehiago eguneratzen. Kopiatu gorde gabeko testua eta, ondoren, berrabiarazi Anarlog."
+
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
 msgstr "Bitartean zerbait aldatu edo ezabatu da. Begiratu eta saiatu berriro."
@@ -6573,6 +6577,18 @@ msgstr "ohar hau blokeatzen"
 #: src/application/lock.rs
 msgid "unlock this note"
 msgstr "ohar hau desblokeatzen"
+
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "Anarlog irekitzen"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "ohar hau irekitzen"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "ohar honen karpeta erakusten"
 
 #: src/application/meeting_schedule.rs
 msgid "Meeting chat capture needs the desktop accessibility bus"

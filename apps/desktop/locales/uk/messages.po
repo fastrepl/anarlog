@@ -2894,6 +2894,10 @@ msgstr "Щось пішло не так. Щоб спробувати ще раз
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Щось пішло не так. Скопіюйте незбережений текст, а потім перезапустіть Anarlog."
 
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Ця нотатка перестала оновлюватися. Скопіюйте незбережений текст, а потім перезапустіть Anarlog."
+
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
 msgstr "За цей час щось змінили або видалили. Перевірте й спробуйте ще раз."
@@ -10527,6 +10531,18 @@ msgstr "Відкрийте доступ до бібліотеки команди
 #: src/application/lock.rs
 msgid "unlock this note"
 msgstr "розблокувати цю нотатку"
+
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "відкрити Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "відкрити цю нотатку"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "показати папку цієї нотатки"
 
 #: src/meeting/store.rs
 msgid "Unlock this note before clearing its transcript."

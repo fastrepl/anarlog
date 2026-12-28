@@ -7590,6 +7590,10 @@ msgstr "Սխալ առաջացավ։ Նորից փորձելու համար վե�
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Սխալ առաջացավ։ Պատճենեք չպահված տեքստը, ապա վերագործարկեք Anarlog-ը։"
 
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Այս նշումն այլևս չի թարմացվում։ Պատճենեք չպահված տեքստը, ապա վերագործարկեք Anarlog-ը։"
+
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
 msgstr "Այդ ընթացքում ինչ-որ բան փոխվել կամ ջնջվել է։ Ստուգեք և նորից փորձեք։"
@@ -11557,6 +11561,18 @@ msgstr "transcribe.cpp-ի GGUF մոդելները դեռ չեն աջակցվու
 #: src/application/lock.rs
 msgid "unlock this note"
 msgstr "ապակողպել այս նշումը"
+
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "բացել Anarlog-ը"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "բացել այս նշումը"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "ցույց տալ այս նշման պանակը"
 
 #. Placeholders hold raw paths, OS errors, provider text, ids or counts inserted verbatim; {status} is digits.
 msgid "voice recording failed: {error}"

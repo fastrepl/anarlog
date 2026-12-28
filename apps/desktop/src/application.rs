@@ -75,6 +75,8 @@ impl anlg_storage::StorageRuntime for ProfileStorage {
 
 const NATIVE_STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
 
+const TITLE_UNSAVED_AT_QUIT: &str =
+    "Save or restore the title and finish pending work before quitting.";
 pub(crate) const STARTUP_FAILED_TOAST: &str = "native-startup-failed";
 const LOCKED_BEFORE_RECORDING: &str =
     "Anarlog locked before recording started. Press Record again.";
@@ -277,16 +279,21 @@ impl ApplicationView {
                     this.pending_product = None;
                 }
             }),
-            cx.subscribe_in(&workspace, window, |this, _, event, window, cx| {
-                if matches!(event, WorkspaceAction::SidebarChanged) {
-                    this.fit_page(window, cx);
-                }
-            }),
+            cx.subscribe_in(
+                &workspace,
+                window,
+                |this, _, event, window, cx| match event {
+                    WorkspaceAction::SidebarChanged => this.fit_page(window, cx),
+                    WorkspaceAction::LibraryNotOpened => this.show_library_failure(window, cx),
+                    _ => {}
+                },
+            ),
             cx.subscribe(&workspace, |this, _, event, cx| match event {
                 WorkspaceAction::SidebarChanged => cx.notify(),
                 WorkspaceAction::OpenShared(id) => this.mount_shared(id.to_string(), false, cx),
                 WorkspaceAction::OpenNoteWindow(id) => this.open_note_window(id.clone(), cx),
                 WorkspaceAction::RetryStartup => this.relaunch(cx),
+                WorkspaceAction::LibraryNotOpened => {}
                 WorkspaceAction::PinnedChanged(routes) => this.save_pins(routes.clone(), cx),
                 WorkspaceAction::OpenFloatingPanel => {
                     this.floating_pinned_session = this
@@ -1739,12 +1746,26 @@ impl ApplicationView {
             &[("error", &crate::i18n::message_resolved(&error, cx).0)],
             cx,
         );
-        self.startup_failed_toast(message, cx);
+        let workspace = self.workspace.read(cx);
+        if workspace.library_failure(cx).is_none() || workspace.current_route() != Route::Home {
+            self.startup_failed_toast(message, cx);
+        }
         self.startup_error = Some(error);
         if crate::workspace::library_not_opened(&self.runtime, cx).is_none() {
             self.watch_preferences(cx);
         }
         self.watch_updates(cx);
+    }
+
+    fn show_library_failure(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let workspace = self.workspace.read(cx);
+        let notice = workspace.library_failure_focus.clone();
+        if notice.is_rendered(window) {
+            notice.focus(window, cx);
+            cx.notify();
+        } else if let Some(message) = workspace.library_failure(cx) {
+            self.startup_failed_toast(message, cx);
+        }
     }
 
     fn startup_failed_toast(&mut self, message: (String, &'static str), cx: &mut Context<Self>) {
@@ -2340,6 +2361,8 @@ impl ApplicationView {
             }),
         ];
         self.product = Some(product);
+        let note = self.workspace.read(cx).note().clone();
+        note.update(cx, |note, _| note.drop_meeting_info());
         self.fit_page(window, cx);
         self.sync_product_window_hidden(cx);
         cx.notify();
@@ -2604,6 +2627,19 @@ impl ApplicationView {
                 }
                 saved.push(pending.await);
                 saved.into_iter().collect::<desktop_runtime::Result<()>>()?;
+                if save_title {
+                    let titles = this
+                        .update(cx, |this, cx| {
+                            this.workspace
+                                .update(cx, |workspace, cx| workspace.save_titles(cx))
+                        })
+                        .map_err(|_| ServiceError::Closed)?;
+                    for title in titles {
+                        if !matches!(title.await, Ok(Ok(()))) {
+                            return Err(ServiceError::Failed(TITLE_UNSAVED_AT_QUIT.into()));
+                        }
+                    }
+                }
                 if let Some(services) = services {
                     services.playback.send(playback::Command::Pause)?;
                     let update = services.capture.take_update(u64::MAX);
@@ -2651,7 +2687,7 @@ impl ApplicationView {
                         }
                     });
                     if !can_close {
-                        return Err(ServiceError::Failed("Save or restore the title and finish pending work before quitting.".into()));
+                        return Err(ServiceError::Failed(TITLE_UNSAVED_AT_QUIT.into()));
                     }
                     Ok(this.runtime.clone())
                 }).map_err(|_| ServiceError::Closed)??;

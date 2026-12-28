@@ -6444,6 +6444,18 @@ msgstr "sluit hierdie nota"
 msgid "unlock this note"
 msgstr "ontsluit hierdie nota"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "maak Anarlog oop"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "maak hierdie nota oop"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "wys hierdie nota se vouer"
+
 #: src/application/meeting_schedule.rs
 #: src/meeting/schedule/capture.rs
 msgid "Meeting chat capture needs the desktop accessibility bus"
@@ -9742,6 +9754,10 @@ msgstr "Iets het verkeerd geloop. Herbegin Anarlog om weer te probeer."
 #: src/i18n.rs
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Iets het verkeerd geloop. Kopieer enige ongestoorde teks en herbegin dan Anarlog."
+
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Hierdie nota word nie meer bygewerk nie. Kopieer enige ongestoorde teks en herbegin dan Anarlog."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."

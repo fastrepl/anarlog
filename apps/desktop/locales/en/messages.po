@@ -7708,6 +7708,10 @@ msgstr "Something went wrong. Restart Anarlog to try again."
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Something went wrong. Copy any unsaved text, then restart Anarlog."
 
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
 msgstr "Something was changed or deleted in the meantime. Check it, then try again."
@@ -8157,3 +8161,15 @@ msgstr "New format from your examples. It is not used until you save it."
 #: src/workspace/templates_view.rs
 msgid "Restore previous format"
 msgstr "Restore previous format"
+
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "open Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "open this note"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "show this note's folder"

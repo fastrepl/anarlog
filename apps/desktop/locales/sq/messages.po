@@ -7598,6 +7598,10 @@ msgstr "Diçka shkoi keq. Rinise Anarlog për të provuar përsëri."
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Diçka shkoi keq. Kopjo tekstin e paruajtur, pastaj rinise Anarlog."
 
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Ky shënim nuk po përditësohet më. Kopjo tekstin e paruajtur, pastaj rinise Anarlog."
+
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
 msgstr "Ndërkohë diçka u ndryshua ose u fshi. Kontrolloje, pastaj provo përsëri."
@@ -11565,6 +11569,18 @@ msgstr "Modelet GGUF të transcribe.cpp nuk mbështeten ende. Zgjidh një model 
 #: src/application/lock.rs
 msgid "unlock this note"
 msgstr "të shkyçë këtë shënim"
+
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "të hapë Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "të hapë këtë shënim"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "të shfaqë dosjen e këtij shënimi"
 
 #. Placeholders hold raw paths, OS errors, provider text, ids or counts inserted verbatim; {status} is digits.
 msgid "voice recording failed: {error}"

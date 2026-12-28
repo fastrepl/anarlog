@@ -9240,6 +9240,10 @@ msgstr "Er is iets misgegaan. Start Anarlog opnieuw om het nog eens te proberen.
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Er is iets misgegaan. Kopieer niet-opgeslagen tekst en start Anarlog daarna opnieuw."
 
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Deze notitie wordt niet meer bijgewerkt. Kopieer niet-opgeslagen tekst en start Anarlog daarna opnieuw."
+
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
 msgstr "Er is intussen iets gewijzigd of verwijderd. Kijk het na en probeer het dan opnieuw."
@@ -10457,6 +10461,18 @@ msgstr "deze notitie te vergrendelen"
 #: src/application/lock.rs
 msgid "unlock this note"
 msgstr "deze notitie te ontgrendelen"
+
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "Anarlog te openen"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "deze notitie te openen"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "de map van deze notitie weer te geven"
 
 #: src/platform/notifications.rs
 msgid "Started"

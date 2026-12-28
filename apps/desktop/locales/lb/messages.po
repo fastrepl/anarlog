@@ -6091,6 +6091,10 @@ msgstr "Eppes ass schifgaangen. Start Anarlog nei, fir et nach eng Kéier ze pro
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Eppes ass schifgaangen. Kopéiert Text, deen net gespäichert ass, a start Anarlog duerno nei."
 
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Dës Notiz gëtt net méi aktualiséiert. Kopéiert Text, deen net gespäichert ass, a start Anarlog duerno nei."
+
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
 msgstr "An der Tëschenzäit gouf eppes geännert oder geläscht. Kuckt no a probéiert et dann nach eng Kéier."
@@ -6581,6 +6585,18 @@ msgstr "dës Notiz ze spären"
 #: src/application/lock.rs
 msgid "unlock this note"
 msgstr "dës Notiz ze entspären"
+
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "Anarlog opzemaachen"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "dës Notiz opzemaachen"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "den Dossier vun dëser Notiz ze weisen"
 
 #: src/application/meeting_schedule.rs
 msgid "Meeting chat capture needs the desktop accessibility bus"

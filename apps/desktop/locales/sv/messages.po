@@ -8092,6 +8092,10 @@ msgstr "Något gick fel. Starta om Anarlog för att försöka igen."
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Något gick fel. Kopiera text som inte har sparats och starta sedan om Anarlog."
 
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Den här anteckningen uppdateras inte längre. Kopiera text som inte har sparats och starta sedan om Anarlog."
+
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
 msgstr "Något ändrades eller togs bort under tiden. Kontrollera det och försök igen."
@@ -11050,6 +11054,18 @@ msgstr "GGUF-modeller för transcribe.cpp stöds inte än. Välj en .bin-modell 
 #: src/application/lock.rs
 msgid "unlock this note"
 msgstr "låsa upp den här anteckningen"
+
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "öppna Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "öppna den här anteckningen"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "visa den här anteckningens mapp"
 
 msgid "voice recording failed: {error}"
 msgstr "röstinspelningen misslyckades: {error}"

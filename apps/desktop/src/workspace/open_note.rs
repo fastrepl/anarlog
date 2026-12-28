@@ -79,6 +79,7 @@ use crate::{
             },
             shared_note::{SharedNotesSynced, canonicalize_shared_note_document},
         },
+        trial,
     },
     ui::{
         components::floating,
@@ -733,10 +734,14 @@ impl NoteView {
             }
             cx.notify();
         });
-        let blur = cx.on_blur(&title.focus_handle(cx), window, |this, _, cx| {
-            if this.summary_locks.is_empty() && !this.versions.is_restoring_title() {
-                this.rename(cx);
-                this.reopen_retitled_summaries(cx);
+        let blur = cx.on_blur(&title.focus_handle(cx), window, |this, window, cx| {
+            if !trial::interrupted(&this.title, window, cx) {
+                this.leave_title(cx);
+            }
+        });
+        let deactivated = cx.observe_window_activation(window, |this, window, cx| {
+            if !window.is_window_active() && trial::covers(&this.title, window, cx) {
+                this.leave_title(cx);
             }
         });
         let uploads = Uploads::global(cx);
@@ -744,6 +749,7 @@ impl NoteView {
         let mut subscriptions = vec![
             input,
             blur,
+            deactivated,
             cx.observe_global::<crate::i18n::LocaleState>(|this, cx| {
                 let placeholder = crate::i18n::t("Untitled", cx);
                 this.title.update(cx, |input, cx| {
@@ -1333,6 +1339,11 @@ impl NoteView {
         self.title_flush()
     }
 
+    pub(super) fn save_heading_title(&mut self, cx: &mut Context<Self>) -> Option<Flush> {
+        self.apply_saved_summary_headings(false, cx);
+        self.save_title(cx)
+    }
+
     fn title_flush(&mut self) -> Option<Flush> {
         let RenameState::Saving { waiters, .. } = &mut self.rename_state else {
             return None;
@@ -1598,6 +1609,13 @@ impl NoteView {
         }
     }
 
+    fn leave_title(&mut self, cx: &mut Context<Self>) {
+        if self.summary_locks.is_empty() && !self.versions.is_restoring_title() {
+            self.rename(cx);
+            self.reopen_retitled_summaries(cx);
+        }
+    }
+
     fn reopen_retitled_summaries(&mut self, cx: &mut Context<Self>) {
         let title = self.title.read(cx).buffer.text.trim().to_owned();
         self.summary_editors.retain(|_, summary| {
@@ -1721,6 +1739,7 @@ impl NoteView {
             cx.notify();
             return;
         }
+        self.drop_meeting_info();
         self.load_phase.cancel();
         let generation = self.load_generation.advance();
         let cancel = CancellationToken::new();
@@ -2469,6 +2488,7 @@ impl NoteView {
             }
             MeetingInfoEvent::DateChanged => this.refresh_session(None, cx),
         });
+        let subscription = Subscription::join(subscription, info.read(cx).cancel_on_drop());
         info.focus_handle(cx).focus(window, cx);
         self.meeting_info = Some((info, subscription));
         cx.notify();
@@ -2919,6 +2939,10 @@ impl NoteView {
             focus.focus(window, cx);
         }
         cx.notify();
+    }
+
+    pub(crate) fn drop_meeting_info(&mut self) {
+        self.meeting_info = None;
     }
 
     fn close_meeting_info(&mut self, window: &mut Window, cx: &mut Context<Self>) {

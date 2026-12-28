@@ -7462,6 +7462,10 @@ msgstr "Niečo sa pokazilo. Reštartujte Anarlog a skúste to znova."
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Niečo sa pokazilo. Skopírujte si neuložený text a potom reštartujte Anarlog."
 
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Táto poznámka sa prestala aktualizovať. Skopírujte si neuložený text a potom reštartujte Anarlog."
+
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
 msgstr "Medzitým sa niečo zmenilo alebo odstránilo. Skontrolujte to a skúste to znova."
@@ -11336,6 +11340,18 @@ msgstr "Modely transcribe.cpp GGUF zatiaľ nie sú podporované. Vyberte namiest
 #: src/application/lock.rs
 msgid "unlock this note"
 msgstr "odomknúť túto poznámku"
+
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "otvoriť aplikáciu Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "otvoriť túto poznámku"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "zobraziť priečinok tejto poznámky"
 
 msgid "voice recording failed: {error}"
 msgstr "nahrávanie hlasu zlyhalo: {error}"

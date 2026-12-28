@@ -6606,6 +6606,18 @@ msgstr "an nóta seo a ghlasáil"
 msgid "unlock this note"
 msgstr "an nóta seo a dhíghlasáil"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "Anarlog a oscailt"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "an nóta seo a oscailt"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "fillteán an nóta seo a thaispeáint"
+
 #: src/application/notifications.rs
 msgid "Updated to Anarlog {0}"
 msgstr "Nuashonraíodh go Anarlog {0}"
@@ -9546,6 +9558,10 @@ msgstr "Chuaigh rud éigin amú. Atosaigh Anarlog chun triail eile a bhaint as."
 #: src/i18n.rs
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Chuaigh rud éigin amú. Cóipeáil aon téacs nár sábháladh, ansin atosaigh Anarlog."
+
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Níl an nóta seo á nuashonrú a thuilleadh. Cóipeáil aon téacs nár sábháladh, ansin atosaigh Anarlog."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."

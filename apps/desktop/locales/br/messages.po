@@ -6557,6 +6557,18 @@ msgstr "prennañ an notenn-mañ"
 msgid "unlock this note"
 msgstr "dibrennañ an notenn-mañ"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "digeriñ Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "digeriñ an notenn-mañ"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "diskouez teuliad an notenn-mañ"
+
 #: src/application/notifications.rs
 msgid "Updated to Anarlog {0}"
 msgstr "Hizivaet da Anarlog {0}"
@@ -9433,6 +9445,10 @@ msgstr "Ur gudenn a zo bet. Adlañsit Anarlog evit esaeañ adarre."
 #: src/i18n.rs
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Ur gudenn a zo bet. Eilit an destenn n'eo ket gwaredet, ha goude-se adlañsit Anarlog."
+
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Ne vez ket hizivaet an notenn-mañ ken. Eilit an destenn n'eo ket gwaredet, ha goude-se adlañsit Anarlog."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."

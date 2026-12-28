@@ -59,7 +59,8 @@ const REMOTELY_DELETED_MESSAGE: &str =
     "This document was removed remotely; local content retained.";
 const EXTERNAL_AVAILABLE_MESSAGE: &str = "A remote revision is available. Your draft and composition are retained; resolve before saving.";
 const WATCH_STOPPED_PREFIX: &str = "Document watch stopped:";
-const WATCH_STOPPED_MESSAGE: &str = "Document watch stopped.";
+const WATCH_STOPPED_MESSAGE: &str =
+    "This note stopped updating. Copy any unsaved text, then restart Anarlog.";
 static SAVE_CONFLICTS: AtomicU64 = AtomicU64::new(1);
 const SYNC_PROJECTION_MAX_UNITS: usize = 4_096;
 const ACTIVE_SYNC_PROJECTION_MAX_UNITS: usize = 32_768;
@@ -7169,22 +7170,31 @@ impl Render for EditorPane {
                     .save_warning
                     .as_ref()
                     .filter(|warning| warning.shown == self.message);
+                let stopped = self
+                    .is_watch_stopped_message()
+                    .then(|| crate::i18n::t_resolved(WATCH_STOPPED_MESSAGE, cx));
                 container.child(crate::chat::note_width(
                     div()
                         .id(("editor-message", self.save_warnings))
                         .when_some(warning, |view, warning| {
-                            let spoken = warning.spoken.clone();
+                            let (spoken, locale) = stopped.map_or_else(
+                                || (warning.spoken.clone(), warning.locale),
+                                |stopped| (stopped.text.into(), stopped.locale),
+                            );
                             if warning.announce {
-                                view.a11y_status_language(spoken, false, warning.locale)
+                                view.a11y_status_language(spoken, false, locale)
                             } else {
                                 view.role(gpui::Role::Status)
                                     .aria_label(spoken)
-                                    .a11y_language(warning.locale)
+                                    .a11y_language(locale)
                             }
                         })
                         .p_2()
                         .text_sm()
-                        .child(self.message.clone()),
+                        .child(stopped.map_or_else(
+                            || self.message.clone().into(),
+                            |stopped| SharedString::from(stopped.text),
+                        )),
                     self.full_width,
                 ))
             })

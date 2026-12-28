@@ -7590,6 +7590,10 @@ msgstr "Quicòm a mal virat. Reaviatz Anarlog per tornar ensajar."
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Quicòm a mal virat. Copiatz lo tèxt pas salvat, puèi reaviatz Anarlog."
 
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Aquesta nòta es pas mai mesa a jorn. Copiatz lo tèxt pas salvat, puèi reaviatz Anarlog."
+
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
 msgstr "Entretemps quicòm es estat modificat o suprimit. Verificatz, puèi tornatz ensajar."
@@ -11557,6 +11561,18 @@ msgstr "Los modèls GGUF de transcribe.cpp son pas encara preses en carga. Selec
 #: src/application/lock.rs
 msgid "unlock this note"
 msgstr "desverrolhar aquesta nòta"
+
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "dobrir Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "dobrir aquesta nòta"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "afichar lo dossièr d'aquesta nòta"
 
 #. Placeholders hold raw paths, OS errors, provider text, ids or counts inserted verbatim; {status} is digits.
 msgid "voice recording failed: {error}"

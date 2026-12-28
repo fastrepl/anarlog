@@ -7550,6 +7550,10 @@ msgstr "Noko gjekk gale. Start Anarlog på nytt for å prøve igjen."
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Noko gjekk gale. Kopier tekst som ikkje er lagra, og start så Anarlog på nytt."
 
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Dette notatet blir ikkje lenger oppdatert. Kopier tekst som ikkje er lagra, og start så Anarlog på nytt."
+
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
 msgstr "Noko blei endra eller sletta i mellomtida. Sjekk det, og prøv igjen."
@@ -11565,6 +11569,18 @@ msgstr "GGUF-modellar for transcribe.cpp er ikkje støtta enno. Vel ein whisper.
 #: src/application/lock.rs
 msgid "unlock this note"
 msgstr "låse opp dette notatet"
+
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "opne Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "opne dette notatet"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "vise mappa til dette notatet"
 
 #. Placeholders hold raw paths, OS errors, provider text, ids or counts inserted verbatim; {status} is digits.
 msgid "voice recording failed: {error}"
