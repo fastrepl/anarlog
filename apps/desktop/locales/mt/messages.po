@@ -7583,6 +7583,10 @@ msgid "Something went wrong. Try again."
 msgstr "Xi ħaġa marret ħażin. Erġa' pprova."
 
 #: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Xi ħaġa marret ħażin. Erġa' ibda Anarlog biex terġa' tipprova."
+
+#: src/i18n.rs
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Xi ħaġa marret ħażin. Ikkopja kull test li mhux issejvjat, imbagħad erġa' ibda Anarlog."
 
@@ -7602,9 +7606,29 @@ msgstr "Anarlog ma jistax juża l-folder tad-data tiegħu. Iċċekkja l-permessi
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
 msgstr "Din il-verżjoni ta' Anarlog ma tistax taqraha. Jista' jgħin li taġġorna Anarlog."
 
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "Din in-nota m'għandhiex folder fuq dan l-apparat."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "Dak li ktibt għadu ma ġiex issejvjat. Ikkopjah qabel tagħlaq Anarlog."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Xi ħaġa marret ħażin. Agħlaq dawn id-dettalji u erġa' iftaħhom, imbagħad erġa' pprova."
+
 #: src/workspace/open_note/memo.rs
 msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
 msgstr "It-template jinsab fin-nota tiegħek, iżda s-sommarju jista' ma jużahx. Tista' terġa' tagħżlu fis-sommarju."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "In-noti tiegħek ma setgħux jinfetħu: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "Kopja oħra ta' Anarlog qed tuża n-noti tiegħek. Agħlaqha, imbagħad erġa' iftaħ Anarlog."
 
 #: src/workspace/open_note.rs
 msgid "Could not remove the summary: {error}"

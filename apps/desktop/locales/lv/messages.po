@@ -9239,6 +9239,10 @@ msgid "Something went wrong. Try again."
 msgstr "Radās kļūda. Mēģiniet vēlreiz."
 
 #: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Radās kļūda. Lai mēģinātu vēlreiz, restartējiet Anarlog."
+
+#: src/i18n.rs
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Radās kļūda. Nokopējiet nesaglabāto tekstu un pēc tam restartējiet Anarlog."
 
@@ -9258,9 +9262,29 @@ msgstr "Anarlog nevar izmantot savu datu mapi. Pārbaudiet mapes atļaujas un m�
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
 msgstr "Šī Anarlog versija nevar to nolasīt. Var palīdzēt Anarlog atjaunināšana."
 
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "Šai piezīmei šajā ierīcē nav mapes."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "Jūsu ierakstītais vēl nav saglabāts. Nokopējiet to, pirms aizverat Anarlog."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Radās kļūda. Aizveriet šo informāciju, atveriet to no jauna un mēģiniet vēlreiz."
+
 #: src/workspace/open_note/memo.rs
 msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
 msgstr "Veidne ir jūsu piezīmē, bet kopsavilkumā tā, iespējams, netiks izmantota. Kopsavilkumā varat to izvēlēties vēlreiz."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "Neizdevās atvērt jūsu piezīmes: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "Jūsu piezīmes izmanto cita Anarlog kopija. Aizveriet to un atveriet Anarlog no jauna."
 
 #: src/workspace/open_note.rs
 msgid "Could not remove the summary: {error}"

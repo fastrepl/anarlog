@@ -7549,6 +7549,10 @@ msgid "Something went wrong. Try again."
 msgstr "문제가 발생했어요. 다시 시도하세요."
 
 #: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "문제가 발생했어요. 다시 시도하려면 Anarlog를 다시 시작하세요."
+
+#: src/i18n.rs
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "문제가 발생했어요. 저장되지 않은 텍스트를 복사한 다음 Anarlog를 다시 시작하세요."
 
@@ -7568,9 +7572,29 @@ msgstr "Anarlog가 데이터 폴더를 사용할 수 없어요. 폴더 권한을
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
 msgstr "이 버전의 Anarlog에서는 읽을 수 없어요. Anarlog를 업데이트하면 해결될 수도 있어요."
 
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "이 기기에는 이 노트의 폴더가 없어요."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "입력한 내용이 아직 저장되지 않았어요. Anarlog를 닫기 전에 복사해 두세요."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "문제가 발생했어요. 이 세부 정보를 닫았다가 다시 연 후 다시 시도하세요."
+
 #: src/workspace/open_note/memo.rs
 msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
 msgstr "템플릿이 노트에 들어갔지만 요약에는 쓰이지 않을 수 있어요. 요약에서 다시 선택할 수 있어요."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "노트를 열지 못했어요: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "다른 Anarlog가 노트를 사용하고 있어요. 그 앱을 닫은 후 Anarlog를 다시 여세요."
 
 #: src/workspace/open_note.rs
 msgid "Could not remove the summary: {error}"

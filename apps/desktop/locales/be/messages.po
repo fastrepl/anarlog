@@ -9280,6 +9280,10 @@ msgid "Something went wrong. Try again."
 msgstr "Нешта пайшло не так. Паспрабуйце яшчэ раз."
 
 #: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Нешта пайшло не так. Каб паспрабаваць яшчэ раз, перазапусціце Anarlog."
+
+#: src/i18n.rs
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Нешта пайшло не так. Скапіруйце незахаваны тэкст, а потым перазапусціце Anarlog."
 
@@ -9299,9 +9303,29 @@ msgstr "Anarlog не можа выкарыстоўваць сваю папку �
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
 msgstr "Гэтая версія Anarlog не можа гэта прачытаць. Можа дапамагчы абнаўленне Anarlog."
 
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "У гэтай нататкі няма папкі на гэтай прыладзе."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "Уведзены вамі тэкст яшчэ не захаваны. Скапіруйце яго, перш чым закрыць Anarlog."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Нешта пайшло не так. Закрыйце і зноў адкрыйце гэтыя звесткі, а потым паспрабуйце яшчэ раз."
+
 #: src/workspace/open_note/memo.rs
 msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
 msgstr "Шаблон ёсць у вашай нататцы, але зводка можа яго не выкарыстаць. Яго можна зноў выбраць у зводцы."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "Не ўдалося адкрыць вашы нататкі: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "Вашы нататкі выкарыстоўвае іншая копія Anarlog. Закрыйце яе і зноў адкрыйце Anarlog."
 
 #: src/workspace/open_note.rs
 msgid "Could not remove the summary: {error}"

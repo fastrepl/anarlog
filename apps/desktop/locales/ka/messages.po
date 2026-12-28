@@ -7583,6 +7583,10 @@ msgid "Something went wrong. Try again."
 msgstr "რაღაც შეცდომა მოხდა. სცადეთ ხელახლა."
 
 #: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "რაღაც შეცდომა მოხდა. ხელახლა საცდელად გადატვირთეთ Anarlog."
+
+#: src/i18n.rs
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "რაღაც შეცდომა მოხდა. დააკოპირეთ შეუნახავი ტექსტი, შემდეგ გადატვირთეთ Anarlog."
 
@@ -7602,9 +7606,29 @@ msgstr "Anarlog ვერ იყენებს თავის მონაც�
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
 msgstr "Anarlog-ის ეს ვერსია მას ვერ კითხულობს. შეიძლება Anarlog-ის განახლება დაგეხმაროთ."
 
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "ამ ჩანიშვნას ამ მოწყობილობაზე საქაღალდე არ აქვს."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "თქვენი აკრეფილი ტექსტი ჯერ არ შენახულა. დააკოპირეთ, სანამ Anarlog-ს დახურავთ."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "რაღაც შეცდომა მოხდა. დახურეთ და ხელახლა გახსენით ეს დეტალები, შემდეგ კი სცადეთ ხელახლა."
+
 #: src/workspace/open_note/memo.rs
 msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
 msgstr "შაბლონი თქვენს ჩანიშვნაშია, მაგრამ შეჯამებამ შეიძლება არ გამოიყენოს. მისი ხელახლა არჩევა შეჯამებაში შეგიძლიათ."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "თქვენი ჩანიშვნები ვერ გაიხსნა: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "თქვენს ჩანიშვნებს Anarlog-ის სხვა ასლი იყენებს. დახურეთ ის და ხელახლა გახსენით Anarlog."
 
 #: src/workspace/open_note.rs
 msgid "Could not remove the summary: {error}"

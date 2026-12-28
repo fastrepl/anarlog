@@ -7701,6 +7701,10 @@ msgid "Something went wrong. Try again."
 msgstr "Something went wrong. Try again."
 
 #: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Something went wrong. Restart Anarlog to try again."
+
+#: src/i18n.rs
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Something went wrong. Copy any unsaved text, then restart Anarlog."
 
@@ -7720,9 +7724,29 @@ msgstr "Anarlog can't use its data folder. Check the folder's permissions, then 
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
 msgstr "This version of Anarlog can't read it. Updating Anarlog may help."
 
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "This note has no folder on this device."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "What you typed isn't saved yet. Copy it before you close Anarlog."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Something went wrong. Close and reopen these details, then try again."
+
 #: src/workspace/open_note/memo.rs
 msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
 msgstr "The template is in your note, but your summary may not use it. You can choose it again on the summary."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "Couldn't open your notes: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
 
 #: src/workspace/open_note.rs
 msgid "Could not remove the summary: {error}"
@@ -7755,6 +7779,10 @@ msgstr "The note is still loading."
 #: src/workspace/open_note.rs
 msgid "This note is unavailable."
 msgstr "This note is unavailable."
+
+#: src/workspace/shell.rs
+msgid "Anarlog needs an update"
+msgstr "Anarlog needs an update"
 
 #: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."

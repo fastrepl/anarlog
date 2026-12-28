@@ -13198,6 +13198,10 @@ msgid "Something went wrong. Try again."
 msgstr "Si è verificato un problema. Riprova."
 
 #: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Si è verificato un problema. Riavvia Anarlog per riprovare."
+
+#: src/i18n.rs
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Si è verificato un problema. Copia il testo non salvato, poi riavvia Anarlog."
 
@@ -13217,9 +13221,29 @@ msgstr "Anarlog non può usare la sua cartella dati. Controlla i permessi della 
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
 msgstr "Questa versione di Anarlog non riesce a leggerla. Aggiornare Anarlog potrebbe aiutare."
 
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "Questa nota non ha una cartella su questo dispositivo."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "Ciò che hai scritto non è ancora stato salvato. Copialo prima di chiudere Anarlog."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Si è verificato un problema. Chiudi e riapri questi dettagli, poi riprova."
+
 #: src/workspace/open_note/memo.rs
 msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
 msgstr "Il template è nella tua nota, ma il riepilogo potrebbe non usarlo. Puoi sceglierlo di nuovo nel riepilogo."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "Impossibile aprire le tue note: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "Un'altra copia di Anarlog sta usando le tue note. Chiudila, poi riapri Anarlog."
 
 #: src/workspace/open_note.rs
 msgid "Could not remove the summary: {error}"

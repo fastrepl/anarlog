@@ -9239,6 +9239,10 @@ msgid "Something went wrong. Try again."
 msgstr "Įvyko klaida. Bandykite dar kartą."
 
 #: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Įvyko klaida. Paleiskite „Anarlog“ iš naujo ir bandykite dar kartą."
+
+#: src/i18n.rs
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Įvyko klaida. Nukopijuokite neišsaugotą tekstą, tada paleiskite „Anarlog“ iš naujo."
 
@@ -9258,9 +9262,29 @@ msgstr "„Anarlog“ negali naudoti savo duomenų aplanko. Patikrinkite aplanko
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
 msgstr "Ši „Anarlog“ versija negali jos perskaityti. Gali padėti „Anarlog“ atnaujinimas."
 
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "Šis užrašas šiame įrenginyje neturi aplanko."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "Tai, ką įvedėte, dar neišsaugota. Nukopijuokite tai prieš uždarydami „Anarlog“."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Įvyko klaida. Uždarykite šią informaciją, atidarykite ją iš naujo ir bandykite dar kartą."
+
 #: src/workspace/open_note/memo.rs
 msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
 msgstr "Šablonas yra jūsų užraše, bet santrauka gali jo nenaudoti. Santraukoje galite jį pasirinkti dar kartą."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "Nepavyko atidaryti jūsų užrašų: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "Jūsų užrašus naudoja kita „Anarlog“ kopija. Uždarykite ją ir vėl atidarykite „Anarlog“."
 
 #: src/workspace/open_note.rs
 msgid "Could not remove the summary: {error}"

@@ -7533,6 +7533,10 @@ msgid "Something went wrong. Try again."
 msgstr "問題が発生しました。もう一度お試しください。"
 
 #: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "問題が発生しました。もう一度試すには、Anarlogを再起動してください。"
+
+#: src/i18n.rs
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "問題が発生しました。保存されていないテキストをコピーしてから、Anarlogを再起動してください。"
 
@@ -7552,9 +7556,29 @@ msgstr "Anarlogがデータフォルダを使用できません。フォルダ�
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
 msgstr "このバージョンのAnarlogでは読み取れません。Anarlogをアップデートすると解決することがあります。"
 
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "このノートのフォルダは、このデバイスにはありません。"
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "入力した内容はまだ保存されていません。Anarlogを閉じる前にコピーしてください。"
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "問題が発生しました。この詳細を閉じて開き直してから、もう一度お試しください。"
+
 #: src/workspace/open_note/memo.rs
 msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
 msgstr "テンプレートはノートに入っていますが、要約では使われない場合があります。要約の画面でもう一度選べます。"
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "ノートを開けませんでした：{error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "別のAnarlogがノートを使用しています。そちらを閉じてから、Anarlogをもう一度開いてください。"
 
 #: src/workspace/open_note.rs
 msgid "Could not remove the summary: {error}"

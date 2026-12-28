@@ -9528,6 +9528,10 @@ msgid "Something went wrong. Try again."
 msgstr "Aeth rhywbeth o'i le. Rhowch gynnig arall arni."
 
 #: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Aeth rhywbeth o'i le. Ailgychwynnwch Anarlog i roi cynnig arall arni."
+
+#: src/i18n.rs
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Aeth rhywbeth o'i le. Copïwch unrhyw destun sydd heb ei gadw, yna ailgychwynnwch Anarlog."
 
@@ -9547,9 +9551,29 @@ msgstr "All Anarlog ddim defnyddio ei ffolder data. Gwiriwch ganiatâd y ffolder
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
 msgstr "All y fersiwn hon o Anarlog ddim ei ddarllen. Gallai diweddaru Anarlog helpu."
 
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "Does gan y nodyn hwn ddim ffolder ar y ddyfais hon."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "Nid yw'r hyn rydych wedi'i deipio wedi'i gadw eto. Copïwch ef cyn cau Anarlog."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Aeth rhywbeth o'i le. Caewch y manylion hyn a'u hagor eto, yna rhowch gynnig arall arni."
+
 #: src/workspace/open_note/memo.rs
 msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
 msgstr "Mae'r templed yn eich nodyn, ond efallai na fydd eich crynodeb yn ei ddefnyddio. Gallwch ei ddewis eto ar y crynodeb."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "Doedd dim modd agor eich nodiadau: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "Mae copi arall o Anarlog yn defnyddio eich nodiadau. Caewch hwnnw, yna agorwch Anarlog eto."
 
 #: src/workspace/open_note.rs
 msgid "Could not remove the summary: {error}"

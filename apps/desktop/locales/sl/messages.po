@@ -9209,6 +9209,10 @@ msgid "Something went wrong. Try again."
 msgstr "Nekaj je šlo narobe. Poskusite znova."
 
 #: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Nekaj je šlo narobe. Znova zaženite Anarlog in poskusite še enkrat."
+
+#: src/i18n.rs
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Nekaj je šlo narobe. Kopirajte neshranjeno besedilo in nato znova zaženite Anarlog."
 
@@ -9228,9 +9232,29 @@ msgstr "Anarlog ne more uporabljati svoje mape s podatki. Preverite dovoljenja m
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
 msgstr "Ta različica Anarloga je ne more prebrati. Morda bo pomagala posodobitev Anarloga."
 
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "Ta zapisek v tej napravi nima mape."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "To, kar ste vnesli, še ni shranjeno. Kopirajte to, preden zaprete Anarlog."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Nekaj je šlo narobe. Zaprite in znova odprite te podrobnosti, nato poskusite še enkrat."
+
 #: src/workspace/open_note/memo.rs
 msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
 msgstr "Predloga je v vašem zapisku, vendar je povzetek morda ne bo uporabil. V povzetku jo lahko znova izberete."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "Vaših zapiskov ni bilo mogoče odpreti: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "Vaše zapiske uporablja druga kopija Anarloga. Zaprite jo in nato znova odprite Anarlog."
 
 #: src/workspace/open_note.rs
 msgid "Could not remove the summary: {error}"

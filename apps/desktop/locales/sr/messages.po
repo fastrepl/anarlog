@@ -9281,6 +9281,10 @@ msgid "Something went wrong. Try again."
 msgstr "Нешто није у реду. Покушајте поново."
 
 #: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Нешто није у реду. Поново покрените Anarlog да бисте покушали поново."
+
+#: src/i18n.rs
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Нешто није у реду. Копирајте несачувани текст, а затим поново покрените Anarlog."
 
@@ -9300,9 +9304,29 @@ msgstr "Anarlog не може да користи своју фасциклу с
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
 msgstr "Ова верзија Anarlog-а не може да је прочита. Можда ће помоћи ажурирање Anarlog-а."
 
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "Ова белешка нема фасциклу на овом уређају."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "Оно што сте унели још није сачувано. Копирајте то пре него што затворите Anarlog."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Нешто није у реду. Затворите и поново отворите ове детаље, па покушајте поново."
+
 #: src/workspace/open_note/memo.rs
 msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
 msgstr "Шаблон је у вашој белешци, али га резиме можда неће користити. Можете га поново изабрати у резимеу."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "Ваше белешке нису могле да се отворе: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "Друга копија Anarlog-а користи ваше белешке. Затворите је, па поново отворите Anarlog."
 
 #: src/workspace/open_note.rs
 msgid "Could not remove the summary: {error}"

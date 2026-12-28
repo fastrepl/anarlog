@@ -6463,6 +6463,10 @@ msgid "Something went wrong. Try again."
 msgstr "Κάτι πήγε στραβά. Δοκιμάστε ξανά."
 
 #: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Κάτι πήγε στραβά. Επανεκκινήστε το Anarlog για να δοκιμάσετε ξανά."
+
+#: src/i18n.rs
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Κάτι πήγε στραβά. Αντιγράψτε τυχόν μη αποθηκευμένο κείμενο και μετά επανεκκινήστε το Anarlog."
 
@@ -6482,9 +6486,29 @@ msgstr "Το Anarlog δεν μπορεί να χρησιμοποιήσει το�
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
 msgstr "Αυτή η έκδοση του Anarlog δεν μπορεί να τη διαβάσει. Η ενημέρωση του Anarlog μπορεί να βοηθήσει."
 
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "Αυτή η σημείωση δεν έχει φάκελο σε αυτή τη συσκευή."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "Ό,τι πληκτρολογήσατε δεν έχει αποθηκευτεί ακόμα. Αντιγράψτε το προτού κλείσετε το Anarlog."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Κάτι πήγε στραβά. Κλείστε και ανοίξτε ξανά αυτές τις λεπτομέρειες και μετά δοκιμάστε πάλι."
+
 #: src/workspace/open_note/memo.rs
 msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
 msgstr "Το πρότυπο υπάρχει στη σημείωσή σας, αλλά η σύνοψη ίσως να μην το χρησιμοποιήσει. Μπορείτε να το επιλέξετε ξανά στη σύνοψη."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "Δεν ήταν δυνατό το άνοιγμα των σημειώσεών σας: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "Ένα άλλο αντίγραφο του Anarlog χρησιμοποιεί τις σημειώσεις σας. Κλείστε το και ανοίξτε ξανά το Anarlog."
 
 #: src/workspace/open_note.rs
 msgid "Could not remove the summary: {error}"

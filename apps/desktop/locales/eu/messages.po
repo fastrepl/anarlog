@@ -6076,6 +6076,10 @@ msgid "Something went wrong. Try again."
 msgstr "Zerbait gaizki joan da. Saiatu berriro."
 
 #: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Zerbait gaizki joan da. Berrabiarazi Anarlog berriro saiatzeko."
+
+#: src/i18n.rs
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Zerbait gaizki joan da. Kopiatu gorde gabeko testua eta, ondoren, berrabiarazi Anarlog."
 
@@ -6095,9 +6099,29 @@ msgstr "Anarlogek ezin du bere datu-karpeta erabili. Egiaztatu karpetaren baimen
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
 msgstr "Anarlogen bertsio honek ezin du irakurri. Anarlog eguneratzeak lagun dezake."
 
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "Ohar honek ez du karpetarik gailu honetan."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "Idatzi duzuna ez da oraindik gorde. Kopiatu Anarlog itxi aurretik."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Zerbait gaizki joan da. Itxi xehetasun hauek, ireki berriro eta saiatu berriz."
+
 #: src/workspace/open_note/memo.rs
 msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
 msgstr "Txantiloia zure oharrean dago, baina baliteke laburpenak ez erabiltzea. Laburpenean berriro aukera dezakezu."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "Ezin izan dira zure oharrak ireki: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "Anarlogen beste kopia bat zure oharrak erabiltzen ari da. Itxi eta ireki Anarlog berriro."
 
 #: src/workspace/open_note.rs
 msgid "Could not remove the summary: {error}"

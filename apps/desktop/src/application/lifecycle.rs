@@ -660,7 +660,7 @@ impl ApplicationView {
                     );
                 }
                 Err(error) => {
-                    let (error, _) = crate::i18n::service_error(&error, cx);
+                    let (error, _) = crate::i18n::action_error(&error, cx);
                     this.status(
                         crate::i18n::tf_resolved(
                             "Note not created: {error}",

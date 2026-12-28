@@ -7463,6 +7463,10 @@ msgid "Something went wrong. Try again."
 msgstr "Něco se pokazilo. Zkuste to znovu."
 
 #: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Něco se pokazilo. Restartujte Anarlog a zkuste to znovu."
+
+#: src/i18n.rs
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Něco se pokazilo. Zkopírujte si neuložený text a pak restartujte Anarlog."
 
@@ -7482,9 +7486,29 @@ msgstr "Anarlog nemůže používat svou složku s daty. Zkontrolujte oprávněn
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
 msgstr "Tato verze Anarlogu ji neumí přečíst. Může pomoct aktualizace Anarlogu."
 
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "Tato poznámka nemá na tomto zařízení složku."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "To, co jste napsali, ještě není uloženo. Než Anarlog zavřete, zkopírujte si to."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Něco se pokazilo. Zavřete tyto podrobnosti, znovu je otevřete a zkuste to znovu."
+
 #: src/workspace/open_note/memo.rs
 msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
 msgstr "Šablona je ve vaší poznámce, ale souhrn ji nemusí použít. Můžete ji znovu vybrat u souhrnu."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "Vaše poznámky se nepodařilo otevřít: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "Vaše poznámky používá jiná kopie Anarlogu. Zavřete ji a pak Anarlog znovu otevřete."
 
 #: src/workspace/open_note.rs
 msgid "Could not remove the summary: {error}"

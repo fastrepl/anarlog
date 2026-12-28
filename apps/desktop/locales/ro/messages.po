@@ -9207,6 +9207,10 @@ msgid "Something went wrong. Try again."
 msgstr "Ceva nu a funcționat. Încercați din nou."
 
 #: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Ceva nu a funcționat. Reporniți Anarlog pentru a încerca din nou."
+
+#: src/i18n.rs
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Ceva nu a funcționat. Copiați textul nesalvat, apoi reporniți Anarlog."
 
@@ -9226,9 +9230,29 @@ msgstr "Anarlog nu își poate folosi dosarul cu date. Verificați permisiunile 
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
 msgstr "Această versiune de Anarlog nu o poate citi. Actualizarea Anarlog ar putea ajuta."
 
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "Această notă nu are dosar pe acest dispozitiv."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "Ce ați scris nu este salvat încă. Copiați textul înainte de a închide Anarlog."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Ceva nu a funcționat. Închideți și redeschideți aceste detalii, apoi încercați din nou."
+
 #: src/workspace/open_note/memo.rs
 msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
 msgstr "Șablonul este în nota dvs., dar este posibil ca rezumatul să nu îl folosească. Îl puteți alege din nou la rezumat."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "Notele dvs. nu au putut fi deschise: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "O altă copie Anarlog folosește notele dvs. Închideți-o, apoi deschideți din nou Anarlog."
 
 #: src/workspace/open_note.rs
 msgid "Could not remove the summary: {error}"

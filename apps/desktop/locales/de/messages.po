@@ -9225,6 +9225,10 @@ msgid "Something went wrong. Try again."
 msgstr "Etwas ist schiefgelaufen. Versuchen Sie es erneut."
 
 #: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Etwas ist schiefgelaufen. Starten Sie Anarlog neu, um es erneut zu versuchen."
+
+#: src/i18n.rs
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Etwas ist schiefgelaufen. Kopieren Sie nicht gespeicherten Text und starten Sie Anarlog dann neu."
 
@@ -9244,9 +9248,29 @@ msgstr "Anarlog kann seinen Datenordner nicht verwenden. Prüfen Sie die Berecht
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
 msgstr "Diese Version von Anarlog kann sie nicht lesen. Ein Update von Anarlog kann helfen."
 
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "Diese Notiz hat auf diesem Gerät keinen Ordner."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "Ihre Eingabe ist noch nicht gespeichert. Kopieren Sie sie, bevor Sie Anarlog schließen."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Etwas ist schiefgelaufen. Schließen und öffnen Sie diese Details und versuchen Sie es dann erneut."
+
 #: src/workspace/open_note/memo.rs
 msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
 msgstr "Die Vorlage ist in Ihrer Notiz, aber Ihre Zusammenfassung verwendet sie möglicherweise nicht. Sie können sie bei der Zusammenfassung erneut auswählen."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "Ihre Notizen konnten nicht geöffnet werden: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "Eine andere Kopie von Anarlog verwendet Ihre Notizen. Schließen Sie sie und öffnen Sie Anarlog dann erneut."
 
 #: src/workspace/open_note.rs
 msgid "Could not remove the summary: {error}"

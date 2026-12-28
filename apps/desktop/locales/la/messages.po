@@ -6076,6 +6076,10 @@ msgid "Something went wrong. Try again."
 msgstr "Aliquid male evenit. Iterum conare."
 
 #: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Aliquid male evenit. Anarlog iterum incipe ut denuo coneris."
+
+#: src/i18n.rs
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Aliquid male evenit. Exscribe textum nondum servatum, deinde Anarlog iterum incipe."
 
@@ -6095,9 +6099,29 @@ msgstr "Anarlog scrinio datorum suo uti non potest. Permissiones scrinii inspice
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
 msgstr "Haec versio Anarlog eam legere non potest. Anarlog renovare fortasse iuvabit."
 
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "Haec nota scrinium in hoc instrumento non habet."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "Quae scripsisti nondum servata sunt. Exscribe ea antequam Anarlog claudas."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Aliquid male evenit. Has notitias claude et iterum aperi, deinde iterum conare."
+
 #: src/workspace/open_note/memo.rs
 msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
 msgstr "Formula in nota tua est, sed fortasse summarium ea non utetur. Eam in summario iterum eligere potes."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "Notae tuae aperiri non potuerunt: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "Aliud exemplar Anarlog notis tuis utitur. Id claude, deinde Anarlog iterum aperi."
 
 #: src/workspace/open_note.rs
 msgid "Could not remove the summary: {error}"

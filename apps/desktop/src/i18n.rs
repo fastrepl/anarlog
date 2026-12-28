@@ -456,7 +456,6 @@ pub const USER_ENVIRONMENT_OPEN_FAILED: &str = "Could not open the user environm
 pub const WEBHOOK_LIMIT_REACHED: &str = "at most {max} webhook endpoints can be configured";
 pub const WEBHOOK_NOT_FOUND: &str = "webhook '{id}' not found";
 pub const INTEGRATION_SIGN_IN_TIMED_OUT: &str = "{name} sign-in timed out. Try again.";
-pub const NOTE_FOLDER_UNAVAILABLE: &str = "Note folder is unavailable: {error}";
 pub const NATIVE_STARTUP_TIMED_OUT: &str = "native services did not start within {seconds} seconds";
 pub const CLOUD_API_REQUEST_FAILED: &str = "Cloud API request failed ({status}).";
 pub const PROVIDER_REQUEST_FAILED: &str = "Provider returned HTTP {status}.";
@@ -526,7 +525,6 @@ const MESSAGE_TEMPLATES: &[&str] = &[
     WEBHOOK_LIMIT_REACHED,
     WEBHOOK_NOT_FOUND,
     INTEGRATION_SIGN_IN_TIMED_OUT,
-    NOTE_FOLDER_UNAVAILABLE,
     NATIVE_STARTUP_TIMED_OUT,
     CLOUD_API_REQUEST_FAILED,
     PROVIDER_REQUEST_FAILED,
@@ -733,6 +731,7 @@ const ACTION_REASONS: &[&str] = &[
     "Finish composition before restoring.",
     "The note changed while restoring. Try again.",
     "The note is still loading.",
+    "This note has no folder on this device.",
     "This note is unavailable",
     "This note is unavailable.",
 ];

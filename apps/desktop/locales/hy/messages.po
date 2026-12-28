@@ -7583,6 +7583,10 @@ msgid "Something went wrong. Try again."
 msgstr "Սխալ առաջացավ։ Նորից փորձեք։"
 
 #: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Սխալ առաջացավ։ Նորից փորձելու համար վերագործարկեք Anarlog-ը։"
+
+#: src/i18n.rs
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Սխալ առաջացավ։ Պատճենեք չպահված տեքստը, ապա վերագործարկեք Anarlog-ը։"
 
@@ -7602,9 +7606,29 @@ msgstr "Anarlog-ը չի կարողանում օգտագործել իր տվյա�
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
 msgstr "Anarlog-ի այս տարբերակը չի կարող կարդալ այն։ Anarlog-ի թարմացումը կարող է օգնել։"
 
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "Այս նշումն այս սարքում պանակ չունի։"
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "Ձեր մուտքագրածը դեռ պահված չէ։ Պատճենեք այն, նախքան Anarlog-ը փակելը։"
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Սխալ առաջացավ։ Փակեք և նորից բացեք այս մանրամասները, ապա կրկին փորձեք։"
+
 #: src/workspace/open_note/memo.rs
 msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
 msgstr "Ձևանմուշը ձեր նշման մեջ է, բայց ամփոփումը կարող է այն չօգտագործել։ Կարող եք այն նորից ընտրել ամփոփման մեջ։"
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "Չհաջողվեց բացել ձեր նշումները՝ {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "Anarlog-ի մեկ այլ պատճեն օգտագործում է ձեր նշումները։ Փակեք այն և նորից բացեք Anarlog-ը։"
 
 #: src/workspace/open_note.rs
 msgid "Could not remove the summary: {error}"

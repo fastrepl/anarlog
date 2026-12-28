@@ -6202,6 +6202,63 @@ fn failed_title_summary_and_conflict_actions_hide_database_text_and_can_be_retri
 }
 
 #[test]
+fn failed_note_event_and_participant_actions_hide_database_text() {
+    use desktop_gpui::i18n;
+
+    let app = Harness::start();
+    app.app.update(|cx| i18n::set_locale("ko", cx));
+    run_sql(
+        &app,
+        "CREATE TRIGGER fail_note BEFORE INSERT ON sessions
+         BEGIN SELECT RAISE(ABORT, 'no such column'); END;
+         CREATE TRIGGER fail_participant BEFORE UPDATE ON session_participants
+         BEGIN SELECT RAISE(ABORT, 'no such column'); END;",
+    );
+    let upcoming = app
+        .tree()
+        .find(Role::List, i18n::t_for("ko", "Upcoming").as_ref())
+        .items(Role::Button)[1]
+        .id;
+    app.press(upcoming);
+    expect_korean(
+        &app,
+        Role::Alert,
+        "Could not open event: {error}",
+        TRY_AGAIN,
+    );
+
+    let new_note = if cfg!(target_os = "macos") {
+        "cmd-n"
+    } else {
+        "ctrl-n"
+    };
+    app.keys(&[new_note, "h", "i"]);
+    expect_korean(
+        &app,
+        Role::Alert,
+        "Note not created: {error}",
+        Some((
+            "error",
+            "What you typed isn't saved yet. Copy it before you close Anarlog.",
+        )),
+    );
+
+    app.open(Route::Session(SessionId("s-hiring".into())));
+    app.press(app.tree().find(Role::Button, "Hiring debrief").id);
+    let remove = i18n::tf_resolved_for("ko", "Remove {0}", &[("0", "Alex Rivera")]).0;
+    app.press(app.tree().find(Role::Button, &remove).id);
+    expect_korean(
+        &app,
+        Role::Alert,
+        "Could not remove participant: {error}",
+        Some((
+            "error",
+            "Something went wrong. Close and reopen these details, then try again.",
+        )),
+    );
+}
+
+#[test]
 fn open_note_dialog_is_a_dialog_whose_highlight_is_read() {
     let app = Harness::start();
     app.keys(&[if cfg!(target_os = "macos") {
@@ -7372,10 +7429,7 @@ fn a_library_that_fails_to_open_says_why() {
     app.until("the library error", |tree| {
         tree.all()
             .into_iter()
-            .any(|node| {
-                node.label()
-                    .starts_with("Could not open the isolated library")
-            })
+            .any(|node| node.label().starts_with("Couldn't open your notes: "))
             .then_some(())
     });
 }

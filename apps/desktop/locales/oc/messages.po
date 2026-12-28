@@ -7583,6 +7583,10 @@ msgid "Something went wrong. Try again."
 msgstr "Quicòm a mal virat. Tornatz ensajar."
 
 #: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Quicòm a mal virat. Reaviatz Anarlog per tornar ensajar."
+
+#: src/i18n.rs
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Quicòm a mal virat. Copiatz lo tèxt pas salvat, puèi reaviatz Anarlog."
 
@@ -7602,9 +7606,29 @@ msgstr "Anarlog pòt pas utilizar son dossièr de donadas. Verificatz los dreche
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
 msgstr "Aquesta version d'Anarlog la pòt pas legir. Metre Anarlog a jorn pòt ajudar."
 
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "Aquesta nòta a pas de dossièr sus aqueste aparelh."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "Çò qu'avètz picat es pas encara salvat. Copiatz-o abans de tampar Anarlog."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Quicòm a mal virat. Tampatz aqueles detalhs, tornatz los dobrir, puèi tornatz ensajar."
+
 #: src/workspace/open_note/memo.rs
 msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
 msgstr "Lo gabarit es dins vòstra nòta, mas benlèu que lo resumit l'utilizarà pas. Lo podètz tornar causir dins lo resumit."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "Impossible de dobrir vòstras nòtas : {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "Una autra còpia d'Anarlog utiliza vòstras nòtas. Tampatz-la, puèi tornatz dobrir Anarlog."
 
 #: src/workspace/open_note.rs
 msgid "Could not remove the summary: {error}"

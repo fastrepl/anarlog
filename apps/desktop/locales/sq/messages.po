@@ -7591,6 +7591,10 @@ msgid "Something went wrong. Try again."
 msgstr "Diçka shkoi keq. Provo përsëri."
 
 #: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Diçka shkoi keq. Rinise Anarlog për të provuar përsëri."
+
+#: src/i18n.rs
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Diçka shkoi keq. Kopjo tekstin e paruajtur, pastaj rinise Anarlog."
 
@@ -7610,9 +7614,29 @@ msgstr "Anarlog nuk mund ta përdorë dosjen e tij të të dhënave. Kontrollo l
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
 msgstr "Ky version i Anarlog nuk mund ta lexojë. Përditësimi i Anarlog mund të ndihmojë."
 
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "Ky shënim nuk ka dosje në këtë pajisje."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "Ajo që shkrove nuk është ruajtur ende. Kopjoje para se të mbyllësh Anarlog."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Diçka shkoi keq. Mbylli dhe hapi përsëri këto hollësi, pastaj provo sërish."
+
 #: src/workspace/open_note/memo.rs
 msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
 msgstr "Shablloni është në shënimin tënd, por përmbledhja mund të mos e përdorë. Mund ta zgjedhësh përsëri te përmbledhja."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "Shënimet e tua nuk u hapën dot: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "Një kopje tjetër e Anarlog po i përdor shënimet e tua. Mbylle atë, pastaj hape Anarlog përsëri."
 
 #: src/workspace/open_note.rs
 msgid "Could not remove the summary: {error}"
