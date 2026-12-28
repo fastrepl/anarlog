@@ -1,7 +1,10 @@
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use desktop_runtime::{CancellationToken, RuntimeHandle, ServiceError};
-use gpui::{Context, EventEmitter, Global, ScrollHandle, SharedString, Subscription, Task, Window};
+use gpui::{
+    Context, EventEmitter, FocusHandle, Global, IntoElement, ParentElement, ScrollHandle,
+    SharedString, Styled, Subscription, Task, Window, div, px,
+};
 
 use super::{
     Access, ConnectAction, OnDevice, Permission, PermissionAction, Step, TrialPhase,
@@ -16,7 +19,10 @@ use crate::{
             Action, Mutation, Operation, Outcome, ProductServices, Request, Scope, Surface,
         },
     },
-    workspace::calendar_sidebar::{self, CalendarRow},
+    workspace::{
+        calendar_sidebar::{self, CalendarRow},
+        resource_list as list,
+    },
 };
 
 mod sections;
@@ -82,6 +88,9 @@ pub struct OnboardingView {
     import_menu: bool,
     troubleshooting_actions: bool,
     bgm: Option<Bgm>,
+    social_focus: [FocusHandle; 3],
+    finish_focus: FocusHandle,
+    pub(crate) reveal: Option<FocusHandle>,
     scroll: ScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -118,6 +127,9 @@ impl OnboardingView {
             import_menu: false,
             troubleshooting_actions: false,
             bgm: None,
+            social_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+            finish_focus: cx.focus_handle().tab_stop(true),
+            reveal: None,
             scroll: ScrollHandle::new(),
             _subscriptions: Vec::new(),
         };
@@ -397,6 +409,22 @@ impl OnboardingView {
         })
         .detach();
         cx.notify();
+    }
+
+    fn revealed(
+        &self,
+        focus: &FocusHandle,
+        cx: &Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        self.reveal.as_ref().filter(|reveal| *reveal == focus)?;
+        let view = cx.weak_entity();
+        let scroll = list::scroll_into_view(self.scroll.clone(), move |cx| {
+            let _ = view.update(cx, |this, cx| {
+                this.reveal = None;
+                cx.notify();
+            });
+        });
+        Some(div().absolute().inset(px(-5.)).child(scroll))
     }
 
     fn set_muted(&mut self, cx: &mut Context<Self>) {
