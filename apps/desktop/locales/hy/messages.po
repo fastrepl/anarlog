@@ -7590,6 +7590,10 @@ msgstr "Սխալ առաջացավ։ Նորից փորձելու համար վե�
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Սխալ առաջացավ։ Պատճենեք չպահված տեքստը, ապա վերագործարկեք Anarlog-ը։"
 
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Այս նշումն այլևս չի թարմացվում։ Պատճենեք չպահված տեքստը, ապա վերագործարկեք Anarlog-ը։"
+
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
 msgstr "Այդ ընթացքում ինչ-որ բան փոխվել կամ ջնջվել է։ Ստուգեք և նորից փորձեք։"
