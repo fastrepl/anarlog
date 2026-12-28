@@ -8175,6 +8175,124 @@ fn failed_title_summary_and_conflict_actions_hide_database_text_and_can_be_retri
     });
 }
 
+#[test]
+fn a_note_window_announces_every_close_refused_until_the_title_saves() {
+    use gpui::{
+        AppContext as _,
+        accesskit::{Action, ActionData, ActionRequest, NodeId, TreeId},
+    };
+
+    const REFUSED: &str = "Close paused; the title was not saved.";
+
+    let app = Harness::start();
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |root, _, cx| {
+                root.workspace().clone().update(cx, |_, cx| {
+                    cx.emit(desktop_gpui::workspace::WorkspaceAction::OpenNoteWindow(
+                        SessionId("s-sync".into()),
+                    ))
+                })
+            })
+            .unwrap()
+    });
+    app.settle();
+    let main: gpui::AnyWindowHandle = app.window.into();
+    let note = app
+        .app
+        .update(|cx| cx.windows().into_iter().find(|window| *window != main))
+        .expect("the note window");
+    let act = |target_node: NodeId, action: Action, data: Option<ActionData>| {
+        let state = app.platform.window(note);
+        (state.borrow().callbacks.as_ref().unwrap().action)(ActionRequest {
+            action,
+            target_tree: TreeId::ROOT,
+            target_node,
+            data,
+        });
+        app.platform.dispatcher.run_until_parked();
+    };
+    let close = || {
+        let memo = app.window_tree(note).root().items(Role::MultilineTextInput)[0].id;
+        act(memo, Action::Focus, None);
+        app.app.update(|cx| {
+            cx.update_window(note, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                window.dispatch_keystroke(gpui::Keystroke::parse("escape").unwrap(), cx);
+            })
+            .unwrap()
+        });
+    };
+    let refused = |earlier: Option<NodeId>| {
+        for _ in 0..50 {
+            futures::executor::block_on(app.runtime.flush().unwrap().receive()).unwrap();
+            app.platform.dispatcher.run_until_parked();
+            let tree = app.window_tree(note);
+            let alerts = tree
+                .root()
+                .items(Role::Alert)
+                .into_iter()
+                .filter(|alert| alert.label() == REFUSED)
+                .map(|alert| alert.id)
+                .collect::<Vec<_>>();
+            if let [alert] = alerts[..]
+                && Some(alert) != earlier
+            {
+                return alert;
+            }
+        }
+        panic!(
+            "the refused close was never announced:\n{}",
+            app.window_tree(note).outline()
+        );
+    };
+
+    run_sql(
+        &app,
+        "CREATE TRIGGER fail_title BEFORE UPDATE OF title ON sessions
+         BEGIN SELECT RAISE(ABORT, 'no such column'); END;",
+    );
+    let title = app
+        .window_tree(note)
+        .find(Role::TextInput, "Session title")
+        .id;
+    act(
+        title,
+        Action::SetValue,
+        Some(ActionData::Value("Mine".into())),
+    );
+    close();
+    let first = refused(None);
+    close();
+    refused(Some(first));
+    let tree = app.window_tree(note);
+    let draft = tree.find(Role::TextInput, "Session title");
+    assert_eq!(draft.value(), Some("Mine"));
+
+    run_sql(&app, "DROP TRIGGER fail_title;");
+    act(tree.find(Role::Button, "Retry").id, Action::Click, None);
+    app.until("the saved title", |_| {
+        (app.platform.window(note).borrow().title == "Mine").then_some(())
+    });
+    assert!(
+        app.window_tree(note)
+            .try_find(Role::Alert, REFUSED)
+            .is_none()
+    );
+
+    act(
+        title,
+        Action::SetValue,
+        Some(ActionData::Value("Ours".into())),
+    );
+    close();
+    app.until("the note window to close", |_| {
+        app.app
+            .update(|cx| !cx.windows().contains(&note))
+            .then_some(())
+    });
+}
+
 fn hold_runtime(app: &Harness) -> impl FnOnce() {
     let (release, held) = futures::channel::oneshot::channel::<()>();
     let hold = app
