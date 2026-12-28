@@ -16,7 +16,8 @@ use futures::{
 };
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Hsla, KeyDownEvent, MouseButton,
-    Render, ScrollHandle, SharedString, Window, anchored, deferred, div, prelude::*, px, rgb, svg,
+    Render, ScrollHandle, SharedString, Task, Window, anchored, deferred, div, prelude::*, px, rgb,
+    svg,
 };
 use serde_json::Value;
 
@@ -308,6 +309,10 @@ impl Contacts {
     }
 
     fn write(&mut self, write: Write, cx: &mut Context<Self>) {
+        self.save(write, cx).detach();
+    }
+
+    fn save(&mut self, write: Write, cx: &mut Context<Self>) -> Task<desktop_runtime::Result<()>> {
         let analytics = match &write {
             Write::CreateHuman { .. } => Some(("contact_created", "contacts")),
             Write::Merge { .. } => Some(("contact_merged", "contact_details")),
@@ -319,7 +324,7 @@ impl Contacts {
                 Ok(reply) => reply.receive().await,
                 Err(error) => Err(error),
             };
-            match result {
+            match &result {
                 Ok(()) => match analytics {
                     Some(("contact_created", entry_point)) => crate::telemetry::track(
                         "contact_created",
@@ -337,7 +342,7 @@ impl Contacts {
                 Err(error) => {
                     tracing::error!(%error, "contacts write failed");
                     cx.update(|cx| {
-                        let (error, _) = crate::i18n::service_error(&error, cx);
+                        let (error, _) = crate::i18n::service_error(error, cx);
                         crate::application::toasts::localized_error(
                             crate::i18n::tf_resolved(
                                 "Could not save the contact: {error}",
@@ -349,8 +354,8 @@ impl Contacts {
                     });
                 }
             }
+            result
         })
-        .detach();
     }
 
     fn toggle_pin(&mut self, kind: Kind, id: SharedString, cx: &mut Context<Self>) {
@@ -554,14 +559,19 @@ impl Contacts {
             None => false,
         };
         let target = selection.filter(|_| exists);
+        let mut held = None;
+        if let Page::Person(page) = &mut self.page
+            && let Some(human) = self.data.human(&page.id)
+        {
+            page.sync_fields(human, window, cx);
+            page.sync_emails(human, window, cx);
+            held = page.held_email(window, cx);
+        }
         if self.page.selection() == target {
-            if let Page::Person(page) = &mut self.page
-                && let Some(human) = self.data.human(&page.id)
-            {
-                page.sync_fields(human, window, cx);
-                page.sync_emails(human, window, cx);
-            }
             return;
+        }
+        if let Some(input) = held {
+            self.commit_email(input, cx).detach();
         }
         self.menu = false;
         self.prompt = false;

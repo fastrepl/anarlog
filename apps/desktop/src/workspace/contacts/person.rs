@@ -1,6 +1,6 @@
 use gpui::{
     AnyElement, Context, Entity, EntityId, Focusable, KeyDownEvent, MouseButton, Pixels,
-    SharedString, Subscription, Window, div, prelude::*, px, svg,
+    SharedString, Subscription, Task, Window, div, prelude::*, px, svg,
 };
 
 use super::{
@@ -10,6 +10,7 @@ use super::{
     ops::{Field, Kind, Write},
     radio_item, red, related_note_label, text_sm, text_xs,
 };
+use crate::product::trial;
 use crate::ui::a11y::Accessible;
 use crate::ui::{
     components::{BUTTON_HEIGHT, Button, ButtonVariant, floating},
@@ -182,6 +183,14 @@ impl PersonPage {
             .collect();
     }
 
+    pub fn held_email(&self, window: &Window, cx: &gpui::App) -> Option<EntityId> {
+        self.emails
+            .iter()
+            .chain(&self.new_email)
+            .find(|row| trial::holds_save(&row.input, window, cx))
+            .map(|row| row.input.entity_id())
+    }
+
     fn committed_emails(&self) -> Vec<String> {
         self.emails
             .iter()
@@ -212,8 +221,13 @@ fn email_row(value: SharedString, window: &mut Window, cx: &mut Context<Contacts
     });
     let entity = input.entity_id();
     let handle = input.focus_handle(cx);
-    let blur = cx.on_focus_out(&handle, window, move |this, _, _, cx| {
-        this.commit_email(entity, cx)
+    let blurred = input.clone();
+    let blur = cx.on_focus_out(&handle, window, move |this, _, window, cx| {
+        let save =
+            move |this: &mut Contacts, cx: &mut Context<Contacts>| this.commit_email(entity, cx);
+        if !trial::hold_save(&blurred, window, cx, save) {
+            save(this, cx).detach();
+        }
     });
     let submit = cx.subscribe_in(&input, window, |this, _, event, window, cx| {
         if matches!(event, InputEvent::Submitted) {
@@ -235,9 +249,14 @@ impl Contacts {
         }
     }
 
-    fn commit_email(&mut self, input: EntityId, cx: &mut Context<Self>) {
+    pub(super) fn commit_email(
+        &mut self,
+        input: EntityId,
+        cx: &mut Context<Self>,
+    ) -> Task<desktop_runtime::Result<()>> {
+        let saved = Task::ready(Ok(()));
         let Some(page) = self.person_page() else {
-            return;
+            return saved;
         };
         let id = page.id.to_string();
         if page
@@ -247,24 +266,24 @@ impl Contacts {
         {
             let row = page.new_email.take().unwrap();
             let value = row.input.read(cx).buffer.text.trim().to_owned();
-            if !value.is_empty() {
-                let mut emails = page.committed_emails();
-                emails.push(value.clone());
-                page.emails.push(EmailRow {
-                    committed: value.into(),
-                    ..row
-                });
-                self.write(Write::AdditionalEmails { id, emails }, cx);
-            }
             cx.notify();
-            return;
+            if value.is_empty() {
+                return saved;
+            }
+            let mut emails = page.committed_emails();
+            emails.push(value.clone());
+            page.emails.push(EmailRow {
+                committed: value.into(),
+                ..row
+            });
+            return self.save(Write::AdditionalEmails { id, emails }, cx);
         }
         let Some(index) = page
             .emails
             .iter()
             .position(|row| row.input.entity_id() == input)
         else {
-            return;
+            return saved;
         };
         let value = page.emails[index]
             .input
@@ -274,7 +293,7 @@ impl Contacts {
             .trim()
             .to_owned();
         if page.emails[index].committed == value {
-            return;
+            return saved;
         }
         if value.is_empty() {
             page.emails.remove(index);
@@ -282,8 +301,8 @@ impl Contacts {
             page.emails[index].committed = value.into();
         }
         let emails = page.committed_emails();
-        self.write(Write::AdditionalEmails { id, emails }, cx);
         cx.notify();
+        self.save(Write::AdditionalEmails { id, emails }, cx)
     }
 
     fn remove_email(&mut self, index: usize, cx: &mut Context<Self>) {
