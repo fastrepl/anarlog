@@ -8775,6 +8775,70 @@ fn a_meeting_failure_with_an_open_library_keeps_its_own_notice() {
 }
 
 #[test]
+fn calendar_and_templates_say_why_the_library_did_not_open() {
+    for (app, locale, message) in [
+        (
+            Harness::unopenable(),
+            "en",
+            "Couldn't open your notes: Something went wrong. Restart Anarlog to try again.",
+        ),
+        (
+            Harness::in_use("ko"),
+            "ko",
+            "다른 Anarlog가 노트를 사용하고 있어요. 그 앱을 닫은 후 Anarlog를 다시 여세요.",
+        ),
+    ] {
+        for route in [Route::Calendar, Route::Templates] {
+            app.open(route.clone());
+            for width in [910., 500.] {
+                resize(&app, width, 600.);
+                let shown: Vec<_> = app
+                    .tree()
+                    .root()
+                    .items(Role::Status)
+                    .iter()
+                    .map(|status| {
+                        (
+                            status.label().to_owned(),
+                            status.effective_language().map(str::to_owned),
+                        )
+                    })
+                    .collect();
+                assert_eq!(
+                    shown,
+                    [(message.to_owned(), Some(locale.to_owned()))],
+                    "{route:?} at {width}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn calendar_and_templates_failures_with_an_open_library_do_not_blame_the_library() {
+    let app = Harness::start();
+    run_sql(
+        &app,
+        "ALTER TABLE events RENAME TO events_away;
+         ALTER TABLE calendars RENAME TO calendars_away;
+         ALTER TABLE templates RENAME TO templates_away;",
+    );
+    for route in [Route::Calendar, Route::Templates] {
+        app.open(route.clone());
+        let tree = app.tree();
+        assert!(
+            !tree
+                .root()
+                .items(Role::Status)
+                .iter()
+                .any(|status| status.label().starts_with("Couldn't open your notes")),
+            "{route:?}:\n{}",
+            tree.outline()
+        );
+    }
+}
+
+#[test]
 fn allow_notifications_shows_the_disabled_flag_inverted() {
     let app = Harness::start();
     app.open(Route::Settings("notifications".into()));
