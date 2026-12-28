@@ -8030,6 +8030,18 @@ msgstr "κλειδώσει αυτή τη σημείωση"
 msgid "unlock this note"
 msgstr "ξεκλειδώσει αυτή τη σημείωση"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "ανοίξει το Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "ανοίξει αυτή τη σημείωση"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "εμφανίσει τον φάκελο αυτής της σημείωσης"
+
 #: src/application/startup.rs
 msgid "Your data was updated by a newer version of Anarlog, such as Anarlog Nightly, and this version cannot open it yet. Your existing data was left unchanged. Install the latest version of Anarlog, or keep using the newer app until this version catches up."
 msgstr "Τα δεδομένα σας ενημερώθηκαν από μια νεότερη έκδοση του Anarlog, όπως το Anarlog Nightly, και αυτή η έκδοση δεν μπορεί ακόμη να τα ανοίξει. Τα υπάρχοντα δεδομένα σας δεν άλλαξαν. Εγκαταστήστε την πιο πρόσφατη έκδοση του Anarlog ή συνεχίστε να χρησιμοποιείτε τη νεότερη εφαρμογή μέχρι να ενημερωθεί και αυτή η έκδοση."

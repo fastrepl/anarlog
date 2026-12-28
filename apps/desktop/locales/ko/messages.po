@@ -10939,6 +10939,18 @@ msgstr "무제한 온디바이스 전사"
 msgid "unlock this note"
 msgstr "이 노트를 잠금 해제"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "Anarlog를 표시"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "이 노트를 열람"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "이 노트의 폴더를 표시"
+
 #: src/meeting/store.rs
 msgid "Unlock this note before clearing its transcript."
 msgstr "전사본을 지우기 전에 이 노트의 잠금을 해제하세요."

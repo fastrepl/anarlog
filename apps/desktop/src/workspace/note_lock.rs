@@ -45,7 +45,7 @@ pub(super) fn guard(event: &OpenNote, cx: &mut App) -> Option<Task<bool>> {
         OpenNote::Reveal(id)
             if lock::note_locked(id, cx).is_some() || !lock::note_lock_known(cx) =>
         {
-            Some(lock::authenticate(lock::OPEN_APP, cx))
+            Some(lock::authenticate(lock::SHOW_NOTE_FOLDER, cx))
         }
         _ => None,
     }
@@ -129,4 +129,78 @@ pub(super) fn glyph(id: &SessionId, color: Hsla, cx: &App) -> Option<gpui::Svg> 
             .flex_shrink_0()
             .text_color(color),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use desktop_runtime::{Profile, RuntimeHandle};
+    use futures::{channel::oneshot, executor::block_on};
+    use gpui::TestAppContext;
+
+    use super::*;
+    use crate::platform::device_auth;
+
+    #[derive(Clone, Default)]
+    struct Reasons(Arc<Mutex<Vec<String>>>);
+
+    impl device_auth::DeviceAuth for Reasons {
+        fn available(&self) -> bool {
+            true
+        }
+
+        fn authenticate(&self, reason: &str) -> oneshot::Receiver<bool> {
+            self.0.lock().unwrap().push(reason.into());
+            let (sender, receiver) = oneshot::channel();
+            let _ = sender.send(false);
+            receiver
+        }
+    }
+
+    #[gpui::test]
+    fn each_unlock_prompt_names_what_it_opens_in_the_selected_language(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let note = SessionId("s-locked".into());
+        let reasons = Reasons::default();
+        cx.update(|cx| {
+            cx.set_global(device_auth::Installed(Arc::new(reasons.clone())));
+            lock::install_for_test(runtime.clone(), [note.clone()].into(), cx);
+        });
+
+        for (locale, expected) in [
+            (
+                "en",
+                ["open Anarlog", "open this note", "show this note's folder"],
+            ),
+            (
+                "de",
+                [
+                    "Anarlog zu öffnen",
+                    "diese Notiz zu öffnen",
+                    "den Ordner dieser Notiz anzuzeigen",
+                ],
+            ),
+        ] {
+            cx.update(|cx| cx.set_global(crate::i18n::LocaleState::new(locale)));
+            let prompts: [fn(&SessionId, &mut App) -> Task<bool>; 3] = [
+                |_, cx| lock::unlock_app(cx),
+                |id, cx| reveal_first(id, cx).unwrap(),
+                |id, cx| guard(&OpenNote::Reveal(id.clone()), cx).unwrap(),
+            ];
+            for prompt in prompts {
+                cx.update(|cx| prompt(&note, cx)).detach();
+                cx.run_until_parked();
+            }
+            assert_eq!(*reasons.0.lock().unwrap(), expected);
+            reasons.0.lock().unwrap().clear();
+        }
+        block_on(runtime.shutdown()).unwrap();
+    }
 }

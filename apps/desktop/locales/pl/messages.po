@@ -10521,6 +10521,18 @@ msgstr "Odblokuj bibliotekę zespołu"
 msgid "unlock this note"
 msgstr "odblokować tę notatkę"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "otworzyć Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "otworzyć tę notatkę"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "pokazać folder tej notatki"
+
 #: src/meeting/store.rs
 msgid "Unlock this note before clearing its transcript."
 msgstr "Odblokuj tę notatkę, zanim wyczyścisz jej transkrypcję."

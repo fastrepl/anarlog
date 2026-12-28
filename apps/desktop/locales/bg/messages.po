@@ -8030,6 +8030,18 @@ msgstr "да заключи тази бележка"
 msgid "unlock this note"
 msgstr "да отключи тази бележка"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "да отвори Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "да отвори тази бележка"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "да покаже папката на тази бележка"
+
 #: src/application/startup.rs
 msgid "Your data was updated by a newer version of Anarlog, such as Anarlog Nightly, and this version cannot open it yet. Your existing data was left unchanged. Install the latest version of Anarlog, or keep using the newer app until this version catches up."
 msgstr "Данните ви са актуализирани от по-нова версия на Anarlog, например Anarlog Nightly, и тази версия все още не може да ги отвори. Съществуващите ви данни не са променени. Инсталирайте последната версия на Anarlog или продължете да използвате по-новото приложение, докато тази версия го настигне."

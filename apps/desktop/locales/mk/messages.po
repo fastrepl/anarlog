@@ -6404,6 +6404,18 @@ msgstr "да ја заклучи оваа белешка"
 msgid "unlock this note"
 msgstr "да ја отклучи оваа белешка"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "да го отвори Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "да ја отвори оваа белешка"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "да ја прикаже папката на оваа белешка"
+
 #: src/application/meeting_schedule.rs
 #: src/meeting/schedule/capture.rs
 msgid "Meeting chat capture needs the desktop accessibility bus"
