@@ -4261,13 +4261,13 @@ fn a_file_pushed_off_a_full_page_is_not_reported_as_removed() {
          BEGIN SELECT RAISE(ABORT, 'refused'); END",
     );
     app.open(Route::Folder("f-research".into()));
-    let remove = app.tree().find(Role::Button, "Remove personas.md").id;
+    app.focus(app.tree().find(Role::Button, "Remove personas.md").id);
     folder_rows(
         &app,
         "INSERT INTO folder_attachments (id, folder_path, filename)
          VALUES ('later', 'Research', 'a-later.pdf')",
     );
-    app.press(remove);
+    app.key_press("enter");
     assert_eq!(
         folder_problems(&app.tree()),
         ["Remove personas.md · Something went wrong. Try again."]
