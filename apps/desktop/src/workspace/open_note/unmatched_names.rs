@@ -919,13 +919,23 @@ mod tests {
     fn re_transcribe_sends_nothing_if_it_cant_read_the_original() {
         let recording = Recording::new(&[voice("ana", 0), voice("ben", 1)]);
         let release = Arc::new(tokio::sync::Semaphore::new(0));
+        let (started, running) = futures::channel::oneshot::channel();
+        let mut started = Some(started);
         let mut waiting = Vec::new();
-        let full = loop {
-            let release = release.clone();
-            match recording.runtime.submit(move |_| async move {
+        let mut hold = || {
+            let (release, started) = (release.clone(), started.take());
+            recording.runtime.submit(move |_| async move {
+                if let Some(started) = started {
+                    started.send(()).unwrap();
+                }
                 release.acquire().await.unwrap().forget();
                 Ok(())
-            }) {
+            })
+        };
+        waiting.push(hold().unwrap());
+        futures::executor::block_on(running).unwrap();
+        let full = loop {
+            match hold() {
                 Ok(reply) => waiting.push(reply),
                 Err(error) => break error,
             }
