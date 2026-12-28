@@ -522,6 +522,7 @@ fn run(
     registered: Reply<()>,
 ) {
     let mut registered = block_on(registered.receive());
+    let guarded = registered.is_ok();
     loop {
         let (draft, base, stopping) = {
             let mut state = shared.state.lock().expect("editor journal");
@@ -614,7 +615,11 @@ fn run(
             else {
                 unreachable!("worker must exit Saving");
             };
-            let retry_delay = result.as_ref().err().and_then(unstarted_retry_delay);
+            let retry_delay = result
+                .as_ref()
+                .err()
+                .filter(|_| guarded)
+                .and_then(unstarted_retry_delay);
             let wait_result = match &result {
                 Ok(snapshot) => {
                     state.base = snapshot.clone();
@@ -1083,6 +1088,72 @@ mod tests {
             drop(journal);
             block_on(runtime.shutdown()).unwrap();
         }
+    }
+
+    #[test]
+    fn a_draft_without_a_shutdown_guard_waits_for_retry_save() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("editor.db"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let session = block_on(runtime.create_note("fixture".into()).unwrap().receive()).unwrap();
+        for _ in 0..desktop_runtime::QUEUE_CAPACITY {
+            block_on(
+                runtime
+                    .register_flush(Box::new(|| Box::pin(async { Ok(()) })))
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap();
+        }
+        let (journal, mut events) =
+            block_on(SaveJournal::start(runtime.clone(), session.note.unwrap())).unwrap();
+
+        journal.publish(1, text("local"));
+        assert!(matches!(
+            block_on(events.next()),
+            Some(SaveEvent::Failed(ServiceError::Busy))
+        ));
+        let waits_for_retry = || {
+            matches!(
+                journal.shared.state.lock().unwrap().phase,
+                JournalPhase::Failed { retry_at: None, .. }
+            )
+        };
+        assert!(waits_for_retry(), "after the refused guard");
+
+        let (release, blocker) = block_queue(&runtime);
+        let held = fill_queue(&runtime);
+        journal.retry();
+        assert!(matches!(
+            block_on(events.next()),
+            Some(SaveEvent::Failed(ServiceError::Busy))
+        ));
+        assert!(waits_for_retry(), "after a refused Retry save");
+        release.send(()).unwrap();
+        block_on(blocker.receive()).unwrap();
+        for reply in held {
+            block_on(reply.receive()).unwrap();
+        }
+        journal.retry();
+        assert!(matches!(
+            block_on(events.next()),
+            Some(SaveEvent::Saved { revision: 1, .. })
+        ));
+
+        let (release, _blocker) = block_queue(&runtime);
+        let _held = fill_queue(&runtime);
+        journal.publish(2, text("later"));
+        assert!(matches!(
+            block_on(events.next()),
+            Some(SaveEvent::Failed(ServiceError::Busy))
+        ));
+        assert!(waits_for_retry(), "after a later refused save");
+        release.send(()).unwrap();
+        drop(journal);
+        block_on(runtime.shutdown()).unwrap();
     }
 
     #[test]
