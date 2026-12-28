@@ -8,15 +8,15 @@ use gpui::{
     rgb, rgba,
 };
 
-use super::OnboardingView;
-use crate::i18n;
+use super::{OnboardingView, Stop};
+use crate::i18n::{self, LocalizedText};
 use crate::platform::permissions::ACCESSIBILITY_PANE;
 use crate::product::onboarding::OnDevice;
 use crate::ui::a11y::Accessible;
 use crate::ui::components::{BUTTON_HEIGHT, Button, ButtonVariant};
 use crate::{
     product::{
-        controls::{dropdown, icon, menu_panel},
+        controls::{dropdown_focusing, icon, menu_panel},
         onboarding::{
             Access, PRO_TRIAL_DAYS, Permission, Section, Step, TrialPhase, login_completed_title,
             optional_completed_title, section,
@@ -46,11 +46,21 @@ fn shadow(color: u32, alpha: f32, y: f32, blur: f32, spread: f32) -> BoxShadow {
     }
 }
 
-fn focus_ring(colors: &Theme) -> Vec<BoxShadow> {
+pub(super) fn focus_ring(colors: &Theme) -> Vec<BoxShadow> {
     vec![
         BoxShadow::new(px(0.), px(0.), colors.ring).spread_radius(px(3.)),
         BoxShadow::new(px(0.), px(0.), colors.card).spread_radius(px(2.)),
     ]
+}
+
+fn inner_ring(color: Hsla, background: Hsla) -> Vec<BoxShadow> {
+    [(color, 3.), (background, 2.)]
+        .map(|(color, spread)| {
+            BoxShadow::new(px(0.), px(0.), color)
+                .spread_radius(px(spread))
+                .inset()
+        })
+        .to_vec()
 }
 
 fn text(size: f32, line: f32) -> Div {
@@ -265,8 +275,9 @@ impl OnboardingView {
         step: Step,
         heading: Heading,
         colors: &Theme,
+        window: &mut Window,
         cx: &mut Context<Self>,
-        content: impl FnOnce(&Self, &Theme, &mut Context<Self>) -> AnyElement,
+        content: impl FnOnce(&Self, &Theme, &mut Window, &mut Context<Self>) -> AnyElement,
     ) -> Option<AnyElement> {
         let Heading {
             title,
@@ -288,7 +299,9 @@ impl OnboardingView {
             .flex()
             .items_center()
             .gap_2()
-            .when(active, |row| row.mb_3().pt_4())
+            .when(active, |row| {
+                row.track_focus(&self.heading_focus).mb_3().pt_4()
+            })
             .when(!active, |row| {
                 row.child(icon(
                     "product/CheckIconBold.svg",
@@ -319,9 +332,11 @@ impl OnboardingView {
                                     .child(heading_text.text)
                             })
                             .when(active && skippable, |row| {
+                                let id = SharedString::from(format!("onboarding-skip-{step:?}"));
+                                let stop = Self::stop(id.clone(), window, cx);
                                 row.child(
-                                    div()
-                                        .id(SharedString::from(format!("onboarding-skip-{step:?}")))
+                                    self.tracked(div().id(id), &stop, colors, cx)
+                                        .rounded(radius::SM)
                                         .a11y_button(skip.text)
                                         .a11y_language(skip.locale)
                                         .flex()
@@ -358,18 +373,24 @@ impl OnboardingView {
                 .flex_none()
                 .child(header)
                 .when(active, |section| {
-                    section.child(div().pt_3().child(content(self, colors, cx)))
+                    section.child(div().pt_3().child(content(self, colors, window, cx)))
                 })
                 .into_any_element(),
         )
     }
 
-    fn permissions(&self, colors: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn permissions(
+        &self,
+        colors: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let block = |permission: Permission,
                      pane: &'static str,
                      enabled: &'static str,
                      enable: &'static str,
                      path: &'static str,
+                     window: &mut Window,
                      cx: &mut Context<Self>| {
             let access = match permission {
                 Permission::Microphone => self.state.microphone,
@@ -384,11 +405,10 @@ impl OnboardingView {
                 i18n::tf_resolved(if authorized { enabled } else { enable }, &[], cx)
             };
             let primary = colors.primary;
-            div()
-                .id(SharedString::from(format!(
-                    "onboarding-permission-{}",
-                    permission.id()
-                )))
+            let id = SharedString::from(format!("onboarding-permission-{}", permission.id()));
+            let mut stop = Self::stop(id.clone(), window, cx);
+            stop.focus = stop.focus.tab_stop(!authorized);
+            self.tracked(div().id(id), &stop, colors, cx)
                 .a11y_button(label.clone())
                 .a11y_disabled_language(authorized || self.state.pending.is_some(), locale)
                 .group("permission")
@@ -414,6 +434,7 @@ impl OnboardingView {
                     }
                 })
                 .when(pending, |block| block.opacity(0.5))
+                .when(stop.visible, |block| block.shadow(focus_ring(colors)))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.act_on_permission(permission, cx)
                 }))
@@ -467,6 +488,7 @@ impl OnboardingView {
                 "Anarlog can hear your voice",
                 "Help Anarlog listen to you",
                 "product/Mic01Icon.svg",
+                window,
                 cx,
             ))
             .child(block(
@@ -475,6 +497,7 @@ impl OnboardingView {
                 "Anarlog can hear others",
                 "Help Anarlog listen to others",
                 "product/VolumeHighIcon.svg",
+                window,
                 cx,
             ))
             .child(block(
@@ -483,14 +506,16 @@ impl OnboardingView {
                 "Anarlog can read meeting details",
                 "Help Anarlog read meeting activity",
                 "product/Cursor01Icon.svg",
+                window,
                 cx,
             ))
             .into_any_element()
     }
 
-    fn login(&self, colors: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn login(&self, colors: &Theme, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if !self.state.signed_in {
             let get_started = i18n::t_resolved("Get started", cx);
+            let sign_in = Self::stop("onboarding-sign-in", window, cx);
             let on_device = self
                 .state
                 .on_device
@@ -506,7 +531,7 @@ impl OnboardingView {
                         .items_center()
                         .gap_2()
                         .child(
-                            primary_button("onboarding-sign-in", colors)
+                            self.tracked(primary_button("onboarding-sign-in", colors), &sign_in, colors, cx)
                                 .a11y_button(get_started.text)
                                 .a11y_language(get_started.locale)
                                 .when(self.state.signing_in, |button| {
@@ -522,7 +547,7 @@ impl OnboardingView {
                                 .child(get_started.text),
                         )
                         .when_some(on_device, |row, state| {
-                            row.child(self.on_device_button(state, colors, cx))
+                            row.child(self.on_device_button(state, colors, window, cx))
                         }),
                 )
                 .when(on_device.is_some(), |column| {
@@ -568,6 +593,8 @@ impl OnboardingView {
         };
         if let TrialPhase::Choose { email } = phase {
             let switching = self.state.switching_account;
+            let work = Self::stop("onboarding-use-work-email", window, cx);
+            let keep = Self::stop("onboarding-keep-personal-trial", window, cx);
             let use_work = i18n::t_resolved("Use work email", cx);
             let keep_label = i18n::tf_resolved(
                 "Keep {PRO_TRIAL_DAYS} days",
@@ -592,34 +619,44 @@ impl OnboardingView {
                         .items_center()
                         .gap_2()
                         .child(
-                            primary_button("onboarding-use-work-email", colors)
-                                .a11y_button(use_work.text)
-                                .a11y_disabled_language(switching, use_work.locale)
-                                .when(switching, |button| {
-                                    button.opacity(0.7).child(spinner(
-                                        "onboarding-switch-work-spinner",
-                                        14.,
-                                        colors.primary_foreground,
-                                    ))
-                                })
-                                .when(!switching, |button| {
-                                    button.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                        this.switch_to_work_email(cx)
-                                    }))
-                                })
-                                .child(use_work.text),
+                            self.tracked(
+                                primary_button("onboarding-use-work-email", colors),
+                                &work,
+                                colors,
+                                cx,
+                            )
+                            .a11y_button(use_work.text)
+                            .a11y_disabled_language(switching, use_work.locale)
+                            .when(switching, |button| {
+                                button.opacity(0.7).child(spinner(
+                                    "onboarding-switch-work-spinner",
+                                    14.,
+                                    colors.primary_foreground,
+                                ))
+                            })
+                            .when(!switching, |button| {
+                                button.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.switch_to_work_email(cx)
+                                }))
+                            })
+                            .child(use_work.text),
                         )
                         .child(
-                            secondary_button("onboarding-keep-personal-trial", colors)
-                                .a11y_button(keep_label.0.clone())
-                                .a11y_disabled_language(switching, keep_label.1)
-                                .when(switching, |button| button.opacity(0.7))
-                                .when(!switching, |button| {
-                                    button.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                        this.keep_personal_trial(cx)
-                                    }))
-                                })
-                                .child(keep_label.0),
+                            self.tracked(
+                                secondary_button("onboarding-keep-personal-trial", colors),
+                                &keep,
+                                colors,
+                                cx,
+                            )
+                            .a11y_button(keep_label.0.clone())
+                            .a11y_disabled_language(switching, keep_label.1)
+                            .when(switching, |button| button.opacity(0.7))
+                            .when(!switching, |button| {
+                                button.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.keep_personal_trial(cx)
+                                }))
+                            })
+                            .child(keep_label.0),
                         ),
                 )
                 .when(self.state.switch_failed, |column| {
@@ -673,6 +710,7 @@ impl OnboardingView {
         &self,
         state: OnDevice,
         colors: &Theme,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let preparing = matches!(state, OnDevice::Preparing(_));
@@ -691,23 +729,29 @@ impl OnboardingView {
                 (label.text.to_string(), label.locale)
             }
         };
-        secondary_button("onboarding-use-on-device", colors)
-            .a11y_button(label.clone())
-            .a11y_disabled_language(preparing, locale)
-            .when(preparing, |button| {
-                button.opacity(0.7).child(spinner(
-                    "onboarding-on-device-spinner",
-                    14.,
-                    colors.foreground,
-                ))
-            })
-            .when(!preparing, |button| {
-                button.on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.use_on_device(cx)))
-            })
-            .child(label)
+        let stop = Self::stop("onboarding-use-on-device", window, cx);
+        self.tracked(
+            secondary_button("onboarding-use-on-device", colors),
+            &stop,
+            colors,
+            cx,
+        )
+        .a11y_button(label.clone())
+        .a11y_disabled_language(preparing, locale)
+        .when(preparing, |button| {
+            button.opacity(0.7).child(spinner(
+                "onboarding-on-device-spinner",
+                14.,
+                colors.foreground,
+            ))
+        })
+        .when(!preparing, |button| {
+            button.on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.use_on_device(cx)))
+        })
+        .child(label)
     }
 
-    fn calendar(&self, colors: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn calendar(&self, colors: &Theme, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let signed_in = self.state.signed_in;
         let outline = |id: &'static str| {
             let accent = colors.accent;
@@ -731,7 +775,9 @@ impl OnboardingView {
                         connect: &'static str,
                         connected: bool,
                         logo: AnyElement,
+                        window: &mut Window,
                         cx: &mut Context<Self>| {
+            let stop = Self::stop(id, window, cx);
             let primary = colors.primary;
             let primary_foreground = colors.primary_foreground;
             let opening = self.state.calendar_opening == Some(id);
@@ -781,6 +827,11 @@ impl OnboardingView {
                             .bg(primary)
                             .text_color(primary_foreground)
                     })
+                    .when(stop.visible, |tile| {
+                        tile.border_color(primary)
+                            .bg(primary)
+                            .text_color(primary_foreground)
+                    })
                     .child(
                         div()
                             .relative()
@@ -797,6 +848,7 @@ impl OnboardingView {
                                     .justify_center()
                                     .gap_3()
                                     .group_hover(group.clone(), |style| style.invisible())
+                                    .when(stop.visible, |name| name.invisible())
                                     .child(logo)
                                     .child(
                                         div()
@@ -812,7 +864,7 @@ impl OnboardingView {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .invisible()
+                                    .when(!stop.visible, |hint| hint.invisible())
                                     .group_hover(group, |style| style.visible())
                                     .child(sign_in_to_connect),
                             ),
@@ -824,7 +876,7 @@ impl OnboardingView {
                 (SharedString::from(connect_label.text), connect_label.locale)
             };
             div().flex().flex_1().min_w(px(224.)).child(
-                control
+                self.tracked(control, &stop, colors, cx)
                     .a11y_button(a11y_label)
                     .a11y_language(a11y_locale)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -843,6 +895,8 @@ impl OnboardingView {
             cx,
         );
         let continue_label = i18n::t_resolved("Continue", cx);
+        let apple = Self::stop("onboarding-calendar-apple", window, cx);
+        let proceed = Self::stop("onboarding-calendar-continue", window, cx);
         div()
             .flex()
             .flex_col()
@@ -856,15 +910,22 @@ impl OnboardingView {
                     .when(cfg!(target_os = "macos"), |row| {
                         row.child(
                             div().flex().flex_1().min_w(px(224.)).child(
-                                outline("onboarding-calendar-apple")
-                                    .a11y_button(apple_a11y.text)
-                                    .a11y_disabled_language(apple_pending, apple_a11y.locale)
-                                    .when(apple_pending, |button| button.opacity(0.6))
-                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                self.tracked(
+                                    outline("onboarding-calendar-apple"),
+                                    &apple,
+                                    colors,
+                                    cx,
+                                )
+                                .a11y_button(apple_a11y.text)
+                                .a11y_disabled_language(apple_pending, apple_a11y.locale)
+                                .when(apple_pending, |button| button.opacity(0.6))
+                                .on_click(
+                                    cx.listener(|this, _: &ClickEvent, _, cx| {
                                         this.connect_apple(cx)
-                                    }))
-                                    .child(img("workspace/AppleCalendar.png").size(px(24.)))
-                                    .child(i18n::t("Connect calendar", cx)),
+                                    }),
+                                )
+                                .child(img("workspace/AppleCalendar.png").size(px(24.)))
+                                .child(i18n::t("Connect calendar", cx)),
                             ),
                         )
                     })
@@ -877,6 +938,7 @@ impl OnboardingView {
                             .w(px(15.))
                             .h(px(16.))
                             .into_any_element(),
+                        window,
                         cx,
                     ))
                     .child(provider(
@@ -888,30 +950,41 @@ impl OnboardingView {
                             .w(px(16.))
                             .h(px(15.))
                             .into_any_element(),
+                        window,
                         cx,
                     )),
             )
             .when(!self.state.calendars.is_empty(), |column| {
-                column.child(self.calendar_selection(colors, cx))
+                column.child(self.calendar_selection(colors, window, cx))
             })
             .when(self.state.enabled_calendars > 0, |column| {
                 column.child(
                     div().flex().child(
-                        primary_button("onboarding-calendar-continue", colors)
-                            .a11y_button(continue_label.text)
-                            .a11y_language(continue_label.locale)
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.advance(cx)))
-                            .child(continue_label.text),
+                        self.tracked(
+                            primary_button("onboarding-calendar-continue", colors),
+                            &proceed,
+                            colors,
+                            cx,
+                        )
+                        .a11y_button(continue_label.text)
+                        .a11y_language(continue_label.locale)
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.advance(cx)))
+                        .child(continue_label.text),
                     ),
                 )
             })
             .when(self.state.troubleshooting && !apple_authorized, |column| {
-                column.child(self.troubleshooting(colors, cx))
+                column.child(self.troubleshooting(colors, window, cx))
             })
             .into_any_element()
     }
 
-    fn calendar_selection(&self, colors: &Theme, cx: &mut Context<Self>) -> Div {
+    fn calendar_selection(
+        &self,
+        colors: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let untitled = i18n::t_resolved("Untitled", cx);
         let mut list = div()
             .flex()
@@ -941,12 +1014,11 @@ impl OnboardingView {
                     let color =
                         calendar::parse_color(&row.color).unwrap_or_else(|| rgb(0x888888).into());
                     let id = row.id.clone();
+                    let element_id = SharedString::from(format!("onboarding-calendar:{}", row.id));
+                    let stop = Self::stop(element_id.clone(), window, cx);
                     list = list.child(
-                        div()
-                            .id(SharedString::from(format!(
-                                "onboarding-calendar:{}",
-                                row.id
-                            )))
+                        self.tracked(div().id(element_id), &stop, colors, cx)
+                            .rounded(radius::SM)
                             .a11y_checkbox(name.clone(), row.enabled)
                             .a11y_language(name_locale)
                             .flex()
@@ -989,12 +1061,17 @@ impl OnboardingView {
         list
     }
 
-    fn troubleshooting(&self, colors: &Theme, cx: &mut Context<Self>) -> Div {
+    fn troubleshooting(
+        &self,
+        colors: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let foreground = colors.foreground;
-        let link = |id: &'static str, label: &'static str, cx: &App| {
-            let resolved = i18n::t_resolved(label, cx);
-            div()
-                .id(id)
+        let having_trouble = i18n::t_resolved("Having trouble?", cx);
+        let link = |id: &'static str, stop: Stop, resolved: LocalizedText, cx: &Context<Self>| {
+            self.tracked(div().id(id), &stop, colors, cx)
+                .rounded(radius::SM)
                 .a11y_button(resolved.text)
                 .a11y_language(resolved.locale)
                 .underline()
@@ -1003,42 +1080,74 @@ impl OnboardingView {
                 .child(resolved.text)
         };
         let row = text(14., 20.).text_color(colors.muted_foreground);
+        let trouble = self
+            .trouble_focus
+            .clone()
+            .tab_stop(!self.troubleshooting_actions);
         if !self.troubleshooting_actions {
-            return row.child(
-                link("onboarding-calendar-trouble", "Having trouble?", cx).on_click(cx.listener(
-                    |this, _: &ClickEvent, _, cx| {
-                        this.troubleshooting_actions = true;
-                        cx.notify();
-                    },
-                )),
-            );
+            let stop = Stop::new(trouble, window);
+            return row
+                .child(
+                    link("onboarding-calendar-trouble", stop, having_trouble, cx).on_click(
+                        cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.troubleshooting_actions = true;
+                            cx.notify();
+                        }),
+                    ),
+                )
+                .into_any_element();
         }
-        row.flex()
+        let request = Self::stop("onboarding-calendar-request", window, cx);
+        let open = Self::stop("onboarding-calendar-open", window, cx);
+        let back = Self::stop("onboarding-calendar-back", window, cx);
+        row.id("onboarding-calendar-actions")
+            .a11y_group(gpui::Role::Group, having_trouble.text)
+            .a11y_language(having_trouble.locale)
+            .track_focus(&trouble)
+            .flex()
             .flex_wrap()
             .gap_1()
             .child(i18n::t("You can", cx))
             .child(
-                link("onboarding-calendar-request", "Request", cx).on_click(cx.listener(
-                    |this, _: &ClickEvent, _, cx| {
-                        if this.live && this.state.pending.is_none() {
-                            this.request_calendar(cx)
-                        }
-                    },
-                )),
+                link(
+                    "onboarding-calendar-request",
+                    request,
+                    i18n::t_resolved("Request", cx),
+                    cx,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    if this.live && this.state.pending.is_none() {
+                        this.request_calendar(cx)
+                    }
+                })),
             )
             .child(i18n::t("or", cx))
-            .child(link("onboarding-calendar-open", "Open", cx).on_click(
-                cx.listener(|this, _: &ClickEvent, _, cx| this.open_calendar_settings(cx)),
-            ))
+            .child(
+                link(
+                    "onboarding-calendar-open",
+                    open,
+                    i18n::t_resolved("Open", cx),
+                    cx,
+                )
+                .on_click(
+                    cx.listener(|this, _: &ClickEvent, _, cx| this.open_calendar_settings(cx)),
+                ),
+            )
             .child(i18n::t("permission panel.", cx))
             .child(
-                link("onboarding-calendar-back", "Back", cx).on_click(cx.listener(
-                    |this, _: &ClickEvent, _, cx| {
-                        this.troubleshooting_actions = false;
-                        cx.notify();
-                    },
-                )),
+                link(
+                    "onboarding-calendar-back",
+                    back,
+                    i18n::t_resolved("Back", cx),
+                    cx,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.troubleshooting_actions = false;
+                    this.trouble_focus.focus(window, cx);
+                    cx.notify();
+                })),
             )
+            .into_any_element()
     }
 
     fn imports(&self, colors: &Theme, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -1063,6 +1172,13 @@ impl OnboardingView {
         let use_files = i18n::t_resolved("Use files", cx);
         let continue_label = i18n::t_resolved("Continue", cx);
         let skip_for_now = i18n::t_resolved("Skip for now", cx);
+        let connect = Self::stop("onboarding-import-connect", window, cx);
+        let more = Stop::new(self.import_more_focus.clone(), window);
+        let files = Stop::new(self.import_files_focus.clone(), window);
+        let meet = Self::stop("onboarding-import-google-meet", window, cx);
+        let proceed = Self::stop("onboarding-imports-continue", window, cx);
+        let skip = Self::stop("onboarding-imports-skip", window, cx);
+        let connect_hint = connect.visible && !signed_in && !self.state.signing_in;
         let connect = div()
             .w(px(160.))
             .h(BUTTON_HEIGHT)
@@ -1075,8 +1191,7 @@ impl OnboardingView {
                 group.border_1().border_color(colors.input)
             })
             .child(
-                div()
-                    .id("onboarding-import-connect")
+                self.tracked(div().id("onboarding-import-connect"), &connect, colors, cx)
                     .a11y_button(connect_a11y.text)
                     .a11y_language(connect_a11y.locale)
                     .group("import-connect")
@@ -1104,6 +1219,16 @@ impl OnboardingView {
                             })
                         }
                     })
+                    .when(connect_hint, |button| {
+                        button.bg(primary).text_color(primary_foreground)
+                    })
+                    .when(connect.visible, |button| {
+                        button.shadow(if connect_hint {
+                            inner_ring(primary_foreground, primary)
+                        } else {
+                            inner_ring(text_color, group_bg)
+                        })
+                    })
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.connect_import(cx)))
                     .map(|button| {
                         if signed_in || self.state.signing_in {
@@ -1127,6 +1252,7 @@ impl OnboardingView {
                                     .items_center()
                                     .gap_2()
                                     .group_hover("import-connect", |style| style.invisible())
+                                    .when(connect_hint, |name| name.invisible())
                                     .child(icon(
                                         "product/ElectricPlugsIcon.svg",
                                         14.,
@@ -1141,15 +1267,17 @@ impl OnboardingView {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .invisible()
+                                    .when(!connect_hint, |hint| hint.invisible())
                                     .group_hover("import-connect", |style| style.visible())
                                     .child(i18n::t("Sign in to connect", cx)),
                             )
                     }),
             )
             .child(
-                div()
-                    .id("onboarding-import-files")
+                self.tracked(div().id("onboarding-import-files"), &more, colors, cx)
+                    .when(more.visible, |button| {
+                        button.shadow(inner_ring(text_color, group_bg))
+                    })
                     .a11y_button(more_import_options.text)
                     .a11y_language(more_import_options.locale)
                     .w(px(26.))
@@ -1182,30 +1310,37 @@ impl OnboardingView {
                     .child(icon("product/ArrowDown01Icon.svg", 14., text_color)),
             );
         let menu = self.import_menu.then(|| {
-            menu_panel(colors).w(px(160.)).child(
-                div()
-                    .id("onboarding-import-use-files")
-                    .a11y_button(use_files.text)
-                    .a11y_language(use_files.locale)
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_3()
-                    .py(px(6.))
-                    .rounded(radius::FULL)
-                    .text_size(px(14.))
-                    .line_height(px(20.))
-                    .cursor_pointer()
-                    .hover(|style| style.bg(colors.accent))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.import_files(cx)))
-                    .child(icon("product/Download01Icon.svg", 16., colors.foreground))
-                    .child(use_files.text),
-            )
+            menu_panel(colors)
+                .track_focus(&self.import_menu_focus)
+                .on_key_down(cx.listener(Self::menu_key))
+                .w(px(160.))
+                .child(
+                    div()
+                        .id("onboarding-import-use-files")
+                        .track_focus(&files.focus)
+                        .when(files.visible, |item| item.bg(colors.accent))
+                        .a11y_button(use_files.text)
+                        .a11y_language(use_files.locale)
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .px_3()
+                        .py(px(6.))
+                        .rounded(radius::FULL)
+                        .text_size(px(14.))
+                        .line_height(px(20.))
+                        .cursor_pointer()
+                        .hover(|style| style.bg(colors.accent))
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.import_files(cx)))
+                        .child(icon("product/Download01Icon.svg", 16., colors.foreground))
+                        .child(use_files.text),
+                )
         });
-        let menu = dropdown(
+        let menu = dropdown_focusing(
             "onboarding-import-menu",
             menu,
             true,
+            Some(self.import_menu_focus.clone()),
             |this: &mut Self| this.import_menu = false,
             window,
             cx,
@@ -1231,43 +1366,50 @@ impl OnboardingView {
                             .px_4()
                             .py_3()
                             .child(
-                                div()
-                                    .id("onboarding-import-google-meet")
-                                    .a11y_button("Google Meet")
-                                    .a11y_language(i18n::SOURCE_LOCALE)
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex()
-                                    .items_center()
-                                    .gap_3()
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                        this.imports_open = !this.imports_open;
-                                        cx.notify();
-                                    }))
-                                    .child(
-                                        div()
-                                            .size(px(32.))
-                                            .flex_none()
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .child(img("product/GoogleMeet.png").size(px(32.))),
-                                    )
-                                    .child(
-                                        text(14., 20.)
-                                            .truncate()
-                                            .font_weight(crate::ui::theme::MEDIUM)
-                                            .child("Google Meet"),
-                                    )
-                                    .child(icon("product/ArrowDown01Icon.svg", 14., muted).when(
+                                self.tracked(
+                                    div().id("onboarding-import-google-meet"),
+                                    &meet,
+                                    colors,
+                                    cx,
+                                )
+                                .rounded(radius::MD)
+                                .a11y_button("Google Meet")
+                                .a11y_language(i18n::SOURCE_LOCALE)
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .gap_3()
+                                .cursor_pointer()
+                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.imports_open = !this.imports_open;
+                                    cx.notify();
+                                }))
+                                .child(
+                                    div()
+                                        .size(px(32.))
+                                        .flex_none()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(img("product/GoogleMeet.png").size(px(32.))),
+                                )
+                                .child(
+                                    text(14., 20.)
+                                        .truncate()
+                                        .font_weight(crate::ui::theme::MEDIUM)
+                                        .child("Google Meet"),
+                                )
+                                .child(
+                                    icon("product/ArrowDown01Icon.svg", 14., muted).when(
                                         self.imports_open,
                                         |icon| {
                                             icon.with_transformation(Transformation::rotate(
                                                 percentage(0.5),
                                             ))
                                         },
-                                    )),
+                                    ),
+                                ),
                             )
                             .child(div().relative().child(connect).child(menu)),
                     )
@@ -1295,23 +1437,29 @@ impl OnboardingView {
                     .gap_3()
                     .when(self.state.imported.is_some(), |row| {
                         row.child(
-                            primary_button("onboarding-imports-continue", colors)
-                                .a11y_button(continue_label.text)
-                                .a11y_language(continue_label.locale)
-                                .on_click(
-                                    cx.listener(|this, _: &ClickEvent, _, cx| this.advance(cx)),
-                                )
-                                .child(continue_label.text),
+                            self.tracked(
+                                primary_button("onboarding-imports-continue", colors),
+                                &proceed,
+                                colors,
+                                cx,
+                            )
+                            .a11y_button(continue_label.text)
+                            .a11y_language(continue_label.locale)
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.advance(cx)))
+                            .child(continue_label.text),
                         )
                     })
                     .child(
-                        secondary_button("onboarding-imports-skip", colors)
-                            .a11y_button(skip_for_now.text)
-                            .a11y_language(skip_for_now.locale)
-                            .on_click(
-                                cx.listener(|this, _: &ClickEvent, _, cx| this.skip(false, cx)),
-                            )
-                            .child(skip_for_now.text),
+                        self.tracked(
+                            secondary_button("onboarding-imports-skip", colors),
+                            &skip,
+                            colors,
+                            cx,
+                        )
+                        .a11y_button(skip_for_now.text)
+                        .a11y_language(skip_for_now.locale)
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.skip(false, cx)))
+                        .child(skip_for_now.text),
                     ),
             )
             .into_any_element()
@@ -1513,8 +1661,9 @@ impl Render for OnboardingView {
                     skippable: false,
                 },
                 &colors,
+                window,
                 cx,
-                |this, colors, cx| this.permissions(colors, cx),
+                |this, colors, window, cx| this.permissions(colors, window, cx),
             ),
             self.section(
                 Step::Login,
@@ -1532,8 +1681,9 @@ impl Render for OnboardingView {
                     skippable: true,
                 },
                 &colors,
+                window,
                 cx,
-                |this, colors, cx| this.login(colors, cx),
+                |this, colors, window, cx| this.login(colors, window, cx),
             ),
             self.section(
                 Step::Calendar,
@@ -1547,8 +1697,9 @@ impl Render for OnboardingView {
                     skippable: true,
                 },
                 &colors,
+                window,
                 cx,
-                |this, colors, cx| this.calendar(colors, cx),
+                |this, colors, window, cx| this.calendar(colors, window, cx),
             ),
             self.section(
                 Step::Imports,
@@ -1562,8 +1713,9 @@ impl Render for OnboardingView {
                     skippable: true,
                 },
                 &colors,
+                window,
                 cx,
-                |this, colors, cx| this.imports(colors, window, cx),
+                |this, colors, window, cx| this.imports(colors, window, cx),
             ),
             self.section(
                 Step::Final,
@@ -1574,8 +1726,9 @@ impl Render for OnboardingView {
                     skippable: false,
                 },
                 &colors,
+                window,
                 cx,
-                |this, colors, cx| this.finish_section(colors, window, cx),
+                |this, colors, window, cx| this.finish_section(colors, window, cx),
             ),
         ];
         let backdrop = self.backdrop(window, &colors);
@@ -1627,6 +1780,7 @@ impl Render for OnboardingView {
             .child(
                 div()
                     .id("onboarding-sections")
+                    .track_focus(&self.steps_focus)
                     .relative()
                     .flex_1()
                     .min_h_0()

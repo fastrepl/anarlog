@@ -818,6 +818,45 @@ fn folder_actions_are_chosen_from_the_keyboard_and_return_focus() {
 }
 
 #[test]
+fn the_folder_menu_has_new_ids_every_time_it_opens() {
+    let app = Harness::start();
+    let mut seen = std::collections::HashSet::new();
+    for route in [Route::Folders, Route::Home] {
+        app.open(route.clone());
+        if route == Route::Home {
+            show_sidebar(&app);
+        }
+        let actions = app
+            .tree()
+            .find(Role::List, "Folders")
+            .find(Role::Button, "Research")
+            .find(Role::Button, "Folder actions")
+            .id;
+        app.focus(actions);
+        for _ in 0..3 {
+            app.key_press("enter");
+            let tree = app.tree();
+            let menu = tree.find(Role::Menu, "Folder actions");
+            assert_eq!(tree.focus, menu.id);
+            for id in [
+                menu.id,
+                menu.find(Role::MenuItem, "Folder settings").id,
+                menu.find(Role::MenuItem, "Delete folder").id,
+            ] {
+                assert!(
+                    seen.insert(id),
+                    "Orca stays silent on a control that returns under its old ID"
+                );
+            }
+            app.key_press("down");
+            assert_eq!(app.tree().focused().label(), "Folder settings");
+            app.key_press("escape");
+            assert_eq!(app.tree().focus, actions);
+        }
+    }
+}
+
+#[test]
 fn closing_the_sidebar_from_the_keyboard_drops_its_folder_menu() {
     let app = Harness::start();
     show_sidebar(&app);
@@ -4801,47 +4840,28 @@ impl desktop_gpui::product::cloud::calls::CloudCalls for Approvals {
     fn refresh_account(&self, _: &mut gpui::App) {}
 }
 
-#[test]
-fn a_dialog_over_onboarding_keeps_keys_from_the_controls_behind_it() {
-    use desktop_gpui::product::{
-        account::{self, Account, Claims, User},
-        cloud::{
-            calls::{AccountCloud, DeviceRequest},
-            device_approval_view,
-        },
-        onboarding::{OnboardingPreview, State, Step},
-    };
+const TRIAL_KEYS: [(&str, &str); 5] = [
+    ("enter", "Your Pro trial just started"),
+    ("space", "Your Pro trial just started"),
+    ("tab", "Got it"),
+    ("tab", "Got it"),
+    ("shift-tab", "Got it"),
+];
 
-    let app = Harness::start();
-    app.app.update(|cx| {
-        cx.set_global(OnboardingPreview {
-            step: Some(Step::Final),
-            state: State::default(),
-        });
-        cx.set_global(AccountCloud(std::sync::Arc::new(Approvals)));
-    });
-    app.open(Route::Onboarding);
-    let focused = || app.tree().focused().label().to_owned();
-    let ignores_keys = || {
-        let before = focused();
-        for key in ["tab", "shift-tab", "enter", "space"] {
-            app.key_press(key);
-            assert_eq!(focused(), before, "{key}");
-        }
-        assert!(app.platform.opened_urls.borrow().is_empty());
-    };
+fn show_trial_dialog(app: &Harness, user: &str, days: i64) {
+    use desktop_gpui::product::account::{self, Account, Claims, User};
 
     app.app.update(|cx| {
         account::set(
             Account {
                 user: Some(User {
-                    id: "synthetic".into(),
+                    id: user.into(),
                     email: None,
                     created_at: None,
                 }),
                 claims: Some(Claims {
-                    subscription_status: Some("trialing".into()),
-                    trial_end: Some(account::now() + 10 * 86_400),
+                    subscription_status: (days > 0).then(|| "trialing".into()),
+                    trial_end: Some(account::now() + days * 86_400 - 60),
                     ..Claims::default()
                 }),
                 workspaces: Some(Vec::new().into()),
@@ -4853,23 +4873,16 @@ fn a_dialog_over_onboarding_keeps_keys_from_the_controls_behind_it() {
     app.until("the trial dialog", |tree| {
         tree.root().items(Role::Dialog).first().map(|_| ())
     });
-    for (key, focus) in [
-        ("enter", "Your Pro trial just started"),
-        ("space", "Your Pro trial just started"),
-        ("tab", "Got it"),
-        ("tab", "Got it"),
-        ("shift-tab", "Got it"),
-    ] {
-        app.key_press(key);
-        assert_eq!(focused(), focus, "{key}");
-    }
-    assert!(app.platform.opened_urls.borrow().is_empty());
-    app.click(gpui::point(gpui::px(5.), gpui::px(300.)));
-    assert!(app.tree().root().items(Role::Dialog).is_empty());
-    app.key_press("tab");
-    assert_eq!(focused(), "Mute");
+}
+
+fn show_device_approval(app: &Harness) {
+    use desktop_gpui::product::cloud::{
+        calls::{AccountCloud, DeviceRequest},
+        device_approval_view,
+    };
 
     app.app.update(|cx| {
+        cx.set_global(AccountCloud(std::sync::Arc::new(Approvals)));
         device_approval_view::ask(
             vec![DeviceRequest {
                 request_id: "synthetic".into(),
@@ -4882,46 +4895,214 @@ fn a_dialog_over_onboarding_keeps_keys_from_the_controls_behind_it() {
         )
     });
     app.settle();
+}
+
+#[test]
+fn a_dialog_over_onboarding_keeps_keys_from_the_controls_behind_it() {
+    use desktop_gpui::product::onboarding::{OnboardingPreview, State, Step};
+
+    let app = Harness::start();
+    app.app.update(|cx| {
+        cx.set_global(OnboardingPreview {
+            step: Some(Step::Final),
+            state: State::default(),
+        });
+    });
+    app.open(Route::Onboarding);
+    let focused = || app.tree().focused().label().to_owned();
+    let ignores_keys = || {
+        let before = focused();
+        for key in ["tab", "shift-tab", "enter", "space"] {
+            app.key_press(key);
+            assert_eq!(focused(), before, "{key}");
+        }
+        assert!(app.platform.opened_urls.borrow().is_empty());
+    };
+
+    show_trial_dialog(&app, "synthetic", 10);
+    for (key, focus) in TRIAL_KEYS {
+        app.key_press(key);
+        assert_eq!(focused(), focus, "{key}");
+    }
+    assert!(app.platform.opened_urls.borrow().is_empty());
+    app.click(gpui::point(gpui::px(5.), gpui::px(300.)));
+    assert!(app.tree().root().items(Role::Dialog).is_empty());
+    app.key_press("tab");
+    assert_eq!(focused(), "Mute");
+
+    show_device_approval(&app);
     ignores_keys();
 }
 
 #[test]
-fn a_trial_dialog_takes_the_keyboard_and_gives_it_back_unless_a_device_request_covers_it() {
-    use desktop_gpui::product::{
-        account::{self, Account, Claims, User},
-        cloud::{
-            calls::{AccountCloud, DeviceRequest},
-            device_approval_view,
-        },
+fn a_dialog_over_an_earlier_onboarding_step_pauses_keys_until_it_closes() {
+    use desktop_gpui::product::onboarding::{OnboardingPreview, State, Step};
+
+    let app = Harness::start();
+    app.app.update(|cx| {
+        cx.set_global(OnboardingPreview {
+            step: Some(Step::Login),
+            state: State::default(),
+        });
+    });
+    app.open(Route::Onboarding);
+    let focused = || app.tree().focused().label().to_owned();
+    let ignores_keys = |step: &str| {
+        let before = focused();
+        for key in [
+            "tab",
+            "shift-tab",
+            "enter",
+            "enter",
+            "space",
+            "down",
+            "escape",
+        ] {
+            app.key_press(key);
+            assert_eq!(focused(), before, "{key}");
+            app.tree().find(Role::Heading, step);
+        }
+    };
+    let use_trial_dialog = |step: &str, close: &dyn Fn()| {
+        show_trial_dialog(&app, step, 10);
+        for (key, focus) in TRIAL_KEYS {
+            app.key_press(key);
+            assert_eq!(focused(), focus, "{key}");
+            app.tree().find(Role::Heading, step);
+        }
+        close();
+        assert!(app.tree().root().items(Role::Dialog).is_empty());
+    };
+    let click = || app.click(gpui::point(gpui::px(5.), gpui::px(300.)));
+    let escape = || app.key_press("escape");
+
+    for (step, next, close) in [
+        ("Create account", "Connect calendar", &click as &dyn Fn()),
+        ("Connect calendar", "Bring your meeting history", &escape),
+    ] {
+        while focused() != "Skip" {
+            app.key_press("tab");
+        }
+        use_trial_dialog(step, close);
+        assert_eq!(focused(), "Skip");
+        app.key_press("enter");
+        assert_eq!(focused(), next);
+    }
+
+    while focused() != "More import options" {
+        app.key_press("tab");
+    }
+    app.key_press("enter");
+    app.key_press("down");
+    use_trial_dialog("Bring your meeting history", &escape);
+    assert_eq!(focused(), "Use files");
+    app.key_press("escape");
+    assert_eq!(focused(), "More import options");
+
+    show_device_approval(&app);
+    ignores_keys("Bring your meeting history");
+}
+
+#[test]
+fn the_earlier_onboarding_steps_are_usable_from_the_keyboard() {
+    use desktop_gpui::{
+        product::onboarding::{OnboardingPreview, State, Step},
+        workspace::calendar_sidebar::CalendarRow,
     };
 
     let app = Harness::start();
-    app.app
-        .update(|cx| cx.set_global(AccountCloud(std::sync::Arc::new(Approvals))));
+    app.app.update(|cx| {
+        cx.set_global(OnboardingPreview {
+            step: Some(Step::Login),
+            state: State {
+                enabled_calendars: 1,
+                calendars: vec![CalendarRow {
+                    id: "work".into(),
+                    name: "Work".into(),
+                    enabled: true,
+                    provider: "google".into(),
+                    source: "ada@example.com".into(),
+                    color: "".into(),
+                    connection: "google-1".into(),
+                }],
+                imported: Some("Meetings imported".into()),
+                ..State::default()
+            },
+        })
+    });
+    app.open(Route::Onboarding);
+    let press = |key: &'static str| {
+        app.key_press(key);
+        let tree = app.tree();
+        let node = tree.focused();
+        (node.role(), node.label().to_owned())
+    };
+    let button = |label: &str| (Role::Button, label.to_owned());
+    let heading = |label: &str| (Role::Heading, label.to_owned());
+    let tab = |expected: (Role, String)| {
+        assert_eq!(press("tab"), expected);
+        let bounds = app.tree().focused().raw().bounds().unwrap();
+        assert!(
+            bounds.y0 >= 48. && bounds.y1 <= 200.,
+            "{expected:?} {bounds:?}"
+        );
+    };
+
+    resize(&app, 500., 200.);
+    assert_eq!(press("tab"), button("Mute"));
+    tab(button("Skip"));
+    tab(button("Get started"));
+    assert_eq!(press("tab"), button("Mute"));
+    assert_eq!(press("shift-tab"), button("Get started"));
+    assert_eq!(press("shift-tab"), button("Skip"));
+
+    for key in ["enter", "enter", "space"] {
+        assert_eq!(press(key), heading("Connect calendar"));
+    }
+    tab(button("Skip"));
+    if cfg!(target_os = "macos") {
+        tab(button("Connect Apple Calendar"));
+    }
+    tab(button("Connect Google Calendar"));
+    tab(button("Connect Outlook"));
+    tab((Role::CheckBox, "Work".to_owned()));
+    tab(button("Continue"));
+
+    for _ in 0..2 {
+        assert_eq!(press("enter"), heading("Bring your meeting history"));
+    }
+    tab(button("Skip"));
+    tab(button("Google Meet"));
+    press("space");
+    app.tree().find(Role::Button, "Google Meet");
+    tab(button("Sign in to connect"));
+    let more = button("More import options");
+    tab(more.clone());
+    let menu_open = || app.tree().try_find(Role::Button, "Use files").is_some();
+    assert_eq!(press("enter").0, Role::ListBox);
+    assert_eq!(press("enter").0, Role::ListBox);
+    assert_eq!(press("down"), button("Use files"));
+    assert_eq!(press("escape"), more);
+    assert!(!menu_open());
+    press("space");
+    press("up");
+    assert_eq!(press("enter"), more);
+    assert!(!menu_open());
+    press("enter");
+    tab(button("Continue"));
+    assert!(!menu_open());
+    tab(button("Skip for now"));
+    assert_eq!(press("enter"), heading("Ready to go"));
+    assert_eq!(press("shift-tab"), button("Mute"));
+}
+
+#[test]
+fn a_trial_dialog_takes_the_keyboard_and_gives_it_back_unless_a_device_request_covers_it() {
+    let app = Harness::start();
     app.open(Route::Templates);
     app.key_press("tab");
     let focused = || app.tree().focused().label().to_owned();
     let behind = focused();
-    let trial = |user: &'static str, days: i64| {
-        let account = Account {
-            user: Some(User {
-                id: user.into(),
-                email: None,
-                created_at: None,
-            }),
-            claims: Some(Claims {
-                subscription_status: (days > 0).then(|| "trialing".into()),
-                trial_end: Some(account::now() + days * 86_400 - 60),
-                ..Claims::default()
-            }),
-            workspaces: Some(Vec::new().into()),
-            ..Account::default()
-        };
-        app.app.update(|cx| account::set(account, cx));
-        app.until("a trial dialog", |tree| {
-            tree.root().items(Role::Dialog).first().map(|_| ())
-        });
-    };
     let hold = |key: &'static str| {
         let keystroke = gpui::Keystroke::parse(key).unwrap();
         app.app.update(|cx| {
@@ -4943,7 +5124,7 @@ fn a_trial_dialog_takes_the_keyboard_and_gives_it_back_unless_a_device_request_c
         focused()
     };
 
-    trial("sam", 5);
+    show_trial_dialog(&app, "sam", 5);
     assert_eq!(focused(), "Your Pro trial just started");
     hold("enter");
     assert_eq!(press("enter"), "Your Pro trial just started");
@@ -4960,28 +5141,16 @@ fn a_trial_dialog_takes_the_keyboard_and_gives_it_back_unless_a_device_request_c
     assert_eq!(current_route(&app), Route::Templates);
 
     resize(&app, 500., 150.);
-    trial("lee", -1);
+    show_trial_dialog(&app, "lee", -1);
     assert_eq!(press("tab"), "Maybe later");
     let bounds = app.tree().focused().raw().bounds().unwrap();
     assert!(bounds.y0 >= 0. && bounds.y1 <= 150., "{bounds:?}");
     assert_eq!(press("escape"), behind);
     resize(&app, 910., 600.);
 
-    trial("kim", 14);
+    show_trial_dialog(&app, "kim", 14);
     assert_eq!(press("tab"), "Got it");
-    app.app.update(|cx| {
-        device_approval_view::ask(
-            vec![DeviceRequest {
-                request_id: "synthetic".into(),
-                commitment: "synthetic".into(),
-                name: None,
-                platform: None,
-                created_at: None,
-            }],
-            cx,
-        )
-    });
-    app.settle();
+    show_device_approval(&app);
     let covered = app.tree().find(Role::Button, "Got it").id;
     app.press(covered);
     for key in ["tab", "shift-tab", "enter", "space", "escape"] {
