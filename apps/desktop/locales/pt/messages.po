@@ -7934,6 +7934,18 @@ msgstr "bloquear esta nota"
 msgid "unlock this note"
 msgstr "desbloquear esta nota"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "abrir o Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "abrir esta nota"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "mostrar a pasta desta nota"
+
 #: src/application/meeting_schedule.rs
 msgid "A participant declined recording. Anarlog stopped listening."
 msgstr "Um participante recusou a gravação. O Anarlog parou de ouvir."

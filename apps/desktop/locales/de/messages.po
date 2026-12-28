@@ -10450,6 +10450,18 @@ msgstr "diese Notiz zu sperren"
 msgid "unlock this note"
 msgstr "diese Notiz zu entsperren"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "Anarlog zu öffnen"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "diese Notiz zu öffnen"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "den Ordner dieser Notiz anzuzeigen"
+
 #: src/platform/notifications.rs
 msgid "Started"
 msgstr "Hat begonnen"

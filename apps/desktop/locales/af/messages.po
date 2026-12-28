@@ -6444,6 +6444,18 @@ msgstr "sluit hierdie nota"
 msgid "unlock this note"
 msgstr "ontsluit hierdie nota"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "maak Anarlog oop"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "maak hierdie nota oop"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "wys hierdie nota se vouer"
+
 #: src/application/meeting_schedule.rs
 #: src/meeting/schedule/capture.rs
 msgid "Meeting chat capture needs the desktop accessibility bus"

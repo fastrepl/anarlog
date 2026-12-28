@@ -1784,6 +1784,158 @@ fn the_open_sidebar_scrolls_to_the_focused_folder_in_a_short_window() {
     }
 }
 
+fn seed(app: &Harness, sql: &'static str) {
+    let seed = app
+        .runtime
+        .submit(move |services| async move {
+            services
+                .executor
+                .execute(sql.into(), vec![])
+                .await
+                .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))
+        })
+        .unwrap();
+    futures::executor::block_on(seed.receive()).unwrap();
+}
+
+#[test]
+fn show_more_from_the_keyboard_focuses_the_first_new_note() {
+    for route in [Route::Home, Route::Folder("f-research".into())] {
+        let app = Harness::start();
+        seed(
+            &app,
+            "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 119)
+             INSERT INTO sessions (id, title, folder_path, created_at)
+             SELECT 'many-' || i, printf('Candidate %03d', i), 'Hiring',
+                 datetime('2020-01-02', '-' || i || ' minutes') FROM n",
+        );
+        app.open(route.clone());
+        show_sidebar(&app);
+        resize(&app, 709., 500.);
+        let find = |label: &str| {
+            let tree = app.tree();
+            let list = tree.find(Role::List, "Folders");
+            list.try_find(Role::Button, label)
+                .map(|row| (row.id, row.raw().bounds().unwrap()))
+        };
+        let expect_focus = |label: &str| {
+            let tree = app.tree();
+            assert_eq!(tree.focused().label(), label, "on {route:?}");
+            let row = tree.focused().raw().bounds().unwrap();
+            let list = tree.find(Role::List, "Folders").raw().bounds().unwrap();
+            assert!(
+                row.y0 >= list.y0 && row.y1 <= list.y1,
+                "{label} at {row:?} outside {list:?} on {route:?}"
+            );
+            assert_eq!(current_route(&app), route);
+        };
+        app.focus(find("Hiring").unwrap().0);
+        app.key_press("right");
+        app.until("the first notes", |_| find("Candidate 049"));
+
+        for (last, next, after) in [
+            ("Candidate 049", "Candidate 050", "Candidate 051"),
+            ("Candidate 099", "Candidate 100", "Candidate 101"),
+        ] {
+            app.focus(find(last).unwrap().0);
+            app.key_press("tab");
+            expect_focus("Show more");
+            app.key_press("enter");
+            app.until("the next notes", |_| find(next));
+            expect_focus(next);
+            app.key_press("shift-tab");
+            expect_focus(last);
+            app.key_press("tab");
+            expect_focus(next);
+            app.key_press("tab");
+            expect_focus(after);
+        }
+        assert!(find("Show more").is_none());
+
+        app.focus(find("Hiring").unwrap().0);
+        app.key_press("left");
+        app.key_press("right");
+        app.until("the first notes again", |_| find("Show more"));
+        app.focus(find("Candidate 049").unwrap().0);
+        app.key_press("tab");
+        let (_, more) = find("Show more").unwrap();
+        app.click(center(more));
+        app.until("the notes after a click", |_| find("Candidate 050"));
+        assert_eq!(app.tree().focused().label(), "Show more");
+        assert_eq!(find("Candidate 050").unwrap().1, more);
+    }
+}
+
+#[test]
+fn a_shorter_window_keeps_the_keyboard_focused_folder_in_view() {
+    for route in [Route::Home, Route::Folder("f-research".into())] {
+        let app = Harness::start();
+        seed(
+            &app,
+            "WITH RECURSIVE n(i) AS (SELECT 10 UNION ALL SELECT i + 1 FROM n WHERE i < 29)
+             INSERT INTO folders (id, path) SELECT 'f-' || i, 'Team ' || i FROM n",
+        );
+        app.open(route.clone());
+        show_sidebar(&app);
+        resize(&app, 709., 860.);
+        app.until("the added folders", |tree| {
+            tree.try_find(Role::Button, "Team 29").map(|_| ())
+        });
+        let bounds = |label: &str| {
+            let tree = app.tree();
+            let list = tree.find(Role::List, "Folders");
+            let row = list.find(Role::Button, label).raw().bounds().unwrap();
+            (row, list.raw().bounds().unwrap())
+        };
+        let in_view = |label: &str| {
+            let (row, list) = bounds(label);
+            row.y0 >= list.y0 && row.y1 <= list.y1
+        };
+
+        app.focus(app.tree().find(Role::Button, "Team 28").id);
+        app.keys(&["tab", "tab"]);
+        assert_eq!(app.tree().focused().label(), "Team 29");
+        app.pointer([gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+            position: gpui::point(gpui::px(600.), gpui::px(300.)),
+            pressed_button: None,
+            modifiers: gpui::Modifiers::default(),
+        })]);
+        for height in [860., 700., 500.] {
+            resize(&app, 709., height);
+            assert!(in_view("Team 29"), "{height} on {route:?}");
+        }
+        assert_eq!(app.tree().focused().label(), "Team 29");
+
+        app.wheel(center(bounds("Clients").1), 1000.);
+        let (scrolled, _) = bounds("Clients");
+        resize(&app, 709., 480.);
+        assert_eq!(bounds("Clients").0, scrolled, "the wheel wins on {route:?}");
+
+        resize(&app, 709., 860.);
+        app.focus(app.tree().find(Role::Button, "Team 27").id);
+        app.keys(&["tab", "tab"]);
+        app.click(center(bounds("Team 28").0));
+        assert_eq!(app.tree().focused().label(), "Team 28");
+        resize(&app, 709., 500.);
+        assert_eq!(bounds("Clients").0, scrolled, "a click on {route:?}");
+
+        app.wheel(center(bounds("Clients").1), -1000.);
+        app.focus(app.tree().find(Role::Button, "Team 17").id);
+        app.keys(&["shift-tab", "shift-tab", "shift-tab", "shift-tab"]);
+        assert_eq!(app.tree().focused().label(), "Team 15");
+        seed(
+            &app,
+            "DELETE FROM folders WHERE id IN ('f-10', 'f-11', 'f-12')",
+        );
+        app.until("the shorter list", |tree| {
+            tree.try_find(Role::Button, "Team 12")
+                .is_none()
+                .then_some(())
+        });
+        assert!(in_view("Team 15"), "a shorter list on {route:?}");
+    }
+}
+
 #[test]
 fn the_empty_sidebar_opens_on_request_and_creates_a_folder_without_leaving_home() {
     let app = Harness::start_with_fixtures(false);
@@ -4799,6 +4951,162 @@ fn the_event_in_a_note_opens_meeting_info_without_a_participant() {
 }
 
 #[test]
+fn a_failed_participant_removal_keeps_the_person_and_shows_the_error_in_meeting_info() {
+    let app = Harness::start();
+    let sql = |statement: &'static str| {
+        let reply = app
+            .runtime
+            .submit(move |services| async move {
+                sqlx::raw_sql(statement)
+                    .execute(services.db.pool())
+                    .await
+                    .map_err(|error| {
+                        desktop_runtime::ServiceError::Failed(error.to_string().into())
+                    })?;
+                Ok(())
+            })
+            .unwrap();
+        futures::executor::block_on(reply.receive()).unwrap();
+        app.settle();
+    };
+    let removable = |tree: &crate::tree::Tree| {
+        tree.root()
+            .items(Role::Button)
+            .iter()
+            .map(|button| button.label().to_owned())
+            .filter(|label| label.starts_with("Remove "))
+            .collect::<Vec<_>>()
+    };
+    let everyone = [
+        "Remove Alex Rivera",
+        "Remove Maya Chen",
+        "Remove Priya Patel",
+    ];
+    let failure = |previous: Option<gpui::accesskit::NodeId>| {
+        app.until("the failed removal", |tree| {
+            let panel = tree.root().try_find(Role::Group, "Meeting info")?;
+            let alert = *panel.items(Role::Alert).first()?;
+            if Some(alert.id) == previous {
+                return None;
+            }
+            assert!(alert.label().starts_with("Could not remove participant: "));
+            let (panel, shown) = (panel.raw().bounds()?, alert.raw().bounds()?);
+            assert!(
+                shown.y0 >= panel.y0 && shown.y1 <= panel.y1 && shown.x1 <= panel.x1,
+                "{shown:?} leaves {panel:?}"
+            );
+            assert_eq!(tree.root().items(Role::Alert).len(), 1);
+            assert_eq!(removable(tree), everyone);
+            assert_eq!(tree.focused().label(), "Remove Alex Rivera");
+            Some(alert.id)
+        })
+    };
+
+    resize(&app, 500., 500.);
+    app.open(Route::Session(SessionId("s-hiring".into())));
+    app.press(app.tree().find(Role::Button, "Hiring debrief").id);
+    sql(
+        "CREATE TRIGGER fail_removal BEFORE UPDATE ON session_participants
+         BEGIN SELECT RAISE(ABORT, 'synthetic'); END;",
+    );
+    app.focus(app.tree().find(Role::Button, "Remove Alex Rivera").id);
+    app.key_press("enter");
+    let first = failure(None);
+    app.key_press("enter");
+    failure(Some(first));
+
+    sql("DROP TRIGGER fail_removal;");
+    app.key_press("enter");
+    app.until("the removed participant", |tree| {
+        (removable(tree) == everyone[1..] && tree.root().items(Role::Alert).is_empty())
+            .then_some(())
+    });
+    assert_eq!(app.tree().focused().label(), "Remove Maya Chen");
+}
+
+#[test]
+fn a_participant_removal_that_fails_after_leaving_the_note_is_still_reported() {
+    use desktop_gpui::contracts::{ProductRoute, WorkspaceEvent};
+
+    enum Leave {
+        Open(Route),
+        Settings,
+    }
+
+    for leave in [
+        Leave::Open(Route::Home),
+        Leave::Open(Route::Session(SessionId("s-sync".into()))),
+        Leave::Settings,
+    ] {
+        let app = Harness::start();
+        app.open(Route::Session(SessionId("s-hiring".into())));
+        app.press(app.tree().find(Role::Button, "Hiring debrief").id);
+        let (held, holding) = futures::channel::oneshot::channel();
+        let (release, released) = futures::channel::oneshot::channel::<()>();
+        let failed =
+            |error: sqlx::Error| desktop_runtime::ServiceError::Failed(error.to_string().into());
+        let setup = app
+            .runtime
+            .submit(move |services| async move {
+                sqlx::raw_sql(
+                    "CREATE TRIGGER fail_removal BEFORE UPDATE ON session_participants
+                     BEGIN SELECT RAISE(ABORT, 'synthetic'); END;",
+                )
+                .execute(services.db.pool())
+                .await
+                .map_err(failed)?;
+                let lock = services
+                    .db
+                    .pool()
+                    .begin_with("BEGIN IMMEDIATE")
+                    .await
+                    .map_err(failed)?;
+                held.send(()).unwrap();
+                released.await.unwrap();
+                lock.rollback().await.map_err(failed)
+            })
+            .unwrap();
+        futures::executor::block_on(holding).unwrap();
+        app.press(app.tree().find(Role::Button, "Remove Alex Rivera").id);
+        assert!(
+            app.tree()
+                .try_find(Role::Button, "Remove Alex Rivera")
+                .is_none()
+        );
+        match leave {
+            Leave::Open(route) => app.open(route),
+            Leave::Settings => {
+                app.app.update(|cx| {
+                    app.window
+                        .update(cx, |root, _, cx| {
+                            root.workspace().clone().update(cx, |_, cx| {
+                                cx.emit(WorkspaceEvent::Product(ProductRoute::Settings))
+                            })
+                        })
+                        .unwrap()
+                });
+                app.settle();
+                assert!(
+                    app.tree()
+                        .try_find(Role::Button, "Hiring debrief")
+                        .is_none()
+                );
+            }
+        }
+        assert!(app.tree().root().items(Role::Alert).is_empty());
+        release.send(()).unwrap();
+        futures::executor::block_on(setup.receive()).unwrap();
+        app.until("the notice", |tree| {
+            tree.root()
+                .items(Role::Alert)
+                .iter()
+                .any(|alert| alert.label().starts_with("Could not remove participant: "))
+                .then_some(())
+        });
+    }
+}
+
+#[test]
 fn note_actions_stay_in_the_home_row_and_out_of_docked_chat() {
     let app = Harness::start();
     app.open(Route::Session(SessionId("s-critique".into())));
@@ -7662,10 +7970,7 @@ fn failed_event_and_participant_actions_hide_database_text() {
         &app,
         Role::Alert,
         "Could not remove participant: {error}",
-        Some((
-            "error",
-            "Something went wrong. Close and reopen these details, then try again.",
-        )),
+        TRY_AGAIN,
     );
 }
 
@@ -8848,6 +9153,39 @@ fn a_library_that_fails_to_open_says_why() {
     let tree = app.tree();
     assert_eq!(alerts(&tree), [(message.into(), Some("en".into()))]);
     tree.find(Role::Button, "Retry");
+}
+
+#[test]
+fn record_points_to_the_library_error_home_keeps_showing() {
+    let app = Harness::unopenable();
+    let message = "Couldn't open your notes: Something went wrong. Restart Anarlog to try again.";
+    app.until("the library error", |tree| {
+        tree.try_find(Role::Alert, message).map(|_| ())
+    });
+    let tree = app.tree();
+    assert!(
+        tree.try_find(Role::Button, "Dismiss").is_none(),
+        "Home explains it itself, not in a notice that goes away:\n{}",
+        tree.outline()
+    );
+
+    app.press(tree.find(Role::Button, "Record").id);
+    let tree = app.tree();
+    assert_eq!(alerts(&tree).len(), 1);
+    assert_eq!(tree.focused().label(), message);
+    app.keys(&["tab"]);
+    assert_eq!(app.tree().focused().label(), "Retry");
+    app.keys(&["secondary-n"]);
+    assert_eq!(app.tree().focused().label(), message);
+
+    app.open(Route::Calendar);
+    assert!(alerts(&app.tree()).iter().all(|(text, _)| text != message));
+    app.keys(&["secondary-n"]);
+    let tree = app.tree();
+    tree.find(Role::Alert, message);
+    tree.find(Role::Button, "Retry");
+    app.open(Route::Home);
+    assert_eq!(alerts(&app.tree()).len(), 1, "the notice gives way to Home");
 }
 
 fn alerts(tree: &crate::tree::Tree) -> Vec<(String, Option<String>)> {

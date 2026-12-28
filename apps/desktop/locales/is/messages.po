@@ -11571,6 +11571,18 @@ msgstr "GGUF-líkön fyrir transcribe.cpp eru ekki studd enn. Veldu whisper.cpp-
 msgid "unlock this note"
 msgstr "taka þessa glósu úr lás"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "opna Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "opna þessa glósu"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "sýna möppu þessarar glósu"
+
 #. Placeholders hold raw paths, OS errors, provider text, ids or counts inserted verbatim; {status} is digits.
 msgid "voice recording failed: {error}"
 msgstr "raddupptaka mistókst: {error}"

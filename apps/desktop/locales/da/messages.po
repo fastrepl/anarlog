@@ -11348,6 +11348,18 @@ msgstr "GGUF-modeller til transcribe.cpp understøttes ikke endnu. Vælg en .bin
 msgid "unlock this note"
 msgstr "låse denne note op"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "åbne Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "åbne denne note"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "vise denne notes mappe"
+
 msgid "voice recording failed: {error}"
 msgstr "stemmeoptagelsen mislykkedes: {error}"
 

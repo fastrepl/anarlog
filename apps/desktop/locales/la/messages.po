@@ -6574,6 +6574,18 @@ msgstr "hanc notam obserare"
 msgid "unlock this note"
 msgstr "hanc notam reserare"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "Anarlog aperire"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "hanc notam aperire"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "scrinium huius notae ostendere"
+
 #: src/application/meeting_schedule.rs
 msgid "Meeting chat capture needs the desktop accessibility bus"
 msgstr "Ut colloquium scriptum conventus capiatur, canalis accessibilitatis systematis requiritur"

@@ -167,17 +167,21 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) -> bool {
         let sidebar = self.new_folder_focus.is_rendered(window);
+        let failure = &self.library_failure_focus;
         let stops: Vec<FocusHandle> = [
-            &self.focus,
-            &self.star_prompt.star,
-            &self.star_prompt.dismiss,
-            &self.new_folder_focus,
+            Some(&self.focus),
+            Some(&self.star_prompt.star),
+            Some(&self.star_prompt.dismiss),
+            failure.is_rendered(window).then_some(&self.startup_retry),
+            Some(&self.new_folder_focus),
         ]
         .into_iter()
+        .flatten()
         .filter(|stop| stop.is_rendered(window))
         .cloned()
         .collect();
-        let Some(index) = stops.iter().position(|stop| stop.is_focused(window)) else {
+        let focused = stops.iter().position(|stop| stop.is_focused(window));
+        let Some(index) = focused.or(failure.is_focused(window).then_some(0)) else {
             if !sidebar || !self.library.read(cx).at_tab_edge(back, window) {
                 return false;
             }

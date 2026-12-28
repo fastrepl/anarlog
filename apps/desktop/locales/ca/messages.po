@@ -11831,6 +11831,18 @@ msgstr "Els models GGUF de transcribe.cpp encara no s'admeten. Selecciona un mod
 msgid "unlock this note"
 msgstr "desbloquejar aquesta nota"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "obrir l'Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "obrir aquesta nota"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "mostrar la carpeta d'aquesta nota"
+
 #. Template matched around a raw detail when the error is shown. Placeholders hold raw paths, OS errors, provider text, ids or counts inserted verbatim; {status} is digits.
 msgid "voice recording failed: {error}"
 msgstr "la gravació de veu ha fallat: {error}"

@@ -10016,6 +10016,18 @@ msgstr "锁定此笔记"
 msgid "unlock this note"
 msgstr "解锁此笔记"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "打开 Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "打开此笔记"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "显示此笔记的文件夹"
+
 msgid "Begins in {time}"
 msgstr "{time} 后开始"
 

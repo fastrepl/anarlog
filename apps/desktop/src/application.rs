@@ -277,16 +277,21 @@ impl ApplicationView {
                     this.pending_product = None;
                 }
             }),
-            cx.subscribe_in(&workspace, window, |this, _, event, window, cx| {
-                if matches!(event, WorkspaceAction::SidebarChanged) {
-                    this.fit_page(window, cx);
-                }
-            }),
+            cx.subscribe_in(
+                &workspace,
+                window,
+                |this, _, event, window, cx| match event {
+                    WorkspaceAction::SidebarChanged => this.fit_page(window, cx),
+                    WorkspaceAction::LibraryNotOpened => this.show_library_failure(window, cx),
+                    _ => {}
+                },
+            ),
             cx.subscribe(&workspace, |this, _, event, cx| match event {
                 WorkspaceAction::SidebarChanged => cx.notify(),
                 WorkspaceAction::OpenShared(id) => this.mount_shared(id.to_string(), false, cx),
                 WorkspaceAction::OpenNoteWindow(id) => this.open_note_window(id.clone(), cx),
                 WorkspaceAction::RetryStartup => this.relaunch(cx),
+                WorkspaceAction::LibraryNotOpened => {}
                 WorkspaceAction::PinnedChanged(routes) => this.save_pins(routes.clone(), cx),
                 WorkspaceAction::OpenFloatingPanel => {
                     this.floating_pinned_session = this
@@ -1739,12 +1744,26 @@ impl ApplicationView {
             &[("error", &crate::i18n::message_resolved(&error, cx).0)],
             cx,
         );
-        self.startup_failed_toast(message, cx);
+        let workspace = self.workspace.read(cx);
+        if workspace.library_failure(cx).is_none() || workspace.current_route() != Route::Home {
+            self.startup_failed_toast(message, cx);
+        }
         self.startup_error = Some(error);
         if crate::workspace::library_not_opened(&self.runtime, cx).is_none() {
             self.watch_preferences(cx);
         }
         self.watch_updates(cx);
+    }
+
+    fn show_library_failure(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let workspace = self.workspace.read(cx);
+        let notice = workspace.library_failure_focus.clone();
+        if notice.is_rendered(window) {
+            notice.focus(window, cx);
+            cx.notify();
+        } else if let Some(message) = workspace.library_failure(cx) {
+            self.startup_failed_toast(message, cx);
+        }
     }
 
     fn startup_failed_toast(&mut self, message: (String, &'static str), cx: &mut Context<Self>) {
@@ -2340,6 +2359,8 @@ impl ApplicationView {
             }),
         ];
         self.product = Some(product);
+        let note = self.workspace.read(cx).note().clone();
+        note.update(cx, |note, _| note.drop_meeting_info());
         self.fit_page(window, cx);
         self.sync_product_window_hidden(cx);
         cx.notify();
