@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, Context, Entity, EntityId, Focusable, KeyDownEvent, Pixels, SharedString,
-    Subscription, Window, div, prelude::*, px, svg,
+    AnyElement, Context, Entity, EntityId, Focusable, KeyDownEvent, MouseButton, Pixels,
+    SharedString, Subscription, Window, div, prelude::*, px, svg,
 };
 
 use super::{
@@ -56,7 +56,7 @@ pub(super) struct PersonPage {
     pub notes: Option<Vec<RelatedNote>>,
     notes_search: Entity<TextInput>,
     notes_newest: bool,
-    notes_menu: bool,
+    pub notes_menu: bool,
     notes_dismissal: Dismissal,
     picker: Option<OrganizationPicker>,
     picker_dismissal: Dismissal,
@@ -1382,6 +1382,7 @@ text_sm(div())
                     )
                     .when(notes.len() > 1, |view| {
                         let newest = page.notes_newest;
+                        let sort_options = crate::i18n::t_resolved("Sort options", cx);
                         view.child(
                             div()
                                 .relative()
@@ -1393,12 +1394,26 @@ text_sm(div())
                                         page.notes_menu,
                                         colors,
                                     )
+                                    .a11y_button(sort_options.text)
+                                    .a11y_language(sort_options.locale)
+                                    .aria_expanded(page.notes_menu)
+                                    .on_mouse_down(MouseButton::Left, |_, window, _| {
+                                        window.prevent_default()
+                                    })
                                     .on_click(cx.listener(
-                                        |this, event, _, cx| {
-                                            if let Some(page) = this.person_page()
-                                                && !page.notes_dismissal.closed_by(event)
-                                            {
-                                                page.notes_menu = !page.notes_menu;
+                                        |this, event, window, cx| {
+                                            let Some(page) = this.person_page() else {
+                                                return;
+                                            };
+                                            if page.notes_menu {
+                                                this.dismiss_menu(window, cx);
+                                            } else if !page.notes_dismissal.closed_by(event) {
+                                                page.notes_menu = true;
+                                                this.menu_focus.open(
+                                                    Self::dismiss_menu,
+                                                    window,
+                                                    cx,
+                                                );
                                             }
                                             cx.notify();
                                         },
@@ -1410,16 +1425,21 @@ text_sm(div())
                                         32.,
                                         floating::ring(colors)
                                             .min_w(px(128.))
-                                            .id("related-sort-menu")
+                                            .id(&self.menu_focus.handle)
                                             .debug_selector(|| "related-sort-menu".into())
+                                            .a11y_group(gpui::Role::Menu, sort_options.text)
+                                            .a11y_language(sort_options.locale)
+                                            .track_focus(&self.menu_focus.handle)
+                                            .on_key_down(cx.listener(Self::menu_key))
                                             .occlude()
-                                            .on_mouse_down_out(cx.listener(|this, event, _, cx| {
-                                                if let Some(page) = this.person_page() {
-                                                    page.notes_menu = false;
-                                                    page.notes_dismissal.record(event);
-                                                }
-                                                cx.notify();
-                                            }))
+                                            .on_mouse_down_out(cx.listener(
+                                                |this, event, window, cx| {
+                                                    this.dismiss_menu(window, cx);
+                                                    if let Some(page) = this.person_page() {
+                                                        page.notes_dismissal.record(event);
+                                                    }
+                                                },
+                                            ))
                                             .child(
                                                 floating::menu(colors).children(
                                                     [(true, "Newest"), (false, "Oldest")]
@@ -1435,14 +1455,13 @@ text_sm(div())
                                                                 colors,
                                                             )
                                                             .on_click(cx.listener(
-                                                                move |this, _, _, cx| {
+                                                                move |this, _, window, cx| {
                                                                     if let Some(page) =
                                                                         this.person_page()
                                                                     {
                                                                         page.notes_newest = value;
-                                                                        page.notes_menu = false;
                                                                     }
-                                                                    cx.notify();
+                                                                    this.dismiss_menu(window, cx);
                                                                 },
                                                             ))
                                                         }),
