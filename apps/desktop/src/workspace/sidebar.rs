@@ -66,6 +66,7 @@ pub(crate) fn nav_item(
     div()
         .id(id)
         .h(px(28.))
+        .flex_shrink_0()
         .px_2()
         .flex()
         .items_center()
@@ -250,7 +251,6 @@ impl WorkspaceView {
         let draft = self.sidebar_folders.draft.as_ref()?;
         Some(
             nav_item("sidebar-folder-draft", true, colors)
-                .flex_shrink_0()
                 .px(px(7.))
                 .border_1()
                 .border_color(colors.ring)

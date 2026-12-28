@@ -1429,6 +1429,37 @@ fn tabbing_through_a_long_folder_list_keeps_the_focused_row_in_view() {
 }
 
 #[test]
+fn sidebar_rows_keep_their_height_when_the_list_overflows() {
+    let app = Harness::start();
+    app.open(Route::Home);
+    show_sidebar(&app);
+    let rows = || {
+        let tree = app.tree();
+        let list = tree.find(Role::List, "Folders");
+        let bounds = list.raw().bounds().unwrap();
+        let rows = list
+            .items(Role::Button)
+            .into_iter()
+            .filter(|row| row.label() != "Folder actions")
+            .map(|row| (row.label().to_owned(), row.raw().bounds().unwrap()))
+            .collect::<Vec<_>>();
+        (bounds, rows)
+    };
+    let (_, closed) = rows();
+    app.click(center(closed[2].1));
+    app.until("the expanded folder", |_| {
+        (rows().1.len() > closed.len()).then_some(())
+    });
+
+    let (list, roomy) = rows();
+    assert!(roomy.last().unwrap().1.y1 <= list.y1);
+    resize(&app, 709., 140.);
+    let (list, crowded) = rows();
+    assert!(crowded.last().unwrap().1.y1 > list.y1);
+    assert_eq!(crowded, roomy);
+}
+
+#[test]
 fn the_open_sidebar_scrolls_to_the_focused_folder_in_a_short_window() {
     for (app, route, after) in [
         (
