@@ -9329,6 +9329,10 @@ msgstr "Ігнараваць {app}?"
 msgid "Images must be 8 MB or smaller."
 msgstr "Памер відарысаў не можа перавышаць 8 МБ."
 
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Памер файлаў не можа перавышаць 32 МБ."
+
 msgid "Integration refreshed."
 msgstr "Інтэграцыя абноўлена."
 

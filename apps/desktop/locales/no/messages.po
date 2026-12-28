@@ -9347,6 +9347,10 @@ msgstr "Bildebredden må være et tall"
 msgid "Images must be 8 MB or smaller."
 msgstr "Bilder kan være på maks. 8 MB."
 
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Filer kan være på maks. 32 MB."
+
 #. Error message shown in Onboarding > Import step > choose files, error toast; Settings > Imports > Choose files, error toast. App-owned prose that the screen looks up by its exact text.
 #: src/product/local/data.rs
 #: src/product/local/imports.rs

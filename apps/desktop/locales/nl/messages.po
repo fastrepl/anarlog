@@ -9305,6 +9305,10 @@ msgstr "{app} negeren?"
 msgid "Images must be 8 MB or smaller."
 msgstr "Afbeeldingen mogen maximaal 8 MB groot zijn."
 
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Bestanden mogen maximaal 32 MB groot zijn."
+
 #: src/application.rs
 msgid "Integration refreshed."
 msgstr "Integratie vernieuwd."

@@ -9250,6 +9250,10 @@ msgstr "Ignorirati {app}?"
 msgid "Images must be 8 MB or smaller."
 msgstr "Slike mogu imati najviše 8 MB."
 
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Datoteke mogu imati najviše 32 MB."
+
 msgid "Integration refreshed."
 msgstr "Integracija je osvježena."
 

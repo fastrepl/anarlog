@@ -9781,6 +9781,10 @@ msgstr "Ignoreer {app}?"
 msgid "Images must be 8 MB or smaller."
 msgstr "Beelde mag hoogstens 8 MB wees."
 
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Lêers mag hoogstens 32 MB wees."
+
 msgid "Integration refreshed."
 msgstr "Integrasie verfris."
 

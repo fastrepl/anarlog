@@ -20,6 +20,10 @@ use crate::meeting::capture::CaptureService;
 pub const MAX_FOLDER_PATH_LENGTH: usize = 200;
 pub const MAX_FOLDER_SEGMENT_LENGTH: usize = 80;
 
+pub const NAME_TAKEN: &str = "A folder with this name already exists.";
+pub const RECORDING: &str = "A recording is in progress";
+pub const FILE_TOO_LARGE: &str = "Files must be 32 MB or smaller.";
+
 pub fn normalize_stored_folder_path(path: &str) -> Option<String> {
     normalize_folder_path(path).ok()
 }
@@ -92,7 +96,7 @@ pub fn material_command(
                 let name=path.file_name().and_then(|name| name.to_str()).ok_or_else(|| failure("Invalid material filename"))?;
                 let mut bytes=Vec::new();
                 std::fs::File::open(&path).map_err(failure)?.take(32*1024*1024+1).read_to_end(&mut bytes).map_err(failure)?;
-                if bytes.len()>32*1024*1024 {return Err(failure("Materials are limited to 32 MiB"));}
+                if bytes.len()>32*1024*1024 {return Err(failure(FILE_TOO_LARGE));}
                 let content_type=match path.extension().and_then(|ext| ext.to_str()) {Some("pdf")=>"application/pdf",Some("md")=>"text/markdown",Some("txt")=>"text/plain",_=>"application/octet-stream"};
                 let fs=filesystem(&services.vault);
                 let saved=fs.folder_attachment_save(&folder,&bytes,name).map_err(failure)?;
@@ -137,7 +141,7 @@ async fn rename_row(executor: &DbExecutor, vault: &Path, base: Value, path: &str
             .await
             .map_err(failure)?;
         if !collision.is_empty() {
-            return Err(failure("A folder with that name already exists"));
+            return Err(failure(NAME_TAKEN));
         }
         if let Some(old) = old {
             if is_in_folder(&path, old) {
@@ -149,6 +153,11 @@ async fn rename_row(executor: &DbExecutor, vault: &Path, base: Value, path: &str
                     if message == "folder_source_missing" =>
                 {
                     fs.create_folder(&path).map_err(failure)?
+                }
+                Err(anlg_fs_sync_core::Error::Path(message))
+                    if message == "folder_target_exists" =>
+                {
+                    return Err(failure(NAME_TAKEN));
                 }
                 Err(error) => return Err(failure(error)),
             }
@@ -364,6 +373,11 @@ pub struct Library {
 }
 
 impl Library {
+    pub fn path(&self, id: &Arc<str>) -> Option<Arc<str>> {
+        let (path, _) = self.ids.iter().find(|(_, other)| *other == id)?;
+        Some(path.clone())
+    }
+
     pub fn icon(&self, path: &str) -> super::resource_list::Glyph {
         self.icons
             .get(path)
@@ -744,7 +758,6 @@ async fn refuse_recording(
     executor: &DbExecutor,
     path: &str,
     capture: Option<&CaptureService>,
-    message: &str,
 ) -> Result<()> {
     let Some(capture) = capture else {
         return Ok(());
@@ -761,7 +774,7 @@ async fn refuse_recording(
             && capture.is_active(&SessionId(row["id"].as_str().unwrap_or("").into()))
     });
     if recording {
-        return Err(failure(message));
+        return Err(failure(RECORDING));
     }
     Ok(())
 }
@@ -774,13 +787,7 @@ pub fn rename(
 ) -> Result<Reply<Arc<str>>> {
     runtime.submit(move |services| async move {
         let new = named(&new)?;
-        refuse_recording(
-            &services.executor,
-            &old,
-            capture.as_ref(),
-            "Stop the recording and wait for it to finish saving before renaming this folder.",
-        )
-        .await?;
+        refuse_recording(&services.executor, &old, capture.as_ref()).await?;
         let base = ensure(&services.executor, &old).await?;
         rename_row(&services.executor, &services.vault, base, &new).await?;
         Ok(new.into())
@@ -793,13 +800,7 @@ pub fn delete(
     capture: Option<CaptureService>,
 ) -> Result<Reply<()>> {
     runtime.submit(move |services| async move {
-        refuse_recording(
-            &services.executor,
-            &path,
-            capture.as_ref(),
-            "Stop the recording and wait for it to finish saving before deleting this folder.",
-        )
-        .await?;
+        refuse_recording(&services.executor, &path, capture.as_ref()).await?;
         let base = ensure(&services.executor, &path).await?;
         remove(&services.executor, &services.vault, base).await?;
         Ok(())

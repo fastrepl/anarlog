@@ -3966,6 +3966,241 @@ fn removing_a_folder_file_never_removes_the_next_one_or_locks_the_page() {
     assert_eq!(live(), ["m-other"]);
 }
 
+fn folder_problems(tree: &crate::tree::Tree) -> Vec<String> {
+    tree.root()
+        .items(Role::Alert)
+        .iter()
+        .map(|alert| alert.label().to_owned())
+        .collect()
+}
+
+#[test]
+fn a_failed_file_removal_stays_until_that_file_is_removed() {
+    let app = Harness::start();
+    folder_rows(
+        &app,
+        "CREATE TRIGGER refuse BEFORE UPDATE OF deleted_at ON folder_attachments
+         BEGIN SELECT RAISE(ABORT, 'refused'); END",
+    );
+    pin_language(&app, "ko");
+    app.open(Route::Folder("f-research".into()));
+    let guide = "interview-guide.pdf 제거 · 문제가 발생했어요";
+    let personas = "personas.md 제거 · 문제가 발생했어요";
+    let focused = || app.tree().focused().label().to_owned();
+
+    app.focus(app.tree().find(Role::Button, "interview-guide.pdf 제거").id);
+    app.key_press("enter");
+    let tree = app.tree();
+    assert_eq!(folder_problems(&tree), [guide]);
+    let alert = tree.find(Role::Alert, guide);
+    assert_eq!(alert.effective_language(), Some("ko"));
+    assert_eq!(focused(), "interview-guide.pdf 제거");
+    app.key_press("enter");
+    let tree = app.tree();
+    assert_eq!(folder_problems(&tree), [guide]);
+    assert_ne!(
+        tree.find(Role::Alert, guide).id,
+        alert.id,
+        "a repeated failure is announced again"
+    );
+
+    app.press(app.tree().find(Role::Button, "personas.md 제거").id);
+    assert_eq!(folder_problems(&app.tree()), [guide, personas]);
+    folder_rows(&app, "UPDATE folders SET updated_at = 'later'");
+    folder_rows(&app, "DROP TRIGGER refuse");
+    app.press(app.tree().find(Role::Button, "personas.md 제거").id);
+    assert_eq!(
+        folder_problems(&app.tree()),
+        [guide],
+        "another file's success leaves this failure"
+    );
+    app.focus(app.tree().find(Role::Button, "interview-guide.pdf 제거").id);
+    app.key_press("enter");
+    assert!(folder_problems(&app.tree()).is_empty());
+    assert_eq!(focused(), "파일 추가");
+}
+
+#[test]
+fn a_seen_folder_failure_never_follows_to_another_folder() {
+    let app = Harness::start();
+    folder_rows(
+        &app,
+        "CREATE TRIGGER refuse BEFORE UPDATE OF deleted_at ON folder_attachments
+         BEGIN SELECT RAISE(ABORT, 'refused'); END",
+    );
+    app.open(Route::Folder("f-research".into()));
+    app.press(
+        app.tree()
+            .find(Role::Button, "Remove interview-guide.pdf")
+            .id,
+    );
+    assert_eq!(
+        folder_problems(&app.tree()),
+        ["Remove interview-guide.pdf · Something went wrong"]
+    );
+    for folder in ["f-hiring", "f-research"] {
+        app.open(Route::Folder(folder.into()));
+        assert!(folder_problems(&app.tree()).is_empty(), "{folder}");
+    }
+}
+
+#[test]
+fn context_that_was_not_saved_is_kept_and_named_until_it_is_saved() {
+    let app = Harness::start();
+    let context = |tree: &crate::tree::Tree| {
+        let input = tree.root().items(Role::MultilineTextInput)[0];
+        (input.id, input.value().unwrap_or_default().to_owned())
+    };
+    let stored = || {
+        folder_rows(
+            &app,
+            "SELECT instructions FROM folders WHERE id IN ('f-hiring', 'f-research') ORDER BY id",
+        )
+        .iter()
+        .map(|row| row["instructions"].as_str().unwrap().to_owned())
+        .collect::<Vec<_>>()
+    };
+    let refuse = || {
+        folder_rows(
+            &app,
+            "CREATE TRIGGER refuse BEFORE UPDATE OF instructions ON folders
+             BEGIN SELECT RAISE(ABORT, 'refused'); END",
+        )
+    };
+    let before = stored();
+    refuse();
+    app.open(Route::Folder("f-research".into()));
+    app.set_value(context(&app.tree()).0, "New context");
+    app.open(Route::Folder("f-hiring".into()));
+    assert_eq!(
+        folder_problems(&app.tree()),
+        ["Research · Context · Could not save the folder."]
+    );
+    assert_eq!(context(&app.tree()).1, "");
+
+    app.open(Route::Folder("f-research".into()));
+    assert_eq!(context(&app.tree()).1, "New context");
+    assert_eq!(
+        folder_problems(&app.tree()),
+        ["Context · Could not save the folder."]
+    );
+    assert_eq!(stored(), before);
+    folder_rows(&app, "DROP TRIGGER refuse");
+    app.focus(app.tree().find(Role::Button, "Retry").id);
+    app.key_press("enter");
+    assert!(folder_problems(&app.tree()).is_empty());
+    assert_eq!(app.tree().focused().label(), "Context");
+    assert_eq!(stored(), ["", "New context"]);
+
+    refuse();
+    app.set_value(context(&app.tree()).0, "Later context");
+    app.open(Route::Folder("f-hiring".into()));
+    folder_rows(&app, "DROP TRIGGER refuse");
+    app.press(app.tree().find(Role::Button, "Retry").id);
+    assert!(folder_problems(&app.tree()).is_empty());
+    assert_eq!(context(&app.tree()).1, "");
+    assert_eq!(stored(), ["", "Later context"]);
+    app.open(Route::Folder("f-research".into()));
+    assert_eq!(context(&app.tree()).1, "Later context");
+}
+
+#[test]
+fn a_refused_folder_name_says_why_even_after_leaving() {
+    let app = Harness::start();
+    app.open(Route::Folder("f-research".into()));
+    let rename = |name| {
+        app.set_value(folder_name(&app.tree()).id, name);
+        app.focus(folder_name(&app.tree()).id);
+    };
+    rename("Hiring");
+    app.key_press("enter");
+    assert_eq!(
+        folder_problems(&app.tree()),
+        ["Folder name · A folder with this name already exists."]
+    );
+    assert_eq!(folder_name(&app.tree()).value(), Some("Research"));
+    rename("Hiring");
+    app.open(Route::Folder("f-northwind".into()));
+    assert_eq!(
+        folder_problems(&app.tree()),
+        ["Research · Folder name · A folder with this name already exists."]
+    );
+    app.open(Route::Folder("f-research".into()));
+    assert!(folder_problems(&app.tree()).is_empty());
+    rename("Studies");
+    app.key_press("enter");
+    app.until("the new name", |tree| {
+        (folder_name(tree).value() == Some("Studies")).then_some(())
+    });
+    assert!(folder_problems(&app.tree()).is_empty());
+}
+
+#[test]
+fn a_folder_part_that_did_not_load_is_loaded_again_on_request() {
+    let app = Harness::start();
+    folder_rows(
+        &app,
+        "UPDATE folders SET instructions = CAST(x'ff' AS TEXT) WHERE id = 'f-research'",
+    );
+    folder_rows(
+        &app,
+        "UPDATE folder_attachments SET filename = CAST(x'ff' AS TEXT) WHERE id = 'm-guide'",
+    );
+    app.open(Route::Folder("f-research".into()));
+    let context = "Context · Something went wrong";
+    let materials = "Materials · Something went wrong";
+    assert_eq!(folder_problems(&app.tree()), [context, materials]);
+    folder_rows(
+        &app,
+        "UPDATE folders SET instructions = 'Readable' WHERE id = 'f-research'",
+    );
+    folder_rows(
+        &app,
+        "UPDATE folder_attachments SET filename = 'guide.pdf' WHERE id = 'm-guide'",
+    );
+    let retries = app
+        .tree()
+        .root()
+        .items(Role::Button)
+        .iter()
+        .filter(|button| button.label() == "Retry")
+        .map(|button| button.id)
+        .collect::<Vec<_>>();
+    app.press(retries[1]);
+    assert_eq!(folder_problems(&app.tree()), [context]);
+    assert_eq!(app.tree().focused().label(), "Add file");
+    app.tree().find(Role::Button, "Remove guide.pdf");
+    app.press(app.tree().find(Role::Button, "Retry").id);
+    assert!(folder_problems(&app.tree()).is_empty());
+    assert_eq!(app.tree().focused().value(), Some("Readable"));
+}
+
+#[test]
+fn a_file_over_the_limit_is_refused_with_the_limit_and_fits_a_narrow_page() {
+    let app = Harness::start();
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("recording.wav");
+    std::fs::File::create(&file)
+        .unwrap()
+        .set_len(32 * 1024 * 1024 + 1)
+        .unwrap();
+    app.open(Route::Folder("f-research".into()));
+    resize(&app, 500., 606.);
+    *app.platform.picked_files.borrow_mut() = Some(vec![file]);
+    app.press(app.tree().find(Role::Button, "Add file").id);
+    let tree = app.until("the refusal", |tree| {
+        (!folder_problems(tree).is_empty()).then(|| app.tree())
+    });
+    assert_eq!(
+        folder_problems(&tree),
+        ["Add file · Files must be 32 MB or smaller."]
+    );
+    let alert = tree.root().items(Role::Alert)[0].raw().bounds().unwrap();
+    assert!(alert.x0 >= 0. && alert.x1 <= 500. && alert.y1 <= 606.);
+    app.press(app.tree().find(Role::Button, "Add file").id);
+    assert!(folder_problems(&app.tree()).is_empty());
+}
+
 #[test]
 fn the_blank_folder_header_is_title_bar_space_and_leaves_rename_to_the_name() {
     let app = Harness::start();

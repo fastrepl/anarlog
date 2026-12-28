@@ -6129,6 +6129,10 @@ msgstr "Queres ignorar {app}?"
 msgid "Images must be 8 MB or smaller."
 msgstr "As imaxes non poden superar os 8 MB."
 
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Os ficheiros non poden superar os 32 MB."
+
 msgid "Integration refreshed."
 msgstr "Actualizouse a integración."
 

@@ -9395,6 +9395,10 @@ msgstr "L'amplada de la imatge ha de ser numèrica"
 msgid "Images must be 8 MB or smaller."
 msgstr "Les imatges han de fer 8 MB o menys."
 
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Els fitxers han de fer 32 MB o menys."
+
 #. Error message shown in Onboarding > Import step > choose files, error toast; Settings > Imports > Choose files, error toast. App-owned prose that the screen looks up by its exact text.
 #: src/product/local/data.rs
 #: src/product/local/imports.rs

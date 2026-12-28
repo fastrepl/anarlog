@@ -6705,6 +6705,10 @@ msgstr "Níorbh fhéidir an socrú seo a nuashonrú."
 msgid "Images must be 8 MB or smaller."
 msgstr "Ní mór d'íomhánna a bheith 8 MB nó níos lú."
 
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Ní mór do chomhaid a bheith 32 MB nó níos lú."
+
 #: src/chat/mod.rs
 msgid "Message exceeds the size limit."
 msgstr "Tá an teachtaireacht níos mó ná an teorainn mhéide."

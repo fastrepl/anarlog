@@ -6654,6 +6654,10 @@ msgstr "N'eus ket bet gallet hizivaat an arventenn-mañ."
 msgid "Images must be 8 MB or smaller."
 msgstr "Ne c'hall ket ar skeudennoù bezañ brasoc'h eget 8 Mo."
 
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Ne c'hall ket ar restroù bezañ brasoc'h eget 32 Mo."
+
 #: src/chat/mod.rs
 msgid "Message exceeds the size limit."
 msgstr "Re vras eo ar c'hemennad."

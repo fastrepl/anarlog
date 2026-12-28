@@ -6121,6 +6121,10 @@ msgstr "{app} aplikazioari ez ikusi egin?"
 msgid "Images must be 8 MB or smaller."
 msgstr "Irudiek gehienez 8 MB izan behar dituzte."
 
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Fitxategiek gehienez 32 MB izan behar dituzte."
+
 msgid "Integration refreshed."
 msgstr "Integrazioa freskatu da."
 

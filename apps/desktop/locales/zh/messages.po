@@ -8888,6 +8888,10 @@ msgstr "要忽略 {app} 吗？"
 msgid "Images must be 8 MB or smaller."
 msgstr "图片不能超过 8 MB。"
 
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "文件不能超过 32 MB。"
+
 #: src/application.rs
 msgid "Integration refreshed."
 msgstr "集成已刷新。"

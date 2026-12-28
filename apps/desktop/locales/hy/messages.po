@@ -8524,6 +8524,10 @@ msgstr "Պատկերի լայնությունը պետք է լինի թիվ"
 msgid "Images must be 8 MB or smaller."
 msgstr "Պատկերները պետք է լինեն 8 ՄԲ կամ ավելի փոքր։"
 
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Ֆայլերը պետք է լինեն 32 ՄԲ կամ ավելի փոքր։"
+
 #: src/product/local/data.rs
 #: src/product/local/imports.rs
 msgid "Import exceeds 20 MB per file or 100 MB total"

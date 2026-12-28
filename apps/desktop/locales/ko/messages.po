@@ -8465,6 +8465,10 @@ msgstr "이미지 너비는 숫자여야 해요"
 msgid "Images must be 8 MB or smaller."
 msgstr "이미지는 8MB 이하여야 해요."
 
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "파일은 32MB 이하여야 해요."
+
 #: src/product/local/data.rs
 #: src/product/local/imports.rs
 msgid "Import exceeds 20 MB per file or 100 MB total"

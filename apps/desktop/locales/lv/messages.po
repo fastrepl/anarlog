@@ -9288,6 +9288,10 @@ msgstr "Ignorēt {app}?"
 msgid "Images must be 8 MB or smaller."
 msgstr "Attēli nedrīkst būt lielāki par 8 MB."
 
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Faili nedrīkst būt lielāki par 32 MB."
+
 msgid "Integration refreshed."
 msgstr "Integrācija ir atsvaidzināta."
 

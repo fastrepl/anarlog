@@ -9297,6 +9297,10 @@ msgstr "{app} ignorieren?"
 msgid "Images must be 8 MB or smaller."
 msgstr "Bilder dürfen höchstens 8 MB groß sein."
 
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Dateien dürfen höchstens 32 MB groß sein."
+
 #: src/application.rs
 msgid "Integration refreshed."
 msgstr "Integration aktualisiert."

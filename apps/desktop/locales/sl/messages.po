@@ -9258,6 +9258,10 @@ msgstr "Prezrem {app}?"
 msgid "Images must be 8 MB or smaller."
 msgstr "Slike so lahko velike največ 8 MB."
 
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Datoteke so lahko velike največ 32 MB."
+
 msgid "Integration refreshed."
 msgstr "Integracija je osvežena."
 

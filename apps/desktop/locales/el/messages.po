@@ -6508,6 +6508,10 @@ msgstr "Παράβλεψη: {app};"
 msgid "Images must be 8 MB or smaller."
 msgstr "Οι εικόνες πρέπει να είναι έως 8 MB."
 
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Τα αρχεία πρέπει να είναι έως 32 MB."
+
 msgid "Integration refreshed."
 msgstr "Η ενσωμάτωση ανανεώθηκε."
 

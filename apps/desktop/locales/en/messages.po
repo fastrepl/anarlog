@@ -7737,6 +7737,10 @@ msgstr "Ignore them"
 msgid "Images must be 8 MB or smaller."
 msgstr "Images must be 8 MB or smaller."
 
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Files must be 32 MB or smaller."
+
 #: src/application/lock.rs
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "Interrupted recording recovery failed: {error}"

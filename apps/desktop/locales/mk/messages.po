@@ -9338,6 +9338,10 @@ msgstr "Да се игнорира {app}?"
 msgid "Images must be 8 MB or smaller."
 msgstr "Сликите мора да бидат до 8 MB."
 
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Датотеките мора да бидат до 32 MB."
+
 msgid "Integration refreshed."
 msgstr "Интеграцијата е освежена."
 

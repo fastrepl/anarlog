@@ -8368,6 +8368,10 @@ msgstr "Šířka obrázku musí být číslo"
 msgid "Images must be 8 MB or smaller."
 msgstr "Obrázky mohou mít nejvýše 8 MB."
 
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Soubory mohou mít nejvýše 32 MB."
+
 #: src/product/local/data.rs
 #: src/product/local/imports.rs
 msgid "Import exceeds 20 MB per file or 100 MB total"

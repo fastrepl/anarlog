@@ -8099,6 +8099,10 @@ msgstr "Rascunho do chat"
 msgid "Images must be 8 MB or smaller."
 msgstr "As imagens devem ter no máximo 8 MB."
 
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Os arquivos devem ter no máximo 32 MB."
+
 #: src/chat/composer.rs
 #: src/editor/pane.rs
 msgid "Mentions"

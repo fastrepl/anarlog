@@ -6697,6 +6697,10 @@ msgstr "Doedd dim modd diweddaru'r gosodiad hwn."
 msgid "Images must be 8 MB or smaller."
 msgstr "Rhaid i ddelweddau fod yn 8 MB neu lai."
 
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Rhaid i ffeiliau fod yn 32 MB neu lai."
+
 #: src/chat/mod.rs
 msgid "Message exceeds the size limit."
 msgstr "Mae'r neges yn fwy na'r terfyn maint."

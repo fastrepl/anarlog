@@ -8481,6 +8481,10 @@ msgstr "Myndabreiddin má vera eitt tal"
 msgid "Images must be 8 MB or smaller."
 msgstr "Myndir kunnu í mesta lagi vera 8 MB."
 
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Fílur kunnu í mesta lagi vera 32 MB."
+
 #: src/product/local/data.rs
 #: src/product/local/imports.rs
 msgid "Import exceeds 20 MB per file or 100 MB total"

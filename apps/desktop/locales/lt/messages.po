@@ -9288,6 +9288,10 @@ msgstr "Nepaisyti „{app}“?"
 msgid "Images must be 8 MB or smaller."
 msgstr "Vaizdai turi būti ne didesni kaip 8 MB."
 
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Failai turi būti ne didesni kaip 32 MB."
+
 msgid "Integration refreshed."
 msgstr "Integracija atnaujinta."
 

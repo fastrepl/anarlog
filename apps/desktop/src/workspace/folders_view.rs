@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use desktop_runtime::{CancellationToken, Reply, RuntimeHandle};
+use desktop_runtime::{CancellationToken, Reply, RuntimeHandle, ServiceError};
 use gpui::{
     Anchor, AnyElement, AnyView, App, Context, Entity, EventEmitter, FocusHandle, Focusable,
     KeyDownEvent, MouseButton, PathPromptOptions, Pixels, Point, Render, SharedString,
@@ -65,6 +65,88 @@ enum Dialog {
     Delete(Arc<str>),
 }
 
+#[derive(Clone, PartialEq)]
+enum Action {
+    List,
+    Watch,
+    Open,
+    Notes,
+    LoadContext,
+    LoadMaterials,
+    SaveContext,
+    Rename,
+    Icon,
+    AddFile,
+    RemoveFile { id: Arc<str>, name: Arc<str> },
+    Delete,
+}
+
+impl Action {
+    fn is_loading(&self) -> bool {
+        matches!(self, Self::LoadContext | Self::LoadMaterials)
+    }
+
+    fn can_retry(&self) -> bool {
+        self.is_loading() || *self == Self::SaveContext
+    }
+
+    fn is_attempt(&self) -> bool {
+        matches!(
+            self,
+            Self::Open
+                | Self::Rename
+                | Self::Icon
+                | Self::AddFile
+                | Self::RemoveFile { .. }
+                | Self::Delete
+        )
+    }
+
+    fn label(&self, locale: &str) -> String {
+        let label = match self {
+            Self::List | Self::Watch | Self::Open => "Folders",
+            Self::Notes => "Notes",
+            Self::LoadContext | Self::SaveContext => "Context",
+            Self::LoadMaterials => "Materials",
+            Self::Rename => "Folder name",
+            Self::Icon => "Choose folder icon",
+            Self::AddFile => "Add file",
+            Self::RemoveFile { name, .. } => {
+                return crate::i18n::tf_for(locale, "Remove {0}", &[("0", name)]);
+            }
+            Self::Delete => "Delete folder",
+        };
+        crate::i18n::t_static(locale, label).to_owned()
+    }
+
+    fn reason(&self, error: &ServiceError) -> &'static str {
+        if let ServiceError::Failed(message) = error
+            && let Some(reason) = [
+                folders::NAME_TAKEN,
+                folders::RECORDING,
+                folders::FILE_TOO_LARGE,
+            ]
+            .into_iter()
+            .find(|reason| *reason == &**message)
+        {
+            return reason;
+        }
+        match self {
+            Self::SaveContext | Self::Rename | Self::Icon => "Could not save the folder.",
+            _ => "Something went wrong",
+        }
+    }
+}
+
+struct Problem {
+    id: usize,
+    folder: Option<Arc<str>>,
+    action: Action,
+    reason: &'static str,
+    unsaved: Option<Arc<str>>,
+    seen: bool,
+}
+
 struct Editor {
     path: Arc<str>,
     generation: u64,
@@ -72,7 +154,6 @@ struct Editor {
     name: Entity<TextInput>,
     instructions: Entity<TextInput>,
     saved_instructions: Arc<str>,
-    save_failed: bool,
     blur: Option<[Subscription; 2]>,
     materials: Vec<Material>,
     _subscriptions: Vec<Subscription>,
@@ -113,7 +194,8 @@ pub struct FoldersView {
     sharing: Option<(Entity<ResourceShareDialog>, Subscription)>,
     shared_library: Entity<SharedLibrary>,
     busy: bool,
-    message: String,
+    problems: Vec<Problem>,
+    problem_count: usize,
     cancel: CancellationToken,
     focus: FocusHandle,
     dialog_focus: FocusHandle,
@@ -204,7 +286,8 @@ impl FoldersView {
             sharing: None,
             shared_library,
             busy: false,
-            message: String::new(),
+            problems: Vec::new(),
+            problem_count: 0,
             cancel: CancellationToken::new(),
             focus: cx.focus_handle(),
             dialog_focus: cx.focus_handle(),
@@ -375,12 +458,9 @@ impl FoldersView {
             self.cancel.clone(),
             cx,
             |this, rows, cx| {
-                match rows {
-                    Ok(rows) => {
-                        this.message.clear();
-                        this.apply_library(folders::decode_library(&rows), cx);
-                    }
-                    Err(error) => this.message = format!("Could not load folders: {error}"),
+                let rows = rows.map_err(super::mutations::failure);
+                if let Some(rows) = this.settle(None, Action::List, rows) {
+                    this.apply_library(folders::decode_library(&rows), cx);
                 }
                 cx.notify();
             },
@@ -391,8 +471,8 @@ impl FoldersView {
             self.cancel.clone(),
             cx,
             |this, changed, cx| {
-                if let Err(error) = changed {
-                    this.message = format!("Could not load folders: {error}");
+                let changed = changed.map_err(super::mutations::failure);
+                if this.settle(None, Action::Watch, changed).is_none() {
                     cx.notify();
                     return;
                 }
@@ -445,6 +525,7 @@ impl FoldersView {
                 .await;
                 let failed = this.update(cx, |this, cx| match rows {
                     Ok(rows) => {
+                        this.settle(Some(path.clone()), Action::Notes, Ok(()));
                         if this.note_limits.get(&path) == Some(&limit) {
                             this.notes.insert(path, folders::decode_notes(&rows, limit));
                             cx.notify();
@@ -459,7 +540,9 @@ impl FoldersView {
                         Some(desktop_runtime::ServiceError::Closed)
                     }
                     Err(error) => {
-                        this.message = format!("Could not load folders: {error}");
+                        if this.note_limits.contains_key(&path) {
+                            this.settle::<()>(Some(path), Action::Notes, Err(error));
+                        }
                         cx.notify();
                         None
                     }
@@ -489,6 +572,13 @@ impl FoldersView {
             .collect::<std::collections::HashSet<_>>();
         self.note_limits.retain(|path, _| open.contains(path));
         self.notes.retain(|path, _| open.contains(path));
+        self.problems.retain(|problem| {
+            problem.action != Action::Notes
+                || problem
+                    .folder
+                    .as_ref()
+                    .is_some_and(|path| open.contains(path))
+        });
         let opened = open
             .into_iter()
             .filter(|path| !self.note_limits.contains_key(path))
@@ -509,7 +599,17 @@ impl FoldersView {
     fn apply_library(&mut self, library: Library, cx: &mut Context<Self>) {
         self.icon_overrides
             .retain(|path, icon| library.icon(path) != *icon);
-        self.library = Arc::new(library);
+        let previous = std::mem::replace(&mut self.library, Arc::new(library));
+        self.problems.retain_mut(|problem| {
+            let Some(folder) = &mut problem.folder else {
+                return true;
+            };
+            let current = match previous.ids.get(folder) {
+                Some(id) => self.library.path(id),
+                None => self.library.paths.contains(folder).then(|| folder.clone()),
+            };
+            current.map(|path| *folder = path).is_some()
+        });
         if let Some(editor) = self.editor.as_mut().filter(|editor| editor.id.is_none()) {
             editor.id = self.library.ids.get(&editor.path).cloned();
         }
@@ -539,6 +639,7 @@ impl FoldersView {
         self.folder_menu = None;
         self.picker = None;
         self.commit_instructions(cx);
+        self.forget_attempts();
     }
 
     pub fn set_route(&mut self, id: Option<Arc<str>>, cx: &mut Context<Self>) {
@@ -570,6 +671,9 @@ impl FoldersView {
                 if this.route.as_ref() != Some(&shown) {
                     return;
                 }
+                let Some(path) = this.settle(None, Action::Open, path) else {
+                    return;
+                };
                 match path {
                     Some(_) if this.library.ids.values().any(|id| *id == shown) => {
                         this.follow_route(cx);
@@ -585,13 +689,7 @@ impl FoldersView {
 
     fn follow_route(&mut self, cx: &mut Context<Self>) {
         let Some(id) = &self.route else { return };
-        let Some(path) = self
-            .library
-            .ids
-            .iter()
-            .find(|(_, folder)| *folder == id)
-            .map(|(path, _)| path.clone())
-        else {
+        let Some(path) = self.library.path(id) else {
             self.leave_route(cx);
             return;
         };
@@ -612,7 +710,12 @@ impl FoldersView {
         self.editor_generation += 1;
         let generation = self.editor_generation;
         editor.generation = generation;
-        editor.path = path.clone();
+        let previous = std::mem::replace(&mut editor.path, path.clone());
+        for problem in &mut self.problems {
+            if problem.folder.as_ref() == Some(&previous) {
+                problem.folder = Some(path.clone());
+            }
+        }
         self.picker = None;
         let name = folders::display_name(&path);
         editor.name.update(cx, |input, cx| {
@@ -677,7 +780,17 @@ impl FoldersView {
             }
             this.icon_overrides.insert(path.clone(), icon.clone());
             let reply = folders::update(&this.runtime, path.clone(), Update::Icon(icon.clone()));
-            this.run(reply, |_, (), _| {}, cx);
+            let (path, icon) = (path.clone(), icon.clone());
+            this.run(
+                reply,
+                move |this, saved, _| {
+                    let saved = this.settle(Some(path.clone()), Action::Icon, saved);
+                    if saved.is_none() && this.icon_overrides.get(&path) == Some(&icon) {
+                        this.icon_overrides.remove(&path);
+                    }
+                },
+                cx,
+            );
             if *close {
                 this.close_picker(window, cx);
             }
@@ -707,6 +820,8 @@ impl FoldersView {
             return;
         }
         self.commit_instructions(cx);
+        self.forget_attempts();
+        self.problems.retain(|problem| !problem.action.is_loading());
         self.picker = None;
         self.editor = active.map(|path| self.build_editor(path, cx));
     }
@@ -723,12 +838,15 @@ impl FoldersView {
         name.focus_handle(cx).tab_stop(true);
         let instructions_label = crate::i18n::t("Context", cx);
         let instructions_placeholder = crate::i18n::t("Add context for this folder", cx);
+        let unsaved = self.unsaved(&path).unwrap_or_default();
         let instructions = cx.new(|cx| {
-            TextInput::new(instructions_placeholder, cx)
+            let mut input = TextInput::new(instructions_placeholder, cx)
                 .inline()
                 .label(instructions_label)
                 .multiline()
-                .rows(4, Some(4))
+                .rows(4, Some(4));
+            input.set_text(unsaved.to_string(), cx);
+            input
         });
         instructions.focus_handle(cx).tab_stop(true);
         let subscriptions = vec![cx.subscribe(&name, |this, _, event, cx| {
@@ -744,8 +862,7 @@ impl FoldersView {
             id: self.library.ids.get(&path).cloned(),
             name,
             instructions,
-            saved_instructions: "".into(),
-            save_failed: false,
+            saved_instructions: unsaved,
             blur: None,
             materials: Vec::new(),
             _subscriptions: subscriptions,
@@ -766,7 +883,15 @@ impl FoldersView {
         self.run(
             reply,
             move |this, text, cx| {
-                if let Some(editor) = this.editor_at(generation) {
+                let Some(path) = this.editor_at(generation).map(|editor| editor.path.clone())
+                else {
+                    return;
+                };
+                let text = this.settle(Some(path.clone()), Action::LoadContext, text);
+                if this.unsaved(&path).is_some() {
+                    return;
+                }
+                if let Some((editor, text)) = this.editor_at(generation).zip(text) {
                     let typed = editor.instructions.read(cx).buffer.text.as_str();
                     if typed.is_empty() && editor.saved_instructions.is_empty() {
                         editor.saved_instructions = text.clone();
@@ -787,8 +912,22 @@ impl FoldersView {
         self.run(
             reply,
             move |this, materials, _| {
-                if let Some(editor) = this.editor_at(generation) {
-                    editor.materials = materials;
+                let Some(path) = this.editor_at(generation).map(|editor| editor.path.clone())
+                else {
+                    return;
+                };
+                let listed = this.settle(Some(path.clone()), Action::LoadMaterials, materials);
+                if let Some((editor, materials)) = this.editor_at(generation).zip(listed) {
+                    editor.materials = materials.clone();
+                    this.problems.retain(|problem| {
+                        problem.folder.as_ref() != Some(&path)
+                            || match &problem.action {
+                                Action::RemoveFile { id, .. } => {
+                                    materials.iter().any(|material| material.id == *id)
+                                }
+                                _ => true,
+                            }
+                    });
                 }
             },
             cx,
@@ -798,20 +937,95 @@ impl FoldersView {
     fn run<T: 'static>(
         &mut self,
         reply: desktop_runtime::Result<Reply<T>>,
-        then: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+        then: impl FnOnce(&mut Self, desktop_runtime::Result<T>, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
         cx.spawn(async move |this, cx| {
             let result = async { reply?.receive().await }.await;
             let _ = this.update(cx, |this, cx| {
-                match result {
-                    Ok(value) => then(this, value, cx),
-                    Err(error) => this.message = error.to_string(),
-                }
+                then(this, result, cx);
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    fn settle<T>(
+        &mut self,
+        folder: Option<Arc<str>>,
+        action: Action,
+        result: desktop_runtime::Result<T>,
+    ) -> Option<T> {
+        self.problems
+            .retain(|problem| problem.folder != folder || problem.action != action);
+        let error = match result {
+            Ok(value) => return Some(value),
+            Err(error) => error,
+        };
+        if action == Action::SaveContext {
+            tracing::error!(%error, "folder context was not saved");
+        } else {
+            tracing::warn!(%error, "folder action failed");
+        }
+        self.problem_count += 1;
+        self.problems.push(Problem {
+            id: self.problem_count,
+            folder,
+            reason: action.reason(&error),
+            action,
+            unsaved: None,
+            seen: false,
+        });
+        None
+    }
+
+    fn forget_attempts(&mut self) {
+        self.problems
+            .retain(|problem| !problem.seen || !problem.action.is_attempt());
+    }
+
+    fn unsaved(&self, path: &Arc<str>) -> Option<Arc<str>> {
+        self.problems
+            .iter()
+            .filter(|problem| problem.folder.as_ref() == Some(path))
+            .find_map(|problem| problem.unsaved.clone())
+    }
+
+    fn retry(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(problem) = self.problems.iter().find(|problem| problem.id == id) else {
+            return;
+        };
+        let Some(path) = problem.folder.clone() else {
+            return;
+        };
+        let (action, unsaved) = (problem.action.clone(), problem.unsaved.clone());
+        if let Some(editor) = &self.editor {
+            let focus = match action {
+                Action::LoadMaterials => self.add_file_focus.clone(),
+                _ => editor.instructions.focus_handle(cx),
+            };
+            focus.focus(window, cx);
+        }
+        let open = self
+            .editor
+            .as_ref()
+            .filter(|editor| editor.path == path)
+            .map(|editor| editor.generation);
+        match (action, open, unsaved) {
+            (Action::LoadContext, Some(generation), _) => {
+                self.load_instructions(path, generation, cx)
+            }
+            (Action::LoadMaterials, Some(generation), _) => {
+                self.refresh_materials(path, generation, cx)
+            }
+            (Action::SaveContext, Some(_), _) => self.commit_instructions(cx),
+            (Action::SaveContext, None, Some(text)) => {
+                let id = self.library.ids.get(&path).cloned();
+                self.save_context(path, id, None, text, cx);
+            }
+            _ => {}
+        }
+        cx.notify();
     }
 
     fn commit_name(&mut self, cx: &mut Context<Self>) {
@@ -845,8 +1059,8 @@ impl FoldersView {
             let result = async { reply?.receive().await }.await;
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
-                match result {
-                    Ok(renamed) => {
+                match this.settle(Some(path.clone()), Action::Rename, result) {
+                    Some(renamed) => {
                         let moved = this
                             .expanded
                             .iter()
@@ -864,8 +1078,7 @@ impl FoldersView {
                             this.move_editor(renamed, cx);
                         }
                     }
-                    Err(error) => {
-                        this.message = error.to_string();
+                    None => {
                         if let Some(editor) = this.editor_at(generation) {
                             editor
                                 .name
@@ -898,41 +1111,69 @@ impl FoldersView {
     }
 
     fn commit_instructions(&mut self, cx: &mut Context<Self>) {
-        let Some(editor) = &mut self.editor else {
+        let Some(editor) = &self.editor else {
             return;
         };
         let text: Arc<str> = editor.instructions.read(cx).buffer.text.as_str().into();
-        if text == editor.saved_instructions && !editor.save_failed {
+        if text == editor.saved_instructions && self.unsaved(&editor.path).is_none() {
             return;
         }
-        let generation = editor.generation;
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
         editor.saved_instructions = text.clone();
-        editor.save_failed = false;
-        let submitted = text.clone();
-        let reply = match editor.id.clone() {
-            Some(id) => folders::save_instructions(&self.runtime, id, text),
+        let (path, id, generation) = (editor.path.clone(), editor.id.clone(), editor.generation);
+        self.save_context(path, id, Some(generation), text, cx);
+    }
+
+    fn save_context(
+        &mut self,
+        path: Arc<str>,
+        id: Option<Arc<str>>,
+        generation: Option<u64>,
+        text: Arc<str>,
+        cx: &mut Context<Self>,
+    ) {
+        let reply = match id.clone() {
+            Some(id) => folders::save_instructions(&self.runtime, id, text.clone()),
             None => folders::update(
                 &self.runtime,
-                editor.path.clone(),
-                Update::Instructions(text),
+                path.clone(),
+                Update::Instructions(text.clone()),
             ),
         };
-        cx.spawn(async move |this, cx| {
-            let result = async { reply?.receive().await }.await;
-            let _ = this.update(cx, |this, cx| {
-                if let Err(error) = result {
-                    if let Some(editor) = this
-                        .editor_at(generation)
-                        .filter(|editor| editor.saved_instructions == submitted)
-                    {
-                        editor.save_failed = true;
+        self.run(
+            reply,
+            move |this, result, cx| {
+                let Some(path) = id.map_or(Some(path), |id| this.library.path(&id)) else {
+                    return;
+                };
+                if result.is_err()
+                    && let Some(editor) = this.editor.as_mut().filter(|editor| editor.path == path)
+                    && editor.saved_instructions != text
+                {
+                    if Some(editor.generation) == generation {
+                        return;
                     }
-                    this.message = error.to_string();
+                    if editor.instructions.read(cx).buffer.text == *editor.saved_instructions {
+                        editor.saved_instructions = text.clone();
+                        editor
+                            .instructions
+                            .update(cx, |input, cx| input.set_text(text.to_string(), cx));
+                    }
                 }
-                cx.notify();
-            });
-        })
-        .detach();
+                let folder = Some(path);
+                if this
+                    .settle(folder.clone(), Action::SaveContext, result)
+                    .is_some()
+                {
+                    this.settle(folder, Action::LoadContext, Ok(()));
+                } else if let Some(problem) = this.problems.last_mut() {
+                    problem.unsaved = Some(text);
+                }
+            },
+            cx,
+        );
     }
 
     fn end_composition(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -978,9 +1219,7 @@ impl FoldersView {
             .await;
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
-                if let Err(error) = result {
-                    this.message = error.to_string();
-                }
+                this.settle(Some(path.clone()), Action::AddFile, result);
                 if this.editor_at(generation).is_some() {
                     this.refresh_materials(path, generation, cx);
                 }
@@ -992,7 +1231,7 @@ impl FoldersView {
 
     fn remove_material(
         &mut self,
-        id: Arc<str>,
+        Material { id, name }: Material,
         focus: FocusHandle,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1001,20 +1240,30 @@ impl FoldersView {
         if self.busy || self.dialog.is_some() || self.sharing.is_some() {
             return;
         }
+        let path = editor.path.clone();
         self.busy = true;
         let reply = folders::material_command(
             &self.runtime,
-            editor.path.clone(),
+            path.clone(),
             MaterialCommand::Remove(id.clone()),
         );
+        let runtime = self.runtime.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let result = async { reply?.receive().await }.await;
+            let mut result = async { reply?.receive().await }.await;
+            if result.is_err() {
+                let listed =
+                    async { folders::materials(&runtime, path.clone())?.receive().await }.await;
+                if listed.is_ok_and(|listed| listed.iter().all(|material| material.id != id)) {
+                    result = Ok(());
+                }
+            }
             let _ = this.update_in(cx, |this, window, cx| {
                 this.busy = false;
-                let removed = result.is_ok();
-                if let Err(error) = result {
-                    this.message = error.to_string();
-                }
+                let action = Action::RemoveFile {
+                    id: id.clone(),
+                    name,
+                };
+                let removed = this.settle(Some(path), action, result).is_some();
                 if removed && focus.is_focused(window) {
                     this.add_file_focus.focus(window, cx);
                 }
@@ -1112,21 +1361,20 @@ impl FoldersView {
             let _ = this.update_in(cx, |this, window, cx| {
                 this.busy = false;
                 this.dismiss_dialog(window, cx);
-                match result {
-                    Ok(()) => {
-                        this.expanded
-                            .retain(|open| !folders::is_in_folder(open, &path));
-                        this.sync_note_watches(cx);
-                        if this.selected.as_ref() == Some(&path) {
-                            this.selected = None;
-                        }
-                        if generation.is_some_and(|generation| this.editor_at(generation).is_some())
-                        {
-                            this.editor = None;
-                        }
-                        this.sync_editor(cx);
+                if this
+                    .settle(Some(path.clone()), Action::Delete, result)
+                    .is_some()
+                {
+                    this.expanded
+                        .retain(|open| !folders::is_in_folder(open, &path));
+                    this.sync_note_watches(cx);
+                    if this.selected.as_ref() == Some(&path) {
+                        this.selected = None;
                     }
-                    Err(error) => this.message = error.to_string(),
+                    if generation.is_some_and(|generation| this.editor_at(generation).is_some()) {
+                        this.editor = None;
+                    }
+                    this.sync_editor(cx);
                 }
                 cx.notify();
             });
@@ -2040,8 +2288,8 @@ impl FoldersView {
                     ),
             )
             .children(editor.materials.iter().map(|material| {
-                let id = material.id.clone();
-                let key = SharedString::from(format!("remove-material-{id}"));
+                let removed = material.clone();
+                let key = SharedString::from(format!("remove-material-{}", material.id));
                 let focus = window
                     .use_keyed_state(key.clone(), cx, |_, cx| cx.focus_handle().tab_stop(true))
                     .read(cx)
@@ -2088,7 +2336,7 @@ impl FoldersView {
                                     move |this, event: &gpui::ClickEvent, window, cx| {
                                         if event.click_count() == 1 {
                                             this.remove_material(
-                                                id.clone(),
+                                                removed.clone(),
                                                 focus.clone(),
                                                 window,
                                                 cx,
@@ -2101,6 +2349,80 @@ impl FoldersView {
                     )
             }))
             .into_any_element()
+    }
+
+    fn render_problems(&self, colors: Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let open = self.editor.as_ref().map(|editor| &editor.path);
+        let retry = crate::i18n::t_resolved("Retry", cx);
+        let mut shown = Vec::new();
+        for problem in &self.problems {
+            let reason = crate::i18n::t_resolved(problem.reason, cx);
+            let folder = problem
+                .folder
+                .as_ref()
+                .filter(|folder| open != Some(folder))
+                .map(|folder| folder.to_string());
+            let text = folder
+                .into_iter()
+                .chain([problem.action.label(reason.locale), reason.text.to_owned()])
+                .collect::<Vec<_>>()
+                .join(" · ");
+            if shown.iter().all(|(_, _, other)| *other != text) {
+                shown.push((problem, reason.locale, text));
+            }
+        }
+        if shown.is_empty() {
+            return None;
+        }
+        let problems = shown.into_iter().map(|(problem, locale, text)| {
+            let id = problem.id;
+            div()
+                .flex()
+                .items_start()
+                .gap_2()
+                .child(
+                    div()
+                        .id(("folder-problem", id))
+                        .a11y_status_language(text.clone(), true, locale)
+                        .min_w_0()
+                        .py(px(2.))
+                        .text_color(colors.alert_foreground)
+                        .child(wrapped_text(text)),
+                )
+                .when(problem.action.can_retry(), |view| {
+                    view.child(
+                        div()
+                            .id(("folder-problem-retry", id))
+                            .a11y_button(retry.text)
+                            .a11y_language(retry.locale)
+                            .tab_index(0)
+                            .on_key_down(cx.listener(Self::tab))
+                            .flex_shrink_0()
+                            .px_2()
+                            .py(px(2.))
+                            .rounded(radius::FULL)
+                            .cursor_pointer()
+                            .hover(|style| style.bg(colors.accent))
+                            .focus_visible(|style| style.bg(colors.accent))
+                            .child(retry.text)
+                            .on_click(
+                                cx.listener(move |this, _, window, cx| this.retry(id, window, cx)),
+                            ),
+                    )
+                })
+        });
+        Some(
+            div()
+                .flex_shrink_0()
+                .px_3()
+                .py_1()
+                .flex()
+                .flex_col()
+                .text_xs()
+                .line_height(px(16.))
+                .children(problems)
+                .into_any_element(),
+        )
     }
 
     pub(super) fn creating(&self) -> bool {
@@ -2281,6 +2603,9 @@ impl Render for FoldersView {
             }));
         }
         let colors = theme(window);
+        for problem in &mut self.problems {
+            problem.seen = true;
+        }
         let content = match &self.editor {
             Some(editor) => self.render_editor(editor, window, cx),
             None => div()
@@ -2314,30 +2639,22 @@ impl Render for FoldersView {
         div()
             .relative()
             .size_full()
+            .flex()
+            .flex_col()
             .when_some(
                 self.title_bar
                     .as_ref()
                     .filter(|_| self.route.is_some() && self.editor.is_none()),
                 |view, leading| {
-                    view.flex().flex_col().child(super::sidebar::title_bar(
+                    view.child(super::sidebar::title_bar(
                         leading,
                         crate::platform::windows::title_area(),
                         cx,
                     ))
                 },
             )
-            .child(content)
-            .when(!self.message.is_empty(), |view| {
-                view.child(
-                    div()
-                        .absolute()
-                        .bottom_2()
-                        .left_3()
-                        .text_xs()
-                        .text_color(colors.alert_foreground)
-                        .child(self.message.clone()),
-                )
-            })
+            .child(div().flex_1().min_h_0().child(content))
+            .children(self.render_problems(colors, cx))
             .when_some(self.dialog.as_ref(), |view, dialog| {
                 view.child(list::modal(window, self.render_dialog(dialog, window, cx)))
             })
@@ -3079,6 +3396,63 @@ mod tests {
             "{label:?} in {tile:?}"
         );
         drop(view);
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn an_icon_that_was_not_saved_gives_way_to_the_stored_one(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        block_on(
+            folders::create(&runtime, "Clients".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let refuse = runtime.submit(|services| async move {
+            services
+                .executor
+                .execute(
+                    "CREATE TRIGGER refuse BEFORE UPDATE OF icon_json ON folders
+                     BEGIN SELECT RAISE(ABORT, 'refused'); END"
+                        .into(),
+                    vec![],
+                )
+                .await
+                .map_err(super::super::mutations::failure)
+        });
+        block_on(refuse.unwrap().receive()).unwrap();
+        let (view, cx) = cx.add_window_view(|_, cx| FoldersView::new(runtime.clone(), cx));
+        view.update_in(cx, |view, window, cx| {
+            let rows =
+                [serde_json::json!({"id": "f", "folder_path": "Clients", "icon_json": null})];
+            view.apply_library(folders::decode_library(&rows), cx);
+            view.select("Clients".into(), cx);
+            view.open_picker(window, cx);
+        });
+        let chosen = Glyph::Emoji("📦".into());
+        let picker = view.read_with(cx, |view, _| view.picker.as_ref().unwrap().0.clone());
+        let icon = chosen.clone();
+        picker.update(cx, |_, cx| {
+            cx.emit(IconPickerEvent::Changed { icon, close: true })
+        });
+        view.read_with(cx, |view, _| assert_eq!(view.icon("Clients"), chosen));
+        settle(
+            cx,
+            &runtime,
+            &view,
+            "the refused icon to be reported",
+            |view| !view.problems.is_empty(),
+        );
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.icon("Clients"), Glyph::folder_default());
+            assert_eq!(view.problems[0].reason, "Could not save the folder.");
+        });
         block_on(runtime.shutdown()).unwrap();
     }
 

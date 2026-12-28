@@ -9330,6 +9330,10 @@ msgstr "Занемарити {app}?"
 msgid "Images must be 8 MB or smaller."
 msgstr "Слике могу да имају највише 8 MB."
 
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Датотеке могу да имају највише 32 MB."
+
 msgid "Integration refreshed."
 msgstr "Интеграција је освежена."
 

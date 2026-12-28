@@ -6121,6 +6121,10 @@ msgstr "{app} neglegere?"
 msgid "Images must be 8 MB or smaller."
 msgstr "Imagines 8 MB non excedant."
 
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Fasciculi 32 MB non excedant."
+
 msgid "Integration refreshed."
 msgstr "Conexio renovata est."
 

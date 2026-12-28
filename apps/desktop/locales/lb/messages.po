@@ -6129,6 +6129,10 @@ msgstr "{app} ignoréieren?"
 msgid "Images must be 8 MB or smaller."
 msgstr "Biller däerfe maximal 8 MB grouss sinn."
 
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Fichiere däerfe maximal 32 MB grouss sinn."
+
 msgid "Integration refreshed."
 msgstr "D'Integratioun gouf aktualiséiert."
 
