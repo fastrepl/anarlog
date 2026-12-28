@@ -4604,6 +4604,203 @@ fn onboarding_steps_have_headings_and_named_actions() {
 }
 
 #[test]
+fn the_final_onboarding_step_is_usable_from_the_keyboard() {
+    use desktop_gpui::product::onboarding::{OnboardingPreview, State, Step};
+
+    let app = Harness::start();
+    app.app.update(|cx| {
+        cx.set_global(OnboardingPreview {
+            step: Some(Step::Final),
+            state: State::default(),
+        })
+    });
+    app.open(Route::Onboarding);
+    let press = |key: &'static str| {
+        app.key_press(key);
+        let tree = app.tree();
+        let node = tree.focused();
+        (node.role(), node.label().to_owned())
+    };
+    let button = |label: &str| (Role::Button, label.to_owned());
+    let in_view = || {
+        let bounds = app.tree().focused().raw().bounds().unwrap();
+        assert!(bounds.y0 >= 48. && bounds.y1 <= 150., "{bounds:?}");
+    };
+    let links = [
+        ("Discord", "https://anarlog.so/discord"),
+        ("GitHub", "https://github.com/fastrepl/anarlog"),
+        ("X", "https://x.com/anarlogapp"),
+    ];
+
+    resize(&app, 500., 150.);
+    assert_eq!(press("tab"), button("Mute"));
+    assert_eq!(press("space"), button("Unmute"));
+    assert_eq!(press("enter"), button("Mute"));
+    for (label, url) in links {
+        assert_eq!(press("tab"), (Role::Link, label.to_owned()));
+        in_view();
+        press("enter");
+        assert_eq!(app.platform.opened_urls.take(), [url]);
+    }
+    assert_eq!(press("tab"), button("Open Anarlog"));
+    in_view();
+    assert_eq!(press("tab"), button("Mute"));
+    assert_eq!(press("shift-tab"), button("Open Anarlog"));
+    assert_eq!(press("shift-tab"), (Role::Link, "X".to_owned()));
+    assert_eq!(press("ctrl-tab"), (Role::Link, "X".to_owned()));
+}
+
+struct Approvals;
+
+impl desktop_gpui::product::cloud::calls::CloudCalls for Approvals {
+    fn rpc(
+        &self,
+        _: &'static str,
+        _: serde_json::Value,
+    ) -> futures::future::BoxFuture<'static, desktop_runtime::Result<serde_json::Value>> {
+        unreachable!()
+    }
+
+    fn api(
+        &self,
+        _: reqwest::Method,
+        _: String,
+        _: Option<serde_json::Value>,
+    ) -> futures::future::BoxFuture<'static, desktop_runtime::Result<serde_json::Value>> {
+        unreachable!()
+    }
+
+    fn select(
+        &self,
+        _: &'static str,
+        _: Vec<(&'static str, String)>,
+    ) -> futures::future::BoxFuture<'static, desktop_runtime::Result<serde_json::Value>> {
+        unreachable!()
+    }
+
+    fn open_web(
+        &self,
+        _: &'static str,
+        _: Vec<(&'static str, String)>,
+        _: Option<&'static str>,
+    ) -> futures::future::BoxFuture<'static, desktop_runtime::Result<()>> {
+        unreachable!()
+    }
+
+    fn copy_text(
+        &self,
+        _: zeroize::Zeroizing<String>,
+    ) -> futures::future::BoxFuture<'static, desktop_runtime::Result<()>> {
+        unreachable!()
+    }
+
+    fn invitation_url(&self, _: &str, _: &str) -> desktop_runtime::Result<String> {
+        unreachable!()
+    }
+
+    fn devices(
+        &self,
+    ) -> futures::future::BoxFuture<'static, desktop_runtime::Result<serde_json::Value>> {
+        unreachable!()
+    }
+
+    fn sync_state(
+        &self,
+    ) -> futures::future::BoxFuture<
+        'static,
+        desktop_runtime::Result<desktop_gpui::product::cloud::calls::SyncState>,
+    > {
+        unreachable!()
+    }
+
+    fn sync(
+        &self,
+        _: desktop_gpui::product::cloud::calls::SyncCommand,
+    ) -> futures::future::BoxFuture<
+        'static,
+        desktop_runtime::Result<Option<zeroize::Zeroizing<String>>>,
+    > {
+        panic!("a key reached the approval dialog")
+    }
+
+    fn refresh_account(&self, _: &mut gpui::App) {}
+}
+
+#[test]
+fn a_dialog_over_onboarding_keeps_keys_from_the_controls_behind_it() {
+    use desktop_gpui::product::{
+        account::{self, Account, Claims, User},
+        cloud::{
+            calls::{AccountCloud, DeviceRequest},
+            device_approval_view,
+        },
+        onboarding::{OnboardingPreview, State, Step},
+    };
+
+    let app = Harness::start();
+    app.app.update(|cx| {
+        cx.set_global(OnboardingPreview {
+            step: Some(Step::Final),
+            state: State::default(),
+        });
+        cx.set_global(AccountCloud(std::sync::Arc::new(Approvals)));
+    });
+    app.open(Route::Onboarding);
+    let focused = || app.tree().focused().label().to_owned();
+    let ignores_keys = || {
+        let before = focused();
+        for key in ["tab", "shift-tab", "enter", "space"] {
+            app.key_press(key);
+            assert_eq!(focused(), before, "{key}");
+        }
+        assert!(app.platform.opened_urls.borrow().is_empty());
+    };
+
+    app.app.update(|cx| {
+        account::set(
+            Account {
+                user: Some(User {
+                    id: "synthetic".into(),
+                    email: None,
+                    created_at: None,
+                }),
+                claims: Some(Claims {
+                    subscription_status: Some("trialing".into()),
+                    trial_end: Some(account::now() + 10 * 86_400),
+                    ..Claims::default()
+                }),
+                workspaces: Some(Vec::new().into()),
+                ..Account::default()
+            },
+            cx,
+        )
+    });
+    app.until("the trial dialog", |tree| {
+        tree.root().items(Role::Dialog).first().map(|_| ())
+    });
+    ignores_keys();
+    app.click(gpui::point(gpui::px(5.), gpui::px(300.)));
+    assert!(app.tree().root().items(Role::Dialog).is_empty());
+    app.key_press("tab");
+    assert_eq!(focused(), "Mute");
+
+    app.app.update(|cx| {
+        device_approval_view::ask(
+            vec![DeviceRequest {
+                request_id: "synthetic".into(),
+                commitment: "synthetic".into(),
+                name: None,
+                platform: None,
+                created_at: None,
+            }],
+            cx,
+        )
+    });
+    app.settle();
+    ignores_keys();
+}
+
+#[test]
 fn calendar_names_its_navigation_days_and_events() {
     let app = Harness::start();
     app.open(Route::Calendar);

@@ -527,17 +527,28 @@ impl ProductPane {
         {
             return;
         }
-        let Some(providers) = self.ai_providers().cloned() else {
+        let providers = self.ai_providers().cloned();
+        if providers.is_none() && self.onboarding.is_none() {
             return;
-        };
-        providers.update(cx, |view, cx| view.leave_picker(window, cx));
+        }
+        if let Some(providers) = &providers {
+            providers.update(cx, |view, cx| view.leave_picker(window, cx));
+        }
         if modifiers.shift {
             window.focus_prev(cx);
         } else {
             window.focus_next(cx);
         }
-        if providers.read(cx).model_focus.is_focused(window) {
+        if let Some(providers) = providers
+            && providers.read(cx).model_focus.is_focused(window)
+        {
             self.reveal_model(&providers, cx);
+        }
+        if let Some(onboarding) = &self.onboarding {
+            onboarding.update(cx, |view, cx| {
+                view.reveal = window.focused(cx);
+                cx.notify();
+            });
         }
     }
 
