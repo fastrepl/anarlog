@@ -2651,6 +2651,119 @@ fn exports_show_attached_file_names_literally_without_their_location() {
 }
 
 #[test]
+fn exports_show_mentions_by_their_saved_label_only() {
+    fn plain(node: &Value) -> String {
+        let own = node["text"].as_str().unwrap_or_default().to_owned();
+        let children = node["content"].as_array().into_iter().flatten();
+        own + &children.map(plain).collect::<String>()
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let labels = [
+        "Maya Chen",
+        "@Sam",
+        "",
+        "R&D [Core](x) *Labs* _v2_ <b> `a` ~~b~~ \\ #1",
+        "1. Plan",
+        "# Plan",
+        "- Plan",
+        "预算 😀",
+    ];
+    let mention = |label: Value| {
+        json!({"type":"mention-@","attrs":{
+            "id":"private-id", "type":"human", "label":label, "email":"private@example.com"
+        }})
+    };
+    let mut blocks = Vec::new();
+    for label in labels {
+        let mut editor = crate::editor::model::EditorModel::new(
+            crate::editor::document::Document::parse(
+                r#"{"type":"doc","content":[{"type":"paragraph"}]}"#.into(),
+            )
+            .unwrap(),
+        );
+        editor.replace(1..1, " about it").unwrap();
+        editor.select(crate::editor::model::Selection::caret(1));
+        let attrs = mention(json!(label))["attrs"].as_object().unwrap().clone();
+        editor.insert_inline_atom("mention-@", attrs).unwrap();
+        let saved: Value =
+            serde_json::from_str(&editor.document.serialize_for_save().unwrap()).unwrap();
+        blocks.push(saved["content"][0].clone());
+    }
+    for mark in ["bold", "code"] {
+        let mut marked = mention(json!("a*b_c"));
+        marked["marks"] = json!([{"type": mark}]);
+        blocks.push(json!({"type":"paragraph","content":[
+            marked, {"type":"text","text":" about it"}
+        ]}));
+    }
+    blocks.push(json!({"type":"paragraph","content":[
+        {"type":"text","text":"about it"}, mention(json!("")), mention(json!(" last")), {"type":"text","text":" "}
+    ]}));
+    let shown: Vec<_> = labels
+        .into_iter()
+        .chain(["a*b_c", "a*b_c"])
+        .map(|label| format!("{label} about it").trim().to_owned())
+        .chain(["about it last".to_owned()])
+        .collect();
+    let body = |blocks: &[Value]| json!(json!({"type":"doc","content":blocks}).to_string());
+
+    let mut meeting = data::parse("md", "Mentions", "").unwrap().remove(0);
+    meeting.documents[0]["body_format"] = json!("prosemirror_json");
+    meeting.documents[0]["body"] = body(&blocks);
+    let mut summary = meeting.documents[0].clone();
+    summary["id"] = json!("summary");
+    summary["kind"] = json!("summary");
+    meeting.documents.push(summary);
+    let stored = meeting.documents.clone();
+    let options = |format, memo| ExportOptions {
+        format,
+        memo,
+        ..Default::default()
+    };
+
+    for format in [Format::Text, Format::Markdown, Format::Org, Format::Pdf] {
+        let path = root.path().join(format!("mentions.{}", format.extension()));
+        export::export(&meeting, &options(format, true), &path).unwrap();
+        if matches!(format, Format::Text | Format::Org) {
+            let output = fs::read_to_string(&path).unwrap();
+            for line in shown[..labels.len()].iter().chain(shown.last()) {
+                let found = output.lines().filter(|shown| shown.trim() == line).count();
+                assert_eq!(found, 2, "{format:?} {line}: {output}");
+            }
+            assert!(!output.contains("private"), "{output}");
+        } else {
+            let input = export::content(&meeting, &options(format, true), &mut Vec::new()).unwrap();
+            for output in [input.memo_md.unwrap(), input.enhanced_md] {
+                let rendered = anlg_tiptap::md_to_tiptap_json(&output).unwrap();
+                let lines: Vec<_> = rendered["content"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|block| plain(block).trim().to_owned())
+                    .collect();
+                assert_eq!(lines, shown, "{format:?}: {output}");
+                assert!(!output.contains("private"), "{output}");
+            }
+        }
+    }
+    assert_eq!(meeting.documents, stored);
+
+    for unsupported in [
+        mention(Value::Null),
+        json!({"type":"mention-#","attrs":{"label":"Tag"}}),
+    ] {
+        meeting.documents[0]["body"] = body(&[json!({"type":"paragraph","content":[unsupported]})]);
+        let path = root.path().join("unsupported.md");
+        assert!(export::export(&meeting, &options(Format::Markdown, true), &path).is_err());
+        assert!(!path.exists());
+        export::export(&meeting, &options(Format::Markdown, false), &path).unwrap();
+        assert!(fs::read_to_string(&path).unwrap().contains("Maya Chen"));
+        fs::remove_file(path).unwrap();
+    }
+}
+
+#[test]
 fn storage_move_checks_containment_tampering_and_rolls_back_pointer() {
     let root = tempfile::tempdir().unwrap();
     let source = root.path().join("source");

@@ -81,11 +81,7 @@ pub fn export(meeting: &CanonicalMeeting, options: &ExportOptions, path: &Path) 
                 anlg_export_core::export_pdf(temporary.path(), input).map_err(failure)?
             }
             format => {
-                let text = names
-                    .iter()
-                    .fold(render_text(&input, format), |text, (marker, name)| {
-                        text.replacen(marker, name, 1)
-                    });
+                let text = insert_names(render_text(&input, format), &names);
                 temporary.write_all(text.as_bytes()).map_err(failure)?;
             }
         }
@@ -122,9 +118,14 @@ pub fn content(
             Some("markdown") => body.trim().to_owned(),
             Some("prosemirror_json") => {
                 let mut value: Value = serde_json::from_str(body).map_err(failure)?;
-                replace_attachments_with_names(&mut value, options.format, names);
+                replace_embeds_with_names(&mut value, options.format, names);
                 ensure_renderable(&value)?;
-                anlg_tiptap::tiptap_json_to_md(&value).map_err(failure)?
+                let markdown = anlg_tiptap::tiptap_json_to_md(&value).map_err(failure)?;
+                if matches!(options.format, Format::Text | Format::Org) {
+                    markdown
+                } else {
+                    insert_names(markdown, &std::mem::take(names))
+                }
             }
             _ => {
                 return Err(failure(
@@ -196,11 +197,13 @@ pub fn content(
     })
 }
 
-fn replace_attachments_with_names(
-    node: &mut Value,
-    format: Format,
-    names: &mut Vec<(String, String)>,
-) {
+fn insert_names(text: String, names: &[(String, String)]) -> String {
+    names
+        .iter()
+        .fold(text, |text, (marker, name)| text.replacen(marker, name, 1))
+}
+
+fn replace_embeds_with_names(node: &mut Value, format: Format, names: &mut Vec<(String, String)>) {
     if node["type"] == "fileAttachment" {
         let name = node["attrs"]["name"]
             .as_str()
@@ -219,11 +222,62 @@ fn replace_attachments_with_names(
             json!({"type": "text", "text": name, "marks": [{"type": "code"}]})
         };
         *node = json!({"type": "paragraph", "content": [text]});
+    } else if node["type"] == "mention-@"
+        && node["content"].as_array().is_none_or(Vec::is_empty)
+        && let Some(label) = node["attrs"]["label"].as_str()
+    {
+        let label = label.replace(char::is_control, " ");
+        let mut marks = node["marks"].as_array().cloned().unwrap_or_default();
+        if label.trim().is_empty() {
+            marks.clear();
+        }
+        let plain = matches!(format, Format::Text | Format::Org);
+        let text = if !plain && marks.iter().any(|mark| mark["type"] == "code") {
+            label
+        } else {
+            let marker = uuid::Uuid::new_v4().simple().to_string();
+            let name = if plain {
+                label
+            } else {
+                escape_markdown(&label)
+            };
+            names.push((marker.clone(), name));
+            marker
+        };
+        *node = json!({"type": "text", "text": text, "marks": marks});
     } else if let Some(children) = node.get_mut("content").and_then(Value::as_array_mut) {
+        if let [.., mention, space] = children.as_slice()
+            && mention["type"] == "mention-@"
+            && space["text"]
+                .as_str()
+                .is_some_and(|text| text.trim().is_empty())
+        {
+            children.pop();
+        }
         for child in children {
-            replace_attachments_with_names(child, format, names);
+            replace_embeds_with_names(child, format, names);
         }
     }
+}
+
+fn escape_markdown(text: &str) -> String {
+    let digits = text.bytes().take_while(u8::is_ascii_digit).count();
+    let mut escaped = String::with_capacity(text.len());
+    for (index, ch) in text.char_indices() {
+        let starts_block = (index == 0 && "#+-=>(".contains(ch))
+            || (index > 0
+                && index == digits
+                && ".)".contains(ch)
+                && text[index + 1..]
+                    .chars()
+                    .next()
+                    .is_none_or(char::is_whitespace));
+        if starts_block || "\\`*_[]<&~".contains(ch) {
+            escaped.push('\\');
+        }
+        escaped.push(ch);
+    }
+    escaped
 }
 
 fn ensure_renderable(value: &Value) -> Result<()> {
