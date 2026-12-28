@@ -2619,8 +2619,13 @@ impl Render for FoldersView {
             }));
         }
         let colors = theme(window);
+        let leaving = self.route.is_some()
+            && self
+                .editor
+                .as_ref()
+                .is_some_and(|editor| editor.id != self.route);
         for problem in &mut self.problems {
-            problem.seen = true;
+            problem.seen |= !leaving;
         }
         let content = match &self.editor {
             Some(editor) => self.render_editor(editor, window, cx),
@@ -3413,6 +3418,54 @@ mod tests {
         );
         drop(view);
         block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_name_refused_while_another_folder_opens_is_still_reported_there(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        block_on(runtime.shutdown()).unwrap();
+        let library = || {
+            folders::decode_library(&["Archive", "Clients"].map(
+                |path| serde_json::json!({"id": path, "folder_path": path, "icon_json": null}),
+            ))
+        };
+        let refused = |view: &FoldersView| {
+            view.problems
+                .iter()
+                .filter(|problem| problem.action == Action::Rename)
+                .filter_map(|problem| problem.folder.as_deref().map(str::to_owned))
+                .collect::<Vec<_>>()
+        };
+        let (view, cx) = cx.add_window_view(|_, cx| FoldersView::new(runtime.clone(), cx));
+        view.update(cx, |view, cx| {
+            view.apply_library(library(), cx);
+            view.select("Clients".into(), cx);
+            let name = view.editor.as_ref().unwrap().name.clone();
+            name.update(cx, |input, cx| input.set_text("Archive".into(), cx));
+            view.set_route(Some("Archive".into()), cx);
+        });
+        cx.run_until_parked();
+        view.update(cx, |view, cx| {
+            assert_eq!(&*view.editor.as_ref().unwrap().path, "Clients");
+            assert_eq!(refused(view), ["Clients"]);
+            view.apply_library(library(), cx);
+            assert_eq!(&*view.editor.as_ref().unwrap().path, "Archive");
+            assert_eq!(refused(view), ["Clients"]);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        view.update(cx, |view, cx| {
+            view.set_route(Some("Clients".into()), cx);
+            view.apply_library(library(), cx);
+            assert!(refused(view).is_empty());
+        });
     }
 
     #[gpui::test]
