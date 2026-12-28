@@ -3276,6 +3276,277 @@ fn open_research_settings(app: &Harness) {
 }
 
 #[test]
+fn folder_settings_are_used_from_the_keyboard() {
+    let app = Harness::start();
+    let press = |keys: &[&'static str]| {
+        for key in keys {
+            app.key_press(key);
+        }
+        let tree = app.tree();
+        let node = tree.focused();
+        (node.role(), node.label().to_owned())
+    };
+    let stored = |sql: &'static str| {
+        let reply = app.runtime.submit(move |services| async move {
+            services
+                .executor
+                .execute(sql.into(), vec![])
+                .await
+                .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))
+        });
+        futures::executor::block_on(reply.unwrap().receive()).unwrap()
+    };
+    let context = || {
+        stored("SELECT instructions FROM folders WHERE id = 'f-research'")[0]["instructions"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let button = |label: &str| (Role::Button, label.to_owned());
+    let menu = (Role::Menu, "More".to_owned());
+    let route = Route::Folder("f-research".into());
+
+    app.open(route.clone());
+    assert_eq!(press(&["tab"]), button("Share"));
+    assert_eq!(press(&["tab"]), button("More"));
+    assert_eq!(press(&["tab"]).0, Role::MultilineTextInput);
+    let before = context();
+    app.keys(&["secondary-a", "a", "enter", "b"]);
+    assert_eq!(press(&["ctrl-tab"]).0, Role::MultilineTextInput);
+    app.compose(Some("\u{314e}"));
+    assert_eq!(
+        press(&["tab"]).0,
+        Role::MultilineTextInput,
+        "Tab belongs to the input method"
+    );
+    app.compose(None);
+    assert_eq!(context(), before);
+    assert_eq!(press(&["tab"]), button("Add file"));
+    app.until("the saved context", |_| {
+        (context() == "a\nb\u{314e}").then_some(())
+    });
+    assert_eq!(press(&["shift-tab"]).0, Role::MultilineTextInput);
+    press(&["tab"]);
+
+    let files = || {
+        stored(
+            "SELECT filename FROM folder_attachments WHERE folder_path = 'Research' AND deleted_at IS NULL",
+        )
+    };
+    let had = files().len();
+    assert_eq!(press(&["enter"]), button("Add file"));
+    assert_eq!(app.platform.file_prompts.get(), 1);
+    assert_eq!(files().len(), had, "a cancelled dialog adds nothing");
+    let picked = tempfile::tempdir().unwrap();
+    let file = picked.path().join("keyboard-brief.md");
+    std::fs::write(&file, "synthetic").unwrap();
+    *app.platform.picked_files.borrow_mut() = Some(vec![file]);
+    assert_eq!(press(&["space"]), button("Add file"));
+    assert_eq!(app.platform.file_prompts.get(), 2);
+    app.until("the added file", |_| {
+        let files = files();
+        (files.len() == had + 1
+            && files
+                .iter()
+                .any(|file| file["filename"] == "keyboard-brief.md"))
+        .then_some(())
+    });
+
+    assert_eq!(press(&["shift-tab", "shift-tab"]), button("More"));
+    assert_eq!(press(&["enter"]), menu);
+    assert_eq!(press(&["enter"]), menu, "nothing is preselected");
+    assert_eq!(press(&["down"]), (Role::MenuItem, "New note".into()));
+    assert_eq!(press(&["down"]), (Role::MenuItem, "Delete".into()));
+    assert_eq!(press(&["down"]), (Role::MenuItem, "New note".into()));
+    assert_eq!(press(&["escape"]), button("More"));
+    assert!(app.tree().try_find(Role::Menu, "More").is_none());
+    assert_eq!(current_route(&app), route);
+    assert_eq!(press(&["space", "shift-tab"]), button("Share"));
+    assert!(app.tree().try_find(Role::Menu, "More").is_none());
+
+    press(&["tab"]);
+    let mut announced = std::collections::HashSet::new();
+    for cancel in [&["escape"][..], &["tab", "enter"]] {
+        assert_eq!(press(&["enter"]), menu);
+        let opened = app.tree().focus;
+        assert_eq!(press(&["up"]), (Role::MenuItem, "Delete".into()));
+        for id in [opened, app.tree().focus] {
+            assert!(
+                announced.insert(id),
+                "Orca stays silent on a menu that returns under its old ID"
+            );
+        }
+        assert_eq!(
+            press(&["enter", "enter", "space"]),
+            (Role::Dialog, "Delete folder".into()),
+            "opening it chooses nothing"
+        );
+        assert_eq!(press(cancel), button("More"));
+        assert!(app.tree().root().items(Role::Dialog).is_empty());
+        assert_eq!(current_route(&app), route);
+    }
+    assert_eq!(
+        stored("SELECT id FROM folders WHERE id = 'f-research' AND deleted_at IS NULL").len(),
+        1
+    );
+
+    assert_eq!(press(&["enter"]), menu);
+    press(&["down", "enter"]);
+    assert!(matches!(current_route(&app), Route::Session(_)));
+}
+
+#[test]
+fn an_abandoned_folder_composition_neither_blocks_tab_nor_loses_text() {
+    let app = Harness::start();
+    let press = |keys: &[&'static str]| {
+        for key in keys {
+            app.key_press(key);
+        }
+        let tree = app.tree();
+        (tree.focused().role(), tree.focused().label().to_owned())
+    };
+    let context = || {
+        let tree = app.tree();
+        let field = tree
+            .root()
+            .items(Role::MultilineTextInput)
+            .into_iter()
+            .find(|field| field.raw().placeholder() == Some("Add context for this folder"))
+            .unwrap();
+        (
+            center(field.raw().bounds().unwrap()),
+            field.value().unwrap_or_default().to_owned(),
+        )
+    };
+    let click = |role, label: &str| {
+        app.click(center(app.tree().find(role, label).raw().bounds().unwrap()));
+    };
+    let button = |label: &str| (Role::Button, label.to_owned());
+
+    app.open(Route::Folders);
+    open_research_settings(&app);
+    app.click(context().0);
+    app.keys(&["secondary-a", "a"]);
+    let mut text = "a".to_owned();
+    for away in ["Share", "More", "Add file", "Research"] {
+        app.click(context().0);
+        app.keys(&["secondary-a", "right"]);
+        app.compose(Some("\u{314e}"));
+        text.push('\u{314e}');
+        click(Role::Button, away);
+        if matches!(away, "Share" | "More") {
+            app.key_press("escape");
+        }
+        assert_eq!(context().1, text, "{away}");
+        for (from, key, to) in [
+            ("Share", "tab", button("More")),
+            ("More", "shift-tab", button("Share")),
+            (
+                "Add file",
+                "shift-tab",
+                (Role::MultilineTextInput, String::new()),
+            ),
+        ] {
+            app.focus(app.tree().find(Role::Button, from).id);
+            assert_eq!(press(&[key]), to, "{away}");
+        }
+        app.keys(&["secondary-a", "right", "b", "left", "right", "backspace"]);
+        assert_eq!(context().1, text, "editing keys work after {away}");
+        app.compose(Some("\u{314f}"));
+        text.push('\u{314f}');
+        assert_eq!(context().1, text, "the next composition keeps {away}'s");
+        app.compose(None);
+        press(&["tab"]);
+    }
+
+    click(Role::TextInput, "Search folders...");
+    app.compose(Some("r"));
+    click(Role::Button, "Add file");
+    assert_eq!(press(&["shift-tab"]).0, Role::MultilineTextInput);
+    assert_eq!(press(&["shift-tab"]), button("More"));
+}
+
+#[test]
+fn folder_context_is_saved_only_when_left_and_kept_when_saving_fails() {
+    let app = Harness::start();
+    let run = |sql: &'static str| {
+        let reply = app.runtime.submit(move |services| async move {
+            sqlx::raw_sql(sql)
+                .execute(services.db.pool())
+                .await
+                .map(|_| ())
+                .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))
+        });
+        futures::executor::block_on(reply.unwrap().receive()).unwrap();
+    };
+    let stored = || {
+        let reply = app.runtime.submit(|services| async move {
+            services
+                .executor
+                .execute(
+                    "SELECT instructions FROM folders WHERE id = 'f-research'".into(),
+                    vec![],
+                )
+                .await
+                .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))
+        });
+        let rows = futures::executor::block_on(reply.unwrap().receive()).unwrap();
+        rows[0]["instructions"].as_str().unwrap().to_owned()
+    };
+    app.open(Route::Folder("f-research".into()));
+    let before = stored();
+    app.keys(&["tab", "tab", "tab"]);
+    let field = app.tree().focus;
+    app.focus(app.tree().find(Role::Button, "Share").id);
+    app.set_value(field, "dictated");
+    app.keys(&["tab", "shift-tab"]);
+    assert_eq!(stored(), before, "Tab between other controls saves nothing");
+
+    run(
+        "CREATE TRIGGER refuse_context BEFORE UPDATE OF instructions ON folders
+         BEGIN SELECT RAISE(ABORT, 'refused'); END",
+    );
+    app.keys(&["tab", "tab", "tab"]);
+    assert_eq!(app.tree().focused().label(), "Add file");
+    let (release, held) = futures::channel::oneshot::channel::<()>();
+    let hold = app.runtime.submit(|_| async move {
+        held.await.ok();
+        Ok(())
+    });
+    app.keys(&["shift-tab", "a", "tab", "shift-tab", "b", "tab"]);
+    release.send(()).unwrap();
+    futures::executor::block_on(hold.unwrap().receive()).unwrap();
+    app.settle();
+    assert_eq!(stored(), before);
+    run("DROP TRIGGER refuse_context");
+    app.keys(&["shift-tab", "backspace"]);
+    app.open(Route::Home);
+    app.until("the context saved on leaving", |_| {
+        (stored() == "dictateda").then_some(())
+    });
+}
+
+#[test]
+fn tabbing_to_a_folder_setting_scrolls_it_into_view() {
+    let app = Harness::start();
+    app.open(Route::Folder("f-research".into()));
+    resize(&app, 820., 260.);
+    app.keys(&["tab", "tab"]);
+    for (key, role) in [
+        ("tab", Role::MultilineTextInput),
+        ("tab", Role::Button),
+        ("shift-tab", Role::MultilineTextInput),
+    ] {
+        app.key_press(key);
+        let tree = app.tree();
+        let bounds = tree.focused().raw().bounds().unwrap();
+        let header = tree.find(Role::Button, "More").raw().bounds().unwrap();
+        assert_eq!(tree.focused().role(), role);
+        assert!(bounds.y0 >= header.y1 && bounds.y1 <= 260., "{bounds:?}");
+    }
+}
+
+#[test]
 fn the_blank_folder_header_is_title_bar_space_and_leaves_rename_to_the_name() {
     let app = Harness::start();
     app.open(Route::Folders);
