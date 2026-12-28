@@ -1046,6 +1046,7 @@ fn document_watch_delivers_revisions_and_unsubscribes_under_backpressure() {
     let cancel = CancellationToken::new();
     let worker_cancel = cancel.clone();
     let worker_runtime = runtime.clone();
+    let executor = gpui::TestAppContext::single().executor();
     let (sender, mut receiver) = futures::channel::mpsc::channel(0);
     let document = session.note.as_ref().unwrap().id.clone();
     let watcher = std::thread::spawn(move || {
@@ -1053,6 +1054,8 @@ fn document_watch_delivers_revisions_and_unsubscribes_under_backpressure() {
             worker_runtime,
             document,
             worker_cancel,
+            Default::default(),
+            executor,
             sender,
         ));
     });

@@ -754,6 +754,20 @@ async fn opening_a_locked_database_does_not_wait_for_the_lock() {
 }
 
 #[tokio::test]
+async fn closing_an_unused_plain_connection_does_not_wait_for_the_lock() {
+    let _cloudsync = Db::connect_memory().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.db");
+    let owner = Db::connect_local_plain(&path).await.unwrap();
+    let _lock = owner.pool().begin_with("BEGIN EXCLUSIVE").await.unwrap();
+    let unused = Db::connect_local_plain(&path).await.unwrap();
+
+    tokio::time::timeout(std::time::Duration::from_secs(1), unused.pool().close())
+        .await
+        .expect("closing should not wait for a lock it does not need");
+}
+
+#[tokio::test]
 async fn emits_table_changes_for_local_writes() {
     let db = Db::connect_memory_plain().await.unwrap();
     let notifier = db.change_notifier();
