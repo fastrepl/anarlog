@@ -18,7 +18,7 @@ use crate::{
     meeting::{
         ai_view::AiViewServices,
         model::failure,
-        tools::{Approvals, EditTarget},
+        tools::{Approvals, Decision, EditTarget},
     },
     ui::theme::{MEDIUM, monospace_font, radius, theme},
 };
@@ -44,26 +44,36 @@ pub fn decide(
     cx: &mut App,
 ) -> Task<Result<Option<proposals::Applied>>> {
     let approvals = approvals(cx);
-    if approvals
-        .as_ref()
-        .is_some_and(|approvals| approvals.is_claimed(&id))
-    {
-        return Task::ready(Err(failure("This edit is already being applied.")));
+    if let Some(approvals) = &approvals {
+        if approvals.is_claimed(&id) {
+            return Task::ready(Err(failure("This edit is no longer pending.")));
+        }
+        if approved && approvals.get(&id).is_some_and(|edit| edit.direct) {
+            return Task::ready(Err(failure("This edit is already being applied.")));
+        }
     }
-    let stored = approvals
+    let claimed = approvals.and_then(|approvals| Some((approvals.claim(&id)?, approvals)));
+    let stored = claimed
         .as_ref()
-        .and_then(|approvals| approvals.get(&id))
-        .is_none_or(|edit| edit.target != EditTarget::Changes);
+        .is_none_or(|(edit, _)| edit.target != EditTarget::Changes && !edit.direct);
     cx.spawn(async move |cx| {
-        let mut applied = None;
-        if stored && approved {
-            applied = proposals::apply(&runtime, id.clone()).await?;
-        } else if stored {
-            proposals::decline(&runtime, id.clone()).await?;
+        let decided = if !stored {
+            Ok(None)
+        } else if approved {
+            proposals::apply(&runtime, id.clone()).await
+        } else {
+            proposals::decline(&runtime, id.clone())
+                .await
+                .map(|()| None)
+        };
+        if let Some((_, approvals)) = claimed {
+            match (&decided, approved) {
+                (Ok(_), true) => approvals.settle(&id, Decision::Approved),
+                (Ok(_), false) => approvals.settle(&id, Decision::Declined),
+                (Err(_), _) => approvals.release(&id),
+            };
         }
-        if let Some(approvals) = approvals {
-            approvals.resolve(&id, approved);
-        }
+        let applied = decided?;
         cx.update(|cx| {
             bump(cx);
             let _ = workspace.update(cx, |workspace, cx| {
@@ -187,7 +197,7 @@ impl EditReview {
         .detach();
     }
 
-    fn review(&mut self, approved: bool, cx: &mut Context<Self>) {
+    pub(crate) fn review(&mut self, approved: bool, cx: &mut Context<Self>) {
         if self.busy {
             return;
         }
@@ -201,12 +211,14 @@ impl EditReview {
         );
         cx.spawn(async move |this, cx| {
             if let Err(error) = task.await {
-                let _ = this.update(cx, |this, cx| {
-                    this.busy = false;
+                cx.update(|cx| {
                     crate::application::toasts::localized_error(
                         crate::i18n::service_error(&error, cx),
                         cx,
-                    );
+                    )
+                });
+                let _ = this.update(cx, |this, cx| {
+                    this.busy = false;
                     cx.notify();
                 });
             }

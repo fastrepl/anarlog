@@ -4656,7 +4656,7 @@ fn teams_and_sync(
 type Point = (f32, f32);
 
 const TEAMS_CLICKS: [(&str, f32, Point, Option<Point>); 6] = [
-    ("invite", 0., (826., 413.), None),
+    ("invite", 0., (826., 391.), None),
     ("role-menu", 453., (725., 118.), None),
     ("transfer", 453., (725., 118.), Some((725., 158.))),
     ("member-menu", 453., (853., 118.), None),

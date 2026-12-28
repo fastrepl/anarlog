@@ -1,6 +1,6 @@
 use std::sync::{
     Mutex,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
     mpsc,
 };
 
@@ -17,6 +17,25 @@ use crate::{
     },
     ui::a11y::TestA11yWindow,
 };
+
+struct FinishFails(AtomicUsize);
+
+impl ProductServices for FinishFails {
+    fn load(&self, _: Surface, _: Request) -> BoxFuture<'static, Result<Panel>> {
+        Box::pin(async { Err(ServiceError::Busy) })
+    }
+
+    fn perform(
+        &self,
+        _: Surface,
+        _: Request,
+        mutation: Mutation,
+    ) -> BoxFuture<'static, Result<Outcome>> {
+        assert_eq!(mutation.operation.action, Action::CompleteOnboarding);
+        self.0.fetch_add(1, Ordering::Relaxed);
+        Box::pin(async { Err(ServiceError::Busy) })
+    }
+}
 
 struct Permissions {
     grants: Mutex<HashSet<Permission>>,
@@ -325,6 +344,58 @@ fn a_long_community_line_wraps_instead_of_leaving_the_window() {
             .height()
     };
     assert!(height(300.) > height(500.));
+
+    futures::executor::block_on(runtime.shutdown()).unwrap();
+}
+
+#[test]
+fn enter_on_open_anarlog_submits_once_and_keeps_focus_to_retry_a_failure() {
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("library.sqlite"),
+    })
+    .unwrap();
+    futures::executor::block_on(ready.receive()).unwrap();
+    let window = permissions_window(&runtime, 500., 500.);
+    let services = Arc::new(FinishFails(AtomicUsize::new(0)));
+    window.update_view(|view, window, cx| {
+        view.services = services.clone();
+        view.current = Step::Final;
+        view.live = true;
+        view.finish_focus.focus(window, cx);
+    });
+    let enter = gpui::Keystroke::parse("enter").unwrap();
+    let press_twice = || {
+        window.draw_tree();
+        window.app.update(|cx| {
+            use gpui::AppContext as _;
+            cx.update_window(window.window.into(), |_, window, cx| {
+                for _ in 0..2 {
+                    let keystroke = enter.clone();
+                    window.dispatch_event(
+                        gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                            keystroke: keystroke.clone(),
+                            is_held: false,
+                            prefer_character_input: false,
+                        }),
+                        cx,
+                    );
+                    window.dispatch_event(
+                        gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }),
+                        cx,
+                    );
+                }
+            })
+            .unwrap()
+        });
+        window.platform.dispatcher.run_until_parked();
+    };
+    for submitted in 1..=2 {
+        press_twice();
+        assert_eq!(services.0.load(Ordering::Relaxed), submitted);
+        assert!(window.update_view(|view, _, _| view.state.finish_failed));
+        assert_eq!(window.draw_tree().focused().label(), "Open Anarlog");
+    }
 
     futures::executor::block_on(runtime.shutdown()).unwrap();
 }

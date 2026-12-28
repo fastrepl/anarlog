@@ -9272,6 +9272,14 @@ msgstr "Не можеше да се ажурира стандардниот ша
 msgid "Could not update templates: {error}"
 msgstr "Не можеше да се ажурираат шаблоните: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "Не можеше да се вчитаат најновите податоци за белешката. Отворете ја белешкава повторно за да се обидете пак."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Не можеше да се освежи списокот со белешки. Можеби не е ажуриран."
+
 msgid "Did your meeting end?"
 msgstr "Дали заврши состанокот?"
 

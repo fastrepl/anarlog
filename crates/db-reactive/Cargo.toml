@@ -21,5 +21,6 @@ anlg-db-migrate = { workspace = true }
 anlg-e2ee = { workspace = true }
 
 anyhow = { workspace = true }
+libsqlite3-sys = "0.35"
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "time"] }

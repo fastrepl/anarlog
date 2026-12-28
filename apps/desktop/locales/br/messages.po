@@ -9406,6 +9406,14 @@ msgstr "N'eus ket bet gallet gwarediñ ar patrom: {error}"
 msgid "Could not update templates: {error}"
 msgstr "N'eus ket bet gallet hizivaat ar patromoù: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "N'eus ket bet gallet kargañ munudoù diwezhañ an notenn. Addigorit an notenn-mañ evit esaeañ adarre."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "N'eus ket bet gallet freskaat roll an notennoù. Marteze n'emañ ket hizivaet."
+
 msgid "Note deleted, but its shared link could not be removed."
 msgstr "Diverket eo an notenn, met n'eus ket bet gallet dilemel hec'h ere rannet."
 

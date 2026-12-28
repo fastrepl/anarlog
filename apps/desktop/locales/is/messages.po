@@ -7526,6 +7526,14 @@ msgstr "Ekki tókst að uppfæra deilt hljóð."
 msgid "Could not update templates: {error}"
 msgstr "Ekki tókst að uppfæra sniðmát: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "Ekki tókst að sækja nýjustu upplýsingar um glósuna. Opnaðu glósuna aftur til að reyna á ný."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Ekki tókst að endurnýja glósulistann. Hann gæti verið úreltur."
+
 #. Placeholders hold raw paths, OS errors, provider text, ids or counts inserted verbatim; {status} is digits.
 msgid "Could not update the user PATH: {error}"
 msgstr "Ekki tókst að uppfæra PATH-breytu notandans: {error}"

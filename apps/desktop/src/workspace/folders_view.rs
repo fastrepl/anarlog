@@ -130,6 +130,10 @@ impl FoldersView {
                 input.set_label(search_placeholder);
                 cx.notify();
             });
+            if let Some(Dialog::Create { input, .. }) = &this.dialog {
+                let name_label = crate::i18n::t("Folder name", cx);
+                input.update(cx, |input, _| input.set_label(name_label));
+            }
             if let Some(editor) = &this.editor {
                 let name_placeholder = crate::i18n::t("Folder name", cx);
                 let instructions_placeholder = crate::i18n::t("Add context for this folder", cx);
@@ -813,7 +817,9 @@ impl FoldersView {
     }
 
     fn open_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let input = cx.new(|cx| TextInput::new("", cx).inline());
+        let label = crate::i18n::t("Folder name", cx);
+        let input = cx.new(|cx| TextInput::new("", cx).inline().label(label));
+        input.focus_handle(cx).tab_stop(true);
         let subscription =
             cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
                 InputEvent::Submitted => this.submit_create(window, cx),
@@ -828,6 +834,8 @@ impl FoldersView {
         input.focus_handle(cx).focus(window, cx);
         self._subscriptions.truncate(1);
         self._subscriptions.push(subscription);
+        self.return_focus = Some(self.create_focus.clone());
+        self.dialog_focus = cx.focus_handle();
         self.dialog = Some(Dialog::Create { input, error: None });
         cx.notify();
     }
@@ -868,7 +876,7 @@ impl FoldersView {
         .detach();
     }
 
-    fn confirm_delete(&mut self, cx: &mut Context<Self>) {
+    fn confirm_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Dialog::Delete(path)) = &self.dialog else {
             return;
         };
@@ -883,11 +891,11 @@ impl FoldersView {
             .map(|editor| editor.generation);
         self.busy = true;
         let reply = folders::delete(&self.runtime, path.clone(), capture(cx));
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let result = async { reply?.receive().await }.await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 this.busy = false;
-                this.dialog = None;
+                this.dismiss_dialog(window, cx);
                 match result {
                     Ok(()) => {
                         this.expanded
@@ -917,11 +925,42 @@ impl FoldersView {
         }
     }
 
+    fn dialog_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let modifiers = event.keystroke.modifiers;
+        match (event.keystroke.key.as_str(), &self.dialog) {
+            ("escape", _) => self.close_dialog(window, cx),
+            ("tab", Some(dialog))
+                if !modifiers.control
+                    && !modifiers.alt
+                    && !modifiers.platform
+                    && !modifiers.function
+                    && !matches!(dialog, Dialog::Create { input, .. } if input.read(cx).buffer.marked.is_some()) =>
+            {
+                loop {
+                    step_focus(event, window, cx);
+                    if self.dialog_focus.contains_focused(window, cx) {
+                        break;
+                    }
+                }
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
     fn dismiss_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.creating() && self.dialog_focus.contains_focused(window, cx) {
-            self.create_focus.focus(window, cx);
+        if self.dialog_focus.contains_focused(window, cx)
+            && let Some(focus) = self.return_focus.take()
+        {
+            focus.focus(window, cx);
         }
         self.dialog = None;
+    }
+
+    fn focus_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.return_focus = window.focused(cx);
+        self.dialog_focus = cx.focus_handle();
+        self.dialog_focus.focus(window, cx);
     }
 
     fn set_expanded(&mut self, path: Arc<str>, expanded: bool, cx: &mut Context<Self>) {
@@ -970,7 +1009,7 @@ impl FoldersView {
         self.dismiss_folder_menu(window, cx);
         self.choose_folder_action(path, index, in_nav, cx);
         if self.dialog.is_some() {
-            self.dialog_focus.focus(window, cx);
+            self.focus_dialog(window, cx);
         }
     }
 
@@ -1595,11 +1634,12 @@ impl FoldersView {
                                                             colors,
                                                         )
                                                         .on_click(cx.listener(
-                                                            move |this, _, _, cx| {
+                                                            move |this, _, window, cx| {
                                                                 this.actions_open = false;
                                                                 this.dialog = Some(Dialog::Delete(
                                                                     path.clone(),
                                                                 ));
+                                                                this.focus_dialog(window, cx);
                                                                 cx.notify();
                                                             },
                                                         )),
@@ -1802,11 +1842,17 @@ impl FoldersView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = theme(window);
-        let (title, body, confirm): (&str, AnyElement, &str) = match dialog {
+        let warning = crate::i18n::t_resolved(
+            "Notes stay in All notes. Materials in this folder will be deleted.",
+            cx,
+        );
+        let (title, body, confirm) = match dialog {
             Dialog::Create { input, error } => (
-                crate::i18n::t("New folder", cx),
+                crate::i18n::t_resolved("New folder", cx),
                 div()
-                    .child(
+                    .child(crate::i18n::locale_scope(
+                        "folder-name-locale",
+                        crate::i18n::t_resolved("Folder name", cx).locale,
                         div()
                             .h(px(36.))
                             .px_3()
@@ -1822,7 +1868,7 @@ impl FoldersView {
                             .shadow_xs()
                             .text_sm()
                             .child(input.clone()),
-                    )
+                    ))
                     .when_some(*error, |view, error| {
                         view.child(
                             div()
@@ -1834,33 +1880,30 @@ impl FoldersView {
                         )
                     })
                     .into_any_element(),
-                crate::i18n::t("Create", cx),
+                crate::i18n::t_resolved("Create", cx),
             ),
             Dialog::Delete(_) => (
-                crate::i18n::t("Delete folder", cx),
+                crate::i18n::t_resolved("Delete folder", cx),
                 div()
+                    .id("delete-folder-warning")
+                    .a11y_text(warning.text)
+                    .a11y_language(warning.locale)
                     .w_full()
                     .text_center()
                     .text_size(px(13.))
                     .line_height(px(17.7))
-                    .child(crate::i18n::t(
-                        "Notes stay in All notes. Materials in this folder will be deleted.",
-                        cx,
-                    ))
+                    .child(warning.text)
                     .into_any_element(),
-                crate::i18n::t("Delete folder", cx),
+                crate::i18n::t_resolved("Delete folder", cx),
             ),
         };
+        let cancel = crate::i18n::t_resolved("Cancel", cx);
         let destructive = matches!(dialog, Dialog::Delete(_));
         let mut body = Some(body);
-        list::glass_dialog(colors)
+        let view = list::glass_dialog(colors)
+            .a11y_dialog(title.text)
             .track_focus(&self.dialog_focus)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" {
-                    this.close_dialog(window, cx);
-                    cx.stop_propagation();
-                }
-            }))
+            .on_key_down(cx.listener(Self::dialog_key))
             .on_mouse_down_out(cx.listener(|this, _, window, cx| this.close_dialog(window, cx)))
             .child(
                 div()
@@ -1873,7 +1916,7 @@ impl FoldersView {
                             .text_size(px(13.))
                             .line_height(px(20.))
                             .font(crate::ui::theme::heading_font())
-                            .child(title),
+                            .child(title.text),
                     )
                     .when(destructive, |header| header.children(body.take())),
             )
@@ -1884,27 +1927,28 @@ impl FoldersView {
                     .grid_cols(2)
                     .gap_2()
                     .child(
-                        list::dialog_button(
-                            "dialog-cancel",
-                            crate::i18n::t("Cancel", cx),
-                            false,
-                            colors,
-                        )
-                        .on_click(cx.listener(|this, _, window, cx| this.close_dialog(window, cx))),
+                        list::dialog_button("dialog-cancel", cancel.text, false, colors)
+                            .a11y_language(cancel.locale)
+                            .tab_index(0)
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.close_dialog(window, cx)),
+                            ),
                     )
                     .child(
-                        list::dialog_button("dialog-confirm", confirm, destructive, colors)
+                        list::dialog_button("dialog-confirm", confirm.text, destructive, colors)
+                            .a11y_language(confirm.locale)
+                            .tab_index(0)
                             .when(self.busy, |button| button.opacity(0.5))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 if matches!(this.dialog, Some(Dialog::Create { .. })) {
                                     this.submit_create(window, cx)
                                 } else {
-                                    this.confirm_delete(cx)
+                                    this.confirm_delete(window, cx)
                                 }
                             })),
                     ),
-            )
-            .into_any_element()
+            );
+        crate::i18n::locale_scope(&self.dialog_focus, title.locale, view).into_any_element()
     }
 }
 
