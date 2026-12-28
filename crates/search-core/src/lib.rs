@@ -85,6 +85,7 @@ pub struct SearchOptions {
     pub snippets: Option<bool>,
     pub snippet_max_chars: Option<usize>,
     pub phrase_slop: Option<u32>,
+    pub titles_only: Option<bool>,
 }
 
 fn default_limit() -> usize {

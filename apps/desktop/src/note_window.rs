@@ -244,15 +244,25 @@ impl NoteWindow {
         self.flush_with_lock(read_only.then_some(EditorReadOnlyReason::WritersPaused), cx)
     }
 
+    fn has_unsaved_title_or_version(&self, cx: &gpui::App) -> bool {
+        let note = self.note.read(cx);
+        note.has_unsaved_title(cx) || note.is_versions_busy()
+    }
+
     pub fn flush_with_lock(
         &mut self,
         lock: Option<EditorReadOnlyReason>,
         cx: &mut Context<Self>,
     ) -> BoxFuture<'static, Result<()>> {
+        let busy_before_lock = self.has_unsaved_title_or_version(cx);
         if let Some(reason) = lock {
             self.lock_read_only(reason, cx);
         }
-        if self.note.read(cx).has_unsaved_title(cx) || self.note.read(cx).is_versions_busy() {
+        let busy = match lock {
+            Some(EditorReadOnlyReason::WritersPaused) => busy_before_lock,
+            _ => self.has_unsaved_title_or_version(cx),
+        };
+        if busy {
             return Box::pin(async { Err(ServiceError::Busy) });
         }
         let mut flushes = self

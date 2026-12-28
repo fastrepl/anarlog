@@ -7590,6 +7590,10 @@ msgstr "Quicòm a mal virat. Reaviatz Anarlog per tornar ensajar."
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Quicòm a mal virat. Copiatz lo tèxt pas salvat, puèi reaviatz Anarlog."
 
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Aquesta nòta es pas mai mesa a jorn. Copiatz lo tèxt pas salvat, puèi reaviatz Anarlog."
+
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
 msgstr "Entretemps quicòm es estat modificat o suprimit. Verificatz, puèi tornatz ensajar."

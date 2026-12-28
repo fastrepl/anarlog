@@ -270,10 +270,25 @@ fn failure(error: impl std::fmt::Display) -> ServiceError {
     ServiceError::Failed(error.to_string().into())
 }
 
+const MACOS_ICON_MARGIN: u32 = 8;
+
 fn native_icon(icon: TrayIcon) -> Result<tray_icon::Icon> {
-    let image = image::load_from_memory(icon_bytes(icon))
+    let mut image = image::load_from_memory(icon_bytes(icon))
         .map_err(failure)?
         .into_rgba8();
+    if cfg!(target_os = "macos") {
+        let mut canvas = image::RgbaImage::new(
+            image.width() + 2 * MACOS_ICON_MARGIN,
+            image.height() + 2 * MACOS_ICON_MARGIN,
+        );
+        image::imageops::replace(
+            &mut canvas,
+            &image,
+            MACOS_ICON_MARGIN.into(),
+            MACOS_ICON_MARGIN.into(),
+        );
+        image = canvas;
+    }
     let (width, height) = image.dimensions();
     tray_icon::Icon::from_rgba(image.into_raw(), width, height).map_err(failure)
 }

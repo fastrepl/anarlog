@@ -9224,6 +9224,10 @@ msgstr "Nešto nije u redu. Ponovo pokrenite Anarlog da pokušate ponovo."
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Nešto nije u redu. Kopirajte nesačuvani tekst, a zatim ponovo pokrenite Anarlog."
 
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Ova bilješka se više ne ažurira. Kopirajte nesačuvani tekst, a zatim ponovo pokrenite Anarlog."
+
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
 msgstr "U međuvremenu je nešto promijenjeno ili izbrisano. Provjerite, pa pokušajte ponovo."

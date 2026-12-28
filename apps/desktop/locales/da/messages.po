@@ -8377,6 +8377,10 @@ msgstr "Noget gik galt. Genstart Anarlog for at prøve igen."
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Noget gik galt. Kopiér tekst, der ikke er gemt, og genstart derefter Anarlog."
 
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Denne note opdateres ikke længere. Kopiér tekst, der ikke er gemt, og genstart derefter Anarlog."
+
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
 msgstr "Noget blev ændret eller slettet i mellemtiden. Tjek det, og prøv igen."

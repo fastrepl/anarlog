@@ -7556,6 +7556,10 @@ msgstr "문제가 발생했어요. 다시 시도하려면 Anarlog를 다시 시�
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "문제가 발생했어요. 저장되지 않은 텍스트를 복사한 다음 Anarlog를 다시 시작하세요."
 
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "이 노트의 업데이트가 중단됐어요. 저장되지 않은 텍스트를 복사한 다음 Anarlog를 다시 시작하세요."
+
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
 msgstr "그사이에 변경되거나 삭제된 내용이 있어요. 확인한 후 다시 시도하세요."
