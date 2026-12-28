@@ -7807,6 +7807,55 @@ fn save_warnings_beside_a_draft_are_read_without_repeating_alerts_or_database_te
 }
 
 #[test]
+fn a_note_that_stops_updating_says_what_to_do_until_a_failed_save_matters_more() {
+    use desktop_gpui::i18n;
+    use gpui::accesskit::Live;
+
+    let stopped = "This note stopped updating. Copy any unsaved text, then restart Anarlog.";
+    let unsaved = "What you typed isn't saved yet. Copy it before you close Anarlog.";
+    let warning = |app: &Harness, locale: &str, msgid: &str, tag: &str| {
+        let (text, resolved) = i18n::tf_resolved_for(locale, msgid, &[]);
+        assert_eq!(resolved, tag, "{msgid}");
+        app.until(msgid, |tree| {
+            let outline = tree.outline();
+            assert!(!outline.contains("watch stopped"), "{outline}");
+            tree.try_find(Role::Status, &text).map(|status| {
+                assert_eq!(status.effective_language(), Some(tag));
+                assert_eq!(status.raw().live(), Some(Live::Polite));
+            })
+        })
+    };
+    for (locale, tag) in [("ko", "ko"), ("ar", "en")] {
+        let app = Harness::start();
+        app.app.update(|cx| i18n::set_locale(locale, cx));
+        run_sql(
+            &app,
+            "INSERT INTO sessions (id, title) VALUES ('stopped', 'Stopped');
+             INSERT INTO session_documents (id, session_id, kind, body_format, body, updated_at)
+             VALUES ('stopped', 'stopped', 'note', 'markdown', 'Stored', '2026-01-01T00:00:00.000Z');",
+        );
+        app.open(Route::Session(SessionId("stopped".into())));
+        run_sql(
+            &app,
+            "UPDATE session_documents SET updated_at = CAST(x'ff' AS TEXT) WHERE id = 'stopped';",
+        );
+        warning(&app, locale, stopped, tag);
+
+        run_sql(
+            &app,
+            "UPDATE session_documents SET updated_at = '2026-01-01T00:00:00.000Z' WHERE id = 'stopped';
+             CREATE TRIGGER fail_text BEFORE UPDATE ON session_documents
+             BEGIN SELECT RAISE(ABORT, 'no such column'); END;",
+        );
+        app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
+        app.keys(&["h", "i"]);
+        warning(&app, locale, unsaved, tag);
+        let retry = i18n::t_for(locale, "Unsaved · Retry save");
+        app.tree().find(Role::Button, &retry);
+    }
+}
+
+#[test]
 fn failed_event_and_participant_actions_hide_database_text() {
     use desktop_gpui::i18n;
 
