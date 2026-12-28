@@ -1,3 +1,4 @@
+use crate::initialization::initialize_sqlite;
 use crate::{Db, DbOpenError, DbOpenOptions, DbStorage};
 
 pub const APP_DB_MAX_CONNECTIONS: u32 = 4;
@@ -17,6 +18,7 @@ pub fn app_db_open_options(
 }
 
 pub async fn open_app_db(storage: DbStorage<'_>, max_connections: u32) -> Result<Db, DbOpenError> {
+    initialize_sqlite()?;
     match Db::open(app_db_open_options(storage, true, max_connections)).await {
         Ok(db) => Ok(db),
         Err(cloudsync_error) => {
