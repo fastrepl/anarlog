@@ -24,7 +24,7 @@ use crate::{
         PlanRequired,
         account::{self, WorkspaceTier},
         account_view::plan_gate,
-        controls,
+        controls, trial,
     },
     ui::{
         a11y::Accessible,
@@ -813,6 +813,21 @@ impl TeamsView {
             |this, (), cx| this.calls.refresh_account(cx),
             cx,
         );
+    }
+
+    fn leave_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(panel) = &self.panel else {
+            return;
+        };
+        let name = panel.name.clone();
+        if !trial::took_focus_from(&name.focus_handle(cx), window, cx) {
+            self.submit_rename(cx);
+            return;
+        }
+        name.update(cx, |input, cx| {
+            input.buffer.unmark();
+            cx.notify();
+        });
     }
 
     fn set_logo(&mut self, logo: Option<String>, cx: &mut Context<Self>) {
@@ -3957,7 +3972,7 @@ impl Render for TeamsView {
             let name = panel.name.focus_handle(cx);
             let email = panel.invite_email.focus_handle(cx);
             let blur = [
-                cx.on_blur(&name, window, |this, _, cx| this.submit_rename(cx)),
+                cx.on_blur(&name, window, Self::leave_name),
                 cx.on_blur(&email, window, Self::end_composition),
             ];
             if let Some(panel) = &mut self.panel {

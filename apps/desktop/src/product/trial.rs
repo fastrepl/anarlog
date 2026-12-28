@@ -8,11 +8,12 @@ use anlg_desktop_identity::webview_storage::{
 };
 use desktop_runtime::{RuntimeHandle, ServiceError};
 use gpui::{
-    BoxShadow, Context, EventEmitter, FocusHandle, KeyDownEvent, KeyUpEvent, Render, ScrollHandle,
-    SharedString, Window, div, prelude::*, px,
+    App, BoxShadow, Context, EventEmitter, FocusHandle, KeyDownEvent, KeyUpEvent, Render,
+    ScrollHandle, SharedString, Window, div, prelude::*, px,
 };
 use serde_json::json;
 
+use crate::application::ApplicationView;
 use crate::ui::theme::{Theme, radius, theme};
 
 use super::{
@@ -112,6 +113,17 @@ fn shipping_seen(mirror: &Snapshot) -> impl Iterator<Item = String> + '_ {
 
 pub fn can_refer(referrals: &Referrals) -> bool {
     referrals.enabled && referrals.eligible && referrals.remaining > 0
+}
+
+pub(super) fn took_focus_from(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
+    window.is_window_active()
+        && window
+            .root::<ApplicationView>()
+            .flatten()
+            .is_some_and(|app| {
+                let dialogs = app.read(cx).trial_dialogs().read(cx);
+                matches!(&dialogs.return_focus, Some(Some(previous)) if previous == focus)
+            })
 }
 
 pub struct ReferFriend;

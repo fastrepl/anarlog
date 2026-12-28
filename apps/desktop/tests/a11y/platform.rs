@@ -32,6 +32,7 @@ pub struct WindowState {
     pub maximized: bool,
     pub window_menu: Option<Point<Pixels>>,
     pub appearance_changed: Option<Box<dyn FnMut()>>,
+    pub active_changed: Option<Box<dyn FnMut(bool)>>,
     pub frame_wakes: Rc<Cell<usize>>,
 }
 
@@ -85,6 +86,13 @@ impl A11yPlatform {
             .find(|(window, _)| *window == handle)
             .map(|(_, state)| state.clone())
             .expect("window opened on this platform")
+    }
+
+    pub fn deactivate(&self, handle: AnyWindowHandle) {
+        let state = self.window(handle);
+        let mut callback = state.borrow_mut().active_changed.take().unwrap();
+        callback(false);
+        state.borrow_mut().active_changed = Some(callback);
     }
 
     pub fn set_appearance(&self, appearance: WindowAppearance) {
@@ -495,7 +503,9 @@ impl PlatformWindow for Window {
 
     fn on_input(&self, _: Box<dyn FnMut(PlatformInput) -> DispatchEventResult>) {}
 
-    fn on_active_status_change(&self, _: Box<dyn FnMut(bool)>) {}
+    fn on_active_status_change(&self, callback: Box<dyn FnMut(bool)>) {
+        self.state.borrow_mut().active_changed = Some(callback);
+    }
 
     fn on_visibility_change(&self, _: Box<dyn FnMut(WindowVisibility)>) {}
 

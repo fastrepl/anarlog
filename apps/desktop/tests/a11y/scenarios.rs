@@ -10196,3 +10196,102 @@ fn team_member_actions_are_named_and_reached_from_the_keyboard() {
         assert!(read.iter().any(|read| path.contains(read)), "{path}");
     }
 }
+
+fn renames(server: &wiremock::MockServer, tokio: &tokio::runtime::Runtime) -> Vec<String> {
+    let asked = tokio.block_on(server.received_requests()).unwrap();
+    asked
+        .iter()
+        .filter(|request| request.url.path().ends_with("/rename_workspace"))
+        .map(|request| {
+            let body = request.body_json::<serde_json::Value>().unwrap();
+            body["p_name"].as_str().unwrap().to_owned()
+        })
+        .collect()
+}
+
+fn half_type_workspace_name(app: &Harness) {
+    let name = {
+        let tree = app.tree();
+        let fields = tree.root().items(Role::TextInput);
+        let name = fields
+            .iter()
+            .find(|field| field.value() == Some("Northwind"));
+        center(name.unwrap().raw().bounds().unwrap())
+    };
+    app.click(name);
+    app.key_press("end");
+    app.compose(Some("\u{d55c}"));
+}
+
+fn start_trial(cx: &mut gpui::App) {
+    use desktop_gpui::product::account::{self, Account, Claims};
+
+    let claims = Claims {
+        subscription_status: Some("trialing".into()),
+        trial_end: Some(account::now() + 14 * 86_400),
+        ..Claims::default()
+    };
+    account::set(
+        Account {
+            claims: Some(claims),
+            workspaces: Some(Vec::new().into()),
+            ..account::current(cx)
+        },
+        cx,
+    )
+}
+
+fn wait_for_trial_dialog(app: &Harness) {
+    app.until("the trial dialog", |tree| {
+        tree.try_find(Role::Dialog, "Your Pro trial just started")
+            .map(|_| ())
+    });
+    assert_eq!(app.tree().focused().label(), "Your Pro trial just started");
+}
+
+#[test]
+fn a_trial_dialog_over_a_half_typed_workspace_name_does_not_save_it() {
+    let app = Harness::start();
+    let tokio = tokio::runtime::Runtime::new().unwrap();
+    let server = tokio.block_on(wiremock::MockServer::start());
+    team_settings(&app, &server);
+    half_type_workspace_name(&app);
+
+    app.app.update(start_trial);
+    wait_for_trial_dialog(&app);
+    let sent = renames(&server, &tokio);
+    assert!(sent.is_empty(), "{sent:?}");
+    app.key_press("escape");
+    assert_eq!(app.tree().focused().value(), Some("Northwind\u{d55c}"));
+    app.compose(Some("\u{ae00}"));
+    app.compose(None);
+    app.key_press("tab");
+    app.until("the finished name", |_| {
+        (!renames(&server, &tokio).is_empty()).then_some(())
+    });
+    assert_eq!(renames(&server, &tokio), ["Northwind\u{d55c}\u{ae00}"]);
+}
+
+#[test]
+fn switching_apps_as_a_trial_dialog_opens_saves_the_workspace_name() {
+    let app = Harness::start();
+    let tokio = tokio::runtime::Runtime::new().unwrap();
+    let server = tokio.block_on(wiremock::MockServer::start());
+    team_settings(&app, &server);
+    half_type_workspace_name(&app);
+
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |_, window, cx| {
+                cx.observe_window_activation(window, |_, _, cx| start_trial(cx))
+                    .detach()
+            })
+            .unwrap()
+    });
+    app.platform.deactivate(app.window.into());
+    wait_for_trial_dialog(&app);
+    app.until("the saved name", |_| {
+        (!renames(&server, &tokio).is_empty()).then_some(())
+    });
+    assert_eq!(renames(&server, &tokio), ["Northwind\u{d55c}"]);
+}
