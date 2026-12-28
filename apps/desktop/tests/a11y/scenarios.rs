@@ -8088,6 +8088,77 @@ fn save_warnings_beside_a_draft_are_read_without_repeating_alerts_or_database_te
 }
 
 #[test]
+fn every_quit_refused_by_unsaved_text_is_announced_once() {
+    use desktop_gpui::i18n;
+    use gpui::accesskit::{Live, NodeId};
+
+    let unsaved = "What you typed isn't saved yet. Copy it before you close Anarlog.";
+    for locale in ["en", "ko"] {
+        let (reason, _) = i18n::tf_resolved_for(locale, unsaved, &[]);
+        let (paused, _) =
+            i18n::tf_resolved_for(locale, "Quit paused: {error}", &[("error", &reason)]);
+        let app = Harness::start();
+        app.app.update(|cx| i18n::set_locale(locale, cx));
+        app.open(Route::Session(SessionId("s-hiring".into())));
+        run_sql(
+            &app,
+            "CREATE TRIGGER fail_text BEFORE UPDATE ON session_documents
+             BEGIN SELECT RAISE(ABORT, 'no such column'); END;",
+        );
+        app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
+        app.keys(&["h", "i"]);
+        let quit = |app: &Harness| {
+            app.app.update(|cx| {
+                app.window
+                    .update(cx, |root, _, cx| root.request_quit(cx))
+                    .unwrap()
+            })
+        };
+        let refused = |previous: &[NodeId]| {
+            app.until("the refused quit", |tree| {
+                assert!(!tree.outline().contains("no such"), "{}", tree.outline());
+                let alerts = tree.root().items(Role::Alert);
+                let [alert] = alerts[..] else {
+                    return None;
+                };
+                (alert.label() == paused && !previous.contains(&alert.id)).then(|| {
+                    assert_eq!(alert.effective_language(), Some(locale));
+                    assert_eq!(alert.raw().live(), Some(Live::Assertive));
+                    alert.id
+                })
+            })
+        };
+        let focus = app.tree().focus;
+
+        quit(&app);
+        let first = refused(&[]);
+        assert_eq!(refused(&[]), first, "one quit is one alert");
+        quit(&app);
+        quit(&app);
+        let second = refused(&[first]);
+        assert_eq!(refused(&[]), second);
+        let dismiss = i18n::t_for(locale, "Dismiss");
+        app.press(app.tree().find(Role::Button, &dismiss).id);
+        app.until("the dismissed notice", |tree| {
+            tree.root().items(Role::Alert).is_empty().then_some(())
+        });
+        quit(&app);
+        refused(&[first, second]);
+        assert_eq!(app.tree().focus, focus);
+
+        run_sql(&app, "DROP TRIGGER fail_text;");
+        quit(&app);
+        for _ in 0..50 {
+            if app.platform.quit.get() {
+                break;
+            }
+            app.settle();
+        }
+        assert!(app.platform.quit.get(), "the app quits once the text saves");
+    }
+}
+
+#[test]
 fn a_note_that_stops_updating_says_what_to_do_until_a_failed_save_matters_more() {
     use desktop_gpui::i18n;
     use gpui::accesskit::Live;
