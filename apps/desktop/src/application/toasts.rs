@@ -529,12 +529,33 @@ pub fn dismiss(id: &str, cx: &mut App) {
 }
 
 pub(crate) fn relabel(id: &str, message: impl Into<Localized>, cx: &mut App) {
+    edit(
+        id,
+        |toast| (toast.message, toast.locale) = message.into().parts(),
+        cx,
+    );
+}
+
+pub(crate) fn relabel_action(id: &str, label: crate::i18n::LocalizedText, cx: &mut App) {
+    edit(
+        id,
+        |toast| {
+            if let Some(action) = &mut toast.action {
+                action.label = label.text.into();
+                action.locale = Some(label.locale);
+            }
+        },
+        cx,
+    );
+}
+
+fn edit(id: &str, change: impl FnOnce(&mut Toast), cx: &mut App) {
     let Some(store) = cx.try_global::<ToastStore>().map(|store| store.0.clone()) else {
         return;
     };
     store.update(cx, |toasts, cx| {
         if let Some(item) = toasts.items.iter_mut().find(|item| item.toast.id == id) {
-            (item.toast.message, item.toast.locale) = message.into().parts();
+            change(&mut item.toast);
             cx.notify();
         }
     });
