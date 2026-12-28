@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use gpui::{
-    AnyView, App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, MouseButton, Pixels,
-    Render, ScrollHandle, Subscription, WeakEntity, Window, div, prelude::*, px, svg,
+    AnyView, App, Context, Entity, Focusable, KeyDownEvent, MouseButton, Pixels, Render,
+    ScrollHandle, Subscription, WeakEntity, Window, div, prelude::*, px, svg,
 };
 
 use super::{
@@ -22,7 +22,6 @@ pub(super) struct SidebarFolders {
     scroll: ScrollHandle,
     draft: Option<FolderDraft>,
     reveal: Option<Arc<str>>,
-    focused: Option<FocusHandle>,
 }
 
 struct FolderDraft {
@@ -66,6 +65,7 @@ pub(crate) fn nav_item(
     div()
         .id(id)
         .h(px(28.))
+        .flex_shrink_0()
         .px_2()
         .flex()
         .items_center()
@@ -250,7 +250,6 @@ impl WorkspaceView {
         let draft = self.sidebar_folders.draft.as_ref()?;
         Some(
             nav_item("sidebar-folder-draft", true, colors)
-                .flex_shrink_0()
                 .px(px(7.))
                 .border_1()
                 .border_color(colors.ring)
@@ -509,13 +508,9 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) -> Vec<gpui::AnyElement> {
         let reveal = self.sidebar_folders.reveal.clone();
-        let focused = window.focused(cx);
-        let previous = std::mem::replace(&mut self.sidebar_folders.focused, focused.clone());
-        let focused = focused
-            .filter(|focus| previous.as_ref() != Some(focus) && window.last_input_was_keyboard())
-            .map(|focus| (focus, self.sidebar_folders.scroll.clone()));
+        let scroll = &self.sidebar_folders.scroll;
         let (rows, revealed) = self.folders.update(cx, |folders, cx| {
-            folders.render_outline("", Some(route), reveal.as_ref(), focused, window, cx)
+            folders.render_outline("", Some(route), reveal.as_ref(), scroll, window, cx)
         });
         if let Some(index) = revealed {
             self.sidebar_folders.scroll.scroll_to_item(index);

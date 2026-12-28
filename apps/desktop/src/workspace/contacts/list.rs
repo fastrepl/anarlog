@@ -1,5 +1,5 @@
 use gpui::{
-    Context, Entity, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Render,
+    Context, Entity, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Render,
     ScrollHandle, SharedString, Subscription, WeakEntity, Window, div, prelude::*, px, rgb, svg,
 };
 
@@ -18,7 +18,8 @@ use crate::{
         theme::{Theme, radius, theme},
     },
     workspace::resource_list::{
-        self as list, MenuItem, drawn_menu, native_context_menu, sidebar_input,
+        self as list, MenuCommand, MenuFocus, MenuItem, drawn_menu, native_context_menu,
+        sidebar_input,
     },
 };
 
@@ -61,9 +62,7 @@ pub struct ContactsList {
     show_sort: bool,
     new_person: Option<(Entity<TextInput>, Subscription)>,
     menu: Option<Menu>,
-    menu_focus: FocusHandle,
-    menu_blur: Option<Subscription>,
-    return_focus: Option<FocusHandle>,
+    menu_focus: MenuFocus,
     hovered: Option<(Kind, SharedString)>,
     pressing_pin: Option<(Kind, SharedString)>,
     scroll: ScrollHandle,
@@ -100,9 +99,7 @@ impl ContactsList {
             show_sort: false,
             new_person: None,
             menu: None,
-            menu_focus: cx.focus_handle(),
-            menu_blur: None,
-            return_focus: None,
+            menu_focus: MenuFocus::new(cx),
             hovered: None,
             pressing_pin: None,
             scroll: ScrollHandle::new(),
@@ -285,7 +282,8 @@ impl ContactsList {
                             cx,
                             move |this, index, _, cx| this.choose(chosen, index, cx),
                         ) {
-                            this.open_menu(menu, window, cx);
+                            this.menu = Some(menu);
+                            this.menu_focus.open(Self::dismiss_menu, window, cx);
                         }
                         cx.notify();
                     }),
@@ -525,9 +523,13 @@ impl ContactsList {
                     .a11y_button(sort_options.text)
                     .a11y_language(sort_options.locale)
                     .aria_expanded(self.sort_open)
-                    .on_click(cx.listener(|this, event, _, cx| {
-                        if !this.sort_dismissal.closed_by(event) {
-                            this.sort_open = !this.sort_open;
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                    .on_click(cx.listener(|this, event, window, cx| {
+                        if this.sort_open {
+                            this.dismiss_menu(window, cx);
+                        } else if !this.sort_dismissal.closed_by(event) {
+                            this.sort_open = true;
+                            this.menu_focus.open(Self::dismiss_menu, window, cx);
                         }
                         cx.notify();
                     })),
@@ -538,14 +540,15 @@ impl ContactsList {
                         32.,
                         floating::ring(colors)
                             .w(px(128.))
-                            .id("contacts-sort-menu")
+                            .id(&self.menu_focus.handle)
                             .a11y_group(gpui::Role::Menu, sort_options.text)
                             .a11y_language(sort_options.locale)
+                            .track_focus(&self.menu_focus.handle)
+                            .on_key_down(cx.listener(Self::menu_key))
                             .occlude()
-                            .on_mouse_down_out(cx.listener(|this, event, _, cx| {
-                                this.sort_open = false;
+                            .on_mouse_down_out(cx.listener(|this, event, window, cx| {
+                                this.dismiss_menu(window, cx);
                                 this.sort_dismissal.record(event);
-                                cx.notify();
                             }))
                             .child(floating::menu(colors).children(
                                 SortOption::ALL.into_iter().map(|(option, label)| {
@@ -557,10 +560,9 @@ impl ContactsList {
                                         colors,
                                     )
                                     .on_click(cx.listener(
-                                        move |this, _, _, cx| {
+                                        move |this, _, window, cx| {
                                             this.sort = option;
-                                            this.sort_open = false;
-                                            cx.notify();
+                                            this.dismiss_menu(window, cx);
                                         },
                                     ))
                                 }),
@@ -681,30 +683,28 @@ impl ContactsList {
         items
     }
 
-    fn open_menu(&mut self, menu: Menu, window: &mut Window, cx: &mut Context<Self>) {
-        self.menu = Some(menu);
-        self.menu_blur = Some(cx.on_blur(&self.menu_focus, window, Self::dismiss_menu));
-        self.return_focus = window.focused(cx);
-        self.menu_focus.focus(window, cx);
-    }
-
     fn dismiss_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.menu = None;
-        if self.menu_focus.is_focused(window)
-            && let Some(focus) = self.return_focus.take()
-        {
-            focus.focus(window, cx);
-        }
+        self.sort_open = false;
+        self.menu_focus.close(window, cx);
         cx.notify();
     }
 
     fn menu_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        match event.keystroke.key.as_str() {
-            "tab" => {}
-            "escape" if !event.keystroke.modifiers.modified() => cx.stop_propagation(),
-            _ => return,
+        let items = self
+            .menu
+            .as_ref()
+            .map_or(0, |menu| Self::menu_actions(menu, cx).len());
+        match self.menu_focus.key(event, items, cx) {
+            Some(MenuCommand::Dismiss) => self.dismiss_menu(window, cx),
+            Some(MenuCommand::Choose(index)) => {
+                if let Some(menu) = self.menu.clone() {
+                    self.dismiss_menu(window, cx);
+                    self.choose(menu, index, cx);
+                }
+            }
+            None => {}
         }
-        self.dismiss_menu(window, cx);
     }
 
     fn choose(&mut self, menu: Menu, index: usize, cx: &mut Context<Self>) {
@@ -749,7 +749,7 @@ impl Render for ContactsList {
             })
             .collect::<Vec<_>>();
         let divider = !sections.pinned.is_empty() && !sections.others.is_empty();
-        div()
+        list::menu_sidebar(div())
             .size_full()
             .pr_1()
             .flex()
@@ -816,14 +816,14 @@ impl Render for ContactsList {
                 let options = crate::i18n::t_resolved("Contact options", cx);
                 view.child(drawn_menu(
                     div()
-                        .id("contacts-context-menu")
+                        .id(&self.menu_focus.handle)
                         .aria_label(options.text)
                         .a11y_language(options.locale)
-                        .track_focus(&self.menu_focus)
+                        .track_focus(&self.menu_focus.handle)
                         .on_key_down(cx.listener(Self::menu_key)),
                     menu.position,
                     items,
-                    None,
+                    self.menu_focus.selected,
                     colors,
                     cx.listener(move |this, index: &usize, window, cx| {
                         this.dismiss_menu(window, cx);

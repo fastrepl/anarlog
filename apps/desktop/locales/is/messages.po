@@ -7550,6 +7550,10 @@ msgstr "Eitthvað fór úrskeiðis. Endurræstu Anarlog til að reyna aftur."
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Eitthvað fór úrskeiðis. Afritaðu óvistaðan texta og endurræstu svo Anarlog."
 
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Þessi glósa er hætt að uppfærast. Afritaðu óvistaðan texta og endurræstu svo Anarlog."
+
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
 msgstr "Einhverju var breytt eða eytt í millitíðinni. Athugaðu það og reyndu svo aftur."
@@ -11570,6 +11574,18 @@ msgstr "GGUF-líkön fyrir transcribe.cpp eru ekki studd enn. Veldu whisper.cpp-
 #: src/application/lock.rs
 msgid "unlock this note"
 msgstr "taka þessa glósu úr lás"
+
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "opna Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "opna þessa glósu"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "sýna möppu þessarar glósu"
 
 #. Placeholders hold raw paths, OS errors, provider text, ids or counts inserted verbatim; {status} is digits.
 msgid "voice recording failed: {error}"

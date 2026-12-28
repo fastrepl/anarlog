@@ -7540,6 +7540,10 @@ msgstr "問題が発生しました。もう一度試すには、Anarlogを再�
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "問題が発生しました。保存されていないテキストをコピーしてから、Anarlogを再起動してください。"
 
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "このノートの更新が止まりました。保存されていないテキストをコピーしてから、Anarlogを再起動してください。"
+
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
 msgstr "その間に、変更または削除されたものがあります。確認してから、もう一度お試しください。"
@@ -10873,6 +10877,18 @@ msgstr "無制限のオンデバイス文字起こし"
 #: src/application/lock.rs
 msgid "unlock this note"
 msgstr "このノートのロックを解除"
+
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "Anarlogを表示"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "このノートを表示"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "このノートのフォルダを表示"
 
 #: src/meeting/store.rs
 msgid "Unlock this note before clearing its transcript."

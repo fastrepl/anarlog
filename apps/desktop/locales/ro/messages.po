@@ -7542,6 +7542,18 @@ msgstr "să blocheze această notă"
 msgid "unlock this note"
 msgstr "să deblocheze această notă"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "să deschidă Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "să deschidă această notă"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "să afișeze dosarul acestei note"
+
 #: src/application/startup.rs
 msgid "Your data was updated by a newer version of Anarlog, such as Anarlog Nightly, and this version cannot open it yet. Your existing data was left unchanged. Install the latest version of Anarlog, or keep using the newer app until this version catches up."
 msgstr "Datele dvs. au fost actualizate de o versiune mai nouă de Anarlog, cum ar fi Anarlog Nightly, iar această versiune nu le poate deschide încă. Datele existente au rămas neschimbate. Instalați cea mai recentă versiune de Anarlog sau folosiți în continuare aplicația mai nouă până când această versiune o ajunge din urmă."
@@ -9217,6 +9229,10 @@ msgstr "Ceva nu a funcționat. Reporniți Anarlog pentru a încerca din nou."
 #: src/i18n.rs
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Ceva nu a funcționat. Copiați textul nesalvat, apoi reporniți Anarlog."
+
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Această notă nu se mai actualizează. Copiați textul nesalvat, apoi reporniți Anarlog."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."

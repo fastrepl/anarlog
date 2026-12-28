@@ -6396,6 +6396,18 @@ msgstr "да закључа ову белешку"
 msgid "unlock this note"
 msgstr "да откључа ову белешку"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "да отвори апликацију Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "да отвори ову белешку"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "да прикаже фасциклу ове белешке"
+
 #: src/application/meeting_schedule.rs
 #: src/meeting/schedule/capture.rs
 msgid "Meeting chat capture needs the desktop accessibility bus"
@@ -9291,6 +9303,10 @@ msgstr "Нешто није у реду. Поново покрените Anarlog
 #: src/i18n.rs
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Нешто није у реду. Копирајте несачувани текст, а затим поново покрените Anarlog."
+
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Ова белешка је престала да се ажурира. Копирајте несачувани текст, а затим поново покрените Anarlog."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."

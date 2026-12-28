@@ -9232,6 +9232,10 @@ msgstr "Etwas ist schiefgelaufen. Starten Sie Anarlog neu, um es erneut zu versu
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Etwas ist schiefgelaufen. Kopieren Sie nicht gespeicherten Text und starten Sie Anarlog dann neu."
 
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Diese Notiz wird nicht mehr aktualisiert. Kopieren Sie nicht gespeicherten Text und starten Sie Anarlog dann neu."
+
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
 msgstr "In der Zwischenzeit wurde etwas geändert oder gelöscht. Sehen Sie nach und versuchen Sie es dann erneut."
@@ -10449,6 +10453,18 @@ msgstr "diese Notiz zu sperren"
 #: src/application/lock.rs
 msgid "unlock this note"
 msgstr "diese Notiz zu entsperren"
+
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "Anarlog zu öffnen"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "diese Notiz zu öffnen"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "den Ordner dieser Notiz anzuzeigen"
 
 #: src/platform/notifications.rs
 msgid "Started"

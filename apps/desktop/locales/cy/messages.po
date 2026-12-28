@@ -6598,6 +6598,18 @@ msgstr "cloi'r nodyn hwn"
 msgid "unlock this note"
 msgstr "datgloi'r nodyn hwn"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "agor Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "agor y nodyn hwn"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "dangos ffolder y nodyn hwn"
+
 #: src/application/notifications.rs
 msgid "Updated to Anarlog {0}"
 msgstr "Diweddarwyd i Anarlog {0}"
@@ -9538,6 +9550,10 @@ msgstr "Aeth rhywbeth o'i le. Ailgychwynnwch Anarlog i roi cynnig arall arni."
 #: src/i18n.rs
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Aeth rhywbeth o'i le. Copïwch unrhyw destun sydd heb ei gadw, yna ailgychwynnwch Anarlog."
+
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Nid yw'r nodyn hwn yn cael ei ddiweddaru mwyach. Copïwch unrhyw destun sydd heb ei gadw, yna ailgychwynnwch Anarlog."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."

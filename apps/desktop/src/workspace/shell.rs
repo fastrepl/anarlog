@@ -45,14 +45,21 @@ pub enum WorkspaceAction {
     PinnedChanged(Arc<[Route]>),
     OpenFloatingPanel,
     RetryStartup,
+    LibraryNotOpened,
 }
 
 pub(crate) const KEY_CONTEXT: &str = "Workspace";
 const STORE_RETRY: std::time::Duration = std::time::Duration::from_secs(2);
 pub(crate) const RECORDING_MISSED: &str = "Recording didn't start. The new note wasn't ready yet.";
 
-fn library_not_opened(error: &ServiceError, cx: &App) -> (String, &'static str) {
-    let refusal = match error {
+pub(crate) fn library_not_opened(
+    runtime: &RuntimeHandle,
+    cx: &App,
+) -> Option<(String, &'static str)> {
+    let RuntimeState::Closed(Err(error)) = runtime.state().borrow().clone() else {
+        return None;
+    };
+    let refusal = match &error {
         ServiceError::Unsupported(_) => Some("Anarlog can't open your notes yet"),
         ServiceError::Failed(message)
             if message.contains("created by a newer version of Anarlog") =>
@@ -69,18 +76,18 @@ fn library_not_opened(error: &ServiceError, cx: &App) -> (String, &'static str) 
         _ => None,
     };
     if let Some(refusal) = refusal {
-        return crate::i18n::tf_resolved(refusal, &[], cx);
+        return Some(crate::i18n::tf_resolved(refusal, &[], cx));
     }
     let (reason, _) = crate::i18n::action_error_or(
-        error,
+        &error,
         "Something went wrong. Restart Anarlog to try again.",
         cx,
     );
-    crate::i18n::tf_resolved(
+    Some(crate::i18n::tf_resolved(
         "Couldn't open your notes: {error}",
         &[("error", &reason)],
         cx,
-    )
+    ))
 }
 
 pub(crate) fn shortcut_hint(action: &dyn gpui::Action, window: &Window) -> Option<String> {
@@ -166,6 +173,7 @@ pub struct WorkspaceView {
     pub(super) title_bar: Option<AnyView>,
     pub(super) native_startup: Option<Result<(), SharedString>>,
     pub(crate) startup_retry: FocusHandle,
+    pub(crate) library_failure_focus: FocusHandle,
     pub(super) pin_persistence: bool,
     pub(super) deletions: Vec<super::undo_delete::Pending>,
     pub(super) abandoned: HashMap<SessionId, super::undo_delete::Abandoned>,
@@ -620,10 +628,7 @@ impl WorkspaceView {
                     this.watch_star_prompt(cx);
                     this.tick(cx);
                 }
-                Err(error) => {
-                    crate::application::lock::library_failed(cx);
-                    this.set_status(library_not_opened(&error, cx), cx)
-                }
+                Err(_) => crate::application::lock::library_failed(cx),
             });
         })
         .detach();
@@ -674,6 +679,7 @@ impl WorkspaceView {
             title_bar,
             native_startup: None,
             startup_retry: cx.focus_handle().tab_stop(true),
+            library_failure_focus: cx.focus_handle(),
             pin_persistence: false,
             deletions: Vec::new(),
             abandoned: HashMap::new(),
@@ -1294,6 +1300,9 @@ impl WorkspaceView {
                 cx,
             )
         });
+        if !matches!(route, Route::Session(_)) {
+            self.note.update(cx, |note, _| note.drop_meeting_info());
+        }
         self.route_content = None;
         if !matches!(&route, Route::Edit(id) if self.edit_review.as_ref().is_some_and(|review| review.read(cx).id == *id))
         {
@@ -1672,7 +1681,18 @@ impl WorkspaceView {
         cx.notify();
     }
 
+    pub(crate) fn library_failure(&self, cx: &App) -> Option<(String, &'static str)> {
+        if self.ready {
+            return None;
+        }
+        library_not_opened(&self.runtime, cx)
+    }
+
     pub fn new_recording(&mut self, cx: &mut Context<Self>) {
+        if self.library_failure(cx).is_some() {
+            cx.emit(WorkspaceAction::LibraryNotOpened);
+            return;
+        }
         self.create_note(true, None, "".into(), cx);
     }
 
@@ -1840,7 +1860,7 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) {
         let reason = if kept {
-            crate::i18n::unsaved_text_error(error, cx)
+            crate::i18n::unsaved_text_error(error, cx).0
         } else {
             crate::i18n::action_error(error, cx).0
         };

@@ -7495,6 +7495,10 @@ msgstr "Jokin meni pieleen. Yritä uudelleen käynnistämällä Anarlog uudellee
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Jokin meni pieleen. Kopioi tallentamaton teksti ja käynnistä sitten Anarlog uudelleen."
 
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Tämä muistiinpano ei enää päivity. Kopioi tallentamaton teksti ja käynnistä sitten Anarlog uudelleen."
+
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
 msgstr "Jotain muutettiin tai poistettiin sillä välin. Tarkista tilanne ja yritä uudelleen."
@@ -11449,6 +11453,18 @@ msgstr "transcribe.cpp:n GGUF-malleja ei vielä tueta. Valitse sen sijaan whispe
 #: src/application/lock.rs
 msgid "unlock this note"
 msgstr "avata tämän muistiinpanon lukituksen"
+
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "avata Anarlogin"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "avata tämän muistiinpanon"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "näyttää tämän muistiinpanon kansion"
 
 msgid "voice recording failed: {error}"
 msgstr "puheen tallennus epäonnistui: {error}"

@@ -7495,6 +7495,10 @@ msgstr "Midagi läks valesti. Uuesti proovimiseks taaskäivitage Anarlog."
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Midagi läks valesti. Kopeerige salvestamata tekst ja taaskäivitage siis Anarlog."
 
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Selle märkme uuendamine katkes. Kopeerige salvestamata tekst ja taaskäivitage siis Anarlog."
+
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
 msgstr "Vahepeal midagi muudeti või kustutati. Kontrollige üle ja proovige uuesti."
@@ -11449,6 +11453,18 @@ msgstr "transcribe.cpp GGUF-mudeleid veel ei toetata. Valige selle asemel whispe
 #: src/application/lock.rs
 msgid "unlock this note"
 msgstr "seda märget lukust avada"
+
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "Anarlogi avada"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "seda märget avada"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "selle märkme kausta kuvada"
 
 msgid "voice recording failed: {error}"
 msgstr "hääle salvestamine ebaõnnestus: {error}"

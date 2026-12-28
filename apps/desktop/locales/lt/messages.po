@@ -6356,6 +6356,18 @@ msgstr "užrakinti šį užrašą"
 msgid "unlock this note"
 msgstr "atrakinti šį užrašą"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "atidaryti „Anarlog“"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "atidaryti šį užrašą"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "parodyti šio užrašo aplanką"
+
 #: src/application/meeting_schedule.rs
 msgid "Meeting chat capture needs the desktop accessibility bus"
 msgstr "Susitikimo pokalbiui fiksuoti reikalinga darbalaukio pritaikymo neįgaliesiems magistralė"
@@ -9249,6 +9261,10 @@ msgstr "Įvyko klaida. Paleiskite „Anarlog“ iš naujo ir bandykite dar kart�
 #: src/i18n.rs
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Įvyko klaida. Nukopijuokite neišsaugotą tekstą, tada paleiskite „Anarlog“ iš naujo."
+
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Šis užrašas nebeatnaujinamas. Nukopijuokite neišsaugotą tekstą, tada paleiskite „Anarlog“ iš naujo."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."

@@ -6470,6 +6470,10 @@ msgstr "Нещо се обърка. Рестартирайте Anarlog, за д�
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Нещо се обърка. Копирайте незапазения текст, след което рестартирайте Anarlog."
 
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Тази бележка вече не се актуализира. Копирайте незапазения текст, след което рестартирайте Anarlog."
+
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
 msgstr "Междувременно нещо е променено или изтрито. Проверете и опитайте отново."
@@ -8029,6 +8033,18 @@ msgstr "да заключи тази бележка"
 #: src/application/lock.rs
 msgid "unlock this note"
 msgstr "да отключи тази бележка"
+
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "да отвори Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "да отвори тази бележка"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "да покаже папката на тази бележка"
 
 #: src/application/startup.rs
 msgid "Your data was updated by a newer version of Anarlog, such as Anarlog Nightly, and this version cannot open it yet. Your existing data was left unchanged. Install the latest version of Anarlog, or keep using the newer app until this version catches up."

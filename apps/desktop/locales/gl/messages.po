@@ -6091,6 +6091,10 @@ msgstr "Algo saíu mal. Reinicia Anarlog para tentalo de novo."
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Algo saíu mal. Copia o texto sen gardar e despois reinicia Anarlog."
 
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Esta nota deixou de actualizarse. Copia o texto sen gardar e despois reinicia Anarlog."
+
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
 msgstr "Mentres tanto modificouse ou eliminouse algo. Compróbao e téntao de novo."
@@ -6581,6 +6585,18 @@ msgstr "bloquear esta nota"
 #: src/application/lock.rs
 msgid "unlock this note"
 msgstr "desbloquear esta nota"
+
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "abrir Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "abrir esta nota"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "mostrar o cartafol desta nota"
 
 #: src/application/meeting_schedule.rs
 msgid "Meeting chat capture needs the desktop accessibility bus"

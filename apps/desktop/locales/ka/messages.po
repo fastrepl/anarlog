@@ -7590,6 +7590,10 @@ msgstr "რაღაც შეცდომა მოხდა. ხელახ�
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "რაღაც შეცდომა მოხდა. დააკოპირეთ შეუნახავი ტექსტი, შემდეგ გადატვირთეთ Anarlog."
 
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "ეს ჩანიშვნა აღარ ახლდება. დააკოპირეთ შეუნახავი ტექსტი, შემდეგ გადატვირთეთ Anarlog."
+
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
 msgstr "ამასობაში რაღაც შეიცვალა ან წაიშალა. შეამოწმეთ და სცადეთ ხელახლა."
@@ -11557,6 +11561,18 @@ msgstr "transcribe.cpp-ის GGUF მოდელები ჯერ მხა�
 #: src/application/lock.rs
 msgid "unlock this note"
 msgstr "ამ ჩანიშვნის განბლოკვა"
+
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "Anarlog-ის გახსნა"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "ამ ჩანიშვნის გახსნა"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "ამ ჩანიშვნის საქაღალდის ჩვენება"
 
 #. Placeholders hold raw paths, OS errors, provider text, ids or counts inserted verbatim; {status} is digits.
 msgid "voice recording failed: {error}"

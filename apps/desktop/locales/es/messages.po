@@ -7626,6 +7626,10 @@ msgstr "Algo salió mal. Reinicia Anarlog para intentarlo de nuevo."
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Algo salió mal. Copia el texto sin guardar y luego reinicia Anarlog."
 
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Esta nota dejó de actualizarse. Copia el texto sin guardar y luego reinicia Anarlog."
+
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
 msgstr "Mientras tanto se modificó o se eliminó algo. Revísalo e inténtalo de nuevo."
@@ -8844,6 +8848,18 @@ msgstr "bloquear esta nota"
 #: src/application/lock.rs
 msgid "unlock this note"
 msgstr "desbloquear esta nota"
+
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "abrir Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "abrir esta nota"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "mostrar la carpeta de esta nota"
 
 #: src/editor/document.rs
 msgid "A local attachment has no catalogued attachmentId. Draft retained; catalog the attachment before saving."

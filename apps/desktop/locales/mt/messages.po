@@ -7590,6 +7590,10 @@ msgstr "Xi ħaġa marret ħażin. Erġa' ibda Anarlog biex terġa' tipprova."
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Xi ħaġa marret ħażin. Ikkopja kull test li mhux issejvjat, imbagħad erġa' ibda Anarlog."
 
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Din in-nota ma għadhiex tiġi aġġornata. Ikkopja kull test li mhux issejvjat, imbagħad erġa' ibda Anarlog."
+
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
 msgstr "Sadanittant xi ħaġa nbidlet jew tħassret. Iċċekkja, imbagħad erġa' pprova."
@@ -11557,6 +11561,18 @@ msgstr "Il-mudelli GGUF ta' transcribe.cpp għadhom mhumiex appoġġjati. Minflo
 #: src/application/lock.rs
 msgid "unlock this note"
 msgstr "jiftaħ il-lokk ta' din in-nota"
+
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "jiftaħ Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "jiftaħ din in-nota"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "juri l-folder ta' din in-nota"
 
 #. Placeholders hold raw paths, OS errors, provider text, ids or counts inserted verbatim; {status} is digits.
 msgid "voice recording failed: {error}"

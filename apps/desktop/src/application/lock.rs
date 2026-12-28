@@ -19,7 +19,9 @@ use crate::{
     ui::theme::{MEDIUM, Theme, radius, theme},
 };
 
-pub const OPEN_APP: &str = "open";
+pub const OPEN_APP: &str = "open Anarlog";
+pub const OPEN_NOTE: &str = "open this note";
+pub const SHOW_NOTE_FOLDER: &str = "show this note's folder";
 pub const LOCK_NOTE: &str = "lock this note";
 pub const UNLOCK_NOTE: &str = "unlock this note";
 
@@ -461,7 +463,7 @@ pub fn reveal_note(id: SessionId, cx: &mut App) -> Task<bool> {
     if read(cx, |lock| lock.revealed.contains(&id)) {
         return Task::ready(true);
     }
-    authenticate_then(OPEN_APP, Prompt::Reveal(id), cx)
+    authenticate_then(OPEN_NOTE, Prompt::Reveal(id), cx)
 }
 
 pub fn note_lock_changed(id: SessionId, locked: bool, cx: &mut App) {
