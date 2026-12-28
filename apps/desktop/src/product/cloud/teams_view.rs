@@ -816,6 +816,7 @@ impl TeamsView {
             return;
         }
         let id = panel.workspace.id.clone();
+        let renamed = id.clone();
         let saved = Arc::from(draft.as_str());
         let calls = self.calls.clone();
         self.mutate(
@@ -829,9 +830,14 @@ impl TeamsView {
                 .await
             },
             move |this, (), cx| {
-                if let Some(panel) = &mut this.panel {
-                    panel.workspace.name = saved;
+                if let Some(Ok(workspaces)) = &mut this.workspaces
+                    && let Some(workspace) = Arc::make_mut(workspaces)
+                        .iter_mut()
+                        .find(|workspace| workspace.id == renamed)
+                {
+                    workspace.name = saved;
                 }
+                this.sync_panel(cx);
                 this.calls.refresh_account(cx);
             },
             cx,
@@ -5043,6 +5049,7 @@ mod tests {
         settle();
         assert_eq!(renames(), 0, "the saved name is sent again");
         let _ = stale.send(workspaces("Renamed elsewhere"));
+        drop(cloud.take("workspaces"));
         settle();
         assert_eq!(state(), ("Renamed elsewhere한".into(), false));
 
