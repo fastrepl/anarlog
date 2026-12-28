@@ -1025,6 +1025,14 @@ impl MeetingInfo {
         self.next_pending += 1;
         self.failure = None;
         let new = option.id.is_empty();
+        if !new {
+            for participant in &self.stored_participants {
+                if participant.human == option.id {
+                    self.removing.remove(&participant.id);
+                }
+            }
+            self.list_participants();
+        }
         self.pending.push(Pending {
             key,
             human: (!new).then(|| option.id.clone()),
@@ -1102,8 +1110,7 @@ impl MeetingInfo {
         cx.spawn(async move |this, cx| {
             let result = async { reply?.receive().await }.await;
             let listed = this.update(cx, |this, cx| {
-                this.removing.remove(&id);
-                if result.is_ok() {
+                if this.removing.remove(&id) && result.is_ok() {
                     this.stored_participants.retain(|p| p.id != id);
                 }
                 this.list_participants();
@@ -3256,6 +3263,52 @@ mod tests {
             "{}",
             tree.outline()
         );
+    }
+
+    #[test]
+    fn a_person_added_back_during_their_removal_stays_listed() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let view_runtime = runtime.clone();
+        let window = crate::ui::a11y::TestA11yWindow::open(
+            gpui::size(px(320.), px(500.)),
+            |cx| cx.set_global(crate::i18n::LocaleState::new("en")),
+            move |window, cx| {
+                MeetingInfo::new(
+                    view_runtime,
+                    SessionId("s".into()),
+                    Clock::default(),
+                    window.window_handle(),
+                    cx,
+                )
+            },
+        );
+        let row = json!({
+            "participants": json!([
+                {"id": "p-maya", "human_id": "h-maya", "contact": "h-maya", "name": "Maya Chen"}
+            ])
+            .to_string()
+        });
+        window.update_view(|view, _, cx| {
+            view._watch = None;
+            view.apply(&row, cx);
+            let maya = view.participants[0].clone();
+            view.remove(maya, None, cx);
+            assert!(view.participants.is_empty());
+            view.add(human("h-maya", "Maya Chen", "maya@northwind.example"), cx);
+            view.apply(&row, cx);
+        });
+        crate::test_support::block_until("both changes to finish", || {
+            let metrics = runtime.metrics();
+            metrics.completed >= metrics.accepted
+        });
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+        window.platform.dispatcher.run_until_parked();
+        window.update_view(|view, _, _| assert_eq!(view.participants.len(), 1));
     }
 
     #[test]
