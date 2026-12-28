@@ -5128,9 +5128,10 @@ fn holding_escape_closes_only_the_menu_in_contacts_and_automations() {
                 app.click(at(button));
             }
             assert_ne!(focused(), start);
-            app.key_hold("escape", &[held; 5]);
+            app.key_down("escape", &[false, held, held, held]);
             assert!(app.tree().root().items(Role::Menu).is_empty());
             assert_eq!(current_route(&app), route);
+            app.key_up("escape");
             assert_eq!(focused(), start, "{row} {right_click} {searching}");
 
             if searching {
@@ -5144,6 +5145,19 @@ fn holding_escape_closes_only_the_menu_in_contacts_and_automations() {
                 assert_ne!(current_route(&app), route);
             }
         }
+
+        app.open(route.clone());
+        let bounds = app.tree().find(Role::Button, button).raw().bounds();
+        app.focus(app.tree().root().items(Role::TextInput)[0].id);
+        app.click(center(bounds.unwrap()));
+        app.key_down("escape", &[false]);
+        app.open(Route::Home);
+        app.key_up("escape");
+        app.open(route);
+        app.focus(app.tree().root().items(Role::TextInput)[0].id);
+        app.keys(&["a"]);
+        app.key_press("escape");
+        assert_eq!(app.tree().focused().value(), Some(""), "{button}");
     }
 }
 

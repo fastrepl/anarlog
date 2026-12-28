@@ -481,7 +481,7 @@ pub struct MenuFocus {
     pub selected: Option<usize>,
     previous: Option<FocusHandle>,
     outside: bool,
-    watching: Option<[Subscription; 2]>,
+    blur: Option<Subscription>,
 }
 
 const MENU_PAGE: &str = "MenuPage";
@@ -490,6 +490,7 @@ const MENU_PAGE: &str = "MenuPage";
 struct HeldEscape {
     down: bool,
     waiting: Option<(FocusHandle, FocusHandle)>,
+    focus_out: Option<Subscription>,
 }
 
 impl Global for HeldEscape {}
@@ -546,7 +547,7 @@ impl MenuFocus {
             selected: None,
             previous: None,
             outside: false,
-            watching: None,
+            blur: None,
         }
     }
 
@@ -566,29 +567,32 @@ impl MenuFocus {
                 .any(|context| context.contains(MENU_PAGE));
         }
         self.handle = cx.focus_handle();
-        self.watching = Some([
-            cx.on_blur(&self.handle, window, dismiss),
-            cx.observe_window_activation(window, |_, window, cx| {
-                if !window.is_window_active() {
-                    HeldEscape::release(window, cx);
-                }
-            }),
-        ]);
+        self.blur = Some(cx.on_blur(&self.handle, window, dismiss));
         self.handle.focus(window, cx);
     }
 
     pub fn close(&mut self, window: &mut Window, cx: &mut App) {
-        if self.handle.is_focused(window)
-            && let Some(previous) = self.previous.take()
-        {
-            if self.outside && HeldEscape::is_down(cx) {
-                let page = cx.focus_handle();
-                page.focus(window, cx);
-                cx.default_global::<HeldEscape>().waiting = Some((page, previous));
-            } else {
-                previous.focus(window, cx);
-            }
+        if !self.handle.is_focused(window) {
+            return;
         }
+        let Some(previous) = self.previous.take() else {
+            return HeldEscape::release(window, cx);
+        };
+        if !HeldEscape::is_down(cx) {
+            return previous.focus(window, cx);
+        }
+        let focus = if self.outside {
+            cx.focus_handle()
+        } else {
+            previous.clone()
+        };
+        focus.focus(window, cx);
+        let focus_out = window.on_focus_out(&focus, cx, |_, window, cx| {
+            HeldEscape::release(window, cx);
+        });
+        let held = cx.default_global::<HeldEscape>();
+        held.waiting = self.outside.then_some((focus, previous));
+        held.focus_out = Some(focus_out);
     }
 
     pub fn key<T: 'static>(
