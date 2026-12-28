@@ -4875,7 +4875,7 @@ fn show_trial_dialog(app: &Harness, user: &str, days: i64) {
     });
 }
 
-fn show_device_approval(app: &Harness) {
+fn show_device_approval(app: &Harness, request: &str) {
     use desktop_gpui::product::cloud::{
         calls::{AccountCloud, DeviceRequest},
         device_approval_view,
@@ -4885,8 +4885,8 @@ fn show_device_approval(app: &Harness) {
         cx.set_global(AccountCloud(std::sync::Arc::new(Approvals)));
         device_approval_view::ask(
             vec![DeviceRequest {
-                request_id: "synthetic".into(),
-                commitment: "synthetic".into(),
+                request_id: request.into(),
+                commitment: request.into(),
                 name: None,
                 platform: None,
                 created_at: None,
@@ -4930,7 +4930,7 @@ fn a_dialog_over_onboarding_keeps_keys_from_the_controls_behind_it() {
     app.key_press("tab");
     assert_eq!(focused(), "Mute");
 
-    show_device_approval(&app);
+    show_device_approval(&app, "synthetic");
     ignores_keys();
 }
 
@@ -4999,7 +4999,7 @@ fn a_dialog_over_an_earlier_onboarding_step_pauses_keys_until_it_closes() {
     app.key_press("escape");
     assert_eq!(focused(), "More import options");
 
-    show_device_approval(&app);
+    show_device_approval(&app, "synthetic");
     ignores_keys("Bring your meeting history");
 }
 
@@ -5096,6 +5096,33 @@ fn the_earlier_onboarding_steps_are_usable_from_the_keyboard() {
     assert_eq!(press("shift-tab"), button("Mute"));
 }
 
+#[derive(Clone, Copy)]
+enum KeyEvent {
+    Down,
+    Repeat,
+    Up,
+}
+
+fn key_event(app: &Harness, key: &'static str, event: KeyEvent) {
+    use gpui::AppContext as _;
+
+    let keystroke = gpui::Keystroke::parse(key).unwrap();
+    let input = match event {
+        KeyEvent::Up => gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }),
+        KeyEvent::Down | KeyEvent::Repeat => gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+            keystroke,
+            is_held: matches!(event, KeyEvent::Repeat),
+            prefer_character_input: false,
+        }),
+    };
+    app.app.update(|cx| {
+        cx.update_window(app.window.into(), |_, window, cx| {
+            window.dispatch_event(input, cx)
+        })
+        .unwrap()
+    });
+}
+
 #[test]
 fn a_trial_dialog_takes_the_keyboard_and_gives_it_back_unless_a_device_request_covers_it() {
     let app = Harness::start();
@@ -5104,19 +5131,7 @@ fn a_trial_dialog_takes_the_keyboard_and_gives_it_back_unless_a_device_request_c
     let focused = || app.tree().focused().label().to_owned();
     let behind = focused();
     let hold = |key: &'static str| {
-        let keystroke = gpui::Keystroke::parse(key).unwrap();
-        app.app.update(|cx| {
-            use gpui::AppContext as _;
-            cx.update_window(app.window.into(), |_, window, cx| {
-                let held = gpui::KeyDownEvent {
-                    keystroke,
-                    is_held: true,
-                    prefer_character_input: false,
-                };
-                window.dispatch_event(gpui::PlatformInput::KeyDown(held), cx)
-            })
-            .unwrap()
-        });
+        key_event(&app, key, KeyEvent::Repeat);
         app.settle();
     };
     let press = |key: &'static str| {
@@ -5150,12 +5165,102 @@ fn a_trial_dialog_takes_the_keyboard_and_gives_it_back_unless_a_device_request_c
 
     show_trial_dialog(&app, "kim", 14);
     assert_eq!(press("tab"), "Got it");
-    show_device_approval(&app);
+    show_device_approval(&app, "synthetic");
     let covered = app.tree().find(Role::Button, "Got it").id;
     app.press(covered);
     for key in ["tab", "shift-tab", "enter", "space", "escape"] {
         assert_eq!(press(key), "Got it", "{key}");
     }
+}
+
+#[test]
+fn a_key_held_while_a_device_request_or_trial_dialog_closes_presses_nothing() {
+    use KeyEvent::{Down, Repeat, Up};
+
+    let app = Harness::start();
+    app.open(Route::Templates);
+    app.key_press("tab");
+    let focused = || app.tree().focused().label().to_owned();
+    let behind = focused();
+    let send = |key: &'static str, events: &[KeyEvent]| {
+        for event in events {
+            key_event(&app, key, *event);
+        }
+    };
+    let close_request = |label: &str| {
+        let tree = app.tree();
+        let bounds = tree.find(Role::Button, label).raw().bounds().unwrap();
+        let center = |a: f64, b: f64| gpui::px(((a + b) / 2.) as f32);
+        app.click(gpui::point(
+            center(bounds.x0, bounds.x1),
+            center(bounds.y0, bounds.y1),
+        ));
+    };
+
+    for (user, key, during, after) in [
+        ("ann", "enter", &[][..], &[Up][..]),
+        ("bea", "space", &[], &[Up]),
+        ("cam", "enter", &[Repeat], &[Repeat, Up]),
+        ("dee", "enter", &[], &[Up, Down, Up, Down, Up]),
+        ("eli", "enter", &[Up, Down], &[Up, Down, Up]),
+        ("flo", "enter", &[Down], &[Down, Up]),
+    ] {
+        show_trial_dialog(&app, user, 14);
+        app.key_press("tab");
+        assert_eq!(focused(), "Got it");
+        app.settle();
+        send(key, &[Down]);
+        show_device_approval(&app, user);
+        send(key, during);
+        close_request("Got it");
+        send(key, after);
+        app.settle();
+        assert_eq!(focused(), "Got it", "{user}");
+        app.key_press("tab");
+        assert_eq!(focused(), "Got it", "{user}");
+        app.key_press(key);
+        assert_eq!(focused(), behind, "{user}");
+        assert_eq!(current_route(&app), Route::Templates, "{user}");
+    }
+
+    show_trial_dialog(&app, "kai", 14);
+    app.key_press("tab");
+    send("enter", &[Down]);
+    send("space", &[Down]);
+    show_device_approval(&app, "kai");
+    close_request("Got it");
+    send("enter", &[Up]);
+    send("space", &[Up]);
+    app.settle();
+    assert_eq!(focused(), "Got it");
+    app.key_press("escape");
+    assert_eq!(focused(), behind);
+
+    for (user, key, events) in [
+        ("gil", "enter", &[Down, Up, Down, Up, Down, Up][..]),
+        ("hal", "escape", &[Down, Repeat, Repeat, Up]),
+        ("ivy", "escape", &[Down, Down, Up, Down, Up]),
+    ] {
+        show_trial_dialog(&app, user, 14);
+        app.key_press("tab");
+        send(key, events);
+        app.settle();
+        assert_eq!(focused(), behind, "{user}");
+        assert_eq!(current_route(&app), Route::Templates, "{user}");
+    }
+    app.key_press("enter");
+    assert_eq!(current_route(&app), Route::Home);
+
+    send("escape", &[Down]);
+    show_trial_dialog(&app, "jan", 5);
+    send("escape", &[Down, Up]);
+    app.settle();
+    assert_eq!(focused(), "Your Pro trial just started");
+    send("escape", &[Down, Down, Up, Down, Up]);
+    app.settle();
+    assert_eq!(focused(), "Your Pro trial ends in 5 days");
+    app.key_press("escape");
+    assert!(app.tree().root().items(Role::Dialog).is_empty());
 }
 
 #[test]

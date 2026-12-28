@@ -1,11 +1,14 @@
-use std::collections::BTreeSet;
+use std::{
+    collections::BTreeSet,
+    time::{Duration, Instant},
+};
 
 use anlg_desktop_identity::webview_storage::{
     Snapshot, TRIAL_ENDED_SEEN, TRIAL_PAYMENT_REMINDER_SEEN, TRIAL_STARTED_SEEN, WebviewStorage,
 };
 use desktop_runtime::{RuntimeHandle, ServiceError};
 use gpui::{
-    BoxShadow, Context, EventEmitter, FocusHandle, KeyDownEvent, Render, ScrollHandle,
+    BoxShadow, Context, EventEmitter, FocusHandle, KeyDownEvent, KeyUpEvent, Render, ScrollHandle,
     SharedString, Window, div, prelude::*, px,
 };
 use serde_json::json;
@@ -21,6 +24,7 @@ use crate::ui::a11y::Accessible;
 use crate::ui::components::{BUTTON_HEIGHT, Button, ButtonVariant};
 use crate::workspace::resource_list::scroll_into_view;
 
+const KEY_REPEAT_GAP: Duration = Duration::from_millis(250);
 const SEEN_KEY: &str = "gpui_trial_dialogs_seen";
 const PRO_TRIAL_DAYS: i64 = super::onboarding::PRO_TRIAL_DAYS as i64;
 
@@ -113,6 +117,12 @@ pub struct ReferFriend;
 
 pub struct OpenProviderSettings;
 
+struct HeldKey {
+    key: String,
+    released: Option<Instant>,
+    ignored: bool,
+}
+
 pub struct TrialDialogs {
     runtime: RuntimeHandle,
     cloud: Option<CloudServices>,
@@ -124,6 +134,8 @@ pub struct TrialDialogs {
     return_focus: Option<Option<FocusHandle>>,
     reveal: Option<FocusHandle>,
     scroll: ScrollHandle,
+    held: Option<HeldKey>,
+    covered: bool,
     _account: gpui::Subscription,
     _ask: gpui::Subscription,
 }
@@ -150,6 +162,8 @@ impl TrialDialogs {
             return_focus: None,
             reveal: None,
             scroll: ScrollHandle::new(),
+            held: None,
+            covered: false,
             _account: account,
             _ask: ask,
         };
@@ -183,6 +197,53 @@ impl TrialDialogs {
 
     pub fn is_open(&self) -> bool {
         self.open.is_some()
+    }
+
+    pub fn key_down(&mut self, event: &KeyDownEvent, cx: &Context<Self>) -> bool {
+        let key = &event.keystroke.key;
+        let now = cx.background_executor().now();
+        if let Some(held) = self.held.as_mut().filter(|held| held.key == *key)
+            && (event.is_held
+                || held
+                    .released
+                    .is_none_or(|released| now.duration_since(released) < KEY_REPEAT_GAP))
+        {
+            held.released = None;
+            return held.ignored;
+        }
+        let ignored = event.is_held && self.is_open();
+        self.held = Some(HeldKey {
+            key: key.clone(),
+            released: None,
+            ignored,
+        });
+        ignored
+    }
+
+    pub fn key_up(&mut self, event: &KeyUpEvent, cx: &Context<Self>) -> bool {
+        let key = &event.keystroke.key;
+        let Some(held) = self.held.as_mut().filter(|held| held.key == *key) else {
+            return false;
+        };
+        held.released = Some(cx.background_executor().now());
+        held.ignored
+    }
+
+    fn ignore_held_key(&mut self) {
+        if let Some(held) = &mut self.held {
+            held.ignored = true;
+        }
+    }
+
+    pub fn set_covered(&mut self, covered: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.covered, covered) == covered || !self.is_open() {
+            return;
+        }
+        self.ignore_held_key();
+        if let Some(focus) = window.focused(cx) {
+            window.blur(cx);
+            focus.focus(window, cx);
+        }
     }
 
     pub fn set_cloud(&mut self, cloud: CloudServices) {
@@ -269,6 +330,7 @@ impl TrialDialogs {
 
     fn show(&mut self, dialog: Dialog, cx: &mut Context<Self>) {
         self.open = Some(dialog);
+        self.ignore_held_key();
         self.focus = cx.focus_handle();
         self.reveal = None;
         self.scroll = ScrollHandle::new();
@@ -304,6 +366,7 @@ impl TrialDialogs {
 
     fn close(&mut self, cx: &mut Context<Self>) {
         self.open = None;
+        self.ignore_held_key();
         cx.notify();
         self.evaluate(cx);
     }
@@ -337,7 +400,7 @@ impl TrialDialogs {
         }
         match event.keystroke.key.as_str() {
             "escape" => {
-                if !event.is_held && !matches!(self.open, Some(Dialog::Processing { .. })) {
+                if !matches!(self.open, Some(Dialog::Processing { .. })) {
                     self.close(cx);
                 }
             }
