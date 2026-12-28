@@ -7804,6 +7804,124 @@ fn failed_title_summary_and_conflict_actions_hide_database_text_and_can_be_retri
     });
 }
 
+#[test]
+fn a_note_window_announces_every_close_refused_until_the_title_saves() {
+    use gpui::{
+        AppContext as _,
+        accesskit::{Action, ActionData, ActionRequest, NodeId, TreeId},
+    };
+
+    const REFUSED: &str = "Close paused; the title was not saved.";
+
+    let app = Harness::start();
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |root, _, cx| {
+                root.workspace().clone().update(cx, |_, cx| {
+                    cx.emit(desktop_gpui::workspace::WorkspaceAction::OpenNoteWindow(
+                        SessionId("s-sync".into()),
+                    ))
+                })
+            })
+            .unwrap()
+    });
+    app.settle();
+    let main: gpui::AnyWindowHandle = app.window.into();
+    let note = app
+        .app
+        .update(|cx| cx.windows().into_iter().find(|window| *window != main))
+        .expect("the note window");
+    let act = |target_node: NodeId, action: Action, data: Option<ActionData>| {
+        let state = app.platform.window(note);
+        (state.borrow().callbacks.as_ref().unwrap().action)(ActionRequest {
+            action,
+            target_tree: TreeId::ROOT,
+            target_node,
+            data,
+        });
+        app.platform.dispatcher.run_until_parked();
+    };
+    let close = || {
+        let memo = app.window_tree(note).root().items(Role::MultilineTextInput)[0].id;
+        act(memo, Action::Focus, None);
+        app.app.update(|cx| {
+            cx.update_window(note, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                window.dispatch_keystroke(gpui::Keystroke::parse("escape").unwrap(), cx);
+            })
+            .unwrap()
+        });
+    };
+    let refused = |earlier: Option<NodeId>| {
+        for _ in 0..50 {
+            futures::executor::block_on(app.runtime.flush().unwrap().receive()).unwrap();
+            app.platform.dispatcher.run_until_parked();
+            let tree = app.window_tree(note);
+            let alerts = tree
+                .root()
+                .items(Role::Alert)
+                .into_iter()
+                .filter(|alert| alert.label() == REFUSED)
+                .map(|alert| alert.id)
+                .collect::<Vec<_>>();
+            if let [alert] = alerts[..]
+                && Some(alert) != earlier
+            {
+                return alert;
+            }
+        }
+        panic!(
+            "the refused close was never announced:\n{}",
+            app.window_tree(note).outline()
+        );
+    };
+
+    run_sql(
+        &app,
+        "CREATE TRIGGER fail_title BEFORE UPDATE OF title ON sessions
+         BEGIN SELECT RAISE(ABORT, 'no such column'); END;",
+    );
+    let title = app
+        .window_tree(note)
+        .find(Role::TextInput, "Session title")
+        .id;
+    act(
+        title,
+        Action::SetValue,
+        Some(ActionData::Value("Mine".into())),
+    );
+    close();
+    let first = refused(None);
+    close();
+    refused(Some(first));
+    let tree = app.window_tree(note);
+    let draft = tree.find(Role::TextInput, "Session title");
+    assert_eq!(draft.value(), Some("Mine"));
+
+    run_sql(&app, "DROP TRIGGER fail_title;");
+    act(tree.find(Role::Button, "Retry").id, Action::Click, None);
+    app.until("the saved title", |_| {
+        (app.platform.window(note).borrow().title == "Mine").then_some(())
+    });
+    assert!(
+        app.window_tree(note)
+            .try_find(Role::Alert, REFUSED)
+            .is_none()
+    );
+
+    act(
+        title,
+        Action::SetValue,
+        Some(ActionData::Value("Ours".into())),
+    );
+    close();
+    app.until("the note window to close", |_| {
+        app.app
+            .update(|cx| !cx.windows().contains(&note))
+            .then_some(())
+    });
+}
+
 fn hold_runtime(app: &Harness) -> impl FnOnce() {
     let (release, held) = futures::channel::oneshot::channel::<()>();
     let hold = app
@@ -10548,4 +10666,96 @@ fn switching_apps_as_a_trial_dialog_opens_saves_the_workspace_name() {
         (!renames(&server, &tokio).is_empty()).then_some(())
     });
     assert_eq!(renames(&server, &tokio), ["Northwind\u{d55c}"]);
+}
+
+fn half_type_note_title(app: &Harness) {
+    app.open(Route::Session(SessionId("s-sync".into())));
+    let title = {
+        let tree = app.tree();
+        let title = tree.find(Role::TextInput, "Session title");
+        center(title.raw().bounds().unwrap())
+    };
+    app.click(title);
+    app.key_press("end");
+    app.compose(Some("\u{d55c}"));
+}
+
+fn stored_note_title(app: &Harness) -> serde_json::Value {
+    app.settle();
+    folder_rows(app, "SELECT title FROM sessions WHERE id = 's-sync'")[0]["title"].clone()
+}
+
+#[test]
+fn a_trial_dialog_over_a_half_typed_note_title_does_not_save_it() {
+    let app = Harness::start();
+    half_type_note_title(&app);
+    show_trial_dialog(&app, "7f1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b", 14);
+
+    assert_eq!(app.tree().focused().label(), "Your Pro trial just started");
+    assert_eq!(stored_note_title(&app), "Weekly product sync");
+    app.key_press("escape");
+    assert_eq!(
+        app.tree().focused().value(),
+        Some("Weekly product sync\u{d55c}")
+    );
+    app.compose(Some("\u{ae00}"));
+    app.compose(None);
+    app.key_press("enter");
+    assert_eq!(
+        stored_note_title(&app),
+        "Weekly product sync\u{d55c}\u{ae00}"
+    );
+}
+
+#[test]
+fn switching_apps_over_a_trial_dialog_saves_the_half_typed_note_title() {
+    let app = Harness::start();
+    half_type_note_title(&app);
+    show_trial_dialog(&app, "7f1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b", 14);
+    assert_eq!(stored_note_title(&app), "Weekly product sync");
+
+    app.platform.deactivate(app.window.into());
+
+    assert_eq!(stored_note_title(&app), "Weekly product sync\u{d55c}");
+    assert_eq!(app.tree().focused().label(), "Your Pro trial just started");
+}
+
+#[test]
+fn leaving_a_note_from_the_processing_dialog_saves_its_half_typed_title() {
+    use desktop_gpui::product::{
+        account::{self, Account, User},
+        processing,
+    };
+
+    let app = Harness::start();
+    let user = "7f1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b";
+    app.app.update(|cx| {
+        let user = Some(User {
+            id: user.into(),
+            email: None,
+            created_at: None,
+        });
+        account::set(
+            Account {
+                user,
+                ..Account::default()
+            },
+            cx,
+        )
+    });
+    half_type_note_title(&app);
+    app.app.update(|cx| {
+        cx.set_global(processing::Ask(Some(processing::Question {
+            account: user.into(),
+            device: false,
+        })))
+    });
+    app.settle();
+    assert_eq!(stored_note_title(&app), "Weekly product sync");
+    let provider = app.tree().find(Role::Button, "Use my own provider").id;
+    app.press(provider);
+    app.settle();
+
+    assert_eq!(current_route(&app), Route::settings("transcription"));
+    assert_eq!(stored_note_title(&app), "Weekly product sync\u{d55c}");
 }

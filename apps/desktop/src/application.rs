@@ -75,6 +75,8 @@ impl anlg_storage::StorageRuntime for ProfileStorage {
 
 const NATIVE_STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
 
+const TITLE_UNSAVED_AT_QUIT: &str =
+    "Save or restore the title and finish pending work before quitting.";
 pub(crate) const STARTUP_FAILED_TOAST: &str = "native-startup-failed";
 const LOCKED_BEFORE_RECORDING: &str =
     "Anarlog locked before recording started. Press Record again.";
@@ -1836,6 +1838,7 @@ impl ApplicationView {
         if let Some(editor) = &self.editor
             && editor.read(cx).init.session_id == session_id
         {
+            editor.read(cx).resume_watch();
             self.workspace.update(cx, |workspace, cx| {
                 workspace.set_editor_content(&session_id, editor.clone().into(), cx)
             });
@@ -2625,6 +2628,19 @@ impl ApplicationView {
                 }
                 saved.push(pending.await);
                 saved.into_iter().collect::<desktop_runtime::Result<()>>()?;
+                if save_title {
+                    let titles = this
+                        .update(cx, |this, cx| {
+                            this.workspace
+                                .update(cx, |workspace, cx| workspace.save_titles(cx))
+                        })
+                        .map_err(|_| ServiceError::Closed)?;
+                    for title in titles {
+                        if !matches!(title.await, Ok(Ok(()))) {
+                            return Err(ServiceError::Failed(TITLE_UNSAVED_AT_QUIT.into()));
+                        }
+                    }
+                }
                 if let Some(services) = services {
                     services.playback.send(playback::Command::Pause)?;
                     let update = services.capture.take_update(u64::MAX);
@@ -2672,7 +2688,7 @@ impl ApplicationView {
                         }
                     });
                     if !can_close {
-                        return Err(ServiceError::Failed("Save or restore the title and finish pending work before quitting.".into()));
+                        return Err(ServiceError::Failed(TITLE_UNSAVED_AT_QUIT.into()));
                     }
                     Ok(this.runtime.clone())
                 }).map_err(|_| ServiceError::Closed)??;
