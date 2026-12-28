@@ -7911,6 +7911,11 @@ mod tests {
             };
             assert!(showing(NOT_SAVED, cx), "{draft}");
             assert!(cx.read(|cx| editor.read(cx).is_dirty()), "{draft}");
+            if window == fixture.detached_window {
+                let view = window.downcast::<crate::note_window::NoteWindow>().unwrap();
+                let busy = cx.read(|cx| view.read(cx).unwrap().flush_error(ServiceError::Busy, cx));
+                assert!(matches!(busy, ServiceError::Busy), "{draft}");
+            }
             run_sql(&fixture.runtime, "DROP TRIGGER refuse_text".into());
             let id = cx.read(|cx| editor.read(cx).init.document.id.clone());
             if draft == "memo" {

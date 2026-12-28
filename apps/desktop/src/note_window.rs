@@ -286,6 +286,7 @@ impl NoteWindow {
 
     pub(crate) fn flush_error(&self, error: ServiceError, cx: &gpui::App) -> ServiceError {
         match &self.editor {
+            _ if matches!(error, ServiceError::Busy) => error,
             Some(editor) if editor.read(cx).has_failed_save() => {
                 editor.read(cx).flush_error(error, cx)
             }
