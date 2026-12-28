@@ -42,6 +42,43 @@ pub async fn run_query_proxy(
     Ok(ProxyQueryResult { rows })
 }
 
+pub async fn run_write(
+    db: &Db,
+    sql: &str,
+    params: &[serde_json::Value],
+) -> crate::Result<Vec<serde_json::Value>> {
+    let mut transaction = db
+        .pool()
+        .begin_with("BEGIN IMMEDIATE")
+        .await
+        .map_err(begin_error)?;
+    let rows = bind_params(sqlx::query(sqlx::AssertSqlSafe(sql)), params)
+        .fetch_all(&mut *transaction)
+        .await?
+        .iter()
+        .map(row_to_json)
+        .collect::<std::result::Result<_, _>>()?;
+    transaction.commit().await?;
+    Ok(rows)
+}
+
+fn begin_error(error: sqlx::Error) -> Error {
+    const SQLITE_BUSY: i32 = 5;
+    let refused = match &error {
+        sqlx::Error::PoolTimedOut => true,
+        sqlx::Error::Database(error) => error
+            .code()
+            .and_then(|code| code.parse::<i32>().ok())
+            .is_some_and(|code| code & 0xff == SQLITE_BUSY),
+        _ => false,
+    };
+    if refused {
+        Error::NotStarted(error)
+    } else {
+        Error::Sqlx(error)
+    }
+}
+
 pub async fn run_transaction(
     db: &Db,
     statements: Vec<TransactionStatement>,
@@ -379,5 +416,23 @@ mod tests {
             .await
             .unwrap();
         assert!(rows.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_write_that_gets_no_connection_never_started() {
+        let db = std::sync::Arc::new(test_db().await);
+        let executor = DbExecutor::new(db.clone());
+        let held = db.pool().acquire().await.unwrap();
+        tokio::time::pause();
+
+        let refused = executor
+            .execute_write("CREATE TABLE written (id TEXT)".to_string(), vec![])
+            .await;
+
+        assert!(matches!(
+            refused,
+            Err(crate::Error::NotStarted(sqlx::Error::PoolTimedOut))
+        ));
+        drop(held);
     }
 }

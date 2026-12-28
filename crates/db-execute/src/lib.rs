@@ -73,6 +73,14 @@ impl DbExecutor {
             .map_err(Into::into)
     }
 
+    pub async fn execute_write(
+        &self,
+        sql: String,
+        params: Vec<serde_json::Value>,
+    ) -> Result<Vec<serde_json::Value>> {
+        query::run_write(self.db.as_ref(), &sql, &params).await
+    }
+
     pub async fn execute_transaction(
         &self,
         statements: Vec<TransactionStatement>,

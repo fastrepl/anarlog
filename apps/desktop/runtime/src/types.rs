@@ -36,6 +36,8 @@ pub enum ServiceError {
     #[error("Unsupported: {0}")]
     Unsupported(Arc<str>),
     #[error("{0}")]
+    NotStarted(Arc<str>),
+    #[error("{0}")]
     Failed(Arc<str>),
 }
 

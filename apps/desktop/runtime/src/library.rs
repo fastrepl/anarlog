@@ -649,20 +649,20 @@ impl RuntimeHandle {
                 return Err(ServiceError::Unsupported("Expected a ProseMirror doc root.".into()));
             }
             if input.base.is_unsaved() {
-                let row = services.executor.execute(
+                let row = services.executor.execute_write(
                     "INSERT INTO session_documents (id, workspace_id, session_id, kind, body_format, body, created_by, updated_by) SELECT ?, workspace_id, id, 'note', 'prosemirror_json', ?, owner_user_id, owner_user_id FROM sessions WHERE id = ? AND deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM session_documents WHERE session_id = sessions.id AND kind = 'note' AND deleted_at IS NULL) ON CONFLICT(id) DO UPDATE SET kind = 'note', body_format = excluded.body_format, body = excluded.body, updated_by = excluded.updated_by, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), deleted_at = NULL WHERE session_documents.deleted_at IS NOT NULL AND session_documents.session_id = excluded.session_id RETURNING id, session_id, body_format, body, updated_at".into(),
                     vec![json!(input.base.id), json!(input.body), json!(input.base.session_id)],
-                ).await.map_err(failure)?.into_iter().next().ok_or(ServiceError::Conflict)?;
+                ).await.map_err(map_write_error)?.into_iter().next().ok_or(ServiceError::Conflict)?;
                 let mut snapshot: DocumentSnapshot =
                     serde_json::from_value(row).map_err(failure)?;
                 snapshot.observed_seq =
                     Some(services.observe_document(&snapshot.id, &snapshot.session_id));
                 return Ok(snapshot);
             }
-            let row = services.executor.execute(
+            let row = services.executor.execute_write(
                 "UPDATE session_documents SET body = ?, body_format = 'prosemirror_json', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND session_id = ? AND body = ? AND body_format = ? AND updated_at = ? AND deleted_at IS NULL AND EXISTS (SELECT 1 FROM sessions WHERE id = session_documents.session_id AND deleted_at IS NULL) RETURNING id, session_id, body_format, body, updated_at".into(),
                 vec![json!(input.body), json!(input.base.id), json!(input.base.session_id), json!(input.base.body), json!(input.base.body_format), json!(input.base.updated_at)],
-            ).await.map_err(failure)?.into_iter().next().ok_or(ServiceError::Conflict)?;
+            ).await.map_err(map_write_error)?.into_iter().next().ok_or(ServiceError::Conflict)?;
             let mut snapshot: DocumentSnapshot = serde_json::from_value(row).map_err(failure)?;
             snapshot.observed_seq =
                 Some(services.observe_document(&snapshot.id, &snapshot.session_id));
@@ -787,6 +787,9 @@ async fn load_document_observation_inner(
 fn map_write_error(error: anlg_db_execute::Error) -> ServiceError {
     match error {
         anlg_db_execute::Error::UnexpectedRowsAffected { .. } => ServiceError::Conflict,
+        anlg_db_execute::Error::NotStarted(error) => {
+            ServiceError::NotStarted(error.to_string().into())
+        }
         error => failure(error),
     }
 }
