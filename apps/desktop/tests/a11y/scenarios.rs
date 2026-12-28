@@ -5458,15 +5458,32 @@ fn a_key_held_while_a_device_request_or_trial_dialog_closes_presses_nothing() {
             key_event(&app, key, *event);
         }
     };
-    let close_request = |label: &str| {
+    let got_it = || {
         let tree = app.tree();
-        let bounds = tree.find(Role::Button, label).raw().bounds().unwrap();
+        let bounds = tree.find(Role::Button, "Got it").raw().bounds().unwrap();
         let center = |a: f64, b: f64| gpui::px(((a + b) / 2.) as f32);
-        app.click(gpui::point(
-            center(bounds.x0, bounds.x1),
-            center(bounds.y0, bounds.y1),
-        ));
+        gpui::point(center(bounds.x0, bounds.x1), center(bounds.y0, bounds.y1))
     };
+
+    for (user, key) in [("lea", "enter"), ("max", "space")] {
+        show_trial_dialog(&app, user, 5);
+        let request_button = got_it();
+        app.key_press("escape");
+        app.key_press("tab");
+        app.key_press("tab");
+        assert_eq!(focused(), "Add payment method");
+        app.settle();
+        send(key, &[Down]);
+        show_device_approval(&app, user);
+        app.click(request_button);
+        send(key, &[Up]);
+        app.settle();
+        assert_eq!(focused(), "Add payment method", "{user}");
+        app.key_press("tab");
+        assert_eq!(focused(), "Not now", "{user}");
+        app.key_press(key);
+        assert_eq!(focused(), behind, "{user}");
+    }
 
     for (user, key, during, after) in [
         ("ann", "enter", &[][..], &[Up][..]),
@@ -5477,13 +5494,14 @@ fn a_key_held_while_a_device_request_or_trial_dialog_closes_presses_nothing() {
         ("flo", "enter", &[Down], &[Down, Up]),
     ] {
         show_trial_dialog(&app, user, 14);
+        let request_button = got_it();
         app.key_press("tab");
         assert_eq!(focused(), "Got it");
         app.settle();
         send(key, &[Down]);
         show_device_approval(&app, user);
         send(key, during);
-        close_request("Got it");
+        app.click(request_button);
         send(key, after);
         app.settle();
         assert_eq!(focused(), "Got it", "{user}");
@@ -5495,11 +5513,12 @@ fn a_key_held_while_a_device_request_or_trial_dialog_closes_presses_nothing() {
     }
 
     show_trial_dialog(&app, "kai", 14);
+    let request_button = got_it();
     app.key_press("tab");
     send("enter", &[Down]);
     send("space", &[Down]);
     show_device_approval(&app, "kai");
-    close_request("Got it");
+    app.click(request_button);
     send("enter", &[Up]);
     send("space", &[Up]);
     app.settle();
