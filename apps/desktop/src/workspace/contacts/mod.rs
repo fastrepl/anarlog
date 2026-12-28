@@ -591,75 +591,75 @@ impl Contacts {
     ) -> gpui::Div {
         let compact_identity = self.scroll.offset().y < px(0.);
         div()
-            .h(px(48.))
             .flex_shrink_0()
             .flex()
-            .items_center()
-            .justify_between()
-            .gap_3()
+            .gap_1()
             .pr_1()
             .pl_3()
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .h_full()
                     .flex()
-                    .items_center()
-                    .gap_2()
-                    .when(compact_identity, |view| view.child(compact))
+                    .flex_wrap()
+                    .items_end()
+                    .gap_x_3()
                     .child(
-                        text_sm(div())
-                            .min_w_0()
-                            .truncate()
-                            .font(crate::ui::theme::heading_font())
-                            .child(title),
+                        div()
+                            .debug_selector(|| "contact-identity".into())
+                            .flex_1()
+                            .min_w(px(120.))
+                            .h(px(48.))
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .when(compact_identity, |view| view.child(compact))
+                            .child(
+                                text_sm(div())
+                                    .min_w_0()
+                                    .truncate()
+                                    .font(crate::ui::theme::heading_font())
+                                    .child(title),
+                            )
+                            .children(badge)
+                            .children(crate::platform::windows::title_bar_space()),
                     )
-                    .children(badge)
-                    .children(crate::platform::windows::title_bar_space()),
+                    .children(actions),
             )
-            .when(actions.is_some() || !read_only, |view| {
+            .when(!read_only, |view| {
+                let options = crate::i18n::t_resolved("Contact options", cx);
                 view.child(
                     div()
-                        .flex_shrink_0()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .children(actions)
-                        .when(!read_only, |view| {
-                            view.child(
-                                div()
-                                    .relative()
-                                    .child({
-                                        let options =
-                                            crate::i18n::t_resolved("Contact options", cx);
-                                        menu_trigger(
-                                            "contact-options",
-                                            "workspace/MoreHorizontalIcon.svg",
-                                            16.,
-                                            self.menu,
-                                            colors,
-                                        )
-                                        .a11y_button(options.text)
-                                        .a11y_language(options.locale)
-                                        .aria_expanded(self.menu)
-                                        .on_click(
-                                            cx.listener(|this, event, _, cx| {
-                                                if !this.menu_dismissal.closed_by(event) {
-                                                    this.menu = !this.menu;
-                                                }
-                                                cx.notify();
-                                            }),
-                                        )
-                                    })
-                                    .when(self.menu, |view| {
-                                        view.child(dropdown(
-                                            true,
-                                            32.,
-                                            self.options_menu(pinned, avatar, colors, cx),
-                                        ))
-                                    }),
+                        .debug_selector(|| "contact-options".into())
+                        .relative()
+                        .self_start()
+                        .mt(px(10.))
+                        .child(
+                            menu_trigger(
+                                "contact-options",
+                                "workspace/MoreHorizontalIcon.svg",
+                                16.,
+                                self.menu,
+                                colors,
                             )
+                            .a11y_button(options.text)
+                            .a11y_language(options.locale)
+                            .aria_expanded(self.menu)
+                            .on_click(cx.listener(
+                                |this, event, _, cx| {
+                                    if !this.menu_dismissal.closed_by(event) {
+                                        this.menu = !this.menu;
+                                    }
+                                    cx.notify();
+                                },
+                            )),
+                        )
+                        .when(self.menu, |view| {
+                            view.child(dropdown(
+                                true,
+                                32.,
+                                self.options_menu(pinned, avatar, colors, cx),
+                            ))
                         }),
                 )
             })
@@ -713,7 +713,7 @@ impl Contacts {
         let own_card = kind == Kind::Human && id == self.owner();
         let (pin_id, self_id, remove_id, delete_id) = (id.clone(), id.clone(), id.clone(), id);
         floating::ring(colors)
-            .w(px(192.))
+            .min_w(px(192.))
             .id("contact-options-menu")
             .occlude()
             .on_mouse_down_out(cx.listener(|this, event, _, cx| {

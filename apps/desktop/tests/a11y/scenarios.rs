@@ -818,6 +818,45 @@ fn folder_actions_are_chosen_from_the_keyboard_and_return_focus() {
 }
 
 #[test]
+fn the_folder_menu_has_new_ids_every_time_it_opens() {
+    let app = Harness::start();
+    let mut seen = std::collections::HashSet::new();
+    for route in [Route::Folders, Route::Home] {
+        app.open(route.clone());
+        if route == Route::Home {
+            show_sidebar(&app);
+        }
+        let actions = app
+            .tree()
+            .find(Role::List, "Folders")
+            .find(Role::Button, "Research")
+            .find(Role::Button, "Folder actions")
+            .id;
+        app.focus(actions);
+        for _ in 0..3 {
+            app.key_press("enter");
+            let tree = app.tree();
+            let menu = tree.find(Role::Menu, "Folder actions");
+            assert_eq!(tree.focus, menu.id);
+            for id in [
+                menu.id,
+                menu.find(Role::MenuItem, "Folder settings").id,
+                menu.find(Role::MenuItem, "Delete folder").id,
+            ] {
+                assert!(
+                    seen.insert(id),
+                    "Orca stays silent on a control that returns under its old ID"
+                );
+            }
+            app.key_press("down");
+            assert_eq!(app.tree().focused().label(), "Folder settings");
+            app.key_press("escape");
+            assert_eq!(app.tree().focus, actions);
+        }
+    }
+}
+
+#[test]
 fn closing_the_sidebar_from_the_keyboard_drops_its_folder_menu() {
     let app = Harness::start();
     show_sidebar(&app);
@@ -4952,41 +4991,14 @@ impl desktop_gpui::product::cloud::calls::CloudCalls for Approvals {
     fn refresh_account(&self, _: &mut gpui::App) {}
 }
 
-#[test]
-fn a_dialog_over_onboarding_keeps_keys_from_the_controls_behind_it() {
-    use desktop_gpui::product::{
-        account::{self, Account, Claims, User},
-        cloud::{
-            calls::{AccountCloud, DeviceRequest},
-            device_approval_view,
-        },
-        onboarding::{OnboardingPreview, State, Step},
-    };
-
-    let app = Harness::start();
-    app.app.update(|cx| {
-        cx.set_global(OnboardingPreview {
-            step: Some(Step::Final),
-            state: State::default(),
-        });
-        cx.set_global(AccountCloud(std::sync::Arc::new(Approvals)));
-    });
-    app.open(Route::Onboarding);
-    let focused = || app.tree().focused().label().to_owned();
-    let ignores_keys = || {
-        let before = focused();
-        for key in ["tab", "shift-tab", "enter", "space"] {
-            app.key_press(key);
-            assert_eq!(focused(), before, "{key}");
-        }
-        assert!(app.platform.opened_urls.borrow().is_empty());
-    };
+fn show_trial_dialog(app: &Harness, user: &str) {
+    use desktop_gpui::product::account::{self, Account, Claims, User};
 
     app.app.update(|cx| {
         account::set(
             Account {
                 user: Some(User {
-                    id: "synthetic".into(),
+                    id: user.into(),
                     email: None,
                     created_at: None,
                 }),
@@ -5004,13 +5016,16 @@ fn a_dialog_over_onboarding_keeps_keys_from_the_controls_behind_it() {
     app.until("the trial dialog", |tree| {
         tree.root().items(Role::Dialog).first().map(|_| ())
     });
-    ignores_keys();
-    app.click(gpui::point(gpui::px(5.), gpui::px(300.)));
-    assert!(app.tree().root().items(Role::Dialog).is_empty());
-    app.key_press("tab");
-    assert_eq!(focused(), "Mute");
+}
+
+fn show_device_approval(app: &Harness) {
+    use desktop_gpui::product::cloud::{
+        calls::{AccountCloud, DeviceRequest},
+        device_approval_view,
+    };
 
     app.app.update(|cx| {
+        cx.set_global(AccountCloud(std::sync::Arc::new(Approvals)));
         device_approval_view::ask(
             vec![DeviceRequest {
                 request_id: "synthetic".into(),
@@ -5023,7 +5038,197 @@ fn a_dialog_over_onboarding_keeps_keys_from_the_controls_behind_it() {
         )
     });
     app.settle();
+}
+
+#[test]
+fn a_dialog_over_onboarding_keeps_keys_from_the_controls_behind_it() {
+    use desktop_gpui::product::onboarding::{OnboardingPreview, State, Step};
+
+    let app = Harness::start();
+    app.app.update(|cx| {
+        cx.set_global(OnboardingPreview {
+            step: Some(Step::Final),
+            state: State::default(),
+        });
+    });
+    app.open(Route::Onboarding);
+    let focused = || app.tree().focused().label().to_owned();
+    let ignores_keys = || {
+        let before = focused();
+        for key in ["tab", "shift-tab", "enter", "space"] {
+            app.key_press(key);
+            assert_eq!(focused(), before, "{key}");
+        }
+        assert!(app.platform.opened_urls.borrow().is_empty());
+    };
+
+    show_trial_dialog(&app, "synthetic");
     ignores_keys();
+    app.click(gpui::point(gpui::px(5.), gpui::px(300.)));
+    assert!(app.tree().root().items(Role::Dialog).is_empty());
+    app.key_press("tab");
+    assert_eq!(focused(), "Mute");
+
+    show_device_approval(&app);
+    ignores_keys();
+}
+
+#[test]
+fn a_dialog_over_an_earlier_onboarding_step_pauses_keys_until_it_closes() {
+    use desktop_gpui::product::onboarding::{OnboardingPreview, State, Step};
+
+    let app = Harness::start();
+    app.app.update(|cx| {
+        cx.set_global(OnboardingPreview {
+            step: Some(Step::Login),
+            state: State::default(),
+        });
+    });
+    app.open(Route::Onboarding);
+    let focused = || app.tree().focused().label().to_owned();
+    let ignores_keys = |step: &str| {
+        let before = focused();
+        for key in [
+            "tab",
+            "shift-tab",
+            "enter",
+            "enter",
+            "space",
+            "down",
+            "escape",
+        ] {
+            app.key_press(key);
+            assert_eq!(focused(), before, "{key}");
+            app.tree().find(Role::Heading, step);
+        }
+    };
+    let dismiss = || {
+        app.click(gpui::point(gpui::px(5.), gpui::px(300.)));
+        assert!(app.tree().root().items(Role::Dialog).is_empty());
+    };
+
+    for (step, next) in [
+        ("Create account", "Connect calendar"),
+        ("Connect calendar", "Bring your meeting history"),
+    ] {
+        while focused() != "Skip" {
+            app.key_press("tab");
+        }
+        show_trial_dialog(&app, step);
+        ignores_keys(step);
+        dismiss();
+        assert_eq!(focused(), "Skip");
+        app.key_press("enter");
+        assert_eq!(focused(), next);
+    }
+
+    while focused() != "More import options" {
+        app.key_press("tab");
+    }
+    app.key_press("enter");
+    app.key_press("down");
+    show_trial_dialog(&app, "imports");
+    ignores_keys("Bring your meeting history");
+    assert_eq!(focused(), "Use files");
+    dismiss();
+    app.key_press("escape");
+    assert_eq!(focused(), "More import options");
+
+    show_device_approval(&app);
+    ignores_keys("Bring your meeting history");
+}
+
+#[test]
+fn the_earlier_onboarding_steps_are_usable_from_the_keyboard() {
+    use desktop_gpui::{
+        product::onboarding::{OnboardingPreview, State, Step},
+        workspace::calendar_sidebar::CalendarRow,
+    };
+
+    let app = Harness::start();
+    app.app.update(|cx| {
+        cx.set_global(OnboardingPreview {
+            step: Some(Step::Login),
+            state: State {
+                enabled_calendars: 1,
+                calendars: vec![CalendarRow {
+                    id: "work".into(),
+                    name: "Work".into(),
+                    enabled: true,
+                    provider: "google".into(),
+                    source: "ada@example.com".into(),
+                    color: "".into(),
+                    connection: "google-1".into(),
+                }],
+                imported: Some("Meetings imported".into()),
+                ..State::default()
+            },
+        })
+    });
+    app.open(Route::Onboarding);
+    let press = |key: &'static str| {
+        app.key_press(key);
+        let tree = app.tree();
+        let node = tree.focused();
+        (node.role(), node.label().to_owned())
+    };
+    let button = |label: &str| (Role::Button, label.to_owned());
+    let heading = |label: &str| (Role::Heading, label.to_owned());
+    let tab = |expected: (Role, String)| {
+        assert_eq!(press("tab"), expected);
+        let bounds = app.tree().focused().raw().bounds().unwrap();
+        assert!(
+            bounds.y0 >= 48. && bounds.y1 <= 200.,
+            "{expected:?} {bounds:?}"
+        );
+    };
+
+    resize(&app, 500., 200.);
+    assert_eq!(press("tab"), button("Mute"));
+    tab(button("Skip"));
+    tab(button("Get started"));
+    assert_eq!(press("tab"), button("Mute"));
+    assert_eq!(press("shift-tab"), button("Get started"));
+    assert_eq!(press("shift-tab"), button("Skip"));
+
+    for key in ["enter", "enter", "space"] {
+        assert_eq!(press(key), heading("Connect calendar"));
+    }
+    tab(button("Skip"));
+    if cfg!(target_os = "macos") {
+        tab(button("Connect Apple Calendar"));
+    }
+    tab(button("Connect Google Calendar"));
+    tab(button("Connect Outlook"));
+    tab((Role::CheckBox, "Work".to_owned()));
+    tab(button("Continue"));
+
+    for _ in 0..2 {
+        assert_eq!(press("enter"), heading("Bring your meeting history"));
+    }
+    tab(button("Skip"));
+    tab(button("Google Meet"));
+    press("space");
+    app.tree().find(Role::Button, "Google Meet");
+    tab(button("Sign in to connect"));
+    let more = button("More import options");
+    tab(more.clone());
+    let menu_open = || app.tree().try_find(Role::Button, "Use files").is_some();
+    assert_eq!(press("enter").0, Role::ListBox);
+    assert_eq!(press("enter").0, Role::ListBox);
+    assert_eq!(press("down"), button("Use files"));
+    assert_eq!(press("escape"), more);
+    assert!(!menu_open());
+    press("space");
+    press("up");
+    assert_eq!(press("enter"), more);
+    assert!(!menu_open());
+    press("enter");
+    tab(button("Continue"));
+    assert!(!menu_open());
+    tab(button("Skip for now"));
+    assert_eq!(press("enter"), heading("Ready to go"));
+    assert_eq!(press("shift-tab"), button("Mute"));
 }
 
 #[test]
@@ -5285,6 +5490,98 @@ fn a_failed_library_watch_is_announced_without_database_text_and_recovers() {
             && tree.try_find(Role::Alert, &notice).is_none())
         .then_some(())
     });
+}
+
+#[test]
+fn failed_note_details_list_and_calendar_loads_hide_database_text_and_recover() {
+    use desktop_gpui::i18n;
+
+    let app = Harness::start();
+    app.app.update(|cx| i18n::set_locale("ko", cx));
+    let sql = |statement: &'static str| {
+        let reply = app
+            .runtime
+            .submit(move |services| async move {
+                sqlx::raw_sql(statement)
+                    .execute(services.db.pool())
+                    .await
+                    .map_err(|error| {
+                        desktop_runtime::ServiceError::Failed(error.to_string().into())
+                    })?;
+                Ok(())
+            })
+            .unwrap();
+        futures::executor::block_on(reply.receive()).unwrap();
+    };
+    let shown = |what: &str, role: Role, text: &str, count: usize| {
+        app.until(what, |tree| {
+            let outline = tree.outline();
+            assert!(!outline.contains("no such"), "{outline}");
+            let found: Vec<_> = tree
+                .root()
+                .items(role)
+                .into_iter()
+                .filter(|item| item.label() == text)
+                .collect();
+            (found.len() == count
+                && found
+                    .iter()
+                    .all(|item| item.effective_language() == Some("ko")))
+            .then_some(())
+        })
+    };
+    let details = i18n::t_for(
+        "ko",
+        "Couldn't load the latest note details. Reopen this note to try again.",
+    );
+    let list = i18n::t_for(
+        "ko",
+        "Couldn't refresh the notes list. It may be out of date.",
+    );
+    let unopened = i18n::t_for(
+        "ko",
+        "Could not open the destination. The current tab is unchanged.",
+    );
+    let calendar = format!(
+        "{} · {}",
+        i18n::t_for("ko", "Calendar"),
+        i18n::t_for("ko", "Something went wrong")
+    );
+
+    app.open(Route::Session(SessionId("s-hiring".into())));
+    app.press(app.tree().find(Role::Button, "Hiring debrief").id);
+    sql(
+        "ALTER TABLE session_participants RENAME TO session_participants_gone;
+         UPDATE sessions SET title = title;",
+    );
+    shown("both failed note views", Role::Status, &details, 2);
+
+    app.open(Route::Session(SessionId("s-standup".into())));
+    shown("the note that did not open", Role::Alert, &unopened, 1);
+
+    sql("ALTER TABLE session_participants_gone RENAME TO session_participants;");
+    app.open(Route::Home);
+    app.open(Route::Session(SessionId("s-hiring".into())));
+    shown("the recovered note", Role::Status, &details, 0);
+
+    app.open(Route::Home);
+    sql(
+        "ALTER TABLE session_meeting_kinds RENAME COLUMN kind TO kind_gone;
+         UPDATE sessions SET title = 'Renamed while failing' WHERE id = 's-hiring';",
+    );
+    shown("the failed list refresh", Role::Alert, &list, 1);
+    sql(
+        "ALTER TABLE session_meeting_kinds RENAME COLUMN kind_gone TO kind;
+         UPDATE sessions SET title = 'Renamed after recovery' WHERE id = 's-hiring';",
+    );
+    app.until("the refreshed list", |tree| {
+        tree.outline()
+            .contains("Renamed after recovery")
+            .then_some(())
+    });
+
+    sql("ALTER TABLE calendars RENAME TO calendars_gone; UPDATE sessions SET title = title;");
+    shown("the failed calendar load", Role::Alert, &calendar, 1);
 }
 
 #[test]
@@ -7285,4 +7582,204 @@ fn a_press_on_a_covered_settings_control_never_reaches_what_covers_it() {
         app.tree().find(Role::Button, "Base URL").expanded(),
         Some(true)
     );
+}
+
+fn team_settings(app: &Harness, server: &wiremock::MockServer) {
+    use desktop_gpui::product::{
+        account::{self, Account, User, Workspace, WorkspaceTier},
+        cloud::calls::AccountCloud,
+    };
+    use wiremock::{
+        Mock, ResponseTemplate,
+        matchers::{any, path},
+    };
+
+    const ALEX: &str = "7f1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b";
+    const NORTHWIND: &str = "5d8f2c1a-7b3e-4f6a-9c2d-1e0b7a6f5c4d";
+    futures::executor::block_on(async {
+        for (at, body) in [
+            (
+                "/rest/v1/workspaces",
+                serde_json::json!([{"id": NORTHWIND, "name": "Northwind", "kind": "shared",
+                    "owner_user_id": ALEX, "share_slug": null, "logo_data": null,
+                    "workspace_memberships": [{"role": "owner"}]}]),
+            ),
+            (
+                "/rest/v1/rpc/get_workspace_access",
+                serde_json::json!([{"workspace_role": "owner", "workspace_tier": "team",
+                    "used_seats": 2, "seat_limit": 9,
+                    "capabilities": ["team.manage_members", "team.manage_workspace"]}]),
+            ),
+            (
+                "/rest/v1/rpc/list_workspace_members_with_profiles",
+                serde_json::json!([
+                    {"user_id": ALEX, "user_email": "alex@example.invalid",
+                        "user_name": "Alex Rivera", "role": "owner"},
+                    {"user_id": "9f1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b", "role": "admin",
+                        "user_email": "maximiliana.featherstonehaugh@research.example.invalid",
+                        "user_name": LONG_MEMBER},
+                ]),
+            ),
+            (
+                "/rest/v1/rpc/list_workspace_invitations",
+                serde_json::json!([{"invitation_id": "bf1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b",
+                    "invitee_email": "priya@example.invalid", "accepted_at": null,
+                    "revoked_at": null, "expires_at": "2099-12-01T00:00:00Z"}]),
+            ),
+        ] {
+            Mock::given(path(at))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .mount(server)
+                .await;
+        }
+        Mock::given(any())
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([])))
+            .with_priority(9)
+            .mount(server)
+            .await;
+    });
+    let cloud = crate::cloud::signed_in(&app.runtime, &server.uri(), ALEX);
+    app.app.update(|cx| {
+        cx.set_global(AccountCloud(std::sync::Arc::new(cloud)));
+        account::set(
+            Account {
+                user: Some(User {
+                    id: ALEX.into(),
+                    email: Some("alex@example.invalid".into()),
+                    created_at: None,
+                }),
+                workspaces: Some(
+                    [Workspace {
+                        id: NORTHWIND.into(),
+                        name: "Northwind".into(),
+                        tier: WorkspaceTier::Team,
+                        seat_limit: Some(9),
+                        used_seats: 2,
+                    }]
+                    .into_iter()
+                    .collect(),
+                ),
+                ..Account::default()
+            },
+            cx,
+        );
+    });
+    pin_language(app, "en");
+    app.open(Route::Settings("team".into()));
+    app.until("the members", |tree| {
+        (tree.root().items(Role::ComboBox).len() == 2).then_some(())
+    });
+}
+
+const LONG_MEMBER: &str = "Maximiliana Wolfeschlegelsteinhausenbergerdorff-Featherstonehaugh";
+
+#[test]
+fn a_long_member_name_never_pushes_the_role_and_actions_off_the_team_page() {
+    let app = Harness::start();
+    let tokio = tokio::runtime::Runtime::new().unwrap();
+    let server = tokio.block_on(wiremock::MockServer::start());
+    team_settings(&app, &server);
+    const ACTIONS: f64 = 64.;
+    for width in [910., 725., 500.] {
+        resize(&app, width, 900.);
+        let tree = app.tree();
+        let roles = tree.root().items(Role::ComboBox);
+        assert_eq!(roles.len(), 2, "{width}");
+        for role in roles {
+            let bounds = role.raw().bounds().unwrap();
+            assert!(
+                bounds.x1 + ACTIONS <= f64::from(width),
+                "{width}: {bounds:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn team_member_actions_are_named_and_reached_from_the_keyboard() {
+    let app = Harness::start();
+    let tokio = tokio::runtime::Runtime::new().unwrap();
+    let server = tokio.block_on(wiremock::MockServer::start());
+    team_settings(&app, &server);
+    resize(&app, 500., 500.);
+    let press = |key| {
+        app.key_press(key);
+        let tree = app.tree();
+        (tree.focused().role(), tree.focused().label().to_owned())
+    };
+    let button = |label: &str| (Role::Button, label.to_owned());
+    let role = |person: &str| (Role::ComboBox, format!("Role, {person}"));
+    let invitation = button("More options, priya@example.invalid");
+    let stops = [
+        button("Add members"),
+        role("Alex Rivera"),
+        role(LONG_MEMBER),
+        button(&format!("More options, {LONG_MEMBER}")),
+        invitation.clone(),
+        button("Delete workspace"),
+    ];
+    for stop in &stops {
+        assert_eq!(press("tab"), *stop);
+        let at = app.tree().focused().raw().bounds().unwrap();
+        assert!(
+            at.y0 >= 60. && at.y1 <= 500. && at.x1 <= 500.,
+            "{stop:?} is out of view: {at:?}"
+        );
+    }
+    assert_eq!(press("shift-tab"), invitation);
+
+    let menu = (Role::Menu, "More options, priya@example.invalid".to_owned());
+    let item = |label: &str| (Role::MenuItem, label.to_owned());
+    let dialogs = || app.tree().root().items(Role::Dialog).len();
+    assert_eq!(press("enter"), menu);
+    assert_eq!(press("enter"), menu, "nothing is chosen yet");
+    assert_eq!(press("down"), item("Resend invitation"));
+    assert_eq!(press("tab"), invitation, "Tab closes the menu");
+    assert_eq!(press("space"), menu);
+    assert_eq!(press("up"), item("Cancel invitation"));
+    assert_eq!(
+        press("enter"),
+        (Role::Dialog, "Cancel invitation?".to_owned())
+    );
+    for label in ["Cancel", "Cancel invitation", "Cancel"] {
+        assert_eq!(press("tab"), button(label), "Tab stays in the dialog");
+    }
+    assert_eq!(press("escape"), invitation);
+    assert_eq!(dialogs(), 0);
+
+    for _ in 0..4 {
+        press("shift-tab");
+    }
+    assert_eq!(press("enter"), (Role::TextInput, String::new()));
+    assert_eq!(dialogs(), 1);
+    assert_eq!(press("escape"), button("Add members"));
+
+    let search = (Role::TextInput, "Search settings".to_owned());
+    app.press(app.tree().find(Role::TextInput, "Search settings").id);
+    app.compose(Some("t"));
+    assert_eq!(press("tab"), search, "Tab belongs to the composition");
+    app.compose(None);
+    assert_eq!(press("tab"), button("Add members"));
+
+    app.press(app.tree().find(invitation.0, &invitation.1).id);
+    app.tree().find(menu.0, &menu.1);
+    tokio.block_on(
+        wiremock::Mock::given(wiremock::matchers::path(
+            "/rest/v1/rpc/list_workspace_invitations",
+        ))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!([])))
+        .with_priority(1)
+        .mount(&server),
+    );
+    app.until("the invitation to go", |tree| {
+        tree.root().items(Role::Menu).is_empty().then_some(())
+    });
+    assert_eq!(press("tab"), button("Add members"), "its menu is gone too");
+
+    let asked = tokio.block_on(server.received_requests()).unwrap();
+    for request in asked {
+        let path = request.url.path();
+        let read = ["/workspaces", "/get_", "/list_"];
+        assert!(read.iter().any(|read| path.contains(read)), "{path}");
+    }
 }

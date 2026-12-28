@@ -6446,6 +6446,14 @@ msgstr "Шаблонът по подразбиране не можа да бъд
 msgid "Could not update templates: {error}"
 msgstr "Шаблоните не можаха да бъдат актуализирани: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "Най-новите данни за бележката не можаха да бъдат заредени. Отворете тази бележка отново, за да опитате пак."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Списъкът с бележки не можа да бъде обновен. Възможно е да не е актуален."
+
 msgid "Did your meeting end?"
 msgstr "Приключи ли срещата ви?"
 

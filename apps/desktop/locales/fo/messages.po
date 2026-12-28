@@ -7518,6 +7518,14 @@ msgstr "Tað bar ikki til at dagføra deilda ljóðið."
 msgid "Could not update templates: {error}"
 msgstr "Tað bar ikki til at dagføra skabilónirnar: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "Tað bar ikki til at heinta nýggjastu upplýsingarnar um notatið. Lat hetta notatið upp aftur fyri at royna umaftur."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Tað bar ikki til at endurlesa notatlistan. Hann er møguliga ikki dagførdur."
+
 #. Placeholders hold raw paths, OS errors, provider text, ids or counts inserted verbatim; {status} is digits.
 msgid "Could not update the user PATH: {error}"
 msgstr "Tað bar ikki til at dagføra PATH hjá brúkaranum: {error}"

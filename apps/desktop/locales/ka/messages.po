@@ -7566,6 +7566,14 @@ msgstr "გაზიარებული აუდიო ვერ განა
 msgid "Could not update templates: {error}"
 msgstr "შაბლონები ვერ განახლდა: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "ჩანიშვნის უახლესი დეტალები ვერ ჩაიტვირთა. ხელახლა საცდელად ისევ გახსენით ეს ჩანიშვნა."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "ჩანიშვნების სია ვერ განახლდა. შესაძლოა, მოძველებული იყოს."
+
 #. Placeholders hold raw paths, OS errors, provider text, ids or counts inserted verbatim; {status} is digits.
 msgid "Could not update the user PATH: {error}"
 msgstr "მომხმარებლის PATH ვერ განახლდა: {error}"

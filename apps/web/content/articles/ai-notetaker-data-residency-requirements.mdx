@@ -1,0 +1,133 @@
+---
+meta_title: "Do AI Note Takers Support Data Residency Requirements? (2026)"
+display_title: "Do AI Meeting Note Takers Support Data Residency Requirements?"
+meta_description: "Some AI notetakers offer regional storage, some process in-region too, several stay US-only. Residency is not sovereignty. Compare vendors."
+author:
+  - "John Jeong"
+featured: false
+category: "Guides"
+date: "2026-12-28"
+---
+
+**Some AI meeting notetakers offer regional storage, some offer regional processing too, and several store everything in the United States.** Residency is a placement choice: it is not sovereignty, and it is not protection from foreign legal orders against a provider that still controls the files. This page maps what each vendor actually documents, then what a DPO should still ask.
+
+I help build [Anarlog](/) at Fastrepl. The local-first section is a product view. Treat this as a reading of published vendor pages and statutes checked on 28 December 2026, not legal advice.
+
+Related pages: [CLOUD Act vs EU residency](/blog/us-cloud-act-eu-data-residency-ai-notetakers/), [GDPR notetaker](/blog/gdpr-compliant-ai-notetaker/), [on-device transcription](/blog/gdpr-compliant-transcription-on-device/), [works council approval](/blog/ai-notetaker-works-council-approval-eu/), [security review](/blog/ai-notetaker-security-review/), [where Fireflies stores data](/blog/where-does-fireflies-store-data/).
+
+## Do AI meeting note takers support data residency requirements?
+
+**Yes for some products, only for storage on others, and not as a published option on several US-hosted tools.** You have to split the question into default location, optional region, and whether inference follows the disk.
+
+| Pattern | Examples (vendor docs, 28 Dec 2026) |
+| --- | --- |
+| Store and process in a chosen region | [Read AI](https://support.read.ai/hc/en-us/articles/25702259763091-Security-Privacy-Overview) Enterprise+ (EU or Canada); [Google Workspace](https://knowledge.workspace.google.com/admin/compliance/data-covered-by-data-regions) Enterprise Data Regions / Assured Controls for covered Meet data |
+| Store in a chosen region, process elsewhere | [Fireflies](https://fireflies.ai/blog/fireflies-private-storage) Enterprise Private Storage |
+| Region picker for some content, not all account records | [Zoom](https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0066473) paid accounts |
+| US working copy as documented | [Granola](https://docs.granola.ai/help-center/consent-security-privacy/security-privacy-data-faqs), [Fathom](https://help.fathom.video/en/articles/296512); Otter names [AWS in the United States](https://otter.ai/privacy) |
+| Local working copy, optional US cloud | [Anarlog](/eu/) |
+
+People already shop this way. A December 2026 [Show HN for a Granola-style app](https://news.ycombinator.com/item?id=50721559) framed the product around choosing where notes, transcription, and summaries live. The contract still has to say which copies the picker actually moves.
+
+## What does a data residency requirement actually cover?
+
+**A residency clause is only as wide as the data types, data states, and copies it names.** "Keep it in the EU" is not a specification until you list storage at rest, processing in use, backups, support access, and subprocessors.
+
+1. **Storage at rest.** Disk, object storage, and indexes that hold recordings, transcripts, and summaries.
+2. **Processing and inference.** Speech-to-text, summarization, chat over meetings, live captions. A [December 2026 post](https://x.com/nullafi/status/2133649441009914075) noted that prompts and results can leave the database's country through cross-region inference.
+3. **Replicas, backups, logs, support.** A November 2026 [Hacker News comment](https://news.ycombinator.com/item?id=50633705) on an email product noted that an EU residency option still left a replica elsewhere, plus US backups, logs, and debug systems. That is an email example, not a notetaker finding. Ask the same of any meeting archive.
+4. **Subprocessors.** The STT vendor, the model host, billing, email, and whoever can export a ticket attachment.
+
+**Residency** answers where specified data sits (and, if the contract says so, where it is processed). **Sovereignty** asks who can compel access, under which law, and with what technical means. A [December 2026 Hacker News comment](https://news.ycombinator.com/item?id=50836869) on Europe's AI plumbing argued that enterprises often stop at residency and governance and skip processing and access. A [December 2026 post](https://x.com/MoveInfraEu/status/2135066710508212660) drew the same line for an AWS Frankfurt region: it can meet GDPR with safeguards and still give you residency rather than European sovereignty.
+
+## Does GDPR require meeting data to stay in the EU?
+
+**No. GDPR Chapter V restricts transfers of personal data to third countries. It does not impose a blanket rule that meeting files must live on EU disks.** This is not legal advice.
+
+[Article 44](https://gdpr-info.eu/art-44-gdpr/) allows a transfer only if the Chapter V conditions hold, so the guaranteed level of protection is not undermined. [Chapter V](https://gdpr-info.eu/chapter-5/) then lists the routes: an [adequacy decision](https://gdpr-info.eu/art-45-gdpr/) (Article 45), [appropriate safeguards](https://gdpr-info.eu/art-46-gdpr/) such as standard contractual clauses (Article 46), binding corporate rules (Article 47), and narrow derogations (Article 49).
+
+A US notetaker can sit in a lawful transfer file (adequacy, SCCs, a DPA) without offering EU residency. An EU disk can still be a transfer problem if prompts, support exports, or model calls leave the EEA. Residency helps some procurement checklists. It does not retire Articles 5, 6, 13, 28, or 32, and it does not retire recording-notice law in the countries on the call. Third-country orders belong under [Article 48](https://gdpr-info.eu/art-48-gdpr/) and [EDPB Guidelines 02/2024](https://www.edpb.europa.eu/our-work-tools/our-documents/guidelines/guidelines-022024-article-48-gdpr_en); the [CLOUD Act article](/blog/us-cloud-act-eu-data-residency-ai-notetakers/) covers that collision.
+
+## Which AI meeting notetakers offer EU or regional data residency?
+
+**A few do, on named plans, with documented gaps.** The table is what the vendors published on 28 December 2026, not a lab test of any tenant.
+
+| Product | Default storage | Regional / EU option | Covers processing too? | Plan requirement | Source |
+| --- | --- | --- | --- | --- | --- |
+| Granola | AWS in the United States; notes also cached on device | None at this time (Granola's words) | n/a | n/a | [Security, Privacy & Data FAQs](https://docs.granola.ai/help-center/consent-security-privacy/security-privacy-data-faqs) |
+| Fireflies | US cloud on AWS | Fireflies-managed region or customer S3 / GCS bucket | No. Processing stays on Fireflies servers in the United States | Enterprise Private Storage | [Private Storage](https://fireflies.ai/blog/fireflies-private-storage) |
+| Otter | Privacy policy lists cloud providers "including Amazon Web Services, based in the United States"; subprocessors list AWS as the customer data storage platform, entity country United States | Those two pages do not describe an EU storage SKU | Not described on those pages | Not described | [Privacy](https://otter.ai/privacy), [subprocessors](https://otter.ai/subprocessors) |
+| Fathom | United States | Not described on the security FAQ | Not described | Not described | [Is Fathom secure?](https://help.fathom.video/en/articles/296512) |
+| Read AI | AWS us-east-1 (Northern Virginia, USA) | Enterprise+ can place meeting content in the EU or in Canada | Yes for that meeting content. Billing and email can still handle small amounts of data in the US | Enterprise+ | [Security & Privacy Overview](https://support.read.ai/hc/en-us/articles/25702259763091-Security-Privacy-Overview), [international processing post](https://www.read.ai/post/read-ai-brings-international-data-processing-and-storage-to-global-customers) |
+| Zoom | Paid accounts pick a storage region for listed content (cloud recordings and their transcripts among them). Germany is on the list. Account data and operation data stay in the US | Yes for that listed content | Separate "Live transcript location" control. ZMO / ZM+ AI options are documented as aligning with residency preferences for supported regions; European infrastructure defaults to ZM+ | Paid plans (Pro and higher) for the storage picker; AI deployment via Zoom support / account team | [Managing Data & Storage location](https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0066473), [AI Responsibly](https://www.zoom.com/en/blog/ai-companion-data-residency-options/) (updated 17 June 2026) |
+| Google Workspace / Meet | Depends on the tenant | Data Regions: store specified Customer Data in the United States or Europe | At rest: Fundamental Data Regions and higher for covered Meet data (recordings, transcripts). Processing in use: Enterprise Data Regions and Assured Controls only. Google Docs and Drive file content are covered services for data at rest | Edition-dependent. Enterprise Data Regions is included on some Enterprise / Frontline SKUs, or sold as an add-on on eligible Fundamental editions | [Data covered by Data Regions](https://knowledge.workspace.google.com/admin/compliance/data-covered-by-data-regions) |
+| Microsoft 365 Copilot | Copilot and Copilot Chat follow the core at-rest location commitments (no extra carve-outs on the Copilot residency page). In-scope EU / EFTA tenants sit in the EU Data Boundary; Multi-Geo tenants do not | EU Data Boundary for in-scope tenants | Cowork inference stays in-boundary for Microsoft, OpenAI, or Anthropic models unless flex routing is allowed, in which case it may run outside during peak demand. Web search queries are outside the EU Data Boundary | Sign-up location in EU / EFTA, and not Multi-Geo | [Copilot data residency](https://learn.microsoft.com/en-us/microsoft-365/data-residency/m365-dr-service-copilot?view=o365-worldwide) (updated 15 Dec 2026), [EU Data Boundary](https://learn.microsoft.com/en-us/microsoft-365/data-residency/m365-dr-eu-data-boundary?view=o365-worldwide), [enterprise data protection](https://learn.microsoft.com/en-us/microsoft-365/copilot/enterprise-data-protection) |
+| Anarlog | Local SQLite on the user's computer; recordings are separate local files | No Fastrepl-operated EU cloud edition. Optional hosted features run in the United States | On-device speech and local model servers stay on the machine. BYOK follows the provider you pick | Local path is the default client. CloudSync, sharing, and Anarlog Cloud are optional | [EU page](/eu/), [data and privacy](https://docs.anarlog.so/data-and-privacy) |
+
+Read AI, Zoom, Google, and Microsoft do publish regional options. Granola's FAQ is explicit that it does not. Fireflies publishes a regional bucket that still sends processing to the US. For Otter and Fathom, report what those pages say; do not invent a missing-SKU claim.
+
+## Is storage location the same as processing location?
+
+**No.** Several vendors document the split on purpose.
+
+Fireflies says it in one sentence: "Processing still happens on Fireflies servers in the United States, whichever region holds the bucket." Private Storage is dedicated storage, not a private cloud. If the RFP says "transcribe in the EU," a European S3 bucket does not meet that sentence.
+
+Google Workspace Data Regions makes the split a product version. Covered Meet data (recordings, transcripts, and related items) has at-rest coverage on Fundamental Data Regions. Coverage for data processed in use is listed only for Enterprise Data Regions and Assured Controls.
+
+Zoom gives admins two different controls. **Recordings and content location** sets where listed stored content sits. **Live transcript location** sets where servers generate and process live transcriptions. Treating the first dropdown as proof of the second is a documentation error.
+
+Ask the vendor to walk one call from capture through transcription, summary, search, backup, and a support export. Stop at the first hop that leaves the region you named.
+
+## Does EU data residency protect meeting notes from the US CLOUD Act?
+
+**No. Location of the disk is not the test.** The CLOUD Act provision at [18 U.S.C. 2713](https://www.law.cornell.edu/uscode/text/18/2713) reaches records in a covered provider's "possession, custody, or control" whether the copy sits inside the United States or not.
+
+That is a production duty after valid legal process, not a standing login to your workspace. The longer walkthrough, including GDPR Article 48 and the EDPB guidance, is the [CLOUD Act vs EU residency article](/blog/us-cloud-act-eu-data-residency-ai-notetakers/). Use that page for the statute. Use this page for who actually offers a region picker.
+
+## What should a DPO or security team ask a notetaker vendor about residency?
+
+Take one invented meeting and refuse to sign until each row has a named system.
+
+1. **Default region.** Where do recordings, transcripts, summaries, embeddings, and search indexes sit for this plan, today, before any add-on?
+2. **Optional region.** Which SKU moves which objects: a contract rider, an admin toggle, or a new workspace?
+3. **Processing.** Where do live captions, batch transcription, summarization, and "ask this meeting" run? Name the region.
+4. **Fail-over.** If the in-region model is saturated, does the request queue, fail, or leave the region?
+5. **Replicas and backups.** Which copies exist for disaster recovery, and in which countries?
+6. **Support access.** Can a vendor engineer retrieve the transcript? Whose approval, whose keys, whose log?
+7. **Subprocessors.** Entity country for STT, LLM, email, billing, and ticketing.
+8. **Leftovers.** Zoom keeps account data and operation data in the US even when recordings move. Ask every vendor for the equivalent leftover list.
+9. **Deletion.** After you delete the meeting, what remains in backups, logs, and model-provider traces, and for how long?
+10. **Government requests.** Which legal entity would receive a demand, and what is the published process?
+
+If the vendor cannot walk the invented meeting without guessing, treat residency as unproven. Pair this list with the [security review](/blog/ai-notetaker-security-review/) so training, bots, and MDM do not get skipped.
+
+## How does a local-first notetaker change the residency question?
+
+**It replaces "which country holds our archive" with "does an archive at a vendor exist at all?"** Most residency RFPs assume the notetaker is a hosted system of record. A desktop client that keeps the working copy on the endpoint makes that assumption optional.
+
+In Anarlog, notes and transcripts sit in SQLite on the computer that captured the meeting. Recordings you choose to keep are separate files next to that database. Capture uses device audio. It never adds a guest to Zoom, Teams, or Meet.
+
+Built-in live transcription (Soniqo, Apple Speech) needs a supported Apple Silicon Mac. Built-in Whisper models also transcribe on the device on Apple Silicon, Windows, and Linux, in batches after the recording rather than live. The Windows and Linux clients are published as beta. Summaries and chat can run against a local model server such as Ollama or LM Studio. If you bring your own API key, that provider's region and retention apply.
+
+Fastrepl operates its hosted services in the United States. Anarlog Cloud, optional end-to-end encrypted CloudSync, and sharing have no certified EU cloud edition today. CloudSync encrypts before upload and can be left off.
+
+That layout does not make anyone "GDPR done." Collection of speech on a laptop is still processing. What it changes is the residency file: if meeting content never reaches Fastrepl, Fastrepl is not the party holding the regional copy. EU procurement layouts are on the [EU page](/eu/).
+
+## FAQ
+
+**Is a US notetaker automatically unlawful for an EU team?** No. Chapter V asks for a transfer tool (adequacy, SCCs, or another listed ground), not a European rack.
+
+**If we pick EU storage, can we skip the DPA?** No. A disk region does not replace processor terms, a subprocessor list, or a transfer mechanism.
+
+**Does end-to-end encryption equal EU residency?** No. Encryption answers who can read a hosted copy. Residency answers where that copy sits.
+
+**Can we mix a conferencing platform's EU pin with a US notetaker bot?** Yes, and then you have two archives. Review both.
+
+Sources checked 28 December 2026: Granola FAQs; Fireflies Private Storage; Otter privacy and subprocessors; Fathom security FAQ; Read AI Security & Privacy Overview and international processing post; Zoom KB0066473 and AI Responsibly (updated 17 June 2026); Google Workspace Data Regions (updated 17 December 2026); Microsoft Copilot residency (15 December 2026), EU Data Boundary, and enterprise data protection pages; GDPR Articles 44 to 49; 18 U.S.C. 2713; EDPB Guidelines 02/2024; Anarlog README, data-and-privacy, offline, self-hosting, and `/eu`.
+
+<CtaCard
+  href="/download/"
+  title="Pin the working copy to the laptop, then choose every hop that leaves it"
+  description="Anarlog is MIT-licensed. Notes sit in local SQLite. Live on-device speech needs Apple Silicon; Whisper batch transcription also runs on Windows and Linux (beta). Turn CloudSync off if hosted US copies are out of scope."
+  cta="Download Anarlog"
+/>

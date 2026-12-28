@@ -1002,6 +1002,7 @@ impl FoldersView {
             self.folder_menu = Some((position, path));
             self.menu_index = None;
             self.return_focus = window.focused(cx);
+            self.menu_focus = cx.focus_handle();
             self.menu_focus.focus(window, cx);
         }
         cx.notify();
@@ -1348,7 +1349,7 @@ impl FoldersView {
             elements.push(
                 list::drawn_menu(
                     div()
-                        .id("folder-context-menu")
+                        .id(&self.menu_focus)
                         .aria_label(actions.text)
                         .a11y_language(actions.locale)
                         .track_focus(&self.menu_focus)

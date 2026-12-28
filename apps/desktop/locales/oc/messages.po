@@ -7566,6 +7566,14 @@ msgstr "Impossible de metre a jorn l'àudio partejat."
 msgid "Could not update templates: {error}"
 msgstr "Impossible de metre a jorn los gabarits : {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "Impossible de cargar los darrièrs detalhs de la nòta. Tornatz dobrir aquesta nòta per tornar ensajar."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Impossible d'actualizar la lista de las nòtas. Benlèu es pas a jorn."
+
 #. Placeholders hold raw paths, OS errors, provider text, ids or counts inserted verbatim; {status} is digits.
 msgid "Could not update the user PATH: {error}"
 msgstr "Impossible de metre a jorn lo PATH de l'utilizaire : {error}"

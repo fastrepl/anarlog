@@ -8068,6 +8068,14 @@ msgstr "Det gick inte att uppdatera standardmallen: {error}"
 msgid "Could not update templates: {error}"
 msgstr "Det gick inte att uppdatera mallarna: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "Det gick inte att läsa in de senaste uppgifterna om anteckningen. Öppna anteckningen igen för att försöka på nytt."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Det gick inte att uppdatera anteckningslistan. Den kan vara inaktuell."
+
 msgid "Could not update the user PATH: {error}"
 msgstr "Det gick inte att uppdatera användarens PATH: {error}"
 

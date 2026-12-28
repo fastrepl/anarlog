@@ -7602,6 +7602,14 @@ msgstr "No se pudo actualizar la plantilla predeterminada: {error}"
 msgid "Could not update templates: {error}"
 msgstr "No se pudieron actualizar las plantillas: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "No se pudieron cargar los detalles más recientes de la nota. Vuelve a abrir esta nota para intentarlo de nuevo."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "No se pudo actualizar la lista de notas. Es posible que no esté al día."
+
 #: src/meeting/schedule/auto_stop.rs
 msgid "Did your meeting end?"
 msgstr "¿Terminó tu reunión?"
