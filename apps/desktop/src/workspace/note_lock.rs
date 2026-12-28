@@ -160,7 +160,6 @@ mod tests {
 
     #[gpui::test]
     fn each_unlock_prompt_names_what_it_opens_in_the_selected_language(cx: &mut TestAppContext) {
-        cx.executor().allow_parking();
         let directory = tempfile::tempdir().unwrap();
         let (runtime, ready) = RuntimeHandle::start(Profile {
             database: directory.path().join("library.sqlite"),
