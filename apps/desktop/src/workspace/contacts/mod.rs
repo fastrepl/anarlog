@@ -484,7 +484,7 @@ impl Contacts {
                         return Err(error);
                     }
                     runtime
-                        .read_display_rows(read.into(), params.clone(), "title")?
+                        .read_display_rows(cancel.clone(), read.into(), params.clone(), "title")?
                         .receive()
                         .await
                 }

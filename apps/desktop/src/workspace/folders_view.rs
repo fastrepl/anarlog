@@ -464,6 +464,7 @@ impl FoldersView {
                 let rows = async {
                     runtime
                         .read_display_rows(
+                            CancellationToken::new(),
                             folders::FOLDER_NOTES_SQL.into(),
                             vec![path.to_string().into(), (limit + 1).into()],
                             "title",

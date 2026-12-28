@@ -467,21 +467,19 @@ impl RuntimeHandle {
 
     pub fn read_display_rows(
         &self,
+        cancel: crate::CancellationToken,
         sql: String,
         params: Vec<Value>,
         text_column: &'static str,
     ) -> Result<Reply<Vec<Value>>> {
-        self.read(
-            crate::CancellationToken::new(),
-            move |services| async move {
-                bounded(
-                    services
-                        .executor
-                        .execute_for_display(sql, params, text_column)
-                        .await,
-                )
-            },
-        )
+        self.read(cancel, move |services| async move {
+            bounded(
+                services
+                    .executor
+                    .execute_for_display(sql, params, text_column)
+                    .await,
+            )
+        })
     }
 
     fn watch_serialized_table_query(

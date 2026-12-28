@@ -1456,6 +1456,7 @@ impl CalendarView {
                     }
                     runtime
                         .read_display_rows(
+                            cancel.clone(),
                             ITEM_QUERY.into(),
                             query_bounds(from, to).to_vec(),
                             "title",
@@ -3406,6 +3407,7 @@ mod tests {
             })
             .unwrap();
         let rows = read(runtime.read_display_rows(
+            CancellationToken::new(),
             ITEM_QUERY.into(),
             query_bounds(from, to).to_vec(),
             "title",
