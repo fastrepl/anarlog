@@ -1782,10 +1782,27 @@ fn a_shorter_window_keeps_the_keyboard_focused_folder_in_view() {
         assert_eq!(bounds("Clients").0, scrolled, "the wheel wins on {route:?}");
 
         resize(&app, 709., 860.);
+        app.focus(app.tree().find(Role::Button, "Team 27").id);
+        app.keys(&["tab", "tab"]);
         app.click(center(bounds("Team 28").0));
         assert_eq!(app.tree().focused().label(), "Team 28");
         resize(&app, 709., 500.);
         assert_eq!(bounds("Clients").0, scrolled, "a click on {route:?}");
+
+        app.wheel(center(bounds("Clients").1), -1000.);
+        app.focus(app.tree().find(Role::Button, "Team 17").id);
+        app.keys(&["shift-tab", "shift-tab", "shift-tab", "shift-tab"]);
+        assert_eq!(app.tree().focused().label(), "Team 15");
+        seed(
+            &app,
+            "DELETE FROM folders WHERE id IN ('f-10', 'f-11', 'f-12')",
+        );
+        app.until("the shorter list", |tree| {
+            tree.try_find(Role::Button, "Team 12")
+                .is_none()
+                .then_some(())
+        });
+        assert!(in_view("Team 15"), "a shorter list on {route:?}");
     }
 }
 

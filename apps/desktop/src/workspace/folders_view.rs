@@ -93,7 +93,7 @@ struct Editor {
 struct OutlineFocus {
     row: Option<FocusHandle>,
     by_keyboard: bool,
-    seen_at: Rc<Cell<Option<Point<Pixels>>>>,
+    seen_at: Rc<Cell<Option<Pixels>>>,
 }
 
 struct ShowMore {
@@ -1396,7 +1396,11 @@ impl FoldersView {
             element.relative().when_some(focus, |element, focus| {
                 let kept = &self.outline_focus;
                 let keep = kept.by_keyboard && kept.row.as_ref() == Some(&focus);
-                element.track_focus(&focus).when(keep, |element| {
+                let element = element.track_focus(&focus).on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, _| this.outline_focus = OutlineFocus::default()),
+                );
+                element.when(keep, |element| {
                     element.child(div().absolute().inset(px(-1.)).child(list::keep_in_view(
                         scroll.clone(),
                         kept.seen_at.clone(),

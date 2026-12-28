@@ -671,7 +671,7 @@ fn shift_into_view(bounds: gpui::Bounds<Pixels>, scroll: &gpui::ScrollHandle) ->
 
 pub(super) fn keep_in_view(
     scroll: gpui::ScrollHandle,
-    seen_at: Rc<Cell<Option<Point<Pixels>>>>,
+    seen_at: Rc<Cell<Option<Pixels>>>,
     stepped: bool,
     view: gpui::EntityId,
 ) -> impl IntoElement {
@@ -680,13 +680,16 @@ pub(super) fn keep_in_view(
             let offset = scroll.offset();
             let shift = shift_into_view(bounds, &scroll);
             let in_view = shift.y.abs() < px(0.5);
-            if !in_view && (stepped || seen_at.get() == Some(offset)) {
+            let unscrolled = seen_at
+                .get()
+                .is_some_and(|seen| seen.max(-scroll.max_offset().y) == offset.y);
+            if !in_view && (stepped || unscrolled) {
                 window.defer(cx, move |_, cx| {
                     scroll.set_offset(offset + shift);
                     cx.notify(view);
                 });
             }
-            seen_at.set(in_view.then_some(offset));
+            seen_at.set(in_view.then_some(offset.y));
         },
         |_, (), _, _| {},
     )
