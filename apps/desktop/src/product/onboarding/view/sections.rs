@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt, AnyElement, App, BoxShadow, ClickEvent, Context, Div, ElementId,
-    FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, Transformation, Window, div, img,
+    FocusHandle, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Render,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, Transformation, Window, div, img,
     linear_color_stop, linear_gradient, percentage, point, prelude::FluentBuilder, px, relative,
     rgb, rgba,
 };
@@ -44,6 +44,13 @@ fn shadow(color: u32, alpha: f32, y: f32, blur: f32, spread: f32) -> BoxShadow {
         spread_radius: px(spread),
         inset: false,
     }
+}
+
+fn focus_ring(colors: &Theme) -> Vec<BoxShadow> {
+    vec![
+        BoxShadow::new(px(0.), px(0.), colors.ring).spread_radius(px(3.)),
+        BoxShadow::new(px(0.), px(0.), colors.card).spread_radius(px(2.)),
+    ]
 }
 
 fn text(size: f32, line: f32) -> Div {
@@ -1310,8 +1317,13 @@ impl OnboardingView {
             .into_any_element()
     }
 
-    fn final_description(&self, colors: &Theme, cx: &App) -> AnyElement {
-        let social = |id: &'static str, path: &'static str, size: f32, url: &'static str| {
+    fn final_description(&self, colors: &Theme, cx: &Context<Self>) -> AnyElement {
+        let [discord, github, x] = &self.social_focus;
+        let social = |id: &'static str,
+                      path: &'static str,
+                      size: f32,
+                      url: &'static str,
+                      focus: &FocusHandle| {
             div()
                 .id(id)
                 .a11y_link(match id {
@@ -1320,10 +1332,15 @@ impl OnboardingView {
                     _ => "X",
                 })
                 .a11y_language(i18n::SOURCE_LOCALE)
+                .track_focus(focus)
+                .children(self.revealed(focus, cx))
+                .relative()
                 .size(px(20.))
                 .flex()
                 .items_center()
                 .justify_center()
+                .rounded(radius::SM)
+                .focus_visible(|style| style.shadow(focus_ring(colors)))
                 .cursor_pointer()
                 .on_click(move |_, _, cx: &mut App| cx.open_url(url))
                 .child(icon(path, size, colors.muted_foreground))
@@ -1349,25 +1366,35 @@ impl OnboardingView {
                         "product/DiscordLogo.svg",
                         18.,
                         "https://anarlog.so/discord",
+                        discord,
                     ))
                     .child(social(
                         "onboarding-github",
                         "product/GithubLogo.svg",
                         18.,
                         "https://github.com/fastrepl/anarlog",
+                        github,
                     ))
                     .child(social(
                         "onboarding-x",
                         "product/XLogo.svg",
                         14.,
                         "https://x.com/anarlogapp",
+                        x,
                     )),
             )
             .into_any_element()
     }
 
-    fn finish_section(&self, colors: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn finish_section(
+        &self,
+        colors: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let open_anarlog = i18n::t_resolved("Open Anarlog", cx);
+        let focus_visible =
+            self.finish_focus.is_focused(window) && window.last_input_was_keyboard();
         div()
             .flex()
             .flex_col()
@@ -1377,6 +1404,9 @@ impl OnboardingView {
                 primary_button("onboarding-finish", colors)
                     .a11y_button(open_anarlog.text)
                     .a11y_language(open_anarlog.locale)
+                    .track_focus(&self.finish_focus)
+                    .when(focus_visible, |button| button.shadow(focus_ring(colors)))
+                    .children(self.revealed(&self.finish_focus, cx))
                     .when(self.state.finishing, |button| {
                         button.opacity(0.7).child(spinner(
                             "onboarding-finish-spinner",
@@ -1545,7 +1575,7 @@ impl Render for OnboardingView {
                 },
                 &colors,
                 cx,
-                |this, colors, cx| this.finish_section(colors, cx),
+                |this, colors, cx| this.finish_section(colors, window, cx),
             ),
         ];
         let backdrop = self.backdrop(window, &colors);
@@ -1576,8 +1606,10 @@ impl Render for OnboardingView {
                             .id("onboarding-mute")
                             .a11y_button(mute_label.text)
                             .a11y_language(mute_label.locale)
+                            .tab_index(0)
                             .p(px(6.))
                             .rounded(radius::FULL)
+                            .focus_visible(|style| style.shadow(focus_ring(&colors)))
                             .cursor_pointer()
                             .hover(|style| style.bg(colors.accent))
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.set_muted(cx)))

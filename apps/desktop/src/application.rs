@@ -751,6 +751,7 @@ impl ApplicationView {
         subscriptions.push(cx.observe_keystrokes(|this, event, window, cx| {
             if window.window_handle() == this.window
                 && !this.gate_active
+                && !this.dialog_covers_onboarding(cx)
                 && let Some(product) = &this.product
             {
                 product.update(cx, |product, cx| product.tab(&event.keystroke, window, cx));
@@ -2344,6 +2345,13 @@ impl ApplicationView {
         cx.notify();
     }
 
+    fn dialog_covers_onboarding(&self, cx: &gpui::App) -> bool {
+        self.product
+            .as_ref()
+            .is_some_and(|product| matches!(product.read(cx).route, ProductRoute::Onboarding))
+            && (self.trial_dialogs.read(cx).is_open() || self.device_approval.read(cx).is_open())
+    }
+
     fn fit_page(&self, window: &mut Window, cx: &mut gpui::App) {
         let settings = match &self.product {
             Some(product) => !matches!(product.read(cx).route, ProductRoute::Onboarding),
@@ -2997,6 +3005,10 @@ impl Render for ApplicationView {
                                     window.prevent_default();
                                     cx.stop_propagation();
                                 })
+                        })
+                        .when(self.dialog_covers_onboarding(cx), |view| {
+                            view.capture_key_down(|_, _, cx| cx.stop_propagation())
+                                .capture_key_up(|_, _, cx| cx.stop_propagation())
                         })
                         .when_some(self.product.clone(), |view, product| view.child(product))
                         .when(self.product.is_none(), |view| {
