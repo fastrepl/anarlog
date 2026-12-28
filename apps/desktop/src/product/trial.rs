@@ -24,7 +24,8 @@ use crate::ui::a11y::Accessible;
 use crate::ui::components::{BUTTON_HEIGHT, Button, ButtonVariant};
 use crate::workspace::resource_list::scroll_into_view;
 
-const KEY_REPEAT_GAP: Duration = Duration::from_millis(250);
+const KEY_REPEAT_DELAY: Duration = Duration::from_secs(2);
+const KEY_REPEAT_GAP: Duration = Duration::from_millis(30);
 const SEEN_KEY: &str = "gpui_trial_dialogs_seen";
 const PRO_TRIAL_DAYS: i64 = super::onboarding::PRO_TRIAL_DAYS as i64;
 
@@ -119,7 +120,8 @@ pub struct OpenProviderSettings;
 
 struct HeldKey {
     key: String,
-    released: Option<Instant>,
+    seen: Instant,
+    repeats_within: Duration,
     ignored: bool,
 }
 
@@ -203,18 +205,17 @@ impl TrialDialogs {
         let key = &event.keystroke.key;
         let now = cx.background_executor().now();
         if let Some(held) = self.held.as_mut().filter(|held| held.key == *key)
-            && (event.is_held
-                || held
-                    .released
-                    .is_none_or(|released| now.duration_since(released) < KEY_REPEAT_GAP))
+            && (event.is_held || now.duration_since(held.seen) < held.repeats_within)
         {
-            held.released = None;
+            held.seen = now;
+            held.repeats_within = KEY_REPEAT_DELAY;
             return held.ignored;
         }
         let ignored = event.is_held && self.is_open();
         self.held = Some(HeldKey {
             key: key.clone(),
-            released: None,
+            seen: now,
+            repeats_within: KEY_REPEAT_DELAY,
             ignored,
         });
         ignored
@@ -225,7 +226,8 @@ impl TrialDialogs {
         let Some(held) = self.held.as_mut().filter(|held| held.key == *key) else {
             return false;
         };
-        held.released = Some(cx.background_executor().now());
+        held.seen = cx.background_executor().now();
+        held.repeats_within = KEY_REPEAT_GAP;
         held.ignored
     }
 
@@ -236,7 +238,9 @@ impl TrialDialogs {
     }
 
     pub fn set_covered(&mut self, covered: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if std::mem::replace(&mut self.covered, covered) == covered || !self.is_open() {
+        if std::mem::replace(&mut self.covered, covered) == covered
+            || !self.focus.contains_focused(window, cx)
+        {
             return;
         }
         self.ignore_held_key();

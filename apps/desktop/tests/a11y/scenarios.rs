@@ -5554,6 +5554,68 @@ fn a_key_held_while_a_device_request_or_trial_dialog_closes_presses_nothing() {
 }
 
 #[test]
+fn quick_presses_after_a_trial_dialog_closes_reach_the_page() {
+    use KeyEvent::{Down, Up};
+
+    let app = Harness::start();
+    app.open(Route::Folders);
+    for _ in 0..3 {
+        app.key_press("tab");
+    }
+    let focused = || app.tree().focused().label().to_owned();
+    let search = "Search folders...";
+    assert_eq!(focused(), search);
+    let tap = |key: &'static str| {
+        app.platform
+            .dispatcher
+            .advance_clock(std::time::Duration::from_millis(60));
+        app.app.update(|cx| {
+            gpui::AppContext::update_window(cx, app.window.into(), |_, window, cx| {
+                window.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap(), cx);
+            })
+            .unwrap()
+        });
+        app.tree();
+        key_event(&app, key, Up);
+        app.tree();
+    };
+
+    show_trial_dialog(&app, "ned", 14);
+    app.key_press("tab");
+    tap("space");
+    assert_eq!(focused(), search);
+    for _ in 0..3 {
+        tap("space");
+    }
+    assert_eq!(app.tree().focused().value(), Some("   "));
+
+    show_trial_dialog(&app, "oda", 5);
+    tap("escape");
+    assert_eq!(focused(), "Your Pro trial ends in 5 days");
+    tap("escape");
+    assert_eq!(focused(), search);
+
+    show_trial_dialog(&app, "rae", 5);
+    app.settle();
+    key_event(&app, "escape", Down);
+    for _ in 0..3 {
+        app.settle();
+    }
+    tap("escape");
+    assert_eq!(focused(), search);
+
+    app.open(Route::Templates);
+    app.key_press("tab");
+    assert_eq!(focused(), "Go home");
+    show_trial_dialog(&app, "quin", 14);
+    app.key_press("tab");
+    tap("enter");
+    assert_eq!(focused(), "Go home");
+    tap("enter");
+    assert_ne!(current_route(&app), Route::Templates);
+}
+
+#[test]
 fn calendar_names_its_navigation_days_and_events() {
     let app = Harness::start();
     app.open(Route::Calendar);
