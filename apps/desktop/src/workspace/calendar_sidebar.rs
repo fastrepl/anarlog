@@ -1983,15 +1983,19 @@ impl Render for CalendarSidebar {
                             .iter()
                             .map(|provider| self.provider(*provider, colors, cx)),
                     )
-                    .when(!self.message.is_empty(), |view| {
-                        view.child(
-                            div()
-                                .pt_2()
-                                .text_xs()
-                                .text_color(colors.muted_foreground)
-                                .child(self.message.clone()),
-                        )
-                    }),
+                    .when(
+                        !self.message.is_empty()
+                            && super::library_not_opened(&self.runtime, cx).is_none(),
+                        |view| {
+                            view.child(
+                                div()
+                                    .pt_2()
+                                    .text_xs()
+                                    .text_color(colors.muted_foreground)
+                                    .child(self.message.clone()),
+                            )
+                        },
+                    ),
             )
             .children(menu)
             .when(self.permission_dialog, |view| {

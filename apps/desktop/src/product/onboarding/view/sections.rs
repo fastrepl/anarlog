@@ -258,7 +258,7 @@ fn offer_card(
                         .when_some(icon_path, |row, path| {
                             row.child(icon(path, 16., rgb(EMERALD_600).into()))
                         })
-                        .child(title.into()),
+                        .child(div().min_w_0().child(title.into())),
                 )
                 .when_some(subtitle, |column, subtitle| {
                     column.child(
@@ -631,6 +631,7 @@ impl OnboardingView {
                 .child(
                     div()
                         .flex()
+                        .flex_wrap()
                         .items_center()
                         .gap_2()
                         .child(

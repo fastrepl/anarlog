@@ -539,7 +539,15 @@ impl Render for WorkspaceView {
                                 if self.focus.is_focused(window) {
                                     self.startup_retry.focus(window, cx);
                                 }
-                                let message = format!("Native services failed to start: {error}");
+                                let (message, locale) =
+                                    super::library_not_opened(&self.runtime, cx).unwrap_or_else(
+                                        || {
+                                            (
+                                                format!("Native services failed to start: {error}"),
+                                                crate::i18n::SOURCE_LOCALE,
+                                            )
+                                        },
+                                    );
                                 let retry = crate::i18n::t_resolved("Retry", cx);
                                 view.child(
                                     div()
@@ -552,7 +560,7 @@ impl Render for WorkspaceView {
                                         .child(
                                             div()
                                                 .id("native-startup-error")
-                                                .a11y_status(message.clone(), true)
+                                                .a11y_status_language(message.clone(), true, locale)
                                                 .text_color(colors.alert_foreground)
                                                 .child(message),
                                         )

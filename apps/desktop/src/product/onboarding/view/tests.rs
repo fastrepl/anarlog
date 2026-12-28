@@ -374,6 +374,35 @@ fn a_long_welcome_title_wraps_instead_of_leaving_the_window() {
 }
 
 #[test]
+fn a_long_trial_offer_wraps_instead_of_leaving_the_window() {
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("library.sqlite"),
+    })
+    .unwrap();
+    futures::executor::block_on(ready.receive()).unwrap();
+    let offer = |width| {
+        let window = permissions_window(&runtime, width, 600.);
+        window.update_view(|view, _, _| {
+            view.current = Step::Login;
+            view.state.signed_in = true;
+            view.state.trial = Some(TrialPhase::Choose { email: None });
+        });
+        let tree = window.draw_tree();
+        let bounds = |role, label| tree.find(role, label).raw().bounds().unwrap();
+        let card =
+            bounds(Role::Button, "Use work email").y0 - bounds(Role::Heading, "Create account").y1;
+        (card, bounds(Role::Button, "Keep 7 days").x1)
+    };
+    let (wide, _) = offer(910.);
+    let (narrow, keep_edge) = offer(300.);
+    assert!(narrow > wide);
+    assert!(keep_edge <= 300.);
+
+    futures::executor::block_on(runtime.shutdown()).unwrap();
+}
+
+#[test]
 fn a_long_community_line_wraps_instead_of_leaving_the_window() {
     let directory = tempfile::tempdir().unwrap();
     let (runtime, ready) = RuntimeHandle::start(Profile {
