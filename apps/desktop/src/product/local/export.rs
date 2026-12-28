@@ -261,8 +261,13 @@ fn replace_embeds_with_names(node: &mut Value, format: Format, names: &mut Vec<(
 }
 
 fn escape_markdown(text: &str) -> String {
+    let indented = text.starts_with(' ');
+    let text = text.trim_start_matches(' ');
     let digits = text.bytes().take_while(u8::is_ascii_digit).count();
     let mut escaped = String::with_capacity(text.len());
+    if indented {
+        escaped.push(' ');
+    }
     for (index, ch) in text.char_indices() {
         let starts_block = (index == 0 && "#+-=>(".contains(ch))
             || (index > 0

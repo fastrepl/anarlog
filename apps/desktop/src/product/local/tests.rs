@@ -2667,6 +2667,8 @@ fn exports_show_mentions_by_their_saved_label_only() {
         "1. Plan",
         "# Plan",
         "- Plan",
+        " # Goals",
+        "     2) Goals",
         "预算 😀",
     ];
     let mention = |label: Value| {
