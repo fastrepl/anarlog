@@ -6345,7 +6345,7 @@ mod attachment_pause_tests {
             Kept,
             UndoneRightBeforeQuitting,
             Refused,
-            StoredButReportedFailed,
+            CalendarWriteFails,
         }
 
         let _capture_lock = block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
@@ -6353,7 +6353,7 @@ mod attachment_pause_tests {
             Deletion::Kept,
             Deletion::UndoneRightBeforeQuitting,
             Deletion::Refused,
-            Deletion::StoredButReportedFailed,
+            Deletion::CalendarWriteFails,
         ] {
             let app = start_pause_test_app(cx);
             let capture = install_saving_capture(&app, cx);
@@ -6380,7 +6380,7 @@ mod attachment_pause_tests {
                     "CREATE TRIGGER refuse BEFORE UPDATE OF deleted_at ON sessions BEGIN SELECT RAISE(ABORT, 'refused'); END",
                 );
             }
-            if deletion == Deletion::StoredButReportedFailed {
+            if deletion == Deletion::CalendarWriteFails {
                 sql("UPDATE sessions SET event_json = '{\"tracking_id\":\"event\"}'");
                 sql(
                     "CREATE TRIGGER refuse BEFORE INSERT ON app_settings WHEN NEW.id = 'ignored_events' BEGIN SELECT RAISE(ABORT, 'refused'); END",
@@ -6413,29 +6413,23 @@ mod attachment_pause_tests {
             )
             .unwrap();
             let workspace = cx.read(|cx| app.app_entity.read(cx).workspace.clone());
-            let late = (deletion == Deletion::StoredButReportedFailed).then(hold_runtime);
             workspace.update(cx, |workspace, cx| {
                 workspace.handle_note(
                     &crate::workspace::OpenNote::Delete(Arc::from([app.session_id.clone()])),
                     cx,
                 )
             });
-            if let Some(late) = late {
-                workspace.update(cx, |workspace, cx| workspace.confirm_pending_deletions(cx));
-                drop(late);
-                wait_until(cx.executor(), "the failed deletion", || {
-                    cx.read(|cx| {
-                        toasts::is_showing("Could not delete this note. Please try again.", cx)
-                    })
-                });
-            }
             wait_until(cx.executor(), "the open notes to save", || {
                 cx.read(|cx| {
                     let app = app.app_entity.read(cx);
                     !app.pins_saving && app.pins_pending.is_none()
                 })
             });
-            if deletion != Deletion::Refused {
+            let deleted = matches!(
+                deletion,
+                Deletion::Kept | Deletion::UndoneRightBeforeQuitting
+            );
+            if deleted {
                 wait_until(cx.executor(), "the deletion", || {
                     !sql("SELECT 1 FROM sessions WHERE deleted_at IS NOT NULL").is_empty()
                 });
@@ -6455,7 +6449,7 @@ mod attachment_pause_tests {
             }))
             .unwrap();
             let mut error = lease.error.clone();
-            if deletion != Deletion::Refused {
+            if deleted {
                 block_on(error.wait_for(Option::is_some)).unwrap();
             }
             drop(lease);
@@ -6483,12 +6477,11 @@ mod attachment_pause_tests {
                 cx.executor().advance_clock(Duration::from_millis(5));
                 cx.read(|cx| app.app_entity.read(cx).drained)
             });
-            assert_eq!(
+            assert!(
                 matches!(
                     *app.runtime.state().borrow(),
                     desktop_runtime::RuntimeState::Closed(Ok(()))
                 ),
-                deletion != Deletion::StoredButReportedFailed,
                 "{deletion:?}"
             );
 
@@ -6513,11 +6506,7 @@ mod attachment_pause_tests {
                     .receive(),
             )
             .unwrap();
-            assert_eq!(
-                kept.is_empty(),
-                matches!(deletion, Deletion::Kept | Deletion::StoredButReportedFailed),
-                "{deletion:?}"
-            );
+            assert_eq!(kept.is_empty(), deletion == Deletion::Kept, "{deletion:?}");
             block_on(runtime.shutdown()).unwrap();
         }
     }

@@ -42,8 +42,12 @@ pub fn soft_delete(
     tombstone: Arc<str>,
 ) -> Result<Reply<Option<Arc<str>>>> {
     runtime.submit(move |services| async move {
-        let pool = services.db.pool();
-        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.map_err(failure)?;
+        let mut tx = services
+            .db
+            .pool()
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(failure)?;
         let Some(row) = anlg_db_app::load_session_delete_row(&mut tx, &id.0)
             .await
             .map_err(failure)?
@@ -59,14 +63,12 @@ pub fn soft_delete(
         .await
         .map_err(failure)?;
         let deleted = tombstone_rows(&mut tx, &id.0, &tombstone, false).await?;
-        tx.commit().await.map_err(failure)?;
-        if deleted != 1 {
-            return Ok(None);
-        }
-        if let Some(tracking) = tracking.filter(|tracking| !tracking.is_empty()) {
+        if deleted == 1
+            && let Some(tracking) = tracking.filter(|tracking| !tracking.is_empty())
+        {
             let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-            anlg_db_app::update_ignored_calendar_item(
-                pool,
+            let ignored = anlg_db_app::write_ignored_calendar_item(
+                &mut tx,
                 IgnoredCalendarItemKind::Events,
                 &tracking,
                 true,
@@ -74,8 +76,12 @@ pub fn soft_delete(
             )
             .await
             .map_err(failure)?;
+            if !ignored {
+                return Err(failure("The calendar setting changed while deleting"));
+            }
         }
-        Ok(Some(row.title.into()))
+        tx.commit().await.map_err(failure)?;
+        Ok((deleted == 1).then(|| row.title.into()))
     })
 }
 
@@ -395,9 +401,6 @@ impl WorkspaceView {
                     this.forget_processing(id, cx);
                 }
                 if !failed.is_empty() {
-                    if let Some(services) = cx.try_global::<crate::meeting::MeetingServices>() {
-                        services.capture.set_discarded(&failed, None);
-                    }
                     for id in &failed {
                         this.resume_processing(id.clone(), cx);
                     }
