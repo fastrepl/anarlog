@@ -5133,7 +5133,13 @@ fn a_draft_typed_before_its_note_was_stored_saves_only_over_that_note(cx: &mut T
     };
     let doc = |text| json!({"type": "doc", "content": [paragraph(text)]}).to_string();
     let other = doc("Written elsewhere");
-    for case in ["stored", "stored behind the save", "changed", "deleted"] {
+    for case in [
+        "stored",
+        "stored behind the save",
+        "changed",
+        "changed unwatched",
+        "deleted",
+    ] {
         let session = OpenSession::unstored(case.into(), "".into());
         let id = session.summary.id.clone();
         let base = session.note.clone().unwrap();
@@ -5192,10 +5198,16 @@ fn a_draft_typed_before_its_note_was_stored_saves_only_over_that_note(cx: &mut T
         }
         match case {
             "stored" => block_on(runtime.store_note(session.clone()).unwrap().receive()).unwrap(),
-            "changed" => {
+            "changed" | "changed unwatched" => {
+                if case == "changed unwatched" {
+                    editor.read_with(cx, |editor, _| editor.watch_cancel.cancel());
+                }
                 let mut changed = session.clone();
                 changed.note.as_mut().unwrap().body = other.as_str().into();
                 block_on(runtime.store_note(changed).unwrap().receive()).unwrap();
+                if case == "changed unwatched" {
+                    editor.update(cx, |editor, cx| editor.retry_save(cx));
+                }
             }
             "deleted" => {
                 execute(
@@ -5217,7 +5229,7 @@ fn a_draft_typed_before_its_note_was_stored_saves_only_over_that_note(cx: &mut T
         }
         settle(cx, |cx| {
             editor.read_with(cx, |editor, _| match case {
-                "changed" => editor.save_conflict(),
+                "changed" | "changed unwatched" => editor.save_conflict(),
                 "deleted" => editor.shows_retry_save(),
                 _ => !editor.is_dirty(),
             })
@@ -5229,7 +5241,7 @@ fn a_draft_typed_before_its_note_was_stored_saves_only_over_that_note(cx: &mut T
         .remove(0);
         let stored = row["body"].as_str().unwrap();
         match case {
-            "changed" => assert_eq!(stored, other),
+            "changed" | "changed unwatched" => assert_eq!(stored, other),
             "deleted" => assert_eq!(stored, base.body.as_ref()),
             _ => assert!(stored.contains("Typed early"), "{case}: {stored}"),
         }

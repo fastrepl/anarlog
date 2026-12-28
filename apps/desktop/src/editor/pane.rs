@@ -285,7 +285,7 @@ pub struct EditorPane {
     clipboard_generation: u64,
     pub(super) external_generation: u64,
     in_flight_external_reload: Option<ExternalRevision>,
-    watch_cancel: CancellationToken,
+    pub(super) watch_cancel: CancellationToken,
     pub(super) link_input: Option<LinkEditor>,
     attachment_service: Option<super::AttachmentService>,
     pub(super) attachment_epoch: u64,
@@ -2073,12 +2073,7 @@ impl EditorPane {
             Ok(DocumentWatchEvent::Present(snapshot)) => {
                 if self.first_store == FirstStore::Missing {
                     self.first_store = FirstStore::Seen;
-                    if matches!(
-                        self.lifecycle,
-                        DocumentLifecycle::Loaded(SyncState::SaveError { .. })
-                    ) {
-                        self.retry_save(cx);
-                    }
+                    self.resend_first_draft(cx);
                 }
                 self.apply_external_revision(snapshot, window, cx)
             }
@@ -2104,6 +2099,25 @@ impl EditorPane {
                 }
             },
         }
+    }
+
+    fn resend_first_draft(&mut self, cx: &mut Context<Self>) -> bool {
+        match self.lifecycle {
+            DocumentLifecycle::Loaded(SyncState::SaveError { .. }) => {}
+            DocumentLifecycle::Loaded(SyncState::SaveConflict { .. })
+                if self
+                    .journal
+                    .as_ref()
+                    .is_some_and(SaveJournal::reopen_conflict_for_retry) =>
+            {
+                self.next_external_generation();
+                self.enter(SyncState::SaveError { external: None });
+            }
+            _ => return false,
+        }
+        self.first_store = FirstStore::Settled;
+        self.retry_save(cx);
+        true
     }
 
     fn mark_remotely_deleted(&mut self, observed_seq: Option<u64>, cx: &mut Context<Self>) {
@@ -2279,23 +2293,7 @@ impl EditorPane {
                 if !self.is_remotely_deleted()
                     && matches!(self.lifecycle, DocumentLifecycle::Loaded(_))
                 {
-                    if matches!(error, ServiceError::Conflict)
-                        && self.first_store != FirstStore::Settled
-                        && self
-                            .journal
-                            .as_ref()
-                            .is_some_and(SaveJournal::reopen_conflict_for_retry)
-                    {
-                        self.enter(SyncState::SaveError {
-                            external: existing_external,
-                        });
-                        if self.first_store == FirstStore::Seen {
-                            self.first_store = FirstStore::Settled;
-                            self.retry_save(cx);
-                        } else {
-                            self.message = NOT_STORED_MESSAGE.into();
-                        }
-                    } else if matches!(error, ServiceError::Conflict) {
+                    if matches!(error, ServiceError::Conflict) {
                         let generation = self.next_external_generation();
                         self.enter(SyncState::SaveConflict {
                             generation,
@@ -5036,6 +5034,9 @@ impl EditorPane {
                     return;
                 }
                 match result {
+                    Ok(DocumentWatchEvent::Present(_))
+                        if this.first_store != FirstStore::Settled
+                            && this.resend_first_draft(cx) => {}
                     Ok(DocumentWatchEvent::Present(snapshot)) => {
                         this.enter(SyncState::SaveConflict {
                             generation,
@@ -5045,6 +5046,16 @@ impl EditorPane {
                             }),
                         });
                         this.message.clear();
+                    }
+                    Ok(DocumentWatchEvent::Absent { .. })
+                        if this.first_store == FirstStore::Missing
+                            && this
+                                .journal
+                                .as_ref()
+                                .is_some_and(SaveJournal::reopen_conflict_for_retry) =>
+                    {
+                        this.enter(SyncState::SaveError { external: None });
+                        this.message = NOT_STORED_MESSAGE.into();
                     }
                     Ok(DocumentWatchEvent::Absent { observed_seq }) => {
                         if this.init.document.is_unsaved()

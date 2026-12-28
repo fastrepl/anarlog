@@ -7922,6 +7922,7 @@ mod tests {
                 move_to(&fixture, Route::Home, cx);
                 wait_until(cx, |cx| shown(&fixture, cx).0 == Route::Home);
             }
+            assert!(!quit_outcome(&fixture, cx), "leaves: {leaves}");
             run_sql(&fixture.runtime, "DROP TRIGGER refuse_note".into());
             wait_until(cx, |cx| {
                 cx.executor().advance_clock(Duration::from_millis(100));
