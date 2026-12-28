@@ -1,8 +1,9 @@
 use std::sync::{Arc, OnceLock};
 
 use gpui::{
-    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, Render,
-    Role, ScrollHandle, SharedString, Subscription, Window, div, img, prelude::*, px, rgb,
+    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent,
+    KeyUpEvent, Render, Role, ScrollHandle, SharedString, Subscription, Window, div, img,
+    prelude::*, px, rgb,
 };
 
 use super::{
@@ -108,6 +109,7 @@ pub struct IconPicker {
     focus: FocusHandle,
     results: FocusHandle,
     highlighted: usize,
+    enter_pressed: bool,
     reveal: bool,
     scroll: ScrollHandle,
     recent: Vec<&'static str>,
@@ -150,6 +152,7 @@ impl IconPicker {
             focus: cx.focus_handle(),
             results: cx.focus_handle().tab_stop(true),
             highlighted: 0,
+            enter_pressed: false,
             reveal: false,
             scroll: ScrollHandle::new(),
             recent: Vec::new(),
@@ -164,6 +167,15 @@ impl IconPicker {
             &self.icon_search
         };
         search.focus_handle(cx).focus(window, cx);
+    }
+
+    pub fn composing(&self, window: &Window, cx: &App) -> bool {
+        [&self.icon_search, &self.emoji_search]
+            .into_iter()
+            .chain(&self.hex)
+            .any(|input| {
+                input.focus_handle(cx).is_focused(window) && input.read(cx).buffer.marked.is_some()
+            })
     }
 
     fn change(&mut self, icon: Glyph, close: bool, cx: &mut Context<Self>) {
@@ -231,6 +243,18 @@ impl IconPicker {
         self.change(glyph, true, cx);
     }
 
+    fn choices(&self, cx: &App) -> Vec<Vec<Choice>> {
+        if self.emojis {
+            self.emoji_sections(cx)
+                .into_iter()
+                .map(|(_, items)| items.into_iter().map(Choice::Emoji).collect())
+                .collect()
+        } else {
+            let icons = self.icons(cx).into_iter();
+            vec![icons.map(|(key, name)| Choice::Icon(key, name)).collect()]
+        }
+    }
+
     fn enter_results(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if event.keystroke.key == "down" && !event.keystroke.modifiers.modified() {
             self.results.focus(window, cx);
@@ -239,18 +263,11 @@ impl IconPicker {
     }
 
     fn results_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.enter_pressed = false;
         if event.keystroke.modifiers.modified() {
             return;
         }
-        let sections: Vec<Vec<Choice>> = if self.emojis {
-            self.emoji_sections(cx)
-                .into_iter()
-                .map(|(_, items)| items.into_iter().map(Choice::Emoji).collect())
-                .collect()
-        } else {
-            let icons = self.icons(cx).into_iter();
-            vec![icons.map(|(key, name)| Choice::Icon(key, name)).collect()]
-        };
+        let sections = self.choices(cx);
         let choices = sections.concat();
         let rows = sections
             .iter()
@@ -281,11 +298,18 @@ impl IconPicker {
             "right" if current + 1 < choices.len() => self.highlight(current + 1, cx),
             "enter" => {
                 cx.stop_propagation();
-                if let Some(choice) = choices.get(current) {
-                    self.choose(*choice, cx);
-                }
+                self.enter_pressed = true;
             }
             _ => {}
+        }
+    }
+
+    fn results_key_up(&mut self, event: &KeyUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if event.keystroke.key == "enter"
+            && std::mem::take(&mut self.enter_pressed)
+            && let Some(choice) = self.choices(cx).concat().get(self.highlighted)
+        {
+            self.choose(*choice, cx);
         }
     }
 
@@ -519,6 +543,7 @@ impl IconPicker {
                     .a11y_group(Role::ListBox, crate::i18n::t("Icons", cx))
                     .track_focus(&self.results)
                     .on_key_down(cx.listener(Self::results_key))
+                    .on_key_up(cx.listener(Self::results_key_up))
                     .track_scroll(&self.scroll)
                     .max_h(px(360.))
                     .overflow_y_scroll()
@@ -549,6 +574,7 @@ impl IconPicker {
                     .a11y_group(Role::ListBox, crate::i18n::t("Emojis", cx))
                     .track_focus(&self.results)
                     .on_key_down(cx.listener(Self::results_key))
+                    .on_key_up(cx.listener(Self::results_key_up))
                     .track_scroll(&self.scroll)
                     .max_h(px(480.))
                     .overflow_y_scroll()

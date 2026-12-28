@@ -7702,6 +7702,10 @@ msgstr "Formáid na hachoimre uathoibríche"
 msgid "Choose template icon"
 msgstr "Roghnaigh deilbhín an teimpléid"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Roghnaigh deilbhín an fhillteáin"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Cuir an teimpléad le ceanáin"

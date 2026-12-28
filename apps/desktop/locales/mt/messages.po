@@ -10210,6 +10210,10 @@ msgstr "Format tas-sommarju awtomatiku"
 msgid "Choose template icon"
 msgstr "Agħżel l-ikona tat-template"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Agħżel l-ikona tal-folder"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Żid it-template mal-favoriti"

@@ -8252,6 +8252,10 @@ msgstr "Formatul rezumatului automat"
 msgid "Choose template icon"
 msgstr "Alegeți pictograma șablonului"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Alegeți pictograma dosarului"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Adăugați șablonul la favorite"

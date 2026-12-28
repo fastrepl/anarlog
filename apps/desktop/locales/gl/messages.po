@@ -7578,6 +7578,10 @@ msgstr "Formato do resumo automático"
 msgid "Choose template icon"
 msgstr "Escoller a icona do modelo de resumo"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Escoller a icona do cartafol"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Engadir o modelo de resumo a favoritos"

@@ -10,12 +10,14 @@ use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute,
 };
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, CreateFontW, CreateSolidBrush,
-    DEFAULT_CHARSET, DEFAULT_PITCH, DRAW_TEXT_FORMAT, DT_CALCRECT, DT_CENTER, DT_EDITCONTROL,
-    DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_TOP, DT_VCENTER, DT_WORDBREAK,
-    DeleteObject, DrawTextW, EndPaint, FW_NORMAL, FW_SEMIBOLD, FillRect, GetDC, HDC, HFONT,
-    InvalidateRect, OUT_DEFAULT_PRECIS, PAINTSTRUCT, ReleaseDC, SelectObject, SetBkMode,
-    SetTextColor, TRANSPARENT,
+    AC_SRC_ALPHA, AC_SRC_OVER, AlphaBlend, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, BeginPaint,
+    BitBlt, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, CreateCompatibleBitmap, CreateCompatibleDC,
+    CreateDIBSection, CreateFontW, CreateSolidBrush, DEFAULT_CHARSET, DEFAULT_PITCH,
+    DIB_RGB_COLORS, DRAW_TEXT_FORMAT, DT_CALCRECT, DT_CENTER, DT_EDITCONTROL, DT_END_ELLIPSIS,
+    DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_TOP, DT_VCENTER, DT_WORDBREAK, DeleteDC, DeleteObject,
+    DrawTextW, EndPaint, FW_NORMAL, FW_SEMIBOLD, FillRect, GetDC, HDC, HFONT, InvalidateRect,
+    OUT_DEFAULT_PRECIS, PAINTSTRUCT, ReleaseDC, SRCCOPY, SelectObject, SetBkMode, SetTextColor,
+    TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
@@ -626,10 +628,29 @@ fn paint(hwnd: HWND) {
                 .values()
                 .find(|instance| instance.hwnd == hwnd)
             {
-                draw_notification(hdc, instance);
+                present(hdc, instance);
             }
         });
         let _ = EndPaint(hwnd, &ps);
+    }
+}
+
+fn present(hdc: HDC, instance: &NotificationInstance) {
+    let (width, height) = (instance.layout.width, instance.layout.height);
+    unsafe {
+        let buffer = CreateCompatibleDC(Some(hdc));
+        let bitmap = CreateCompatibleBitmap(hdc, width, height);
+        let previous = SelectObject(buffer, bitmap.into());
+        let presented = !previous.is_invalid() && {
+            draw_notification(buffer, instance);
+            BitBlt(hdc, 0, 0, width, height, Some(buffer), 0, 0, SRCCOPY).is_ok()
+        };
+        if !presented {
+            draw_notification(hdc, instance);
+        }
+        SelectObject(buffer, previous);
+        let _ = DeleteDC(buffer);
+        let _ = DeleteObject(bitmap.into());
     }
 }
 
@@ -748,14 +769,15 @@ fn draw_notification(hdc: HDC, instance: &NotificationInstance) {
                 ),
                 PrimaryAction::Accept { label, destructive } => (label, destructive),
             };
-            let brush = CreateSolidBrush(if destructive {
-                rgb(196, 43, 28)
-            } else {
-                rgb(230, 230, 230)
-            });
-            let rect = rect_from(action);
-            let _ = FillRect(hdc, &rect, brush);
-            let _ = DeleteObject(brush.into());
+            fill_pill(
+                hdc,
+                action,
+                if destructive {
+                    rgb(196, 43, 28)
+                } else {
+                    rgb(230, 230, 230)
+                },
+            );
             SetTextColor(
                 hdc,
                 if destructive {
@@ -765,14 +787,15 @@ fn draw_notification(hdc: HDC, instance: &NotificationInstance) {
                 },
             );
             let has_caret = instance.payload.has_action_menu() && !instance.is_expanded;
-            let caret_width = if has_caret {
-                instance.layout.scale(28)
+            let (caret_width, label_inset) = if has_caret {
+                (instance.layout.scale(28), instance.layout.scale(6))
             } else {
-                0
+                (0, 0)
             };
             draw_label(
                 hdc,
                 Rect {
+                    x: action.x + label_inset,
                     width: action.width - caret_width,
                     ..action
                 },
@@ -831,23 +854,18 @@ fn draw_notification(hdc: HDC, instance: &NotificationInstance) {
             && let Some(timer) = &instance.dismiss_timer
         {
             let ratio = timer.progress_ratio(Instant::now()).clamp(0.0, 1.0);
-            let brush = CreateSolidBrush(rgb(102, 153, 230));
-            let width = ((progress.width as f64) * ratio).round() as i32;
-            let rect = RECT {
-                left: progress.x,
-                top: progress.y,
-                right: progress.x + width.max(0),
-                bottom: progress.bottom(),
-            };
-            let _ = FillRect(hdc, &rect, brush);
-            let _ = DeleteObject(brush.into());
+            fill_pill(
+                hdc,
+                Rect {
+                    width: (f64::from(progress.width) * ratio).round() as i32,
+                    ..progress
+                },
+                rgb(102, 153, 230),
+            );
         }
 
         if instance.is_hovered {
-            let brush = CreateSolidBrush(rgb(255, 255, 255));
-            let rect = rect_from(instance.layout.close);
-            let _ = FillRect(hdc, &rect, brush);
-            let _ = DeleteObject(brush.into());
+            fill_pill(hdc, instance.layout.close, rgb(255, 255, 255));
             SetTextColor(hdc, rgb(0, 0, 0));
             draw_label(
                 hdc,
@@ -920,6 +938,72 @@ fn draw_label(hdc: HDC, rect: crate::layout::Rect, text: &str, format: DRAW_TEXT
             &mut bounds,
             format | DT_NOPREFIX,
         )
+    }
+}
+
+fn fill_pill(hdc: HDC, rect: Rect, color: COLORREF) {
+    if rect.width > 0 && !blend_pill(hdc, rect, color) {
+        unsafe {
+            let brush = CreateSolidBrush(color);
+            let _ = FillRect(hdc, &rect_from(rect), brush);
+            let _ = DeleteObject(brush.into());
+        }
+    }
+}
+
+fn blend_pill(hdc: HDC, rect: Rect, color: COLORREF) -> bool {
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: rect.width,
+            biHeight: -rect.height,
+            biPlanes: 1,
+            biBitCount: 32,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let blend = BLENDFUNCTION {
+        BlendOp: AC_SRC_OVER as u8,
+        SourceConstantAlpha: 255,
+        AlphaFormat: AC_SRC_ALPHA as u8,
+        ..Default::default()
+    };
+    unsafe {
+        let mut bits = std::ptr::null_mut();
+        let Ok(bitmap) = CreateDIBSection(Some(hdc), &info, DIB_RGB_COLORS, &mut bits, None, 0)
+        else {
+            return false;
+        };
+        let pixels = std::slice::from_raw_parts_mut(
+            bits.cast::<[u8; 4]>(),
+            (rect.width * rect.height) as usize,
+        );
+        for (index, pixel) in pixels.iter_mut().enumerate() {
+            let index = index as i32;
+            let alpha = rect.pill_alpha(rect.x + index % rect.width, rect.y + index / rect.width);
+            *pixel = [color.0 >> 16, color.0 >> 8, color.0, 255]
+                .map(|channel| ((channel & 0xff) * alpha / 255) as u8);
+        }
+        let source = CreateCompatibleDC(Some(hdc));
+        let previous = SelectObject(source, bitmap.into());
+        let blended = AlphaBlend(
+            hdc,
+            rect.x,
+            rect.y,
+            rect.width,
+            rect.height,
+            source,
+            0,
+            0,
+            rect.width,
+            rect.height,
+            blend,
+        );
+        SelectObject(source, previous);
+        let _ = DeleteDC(source);
+        let _ = DeleteObject(bitmap.into());
+        blended.as_bool()
     }
 }
 
@@ -1015,23 +1099,32 @@ pub fn dismiss_all() {
 
 #[cfg(test)]
 mod tests {
-    use windows::Win32::Graphics::Gdi::{
-        CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, GetPixel,
-    };
+    use anlg_notification_interface::{NotificationActionVariant, NotificationCountdown};
+    use windows::Win32::Graphics::Gdi::GetPixel;
 
     use super::*;
 
-    fn text_columns(title: &str, area: impl Fn(&NotificationLayout) -> Rect) -> Vec<i32> {
-        let payload = Notification::builder().title(title).message("").build();
-        let layout = NotificationLayout::compact(&payload);
-        let area = area(&layout);
+    fn render<T>(
+        payload: Notification,
+        dpi: u32,
+        read: impl FnOnce(HDC, &NotificationLayout) -> T,
+    ) -> T {
+        let layout = NotificationLayout::compact(&payload).at_dpi(dpi);
+        render_layout(payload, layout, read)
+    }
+
+    fn render_layout<T>(
+        payload: Notification,
+        layout: NotificationLayout,
+        read: impl FnOnce(HDC, &NotificationLayout) -> T,
+    ) -> T {
         let instance = NotificationInstance {
             key: String::new(),
             payload,
             labels: NotificationLabels::english(),
             hwnd: HWND::default(),
             layout,
-            dismiss_timer: None,
+            dismiss_timer: Some(DismissTimer::new(Duration::from_secs(60))),
             is_hovered: true,
             parked_at: None,
             is_expanded: false,
@@ -1042,22 +1135,27 @@ mod tests {
         unsafe {
             let screen = GetDC(None);
             let hdc = CreateCompatibleDC(Some(screen));
-            let bitmap =
-                CreateCompatibleBitmap(screen, instance.layout.width, instance.layout.height);
+            let bitmap = CreateCompatibleBitmap(screen, 720, 760);
             ReleaseDC(None, screen);
             let previous = SelectObject(hdc, bitmap.into());
-            draw_notification(hdc, &instance);
-            let background = GetPixel(hdc, area.x, area.y);
-            let columns = (0..area.width)
-                .filter(|x| {
-                    (0..area.height).any(|y| GetPixel(hdc, area.x + x, area.y + y) != background)
-                })
-                .collect();
+            present(hdc, &instance);
+            let value = read(hdc, &instance.layout);
             SelectObject(hdc, previous);
             let _ = DeleteObject(bitmap.into());
             let _ = DeleteDC(hdc);
-            columns
+            value
         }
+    }
+
+    fn text_columns(title: &str, area: impl Fn(&NotificationLayout) -> Rect) -> Vec<i32> {
+        let payload = Notification::builder().title(title).message("").build();
+        render(payload, 96, |hdc, layout| {
+            let area = area(layout);
+            let pixel = |x, y| unsafe { GetPixel(hdc, area.x + x, area.y + y) };
+            (0..area.width)
+                .filter(|x| (0..area.height).any(|y| pixel(*x, y) != pixel(0, 0)))
+                .collect()
+        })
     }
 
     #[test]
@@ -1068,9 +1166,71 @@ mod tests {
 
     #[test]
     fn close_mark_is_centered_in_its_square() {
-        let columns = text_columns("", |layout| layout.close);
+        let inside = |layout: &NotificationLayout| Rect {
+            x: layout.close.x + 4,
+            y: layout.close.y + 4,
+            width: layout.close.width - 8,
+            height: layout.close.height - 8,
+        };
+        let columns = text_columns("", inside);
         let left = columns[0];
-        let right = crate::layout::CLOSE_BUTTON_SIZE - 1 - columns[columns.len() - 1];
+        let right = crate::layout::CLOSE_BUTTON_SIZE - 9 - columns[columns.len() - 1];
         assert!((left - right).abs() <= 2, "{left}px left, {right}px right");
+    }
+
+    #[test]
+    fn buttons_and_countdown_bar_have_rounded_ends() {
+        for dpi in [96, 120, 144, 192] {
+            let payload = Notification::builder()
+                .title("Did your meeting end?")
+                .message("")
+                .timeout(Duration::from_secs(60))
+                .action_label("Stop")
+                .countdown(NotificationCountdown::StopListening)
+                .build();
+            render(payload, dpi, |hdc, layout| {
+                let pixel = |x, y| unsafe { GetPixel(hdc, x, y) };
+                let action = layout.action.unwrap();
+                for shape in [action, layout.close, layout.progress.unwrap()] {
+                    let inset = shape.height / 8;
+                    let end = pixel(shape.x, shape.y + shape.height / 2);
+                    for y in [shape.y + inset, shape.bottom() - 1 - inset] {
+                        assert_ne!(pixel(shape.x + inset, y), end, "{shape:?} at {dpi} dpi");
+                    }
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn stop_keeps_its_red_fill_when_drawing_buffers_cannot_be_created() {
+        const TOO_LARGE: i32 = 1 << 20;
+        let payload = Notification::builder()
+            .title("Did your meeting end?")
+            .message("")
+            .action_label("Stop")
+            .action_variant(NotificationActionVariant::Destructive)
+            .build();
+        let normal = NotificationLayout::compact(&payload);
+        let action = normal.action.unwrap();
+        let no_pill = NotificationLayout {
+            action: Some(Rect {
+                width: TOO_LARGE,
+                height: TOO_LARGE,
+                ..action
+            }),
+            ..normal.clone()
+        };
+        let no_frame = NotificationLayout {
+            width: TOO_LARGE,
+            height: TOO_LARGE,
+            ..normal
+        };
+        for (failure, layout) in [("pill", no_pill), ("frame", no_frame)] {
+            let fill = render_layout(payload.clone(), layout, |hdc, _| unsafe {
+                GetPixel(hdc, action.x + 14, action.y + 3)
+            });
+            assert_eq!(fill, rgb(196, 43, 28), "{failure} buffer");
+        }
     }
 }

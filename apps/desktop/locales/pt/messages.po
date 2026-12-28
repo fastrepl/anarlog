@@ -9994,6 +9994,10 @@ msgstr "Formato do resumo automático"
 msgid "Choose template icon"
 msgstr "Escolher ícone do template"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Escolher ícone da pasta"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Favoritar template"

@@ -7368,6 +7368,10 @@ msgstr "Automātiskā kopsavilkuma formāts"
 msgid "Choose template icon"
 msgstr "Izvēlēties veidnes ikonu"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Izvēlēties mapes ikonu"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Pievienot veidni izlasei"

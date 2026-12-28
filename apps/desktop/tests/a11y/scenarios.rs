@@ -3620,10 +3620,13 @@ fn folder_settings_are_used_from_the_keyboard() {
     let menu = (Role::Menu, "More".to_owned());
     let route = Route::Folder("f-research".into());
 
+    let field = (Role::MultilineTextInput, "Context".to_owned());
     app.open(route.clone());
+    assert_eq!(press(&["tab"]), button("Choose folder icon"));
+    assert_eq!(press(&["tab"]), (Role::TextInput, "Folder name".into()));
     assert_eq!(press(&["tab"]), button("Share"));
     assert_eq!(press(&["tab"]), button("More"));
-    assert_eq!(press(&["tab"]).0, Role::MultilineTextInput);
+    assert_eq!(press(&["tab"]), field);
     let before = context();
     app.keys(&["secondary-a", "a", "enter", "b"]);
     assert_eq!(press(&["ctrl-tab"]).0, Role::MultilineTextInput);
@@ -3758,7 +3761,7 @@ fn an_abandoned_folder_composition_neither_blocks_tab_nor_loses_text() {
             (
                 "Add file",
                 "shift-tab",
-                (Role::MultilineTextInput, String::new()),
+                (Role::MultilineTextInput, "Context".to_owned()),
             ),
         ] {
             app.focus(app.tree().find(Role::Button, from).id);
@@ -3809,7 +3812,7 @@ fn folder_context_is_saved_only_when_left_and_kept_when_saving_fails() {
     };
     app.open(Route::Folder("f-research".into()));
     let before = stored();
-    app.keys(&["tab", "tab", "tab"]);
+    app.keys(&["tab", "tab", "tab", "tab", "tab"]);
     let field = app.tree().focus;
     app.focus(app.tree().find(Role::Button, "Share").id);
     app.set_value(field, "dictated");
@@ -3845,10 +3848,12 @@ fn tabbing_to_a_folder_setting_scrolls_it_into_view() {
     let app = Harness::start();
     app.open(Route::Folder("f-research".into()));
     resize(&app, 820., 260.);
-    app.keys(&["tab", "tab"]);
+    app.keys(&["tab", "tab", "tab", "tab"]);
     for (key, role) in [
         ("tab", Role::MultilineTextInput),
         ("tab", Role::Button),
+        ("tab", Role::Button),
+        ("shift-tab", Role::Button),
         ("shift-tab", Role::MultilineTextInput),
     ] {
         app.key_press(key);
@@ -3858,6 +3863,210 @@ fn tabbing_to_a_folder_setting_scrolls_it_into_view() {
         assert_eq!(tree.focused().role(), role);
         assert!(bounds.y0 >= header.y1 && bounds.y1 <= 260., "{bounds:?}");
     }
+}
+
+fn folder_rows(app: &Harness, sql: &'static str) -> Vec<serde_json::Value> {
+    let reply = app.runtime.submit(move |services| async move {
+        services
+            .executor
+            .execute(sql.into(), vec![])
+            .await
+            .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))
+    });
+    futures::executor::block_on(reply.unwrap().receive()).unwrap()
+}
+
+#[test]
+fn a_folder_is_renamed_and_given_an_icon_from_the_keyboard() {
+    let app = Harness::start();
+    let focused = || {
+        let tree = app.tree();
+        let node = tree.focused();
+        (node.role(), node.label().to_owned())
+    };
+    let folders = || folder_rows(&app, "SELECT * FROM folders ORDER BY id");
+    let button = |label: &str| (Role::Button, label.to_owned());
+    let before = folders();
+    app.open(Route::Folder("f-research".into()));
+
+    app.key_press("tab");
+    app.key_press("enter");
+    assert_eq!(focused(), (Role::TextInput, "Search icons...".into()));
+    app.key_press("escape");
+    assert_eq!(focused(), button("Choose folder icon"));
+    app.key_press("enter");
+    app.key_press("shift-tab");
+    for _ in 0..20 {
+        if focused() == button("Choose folder icon") {
+            break;
+        }
+        app.key_press("shift-tab");
+    }
+    assert_eq!(focused(), button("Choose folder icon"));
+    assert!(app.tree().root().items(Role::Dialog).is_empty());
+    assert_eq!(folders(), before, "looking changes nothing");
+    app.key_press("enter");
+    app.keys(&["r", "o", "c", "k", "e", "t", "down", "enter", "enter"]);
+    app.key_press("enter");
+    assert_eq!(focused(), button("Choose folder icon"));
+    assert!(app.tree().root().items(Role::Dialog).is_empty());
+    app.until("the saved icon", |_| (folders() != before).then_some(()));
+
+    app.key_press("tab");
+    app.keys(&["secondary-a", "x"]);
+    app.key_press("escape");
+    assert_eq!(app.tree().focused().value(), Some("Research"));
+    app.compose(Some("\u{314e}"));
+    app.key_press("tab");
+    assert_eq!(focused(), (Role::TextInput, "Folder name".into()));
+    app.click(center(
+        app.tree()
+            .find(Role::MultilineTextInput, "Context")
+            .raw()
+            .bounds()
+            .unwrap(),
+    ));
+    app.until("the name composed before clicking away", |_| {
+        folders()
+            .iter()
+            .any(|folder| folder["id"] == "f-research" && folder["path"] == "Research\u{314e}")
+            .then_some(())
+    });
+    app.focus(app.tree().find(Role::TextInput, "Folder name").id);
+    app.key_press("shift-tab");
+    assert_eq!(focused(), button("Choose folder icon"));
+    app.key_press("tab");
+    app.keys(&["secondary-a", "l", "a", "b"]);
+    app.key_press("enter");
+    app.until("the renamed folder", |_| {
+        folders()
+            .iter()
+            .any(|folder| folder["id"] == "f-research" && folder["path"] == "lab")
+            .then_some(())
+    });
+    assert_eq!(focused(), (Role::TextInput, "Folder name".into()));
+    app.keys(&["s"]);
+    app.key_press("tab");
+    assert_eq!(focused(), button("Share"));
+    app.until("the folder renamed on leaving", |_| {
+        folders()
+            .iter()
+            .any(|folder| folder["id"] == "f-research" && folder["path"] == "labs")
+            .then_some(())
+    });
+    assert_eq!(focused(), button("Share"));
+    assert_eq!(current_route(&app), Route::Folder("f-research".into()));
+    app.focus(app.tree().find(Role::TextInput, "Folder name").id);
+    app.keys(&["secondary-a", "k", "e", "p", "t"]);
+    app.open(Route::Folder("f-hiring".into()));
+    app.until("the folder renamed on opening another", |_| {
+        folders()
+            .iter()
+            .any(|folder| folder["id"] == "f-research" && folder["path"] == "kept")
+            .then_some(())
+    });
+    assert_eq!(current_route(&app), Route::Folder("f-hiring".into()));
+    assert_eq!(
+        app.tree().find(Role::TextInput, "Folder name").value(),
+        Some("Hiring")
+    );
+
+    let after = folders();
+    assert_eq!(after.len(), before.len());
+    for (after, before) in after.iter().zip(&before) {
+        assert_eq!(after["instructions"], before["instructions"]);
+        if before["id"] == "f-research" {
+            assert!(after["icon_json"].as_str().unwrap().contains("rocket"));
+        } else {
+            assert_eq!(after, before);
+        }
+    }
+    assert_eq!(
+        folder_rows(
+            &app,
+            "SELECT id FROM folder_attachments WHERE folder_path = 'kept' AND deleted_at IS NULL"
+        )
+        .len(),
+        2
+    );
+}
+
+#[test]
+fn removing_a_folder_file_never_removes_the_next_one_or_locks_the_page() {
+    let app = Harness::start();
+    folder_rows(
+        &app,
+        "INSERT INTO folder_attachments (id, folder_path, filename, relative_path)
+         VALUES ('m-a', 'Research', 'a.md', 'materials/m-a'),
+                ('m-b', 'Research', 'b.md', 'materials/m-b'),
+                ('m-other', 'Hiring', 'a.md', 'materials/m-other')",
+    );
+    let live = || {
+        folder_rows(
+            &app,
+            "SELECT id FROM folder_attachments WHERE deleted_at IS NULL ORDER BY id",
+        )
+        .iter()
+        .map(|row| row["id"].as_str().unwrap().to_owned())
+        .collect::<Vec<_>>()
+    };
+    let removes = |tree: &crate::tree::Tree| {
+        tree.root()
+            .items(Role::Button)
+            .iter()
+            .filter(|button| button.label().starts_with("Remove "))
+            .map(|button| button.label().to_owned())
+            .collect::<Vec<_>>()
+    };
+    app.open(Route::Folder("f-research".into()));
+    assert_eq!(
+        removes(&app.tree()),
+        [
+            "Remove a.md",
+            "Remove b.md",
+            "Remove interview-guide.pdf",
+            "Remove personas.md"
+        ]
+    );
+    app.focus(app.tree().find(Role::Button, "Add file").id);
+    app.key_press("tab");
+    assert_eq!(app.tree().focused().label(), "Remove a.md");
+    app.key_press("enter");
+    app.key_press("enter");
+    assert_eq!(app.tree().focused().label(), "Add file");
+    assert_eq!(live(), ["m-b", "m-guide", "m-other", "m-personas"]);
+
+    let first = app.tree().find(Role::Button, "Remove b.md").raw().bounds();
+    for opener in ["Choose folder icon", "More"] {
+        app.press(app.tree().find(Role::Button, opener).id);
+        let last = app
+            .tree()
+            .find(Role::Button, "Remove personas.md")
+            .raw()
+            .bounds();
+        app.click(center(last.unwrap()));
+        assert_eq!(live(), ["m-b", "m-guide", "m-other", "m-personas"]);
+    }
+    app.double_click(center(first.unwrap()));
+    assert_eq!(live(), ["m-guide", "m-other", "m-personas"]);
+
+    folder_rows(
+        &app,
+        "UPDATE folder_attachments SET deleted_at = '2026-12-28T00:00:00Z' WHERE id = 'm-guide'",
+    );
+    app.press(
+        app.tree()
+            .find(Role::Button, "Remove interview-guide.pdf")
+            .id,
+    );
+    app.until("the file already removed elsewhere to go", |tree| {
+        (removes(tree) == ["Remove personas.md"]).then_some(())
+    });
+    app.press(app.tree().find(Role::Button, "Remove personas.md").id);
+    app.until("the page to still work", |tree| {
+        removes(tree).is_empty().then_some(())
+    });
+    assert_eq!(live(), ["m-other"]);
 }
 
 #[test]
