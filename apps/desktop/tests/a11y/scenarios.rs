@@ -8142,9 +8142,14 @@ fn a_library_another_copy_has_open_is_explained_without_raw_errors() {
     app.until("the explanation", |tree| {
         alerts(tree).contains(&message).then_some(())
     });
-    for route in [Route::Home, Route::settings("app"), Route::Automations] {
+    for (route, most) in [
+        (Route::Home, 1),
+        (Route::settings("app"), 2),
+        (Route::Automations, 1),
+    ] {
         app.open(route.clone());
         let shown = alerts(&app.tree());
+        assert!(shown.len() <= most, "{route:?}: {shown:?}");
         assert!(
             shown.iter().all(|alert| *alert == message),
             "{route:?}: {shown:?}"
