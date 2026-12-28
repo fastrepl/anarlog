@@ -21,7 +21,6 @@ pub(super) async fn mentions(
               UNION ALL SELECT id, name AS label, 'organization' AS kind FROM organizations WHERE deleted_at IS NULL
             ) WHERE instr(lower(label), lower(?2)) > 0 ORDER BY label COLLATE NOCASE, kind, id LIMIT ?1",
             Some(&query),
-            |label| !label.trim().is_empty(),
         ).await?;
         Ok(rows.into_iter().filter_map(|(id, label, kind)| {
             let target = match kind.as_str() {
