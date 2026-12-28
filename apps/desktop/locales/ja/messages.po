@@ -7516,6 +7516,14 @@ msgstr "音声の共有設定を更新できませんでした。"
 msgid "Could not update templates: {error}"
 msgstr "テンプレートを更新できませんでした：{error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "ノートの最新の詳細を読み込めませんでした。このノートを開き直して、もう一度お試しください。"
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "ノート一覧を更新できませんでした。最新の状態ではない可能性があります。"
+
 #: src/product/local/developers.rs
 msgid "Could not update the user PATH: {error}"
 msgstr "ユーザーのPATHを更新できませんでした：{error}"

@@ -37,6 +37,56 @@ impl ProductServices for FinishFails {
     }
 }
 
+#[derive(Default)]
+struct Requests {
+    grants: Mutex<HashSet<Permission>>,
+    performed: Mutex<Vec<Action>>,
+}
+
+impl ProductServices for Requests {
+    fn load(&self, _: Surface, request: Request) -> BoxFuture<'static, Result<Panel>> {
+        let grants = self.grants.lock().unwrap();
+        let rows = [
+            Permission::Microphone,
+            Permission::SystemAudio,
+            Permission::Accessibility,
+        ]
+        .map(|permission| Row {
+            id: permission.id().into(),
+            title: permission.id().into(),
+            detail: if grants.contains(&permission) {
+                PERMISSION_ALLOWED
+            } else {
+                NOT_REQUESTED
+            }
+            .into(),
+        });
+        Box::pin(async move {
+            Ok(Panel {
+                scope: request.scope,
+                status: "".into(),
+                rows: rows.into(),
+                fields: Arc::from([]),
+                operations: Arc::from([]),
+                permissions_ready: false,
+            })
+        })
+    }
+
+    fn perform(
+        &self,
+        _: Surface,
+        _: Request,
+        mutation: Mutation,
+    ) -> BoxFuture<'static, Result<Outcome>> {
+        self.performed
+            .lock()
+            .unwrap()
+            .push(mutation.operation.action);
+        Box::pin(std::future::pending())
+    }
+}
+
 struct Permissions {
     grants: Mutex<HashSet<Permission>>,
     settings: mpsc::Sender<Arc<str>>,
@@ -400,6 +450,171 @@ fn enter_on_open_anarlog_submits_once_and_keeps_focus_to_retry_a_failure() {
     futures::executor::block_on(runtime.shutdown()).unwrap();
 }
 
+struct FinishReplies(Mutex<mpsc::Receiver<oneshot::Receiver<Result<Outcome>>>>);
+
+impl ProductServices for FinishReplies {
+    fn load(&self, _: Surface, _: Request) -> BoxFuture<'static, Result<Panel>> {
+        Box::pin(async { Err(ServiceError::Busy) })
+    }
+
+    fn perform(&self, _: Surface, _: Request, _: Mutation) -> BoxFuture<'static, Result<Outcome>> {
+        let reply = self.0.lock().unwrap().try_recv().unwrap();
+        Box::pin(async move { reply.await.unwrap() })
+    }
+}
+
+#[test]
+fn each_failed_attempt_to_open_anarlog_is_announced_until_the_next_one_starts() {
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("library.sqlite"),
+    })
+    .unwrap();
+    futures::executor::block_on(ready.receive()).unwrap();
+    let window = permissions_window(&runtime, 500., 500.);
+    let (replies, received) = mpsc::channel();
+    let services = Arc::new(FinishReplies(Mutex::new(received)));
+    window.update_view(|view, _, _| {
+        view.services = services;
+        view.current = Step::Final;
+        view.live = true;
+    });
+    let alert = || {
+        window
+            .draw_tree()
+            .root()
+            .items(Role::Alert)
+            .first()
+            .map(|alert| (alert.id, alert.label().to_owned()))
+    };
+    let press = || {
+        let open = window.draw_tree().find(Role::Button, "Open Anarlog").id;
+        window.press(open);
+    };
+    let attempt = || {
+        let (reply, waiting) = oneshot::channel();
+        replies.send(waiting).unwrap();
+        press();
+        press();
+        let tree = window.draw_tree();
+        assert!(tree.find(Role::Button, "Open Anarlog").disabled());
+        assert!(tree.root().items(Role::Alert).is_empty());
+        reply
+    };
+    let failure = || Err(ServiceError::Failed("synthetic detail".into()));
+
+    assert_eq!(alert(), None);
+    attempt().send(failure()).unwrap();
+    window.platform.dispatcher.run_until_parked();
+    let (first, text) = alert().unwrap();
+    assert_eq!(text, "Couldn't open Anarlog. Please try again.");
+    assert!(
+        !window
+            .draw_tree()
+            .find(Role::Button, "Open Anarlog")
+            .disabled()
+    );
+
+    let (reply, waiting) = oneshot::channel();
+    replies.send(waiting).unwrap();
+    reply.send(failure()).unwrap();
+    press();
+    let (second, repeated) = alert().unwrap();
+    assert_eq!(repeated, text);
+    assert_ne!(first, second);
+
+    attempt()
+        .send(Ok(Outcome::OpenSession("welcome".to_owned().into())))
+        .unwrap();
+    window.platform.dispatcher.run_until_parked();
+    assert_eq!(alert(), None);
+
+    futures::executor::block_on(runtime.shutdown()).unwrap();
+}
+
+#[test]
+fn keyboard_requests_wait_for_a_press_and_never_carry_into_the_next_step() {
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("library.sqlite"),
+    })
+    .unwrap();
+    futures::executor::block_on(ready.receive()).unwrap();
+    let window = permissions_window(&runtime, 910., 600.);
+    let services = Arc::new(Requests::default());
+    window.update_view(|view, _, cx| {
+        view.services = services.clone();
+        view.state = State::default();
+        view.live = true;
+        view.refresh_permissions(cx);
+    });
+    let focused = || {
+        let tree = window.draw_tree();
+        (tree.focused().role(), tree.focused().label().to_owned())
+    };
+    let button = |label: &str| (Role::Button, label.to_owned());
+    let tab = || {
+        window.draw_tree();
+        window.update_view(|_, window, cx| window.focus_next(cx));
+        focused()
+    };
+    let enter = || {
+        let keystroke = gpui::Keystroke::parse("enter").unwrap();
+        for event in [
+            gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            }),
+            gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }),
+        ] {
+            window.app.update(|cx| {
+                use gpui::AppContext as _;
+                cx.update_window(window.window.into(), |_, window, cx| {
+                    window.dispatch_event(event, cx)
+                })
+                .unwrap()
+            });
+        }
+        window.platform.dispatcher.run_until_parked();
+    };
+    let requested = || std::mem::take(&mut *services.performed.lock().unwrap());
+    let grant = |permissions: &[Permission]| {
+        services.grants.lock().unwrap().extend(permissions);
+        window.platform.dispatcher.advance_clock(PERMISSION_POLL);
+        window.platform.dispatcher.run_until_parked();
+    };
+
+    assert_eq!(tab(), button("Mute"));
+    let microphone = button("Help Anarlog listen to you");
+    assert_eq!(tab(), microphone);
+    assert_eq!(tab(), button("Help Anarlog listen to others"));
+    assert_eq!(tab(), button("Help Anarlog read meeting activity"));
+    assert_eq!(requested(), []);
+    window.update_view(|_, window, cx| window.focus_prev(cx));
+    window.update_view(|_, window, cx| window.focus_prev(cx));
+    enter();
+    enter();
+    assert_eq!(requested(), [Action::RequestPermission]);
+    assert_eq!(focused(), microphone);
+
+    grant(&[Permission::SystemAudio]);
+    assert_eq!(tab(), button("Help Anarlog read meeting activity"));
+    grant(&[Permission::Microphone, Permission::Accessibility]);
+    assert_eq!(focused(), (Role::Heading, "Create account".to_owned()));
+    enter();
+    assert_eq!(requested(), []);
+
+    assert_eq!(tab(), button("Skip"));
+    assert_eq!(tab(), button("Get started"));
+    enter();
+    enter();
+    assert_eq!(requested(), [Action::SignIn]);
+    assert_eq!(focused(), button("Get started"));
+
+    futures::executor::block_on(runtime.shutdown()).unwrap();
+}
+
 #[test]
 fn the_next_step_scrolls_to_the_top_of_a_short_window() {
     let directory = tempfile::tempdir().unwrap();
@@ -423,6 +638,62 @@ fn the_next_step_scrolls_to_the_top_of_a_short_window() {
     window.platform.dispatcher.advance_clock(SCROLL_DELAY);
     window.platform.dispatcher.run_until_parked();
     assert_eq!(top("Create account"), 48.);
+
+    futures::executor::block_on(runtime.shutdown()).unwrap();
+}
+
+#[test]
+fn onboarding_still_opens_the_app_after_signing_in() {
+    use crate::product::{LaneContext, ProductPane, ProductRoute};
+
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("library.sqlite"),
+    })
+    .unwrap();
+    futures::executor::block_on(ready.receive()).unwrap();
+    let context = LaneContext {
+        runtime: runtime.clone(),
+    };
+    let window = TestA11yWindow::open(
+        size(px(910.), px(600.)),
+        |cx| {
+            cx.set_global(crate::i18n::LocaleState::default());
+            cx.set_global(OnboardingPreview::default());
+        },
+        move |window, cx| {
+            ProductPane::with_services(
+                context,
+                ProductRoute::Onboarding,
+                Arc::new(crate::product::services::UnavailableServices),
+                None,
+                Scope::default(),
+                window,
+                cx,
+            )
+        },
+    );
+    let (opened, opens) = mpsc::channel();
+    let _subscription = window.update_view(|_, _, cx| {
+        cx.subscribe(&cx.entity(), move |_, _, event: &ProductEvent, _| {
+            if let ProductEvent::OpenSession(session) = event {
+                opened.send(session.0.clone()).unwrap();
+            }
+        })
+    });
+    window.update_view(|pane, _, cx| {
+        pane.set_scope(
+            Scope {
+                account_id: Some("ada".into()),
+                ..Scope::default()
+            },
+            cx,
+        );
+        pane.onboarding.clone().unwrap().update(cx, |_, cx| {
+            cx.emit(ProductEvent::OpenSession("welcome".to_owned().into()))
+        });
+    });
+    assert_eq!(&*opens.try_recv().unwrap(), "welcome");
 
     futures::executor::block_on(runtime.shutdown()).unwrap();
 }

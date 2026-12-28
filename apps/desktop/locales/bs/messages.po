@@ -9184,6 +9184,14 @@ msgstr "Nije moguće ažurirati zadani predložak: {error}"
 msgid "Could not update templates: {error}"
 msgstr "Nije moguće ažurirati predloške: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "Nije moguće učitati najnovije podatke o bilješci. Ponovo otvorite ovu bilješku da pokušate opet."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Nije moguće osvježiti listu bilješki. Možda nije ažurna."
+
 msgid "Did your meeting end?"
 msgstr "Je li vaš sastanak završen?"
 

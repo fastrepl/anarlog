@@ -2870,6 +2870,14 @@ msgstr "Не вдалося оновити спільне аудіо."
 msgid "Could not update templates: {error}"
 msgstr "Не вдалося оновити шаблони: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "Не вдалося завантажити останні відомості про нотатку. Відкрийте цю нотатку знову, щоб повторити спробу."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Не вдалося оновити список нотаток. Можливо, він застарів."
+
 #: src/settings/automations/index.tsx
 #: src/settings/automations/workflow-builder.tsx
 msgid "Could not update the automation"

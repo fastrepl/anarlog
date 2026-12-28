@@ -7574,6 +7574,14 @@ msgstr "Audioja e ndarë nuk u përditësua dot."
 msgid "Could not update templates: {error}"
 msgstr "Shabllonet nuk u përditësuan dot: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "Hollësitë më të fundit të shënimit nuk u ngarkuan dot. Rihape këtë shënim për të provuar përsëri."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Lista e shënimeve nuk u rifreskua dot. Mund të mos jetë e përditësuar."
+
 #. Placeholders hold raw paths, OS errors, provider text, ids or counts inserted verbatim; {status} is digits.
 msgid "Could not update the user PATH: {error}"
 msgstr "PATH-i i përdoruesit nuk u përditësua dot: {error}"

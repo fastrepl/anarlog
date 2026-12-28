@@ -7471,6 +7471,14 @@ msgstr "Jaettua ääntä ei voitu päivittää."
 msgid "Could not update templates: {error}"
 msgstr "Mallipohjia ei voitu päivittää: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "Muistiinpanon uusimpia tietoja ei voitu ladata. Yritä uudelleen avaamalla tämä muistiinpano uudestaan."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Muistiinpanoluetteloa ei voitu päivittää. Se ei ehkä ole ajan tasalla."
+
 msgid "Could not update the user PATH: {error}"
 msgstr "Käyttäjän PATH-muuttujaa ei voitu päivittää: {error}"
 

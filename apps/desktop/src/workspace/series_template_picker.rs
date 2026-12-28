@@ -162,10 +162,11 @@ impl SeriesTemplatePicker {
     }
 
     fn rows(&self, cx: &gpui::App) -> Vec<Row> {
-        let query = self.search.read(cx).buffer.text.trim().to_lowercase();
-        let default_label = crate::i18n::t("Default (Auto)", cx).to_lowercase();
+        let typed = self.search.read(cx).buffer.text.trim();
+        let query = typed.to_lowercase();
+        let default_label = crate::i18n::t("Default (Auto)", cx);
         let mut rows = Vec::new();
-        if query.is_empty() || "default (auto)".contains(&query) || default_label.contains(&query) {
+        if matches_default(typed, default_label, crate::i18n::current_locale(cx)) {
             rows.push(Row::DefaultAuto);
         }
         let matches = |template: &Template| {
@@ -477,10 +478,41 @@ impl Render for SeriesTemplatePicker {
     }
 }
 
+fn matches_default(query: &str, label: &str, locale: &str) -> bool {
+    "default (auto)".contains(&query.to_lowercase())
+        || crate::i18n::label_folds(locale)
+            .iter()
+            .any(|fold| fold(label).contains(&fold(query)))
+}
+
 fn icon(path: &'static str, size: f32, color: gpui::Hsla) -> gpui::Svg {
     gpui::svg()
         .path(path)
         .size(px(size))
         .flex_shrink_0()
         .text_color(color)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_row_is_found_by_its_turkish_label_in_capitals() {
+        for (query, label, locale, found) in [
+            ("VARSAYILAN", "Varsayılan (Auto)", "tr", true),
+            ("varsayılan", "Varsayılan (Auto)", "tr", true),
+            ("DEFAULT", "Varsayılan (Auto)", "tr", true),
+            ("ilkin", "İlkin (Avto)", "az", true),
+            ("", "Varsayılan (Auto)", "tr", true),
+            ("VARSAYIM", "Varsayılan (Auto)", "tr", false),
+            ("VARSAYILAN", "Varsayılan (Auto)", "de", false),
+        ] {
+            assert_eq!(
+                matches_default(query, label, locale),
+                found,
+                "{query} in {locale}"
+            );
+        }
+    }
 }

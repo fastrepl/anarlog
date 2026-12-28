@@ -7566,6 +7566,14 @@ msgstr "Չհաջողվեց թարմացնել կիսված ձայնագրութ�
 msgid "Could not update templates: {error}"
 msgstr "Չհաջողվեց թարմացնել ձևանմուշները՝ {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "Չհաջողվեց բեռնել նշման վերջին տվյալները։ Նորից բացեք այս նշումը։"
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Չհաջողվեց թարմացնել նշումների ցանկը։ Այն կարող է հնացած լինել։"
+
 #. Placeholders hold raw paths, OS errors, provider text, ids or counts inserted verbatim; {status} is digits.
 msgid "Could not update the user PATH: {error}"
 msgstr "Չհաջողվեց թարմացնել օգտատիրոջ PATH-ը՝ {error}"

@@ -248,7 +248,6 @@ objc2-core-graphics = "0.3.2"
 objc2-core-location = "0.3.2"
 objc2-event-kit = "0.3.2"
 objc2-foundation = "0.3.2"
-objc2-quartz-core = "0.3.2"
 security-framework = "3.7"
 
 hmac = "0.13"

@@ -53,6 +53,7 @@ pub enum Decision {
     Declined,
     Approved,
     Applied,
+    Dismissed,
     Failed,
     Unopened,
 }
@@ -142,6 +143,9 @@ impl Approvals {
             return Some(None);
         };
         waiting[index].stage = stage;
+        if matches!(step, Step::Release) {
+            waiting[index].edit.direct = false;
+        }
         Some(Some(waiting[index].edit.clone()))
     }
 
@@ -757,6 +761,7 @@ async fn review(
     }
     match decision {
         Decision::Applied => return Ok(json!({"status": "applied"})),
+        Decision::Dismissed => return Ok(json!({"status": "declined"})),
         Decision::Failed | Decision::Unopened => return Ok(saving_failed),
         Decision::Declined => {
             proposals::decline(runtime, id).await?;

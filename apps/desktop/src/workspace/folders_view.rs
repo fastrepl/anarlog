@@ -72,6 +72,8 @@ struct Editor {
     name: Entity<TextInput>,
     instructions: Entity<TextInput>,
     saved_instructions: Arc<str>,
+    save_failed: bool,
+    blur: Option<Subscription>,
     materials: Vec<Material>,
     _subscriptions: Vec<Subscription>,
 }
@@ -101,6 +103,11 @@ pub struct FoldersView {
     picker: Option<(Entity<IconPicker>, Subscription)>,
     icon_overrides: std::collections::HashMap<Arc<str>, Glyph>,
     actions_open: bool,
+    actions_index: Option<usize>,
+    actions_focus: FocusHandle,
+    more_focus: FocusHandle,
+    add_file_focus: FocusHandle,
+    body_scroll: gpui::ScrollHandle,
     signed_in: bool,
     sharing: Option<(Entity<ResourceShareDialog>, Subscription)>,
     shared_library: Entity<SharedLibrary>,
@@ -148,8 +155,15 @@ impl FoldersView {
             }
             cx.notify();
         });
+        let list_scroll = gpui::ScrollHandle::new();
         let shared_library = cx.new(|cx| {
-            SharedLibrary::new(runtime.clone(), ResourceKind::Folder, search.clone(), cx)
+            SharedLibrary::new(
+                runtime.clone(),
+                ResourceKind::Folder,
+                search.clone(),
+                list_scroll.clone(),
+                cx,
+            )
         });
         Self {
             runtime,
@@ -168,7 +182,7 @@ impl FoldersView {
             title_bar: None,
             search,
             create_focus: cx.focus_handle().tab_stop(true),
-            list_scroll: gpui::ScrollHandle::new(),
+            list_scroll,
             reveal: None,
             editor: None,
             editor_generation: 0,
@@ -176,6 +190,11 @@ impl FoldersView {
             picker: None,
             icon_overrides: std::collections::HashMap::new(),
             actions_open: false,
+            actions_index: None,
+            actions_focus: cx.focus_handle(),
+            more_focus: cx.focus_handle().tab_stop(true),
+            add_file_focus: cx.focus_handle().tab_stop(true),
+            body_scroll: gpui::ScrollHandle::new(),
             signed_in: false,
             sharing: None,
             shared_library,
@@ -196,6 +215,15 @@ impl FoldersView {
         cx: &mut Context<Self>,
     ) {
         let modifiers = event.keystroke.modifiers;
+        let context = self
+            .editor
+            .as_ref()
+            .map(|editor| &editor.instructions)
+            .filter(|input| input.focus_handle(cx).is_focused(window));
+        let leaving_context = context.is_some();
+        let composing = context
+            .or(Some(&self.search).filter(|input| input.focus_handle(cx).is_focused(window)))
+            .is_some_and(|input| input.read(cx).buffer.marked.is_some());
         if event.keystroke.key != "tab"
             || modifiers.control
             || modifiers.alt
@@ -203,23 +231,29 @@ impl FoldersView {
             || modifiers.function
             || self.dialog.is_some()
             || self.sharing.is_some()
-            || self.search.read(cx).buffer.marked.is_some()
+            || composing
         {
             return;
         }
         step_focus(event, window, cx);
+        if leaving_context {
+            self.commit_instructions(cx);
+        }
         self.reveal = window.focused(cx);
+        self.shared_library
+            .update(cx, |library, cx| library.reveal_focused(window, cx));
         cx.notify();
     }
 
     fn revealed(
         &self,
         focus: &FocusHandle,
+        scroll: &gpui::ScrollHandle,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
         self.reveal.as_ref().filter(|reveal| *reveal == focus)?;
         let view = cx.weak_entity();
-        let scroll = list::scroll_into_view(self.list_scroll.clone(), move |cx| {
+        let scroll = list::scroll_into_view(scroll.clone(), move |cx| {
             let _ = view.update(cx, |this, cx| {
                 this.reveal = None;
                 cx.notify();
@@ -245,6 +279,62 @@ impl FoldersView {
             cx.notify();
         });
         self.sharing = Some((dialog, subscription));
+        cx.notify();
+    }
+
+    fn toggle_actions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        if self.actions_open {
+            self.close_actions(window, cx);
+            return;
+        }
+        self.actions_open = true;
+        self.actions_index = None;
+        self.actions_focus = cx.focus_handle();
+        self.actions_focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn close_actions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.actions_open = false;
+        self.more_focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn choose_action(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_actions(window, cx);
+        let Some(path) = self.editor.as_ref().map(|editor| editor.path.clone()) else {
+            return;
+        };
+        if index == 0 {
+            cx.emit(FoldersEvent::NewNote(path));
+        } else {
+            self.dialog = Some(Dialog::Delete(path));
+            self.focus_dialog(window, cx);
+        }
+    }
+
+    fn actions_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event.keystroke.key.as_str() {
+            "tab" => {
+                self.close_actions(window, cx);
+                return;
+            }
+            _ if event.keystroke.modifiers.modified() => return,
+            "escape" => self.close_actions(window, cx),
+            key @ ("up" | "down") => {
+                self.actions_index = list::step_menu(self.actions_index, &[0, 1], key == "down");
+            }
+            "enter" => {
+                if let Some(index) = self.actions_index {
+                    self.choose_action(index, window, cx);
+                }
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
         cx.notify();
     }
 
@@ -587,6 +677,7 @@ impl FoldersView {
                 .multiline()
                 .rows(4, Some(4))
         });
+        instructions.focus_handle(cx).tab_stop(true);
         let subscriptions = vec![cx.subscribe(&name, |this, _, event, cx| {
             if matches!(event, InputEvent::Submitted) {
                 this.commit_name(cx);
@@ -601,6 +692,8 @@ impl FoldersView {
             name,
             instructions,
             saved_instructions: "".into(),
+            save_failed: false,
+            blur: None,
             materials: Vec::new(),
             _subscriptions: subscriptions,
         };
@@ -736,10 +829,13 @@ impl FoldersView {
             return;
         };
         let text: Arc<str> = editor.instructions.read(cx).buffer.text.as_str().into();
-        if text == editor.saved_instructions {
+        if text == editor.saved_instructions && !editor.save_failed {
             return;
         }
+        let generation = editor.generation;
         editor.saved_instructions = text.clone();
+        editor.save_failed = false;
+        let submitted = text.clone();
         let reply = match editor.id.clone() {
             Some(id) => folders::save_instructions(&self.runtime, id, text),
             None => folders::update(
@@ -748,7 +844,32 @@ impl FoldersView {
                 Update::Instructions(text),
             ),
         };
-        self.run(reply, |_, (), _| {}, cx);
+        cx.spawn(async move |this, cx| {
+            let result = async { reply?.receive().await }.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Err(error) = result {
+                    if let Some(editor) = this
+                        .editor_at(generation)
+                        .filter(|editor| editor.saved_instructions == submitted)
+                    {
+                        editor.save_failed = true;
+                    }
+                    this.message = error.to_string();
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn end_composition(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editor) = &self.editor else { return };
+        if !editor.instructions.focus_handle(cx).is_focused(window) {
+            editor.instructions.update(cx, |input, cx| {
+                input.buffer.unmark();
+                cx.notify();
+            });
+        }
     }
 
     fn add_material(&mut self, cx: &mut Context<Self>) {
@@ -993,6 +1114,7 @@ impl FoldersView {
             self.folder_menu = Some((position, path));
             self.menu_index = None;
             self.return_focus = window.focused(cx);
+            self.menu_focus = cx.focus_handle();
             self.menu_focus.focus(window, cx);
         }
         cx.notify();
@@ -1108,7 +1230,7 @@ impl FoldersView {
             element.relative().when_some(focus, |element, focus| {
                 element
                     .track_focus(&focus)
-                    .children(self.revealed(&focus, cx))
+                    .children(self.revealed(&focus, &self.list_scroll, cx))
             })
         };
         let focus_ring = |row: gpui::Stateful<gpui::Div>| {
@@ -1339,7 +1461,7 @@ impl FoldersView {
             elements.push(
                 list::drawn_menu(
                     div()
-                        .id("folder-context-menu")
+                        .id(&self.menu_focus)
                         .aria_label(actions.text)
                         .a11y_language(actions.locale)
                         .track_focus(&self.menu_focus)
@@ -1593,59 +1715,66 @@ impl FoldersView {
                                     .a11y_button(more.text)
                                     .a11y_language(more.locale)
                                     .aria_expanded(self.actions_open)
+                                    .track_focus(&self.more_focus)
+                                    .focus_visible(move |style| style.bg(colors.accent))
+                                    .on_key_down(cx.listener(Self::tab))
                                     .when(self.actions_open, |button| button.bg(colors.muted))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        if !this.busy {
-                                            this.actions_open = !this.actions_open;
-                                            cx.notify();
-                                        }
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.toggle_actions(window, cx)
                                     }))
                                     .when(self.actions_open, |button| {
-                                        button.child(dropdown(
-                                            Anchor::TopRight,
-                                            (more.text.to_owned(), more.locale),
-                                            floating::ring(colors).w(px(128.)).child(
-                                                floating::menu(colors)
-                                                    .child(
-                                                        menu_item(
-                                                            "new-note-in-folder",
-                                                            crate::i18n::t("New note", cx),
-                                                            false,
-                                                            false,
-                                                            colors,
-                                                        )
-                                                        .on_click(cx.listener({
-                                                            let path = path.clone();
-                                                            move |this, _, _, cx| {
-                                                                this.actions_open = false;
-                                                                cx.emit(FoldersEvent::NewNote(
-                                                                    path.clone(),
-                                                                ));
-                                                                cx.notify();
-                                                            }
-                                                        })),
-                                                    )
-                                                    .child(
-                                                        menu_item(
-                                                            "delete-folder",
-                                                            crate::i18n::t("Delete", cx),
-                                                            true,
-                                                            false,
-                                                            colors,
-                                                        )
-                                                        .on_click(cx.listener(
-                                                            move |this, _, window, cx| {
-                                                                this.actions_open = false;
-                                                                this.dialog = Some(Dialog::Delete(
-                                                                    path.clone(),
-                                                                ));
-                                                                this.focus_dialog(window, cx);
-                                                                cx.notify();
-                                                            },
-                                                        )),
-                                                    ),
+                                        let items = [
+                                            (
+                                                "new-note-in-folder",
+                                                crate::i18n::t("New note", cx),
+                                                false,
                                             ),
-                                            cx,
+                                            ("delete-folder", crate::i18n::t("Delete", cx), true),
+                                        ];
+                                        button.child(crate::i18n::locale_scope(
+                                            &self.actions_focus,
+                                            more.locale,
+                                            dropdown(
+                                                Anchor::TopRight,
+                                                (more.text.to_owned(), more.locale),
+                                                floating::ring(colors)
+                                                    .w(px(128.))
+                                                    .track_focus(&self.actions_focus)
+                                                    .on_key_down(cx.listener(Self::actions_key))
+                                                    .child(floating::menu(colors).children(
+                                                        items.into_iter().enumerate().map(
+                                                            |(index, (id, label, destructive))| {
+                                                                menu_item(
+                                                                    id,
+                                                                    label,
+                                                                    destructive,
+                                                                    false,
+                                                                    colors,
+                                                                )
+                                                                .when(
+                                                                    self.actions_index
+                                                                        == Some(index),
+                                                                    |item| {
+                                                                        item.bg(if destructive {
+                                                                            colors.alert
+                                                                        } else {
+                                                                            colors.accent
+                                                                        })
+                                                                        .aria_active_descendant()
+                                                                    },
+                                                                )
+                                                                .on_click(cx.listener(
+                                                                    move |this, _, window, cx| {
+                                                                        this.choose_action(
+                                                                            index, window, cx,
+                                                                        )
+                                                                    },
+                                                                ))
+                                                            },
+                                                        ),
+                                                    )),
+                                                cx,
+                                            ),
                                         ))
                                     }),
                             ),
@@ -1660,6 +1789,7 @@ impl FoldersView {
             .child(
                 div()
                     .id("folder-body")
+                    .track_scroll(&self.body_scroll)
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
@@ -1690,6 +1820,13 @@ impl FoldersView {
                                     )
                                     .child(
                                         div()
+                                            .relative()
+                                            .on_key_down(cx.listener(Self::tab))
+                                            .children(self.revealed(
+                                                &editor.instructions.focus_handle(cx),
+                                                &self.body_scroll,
+                                                cx,
+                                            ))
                                             .w_full()
                                             .px_3()
                                             .py(px(10.))
@@ -1744,6 +1881,7 @@ impl FoldersView {
                 .border_1()
                 .border_color(colors.border)
         };
+        let add_file = crate::i18n::t_resolved("Add file", cx);
         div()
             .grid()
             .grid_cols(3)
@@ -1751,6 +1889,13 @@ impl FoldersView {
             .child(
                 tile()
                     .id("add-material")
+                    .a11y_button(add_file.text)
+                    .a11y_language(add_file.locale)
+                    .relative()
+                    .track_focus(&self.add_file_focus)
+                    .focus_visible(move |style| style.border_color(colors.ring))
+                    .on_key_down(cx.listener(Self::tab))
+                    .children(self.revealed(&self.add_file_focus, &self.body_scroll, cx))
                     .border_dashed()
                     .corner_smoothing(0.)
                     .text_color(colors.muted_foreground)
@@ -1767,7 +1912,7 @@ impl FoldersView {
                             .text_xs()
                             .line_height(px(16.))
                             .font_weight(crate::ui::theme::MEDIUM)
-                            .child(wrapped_text(crate::i18n::t("Add file", cx))),
+                            .child(wrapped_text(add_file.text)),
                     ),
             )
             .children(
@@ -1985,6 +2130,10 @@ impl Drop for FoldersView {
 
 impl Render for FoldersView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(editor) = self.editor.as_mut().filter(|editor| editor.blur.is_none()) {
+            let focus = editor.instructions.focus_handle(cx);
+            editor.blur = Some(cx.on_blur(&focus, window, Self::end_composition));
+        }
         let colors = theme(window);
         let content = match &self.editor {
             Some(editor) => self.render_editor(editor, window, cx),

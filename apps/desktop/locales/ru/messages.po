@@ -6863,6 +6863,14 @@ msgstr "Не удалось изменить шаблон по умолчани�
 msgid "Could not update templates: {error}"
 msgstr "Не удалось обновить шаблоны: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "Не удалось загрузить последние сведения о заметке. Откройте эту заметку заново."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Не удалось обновить список заметок. Возможно, он устарел."
+
 #: src/meeting/schedule/auto_stop.rs
 msgid "Did your meeting end?"
 msgstr "Встреча закончилась?"

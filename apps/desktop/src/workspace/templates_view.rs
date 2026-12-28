@@ -211,8 +211,15 @@ impl TemplatesView {
             }
             cx.notify();
         });
+        let list_scroll = ScrollHandle::new();
         let shared_library = cx.new(|cx| {
-            SharedLibrary::new(runtime.clone(), ResourceKind::Template, search.clone(), cx)
+            SharedLibrary::new(
+                runtime.clone(),
+                ResourceKind::Template,
+                search.clone(),
+                list_scroll.clone(),
+                cx,
+            )
         });
         Self {
             runtime,
@@ -242,7 +249,7 @@ impl TemplatesView {
             add_section: cx.focus_handle().tab_stop(true),
             save_format: cx.focus_handle(),
             reveal: None,
-            list_scroll: ScrollHandle::new(),
+            list_scroll,
             form_scroll: ScrollHandle::new(),
             auto_scroll: ScrollHandle::new(),
             _subscriptions: vec![subscription, locale_subscription],
@@ -491,6 +498,8 @@ impl TemplatesView {
             self.dismiss_overlay(window, cx);
         }
         self.reveal = window.focused(cx);
+        self.shared_library
+            .update(cx, |library, cx| library.reveal_focused(window, cx));
         cx.stop_propagation();
         cx.notify();
     }
@@ -1373,7 +1382,12 @@ impl TemplatesView {
                     .child(
                         list::list_rows()
                             .map(|view| {
-                                if items.is_empty() {
+                                if searching
+                                    && items.is_empty()
+                                    && self.shared_library.read(cx).has_matches(cx)
+                                {
+                                    view
+                                } else if items.is_empty() {
                                     view.child(
                                         list::empty_list(
                                             "BookOpenTextIcon",
