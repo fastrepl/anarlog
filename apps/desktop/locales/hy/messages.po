@@ -11558,6 +11558,18 @@ msgstr "transcribe.cpp-ի GGUF մոդելները դեռ չեն աջակցվու
 msgid "unlock this note"
 msgstr "ապակողպել այս նշումը"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "բացել Anarlog-ը"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "բացել այս նշումը"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "ցույց տալ այս նշման պանակը"
+
 #. Placeholders hold raw paths, OS errors, provider text, ids or counts inserted verbatim; {status} is digits.
 msgid "voice recording failed: {error}"
 msgstr "խոսքի ձայնագրումը ձախողվեց՝ {error}"

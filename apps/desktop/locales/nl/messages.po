@@ -10458,6 +10458,18 @@ msgstr "deze notitie te vergrendelen"
 msgid "unlock this note"
 msgstr "deze notitie te ontgrendelen"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "Anarlog te openen"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "deze notitie te openen"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "de map van deze notitie weer te geven"
+
 #: src/platform/notifications.rs
 msgid "Started"
 msgstr "Begonnen"

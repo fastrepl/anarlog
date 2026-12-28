@@ -6574,6 +6574,18 @@ msgstr "ohar hau blokeatzen"
 msgid "unlock this note"
 msgstr "ohar hau desblokeatzen"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "Anarlog irekitzen"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "ohar hau irekitzen"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "ohar honen karpeta erakusten"
+
 #: src/application/meeting_schedule.rs
 msgid "Meeting chat capture needs the desktop accessibility bus"
 msgstr "Bileraren txata kapturatzeko, mahaigaineko irisgarritasun-busa behar da"

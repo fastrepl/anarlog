@@ -10528,6 +10528,18 @@ msgstr "Відкрийте доступ до бібліотеки команди
 msgid "unlock this note"
 msgstr "розблокувати цю нотатку"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "відкрити Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "відкрити цю нотатку"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "показати папку цієї нотатки"
+
 #: src/meeting/store.rs
 msgid "Unlock this note before clearing its transcript."
 msgstr "Розблокуйте цю нотатку, перш ніж очищати її транскрипцію."

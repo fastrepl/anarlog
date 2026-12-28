@@ -6356,6 +6356,18 @@ msgstr "užrakinti šį užrašą"
 msgid "unlock this note"
 msgstr "atrakinti šį užrašą"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "atidaryti „Anarlog“"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "atidaryti šį užrašą"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "parodyti šio užrašo aplanką"
+
 #: src/application/meeting_schedule.rs
 msgid "Meeting chat capture needs the desktop accessibility bus"
 msgstr "Susitikimo pokalbiui fiksuoti reikalinga darbalaukio pritaikymo neįgaliesiems magistralė"
