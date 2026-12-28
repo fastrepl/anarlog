@@ -308,7 +308,8 @@ fn escape_markdown(text: &str) -> String {
                     .chars()
                     .next()
                     .is_none_or(char::is_whitespace));
-        if starts_block || "\\`*_[]<&~".contains(ch) {
+        let starts_image = ch == '!' && index + 1 == text.len();
+        if starts_block || starts_image || "\\`*_[]<&~".contains(ch) {
             escaped.push('\\');
         }
         escaped.push(ch);

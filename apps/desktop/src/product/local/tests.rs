@@ -2785,6 +2785,74 @@ fn exports_show_mentions_by_their_saved_label_only() {
 }
 
 #[test]
+fn exports_keep_a_link_after_a_mention_ending_in_an_exclamation_mark() {
+    use crate::editor::{
+        document::Document,
+        model::{EditorModel, Selection},
+    };
+
+    let root = tempfile::tempdir().unwrap();
+    let href = "https://example.invalid/a";
+    for (label, gap) in [("Kickoff!", ""), ("Kickoff!", " "), (" Kickoff! ", "")] {
+        let mut editor = EditorModel::new(
+            Document::parse(r#"{"type":"doc","content":[{"type":"paragraph"}]}"#.into()).unwrap(),
+        );
+        editor.replace(1..1, &format!("See {gap}site now")).unwrap();
+        let start = 5 + gap.len();
+        editor.select(Selection {
+            anchor: start,
+            head: start + 4,
+        });
+        editor.set_link(href).unwrap();
+        editor.select(Selection::caret(5));
+        let attrs = json!({"id":"private-id", "type":"organization", "label":label});
+        editor
+            .insert_inline_atom("mention-@", attrs.as_object().unwrap().clone())
+            .unwrap();
+        let mut meeting = data::parse("md", "Links", "").unwrap().remove(0);
+        meeting.documents[0]["body_format"] = json!("prosemirror_json");
+        meeting.documents[0]["body"] =
+            json!(editor.document.serialize_for_save().unwrap().as_ref());
+
+        for format in [Format::Text, Format::Markdown, Format::Org, Format::Pdf] {
+            let options = ExportOptions {
+                format,
+                memo: true,
+                ..Default::default()
+            };
+            let path = root.path().join(format!("link.{}", format.extension()));
+            export::export(&meeting, &options, &path).unwrap();
+            let linked = match format {
+                Format::Text => format!("site ({href})"),
+                Format::Org => format!("[[{href}][site]]"),
+                _ => {
+                    let input = export::content(&meeting, &options, &mut Vec::new()).unwrap();
+                    let output = input.memo_md.unwrap();
+                    let rendered = anlg_tiptap::md_to_tiptap_json(&output).unwrap();
+                    let nodes = rendered["content"][0]["content"].as_array().unwrap();
+                    let shown: String = nodes
+                        .iter()
+                        .map(|node| node["text"].as_str().unwrap_or("not text"))
+                        .collect();
+                    assert_eq!(
+                        shown.replace('\u{a0}', " "),
+                        format!("See {label}{gap}site now"),
+                        "{format:?}: {output}"
+                    );
+                    let site = nodes.iter().find(|node| node["text"] == "site").unwrap();
+                    assert_eq!(site["marks"][0]["type"], "link", "{format:?}: {output}");
+                    assert_eq!(site["marks"][0]["attrs"]["href"], href);
+                    continue;
+                }
+            };
+            let output = fs::read_to_string(path).unwrap();
+            let line = format!("See {label}{gap}{linked} now");
+            assert!(output.lines().any(|shown| shown == line), "{output}");
+        }
+    }
+}
+
+#[test]
 fn storage_move_checks_containment_tampering_and_rolls_back_pointer() {
     let root = tempfile::tempdir().unwrap();
     let source = root.path().join("source");
