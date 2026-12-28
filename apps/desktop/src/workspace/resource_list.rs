@@ -6,8 +6,8 @@ use futures::{
     future::{Either, select},
 };
 use gpui::{
-    AnyElement, App, Context, FocusHandle, Hsla, IntoElement, KeyDownEvent, SharedString, Stateful,
-    Subscription, Window, div, prelude::*, px, rgb, svg,
+    AnyElement, App, Context, FocusHandle, Global, Hsla, IntoElement, KeyDownEvent, SharedString,
+    Stateful, Subscription, Window, div, prelude::*, px, rgb, svg,
 };
 use serde_json::Value;
 
@@ -480,7 +480,63 @@ pub struct MenuFocus {
     pub handle: FocusHandle,
     pub selected: Option<usize>,
     previous: Option<FocusHandle>,
-    blur: Option<Subscription>,
+    outside: bool,
+    watching: Option<[Subscription; 2]>,
+}
+
+const MENU_PAGE: &str = "MenuPage";
+
+#[derive(Default)]
+struct HeldEscape {
+    down: bool,
+    waiting: Option<(FocusHandle, FocusHandle)>,
+}
+
+impl Global for HeldEscape {}
+
+impl HeldEscape {
+    fn is_down(cx: &App) -> bool {
+        cx.try_global::<Self>().is_some_and(|held| held.down)
+    }
+
+    fn release(window: &mut Window, cx: &mut App) {
+        if !Self::is_down(cx) {
+            return;
+        }
+        let held = std::mem::take(cx.default_global::<Self>());
+        if let Some((page, previous)) = held.waiting
+            && page.is_focused(window)
+        {
+            previous.focus(window, cx);
+        }
+    }
+}
+
+pub fn menu_sidebar<E: InteractiveElement>(view: E) -> E {
+    view.key_context(MENU_PAGE)
+        .capture_key_down(|event, window, cx| {
+            if event.keystroke.key != "escape" {
+                HeldEscape::release(window, cx);
+            } else if HeldEscape::is_down(cx) {
+                cx.stop_propagation();
+            }
+        })
+        .capture_key_up(|event, window, cx| {
+            if event.keystroke.key == "escape" {
+                HeldEscape::release(window, cx);
+            }
+        })
+}
+
+pub fn menu_page<E: InteractiveElement>(view: E, cx: &App) -> E {
+    let view = menu_sidebar(view);
+    match cx
+        .try_global::<HeldEscape>()
+        .and_then(|held| held.waiting.as_ref())
+    {
+        Some((page, _)) => view.track_focus(page),
+        None => view,
+    }
 }
 
 impl MenuFocus {
@@ -489,7 +545,8 @@ impl MenuFocus {
             handle: cx.focus_handle(),
             selected: None,
             previous: None,
-            blur: None,
+            outside: false,
+            watching: None,
         }
     }
 
@@ -500,19 +557,37 @@ impl MenuFocus {
         cx: &mut Context<T>,
     ) {
         self.selected = None;
+        HeldEscape::release(window, cx);
         if !self.handle.is_focused(window) {
             self.previous = window.focused(cx);
+            self.outside = !window
+                .context_stack()
+                .iter()
+                .any(|context| context.contains(MENU_PAGE));
         }
         self.handle = cx.focus_handle();
-        self.blur = Some(cx.on_blur(&self.handle, window, dismiss));
+        self.watching = Some([
+            cx.on_blur(&self.handle, window, dismiss),
+            cx.observe_window_activation(window, |_, window, cx| {
+                if !window.is_window_active() {
+                    HeldEscape::release(window, cx);
+                }
+            }),
+        ]);
         self.handle.focus(window, cx);
     }
 
     pub fn close(&mut self, window: &mut Window, cx: &mut App) {
         if self.handle.is_focused(window)
-            && let Some(focus) = self.previous.take()
+            && let Some(previous) = self.previous.take()
         {
-            focus.focus(window, cx);
+            if self.outside && HeldEscape::is_down(cx) {
+                let page = cx.focus_handle();
+                page.focus(window, cx);
+                cx.default_global::<HeldEscape>().waiting = Some((page, previous));
+            } else {
+                previous.focus(window, cx);
+            }
         }
     }
 
@@ -525,7 +600,10 @@ impl MenuFocus {
         let command = match event.keystroke.key.as_str() {
             "tab" => Some(MenuCommand::Dismiss),
             _ if event.keystroke.modifiers.modified() => return None,
-            "escape" => Some(MenuCommand::Dismiss),
+            "escape" => {
+                cx.default_global::<HeldEscape>().down = true;
+                Some(MenuCommand::Dismiss)
+            }
             key @ ("up" | "down") => {
                 let items = (0..items).collect::<Vec<_>>();
                 self.selected = step_menu(self.selected, &items, key == "down");

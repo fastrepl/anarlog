@@ -824,7 +824,7 @@ impl AutomationsView {
                 .gap(px(2.))
                 .child(list::section_label(title, colors))
         };
-        div()
+        list::menu_sidebar(div())
             .id("automations-nav")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
@@ -3384,7 +3384,7 @@ impl Render for AutomationsView {
             Some(Selection::Starter(id)) => self.render_starter(*id, window, cx),
             Some(selection) => self.render_workflow(selection, window, cx),
         };
-        div()
+        list::menu_page(div(), cx)
             .id("automations")
             .relative()
             .size_full()

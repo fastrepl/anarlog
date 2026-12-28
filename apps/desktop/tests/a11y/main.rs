@@ -411,19 +411,25 @@ impl Harness {
     }
 
     pub fn key_press(&self, key: &'static str) {
+        self.key_hold(key, &[]);
+    }
+
+    pub fn key_hold(&self, key: &'static str, repeats: &[bool]) {
         let window: AnyWindowHandle = self.window.into();
         let stroke = gpui::Keystroke::parse(key).unwrap();
         self.app.update(|cx| {
             cx.update_window(window, |_, window, cx| {
                 window.draw(cx).clear(cx);
-                window.dispatch_event(
-                    gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
-                        keystroke: stroke.clone(),
-                        is_held: false,
-                        prefer_character_input: false,
-                    }),
-                    cx,
-                );
+                for is_held in std::iter::once(&false).chain(repeats) {
+                    window.dispatch_event(
+                        gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                            keystroke: stroke.clone(),
+                            is_held: *is_held,
+                            prefer_character_input: false,
+                        }),
+                        cx,
+                    );
+                }
                 window.dispatch_event(
                     gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke: stroke }),
                     cx,

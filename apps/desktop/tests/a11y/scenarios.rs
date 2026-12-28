@@ -5083,6 +5083,71 @@ fn right_click_menus_in_contacts_and_automations_are_chosen_from_the_keyboard() 
 }
 
 #[test]
+fn holding_escape_closes_only_the_menu_in_contacts_and_automations() {
+    let app = Harness::start();
+    resize(&app, 910., 1000.);
+    for (route, row, button) in [
+        (Route::Contacts, "Maya Chen", "Contact options"),
+        (Route::Automations, "Post standup recaps", "More"),
+    ] {
+        for (right_click, searching, held) in [
+            (false, true, true),
+            (false, false, false),
+            (true, true, false),
+            (true, false, true),
+        ] {
+            app.open(Route::Home);
+            app.open(route.clone());
+            let at = |name: &str| {
+                let tree = app.tree();
+                let button = tree
+                    .root()
+                    .items(Role::Button)
+                    .into_iter()
+                    .find(|node| node.label().starts_with(name))
+                    .unwrap();
+                center(button.raw().bounds().unwrap())
+            };
+            let before = app.tree().focus;
+            app.click(at(row));
+            if searching {
+                app.focus(app.tree().root().items(Role::TextInput)[0].id);
+                app.keys(&["a"]);
+            } else {
+                assert_eq!(app.tree().focus, before);
+            }
+            let focused = || {
+                let tree = app.tree();
+                (tree.focus, tree.focused().value().map(str::to_owned))
+            };
+            let start = focused();
+
+            if right_click {
+                app.right_click(at(row));
+            } else {
+                app.click(at(button));
+            }
+            assert_ne!(focused(), start);
+            app.key_hold("escape", &[held; 5]);
+            assert!(app.tree().root().items(Role::Menu).is_empty());
+            assert_eq!(current_route(&app), route);
+            assert_eq!(focused(), start, "{row} {right_click} {searching}");
+
+            if searching {
+                app.key_press("escape");
+                assert_eq!(focused(), (start.0, Some(String::new())));
+            } else {
+                for _ in 0..2 {
+                    assert_eq!(current_route(&app), route);
+                    app.key_press("escape");
+                }
+                assert_ne!(current_route(&app), route);
+            }
+        }
+    }
+}
+
+#[test]
 fn escape_closes_a_dropdown_before_leaving_contacts_or_automations() {
     let app = Harness::start();
     resize(&app, 910., 1000.);

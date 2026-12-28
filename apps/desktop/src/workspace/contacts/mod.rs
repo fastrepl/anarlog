@@ -34,7 +34,7 @@ use crate::{
         components::floating,
         theme::{Theme, radius, theme},
     },
-    workspace::resource_list::{MenuCommand, MenuFocus},
+    workspace::resource_list::{MenuCommand, MenuFocus, menu_page},
 };
 
 pub enum ContactsEvent {
@@ -927,9 +927,8 @@ impl Render for Contacts {
                 .children(crate::platform::windows::title_bar_strip(cx))
                 .into_any_element(),
         };
-        div()
+        menu_page(div().track_focus(&self.focus), cx)
             .id("contacts-page")
-            .track_focus(&self.focus)
             .size_full()
             .flex()
             .flex_col()

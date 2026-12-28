@@ -749,7 +749,7 @@ impl Render for ContactsList {
             })
             .collect::<Vec<_>>();
         let divider = !sections.pinned.is_empty() && !sections.others.is_empty();
-        div()
+        list::menu_sidebar(div())
             .size_full()
             .pr_1()
             .flex()
