@@ -3216,6 +3216,7 @@ impl NoteView {
                         && (summary.conflict != conflict || editor.read(cx).load_failed())
                     {
                         summary.conflict = conflict;
+                        this.versions.save_conflicts += u64::from(conflict);
                         cx.notify();
                     }
                 }

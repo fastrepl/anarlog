@@ -138,6 +138,7 @@ pub(super) struct Versions {
     cancel: CancellationToken,
     memo_conflict: bool,
     memo_observer: Option<Subscription>,
+    pub(super) save_conflicts: u64,
     operation: VersionOperation,
     next_generation: u64,
     history: Option<History>,
@@ -294,6 +295,7 @@ impl NoteView {
             let conflict = editor.read(cx).save_conflict();
             if conflict != this.versions.memo_conflict || editor.read(cx).load_failed() {
                 this.versions.memo_conflict = conflict;
+                this.versions.save_conflicts += u64::from(conflict);
                 cx.notify();
             }
         }));
@@ -722,10 +724,11 @@ impl NoteView {
         if !self.conflicted_editors(cx).is_empty() {
             return Some(self.save_conflict_banner(colors, cx));
         }
-        if self.versions.viewing.is_some() || self.versions.kept().next().is_none() {
+        if self.versions.viewing.is_some() {
             return None;
         }
-        Some(self.kept_version_notice(colors, cx))
+        let oldest = self.versions.kept().last()?;
+        Some(self.kept_version_notice(oldest.id.clone(), colors, cx))
     }
 
     fn save_conflict_banner(&self, colors: Theme, cx: &mut Context<Self>) -> AnyElement {
@@ -770,7 +773,7 @@ impl NoteView {
                             )
                             .child(
                                 div()
-                                    .id("conflict-message")
+                                    .id(("conflict-message", self.versions.save_conflicts))
                                     .a11y_status(text, false)
                                     .min_w_0()
                                     .text_size(px(13.))
@@ -808,7 +811,12 @@ impl NoteView {
             .into_any_element()
     }
 
-    fn kept_version_notice(&self, colors: Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn kept_version_notice(
+        &self,
+        oldest: Arc<str>,
+        colors: Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let text = crate::i18n::t("Also edited on another device", cx);
         let view_label = crate::i18n::t("View", cx);
         let dismiss_label = crate::i18n::t("Dismiss", cx);
@@ -836,7 +844,7 @@ impl NoteView {
                     .child(icon("editor/HistoryIcon.svg", 13., colors.muted_foreground))
                     .child(
                         div()
-                            .id("kept-version-message")
+                            .id((gpui::ElementId::from("kept-version-message"), oldest))
                             .a11y_status(text, false)
                             .child(text),
                     )
