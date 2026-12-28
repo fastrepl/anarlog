@@ -7095,15 +7095,15 @@ fn save_warnings_beside_a_draft_are_read_without_repeating_alerts_or_database_te
     run_sql(&app, FAIL);
     app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
     app.keys(&["h", "i"]);
-    let unsaved = "Unsaved changes: Draft retained; retry or resolve the external revision.";
-    let first = warning(&app, unsaved, "en", None);
+    let (unsaved, tag) = i18n::tf_resolved_for("ko", unsaved, &[]);
+    let first = warning(&app, &unsaved, tag, None);
     assert_eq!(first.1, Some(Live::Polite));
     retry(&app);
-    let retried = warning(&app, unsaved, "en", Some(first.0));
+    let retried = warning(&app, &unsaved, tag, Some(first.0));
     assert_eq!(retried.1, Some(Live::Polite));
     run_sql(&app, RECOVER);
     retry(&app);
-    recovered(&app, unsaved);
+    recovered(&app, &unsaved);
 
     let app = Harness::start();
     app.open(Route::Session(SessionId("s-hiring".into())));
