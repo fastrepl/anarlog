@@ -4641,52 +4641,84 @@ fn a_failed_participant_removal_keeps_the_person_and_shows_the_error_in_meeting_
 
 #[test]
 fn a_participant_removal_that_fails_after_leaving_the_note_is_still_reported() {
-    let app = Harness::start();
-    app.open(Route::Session(SessionId("s-hiring".into())));
-    app.press(app.tree().find(Role::Button, "Hiring debrief").id);
-    let (held, holding) = futures::channel::oneshot::channel();
-    let (release, released) = futures::channel::oneshot::channel::<()>();
-    let failed =
-        |error: sqlx::Error| desktop_runtime::ServiceError::Failed(error.to_string().into());
-    let setup = app
-        .runtime
-        .submit(move |services| async move {
-            sqlx::raw_sql(
-                "CREATE TRIGGER fail_removal BEFORE UPDATE ON session_participants
-                 BEGIN SELECT RAISE(ABORT, 'synthetic'); END;",
-            )
-            .execute(services.db.pool())
-            .await
-            .map_err(failed)?;
-            let lock = services
-                .db
-                .pool()
-                .begin_with("BEGIN IMMEDIATE")
+    use desktop_gpui::contracts::{ProductRoute, WorkspaceEvent};
+
+    enum Leave {
+        Open(Route),
+        Settings,
+    }
+
+    for leave in [
+        Leave::Open(Route::Home),
+        Leave::Open(Route::Session(SessionId("s-sync".into()))),
+        Leave::Settings,
+    ] {
+        let app = Harness::start();
+        app.open(Route::Session(SessionId("s-hiring".into())));
+        app.press(app.tree().find(Role::Button, "Hiring debrief").id);
+        let (held, holding) = futures::channel::oneshot::channel();
+        let (release, released) = futures::channel::oneshot::channel::<()>();
+        let failed =
+            |error: sqlx::Error| desktop_runtime::ServiceError::Failed(error.to_string().into());
+        let setup = app
+            .runtime
+            .submit(move |services| async move {
+                sqlx::raw_sql(
+                    "CREATE TRIGGER fail_removal BEFORE UPDATE ON session_participants
+                     BEGIN SELECT RAISE(ABORT, 'synthetic'); END;",
+                )
+                .execute(services.db.pool())
                 .await
                 .map_err(failed)?;
-            held.send(()).unwrap();
-            released.await.unwrap();
-            lock.rollback().await.map_err(failed)
-        })
-        .unwrap();
-    futures::executor::block_on(holding).unwrap();
-    app.press(app.tree().find(Role::Button, "Remove Alex Rivera").id);
-    assert!(
-        app.tree()
-            .try_find(Role::Button, "Remove Alex Rivera")
-            .is_none()
-    );
-    app.open(Route::Home);
-    assert!(app.tree().root().items(Role::Alert).is_empty());
-    release.send(()).unwrap();
-    futures::executor::block_on(setup.receive()).unwrap();
-    app.until("the notice on Home", |tree| {
-        tree.root()
-            .items(Role::Alert)
-            .iter()
-            .any(|alert| alert.label().starts_with("Could not remove participant: "))
-            .then_some(())
-    });
+                let lock = services
+                    .db
+                    .pool()
+                    .begin_with("BEGIN IMMEDIATE")
+                    .await
+                    .map_err(failed)?;
+                held.send(()).unwrap();
+                released.await.unwrap();
+                lock.rollback().await.map_err(failed)
+            })
+            .unwrap();
+        futures::executor::block_on(holding).unwrap();
+        app.press(app.tree().find(Role::Button, "Remove Alex Rivera").id);
+        assert!(
+            app.tree()
+                .try_find(Role::Button, "Remove Alex Rivera")
+                .is_none()
+        );
+        match leave {
+            Leave::Open(route) => app.open(route),
+            Leave::Settings => {
+                app.app.update(|cx| {
+                    app.window
+                        .update(cx, |root, _, cx| {
+                            root.workspace().clone().update(cx, |_, cx| {
+                                cx.emit(WorkspaceEvent::Product(ProductRoute::Settings))
+                            })
+                        })
+                        .unwrap()
+                });
+                app.settle();
+                assert!(
+                    app.tree()
+                        .try_find(Role::Button, "Hiring debrief")
+                        .is_none()
+                );
+            }
+        }
+        assert!(app.tree().root().items(Role::Alert).is_empty());
+        release.send(()).unwrap();
+        futures::executor::block_on(setup.receive()).unwrap();
+        app.until("the notice", |tree| {
+            tree.root()
+                .items(Role::Alert)
+                .iter()
+                .any(|alert| alert.label().starts_with("Could not remove participant: "))
+                .then_some(())
+        });
+    }
 }
 
 #[test]

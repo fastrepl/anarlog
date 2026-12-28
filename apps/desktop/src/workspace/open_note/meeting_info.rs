@@ -342,14 +342,6 @@ impl Participant {
     fn shown(&self) -> bool {
         self.is_me || !self.name.is_empty()
     }
-
-    fn person(&self) -> &Arc<str> {
-        if self.human.is_empty() {
-            &self.id
-        } else {
-            &self.human
-        }
-    }
 }
 
 fn series_id<'a>(row: &'a Value, event: &'a Value) -> &'a str {
@@ -582,6 +574,16 @@ struct Pending {
     name: Arc<str>,
 }
 
+struct Removing {
+    human: Arc<str>,
+    replaced: CancellationToken,
+}
+
+struct Adding {
+    rows: Vec<Arc<str>>,
+    replaced: CancellationToken,
+}
+
 struct Failure {
     number: usize,
     text: SharedString,
@@ -607,8 +609,8 @@ pub struct MeetingInfo {
     saving_template: bool,
     stored_participants: Vec<Participant>,
     participants: Vec<Participant>,
-    removing: HashMap<Arc<str>, CancellationToken>,
-    adding: HashMap<Arc<str>, CancellationToken>,
+    removing: HashMap<Arc<str>, Removing>,
+    adding: HashMap<Arc<str>, Adding>,
     refocus: Option<(Arc<str>, FocusHandle)>,
     me: SelfIdentity,
     attended: bool,
@@ -822,7 +824,7 @@ impl MeetingInfo {
         self.participants = self
             .stored_participants
             .iter()
-            .filter(|participant| !self.removing.contains_key(participant.person()))
+            .filter(|participant| !self.removing.contains_key(&participant.id))
             .cloned()
             .collect();
     }
@@ -1044,12 +1046,25 @@ impl MeetingInfo {
         self.failure = None;
         let new = option.id.is_empty();
         let replaced = CancellationToken::new();
+        let row: Arc<str> = uuid::Uuid::new_v4().to_string().into();
         if !new {
-            if let Some(removal) = self.removing.remove(&option.id) {
-                removal.cancel();
-            }
-            self.cancel_add(&option.id);
-            self.adding.insert(option.id.clone(), replaced.clone());
+            let mut rows = self.cancel_add(&option.id);
+            rows.push(row.clone());
+            self.removing.retain(|id, removing| {
+                if removing.human != option.id {
+                    return true;
+                }
+                removing.replaced.cancel();
+                rows.push(id.clone());
+                false
+            });
+            self.adding.insert(
+                option.id.clone(),
+                Adding {
+                    rows,
+                    replaced: replaced.clone(),
+                },
+            );
             self.list_participants();
         }
         self.pending.push(Pending {
@@ -1061,6 +1076,7 @@ impl MeetingInfo {
         let reply = add_participant(
             &self.runtime,
             self.session.clone(),
+            row,
             (!new).then(|| option.id.clone()),
             option.name.clone(),
         );
@@ -1112,22 +1128,34 @@ impl MeetingInfo {
     }
 
     fn remove(&mut self, participant: Participant, cx: &mut Context<Self>) {
-        let person = participant.person().clone();
-        if self.removing.contains_key(&person) {
+        let Participant { id, human, .. } = participant;
+        if self.removing.contains_key(&id) {
             return;
         }
         let replaced = CancellationToken::new();
-        self.removing.insert(person.clone(), replaced.clone());
-        self.cancel_add(&person);
+        let mut rows = if self
+            .adding
+            .get(&human)
+            .is_some_and(|adding| adding.rows.contains(&id))
+        {
+            self.cancel_add(&human)
+        } else {
+            Vec::new()
+        };
+        rows.push(id);
+        for row in &rows {
+            self.removing.insert(
+                row.clone(),
+                Removing {
+                    human: human.clone(),
+                    replaced: replaced.clone(),
+                },
+            );
+        }
         self.refocus = None;
         self.failure = None;
         self.list_participants();
-        let reply = remove_participant(
-            &self.runtime,
-            self.session.clone(),
-            participant.id,
-            participant.human,
-        );
+        let reply = remove_participant(&self.runtime, self.session.clone(), rows.clone(), human);
         let window = self.window;
         cx.spawn(async move |this, cx| {
             let result = async { reply?.receive().await }.await;
@@ -1136,9 +1164,9 @@ impl MeetingInfo {
                 return;
             }
             let _ = this.update(cx, |this, cx| {
-                this.removing.remove(&person);
+                this.removing.retain(|id, _| !rows.contains(id));
                 if result.is_ok() {
-                    this.stored_participants.retain(|p| p.person() != &person);
+                    this.stored_participants.retain(|p| !rows.contains(&p.id));
                 }
                 this.list_participants();
                 cx.notify();
@@ -1159,7 +1187,7 @@ impl MeetingInfo {
                     )
                 });
                 let _ = window.update(cx, |_, window, cx| {
-                    this.update(cx, |this, cx| this.return_focus(&person, window, cx))
+                    this.update(cx, |this, cx| this.return_focus(&rows, window, cx))
                 });
             }
         })
@@ -1167,18 +1195,23 @@ impl MeetingInfo {
         cx.notify();
     }
 
-    fn cancel_add(&mut self, person: &Arc<str>) {
-        if let Some(adding) = self.adding.remove(person) {
-            adding.cancel();
-            self.pending
-                .retain(|pending| pending.human.as_ref() != Some(person));
-        }
+    fn cancel_add(&mut self, human: &Arc<str>) -> Vec<Arc<str>> {
+        let Some(adding) = self.adding.remove(human) else {
+            return Vec::new();
+        };
+        adding.replaced.cancel();
+        self.pending
+            .retain(|pending| pending.human.as_ref() != Some(human));
+        adding.rows
     }
 
-    fn return_focus(&mut self, person: &Arc<str>, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((_, moved_to)) = self.refocus.take_if(|(removed, _)| removed == person)
+    fn return_focus(&mut self, rows: &[Arc<str>], window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((_, moved_to)) = self.refocus.take_if(|(removed, _)| rows.contains(removed))
             && moved_to.is_focused(window)
-            && let Some(participant) = self.participants.iter().find(|p| p.person() == person)
+            && let Some(participant) = self
+                .participants
+                .iter()
+                .find(|p| rows.contains(&p.id) && !p.is_me && p.shown())
         {
             self.remove_focus
                 .borrow_mut()
@@ -1759,7 +1792,7 @@ impl MeetingInfo {
                                 .map(|(_, focus)| focus.clone())
                                 .unwrap_or_else(|| this.input.focus_handle(cx));
                             next.focus(window, cx);
-                            this.refocus = Some((participant.person().clone(), next));
+                            this.refocus = Some((participant.id.clone(), next));
                         }
                     }))
                     .child(
@@ -2301,6 +2334,7 @@ fn icon(path: &'static str, size: f32, color: Hsla) -> gpui::Svg {
 fn add_participant(
     runtime: &RuntimeHandle,
     session: SessionId,
+    row: Arc<str>,
     human: Option<Arc<str>>,
     name: Arc<str>,
 ) -> Result<desktop_runtime::Reply<Arc<str>>> {
@@ -2337,9 +2371,8 @@ fn add_participant(
             )
             .await
             .map_err(failure)?;
-            let id = uuid::Uuid::new_v4().to_string();
             anlg_db_app::insert_manual_session_participant(
-                conn, &id, &session.0, &human, "manual", &now,
+                conn, &row, &session.0, &human, "manual", &now,
             )
             .await
             .map_err(failure)?;
@@ -2362,7 +2395,7 @@ fn add_participant(
 fn remove_participant(
     runtime: &RuntimeHandle,
     session: SessionId,
-    mapping: Arc<str>,
+    rows: Vec<Arc<str>>,
     human: Arc<str>,
 ) -> Result<desktop_runtime::Reply<()>> {
     runtime.submit(move |services| async move {
@@ -2399,21 +2432,20 @@ fn remove_participant(
                 .map_err(failure)?;
             }
         }
-        let mappings: Vec<String> = sqlx::query_scalar(
-            "SELECT id FROM session_participants
-             WHERE session_id = ? AND deleted_at IS NULL AND source <> 'excluded'
-               AND (id = ? OR (human_id = ? AND human_id <> ''))",
-        )
-        .bind(&session.0)
-        .bind(mapping.as_ref())
-        .bind(human.as_ref())
-        .fetch_all(&mut *conn)
-        .await
-        .map_err(failure)?;
-        for mapping in mappings {
-            anlg_db_app::remove_session_participant_mapping(conn, &mapping, &now)
-                .await
-                .map_err(failure)?;
+        for row in rows {
+            let excluded: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM session_participants
+                 WHERE id = ? AND source = 'excluded')",
+            )
+            .bind(row.as_ref())
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(failure)?;
+            if !excluded {
+                anlg_db_app::remove_session_participant_mapping(conn, &row, &now)
+                    .await
+                    .map_err(failure)?;
+            }
         }
         transaction.commit().await.map_err(failure)
     })
@@ -2695,16 +2727,17 @@ mod tests {
             sql("INSERT INTO session_participants(id,session_id,human_id,display_name,source) VALUES ('p','s','maya','Maya Chen','auto')").await;
             sql(r#"INSERT INTO transcripts(id,session_id,speaker_hints_json) VALUES ('t','s','[{"type":"user_speaker_assignment","value":"{\"human_id\":\"maya\"}"}]')"#).await;
             let session = SessionId("s".into());
-            let human = add_participant(&runtime, session.clone(), None, "Lee".into())
-                .unwrap()
-                .receive()
-                .await
-                .unwrap();
+            let human =
+                add_participant(&runtime, session.clone(), "lee".into(), None, "Lee".into())
+                    .unwrap()
+                    .receive()
+                    .await
+                    .unwrap();
             let added = sql("SELECT h.name, p.source FROM session_participants p JOIN humans h ON h.id = p.human_id WHERE p.session_id = 's' AND h.name = 'Lee' AND p.deleted_at IS NULL").await;
             assert_eq!(added.len(), 1);
             assert_eq!(added[0]["source"], "manual");
             assert!(!human.is_empty());
-            remove_participant(&runtime, session, "p".into(), "maya".into())
+            remove_participant(&runtime, session, vec!["p".into()], "maya".into())
                 .unwrap()
                 .receive()
                 .await
@@ -3447,6 +3480,25 @@ mod tests {
             );
         }
 
+        fn live(&self) -> Vec<String> {
+            futures::executor::block_on(
+                self.runtime
+                    .submit(|services| async move {
+                        sqlx::query_scalar(
+                            "SELECT id FROM session_participants
+                             WHERE human_id = 'h-maya' AND deleted_at IS NULL
+                               AND source <> 'excluded' ORDER BY id",
+                        )
+                        .fetch_all(services.db.pool())
+                        .await
+                        .map_err(failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        }
+
         fn fail(&self) {
             self.sql(
                 "CREATE TRIGGER fail_removal BEFORE UPDATE ON session_participants
@@ -3614,23 +3666,7 @@ mod tests {
 
             release_later.send(()).unwrap();
             removals.finish();
-            let live: i64 = futures::executor::block_on(
-                removals
-                    .runtime
-                    .submit(|services| async move {
-                        sqlx::query_scalar(
-                            "SELECT COUNT(*) FROM session_participants
-                             WHERE human_id = 'h-maya' AND deleted_at IS NULL",
-                        )
-                        .fetch_one(services.db.pool())
-                        .await
-                        .map_err(failure)
-                    })
-                    .unwrap()
-                    .receive(),
-            )
-            .unwrap();
-            assert_eq!(live, i64::from(later_fails));
+            assert_eq!(removals.live().len(), usize::from(later_fails));
             assert_eq!(removals.failed(), later_fails);
             if later_fails {
                 assert_eq!(removals.listed(), ["Jordan Lee", "Maya Chen"]);
@@ -3643,28 +3679,113 @@ mod tests {
     }
 
     #[test]
-    fn removing_someone_listed_twice_moves_focus_to_another_person() {
+    fn removing_one_of_two_rows_of_a_contact_keeps_the_other() {
+        for name in ["Maya Chen", ""] {
+            let removals = Removals::watching();
+            removals.sql(
+                "INSERT INTO session_participants (id,session_id,human_id,display_name,source)
+                 VALUES ('p-maya-2','s','h-maya','Priya Patel','manual');",
+            );
+            if name.is_empty() {
+                removals.sql("UPDATE humans SET name = '' WHERE id = 'h-maya';");
+            }
+            let other = if name.is_empty() { "Priya Patel" } else { name };
+            crate::test_support::block_until("the second row", || {
+                removals.window.draw_tree();
+                removals.listed() == ["Jordan Lee", "Maya Chen", other]
+            });
+            removals.window.update_view(|view, _, cx| {
+                let maya = view.participants[1].clone();
+                assert_eq!(maya.id.as_ref(), "p-maya");
+                view.remove(maya, cx);
+            });
+            assert_eq!(removals.listed(), ["Jordan Lee", other]);
+            removals.finish();
+            assert_eq!(removals.listed(), ["Jordan Lee", other]);
+            assert_eq!(removals.live(), ["p-maya-2"]);
+        }
+    }
+
+    #[test]
+    fn removing_a_synced_row_keeps_the_one_just_added() {
         let removals = Removals::watching();
+        removals.sql("UPDATE session_participants SET deleted_at = 'now' WHERE id = 'p-maya';");
+        let rows = |count: usize| {
+            crate::test_support::block_until("the rows", || {
+                removals.window.draw_tree();
+                removals.listed().len() == count
+            });
+        };
+        rows(1);
+        removals.window.update_view(|view, _, cx| {
+            view.add(human("h-maya", "Maya Chen", ""), cx);
+        });
+        rows(2);
+        let added = removals.live();
         removals.sql(
             "INSERT INTO session_participants (id,session_id,human_id,display_name,source)
-             VALUES ('p-maya-2','s','h-maya','Maya Chen','manual');",
+             VALUES ('p-synced','s','h-maya','Maya Chen','manual');",
         );
-        crate::test_support::block_until("the second row", || {
-            removals.window.draw_tree();
-            removals.listed() == ["Jordan Lee", "Maya Chen", "Maya Chen"]
+        rows(3);
+        removals.window.update_view(|view, _, cx| {
+            let synced = view
+                .participants
+                .iter()
+                .find(|participant| participant.id.as_ref() == "p-synced")
+                .cloned()
+                .unwrap();
+            view.remove(synced, cx);
         });
-        removals.focus("p-maya");
-        let tree = removals.window.draw_tree();
-        let remove = tree
-            .all()
-            .iter()
-            .find(|node| node.label() == "Remove Maya Chen")
-            .unwrap()
-            .id;
-        removals.window.press(remove);
-        removals.window.draw_tree();
+        assert_eq!(removals.listed(), ["Jordan Lee", "Maya Chen"]);
+        removals.finish();
+        assert_eq!(removals.live(), added);
+    }
+
+    #[test]
+    fn a_failed_second_removal_keeps_every_added_row_in_reach() {
+        let removals = Removals::start();
+        removals.sql("UPDATE session_participants SET source = 'manual';");
+        let add = || {
+            removals.window.update_view(|view, _, cx| {
+                view.add(human("h-maya", "Maya Chen", ""), cx);
+            });
+        };
+        let (_, release) = removals.hold();
+        removals.remove("Maya Chen");
+        add();
+        removals.fail();
+        removals.remove("Maya Chen");
+        removals.sql("DROP TRIGGER fail_removal;");
+        add();
+        removals.remove("Maya Chen");
+        release.send(()).unwrap();
+        removals.finish();
         assert_eq!(removals.listed(), ["Jordan Lee"]);
-        assert!(removals.focused("p-jordan"));
+        assert!(!removals.failed());
+        assert!(removals.live().is_empty());
+    }
+
+    #[test]
+    fn adding_someone_back_after_their_removal_was_saved_keeps_them() {
+        let removals = Removals::start();
+        let (_, release) = removals.hold();
+        removals.remove("Maya Chen");
+        removals.window.update_view(|view, _, cx| {
+            let maya = view
+                .stored_participants
+                .iter()
+                .position(|participant| participant.id.as_ref() == "p-maya")
+                .unwrap();
+            let maya = view.stored_participants.remove(maya);
+            view.add(human("h-maya", "Maya Chen", ""), cx);
+            view.stored_participants.push(maya);
+            view.list_participants();
+        });
+        assert_eq!(removals.listed(), ["Jordan Lee", "Maya Chen"]);
+        release.send(()).unwrap();
+        removals.finish();
+        assert_eq!(removals.listed(), ["Jordan Lee", "Maya Chen"]);
+        assert_eq!(removals.live(), ["p-maya"]);
     }
 
     #[test]

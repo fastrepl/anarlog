@@ -1721,6 +1721,7 @@ impl NoteView {
             cx.notify();
             return;
         }
+        self.drop_meeting_info();
         self.load_phase.cancel();
         let generation = self.load_generation.advance();
         let cancel = CancellationToken::new();
@@ -2922,7 +2923,7 @@ impl NoteView {
         cx.notify();
     }
 
-    pub(super) fn drop_meeting_info(&mut self) {
+    pub(crate) fn drop_meeting_info(&mut self) {
         self.meeting_info = None;
     }
 
