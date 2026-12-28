@@ -1067,14 +1067,7 @@ impl FoldersView {
                         this.sync_note_watches(cx);
                         if this.editor_at(generation).is_some() {
                             this.selected = Some(renamed.clone());
-                            let folders = this
-                                .problems
-                                .iter_mut()
-                                .filter_map(|problem| problem.folder.as_mut())
-                                .chain(this.unsaved_context.iter_mut().map(|(folder, _)| folder));
-                            for folder in folders.filter(|folder| **folder == path) {
-                                *folder = renamed.clone();
-                            }
+                            this.problems.retain(|problem| !problem.action.is_loading());
                             this.move_editor(renamed, cx);
                         }
                     }
@@ -3613,6 +3606,64 @@ mod tests {
             );
             assert_eq!(view.unsaved(&"Customers".into()), None);
         });
+    }
+
+    #[gpui::test]
+    fn a_rename_answered_before_the_list_updates_keeps_unsaved_context_with_its_folder(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, _) = open_clients(cx, &directory);
+        let query = |sql: &'static str| {
+            block_on(
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(sql.into(), vec![])
+                            .await
+                            .map_err(super::super::mutations::failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+        query(
+            "CREATE TRIGGER refuse BEFORE UPDATE OF instructions ON folders
+             BEGIN SELECT RAISE(ABORT, 'refused'); END",
+        );
+        let view = cx.new(|cx| FoldersView::new(runtime.clone(), cx));
+        let listed = folders::decode_library(&query(folders::LIBRARY_SQL));
+        view.update(cx, |view, cx| {
+            view.apply_library(listed, cx);
+            view.select("Clients".into(), cx);
+            save_typed_context(view, "Clients context", cx);
+        });
+        block_on(
+            folders::rename(&runtime, "Archive".into(), "Past".into(), None)
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        view.update(cx, |view, cx| {
+            let name = view.editor.as_ref().unwrap().name.clone();
+            name.update(cx, |input, cx| input.set_text("Archive".into(), cx));
+            view.commit_name(cx);
+        });
+        settle(cx, &runtime, &view, "the new name", |view| {
+            &*view.editor.as_ref().unwrap().path == "Archive"
+        });
+        let listed = folders::decode_library(&query(folders::LIBRARY_SQL));
+        view.update(cx, |view, cx| {
+            view.apply_library(listed, cx);
+            assert_eq!(
+                view.unsaved(&"Archive".into()).as_deref(),
+                Some("Clients context")
+            );
+            assert_eq!(view.unsaved(&"Past".into()), None);
+        });
+        block_on(runtime.shutdown()).unwrap();
     }
 
     #[gpui::test]
