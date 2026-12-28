@@ -802,6 +802,10 @@ impl TeamsView {
         let Some(panel) = &mut self.panel else {
             return;
         };
+        if panel.busy.is_some() {
+            panel.rename_waiting = true;
+            return;
+        }
         let draft = panel.name.read(cx).buffer.text.trim().to_owned();
         let current = panel.workspace.name.to_string();
         if draft.is_empty() || draft == current {
@@ -809,10 +813,6 @@ impl TeamsView {
                 .name
                 .clone()
                 .update(cx, |input, cx| input.set_text(current, cx));
-            return;
-        }
-        if panel.busy.is_some() {
-            panel.rename_waiting = true;
             return;
         }
         let id = panel.workspace.id.clone();
@@ -835,9 +835,11 @@ impl TeamsView {
                         .iter_mut()
                         .find(|workspace| workspace.id == renamed)
                 {
-                    workspace.name = saved;
+                    workspace.name = Arc::clone(&saved);
                 }
-                this.sync_panel(cx);
+                if let Some(panel) = &mut this.panel {
+                    panel.workspace.name = saved;
+                }
                 this.calls.refresh_account(cx);
             },
             cx,
@@ -5053,13 +5055,36 @@ mod tests {
         settle();
         assert_eq!(state(), ("Renamed elsewhere한".into(), false));
 
-        let leave_while_busy = || {
+        let type_x = || {
             focus();
             window.update_view(|_, window, cx| {
                 name.update(cx, |input, cx| {
                     input.replace_text_in_range(None, "x", window, cx)
                 })
             });
+        };
+        type_x();
+        press("enter", false);
+        window.update_view(|_, _, cx| {
+            name.update(cx, |input, cx| {
+                input.set_text("Renamed elsewhere한".into(), cx)
+            })
+        });
+        settle();
+        press("tab", false);
+        cloud.take("rename_workspace").send(Value::Null).unwrap();
+        settle();
+        assert_eq!(state(), ("Renamed elsewhere한".into(), false));
+        assert_eq!(
+            renames(),
+            1,
+            "changing the name back while it saves is lost"
+        );
+        cloud.take("rename_workspace").send(Value::Null).unwrap();
+        settle();
+
+        let leave_while_busy = || {
+            type_x();
             press("tab", false);
             assert_eq!(renames(), 0);
         };
