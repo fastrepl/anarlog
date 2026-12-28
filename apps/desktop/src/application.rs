@@ -2359,6 +2359,8 @@ impl ApplicationView {
             }),
         ];
         self.product = Some(product);
+        let note = self.workspace.read(cx).note().clone();
+        note.update(cx, |note, _| note.drop_meeting_info());
         self.fit_page(window, cx);
         self.sync_product_window_hidden(cx);
         cx.notify();

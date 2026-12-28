@@ -1721,6 +1721,7 @@ impl NoteView {
             cx.notify();
             return;
         }
+        self.drop_meeting_info();
         self.load_phase.cancel();
         let generation = self.load_generation.advance();
         let cancel = CancellationToken::new();
@@ -2469,6 +2470,7 @@ impl NoteView {
             }
             MeetingInfoEvent::DateChanged => this.refresh_session(None, cx),
         });
+        let subscription = Subscription::join(subscription, info.read(cx).cancel_on_drop());
         info.focus_handle(cx).focus(window, cx);
         self.meeting_info = Some((info, subscription));
         cx.notify();
@@ -2919,6 +2921,10 @@ impl NoteView {
             focus.focus(window, cx);
         }
         cx.notify();
+    }
+
+    pub(crate) fn drop_meeting_info(&mut self) {
+        self.meeting_info = None;
     }
 
     fn close_meeting_info(&mut self, window: &mut Window, cx: &mut Context<Self>) {
