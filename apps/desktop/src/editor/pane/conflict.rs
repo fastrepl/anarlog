@@ -19,7 +19,7 @@ impl EditorPane {
             return;
         };
         if self.read_only || self.is_remotely_deleted() {
-            self.message = "Finish composition and enable editing first".into();
+            self.warn("Finish composition and enable editing first");
             cx.notify();
             return;
         }
@@ -27,7 +27,7 @@ impl EditorPane {
             return;
         };
         if model.composing() || model.read_only {
-            self.message = "Finish composition and enable editing first".into();
+            self.warn("Finish composition and enable editing first");
             cx.notify();
             return;
         }
@@ -66,13 +66,13 @@ impl EditorPane {
                         .conflict_external()
                         .is_none_or(|current| current.generation != expected_generation)
                 {
-                    this.message = "A newer remote revision arrived; choose again.".into();
+                    this.warn("A newer remote revision arrived; choose again.");
                 } else if this
                     .model
                     .as_ref()
                     .is_none_or(|model| model.revision != revision)
                 {
-                    this.message = "The draft changed meanwhile; choose again.".into();
+                    this.warn("The draft changed meanwhile; choose again.");
                 } else {
                     match parsed.and_then(|document| this.replace_model(remote, document, cx)) {
                         Ok(()) => this.message.clear(),
