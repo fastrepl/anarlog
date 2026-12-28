@@ -158,10 +158,7 @@ impl Place {
         if self.detached {
             return true;
         }
-        if moving.is_some_and(|moving| {
-            self.listed
-                || ((moving.renamed.is_some() || moving.list_is_older) && moving.covers(self))
-        }) {
+        if moving.is_some_and(|moving| self.listed || moving.covers(self)) {
             return false;
         }
         match library.ids.get(&self.path) {
@@ -182,7 +179,6 @@ struct Move {
     folder: Place,
     renamed: Option<Arc<str>>,
     skipped_list: bool,
-    list_is_older: bool,
 }
 
 impl Move {
@@ -1346,7 +1342,7 @@ impl FoldersView {
 
     fn commit_name(&mut self, cx: &mut Context<Self>) {
         let Some(editor) = &self.editor else { return };
-        if self.busy {
+        if self.busy || self.moving.is_some() {
             return;
         }
         let folder = editor.place();
@@ -1373,13 +1369,11 @@ impl FoldersView {
         self.busy = true;
         self.attempts += 1;
         let attempt = self.attempts;
-        let list_is_older = self.moving.is_some();
         self.moving = Some(Move {
             attempt,
             folder: folder.clone(),
             renamed: None,
             skipped_list: false,
-            list_is_older,
         });
         let reply = folders::rename(
             &self.runtime,
@@ -1427,9 +1421,8 @@ impl FoldersView {
                             folder,
                             renamed: Some(renamed.clone()),
                             skipped_list: false,
-                            list_is_older,
                         })
-                        .filter(|moving| list_is_older || moving.awaits(&this.library));
+                        .filter(|moving| moving.awaits(&this.library));
                         if this.moving.is_some() {
                             this.list_renamed(attempt, cx);
                         }
@@ -4539,7 +4532,9 @@ mod tests {
     }
 
     #[gpui::test]
-    fn context_follows_two_renames_answered_before_the_list_updates(cx: &mut gpui::TestAppContext) {
+    fn context_is_kept_when_a_folder_is_renamed_again_before_the_list_updates(
+        cx: &mut gpui::TestAppContext,
+    ) {
         let directory = tempfile::tempdir().unwrap();
         let (runtime, _) = open_clients(cx, &directory);
         for sql in [
@@ -4561,29 +4556,26 @@ mod tests {
         let rename = |cx: &mut gpui::TestAppContext, name: &str| {
             view.update(cx, |view, cx| rename_open_folder(view, name, cx));
         };
-        rename(cx, "Customers");
-        let (release, first) = hold_queue(&runtime);
-        cx.run_until_parked();
-        rename(cx, "Partners");
-        release.send(()).unwrap();
-        block_on(first.receive()).unwrap();
-        let (release, second) = hold_queue(&runtime);
-        cx.run_until_parked();
-        let kept = |view: &FoldersView| {
-            assert_eq!(
-                failures(view),
-                [("Partners/Sub".to_owned(), "Context".to_owned())]
-            );
+        let kept = |view: &FoldersView, path: &str| {
+            assert_eq!(failures(view), [(path.to_owned(), "Context".to_owned())]);
             assert_eq!(&*view.unsaved_context[0].1, "Sub context");
             assert!(!view.is_replaced(&view.unsaved_context[0].0));
         };
-        view.read_with(cx, |view, _| kept(view));
+        rename(cx, "Customers");
+        let (release, hold) = hold_queue(&runtime);
+        cx.run_until_parked();
+        rename(cx, "Archive");
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| kept(view, "Customers/Sub"));
         release.send(()).unwrap();
-        block_on(second.receive()).unwrap();
-        settle(cx, &runtime, &view, "the last name", |view| {
-            view.library.ids.contains_key("Partners") && view.moving.is_none()
-        });
-        view.read_with(cx, |view, _| kept(view));
+        block_on(hold.receive()).unwrap();
+        for (name, sub) in [("Customers", "Customers/Sub"), ("Partners", "Partners/Sub")] {
+            rename(cx, name);
+            settle(cx, &runtime, &view, "the new name", |view| {
+                view.library.ids.contains_key(name) && view.moving.is_none()
+            });
+            view.read_with(cx, |view, _| kept(view, sub));
+        }
         block_on(runtime.shutdown()).unwrap();
     }
 
