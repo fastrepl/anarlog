@@ -1802,13 +1802,14 @@ impl WorkspaceView {
             loop {
                 cx.background_executor().timer(STORE_RETRY).await;
                 let retry = this.update(cx, |this, cx| {
-                    (this.current_route() == Route::Session(id.clone()) || this.has_draft(&id, cx))
-                        .then(|| this.runtime.store_note(session.clone()))
+                    let draft = this.has_draft(&id, cx);
+                    (draft || this.current_route() == Route::Session(id.clone()))
+                        .then(|| draft.then(|| this.runtime.store_note(session.clone())))
                 });
                 let Ok(Some(retry)) = retry else {
                     return;
                 };
-                if let Ok(retry) = retry
+                if let Some(Ok(retry)) = retry
                     && retry.receive().await.is_ok()
                 {
                     break;
@@ -3049,7 +3050,7 @@ pub(super) mod tests {
     }
 
     #[gpui::test]
-    fn a_new_note_without_a_draft_is_stored_only_while_it_is_open(cx: &mut gpui::TestAppContext) {
+    fn an_open_note_is_stored_again_only_once_it_has_a_draft(cx: &mut gpui::TestAppContext) {
         for leave in ["stay", "home", "delete"] {
             let directory = tempfile::tempdir().unwrap();
             let (runtime, workspace, _, cx) = shortcut_workspace(cx, directory.path());
@@ -3076,13 +3077,13 @@ pub(super) mod tests {
             release();
             settle(cx, |cx| workspace.read_with(cx, |w, _| !w.is_creating()));
             title("Untitled note", cx);
-            let retry = |cx: &mut gpui::VisualTestContext| {
+            run_sql(&runtime, "DROP TRIGGER refuse_note");
+            let release = hold(&runtime);
+            let tick = |cx: &mut gpui::VisualTestContext| {
                 cx.executor().advance_clock(STORE_RETRY);
                 cx.run_until_parked();
-                drain(&runtime);
-                cx.run_until_parked();
             };
-            retry(cx);
+            tick(cx);
             match leave {
                 "home" => workspace.update(cx, |workspace, cx| {
                     workspace.open_route(Route::Home, false, cx)
@@ -3092,10 +3093,10 @@ pub(super) mod tests {
                 }),
                 _ => title("Typed later", cx),
             }
-            run_sql(&runtime, "DROP TRIGGER refuse_note");
-            retry(cx);
+            release();
+            tick(cx);
+            drain(&runtime);
             if leave != "stay" {
-                retry(cx);
                 assert_eq!(
                     stored_titles(&runtime, &id),
                     Vec::<String>::new(),

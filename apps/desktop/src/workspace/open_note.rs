@@ -1337,6 +1337,15 @@ impl NoteView {
         self.title_flush()
     }
 
+    fn title_flush(&mut self) -> Option<Flush> {
+        let RenameState::Saving { waiters, .. } = &mut self.rename_state else {
+            return None;
+        };
+        let (tx, rx) = futures::channel::oneshot::channel();
+        waiters.push(tx);
+        Some(rx)
+    }
+
     pub(super) fn resend_first_title(&mut self, id: &SessionId, cx: &mut Context<Self>) -> bool {
         if self.session_id() != Some(id) {
             return false;
@@ -1360,15 +1369,6 @@ impl NoteView {
             self.rename(cx);
         }
         false
-    }
-
-    fn title_flush(&mut self) -> Option<Flush> {
-        let RenameState::Saving { waiters, .. } = &mut self.rename_state else {
-            return None;
-        };
-        let (tx, rx) = futures::channel::oneshot::channel();
-        waiters.push(tx);
-        Some(rx)
     }
 
     pub fn is_busy(&self) -> bool {
