@@ -847,9 +847,9 @@ async fn build_session_document(
 
     let locked: i64 = session.get("locked");
     if locked != 0 {
-        let title: String = session.get("title");
-        let created_at: String = session.get("created_at");
-        let event_json: String = session.get("event_json");
+        let title = searchable_text(session.get("title"));
+        let created_at = searchable_text(session.get("created_at"));
+        let event_json = searchable_text(session.get("event_json"));
         return Ok(IndexAction::Upsert(SearchDocument {
             id: id.to_string(),
             doc_type: "session".to_string(),
@@ -861,7 +861,7 @@ async fn build_session_document(
         }));
     }
 
-    let raw_body: Option<String> = sqlx::query_scalar(
+    let raw_body: Option<Vec<u8>> = sqlx::query_scalar(
         "SELECT body
          FROM session_documents
          WHERE session_id = ? AND kind = 'note' AND deleted_at IS NULL
@@ -873,7 +873,7 @@ async fn build_session_document(
     .fetch_optional(&mut *connection)
     .await?;
 
-    let enhanced_bodies: Vec<String> = sqlx::query_scalar(
+    let enhanced_bodies: Vec<Vec<u8>> = sqlx::query_scalar(
         "SELECT body
          FROM session_documents
          WHERE session_id = ?
@@ -885,7 +885,7 @@ async fn build_session_document(
     .fetch_all(&mut *connection)
     .await?;
 
-    let transcripts: Vec<String> = sqlx::query_scalar(
+    let transcripts: Vec<Vec<u8>> = sqlx::query_scalar(
         "SELECT words_json
          FROM transcripts
          WHERE session_id = ? AND deleted_at IS NULL
@@ -895,7 +895,7 @@ async fn build_session_document(
     .fetch_all(&mut *connection)
     .await?;
 
-    let meeting_chat_messages: Vec<String> = sqlx::query_scalar(
+    let meeting_chat_messages: Vec<Vec<u8>> = sqlx::query_scalar(
         "SELECT body
          FROM session_documents
          WHERE session_id = ? AND kind = 'meeting_chat' AND deleted_at IS NULL
@@ -905,30 +905,34 @@ async fn build_session_document(
     .fetch_all(&mut *connection)
     .await?;
 
-    let source_apps_json: String = session.get("source_apps_json");
+    let source_apps_json = searchable_text(session.get("source_apps_json"));
 
     let mut content_parts = Vec::with_capacity(
         2 + enhanced_bodies.len() + meeting_chat_messages.len() + transcripts.len(),
     );
     if let Some(raw_body) = raw_body {
-        content_parts.push(extract_plain_text(&raw_body));
+        content_parts.push(extract_plain_text(&searchable_text(raw_body)));
     }
-    content_parts.extend(enhanced_bodies.iter().map(|body| extract_plain_text(body)));
+    content_parts.extend(
+        enhanced_bodies
+            .into_iter()
+            .map(|body| extract_plain_text(&searchable_text(body))),
+    );
     content_parts.extend(
         meeting_chat_messages
-            .iter()
-            .map(|message| flatten_meeting_chat(message)),
+            .into_iter()
+            .map(|message| flatten_meeting_chat(&searchable_text(message))),
     );
     content_parts.extend(
         transcripts
-            .iter()
-            .map(|transcript| flatten_transcript(transcript)),
+            .into_iter()
+            .map(|transcript| flatten_transcript(&searchable_text(transcript))),
     );
     content_parts.push(flatten_source_apps(&source_apps_json));
 
-    let title: String = session.get("title");
-    let created_at: String = session.get("created_at");
-    let event_json: String = session.get("event_json");
+    let title = searchable_text(session.get("title"));
+    let created_at = searchable_text(session.get("created_at"));
+    let event_json = searchable_text(session.get("event_json"));
 
     Ok(IndexAction::Upsert(SearchDocument {
         id: id.to_string(),
@@ -957,12 +961,12 @@ async fn build_human_document(
         return Ok(IndexAction::Remove(id.to_string()));
     };
 
-    let name: String = human.get("name");
-    let email: String = human.get("email");
-    let job_title: String = human.get("job_title");
-    let linkedin_username: String = human.get("linkedin_username");
-    let created_at: String = human.get("created_at");
-    let memo: String = human.get("memo");
+    let name = searchable_text(human.get("name"));
+    let email = searchable_text(human.get("email"));
+    let job_title = searchable_text(human.get("job_title"));
+    let linkedin_username = searchable_text(human.get("linkedin_username"));
+    let created_at = searchable_text(human.get("created_at"));
+    let memo = searchable_text(human.get("memo"));
 
     Ok(IndexAction::Upsert(SearchDocument {
         id: id.to_string(),
@@ -995,8 +999,8 @@ async fn build_organization_document(
         return Ok(IndexAction::Remove(id.to_string()));
     };
 
-    let name: String = organization.get("name");
-    let created_at: String = organization.get("created_at");
+    let name = searchable_text(organization.get("name"));
+    let created_at = searchable_text(organization.get("created_at"));
 
     Ok(IndexAction::Upsert(SearchDocument {
         id: id.to_string(),
@@ -1044,6 +1048,13 @@ async fn wait_for_index_count(services: &Services, expected: usize) -> Result<bo
         }
     }
     Ok(false)
+}
+
+fn searchable_text(stored: Vec<u8>) -> String {
+    String::from_utf8(stored).unwrap_or_else(|error| {
+        tracing::warn!("indexing stored text that is not valid UTF-8");
+        String::from_utf8_lossy(error.as_bytes()).into_owned()
+    })
 }
 
 fn fallback_title(value: &str, fallback: &str) -> String {
@@ -1448,6 +1459,94 @@ mod tests {
             .unwrap();
         assert_eq!(persisted.count, 1);
         assert_eq!(persisted.hits[0].document.id, "s1");
+        reopened.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn invalid_stored_text_does_not_stop_other_notes_from_indexing() {
+        let dir = tempfile::tempdir().unwrap();
+        let profile = Profile {
+            database: dir.path().join("app.sqlite"),
+        };
+        let startup = || Startup {
+            vault: Some(dir.path().join("vault")),
+            ..Startup::default()
+        };
+        async fn hits(runtime: &RuntimeHandle, query: &str) -> Vec<String> {
+            runtime
+                .search(search_req(query), CancellationToken::new())
+                .unwrap()
+                .receive()
+                .await
+                .unwrap()
+                .hits
+                .into_iter()
+                .map(|hit| hit.document.id)
+                .collect()
+        }
+
+        let (runtime, ready) = RuntimeHandle::start_with(profile.clone(), startup()).unwrap();
+        ready.receive().await.unwrap();
+        exec(
+            &runtime,
+            "INSERT INTO sessions (id, title) VALUES ('damaged', 'Original'), ('healthy', 'Before'), ('deleted', 'Removed')",
+        )
+        .await;
+        runtime.sync_search().unwrap().receive().await.unwrap();
+
+        exec(
+            &runtime,
+            "UPDATE sessions SET title = CAST(x'526f61646d617020ff' AS TEXT) WHERE id = 'damaged'",
+        )
+        .await;
+        exec(
+            &runtime,
+            "INSERT INTO session_documents (id, session_id, kind, body_format, body) VALUES \
+             ('damaged', 'damaged', 'note', 'markdown', CAST(x'62756467657420ff' AS TEXT))",
+        )
+        .await;
+        exec(
+            &runtime,
+            "UPDATE sessions SET title = 'After' WHERE id = 'healthy'",
+        )
+        .await;
+        exec(
+            &runtime,
+            "UPDATE sessions SET deleted_at = '2026-03-01T00:00:00.000Z' WHERE id = 'deleted'",
+        )
+        .await;
+        runtime.sync_search().unwrap().receive().await.unwrap();
+
+        assert_eq!(hits(&runtime, "Roadmap").await, ["damaged"]);
+        assert_eq!(hits(&runtime, "budget").await, ["damaged"]);
+        assert_eq!(hits(&runtime, "After").await, ["healthy"]);
+        assert!(hits(&runtime, "Before").await.is_empty());
+        assert!(hits(&runtime, "Removed").await.is_empty());
+        let stored: Vec<u8> = runtime
+            .submit(|services| async move {
+                sqlx::query_scalar("SELECT title FROM sessions WHERE id = 'damaged'")
+                    .fetch_one(services.db.pool())
+                    .await
+                    .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(stored, b"Roadmap \xff");
+        runtime.shutdown().await.unwrap();
+
+        let (reopened, ready) = RuntimeHandle::start_with(profile, startup()).unwrap();
+        ready.receive().await.unwrap();
+        exec(
+            &reopened,
+            "UPDATE sessions SET title = 'Repaired' WHERE id = 'damaged'",
+        )
+        .await;
+        reopened.sync_search().unwrap().receive().await.unwrap();
+        assert_eq!(hits(&reopened, "Repaired").await, ["damaged"]);
+        assert!(hits(&reopened, "Roadmap").await.is_empty());
+        assert_eq!(hits(&reopened, "After").await, ["healthy"]);
         reopened.shutdown().await.unwrap();
     }
 
