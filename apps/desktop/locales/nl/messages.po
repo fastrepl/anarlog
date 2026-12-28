@@ -9264,6 +9264,10 @@ msgstr "Deze notitie heeft geen map op dit apparaat."
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Wat je hebt getypt, is nog niet opgeslagen. Kopieer het voordat je Anarlog sluit."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Wat je hebt getypt, is nog niet opgeslagen. Kopieer het en plak het ergens anders voordat je Anarlog sluit."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Er is iets misgegaan. Sluit deze details, open ze weer en probeer het dan opnieuw."

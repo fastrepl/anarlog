@@ -9579,6 +9579,10 @@ msgstr "Does gan y nodyn hwn ddim ffolder ar y ddyfais hon."
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Nid yw'r hyn rydych wedi'i deipio wedi'i gadw eto. Copïwch ef cyn cau Anarlog."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Nid yw'r hyn rydych wedi'i deipio wedi'i gadw eto. Copïwch ef a'i ludo yn rhywle arall cyn cau Anarlog."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Aeth rhywbeth o'i le. Caewch y manylion hyn a'u hagor eto, yna rhowch gynnig arall arni."

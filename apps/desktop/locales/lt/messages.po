@@ -9286,6 +9286,10 @@ msgstr "Šis užrašas šiame įrenginyje neturi aplanko."
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Tai, ką įvedėte, dar neišsaugota. Nukopijuokite tai prieš uždarydami „Anarlog“."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Tai, ką įvedėte, dar neišsaugota. Nukopijuokite tai ir įklijuokite kitur prieš uždarydami „Anarlog“."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Įvyko klaida. Uždarykite šią informaciją, atidarykite ją iš naujo ir bandykite dar kartą."

@@ -7566,6 +7566,10 @@ msgstr "Hetta notatið hevur onga mappu á hesi eindini."
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Tað, tú hevur skrivað, er ikki goymt enn. Avrita tað, áðrenn tú letur Anarlog aftur."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Tað, tú hevur skrivað, er ikki goymt enn. Avrita tað og set tað inn aðrastaðni, áðrenn tú letur Anarlog aftur."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Okkurt gekk galið. Lat hesar smálutirnar aftur, lat teir upp aftur, og royn so aftur."

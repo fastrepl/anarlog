@@ -7614,6 +7614,10 @@ msgstr "Այս նշումն այս սարքում պանակ չունի։"
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Ձեր մուտքագրածը դեռ պահված չէ։ Պատճենեք այն, նախքան Anarlog-ը փակելը։"
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Ձեր մուտքագրածը դեռ պահված չէ։ Պատճենեք այն և տեղադրեք այլ տեղում, նախքան Anarlog-ը փակելը։"
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Սխալ առաջացավ։ Փակեք և նորից բացեք այս մանրամասները, ապա կրկին փորձեք։"

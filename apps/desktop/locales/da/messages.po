@@ -8401,6 +8401,10 @@ msgstr "Denne note har ingen mappe på denne enhed."
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Det, du har skrevet, er ikke gemt endnu. Kopiér det, før du lukker Anarlog."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Det, du har skrevet, er ikke gemt endnu. Kopiér det, og indsæt det et andet sted, før du lukker Anarlog."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Noget gik galt. Luk disse detaljer, åbn dem igen, og prøv så igen."

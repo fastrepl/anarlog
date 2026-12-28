@@ -9779,6 +9779,10 @@ msgstr "Hierdie nota het nie ’n vouer op hierdie toestel nie."
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Wat jy getik het, is nog nie gestoor nie. Kopieer dit voordat jy Anarlog toemaak."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Wat jy getik het, is nog nie gestoor nie. Kopieer dit en plak dit iewers anders voordat jy Anarlog toemaak."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Iets het verkeerd geloop. Maak hierdie besonderhede toe en weer oop, en probeer dan weer."

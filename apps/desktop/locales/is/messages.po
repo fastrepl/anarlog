@@ -7574,6 +7574,10 @@ msgstr "Þessi glósa er ekki með möppu í þessu tæki."
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Það sem þú skrifaðir er ekki vistað enn. Afritaðu það áður en þú lokar Anarlog."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Það sem þú skrifaðir er ekki vistað enn. Afritaðu það og límdu það inn annars staðar áður en þú lokar Anarlog."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Eitthvað fór úrskeiðis. Lokaðu þessum upplýsingum, opnaðu þær aftur og reyndu svo á ný."

@@ -9256,6 +9256,10 @@ msgstr "Ta zapisek v tej napravi nima mape."
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "To, kar ste vnesli, še ni shranjeno. Kopirajte to, preden zaprete Anarlog."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "To, kar ste vnesli, še ni shranjeno. Kopirajte to in prilepite drugam, preden zaprete Anarlog."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Nekaj je šlo narobe. Zaprite in znova odprite te podrobnosti, nato poskusite še enkrat."

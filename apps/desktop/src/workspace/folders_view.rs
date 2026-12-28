@@ -152,8 +152,11 @@ impl Place {
         !self.listed && library.paths.contains(&self.path)
     }
 
-    fn replaced(&self, library: &Library) -> bool {
-        library.ids.get(&self.path).is_some_and(|id| *id != self.id)
+    fn replaced(&self, library: &Library, claims: &folders::Claims) -> bool {
+        match library.ids.get(&self.path) {
+            Some(id) => *id != self.id,
+            None => !self.listed && claims.get(&self.path).is_some_and(|id| *id != self.id),
+        }
     }
 }
 
@@ -203,8 +206,11 @@ struct Problem {
 }
 
 impl Problem {
-    fn reason(&self, cx: &App) -> (String, &'static str) {
+    fn reason(&self, replaced: bool, cx: &App) -> (String, &'static str) {
         let fallback = match self.action {
+            Action::SaveContext if replaced => {
+                return crate::i18n::detached_text_error(&self.error, cx);
+            }
             Action::SaveContext => return crate::i18n::unsaved_text_error(&self.error, cx),
             Action::Rename | Action::Icon => "Could not save the folder.",
             Action::List | Action::Watch | Action::Notes => {
@@ -772,7 +778,7 @@ impl FoldersView {
         self.follow_route(cx);
         if self.editor.as_ref().is_some_and(|editor| {
             !self.library.paths.contains(&editor.path)
-                || editor.place().replaced(&self.library)
+                || editor.place().replaced(&self.library, &self.claims)
                 || (editor.id.is_some() && !self.library.ids.contains_key(&editor.path))
         }) {
             if self.editor.as_ref().is_some_and(|editor| {
@@ -811,8 +817,8 @@ impl FoldersView {
     }
 
     fn forget_missing_folders(&mut self) {
-        let (library, moving) = (&self.library, self.moving.as_ref());
-        let replaced = |folder: &Place| moving.is_none() && folder.replaced(library);
+        let (library, claims, moving) = (&self.library, &self.claims, self.moving.as_ref());
+        let replaced = |folder: &Place| moving.is_none() && folder.replaced(library, claims);
         let keep = |folder: &mut Place| {
             folder.follow(library) || moving.is_some_and(|moving| moving.covers(folder))
         };
@@ -839,7 +845,11 @@ impl FoldersView {
     }
 
     fn is_replaced(&self, folder: &Place) -> bool {
-        self.moving.is_none() && folder.replaced(&self.library)
+        folder.replaced(&self.library, &self.claims)
+            && self
+                .moving
+                .as_ref()
+                .is_none_or(|moving| !folder.listed && !moving.covers(folder))
     }
 
     pub fn suspend(&mut self, cx: &mut Context<Self>) {
@@ -1289,7 +1299,13 @@ impl FoldersView {
             return;
         };
         let action = problem.action.clone();
-        let replaced = self.is_replaced(&folder);
+        let text = self.unsaved(&folder);
+        if action == Action::SaveContext && self.is_replaced(&folder) {
+            if let Some(text) = text {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_string()));
+            }
+            return;
+        }
         if let Some(editor) = &self.editor {
             let focus = match action {
                 Action::LoadMaterials => self.add_file_focus.clone(),
@@ -1302,17 +1318,12 @@ impl FoldersView {
             .as_ref()
             .filter(|editor| editor.place() == folder)
             .map(|editor| (editor.path.clone(), editor.generation));
-        match (action, open, self.unsaved(&folder)) {
+        match (action, open, text) {
             (Action::LoadContext, Some((path, generation)), _) => {
                 self.load_instructions(path, generation, cx)
             }
             (Action::LoadMaterials, Some((path, generation)), _) => {
                 self.refresh_materials(path, generation, cx)
-            }
-            (Action::SaveContext, _, Some(text)) if replaced => {
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_string()));
-                self.unsaved_context.retain(|(other, _)| *other != folder);
-                self.problems.retain(|problem| problem.id != id);
             }
             (Action::SaveContext, Some(_), _) => self.commit_instructions(cx),
             (Action::SaveContext, None, Some(text)) => self.save_context(folder, text, cx),
@@ -1356,6 +1367,7 @@ impl FoldersView {
             renamed: None,
             skipped_list: false,
         });
+        let claims = self.claims.clone();
         let reply = folders::rename(
             &self.runtime,
             self.target(&folder),
@@ -1392,8 +1404,11 @@ impl FoldersView {
                         for place in places.filter(|place| {
                             !place.listed && folders::is_in_folder(&place.path, &path)
                         }) {
+                            let claimed = claims.get(&place.path) == Some(&place.id);
                             place.path = format!("{renamed}{}", &place.path[path.len()..]).into();
-                            this.claims.insert(place.path.clone(), place.id.clone());
+                            if claimed {
+                                this.claims.insert(place.path.clone(), place.id.clone());
+                            }
                         }
                         this.moving = Some(Move {
                             attempt,
@@ -2695,7 +2710,11 @@ impl FoldersView {
         let open = self.editor.as_ref().map(Editor::place);
         let mut shown = Vec::new();
         for problem in &self.problems {
-            let (reason, locale) = problem.reason(cx);
+            let replaced = problem
+                .folder
+                .as_ref()
+                .is_some_and(|folder| self.is_replaced(folder));
+            let (reason, locale) = problem.reason(replaced, cx);
             let folder = problem
                 .folder
                 .as_ref()
@@ -2706,19 +2725,15 @@ impl FoldersView {
                 .chain([problem.action.label(locale), reason])
                 .collect::<Vec<_>>()
                 .join(" · ");
-            if shown.iter().all(|(_, _, other)| *other != text) {
-                shown.push((problem, locale, text));
+            if replaced || shown.iter().all(|(_, _, _, other)| *other != text) {
+                shown.push((problem, replaced, locale, text));
             }
         }
         if shown.is_empty() {
             return None;
         }
-        let problems = shown.into_iter().map(|(problem, locale, text)| {
+        let problems = shown.into_iter().map(|(problem, replaced, locale, text)| {
             let id = problem.id;
-            let replaced = problem
-                .folder
-                .as_ref()
-                .is_some_and(|folder| self.is_replaced(folder));
             let retry = crate::i18n::t_resolved(if replaced { "Copy" } else { "Retry" }, cx);
             div()
                 .flex()
@@ -4401,10 +4416,15 @@ mod tests {
                     assert_eq!(shown_context(view, cx), "Replacement context");
                     view.suspend(cx);
                     assert_eq!(failures(view), [("Inbox".to_owned(), "Context".to_owned())]);
-                    view.retry(view.problems[0].id, window, cx);
-                    assert!(view.problems.is_empty());
-                    let copied = cx.read_from_clipboard().and_then(|item| item.text());
-                    assert_eq!(copied.as_deref(), Some("Inbox context"));
+                    for _ in 0..2 {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string("other".into()));
+                        view.retry(view.problems[0].id, window, cx);
+                        let copied = cx.read_from_clipboard().and_then(|item| item.text());
+                        assert_eq!(copied.as_deref(), Some("Inbox context"));
+                        assert_eq!(failures(view), [("Inbox".to_owned(), "Context".to_owned())]);
+                    }
+                    assert_eq!(shown_context(view, cx), "Replacement context");
+                    view.suspend(cx);
                 })
             });
             block_on(runtime.flush().unwrap().receive()).unwrap();
@@ -4415,6 +4435,72 @@ mod tests {
             assert_eq!(stored[0]["instructions"], "Replacement context");
             run_sql(&runtime, "DELETE FROM folders WHERE id = 'replacement'");
         }
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn context_of_a_replaced_folder_is_never_saved_after_the_new_one_loses_its_record(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, _) = open_clients(cx, &directory);
+        let window = cx.add_empty_window();
+        for sql in [
+            "INSERT INTO folders (id, path) VALUES ('inbox', 'Inbox')",
+            "INSERT INTO folder_attachments (id, folder_path, filename)
+             VALUES ('memo', 'Inbox/Sub', 'Memo.pdf')",
+            "CREATE TRIGGER refuse BEFORE INSERT ON folders
+             BEGIN SELECT RAISE(ABORT, 'refused'); END",
+        ] {
+            run_sql(&runtime, sql);
+        }
+        let view = open_unwatched(window, &runtime, "Inbox/Sub");
+        view.update(window, |view, cx| {
+            save_typed_context(view, "Old context", cx)
+        });
+        block_on(runtime.flush().unwrap().receive()).unwrap();
+        window.run_until_parked();
+        for sql in [
+            "DROP TRIGGER refuse",
+            "INSERT INTO folders (id, path) VALUES ('replacement', 'Inbox/Sub')",
+            "DELETE FROM folders WHERE id = 'replacement'",
+        ] {
+            run_sql(&runtime, sql);
+            let listed = folders::decode_library(&run_sql(&runtime, folders::LIBRARY_SQL));
+            view.update(window, |view, cx| view.apply_library(listed, cx));
+        }
+        let copy = |window: &mut gpui::VisualTestContext, path: &str| {
+            window.update(|window, cx| {
+                view.update(cx, |view, cx| {
+                    assert_eq!(shown_context(view, cx), "");
+                    assert_eq!(failures(view), [(path.to_owned(), "Context".to_owned())]);
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string("other".into()));
+                    view.retry(view.problems[0].id, window, cx);
+                    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+                    assert_eq!(copied.as_deref(), Some("Old context"));
+                })
+            });
+        };
+        copy(window, "Inbox/Sub");
+        view.update(window, |view, cx| {
+            view.select("Inbox".into(), cx);
+            rename_open_folder(view, "Mail", cx);
+        });
+        settle(window, &runtime, &view, "the new name", |view| {
+            &*view.editor.as_ref().unwrap().path == "Mail"
+        });
+        let listed = folders::decode_library(&run_sql(&runtime, folders::LIBRARY_SQL));
+        view.update(window, |view, cx| {
+            view.apply_library(listed, cx);
+            view.select("Mail/Sub".into(), cx);
+        });
+        copy(window, "Mail/Sub");
+        block_on(runtime.flush().unwrap().receive()).unwrap();
+        let saved = run_sql(
+            &runtime,
+            "SELECT path FROM folders WHERE instructions = 'Old context'",
+        );
+        assert!(saved.is_empty());
         block_on(runtime.shutdown()).unwrap();
     }
 

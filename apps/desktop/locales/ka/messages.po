@@ -7614,6 +7614,10 @@ msgstr "ამ ჩანიშვნას ამ მოწყობილობ
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "თქვენი აკრეფილი ტექსტი ჯერ არ შენახულა. დააკოპირეთ, სანამ Anarlog-ს დახურავთ."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "თქვენი აკრეფილი ტექსტი ჯერ არ შენახულა. დააკოპირეთ და სხვაგან ჩასვით, სანამ Anarlog-ს დახურავთ."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "რაღაც შეცდომა მოხდა. დახურეთ და ხელახლა გახსენით ეს დეტალები, შემდეგ კი სცადეთ ხელახლა."

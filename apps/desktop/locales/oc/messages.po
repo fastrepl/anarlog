@@ -7614,6 +7614,10 @@ msgstr "Aquesta nòta a pas de dossièr sus aqueste aparelh."
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Çò qu'avètz picat es pas encara salvat. Copiatz-o abans de tampar Anarlog."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Çò qu'avètz picat es pas encara salvat. Copiatz-o e pegatz-o endacòm mai abans de tampar Anarlog."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Quicòm a mal virat. Tampatz aqueles detalhs, tornatz los dobrir, puèi tornatz ensajar."

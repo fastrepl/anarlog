@@ -7519,6 +7519,10 @@ msgstr "Sellel märkmel pole selles seadmes kausta."
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Teie kirjutatu pole veel salvestatud. Kopeerige see enne Anarlogi sulgemist."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Teie kirjutatu pole veel salvestatud. Kopeerige see ja kleepige mujale enne Anarlogi sulgemist."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Midagi läks valesti. Sulgege need üksikasjad, avage need uuesti ja proovige siis uuesti."

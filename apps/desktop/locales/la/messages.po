@@ -6107,6 +6107,10 @@ msgstr "Haec nota scrinium in hoc instrumento non habet."
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Quae scripsisti nondum servata sunt. Exscribe ea antequam Anarlog claudas."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Quae scripsisti nondum servata sunt. Exscribe ea et alibi insere antequam Anarlog claudas."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Aliquid male evenit. Has notitias claude et iterum aperi, deinde iterum conare."

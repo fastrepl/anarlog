@@ -4511,6 +4511,114 @@ fn context_that_was_not_saved_is_kept_and_named_until_it_is_saved() {
 }
 
 #[test]
+fn each_context_of_a_replaced_folder_can_be_copied_again_and_is_never_saved_to_the_new_one() {
+    let app = Harness::start();
+    app.open(Route::Folders);
+    let advice =
+        "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog.";
+    let mut shown = Vec::new();
+    for (refuse, reason, draft) in [
+        (
+            "CREATE TRIGGER refuse BEFORE INSERT ON folders
+             BEGIN SELECT RAISE(ABORT, 'refused'); END",
+            "",
+            "First draft",
+        ),
+        (
+            "CREATE TRIGGER refuse BEFORE INSERT ON folders
+             BEGIN SELECT RAISE(ABORT, 'refused'); END",
+            "",
+            "Second draft",
+        ),
+        (
+            "CREATE TRIGGER refuse BEFORE INSERT ON folders
+             BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END",
+            "Your disk is full. Free up some space, then try again. ",
+            "Third draft",
+        ),
+    ] {
+        seed(
+            &app,
+            "UPDATE folders SET deleted_at = '2026-01-01T00:00:00Z' WHERE path = 'Inbox'",
+        );
+        seed(
+            &app,
+            "INSERT INTO folder_attachments (id, folder_path, filename)
+             SELECT 'memo-' || count(*), 'Inbox', 'Memo.pdf' FROM folder_attachments",
+        );
+        let actions = app.until("the folder without a record", |tree| {
+            let inbox = tree
+                .try_find(Role::List, "Folders")?
+                .try_find(Role::Button, "Inbox")?;
+            Some(inbox.try_find(Role::Button, "Folder actions")?.id)
+        });
+        seed(&app, refuse);
+        app.press(actions);
+        app.press(app.tree().find(Role::MenuItem, "Folder settings").id);
+        let input = app.tree().root().items(Role::MultilineTextInput)[0].id;
+        app.set_value(input, draft);
+        app.open(Route::Folder("f-research".into()));
+        seed(&app, "DROP TRIGGER refuse");
+        seed(
+            &app,
+            "INSERT INTO folders (id, path, instructions)
+             SELECT 'replacement-' || count(*), 'Inbox', 'New context' FROM folders",
+        );
+        shown.push((format!("Inbox · Context · {reason}{advice}"), draft));
+        app.until("Copy for each draft", |tree| {
+            (copy_buttons(tree).len() == shown.len()).then_some(())
+        });
+        let replacement = folder_rows(
+            &app,
+            "SELECT id FROM folders WHERE path = 'Inbox' AND deleted_at IS NULL",
+        );
+        let id = replacement[0]["id"].as_str().unwrap();
+        app.open(Route::Folder(id.into()));
+    }
+    for _ in 0..2 {
+        for (index, (_, draft)) in shown.iter().enumerate() {
+            app.app.update(|cx| {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string("other".into()))
+            });
+            let copy = copy_buttons(&app.tree())[index];
+            app.focus(copy);
+            app.key_press("enter");
+            let copied = app
+                .app
+                .update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
+            assert_eq!(copied.as_deref(), Some(*draft));
+            let tree = app.tree();
+            assert_eq!(tree.focused().id, copy);
+            assert_eq!(
+                folder_problems(&tree),
+                shown
+                    .iter()
+                    .map(|(text, _)| text.clone())
+                    .collect::<Vec<_>>()
+            );
+            assert_eq!(
+                tree.root().items(Role::MultilineTextInput)[0].value(),
+                Some("New context")
+            );
+        }
+    }
+    let stored = folder_rows(
+        &app,
+        "SELECT DISTINCT instructions FROM folders WHERE path = 'Inbox'",
+    );
+    assert_eq!(stored, [serde_json::json!({"instructions": "New context"})]);
+}
+
+fn copy_buttons(tree: &crate::tree::Tree) -> Vec<gpui::accesskit::NodeId> {
+    tree.root()
+        .items(Role::Button)
+        .iter()
+        .filter(|button| button.label() == "Copy")
+        .map(|button| button.id)
+        .collect()
+}
+
+#[test]
 fn a_refused_folder_name_says_why_even_after_leaving() {
     let app = Harness::start();
     app.open(Route::Folder("f-research".into()));

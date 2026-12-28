@@ -848,16 +848,37 @@ pub fn unsaved_text_error(
     error: &desktop_runtime::ServiceError,
     cx: &App,
 ) -> (String, &'static str) {
-    use desktop_runtime::ServiceError;
-    let unsaved = t_resolved(UNSAVED_TEXT, cx);
-    if matches!(error, ServiceError::Conflict) {
-        return (unsaved.text.to_owned(), unsaved.locale);
+    if matches!(error, desktop_runtime::ServiceError::Closed) {
+        return action_error(error, cx);
     }
-    let (reason, locale) = action_error_or(error, UNSAVED_TEXT, cx);
-    if reason == unsaved.text || matches!(error, ServiceError::Closed) {
+    with_reason(error, UNSAVED_TEXT, cx)
+}
+
+const DETACHED_TEXT: &str =
+    "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog.";
+
+pub fn detached_text_error(
+    error: &desktop_runtime::ServiceError,
+    cx: &App,
+) -> (String, &'static str) {
+    with_reason(error, DETACHED_TEXT, cx)
+}
+
+fn with_reason(
+    error: &desktop_runtime::ServiceError,
+    advice: &'static str,
+    cx: &App,
+) -> (String, &'static str) {
+    use desktop_runtime::ServiceError;
+    let shown = t_resolved(advice, cx);
+    if matches!(error, ServiceError::Conflict | ServiceError::Closed) {
+        return (shown.text.to_owned(), shown.locale);
+    }
+    let (reason, locale) = action_error_or(error, advice, cx);
+    if reason == shown.text {
         (reason, locale)
     } else {
-        (format!("{reason} {}", unsaved.text), unsaved.locale)
+        (format!("{reason} {}", shown.text), shown.locale)
     }
 }
 

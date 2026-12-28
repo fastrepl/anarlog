@@ -7580,6 +7580,10 @@ msgstr "이 기기에는 이 노트의 폴더가 없어요."
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "입력한 내용이 아직 저장되지 않았어요. Anarlog를 닫기 전에 복사해 두세요."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "입력한 내용이 아직 저장되지 않았어요. Anarlog를 닫기 전에 복사해서 다른 곳에 붙여넣으세요."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "문제가 발생했어요. 이 세부 정보를 닫았다가 다시 연 후 다시 시도하세요."

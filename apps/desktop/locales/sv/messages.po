@@ -8116,6 +8116,10 @@ msgstr "Den här anteckningen har ingen mapp på den här enheten."
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Det du har skrivit är inte sparat än. Kopiera det innan du stänger Anarlog."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Det du har skrivit är inte sparat än. Kopiera det och klistra in det någon annanstans innan du stänger Anarlog."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Något gick fel. Stäng de här uppgifterna, öppna dem igen och försök på nytt."

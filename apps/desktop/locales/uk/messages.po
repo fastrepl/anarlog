@@ -2918,6 +2918,10 @@ msgstr "Ця нотатка не має папки на цьому пристр�
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Введений текст ще не збережено. Скопіюйте його, перш ніж закрити Anarlog."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Введений текст ще не збережено. Скопіюйте його та вставте в інше місце, перш ніж закрити Anarlog."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Щось пішло не так. Закрийте й знову відкрийте ці відомості, а потім спробуйте ще раз."

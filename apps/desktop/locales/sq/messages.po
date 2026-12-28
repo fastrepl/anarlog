@@ -7622,6 +7622,10 @@ msgstr "Ky shënim nuk ka dosje në këtë pajisje."
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Ajo që shkrove nuk është ruajtur ende. Kopjoje para se të mbyllësh Anarlog."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Ajo që shkrove nuk është ruajtur ende. Kopjoje dhe ngjite diku tjetër para se të mbyllësh Anarlog."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Diçka shkoi keq. Mbylli dhe hapi përsëri këto hollësi, pastaj provo sërish."

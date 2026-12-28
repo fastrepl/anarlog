@@ -9587,6 +9587,10 @@ msgstr "Níl fillteán ag an nóta seo ar an ngléas seo."
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Níl an méid a chlóscríobh tú sábháilte fós. Cóipeáil é sula ndúnann tú Anarlog."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Níl an méid a chlóscríobh tú sábháilte fós. Cóipeáil é agus greamaigh in áit eile é sula ndúnann tú Anarlog."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Chuaigh rud éigin amú. Dún na sonraí seo agus oscail arís iad, ansin triail arís."

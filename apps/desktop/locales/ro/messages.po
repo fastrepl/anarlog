@@ -9254,6 +9254,10 @@ msgstr "Această notă nu are dosar pe acest dispozitiv."
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Ce ați scris nu este salvat încă. Copiați textul înainte de a închide Anarlog."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Ce ați scris nu este salvat încă. Copiați textul și lipiți-l în altă parte înainte de a închide Anarlog."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Ceva nu a funcționat. Închideți și redeschideți aceste detalii, apoi încercați din nou."

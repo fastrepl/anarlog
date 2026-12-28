@@ -8860,6 +8860,10 @@ msgstr "这条笔记在此设备上没有文件夹。"
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "你输入的内容尚未保存。请在关闭 Anarlog 前将其复制。"
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "你输入的内容尚未保存。请先复制并粘贴到其他地方，再关闭 Anarlog。"
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "出了点问题。请关闭并重新打开这些详情，然后重试。"

@@ -6494,6 +6494,10 @@ msgstr "Тази бележка няма папка на това устройс
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Въведеното от вас още не е запазено. Копирайте го, преди да затворите Anarlog."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Въведеното от вас още не е запазено. Копирайте го и го поставете другаде, преди да затворите Anarlog."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Нещо се обърка. Затворете и отворете отново тези подробности, след което опитайте пак."

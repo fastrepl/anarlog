@@ -9474,6 +9474,10 @@ msgstr "N'eus teuliad ebet evit an notenn-mañ war an trevnad-mañ."
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "N'eo ket gwaredet c'hoazh ar pezh hoc'h eus skrivet. Eilit anezhañ a-raok serriñ Anarlog."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "N'eo ket gwaredet c'hoazh ar pezh hoc'h eus skrivet. Eilit anezhañ ha pegit anezhañ en ul lec'h all a-raok serriñ Anarlog."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Ur gudenn a zo bet. Serrit ar munudoù-mañ, digorit anezho adarre ha goude-se esaeit c'hoazh."
