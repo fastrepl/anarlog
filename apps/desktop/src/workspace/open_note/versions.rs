@@ -138,7 +138,6 @@ pub(super) struct Versions {
     cancel: CancellationToken,
     memo_conflict: bool,
     memo_observer: Option<Subscription>,
-    pub(super) save_conflicts: u64,
     operation: VersionOperation,
     next_generation: u64,
     history: Option<History>,
@@ -295,7 +294,6 @@ impl NoteView {
             let conflict = editor.read(cx).save_conflict();
             if conflict != this.versions.memo_conflict || editor.read(cx).load_failed() {
                 this.versions.memo_conflict = conflict;
-                this.versions.save_conflicts += u64::from(conflict);
                 cx.notify();
             }
         }));
@@ -721,8 +719,13 @@ impl NoteView {
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !self.conflicted_editors(cx).is_empty() {
-            return Some(self.save_conflict_banner(colors, cx));
+        let newest = self
+            .conflicted_editors(cx)
+            .iter()
+            .map(|editor| editor.read(cx).newest_conflict)
+            .max();
+        if let Some(newest) = newest {
+            return Some(self.save_conflict_banner(newest, colors, cx));
         }
         if self.versions.viewing.is_some() {
             return None;
@@ -731,7 +734,12 @@ impl NoteView {
         Some(self.kept_version_notice(oldest.id.clone(), colors, cx))
     }
 
-    fn save_conflict_banner(&self, colors: Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn save_conflict_banner(
+        &self,
+        newest: u64,
+        colors: Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let dark = is_dark(colors);
         let amber: Hsla = rgb(0xf59e0b).into();
         let busy = self.versions.is_busy();
@@ -773,7 +781,7 @@ impl NoteView {
                             )
                             .child(
                                 div()
-                                    .id(("conflict-message", self.versions.save_conflicts))
+                                    .id(("conflict-message", newest))
                                     .a11y_status(text, false)
                                     .min_w_0()
                                     .text_size(px(13.))

@@ -7150,13 +7150,14 @@ fn each_save_conflict_in_a_note_is_announced_once() {
          UPDATE session_documents
          SET body = json_set(body, '$.content[0].content[0].text', 'Elsewhere ' || hex(randomblob(4))),
              updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', max(updated_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), '+0.001 seconds')
-         WHERE id IN ('s-hiring', 's-critique-summary');";
+         WHERE id IN ('s-hiring', 's-pricing', 's-critique-summary');";
     let app = Harness::start();
     run_sql(
         &app,
         r#"INSERT INTO session_documents (id, session_id, kind, body_format, body)
-           VALUES ('s-hiring', 's-hiring', 'note', 'prosemirror_json',
-             '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Mine"}]}]}');"#,
+           SELECT id, id, 'note', 'prosemirror_json',
+             '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Mine"}]}]}'
+           FROM sessions WHERE id IN ('s-hiring', 's-pricing');"#,
     );
     let notices = || {
         app.tree()
@@ -7168,16 +7169,9 @@ fn each_save_conflict_in_a_note_is_announced_once() {
             .collect::<Vec<_>>()
     };
 
-    let mut seen = Vec::new();
-    for (session, action) in [
-        ("s-hiring", "Keep this version"),
-        ("s-hiring", "Use the other version"),
-        ("s-hiring", "Keep this version"),
-        ("s-critique", "Keep this version"),
-        ("s-critique", "Keep this version"),
-    ] {
-        let session = || Route::Session(SessionId(session.into()));
-        app.open(session());
+    let open = |session: &str| app.open(Route::Session(SessionId(session.into())));
+    let start_conflict = |session, seen: &mut Vec<_>| {
+        open(session);
         app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
         run_sql(
             &app,
@@ -7191,8 +7185,19 @@ fn each_save_conflict_in_a_note_is_announced_once() {
         });
         run_sql(&app, ELSEWHERE);
         app.press(retry);
-        announced_as_new(&app, NOTICE, &mut seen);
-        let shown = [*seen.last().unwrap()];
+        announced_as_new(&app, NOTICE, seen);
+        [*seen.last().unwrap()]
+    };
+
+    let mut seen = Vec::new();
+    for (session, action) in [
+        ("s-hiring", "Keep this version"),
+        ("s-hiring", "Use the other version"),
+        ("s-hiring", "Keep this version"),
+        ("s-critique", "Keep this version"),
+        ("s-critique", "Keep this version"),
+    ] {
+        let shown = start_conflict(session, &mut seen);
         let focus = app.tree().focus;
 
         app.keys(&["down", "i"]);
@@ -7200,17 +7205,19 @@ fn each_save_conflict_in_a_note_is_announced_once() {
         run_sql(&app, ELSEWHERE);
         assert_eq!(notices(), shown, "a newer version elsewhere");
         assert_eq!(app.tree().focus, focus);
-        app.open(Route::Home);
-        app.open(session());
-        app.until("the same conflict after Home", |_| {
-            (notices() == shown).then_some(())
-        });
 
         app.press(app.tree().find(Role::Button, action).id);
         app.until("the settled conflict", |_| {
             notices().is_empty().then_some(())
         });
     }
+
+    let hiring = start_conflict("s-hiring", &mut seen);
+    start_conflict("s-pricing", &mut seen);
+    open("s-hiring");
+    app.until("the same conflict after another note", |_| {
+        (notices() == hiring).then_some(())
+    });
 }
 
 #[test]

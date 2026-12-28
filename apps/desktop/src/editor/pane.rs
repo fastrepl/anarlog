@@ -5,7 +5,10 @@ use std::{
     collections::{HashMap, HashSet},
     ops::Range,
     rc::Rc,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use desktop_runtime::{
@@ -59,6 +62,7 @@ const WATCH_STOPPED_PREFIX: &str = "Document watch stopped:";
 const WATCH_STOPPED_MESSAGE: &str = "Document watch stopped.";
 const NOT_SAVED_MESSAGE: &str =
     "Unsaved changes: Draft retained; retry or resolve the external revision.";
+static SAVE_CONFLICTS: AtomicU64 = AtomicU64::new(1);
 const SYNC_PROJECTION_MAX_UNITS: usize = 4_096;
 const ACTIVE_SYNC_PROJECTION_MAX_UNITS: usize = 32_768;
 
@@ -263,6 +267,7 @@ pub struct EditorPane {
     save_warning: Option<SaveWarning>,
     save_warnings: u64,
     announce_retry: bool,
+    pub(crate) newest_conflict: u64,
     pub(super) list: ListState,
     list_count: usize,
     pub(super) projection: HashMap<u64, Arc<ProjectedBlock>>,
@@ -573,6 +578,7 @@ impl EditorPane {
             save_warning: None,
             save_warnings: 0,
             announce_retry: false,
+            newest_conflict: 0,
             list,
             list_count,
             projection: HashMap::new(),
@@ -954,6 +960,7 @@ impl EditorPane {
             save_warning: None,
             save_warnings: 0,
             announce_retry: false,
+            newest_conflict: 0,
             list: ListState::new(0, ListAlignment::Top, px(400.)),
             list_count: 0,
             projection: HashMap::new(),
@@ -5255,10 +5262,17 @@ impl EditorPane {
     }
 
     fn enter(&mut self, next: SyncState) {
-        let retired = match (
-            self.lifecycle.advance(DocumentLifecycle::Loaded(next)),
-            &self.lifecycle,
-        ) {
+        let conflicts = matches!(next, SyncState::SaveConflict { .. });
+        let previous = self.lifecycle.advance(DocumentLifecycle::Loaded(next));
+        if conflicts
+            && !matches!(
+                previous,
+                DocumentLifecycle::Loaded(SyncState::SaveConflict { .. })
+            )
+        {
+            self.newest_conflict = SAVE_CONFLICTS.fetch_add(1, Ordering::Relaxed);
+        }
+        let retired = match (previous, &self.lifecycle) {
             (
                 DocumentLifecycle::Loaded(SyncState::RemotelyDeleted { .. }),
                 DocumentLifecycle::Loaded(SyncState::RemotelyDeleted { .. }),
