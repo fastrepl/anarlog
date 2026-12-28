@@ -9192,6 +9192,14 @@ msgstr "Privzete predloge ni bilo mogoče posodobiti: {error}"
 msgid "Could not update templates: {error}"
 msgstr "Predlog ni bilo mogoče posodobiti: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "Najnovejših podrobnosti o zapisku ni bilo mogoče naložiti. Znova odprite ta zapisek, da poskusite še enkrat."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Seznama zapiskov ni bilo mogoče osvežiti. Morda ni posodobljen."
+
 msgid "Did your meeting end?"
 msgstr "Se je vaš sestanek končal?"
 

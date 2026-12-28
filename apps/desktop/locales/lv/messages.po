@@ -9222,6 +9222,14 @@ msgstr "Neizdevās atjaunināt noklusējuma veidni: {error}"
 msgid "Could not update templates: {error}"
 msgstr "Neizdevās atjaunināt veidnes: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "Neizdevās ielādēt jaunāko piezīmes informāciju. Atveriet šo piezīmi vēlreiz, lai mēģinātu no jauna."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Neizdevās atsvaidzināt piezīmju sarakstu. Tas var būt novecojis."
+
 msgid "Did your meeting end?"
 msgstr "Vai jūsu sapulce ir beigusies?"
 

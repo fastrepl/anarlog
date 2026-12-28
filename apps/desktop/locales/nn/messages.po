@@ -7526,6 +7526,14 @@ msgstr "Klarte ikkje å oppdatere delt lyd."
 msgid "Could not update templates: {error}"
 msgstr "Klarte ikkje å oppdatere malane: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "Klarte ikkje å laste inn dei nyaste detaljane om notatet. Opne dette notatet på nytt for å prøve igjen."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Klarte ikkje å oppdatere notatlista. Ho kan vere utdatert."
+
 #. Placeholders hold raw paths, OS errors, provider text, ids or counts inserted verbatim; {status} is digits.
 msgid "Could not update the user PATH: {error}"
 msgstr "Klarte ikkje å oppdatere PATH for brukaren: {error}"

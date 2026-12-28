@@ -9715,6 +9715,14 @@ msgstr "Kon nie die versteksjabloon verander nie: {error}"
 msgid "Could not update templates: {error}"
 msgstr "Kon nie sjablone bywerk nie: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "Kon nie die nuutste besonderhede van die nota laai nie. Maak hierdie nota weer oop om weer te probeer."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Kon nie die notalys verfris nie. Dit is dalk verouderd."
+
 msgid "Did your meeting end?"
 msgstr "Is jou vergadering verby?"
 

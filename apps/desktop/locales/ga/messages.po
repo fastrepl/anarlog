@@ -9519,6 +9519,14 @@ msgstr "Níorbh fhéidir an teimpléad a shábháil: {error}"
 msgid "Could not update templates: {error}"
 msgstr "Níorbh fhéidir na teimpléid a nuashonrú: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "Níorbh fhéidir sonraí is déanaí an nóta a lódáil. Athoscail an nóta seo le triail arís."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Níorbh fhéidir an liosta nótaí a athnuachan. B'fhéidir go bhfuil sé as dáta."
+
 #: src/workspace/undo_delete.rs
 msgid "Note deleted, but its shared link could not be removed."
 msgstr "Scriosadh an nóta, ach níorbh fhéidir a nasc comhroinnte a bhaint."

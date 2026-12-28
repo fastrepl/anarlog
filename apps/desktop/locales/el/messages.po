@@ -6446,6 +6446,14 @@ msgstr "Δεν ήταν δυνατή η ενημέρωση του προεπιλ
 msgid "Could not update templates: {error}"
 msgstr "Δεν ήταν δυνατή η ενημέρωση των προτύπων: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "Δεν ήταν δυνατή η φόρτωση των πιο πρόσφατων στοιχείων της σημείωσης. Ανοίξτε ξανά αυτή τη σημείωση για να δοκιμάσετε πάλι."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Δεν ήταν δυνατή η ανανέωση της λίστας σημειώσεων. Ενδέχεται να μην είναι ενημερωμένη."
+
 msgid "Did your meeting end?"
 msgstr "Τελείωσε η σύσκεψή σας;"
 

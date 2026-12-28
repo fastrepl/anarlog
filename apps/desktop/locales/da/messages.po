@@ -8353,6 +8353,14 @@ msgstr "Standardskabelonen kunne ikke opdateres: {error}"
 msgid "Could not update templates: {error}"
 msgstr "Skabelonerne kunne ikke opdateres: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "De seneste oplysninger om noten kunne ikke indlæses. Åbn noten igen for at prøve på ny."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Notelisten kunne ikke opdateres. Den er muligvis ikke aktuel."
+
 msgid "Could not update the user PATH: {error}"
 msgstr "Brugerens PATH kunne ikke opdateres: {error}"
 

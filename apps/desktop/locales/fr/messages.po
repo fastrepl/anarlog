@@ -7594,6 +7594,14 @@ msgstr "Impossible de mettre à jour le modèle par défaut : {error}"
 msgid "Could not update templates: {error}"
 msgstr "Impossible de mettre à jour les modèles : {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "Impossible de charger les derniers détails de la note. Rouvrez cette note pour réessayer."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Impossible d'actualiser la liste des notes. Elle n'est peut-être pas à jour."
+
 #: src/meeting/schedule/auto_stop.rs
 msgid "Did your meeting end?"
 msgstr "Votre réunion est-elle terminée ?"

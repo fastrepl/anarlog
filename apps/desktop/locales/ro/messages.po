@@ -9190,6 +9190,14 @@ msgstr "Șablonul implicit nu a putut fi actualizat: {error}"
 msgid "Could not update templates: {error}"
 msgstr "Șabloanele nu au putut fi actualizate: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "Cele mai recente detalii ale notei nu au putut fi încărcate. Redeschideți această notă pentru a încerca din nou."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Lista de note nu a putut fi reîmprospătată. Este posibil să nu fie la zi."
+
 msgid "Did your meeting end?"
 msgstr "S-a încheiat întâlnirea?"
 

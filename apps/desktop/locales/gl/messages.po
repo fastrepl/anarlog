@@ -6067,6 +6067,14 @@ msgstr "Non se puido actualizar o modelo de resumo predeterminado: {error}"
 msgid "Could not update templates: {error}"
 msgstr "Non se puideron actualizar os modelos de resumo: {error}"
 
+#: src/workspace/open_note.rs
+msgid "Couldn't load the latest note details. Reopen this note to try again."
+msgstr "Non se puideron cargar os detalles máis recentes da nota. Abre de novo esta nota para volver tentalo."
+
+#: src/workspace/shell.rs
+msgid "Couldn't refresh the notes list. It may be out of date."
+msgstr "Non se puido actualizar a lista de notas. Pode que non estea ao día."
+
 msgid "Did your meeting end?"
 msgstr "Rematou a reunión?"
 
