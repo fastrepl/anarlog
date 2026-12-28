@@ -8226,16 +8226,10 @@ mod tests {
 
     #[gpui::test]
     fn a_first_title_is_sent_again_only_as_it_was_entered(cx: &mut gpui::TestAppContext) {
-        cx.executor().allow_parking();
-        cx.update(crate::ui::theme::UiFonts::init);
         let directory = tempfile::tempdir().unwrap();
-        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
-            database: directory.path().join("first-title.sqlite"),
-        })
-        .unwrap();
-        futures::executor::block_on(ready.receive()).unwrap();
-        let (note, cx) =
-            cx.add_window_view(|window, cx| NoteView::new(runtime.clone(), window, cx));
+        let (runtime, workspace, _, cx) =
+            crate::workspace::shell::tests::shortcut_workspace(cx, directory.path());
+        let note = workspace.read_with(cx, |workspace, _| workspace.note().clone());
         for (case, stored, field) in [
             ("unchanged", "Entered", "Entered"),
             ("entered twice", "Entered twice", "Entered twice"),
