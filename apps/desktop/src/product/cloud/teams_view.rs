@@ -318,7 +318,12 @@ impl TeamsView {
         let poll = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(POLL).await;
-                if this.update(cx, |this, cx| this.refresh(cx)).is_err() {
+                let polled = this.update(cx, |this, cx| {
+                    if this.refreshing.is_ready() {
+                        this.refresh(cx);
+                    }
+                });
+                if polled.is_err() {
                     break;
                 }
             }
@@ -4992,6 +4997,8 @@ mod tests {
                 .filter(|(name, _)| *name == "rename_workspace")
                 .count()
         };
+        settle();
+        window.platform.dispatcher.advance_clock(super::POLL);
         named("Acme");
         let name = window.update_view(|view, _, _| view.panel.as_ref().unwrap().name.clone());
         let focus = || {
