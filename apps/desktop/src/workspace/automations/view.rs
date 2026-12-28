@@ -1238,7 +1238,10 @@ impl AutomationsView {
                                     )
                                     .child(
                                         div()
+                                            .id("automation-title")
                                             .min_w_0()
+                                            .max_h(px(120.))
+                                            .overflow_y_scroll()
                                             .text_sm()
                                             .line_height(px(20.))
                                             .font(crate::ui::theme::heading_font())

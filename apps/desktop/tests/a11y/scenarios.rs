@@ -129,17 +129,57 @@ fn long_labels_keep_automation_actions_inside_the_narrowest_window() {
         ] {
             let control = bounds(role, name);
             assert!(
-                control.x1 <= f64::from(width),
+                0. <= control.x0 && control.x0 < control.x1 && control.x1 <= f64::from(width),
                 "{width}: {name} {control:?}"
             );
         }
         app.click(gpui::point(gpui::px(width - 18.), gpui::px(24.)));
         let delete = bounds(Role::MenuItem, "Delete automation");
-        assert!(delete.x1 <= f64::from(width), "{width}: {delete:?}");
+        assert!(
+            0. <= delete.x0 && delete.x0 < delete.x1 && delete.x1 <= f64::from(width),
+            "{width}: {delete:?}"
+        );
         app.click(gpui::point(gpui::px(width - 8.), gpui::px(1500.)));
         let tree = app.tree();
         assert!(tree.root().items(Role::MenuItem).is_empty());
     }
+}
+
+#[test]
+fn a_very_long_automation_name_leaves_room_for_its_steps() {
+    let app = Harness::start();
+    let name = "Archive client calls ".repeat(60);
+    let reply = app
+        .runtime
+        .submit(move |services| async move {
+            services
+                .executor
+                .execute(
+                    "UPDATE app_settings SET value_json = replace(value_json, 'Archive client calls', ?1)
+                     WHERE id = 'automation_workflows'"
+                        .into(),
+                    vec![serde_json::json!(name.trim())],
+                )
+                .await
+                .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))?;
+            Ok(())
+        })
+        .unwrap();
+    futures::executor::block_on(reply.receive()).unwrap();
+    app.open(Route::Automations);
+    let row = {
+        let tree = app.tree();
+        let rows = tree.root().items(Role::Button);
+        let row = rows
+            .iter()
+            .find(|row| row.label().starts_with("Archive client calls Archive"))
+            .expect("the renamed automation");
+        row.raw().bounds().unwrap()
+    };
+    app.click(center(row));
+    resize(&app, 500., 600.);
+    let trigger = app.tree().find(Role::ComboBox, "Trigger").raw().bounds();
+    assert!(trigger.unwrap().y1 <= 600., "{trigger:?}");
 }
 
 #[test]
