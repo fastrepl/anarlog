@@ -1135,11 +1135,7 @@ impl MeetingInfo {
             });
             if let Err(error) = result {
                 cx.update(|cx| {
-                    let (error, _) = crate::i18n::action_error_or(
-                        &error,
-                        "Something went wrong. Close and reopen these details, then try again.",
-                        cx,
-                    );
+                    let (error, _) = crate::i18n::action_error(&error, cx);
                     fail(
                         window,
                         REMOVE_FAILED,

@@ -7055,10 +7055,7 @@ fn failed_event_and_participant_actions_hide_database_text() {
         &app,
         Role::Alert,
         "Could not remove participant: {error}",
-        Some((
-            "error",
-            "Something went wrong. Close and reopen these details, then try again.",
-        )),
+        TRY_AGAIN,
     );
 }
 
