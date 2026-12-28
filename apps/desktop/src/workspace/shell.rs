@@ -1840,7 +1840,7 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) {
         let reason = if kept {
-            crate::i18n::unsaved_text_error(error, cx)
+            crate::i18n::unsaved_text_error(error, cx).0
         } else {
             crate::i18n::action_error(error, cx).0
         };

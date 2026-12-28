@@ -99,6 +99,109 @@ fn a_recording_without_a_transcript_wraps_and_reads_out_why() {
 }
 
 #[test]
+fn long_labels_keep_automation_actions_inside_the_narrowest_window() {
+    use desktop_gpui::i18n;
+
+    let app = Harness::start();
+    app.app.update(|cx| i18n::set_locale("de", cx));
+    app.open(Route::Automations);
+    let row = {
+        let tree = app.tree();
+        let rows = tree.root().items(Role::Button);
+        let row = rows
+            .iter()
+            .find(|row| row.label().starts_with("Archive client calls"))
+            .expect("the draft automation");
+        row.raw().bounds().unwrap()
+    };
+    app.click(center(row));
+    for width in [500., 1280.] {
+        resize(&app, width, 1600.);
+        let bounds = |role, name| {
+            let tree = app.tree();
+            let control = tree.find(role, &i18n::t_for("de", name));
+            control.raw().bounds().unwrap()
+        };
+        for (role, name) in [
+            (Role::Button, "Share"),
+            (Role::ComboBox, "Trigger"),
+            (Role::Button, "Add step"),
+        ] {
+            let control = bounds(role, name);
+            assert!(
+                0. <= control.x0 && control.x0 < control.x1 && control.x1 <= f64::from(width),
+                "{width}: {name} {control:?}"
+            );
+        }
+        app.click(gpui::point(gpui::px(width - 18.), gpui::px(24.)));
+        let delete = bounds(Role::MenuItem, "Delete automation");
+        assert!(
+            0. <= delete.x0 && delete.x0 < delete.x1 && delete.x1 <= f64::from(width),
+            "{width}: {delete:?}"
+        );
+        app.click(gpui::point(gpui::px(width - 8.), gpui::px(1500.)));
+        let tree = app.tree();
+        assert!(tree.root().items(Role::MenuItem).is_empty());
+    }
+}
+
+#[test]
+fn a_very_long_automation_name_leaves_room_for_its_steps() {
+    let app = Harness::start();
+    let name = "Archive client calls ".repeat(60);
+    let reply = app
+        .runtime
+        .submit(move |services| async move {
+            services
+                .executor
+                .execute(
+                    "UPDATE app_settings SET value_json = replace(value_json, 'Archive client calls', ?1)
+                     WHERE id = 'automation_workflows'"
+                        .into(),
+                    vec![serde_json::json!(name.trim())],
+                )
+                .await
+                .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))?;
+            Ok(())
+        })
+        .unwrap();
+    futures::executor::block_on(reply.receive()).unwrap();
+    app.open(Route::Automations);
+    let row = {
+        let tree = app.tree();
+        let rows = tree.root().items(Role::Button);
+        let row = rows
+            .iter()
+            .find(|row| row.label().starts_with("Archive client calls Archive"))
+            .expect("the renamed automation");
+        row.raw().bounds().unwrap()
+    };
+    app.click(center(row));
+    resize(&app, 500., 600.);
+    let trigger = app.tree().find(Role::ComboBox, "Trigger").raw().bounds();
+    assert!(trigger.unwrap().y1 <= 600., "{trigger:?}");
+}
+
+#[test]
+fn the_automations_title_keeps_its_words_whole_in_the_narrowest_window() {
+    use desktop_gpui::i18n;
+
+    let app = Harness::start();
+    app.open(Route::Automations);
+    for (locale, width, height) in [("en", 500., 34.), ("de", 500., 28.), ("de", 1280., 34.)] {
+        app.app.update(|cx| i18n::set_locale(locale, cx));
+        resize(&app, width, 800.);
+        let title = app
+            .tree()
+            .find(Role::Heading, &i18n::t_for(locale, "Automations"))
+            .raw()
+            .bounds()
+            .unwrap();
+        assert_eq!(title.height(), height, "{locale} at {width}: {title:?}");
+    }
+}
+
+#[test]
 fn the_sidebar_toggle_stays_put_as_the_sidebar_opens_and_closes() {
     let app = Harness::start();
     let bounds = |name| {
@@ -1426,6 +1529,37 @@ fn tabbing_through_a_long_folder_list_keeps_the_focused_row_in_view() {
         focused();
     }
     assert_eq!(focused(), "actions-Project 10");
+}
+
+#[test]
+fn sidebar_rows_keep_their_height_when_the_list_overflows() {
+    let app = Harness::start();
+    app.open(Route::Home);
+    show_sidebar(&app);
+    let rows = || {
+        let tree = app.tree();
+        let list = tree.find(Role::List, "Folders");
+        let bounds = list.raw().bounds().unwrap();
+        let rows = list
+            .items(Role::Button)
+            .into_iter()
+            .filter(|row| row.label() != "Folder actions")
+            .map(|row| (row.label().to_owned(), row.raw().bounds().unwrap()))
+            .collect::<Vec<_>>();
+        (bounds, rows)
+    };
+    let (_, closed) = rows();
+    app.click(center(closed[2].1));
+    app.until("the expanded folder", |_| {
+        (rows().1.len() > closed.len()).then_some(())
+    });
+
+    let (list, roomy) = rows();
+    assert!(roomy.last().unwrap().1.y1 <= list.y1);
+    resize(&app, 709., 140.);
+    let (list, crowded) = rows();
+    assert!(crowded.last().unwrap().1.y1 > list.y1);
+    assert_eq!(crowded, roomy);
 }
 
 #[test]
@@ -7130,6 +7264,108 @@ fn a_new_note_that_cannot_be_saved_says_what_was_typed_is_unsaved_and_why() {
             Some(("error", &reason)),
         );
     }
+}
+
+#[test]
+fn save_warnings_beside_a_draft_are_read_without_repeating_alerts_or_database_text() {
+    use desktop_gpui::i18n;
+    use gpui::accesskit::{Live, NodeId};
+
+    const FAIL: &str = "CREATE TRIGGER fail_note BEFORE INSERT ON sessions
+         BEGIN SELECT RAISE(ABORT, 'no such column'); END;
+         CREATE TRIGGER fail_text BEFORE UPDATE ON session_documents
+         BEGIN SELECT RAISE(ABORT, 'no such column'); END;";
+    const RECOVER: &str = "DROP TRIGGER fail_note; DROP TRIGGER fail_text;";
+    let warning = |app: &Harness, text: &str, locale: &str, previous: Option<NodeId>| {
+        app.until(text, |tree| {
+            let outline = tree.outline();
+            assert!(!outline.contains("no such"), "{outline}");
+            tree.root()
+                .items(Role::Status)
+                .into_iter()
+                .find(|item| item.label() == text && Some(item.id) != previous)
+                .map(|item| {
+                    assert_eq!(item.effective_language(), Some(locale));
+                    (item.id, item.raw().live())
+                })
+        })
+    };
+    let retry = |app: &Harness| {
+        app.press(app.tree().find(Role::Button, "Unsaved · Retry save").id);
+    };
+    let recovered = |app: &Harness, text: &str| {
+        app.until("the saved draft", |tree| {
+            (!tree.outline().contains(text)).then_some(())
+        });
+    };
+
+    let unsaved = "What you typed isn't saved yet. Copy it before you close Anarlog.";
+    for (locale, spoken) in [("ko", "ko"), ("ar", "en")] {
+        let (unsaved, tag) = i18n::tf_resolved_for(locale, unsaved, &[]);
+        assert_eq!(tag, spoken);
+        let app = Harness::start();
+        app.app.update(|cx| i18n::set_locale(locale, cx));
+        run_sql(&app, FAIL);
+        let release = hold_runtime(&app);
+        app.keys(&["secondary-n", "h", "i"]);
+        release();
+        let first = warning(&app, &unsaved, spoken, None);
+        assert_eq!(first.1, None, "the alert already says it");
+        for _ in 0..3 {
+            app.settle();
+        }
+        assert_eq!(warning(&app, &unsaved, spoken, None), first);
+        let focus = app.tree().focus;
+        retry(&app);
+        let retried = warning(&app, &unsaved, spoken, Some(first.0));
+        assert_eq!(retried.1, Some(Live::Polite));
+        assert_eq!(app.tree().focus, focus);
+        run_sql(&app, RECOVER);
+        recovered(&app, &unsaved);
+    }
+
+    let app = Harness::start();
+    app.app.update(|cx| i18n::set_locale("ko", cx));
+    app.open(Route::Session(SessionId("s-hiring".into())));
+    run_sql(&app, FAIL);
+    app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
+    app.keys(&["h", "i"]);
+    let unsaved = "Unsaved changes: Draft retained; retry or resolve the external revision.";
+    let first = warning(&app, unsaved, "en", None);
+    assert_eq!(first.1, Some(Live::Polite));
+    retry(&app);
+    let retried = warning(&app, unsaved, "en", Some(first.0));
+    assert_eq!(retried.1, Some(Live::Polite));
+    run_sql(&app, RECOVER);
+    retry(&app);
+    recovered(&app, unsaved);
+
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-hiring".into())));
+    run_sql(
+        &app,
+        "INSERT INTO session_documents (id, session_id, kind, body_format, body)
+         VALUES ('elsewhere', 's-hiring', 'note', 'markdown', 'Written elsewhere');
+         ALTER TABLE session_participants RENAME TO session_participants_gone;",
+    );
+    app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
+    app.keys(&["h", "i"]);
+    let not_loaded = "Draft retained. Cannot load the conflicting revision.";
+    let first = warning(&app, not_loaded, "en", None);
+    assert_eq!(first.1, Some(Live::Polite));
+    run_sql(
+        &app,
+        "ALTER TABLE session_participants_gone RENAME TO session_participants;",
+    );
+    retry(&app);
+    app.until("the conflict choice", |tree| {
+        tree.try_find(
+            Role::Status,
+            "This note was changed somewhere else while you were editing. Your edits are not saved yet.",
+        )
+        .map(|_| ())
+    });
+    recovered(&app, not_loaded);
 }
 
 #[test]

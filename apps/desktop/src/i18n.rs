@@ -241,6 +241,42 @@ fn turkic_lowercase(text: &str) -> String {
     text.replace('I', "ı").replace('İ', "i").to_lowercase()
 }
 
+fn greek_uppercase(text: &str) -> String {
+    let mut capitals = String::with_capacity(text.len());
+    for word in text.split_inclusive(|letter: char| !letter.is_alphabetic()) {
+        if matches!(
+            word.trim_end_matches(|letter: char| !letter.is_alphabetic()),
+            "ή" | "Ή"
+        ) {
+            capitals.push_str(&word.to_uppercase());
+            continue;
+        }
+        let mut accent_dropped = false;
+        for letter in word.chars() {
+            let unaccented = match letter {
+                'ά' | 'Ά' => Some('Α'),
+                'έ' | 'Έ' => Some('Ε'),
+                'ή' | 'Ή' => Some('Η'),
+                'ί' | 'Ί' => Some('Ι'),
+                'ό' | 'Ό' => Some('Ο'),
+                'ύ' | 'Ύ' => Some('Υ'),
+                'ώ' | 'Ώ' => Some('Ω'),
+                'ΐ' => Some('Ϊ'),
+                'ΰ' => Some('Ϋ'),
+                _ => None,
+            };
+            match (unaccented, letter) {
+                (Some(capital), _) => capitals.push(capital),
+                (None, 'ι' | 'Ι') if accent_dropped => capitals.push('Ϊ'),
+                (None, 'υ' | 'Υ') if accent_dropped => capitals.push('Ϋ'),
+                _ => capitals.extend(letter.to_uppercase()),
+            }
+            accent_dropped = unaccented.is_some();
+        }
+    }
+    capitals
+}
+
 pub fn label_folds(locale: &str) -> &'static [fn(&str) -> String] {
     match resolve_display_locale(locale) {
         "az" | "tr" => &[str::to_lowercase, turkic_lowercase],
@@ -327,6 +363,7 @@ impl LocalizedText {
     pub fn to_uppercase(self) -> String {
         match self.locale {
             "az" | "tr" => self.text.replace('i', "İ").to_uppercase(),
+            "el" => greek_uppercase(self.text),
             _ => self.text.to_uppercase(),
         }
     }
@@ -807,17 +844,20 @@ pub fn action_error_or(
 
 const UNSAVED_TEXT: &str = "What you typed isn't saved yet. Copy it before you close Anarlog.";
 
-pub fn unsaved_text_error(error: &desktop_runtime::ServiceError, cx: &App) -> String {
+pub fn unsaved_text_error(
+    error: &desktop_runtime::ServiceError,
+    cx: &App,
+) -> (String, &'static str) {
     use desktop_runtime::ServiceError;
-    let unsaved = t_resolved(UNSAVED_TEXT, cx).text;
+    let unsaved = t_resolved(UNSAVED_TEXT, cx);
     if matches!(error, ServiceError::Conflict) {
-        return unsaved.to_owned();
+        return (unsaved.text.to_owned(), unsaved.locale);
     }
-    let (reason, _) = action_error_or(error, UNSAVED_TEXT, cx);
-    if reason == unsaved || matches!(error, ServiceError::Closed) {
-        reason
+    let (reason, locale) = action_error_or(error, UNSAVED_TEXT, cx);
+    if reason == unsaved.text || matches!(error, ServiceError::Closed) {
+        (reason, locale)
     } else {
-        format!("{reason} {unsaved}")
+        (format!("{reason} {}", unsaved.text), unsaved.locale)
     }
 }
 
@@ -1183,6 +1223,13 @@ mod tests {
             ("az", "İştirakçılar", "İŞTİRAKÇILAR"),
             ("en", "Library", "LIBRARY"),
             ("de", "Bibliothek", "BIBLIOTHEK"),
+            ("el", "Βιβλιοθήκη", "ΒΙΒΛΙΟΘΗΚΗ"),
+            ("el", "Όλες οι σημειώσεις", "ΟΛΕΣ ΟΙ ΣΗΜΕΙΩΣΕΙΣ"),
+            ("el", "Μοντέλα AI", "ΜΟΝΤΕΛΑ AI"),
+            ("el", "Προϊόντα", "ΠΡΟΪΟΝΤΑ"),
+            ("el", "Μάιος", "ΜΑΪΟΣ"),
+            ("el", "Άυλα", "ΑΫΛΑ"),
+            ("el", "Φάκελοι ή άτομα", "ΦΑΚΕΛΟΙ Ή ΑΤΟΜΑ"),
         ] {
             assert_eq!(LocalizedText { text, locale }.to_uppercase(), capitals);
         }
