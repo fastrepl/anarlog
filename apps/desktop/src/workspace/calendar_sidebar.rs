@@ -400,6 +400,7 @@ pub struct CalendarSidebar {
     permission_dialog: bool,
     label_dialog: Option<LabelDialog>,
     labels: HashMap<Arc<str>, SharedString>,
+    labels_stale: bool,
     labels_pending: bool,
     viewer: Option<Arc<str>>,
     signed_in: bool,
@@ -431,6 +432,7 @@ impl CalendarSidebar {
             permission_dialog: false,
             label_dialog: None,
             labels: HashMap::new(),
+            labels_stale: false,
             labels_pending: false,
             viewer: None,
             signed_in: false,
@@ -460,6 +462,7 @@ impl CalendarSidebar {
 
     pub fn suspend(&mut self) {
         self.watch_cancel.cancel();
+        self.labels_stale = false;
         self.menu = None;
         self.label_dialog = None;
     }
@@ -477,9 +480,9 @@ impl CalendarSidebar {
         cx.spawn(async move |this, cx| {
             let mut retry = true;
             let mut watch = loop {
-                let Ok(true) = this.update(cx, |this, _| {
+                let Ok(Some(attempt)) = this.update(cx, |this, _| {
                     this.watch_pending = retry && !this.watch_cancel.is_cancelled();
-                    this.watch_pending
+                    this.watch_pending.then(|| this.watch_cancel.clone())
                 }) else {
                     return;
                 };
@@ -494,7 +497,7 @@ impl CalendarSidebar {
                         });
                     }
                 }
-                retry = queue_full && runtime.queue_space().await.is_ok();
+                retry = queue_full && runtime.queue_space().await.is_ok() || attempt.is_cancelled();
             };
             let Ok(cancel) = this.update(cx, |this, _| {
                 this.watch_pending = false;
@@ -541,14 +544,18 @@ impl CalendarSidebar {
     }
 
     fn load_labels(&mut self, cx: &mut Context<Self>) {
-        if self.viewer.is_none() || std::mem::replace(&mut self.labels_pending, true) {
+        if self.viewer.is_none() {
+            return;
+        }
+        self.labels_stale = true;
+        if std::mem::replace(&mut self.labels_pending, true) {
             return;
         }
         let runtime = self.runtime.clone();
         cx.spawn(async move |this, cx| {
-            let mut again = true;
             while let Ok(Some(viewer)) = this.update(cx, |this, _| {
-                let viewer = this.viewer.clone().filter(|_| again);
+                let stale = std::mem::take(&mut this.labels_stale);
+                let viewer = this.viewer.clone().filter(|_| stale);
                 this.labels_pending = viewer.is_some();
                 viewer
             }) {
@@ -556,21 +563,16 @@ impl CalendarSidebar {
                 let queue_full = matches!(reply, Err(ServiceError::Busy));
                 let result = async { reply?.receive().await }.await;
                 let space = queue_full && runtime.queue_space().await.is_ok();
-                again = this
-                    .update(cx, |this, cx| {
-                        if space {
-                            return !this.watch_cancel.is_cancelled();
-                        }
-                        if this.viewer.as_ref() != Some(&viewer) {
-                            return true;
-                        }
-                        if let Some(labels) = crate::log_err!(result) {
-                            this.labels = labels;
-                            cx.notify();
-                        }
-                        false
-                    })
-                    .unwrap_or(false);
+                let _ = this.update(cx, |this, cx| {
+                    if space {
+                        this.labels_stale |= !this.watch_cancel.is_cancelled();
+                    } else if this.viewer.as_ref() == Some(&viewer)
+                        && let Some(labels) = crate::log_err!(result)
+                    {
+                        this.labels = labels;
+                        cx.notify();
+                    }
+                });
             }
         })
         .detach();
@@ -2196,6 +2198,61 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_request_made_before_an_older_result_is_seen_reads_again(cx: &mut gpui::TestAppContext) {
+        use crate::test_support::{block_queue, run_queued};
+
+        let (_directory, runtime) = super::super::calendar::tests::library(cx);
+        let label = store_label(&runtime, "user", "google:work", clean_label("Work"));
+        futures::executor::block_on(label.unwrap().receive()).unwrap();
+        let run = |sql: &str| block_queue(&runtime, sql.into(), false)();
+        run("INSERT INTO calendars(id,name,provider) VALUES ('c','Work','google')");
+        let mut watches = std::iter::from_fn(|| {
+            let reply = runtime.watch_query("SELECT 1".into(), vec![]).unwrap();
+            futures::executor::block_on(reply.receive()).ok()
+        })
+        .collect::<Vec<_>>();
+        let sync = cx.new(|_| CalendarSync::new());
+        let sidebar = cx.new(|cx| CalendarSidebar::new(runtime.clone(), sync, cx));
+        sidebar.update(cx, |sidebar, _| sidebar.viewer = Some("user".into()));
+        run("ALTER TABLE app_settings RENAME TO held");
+        sidebar.update(cx, |sidebar, cx| sidebar.activate(cx));
+        cx.run_until_parked();
+        run("ALTER TABLE held RENAME TO app_settings");
+        futures::executor::block_on(watches.pop().unwrap().unsubscribe()).unwrap();
+        sidebar.update(cx, |sidebar, cx| {
+            sidebar.suspend();
+            sidebar.activate(cx);
+        });
+        assert_eq!(run_queued(cx.executor(), &runtime), 2);
+        sidebar.read_with(cx, |sidebar, _| {
+            assert_eq!(sidebar.message, "");
+            assert_eq!(&*sidebar.calendars[0].name, "Work");
+            assert_eq!(sidebar.labels.len(), 1);
+        });
+        for (text, reopen) in [("Home", true), ("Team", false)] {
+            sidebar.update(cx, |sidebar, cx| sidebar.load_labels(cx));
+            cx.run_until_parked();
+            let label = store_label(&runtime, "user", "google:work", clean_label(text));
+            futures::executor::block_on(label.unwrap().receive()).unwrap();
+            sidebar.update(cx, |sidebar, cx| {
+                if reopen {
+                    sidebar.suspend();
+                    sidebar.activate(cx);
+                } else {
+                    sidebar.set_viewer(None, cx);
+                    sidebar.set_viewer(Some("user".into()), cx);
+                }
+            });
+            run_queued(cx.executor(), &runtime);
+            sidebar.read_with(cx, |sidebar, _| {
+                assert_eq!(sidebar.labels.values().next().unwrap(), text);
+            });
+        }
+        drop(watches);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
     fn changing_accounts_behind_a_full_queue_sends_one_label_read_for_the_last(
         cx: &mut gpui::TestAppContext,
     ) {
@@ -2241,6 +2298,7 @@ mod tests {
             change(cx, None);
             run_queued(cx.executor(), &runtime);
             let release = block_queue(&runtime, "SELECT 1".into(), true);
+            change(cx, Some("a"));
             change(cx, Some("b"));
             sidebar.update(cx, |sidebar, _| sidebar.suspend());
             cx.run_until_parked();
