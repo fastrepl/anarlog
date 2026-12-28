@@ -9,7 +9,7 @@ use anlg_desktop_identity::webview_storage::{
 use desktop_runtime::{RuntimeHandle, ServiceError};
 use gpui::{
     App, BoxShadow, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent,
-    KeyUpEvent, Render, ScrollHandle, SharedString, Window, div, prelude::*, px,
+    KeyUpEvent, Render, ScrollHandle, SharedString, Task, Window, div, prelude::*, px,
 };
 use serde_json::json;
 
@@ -140,6 +140,62 @@ pub(crate) fn interrupted(input: &Entity<TextInput>, window: &Window, cx: &mut A
     interrupted
 }
 
+type Save = Box<dyn FnOnce(&mut App) -> Task<desktop_runtime::Result<()>>>;
+
+struct HeldSave {
+    focus: FocusHandle,
+    save: Save,
+    _deactivated: gpui::Subscription,
+}
+
+pub(crate) fn hold_save<T: 'static>(
+    input: &Entity<TextInput>,
+    window: &mut Window,
+    cx: &mut Context<T>,
+    save: impl FnOnce(&mut T, &mut Context<T>) -> Task<desktop_runtime::Result<()>> + 'static,
+) -> bool {
+    let Some(app) = window.root::<ApplicationView>().flatten() else {
+        return false;
+    };
+    let dialogs = app.read(cx).trial_dialogs().clone();
+    let interrupted = interrupted(input, window, cx);
+    let focus = input.focus_handle(cx);
+    let view = cx.weak_entity();
+    dialogs.update(cx, |dialogs, cx| {
+        if interrupted {
+            dialogs.held_save = Some(HeldSave {
+                focus,
+                save: Box::new(move |cx| {
+                    view.update(cx, save)
+                        .unwrap_or_else(|_| Task::ready(Ok(())))
+                }),
+                _deactivated: cx.observe_window_activation(window, |this, window, cx| {
+                    if !window.is_window_active() {
+                        this.release_save(cx);
+                    }
+                }),
+            });
+        } else {
+            dialogs.held_save.take_if(|held| held.focus == focus);
+        }
+    });
+    interrupted
+}
+
+pub(crate) fn holds_save(input: &Entity<TextInput>, window: &Window, cx: &App) -> bool {
+    let focus = input.focus_handle(cx);
+    window
+        .root::<ApplicationView>()
+        .flatten()
+        .is_some_and(|app| {
+            let dialogs = app.read(cx).trial_dialogs().read(cx);
+            dialogs
+                .held_save
+                .as_ref()
+                .is_some_and(|held| held.focus == focus)
+        })
+}
+
 pub struct ReferFriend;
 
 pub struct OpenProviderSettings;
@@ -160,6 +216,7 @@ pub struct TrialDialogs {
     focus: FocusHandle,
     controls: [FocusHandle; 3],
     return_focus: Option<Option<FocusHandle>>,
+    held_save: Option<HeldSave>,
     reveal: Option<FocusHandle>,
     scroll: ScrollHandle,
     held: Option<HeldKey>,
@@ -188,6 +245,7 @@ impl TrialDialogs {
             focus: cx.focus_handle(),
             controls: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             return_focus: None,
+            held_save: None,
             reveal: None,
             scroll: ScrollHandle::new(),
             held: None,
@@ -274,6 +332,31 @@ impl TrialDialogs {
             window.blur(cx);
             focus.focus(window, cx);
         }
+    }
+
+    pub(crate) fn take_held_save(&mut self) -> Option<Save> {
+        self.held_save.take().map(|held| held.save)
+    }
+
+    fn release_save(&mut self, cx: &mut Context<Self>) {
+        if let Some(save) = self.take_held_save() {
+            cx.defer(|cx| save(cx).detach());
+        }
+    }
+
+    pub(crate) fn release_save_if_left(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.held_save.is_none() {
+            return;
+        }
+        cx.defer_in(window, |this, window, cx| {
+            let covered = this.return_focus.as_ref().and_then(Option::as_ref);
+            if this.held_save.as_ref().is_some_and(|held| {
+                !held.focus.is_rendered(window)
+                    || covered != Some(&held.focus) && !held.focus.is_focused(window)
+            }) {
+                this.release_save(cx);
+            }
+        });
     }
 
     pub fn set_cloud(&mut self, cloud: CloudServices) {

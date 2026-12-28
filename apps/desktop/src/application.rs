@@ -2543,6 +2543,10 @@ impl ApplicationView {
         let pending = self
             .workspace
             .update(cx, |workspace, cx| workspace.save_pending(cx));
+        let held = self
+            .trial_dialogs
+            .update(cx, |dialogs, _| dialogs.take_held_save())
+            .map(|save| save(cx));
         self.closing = true;
         self.drain_timed_out = false;
         self.sync_input_blocked(cx);
@@ -2626,6 +2630,9 @@ impl ApplicationView {
                     });
                 }
                 saved.push(pending.await);
+                if let Some(held) = held {
+                    saved.push(held.await);
+                }
                 saved.into_iter().collect::<desktop_runtime::Result<()>>()?;
                 if save_title {
                     let titles = this
@@ -3015,8 +3022,10 @@ impl Render for ApplicationView {
             }
         }
         let approving = self.device_approval.read(cx).is_open();
-        self.trial_dialogs
-            .update(cx, |dialogs, cx| dialogs.set_covered(approving, window, cx));
+        self.trial_dialogs.update(cx, |dialogs, cx| {
+            dialogs.set_covered(approving, window, cx);
+            dialogs.release_save_if_left(window, cx);
+        });
         let body = if let Some(gate) = startup::gate(window, cx) {
             gate.into_any_element()
         } else if let Some(gate) = lock_gate {

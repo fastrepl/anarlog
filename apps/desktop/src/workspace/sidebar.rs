@@ -1,8 +1,9 @@
 use std::sync::Arc;
 
+use desktop_runtime::ServiceError;
 use gpui::{
     AnyView, App, Context, Entity, Focusable, KeyDownEvent, MouseButton, Pixels, Render,
-    ScrollHandle, Subscription, WeakEntity, Window, div, prelude::*, px, svg,
+    ScrollHandle, Subscription, Task, WeakEntity, Window, div, prelude::*, px, svg,
 };
 
 use super::{
@@ -11,6 +12,7 @@ use super::{
     resource_list::Glyph,
     shell::{Navigate, WorkspaceAction, WorkspaceView},
 };
+use crate::product::trial;
 use crate::ui::a11y::Accessible;
 use crate::ui::input::{InputEvent, TextInput};
 use crate::ui::theme::{Theme, radius, theme};
@@ -161,8 +163,20 @@ impl WorkspaceView {
             }
             InputEvent::Rejected => {}
         });
-        let blur = cx.on_blur(&focus, window, |this, window, cx| {
-            this.commit_folder(false, window, cx);
+        let blurred = name.clone();
+        let blur = cx.on_blur(&focus, window, move |this, window, cx| {
+            let id = blurred.entity_id();
+            let save = move |this: &mut Self, cx: &mut Context<Self>| {
+                let draft = this.sidebar_folders.draft.as_ref();
+                if draft.is_some_and(|draft| draft.name.entity_id() == id) {
+                    this.save_folder(false, cx)
+                } else {
+                    Task::ready(Ok(()))
+                }
+            };
+            if !trial::hold_save(&blurred, window, cx, save) {
+                this.commit_folder(false, window, cx);
+            }
         });
         self.sidebar_folders.draft = Some(FolderDraft {
             name,
@@ -179,11 +193,26 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let focused = self
+            .sidebar_folders
+            .draft
+            .as_ref()
+            .is_some_and(|draft| draft.name.focus_handle(cx).is_focused(window));
+        self.save_folder(submitted, cx).detach();
+        if focused && !self.sidebar_folders.editing() {
+            self.focus.focus(window, cx);
+        }
+    }
+
+    fn save_folder(
+        &mut self,
+        submitted: bool,
+        cx: &mut Context<Self>,
+    ) -> Task<desktop_runtime::Result<()>> {
         let Some(draft) = self.sidebar_folders.draft.as_ref() else {
-            return;
+            return Task::ready(Ok(()));
         };
         let name: Arc<str> = draft.name.read(cx).buffer.text.trim().into();
-        let focused = draft.name.focus_handle(cx).is_focused(window);
         let suggested_base = draft.suggested_base;
         let folded = name.to_lowercase();
         let error = if !folders::valid_root_name(&name) {
@@ -204,42 +233,41 @@ impl WorkspaceView {
         if submitted && let Some(error) = error {
             draft.name.update(cx, |input, cx| input.select_all(cx));
             self.set_status(crate::i18n::t_resolved(error, cx), cx);
-            return;
+            return Task::ready(Ok(()));
         }
         self.sidebar_folders.draft = None;
-        if focused {
-            self.focus.focus(window, cx);
-        }
         cx.notify();
         if let Some(error) = error {
-            if !name.is_empty() {
-                self.set_status(crate::i18n::t_resolved(error, cx), cx);
+            if name.is_empty() {
+                return Task::ready(Ok(()));
             }
-            return;
+            self.set_status(crate::i18n::t_resolved(error, cx), cx);
+            return Task::ready(Err(ServiceError::Failed(error.into())));
         }
         let reply = folders::create_root(&self.runtime, name, suggested_base);
         cx.spawn(async move |this, cx| {
             let result = async { reply?.receive().await }.await;
-            if !matches!(result, Err(desktop_runtime::ServiceError::Conflict)) {
+            if !matches!(result, Err(ServiceError::Conflict)) {
                 crate::log_err!(result.as_ref());
             }
-            let _ = this.update(cx, |this, cx| match result {
-                Ok(path) if !this.sidebar_folders.editing() => {
-                    this.sidebar_folders.reveal = Some(path);
-                    cx.notify();
+            let error = match result {
+                Ok(path) => {
+                    let _ = this.update(cx, |this, cx| {
+                        if !this.sidebar_folders.editing() {
+                            this.sidebar_folders.reveal = Some(path);
+                            cx.notify();
+                        }
+                    });
+                    return Ok(());
                 }
-                Ok(_) => {}
-                Err(error) => {
-                    let message = if matches!(error, desktop_runtime::ServiceError::Conflict) {
-                        "A folder with this name already exists."
-                    } else {
-                        "Could not save the folder."
-                    };
-                    this.set_status(crate::i18n::t_resolved(message, cx), cx);
-                }
+                Err(ServiceError::Conflict) => "A folder with this name already exists.",
+                Err(_) => "Could not save the folder.",
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.set_status(crate::i18n::t_resolved(error, cx), cx)
             });
+            Err(ServiceError::Failed(error.into()))
         })
-        .detach();
     }
 
     fn folder_input(
@@ -407,9 +435,12 @@ impl WorkspaceView {
             .when(folders, |nav| nav.track_focus(&self.sidebar_focus))
             .when(self.sidebar_folders.editing(), |nav| {
                 nav.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                    .on_mouse_down_out(
-                        cx.listener(|this, _, window, cx| this.commit_folder(false, window, cx)),
-                    )
+                    .on_mouse_down_out(cx.listener(|this, _, window, cx| {
+                        let draft = this.sidebar_folders.draft.as_ref();
+                        if !draft.is_some_and(|draft| trial::covers(&draft.name, window, cx)) {
+                            this.commit_folder(false, window, cx);
+                        }
+                    }))
                     .on_mouse_up(
                         MouseButton::Left,
                         cx.listener(|this, _, window, cx| this.commit_folder(false, window, cx)),

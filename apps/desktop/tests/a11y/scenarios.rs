@@ -10759,3 +10759,147 @@ fn leaving_a_note_from_the_processing_dialog_saves_its_half_typed_title() {
     assert_eq!(current_route(&app), Route::settings("transcription"));
     assert_eq!(stored_note_title(&app), "Weekly product sync\u{d55c}");
 }
+
+const TRIAL_USER: &str = "7f1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b";
+
+fn half_type(app: &Harness, field: &str) {
+    match field {
+        "folder" => {
+            app.open(Route::Home);
+            show_sidebar(app);
+            app.press(app.tree().find(Role::Button, "New folder").id);
+            app.keys(&["b", "u", "d"]);
+        }
+        "new email" => {
+            app.open(Route::Human("h-maya".into()));
+            app.press(app.tree().find(Role::Button, "Add email").id);
+            app.keys(&["m", "e"]);
+        }
+        _ => {
+            app.open(Route::Human("h-maya".into()));
+            let tree = app.tree();
+            let inputs = tree.root().items(Role::TextInput);
+            let saved = inputs
+                .iter()
+                .find(|input| input.value() == Some("maya.chen@mail.example"))
+                .unwrap();
+            app.click(center(saved.raw().bounds().unwrap()));
+            app.key_press("end");
+        }
+    }
+    app.compose(Some("\u{d55c}"));
+}
+
+fn stored_drafts(app: &Harness) -> (Vec<String>, String, i64) {
+    app.settle();
+    let folders = folder_rows(
+        app,
+        "SELECT path FROM folders WHERE deleted_at IS NULL AND path LIKE 'bud%'",
+    );
+    let emails = folder_rows(
+        app,
+        "SELECT COALESCE(MAX(CASE WHEN id = 'h-maya' THEN json_extract(metadata_json, '$.additionalEmails') END), '') AS maya,
+                SUM(id != 'h-maya' AND json_extract(metadata_json, '$.additionalEmails') IS NOT NULL) AS others
+         FROM humans",
+    );
+    (
+        folders
+            .iter()
+            .map(|row| row["path"].as_str().unwrap().to_owned())
+            .collect(),
+        emails[0]["maya"].as_str().unwrap().to_owned(),
+        emails[0]["others"].as_i64().unwrap(),
+    )
+}
+
+fn drafts(field: &str, typed: &str) -> (Vec<String>, String, i64) {
+    let saved = "maya.chen@mail.example";
+    match field {
+        "folder" => (vec![format!("bud{typed}")], format!("[\"{saved}\"]"), 0),
+        "new email" => (vec![], format!("[\"{saved}\",\"me{typed}\"]"), 0),
+        _ => (vec![], format!("[\"{saved}{typed}\"]"), 0),
+    }
+}
+
+const UNSAVED: fn() -> (Vec<String>, String, i64) =
+    || (vec![], "[\"maya.chen@mail.example\"]".into(), 0);
+
+#[test]
+fn dismissing_a_trial_dialog_returns_to_a_half_typed_contact_email_or_folder() {
+    for field in ["folder", "new email", "saved email"] {
+        let app = Harness::start();
+        half_type(&app, field);
+        show_trial_dialog(&app, TRIAL_USER, 14);
+        assert_eq!(stored_drafts(&app), UNSAVED(), "{field}");
+
+        let not_now = {
+            let tree = app.tree();
+            let dialog = tree.root().items(Role::Dialog)[0];
+            center(dialog.items(Role::Button)[0].raw().bounds().unwrap())
+        };
+        app.click(not_now);
+        assert!(app.tree().root().items(Role::Dialog).is_empty(), "{field}");
+        assert_eq!(stored_drafts(&app), UNSAVED(), "{field}");
+        app.compose(Some("\u{ae00}"));
+        app.compose(None);
+        app.key_press("enter");
+        assert_eq!(
+            stored_drafts(&app),
+            drafts(field, "\u{d55c}\u{ae00}"),
+            "{field}"
+        );
+    }
+}
+
+#[test]
+fn leaving_from_under_a_trial_dialog_saves_a_half_typed_contact_email_or_folder() {
+    for field in ["folder", "new email", "saved email"] {
+        for exit in ["another app", "another page", "another contact"] {
+            let app = Harness::start();
+            half_type(&app, field);
+            show_trial_dialog(&app, TRIAL_USER, 14);
+            assert_eq!(stored_drafts(&app), UNSAVED(), "{field} / {exit}");
+            match exit {
+                "another app" => app.platform.deactivate(app.window.into()),
+                "another page" => app.open(Route::Templates),
+                _ => app.open(Route::Human("h-priya".into())),
+            }
+            assert_eq!(
+                stored_drafts(&app),
+                drafts(field, "\u{d55c}"),
+                "{field} / {exit}"
+            );
+        }
+    }
+}
+
+#[test]
+fn quitting_over_a_trial_dialog_waits_for_a_half_typed_contact_email_or_folder() {
+    for field in ["folder", "new email", "saved email"] {
+        let app = Harness::start();
+        half_type(&app, field);
+        for refuse in [
+            "CREATE TRIGGER refuse_folder BEFORE INSERT ON folders
+             BEGIN SELECT RAISE(ABORT, 'refused'); END",
+            "CREATE TRIGGER refuse_email BEFORE UPDATE ON humans
+             BEGIN SELECT RAISE(ABORT, 'refused'); END",
+        ] {
+            folder_rows(&app, refuse);
+        }
+        show_trial_dialog(&app, TRIAL_USER, 14);
+        let quit = || {
+            app.app.update(|cx| {
+                app.window
+                    .update(cx, |root, _, cx| root.request_quit(cx))
+                    .unwrap()
+            });
+            app.settle();
+            app.settle();
+        };
+        quit();
+        assert!(!app.platform.quit.get(), "{field} was lost without a word");
+        assert_eq!(stored_drafts(&app), UNSAVED(), "{field}");
+        quit();
+        assert!(app.platform.quit.get(), "{field} blocks quitting for good");
+    }
+}
