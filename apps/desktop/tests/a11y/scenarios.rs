@@ -3469,11 +3469,21 @@ fn folder_context_is_saved_only_when_left_and_kept_when_saving_fails() {
     );
     app.keys(&["tab", "tab", "tab"]);
     assert_eq!(app.tree().focused().label(), "Add file");
+    let (release, held) = futures::channel::oneshot::channel::<()>();
+    let hold = app.runtime.submit(|_| async move {
+        held.await.ok();
+        Ok(())
+    });
+    app.keys(&["shift-tab", "a", "tab", "shift-tab", "b", "tab"]);
+    release.send(()).unwrap();
+    futures::executor::block_on(hold.unwrap().receive()).unwrap();
+    app.settle();
     assert_eq!(stored(), before);
     run("DROP TRIGGER refuse_context");
+    app.keys(&["shift-tab", "backspace"]);
     app.open(Route::Home);
     app.until("the context saved on leaving", |_| {
-        (stored() == "dictated").then_some(())
+        (stored() == "dictateda").then_some(())
     });
 }
 

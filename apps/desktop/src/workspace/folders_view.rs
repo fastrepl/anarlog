@@ -72,6 +72,7 @@ struct Editor {
     name: Entity<TextInput>,
     instructions: Entity<TextInput>,
     saved_instructions: Arc<str>,
+    save_failed: bool,
     blur: Option<Subscription>,
     materials: Vec<Material>,
     _subscriptions: Vec<Subscription>,
@@ -682,6 +683,7 @@ impl FoldersView {
             name,
             instructions,
             saved_instructions: "".into(),
+            save_failed: false,
             blur: None,
             materials: Vec::new(),
             _subscriptions: subscriptions,
@@ -818,11 +820,12 @@ impl FoldersView {
             return;
         };
         let text: Arc<str> = editor.instructions.read(cx).buffer.text.as_str().into();
-        if text == editor.saved_instructions {
+        if text == editor.saved_instructions && !editor.save_failed {
             return;
         }
         let generation = editor.generation;
-        let previous = std::mem::replace(&mut editor.saved_instructions, text.clone());
+        editor.saved_instructions = text.clone();
+        editor.save_failed = false;
         let submitted = text.clone();
         let reply = match editor.id.clone() {
             Some(id) => folders::save_instructions(&self.runtime, id, text),
@@ -840,7 +843,7 @@ impl FoldersView {
                         .editor_at(generation)
                         .filter(|editor| editor.saved_instructions == submitted)
                     {
-                        editor.saved_instructions = previous;
+                        editor.save_failed = true;
                     }
                     this.message = error.to_string();
                 }
