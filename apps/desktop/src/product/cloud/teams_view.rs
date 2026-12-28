@@ -1589,7 +1589,12 @@ impl TeamsView {
     }
 }
 
-fn step_focus_within(container: &FocusHandle, back: bool, window: &mut Window, cx: &mut App) {
+pub(in crate::product) fn step_focus_within(
+    container: &FocusHandle,
+    back: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let mut outside = None;
     loop {
         if back {

@@ -7472,6 +7472,98 @@ msgid "Could not update templates: {error}"
 msgstr "Malle ei saanud uuendada: {error}"
 
 #: src/workspace/open_note.rs
+msgid "The note was changed or deleted, so the title wasn't saved. {restore} will replace what you typed with the saved title."
+msgstr "Märget muudeti või see kustutati, seega pealkirja ei salvestatud. „{restore}“ asendab teie kirjutatu salvestatud pealkirjaga."
+
+#: src/workspace/open_note.rs
+msgid "Couldn't load the saved title. {restore} will replace what you typed with the saved title."
+msgstr "Salvestatud pealkirja ei saanud laadida. „{restore}“ asendab teie kirjutatu salvestatud pealkirjaga."
+
+#: src/workspace/open_note.rs
+msgid "Title not saved: {error}"
+msgstr "Pealkirja ei salvestatud: {error}"
+
+#: src/i18n.rs
+msgid "Something went wrong. Try again."
+msgstr "Midagi läks valesti. Proovige uuesti."
+
+#: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Midagi läks valesti. Uuesti proovimiseks taaskäivitage Anarlog."
+
+#: src/i18n.rs
+msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
+msgstr "Midagi läks valesti. Kopeerige salvestamata tekst ja taaskäivitage siis Anarlog."
+
+#: src/i18n.rs
+msgid "Something was changed or deleted in the meantime. Check it, then try again."
+msgstr "Vahepeal midagi muudeti või kustutati. Kontrollige üle ja proovige uuesti."
+
+#: src/i18n.rs
+msgid "Your disk is full. Free up some space, then try again."
+msgstr "Teie ketas on täis. Vabastage ruumi ja proovige uuesti."
+
+#: src/i18n.rs
+msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
+msgstr "Anarlog ei saa oma andmekausta kasutada. Kontrollige kausta õigusi ja proovige uuesti."
+
+#: src/workspace/open_note/versions.rs
+msgid "This version of Anarlog can't read it. Updating Anarlog may help."
+msgstr "See Anarlogi versioon ei oska seda lugeda. Abi võib olla Anarlogi uuendamisest."
+
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "Sellel märkmel pole selles seadmes kausta."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "Teie kirjutatu pole veel salvestatud. Kopeerige see enne Anarlogi sulgemist."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Midagi läks valesti. Sulgege need üksikasjad, avage need uuesti ja proovige siis uuesti."
+
+#: src/workspace/open_note/memo.rs
+msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
+msgstr "Mall on teie märkmes, kuid kokkuvõte ei pruugi seda kasutada. Saate selle kokkuvõttes uuesti valida."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "Teie märkmeid ei saanud avada: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "Teie märkmeid kasutab mõni teine Anarlogi koopia. Sulgege see ja avage Anarlog uuesti."
+
+#: src/workspace/open_note.rs
+msgid "Could not remove the summary: {error}"
+msgstr "Kokkuvõtet ei saanud eemaldada: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not show the other version: {error}"
+msgstr "Teist versiooni ei saanud kuvada: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not resolve the conflict: {error}"
+msgstr "Vastuolu ei saanud lahendada: {error}"
+
+#: src/i18n.rs
+msgid "Document is read-only"
+msgstr "Dokument on kirjutuskaitstud"
+
+#: src/i18n.rs
+msgid "Finish composition before restoring."
+msgstr "Enne taastamist lõpetage teksti sisestamine."
+
+#: src/i18n.rs
+msgid "The note changed while restoring. Try again."
+msgstr "Märge muutus taastamise ajal. Proovige uuesti."
+
+#: src/i18n.rs
+msgid "The note is still loading."
+msgstr "Märget alles laaditakse."
+
+#: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Märkme uusimaid üksikasju ei saanud laadida. Uuesti proovimiseks avage see märge uuesti."
 
@@ -10122,6 +10214,10 @@ msgstr "Automaatse kokkuvõtte vorming"
 #: src/workspace/templates_view.rs
 msgid "Choose template icon"
 msgstr "Vali malli ikoon"
+
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Vali kausta ikoon"
 
 #: src/workspace/templates_view.rs
 msgid "Favorite template"

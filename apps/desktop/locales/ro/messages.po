@@ -8252,6 +8252,10 @@ msgstr "Formatul rezumatului automat"
 msgid "Choose template icon"
 msgstr "Alegeți pictograma șablonului"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Alegeți pictograma dosarului"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Adăugați șablonul la favorite"
@@ -9189,6 +9193,98 @@ msgstr "Șablonul implicit nu a putut fi actualizat: {error}"
 
 msgid "Could not update templates: {error}"
 msgstr "Șabloanele nu au putut fi actualizate: {error}"
+
+#: src/workspace/open_note.rs
+msgid "The note was changed or deleted, so the title wasn't saved. {restore} will replace what you typed with the saved title."
+msgstr "Nota a fost modificată sau ștearsă, așa că titlul nu a fost salvat. „{restore}” va înlocui ce ați scris cu titlul salvat."
+
+#: src/workspace/open_note.rs
+msgid "Couldn't load the saved title. {restore} will replace what you typed with the saved title."
+msgstr "Titlul salvat nu a putut fi încărcat. „{restore}” va înlocui ce ați scris cu titlul salvat."
+
+#: src/workspace/open_note.rs
+msgid "Title not saved: {error}"
+msgstr "Titlul nu a fost salvat: {error}"
+
+#: src/i18n.rs
+msgid "Something went wrong. Try again."
+msgstr "Ceva nu a funcționat. Încercați din nou."
+
+#: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Ceva nu a funcționat. Reporniți Anarlog pentru a încerca din nou."
+
+#: src/i18n.rs
+msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
+msgstr "Ceva nu a funcționat. Copiați textul nesalvat, apoi reporniți Anarlog."
+
+#: src/i18n.rs
+msgid "Something was changed or deleted in the meantime. Check it, then try again."
+msgstr "Între timp, ceva a fost modificat sau șters. Verificați, apoi încercați din nou."
+
+#: src/i18n.rs
+msgid "Your disk is full. Free up some space, then try again."
+msgstr "Discul este plin. Eliberați spațiu, apoi încercați din nou."
+
+#: src/i18n.rs
+msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
+msgstr "Anarlog nu își poate folosi dosarul cu date. Verificați permisiunile dosarului, apoi încercați din nou."
+
+#: src/workspace/open_note/versions.rs
+msgid "This version of Anarlog can't read it. Updating Anarlog may help."
+msgstr "Această versiune de Anarlog nu o poate citi. Actualizarea Anarlog ar putea ajuta."
+
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "Această notă nu are dosar pe acest dispozitiv."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "Ce ați scris nu este salvat încă. Copiați textul înainte de a închide Anarlog."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Ceva nu a funcționat. Închideți și redeschideți aceste detalii, apoi încercați din nou."
+
+#: src/workspace/open_note/memo.rs
+msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
+msgstr "Șablonul este în nota dvs., dar este posibil ca rezumatul să nu îl folosească. Îl puteți alege din nou la rezumat."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "Notele dvs. nu au putut fi deschise: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "O altă copie Anarlog folosește notele dvs. Închideți-o, apoi deschideți din nou Anarlog."
+
+#: src/workspace/open_note.rs
+msgid "Could not remove the summary: {error}"
+msgstr "Rezumatul nu a putut fi eliminat: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not show the other version: {error}"
+msgstr "Cealaltă versiune nu a putut fi afișată: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not resolve the conflict: {error}"
+msgstr "Conflictul nu a putut fi rezolvat: {error}"
+
+#: src/i18n.rs
+msgid "Document is read-only"
+msgstr "Documentul este doar pentru citire"
+
+#: src/i18n.rs
+msgid "Finish composition before restoring."
+msgstr "Finalizați compunerea înainte de restaurare."
+
+#: src/i18n.rs
+msgid "The note changed while restoring. Try again."
+msgstr "Nota s-a modificat în timpul restaurării. Încercați din nou."
+
+#: src/i18n.rs
+msgid "The note is still loading."
+msgstr "Nota încă se încarcă."
 
 #: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."

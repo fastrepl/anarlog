@@ -660,7 +660,7 @@ impl ApplicationView {
                     );
                 }
                 Err(error) => {
-                    let (error, _) = crate::i18n::service_error(&error, cx);
+                    let (error, _) = crate::i18n::action_error(&error, cx);
                     this.status(
                         crate::i18n::tf_resolved(
                             "Note not created: {error}",
@@ -7879,6 +7879,78 @@ mod tests {
         let _ = futures::executor::block_on(runtime.shutdown());
         assert!(waiting, "quit waits on the left memo save");
         assert!(drained && saved && stored.contains("saved at quit"));
+    }
+
+    #[gpui::test]
+    fn text_typed_while_a_new_note_cannot_be_stored_saves_once_it_is(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::workspace::navigation::Route;
+
+        for leaves in [false, true] {
+            let fixture = open_app_with_detached_note(cx);
+            run_sql(
+                &fixture.runtime,
+                "CREATE TRIGGER refuse_note BEFORE INSERT ON sessions
+                 BEGIN SELECT RAISE(ABORT, 'disk is full'); END"
+                    .into(),
+            );
+            let release = hold_queue(&fixture.runtime);
+            cx.update(|cx| {
+                cx.update_window(fixture.main_window, |_, _, cx| {
+                    fixture.app_entity.update(cx, |app, cx| {
+                        app.workspace.update(cx, |workspace, cx| {
+                            workspace.create_note(false, None, "".into(), cx)
+                        })
+                    })
+                })
+                .unwrap()
+            });
+            wait_until(cx, |cx| {
+                shown(&fixture, cx)
+                    .1
+                    .is_some_and(|id| id != fixture.session_id)
+            });
+            let id = shown(&fixture, cx).1.unwrap();
+            let memo = cx.read(|cx| fixture.app_entity.read(cx).editor.clone().unwrap());
+            wait_until(cx, |cx| cx.read(|cx| memo.read(cx).is_loaded()));
+            assert!(try_edit(fixture.main_window, &memo, "typed first", cx));
+            release();
+            wait_until(cx, |cx| cx.read(|cx| memo.read(cx).shows_retry_save()));
+            assert!(try_edit(fixture.main_window, &memo, " then more", cx));
+            if leaves {
+                move_to(&fixture, Route::Home, cx);
+                wait_until(cx, |cx| shown(&fixture, cx).0 == Route::Home);
+            }
+            assert!(!quit_outcome(&fixture, cx), "leaves: {leaves}");
+            assert!(
+                cx.read(|cx| crate::application::toasts::is_showing(
+                    "Quit paused: What you typed isn't saved yet. Copy it before you close Anarlog.",
+                    cx
+                )),
+                "leaves: {leaves}"
+            );
+            run_sql(&fixture.runtime, "DROP TRIGGER refuse_note".into());
+            wait_until(cx, |cx| {
+                cx.executor().advance_clock(Duration::from_millis(100));
+                !cx.read(|cx| memo.read(cx).is_dirty())
+            });
+            let drained = quit_outcome(&fixture, cx);
+            let profile = close(fixture, cx);
+            let (runtime, ready) =
+                desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+                    database: profile.path().join("library.sqlite"),
+                })
+                .unwrap();
+            futures::executor::block_on(ready.receive()).unwrap();
+            let stored = stored_memo(&runtime, &id);
+            let _ = futures::executor::block_on(runtime.shutdown());
+            assert!(drained, "leaves: {leaves}");
+            assert!(
+                stored.contains("typed first then more"),
+                "leaves: {leaves}, stored: {stored}"
+            );
+        }
     }
 
     #[cfg(target_os = "macos")]

@@ -1,12 +1,15 @@
-use std::collections::BTreeSet;
+use std::{
+    collections::BTreeSet,
+    time::{Duration, Instant},
+};
 
 use anlg_desktop_identity::webview_storage::{
     Snapshot, TRIAL_ENDED_SEEN, TRIAL_PAYMENT_REMINDER_SEEN, TRIAL_STARTED_SEEN, WebviewStorage,
 };
 use desktop_runtime::{RuntimeHandle, ServiceError};
 use gpui::{
-    Context, EventEmitter, FocusHandle, KeyDownEvent, Render, SharedString, Window, div,
-    prelude::*, px,
+    BoxShadow, Context, EventEmitter, FocusHandle, KeyDownEvent, KeyUpEvent, Render, ScrollHandle,
+    SharedString, Window, div, prelude::*, px,
 };
 use serde_json::json;
 
@@ -14,12 +17,15 @@ use crate::ui::theme::{Theme, radius, theme};
 
 use super::{
     account::{self, Account},
-    cloud::{CloudServices, Referrals},
+    cloud::{CloudServices, Referrals, teams_view::step_focus_within},
     processing::{self, ProcessingRegion},
 };
 use crate::ui::a11y::Accessible;
 use crate::ui::components::{BUTTON_HEIGHT, Button, ButtonVariant};
+use crate::workspace::resource_list::scroll_into_view;
 
+const KEY_REPEAT_DELAY: Duration = Duration::from_secs(2);
+const KEY_REPEAT_GAP: Duration = Duration::from_millis(30);
 const SEEN_KEY: &str = "gpui_trial_dialogs_seen";
 const PRO_TRIAL_DAYS: i64 = super::onboarding::PRO_TRIAL_DAYS as i64;
 
@@ -112,6 +118,13 @@ pub struct ReferFriend;
 
 pub struct OpenProviderSettings;
 
+struct HeldKey {
+    key: String,
+    seen: Instant,
+    repeats_within: Duration,
+    ignored: bool,
+}
+
 pub struct TrialDialogs {
     runtime: RuntimeHandle,
     cloud: Option<CloudServices>,
@@ -119,7 +132,12 @@ pub struct TrialDialogs {
     open: Option<Dialog>,
     can_refer: bool,
     focus: FocusHandle,
-    choices: [FocusHandle; 2],
+    controls: [FocusHandle; 3],
+    return_focus: Option<Option<FocusHandle>>,
+    reveal: Option<FocusHandle>,
+    scroll: ScrollHandle,
+    held: Option<HeldKey>,
+    covered: bool,
     _account: gpui::Subscription,
     _ask: gpui::Subscription,
 }
@@ -142,10 +160,12 @@ impl TrialDialogs {
             open: None,
             can_refer: false,
             focus: cx.focus_handle(),
-            choices: [
-                cx.focus_handle().tab_stop(true),
-                cx.focus_handle().tab_stop(true),
-            ],
+            controls: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+            return_focus: None,
+            reveal: None,
+            scroll: ScrollHandle::new(),
+            held: None,
+            covered: false,
             _account: account,
             _ask: ask,
         };
@@ -181,6 +201,55 @@ impl TrialDialogs {
         self.open.is_some()
     }
 
+    pub fn key_down(&mut self, event: &KeyDownEvent, cx: &Context<Self>) -> bool {
+        let key = &event.keystroke.key;
+        let now = cx.background_executor().now();
+        if let Some(held) = self.held.as_mut().filter(|held| held.key == *key)
+            && (event.is_held || now.duration_since(held.seen) < held.repeats_within)
+        {
+            held.seen = now;
+            held.repeats_within = KEY_REPEAT_DELAY;
+            return held.ignored;
+        }
+        let ignored = event.is_held && self.is_open();
+        self.held = Some(HeldKey {
+            key: key.clone(),
+            seen: now,
+            repeats_within: KEY_REPEAT_DELAY,
+            ignored,
+        });
+        ignored
+    }
+
+    pub fn key_up(&mut self, event: &KeyUpEvent, cx: &Context<Self>) -> bool {
+        let key = &event.keystroke.key;
+        let Some(held) = self.held.as_mut().filter(|held| held.key == *key) else {
+            return false;
+        };
+        held.seen = cx.background_executor().now();
+        held.repeats_within = KEY_REPEAT_GAP;
+        held.ignored
+    }
+
+    fn ignore_held_key(&mut self) {
+        if let Some(held) = &mut self.held {
+            held.ignored = true;
+        }
+    }
+
+    pub fn set_covered(&mut self, covered: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.covered, covered) == covered
+            || !self.focus.contains_focused(window, cx)
+        {
+            return;
+        }
+        self.ignore_held_key();
+        if let Some(focus) = window.focused(cx) {
+            window.blur(cx);
+            focus.focus(window, cx);
+        }
+    }
+
     pub fn set_cloud(&mut self, cloud: CloudServices) {
         self.cloud = Some(cloud);
     }
@@ -201,11 +270,13 @@ impl TrialDialogs {
                 .user
                 .is_some_and(|user| user.id == question.account)
         {
-            self.open = Some(Dialog::Processing {
-                account: question.account,
-                device: question.device,
-            });
-            cx.notify();
+            self.show(
+                Dialog::Processing {
+                    account: question.account,
+                    device: question.device,
+                },
+                cx,
+            );
             return;
         }
         let Some(seen) = &mut self.seen else {
@@ -238,7 +309,7 @@ impl TrialDialogs {
             }
             Dialog::Started { .. } | Dialog::Processing { .. } => {}
         }
-        self.open = Some(dialog);
+        self.show(dialog, cx);
         let write = self.runtime.submit(move |services| async move {
             services
                 .executor
@@ -259,6 +330,14 @@ impl TrialDialogs {
                 }
             })
             .detach();
+    }
+
+    fn show(&mut self, dialog: Dialog, cx: &mut Context<Self>) {
+        self.open = Some(dialog);
+        self.ignore_held_key();
+        self.focus = cx.focus_handle();
+        self.reveal = None;
+        self.scroll = ScrollHandle::new();
         cx.notify();
     }
 
@@ -291,8 +370,85 @@ impl TrialDialogs {
 
     fn close(&mut self, cx: &mut Context<Self>) {
         self.open = None;
+        self.ignore_held_key();
         cx.notify();
         self.evaluate(cx);
+    }
+
+    fn take_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.focus.contains_focused(window, cx) {
+            return;
+        }
+        if self.return_focus.is_none() {
+            self.return_focus = Some(window.focused(cx));
+        }
+        self.focus.focus(window, cx);
+    }
+
+    fn restore_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(previous) = self.return_focus.take() else {
+            return;
+        };
+        if self.focus.contains_focused(window, cx) {
+            match previous.filter(|focus| focus.is_rendered(window)) {
+                Some(focus) => focus.focus(window, cx),
+                None => window.blur(cx),
+            }
+        }
+    }
+
+    fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let modifiers = event.keystroke.modifiers;
+        if modifiers.control || modifiers.alt || modifiers.platform || modifiers.function {
+            return;
+        }
+        match event.keystroke.key.as_str() {
+            "escape" => {
+                if !matches!(self.open, Some(Dialog::Processing { .. })) {
+                    self.close(cx);
+                }
+            }
+            "tab" => {
+                step_focus_within(&self.focus, modifiers.shift, window, cx);
+                self.reveal = window.focused(cx);
+                cx.notify();
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
+    fn control<E: StatefulInteractiveElement + ParentElement + Styled + FluentBuilder>(
+        &self,
+        element: E,
+        focus: &FocusHandle,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> E {
+        let colors = theme(window);
+        let ring = focus.is_focused(window)
+            && window.last_input_was_keyboard()
+            && !matches!(self.open, Some(Dialog::Processing { .. }));
+        element
+            .relative()
+            .track_focus(focus)
+            .a11y_press_when_uncovered()
+            .when(ring, |element| {
+                element.shadow(vec![
+                    BoxShadow::new(px(0.), px(0.), colors.ring).spread_radius(px(3.)),
+                    BoxShadow::new(px(0.), px(0.), colors.card).spread_radius(px(2.)),
+                ])
+            })
+            .when(self.reveal.as_ref() == Some(focus), |element| {
+                let view = cx.weak_entity();
+                let scroll = scroll_into_view(self.scroll.clone(), move |cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        this.reveal = None;
+                        cx.notify();
+                    });
+                });
+                element.child(div().absolute().inset(px(-5.)).child(scroll))
+            })
     }
 
     fn choose(&mut self, region: ProcessingRegion, cx: &mut Context<Self>) {
@@ -393,7 +549,6 @@ fn choice(
     let hover = colors.muted.opacity(0.6);
     div()
         .id(id)
-        .track_focus(focus)
         .a11y_button(title.text)
         .a11y_language(title.locale)
         .aria_description(description)
@@ -455,8 +610,11 @@ fn icon(started: bool) -> impl IntoElement {
 impl Render for TrialDialogs {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(dialog) = self.open.clone() else {
+            self.restore_focus(window, cx);
             return div().into_any_element();
         };
+        self.take_focus(window, cx);
+        let [first, last, refer] = self.controls.clone();
         let colors = theme(window);
         let (started, (title, title_locale), description) = match &dialog {
             Dialog::Started {
@@ -555,6 +713,7 @@ impl Render for TrialDialogs {
                 .child(
                     div()
                         .id("trial-refer-friend")
+                        .rounded(radius::SM)
                         .a11y_button(invite_friends.text)
                         .a11y_language(invite_friends.locale)
                         .text_xs()
@@ -574,14 +733,11 @@ impl Render for TrialDialogs {
                             cx.emit(ReferFriend);
                             this.close(cx);
                         }))
-                        .child(invite_friends.text),
+                        .child(invite_friends.text)
+                        .map(|link| self.control(link, &refer, window, cx)),
                 )
         });
         let processing = matches!(dialog, Dialog::Processing { .. });
-        if processing && !self.focus.contains_focused(window, cx) {
-            window.focus(&self.focus, cx);
-        }
-        let [us_focus, second_focus] = self.choices.clone();
         let footer = match dialog {
             Dialog::Processing { device, .. } => {
                 let (second, id, title, description) = if device {
@@ -611,24 +767,26 @@ impl Render for TrialDialogs {
                                 "Audio and transcripts are processed on Anarlog's servers in the US and by its AI providers.",
                                 cx,
                             ),
-                            &us_focus,
+                            &first,
                             window,
                             &colors,
                         )
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.choose(ProcessingRegion::Us, cx)
-                        })),
+                        }))
+                        .map(|view| self.control(view, &first, window, cx)),
                     )
                     .child(
                         choice(
                             id,
                             crate::i18n::t_resolved(title, cx),
                             crate::i18n::t(description, cx),
-                            &second_focus,
+                            &last,
                             window,
                             &colors,
                         )
-                        .on_click(cx.listener(move |this, _, _, cx| this.choose(second, cx))),
+                        .on_click(cx.listener(move |this, _, _, cx| this.choose(second, cx)))
+                        .map(|view| self.control(view, &last, window, cx)),
                     )
                     .child(
                         div()
@@ -647,7 +805,8 @@ impl Render for TrialDialogs {
                     &colors,
                 )
                 .w_full()
-                .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+                .on_click(cx.listener(|this, _, _, cx| this.close(cx)))
+                .map(|view| self.control(view, &first, window, cx)),
             ),
             Dialog::Reminder { days } => {
                 let threshold = if days <= 3 { 3 } else { 7 };
@@ -658,7 +817,8 @@ impl Render for TrialDialogs {
                         false,
                         &colors,
                     )
-                    .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.close(cx)))
+                    .map(|view| self.control(view, &first, window, cx)),
                     button(
                         "trial-add-payment",
                         crate::i18n::t_resolved("Add payment method", cx),
@@ -678,7 +838,8 @@ impl Render for TrialDialogs {
                             vec![("intent", "payment_method_update".into())],
                             cx,
                         )
-                    })),
+                    }))
+                    .map(|view| self.control(view, &last, window, cx)),
                 )
             }
             Dialog::Ended => actions(
@@ -688,7 +849,8 @@ impl Render for TrialDialogs {
                     false,
                     &colors,
                 )
-                .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+                .on_click(cx.listener(|this, _, _, cx| this.close(cx)))
+                .map(|view| self.control(view, &first, window, cx)),
                 button(
                     "trial-upgrade",
                     crate::i18n::t_resolved("Upgrade to Pro", cx),
@@ -705,7 +867,8 @@ impl Render for TrialDialogs {
                         ],
                     );
                     this.open_web("/app/checkout", vec![("source", "trial_ended".into())], cx)
-                })),
+                }))
+                .map(|view| self.control(view, &last, window, cx)),
             ),
         };
         let size = window.viewport_size();
@@ -722,6 +885,7 @@ impl Render for TrialDialogs {
                         .flex_col()
                         .items_center()
                         .overflow_y_scroll()
+                        .track_scroll(&self.scroll)
                         .bg(gpui::black().opacity(0.4))
                         .occlude()
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -734,34 +898,8 @@ impl Render for TrialDialogs {
                                 .id("trial-dialog")
                                 .a11y_dialog_language(title.clone(), title_locale)
                                 .aria_description(description.clone())
-                                .when(processing, |dialog| {
-                                    dialog
-                                        .track_focus(&self.focus)
-                                        .capture_key_down(cx.listener(
-                                            |this, event: &KeyDownEvent, window, cx| {
-                                                let stroke = &event.keystroke;
-                                                if stroke.key != "tab"
-                                                    || stroke.modifiers.control
-                                                    || stroke.modifiers.alt
-                                                    || stroke.modifiers.platform
-                                                    || stroke.modifiers.function
-                                                {
-                                                    return;
-                                                }
-                                                let [us, second] = &this.choices;
-                                                let next = if us.is_focused(window)
-                                                    || (stroke.modifiers.shift
-                                                        && !second.is_focused(window))
-                                                {
-                                                    second
-                                                } else {
-                                                    us
-                                                };
-                                                window.focus(next, cx);
-                                                cx.stop_propagation();
-                                            },
-                                        ))
-                                })
+                                .track_focus(&self.focus)
+                                .on_key_down(cx.listener(Self::key))
                                 .w(px(if processing { 360. } else { 320. }))
                                 .my_auto()
                                 .p_5()

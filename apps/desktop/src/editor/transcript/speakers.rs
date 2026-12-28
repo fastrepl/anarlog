@@ -702,9 +702,11 @@ impl TranscriptView {
                 )
                 .into_any_element()
         };
-        let participants_heading: SharedString =
-            crate::i18n::t("Participants", cx).to_uppercase().into();
-        let people_heading: SharedString = crate::i18n::t("People", cx).to_uppercase().into();
+        let participants_heading: SharedString = crate::i18n::t_resolved("Participants", cx)
+            .to_uppercase()
+            .into();
+        let people_heading: SharedString =
+            crate::i18n::t_resolved("People", cx).to_uppercase().into();
         let mut rows: Vec<AnyElement> = Vec::new();
         for (title, people) in [
             (participants_heading, &participants),
