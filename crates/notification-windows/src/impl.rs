@@ -628,18 +628,29 @@ fn paint(hwnd: HWND) {
                 .values()
                 .find(|instance| instance.hwnd == hwnd)
             {
-                let (width, height) = (instance.layout.width, instance.layout.height);
-                let buffer = CreateCompatibleDC(Some(hdc));
-                let bitmap = CreateCompatibleBitmap(hdc, width, height);
-                let previous = SelectObject(buffer, bitmap.into());
-                draw_notification(buffer, instance);
-                let _ = BitBlt(hdc, 0, 0, width, height, Some(buffer), 0, 0, SRCCOPY);
-                SelectObject(buffer, previous);
-                let _ = DeleteDC(buffer);
-                let _ = DeleteObject(bitmap.into());
+                present(hdc, instance);
             }
         });
         let _ = EndPaint(hwnd, &ps);
+    }
+}
+
+fn present(hdc: HDC, instance: &NotificationInstance) {
+    let (width, height) = (instance.layout.width, instance.layout.height);
+    unsafe {
+        let buffer = CreateCompatibleDC(Some(hdc));
+        let bitmap = CreateCompatibleBitmap(hdc, width, height);
+        let previous = SelectObject(buffer, bitmap.into());
+        let presented = !previous.is_invalid() && {
+            draw_notification(buffer, instance);
+            BitBlt(hdc, 0, 0, width, height, Some(buffer), 0, 0, SRCCOPY).is_ok()
+        };
+        if !presented {
+            draw_notification(hdc, instance);
+        }
+        SelectObject(buffer, previous);
+        let _ = DeleteDC(buffer);
+        let _ = DeleteObject(bitmap.into());
     }
 }
 
@@ -931,9 +942,16 @@ fn draw_label(hdc: HDC, rect: crate::layout::Rect, text: &str, format: DRAW_TEXT
 }
 
 fn fill_pill(hdc: HDC, rect: Rect, color: COLORREF) {
-    if rect.width <= 0 {
-        return;
+    if rect.width > 0 && !blend_pill(hdc, rect, color) {
+        unsafe {
+            let brush = CreateSolidBrush(color);
+            let _ = FillRect(hdc, &rect_from(rect), brush);
+            let _ = DeleteObject(brush.into());
+        }
     }
+}
+
+fn blend_pill(hdc: HDC, rect: Rect, color: COLORREF) -> bool {
     let info = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
@@ -955,7 +973,7 @@ fn fill_pill(hdc: HDC, rect: Rect, color: COLORREF) {
         let mut bits = std::ptr::null_mut();
         let Ok(bitmap) = CreateDIBSection(Some(hdc), &info, DIB_RGB_COLORS, &mut bits, None, 0)
         else {
-            return;
+            return false;
         };
         let pixels = std::slice::from_raw_parts_mut(
             bits.cast::<[u8; 4]>(),
@@ -969,7 +987,7 @@ fn fill_pill(hdc: HDC, rect: Rect, color: COLORREF) {
         }
         let source = CreateCompatibleDC(Some(hdc));
         let previous = SelectObject(source, bitmap.into());
-        let _ = AlphaBlend(
+        let blended = AlphaBlend(
             hdc,
             rect.x,
             rect.y,
@@ -985,6 +1003,7 @@ fn fill_pill(hdc: HDC, rect: Rect, color: COLORREF) {
         SelectObject(source, previous);
         let _ = DeleteDC(source);
         let _ = DeleteObject(bitmap.into());
+        blended.as_bool()
     }
 }
 
@@ -1080,7 +1099,7 @@ pub fn dismiss_all() {
 
 #[cfg(test)]
 mod tests {
-    use anlg_notification_interface::NotificationCountdown;
+    use anlg_notification_interface::{NotificationActionVariant, NotificationCountdown};
     use windows::Win32::Graphics::Gdi::GetPixel;
 
     use super::*;
@@ -1091,6 +1110,14 @@ mod tests {
         read: impl FnOnce(HDC, &NotificationLayout) -> T,
     ) -> T {
         let layout = NotificationLayout::compact(&payload).at_dpi(dpi);
+        render_layout(payload, layout, read)
+    }
+
+    fn render_layout<T>(
+        payload: Notification,
+        layout: NotificationLayout,
+        read: impl FnOnce(HDC, &NotificationLayout) -> T,
+    ) -> T {
         let instance = NotificationInstance {
             key: String::new(),
             payload,
@@ -1108,11 +1135,10 @@ mod tests {
         unsafe {
             let screen = GetDC(None);
             let hdc = CreateCompatibleDC(Some(screen));
-            let bitmap =
-                CreateCompatibleBitmap(screen, instance.layout.width, instance.layout.height);
+            let bitmap = CreateCompatibleBitmap(screen, 720, 760);
             ReleaseDC(None, screen);
             let previous = SelectObject(hdc, bitmap.into());
-            draw_notification(hdc, &instance);
+            present(hdc, &instance);
             let value = read(hdc, &instance.layout);
             SelectObject(hdc, previous);
             let _ = DeleteObject(bitmap.into());
@@ -1173,6 +1199,38 @@ mod tests {
                     }
                 }
             });
+        }
+    }
+
+    #[test]
+    fn stop_keeps_its_red_fill_when_drawing_buffers_cannot_be_created() {
+        const TOO_LARGE: i32 = 1 << 20;
+        let payload = Notification::builder()
+            .title("Did your meeting end?")
+            .message("")
+            .action_label("Stop")
+            .action_variant(NotificationActionVariant::Destructive)
+            .build();
+        let normal = NotificationLayout::compact(&payload);
+        let action = normal.action.unwrap();
+        let no_pill = NotificationLayout {
+            action: Some(Rect {
+                width: TOO_LARGE,
+                height: TOO_LARGE,
+                ..action
+            }),
+            ..normal.clone()
+        };
+        let no_frame = NotificationLayout {
+            width: TOO_LARGE,
+            height: TOO_LARGE,
+            ..normal
+        };
+        for (failure, layout) in [("pill", no_pill), ("frame", no_frame)] {
+            let fill = render_layout(payload.clone(), layout, |hdc, _| unsafe {
+                GetPixel(hdc, action.x + 14, action.y + 3)
+            });
+            assert_eq!(fill, rgb(196, 43, 28), "{failure} buffer");
         }
     }
 }
