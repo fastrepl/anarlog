@@ -3326,10 +3326,19 @@ fn folder_settings_are_used_from_the_keyboard() {
     assert!(app.tree().try_find(Role::Menu, "More").is_none());
 
     press(&["tab"]);
+    let mut announced = std::collections::HashSet::new();
     for cancel in [&["escape"][..], &["tab", "enter"]] {
         assert_eq!(press(&["enter"]), menu);
+        let opened = app.tree().focus;
+        assert_eq!(press(&["up"]), (Role::MenuItem, "Delete".into()));
+        for id in [opened, app.tree().focus] {
+            assert!(
+                announced.insert(id),
+                "Orca stays silent on a menu that returns under its old ID"
+            );
+        }
         assert_eq!(
-            press(&["up", "enter", "enter", "space"]),
+            press(&["enter", "enter", "space"]),
             (Role::Dialog, "Delete folder".into()),
             "opening it chooses nothing"
         );

@@ -282,6 +282,7 @@ impl FoldersView {
         }
         self.actions_open = true;
         self.actions_index = None;
+        self.actions_focus = cx.focus_handle();
         self.actions_focus.focus(window, cx);
         cx.notify();
     }
@@ -1717,45 +1718,50 @@ impl FoldersView {
                                             ),
                                             ("delete-folder", crate::i18n::t("Delete", cx), true),
                                         ];
-                                        button.child(dropdown(
-                                            Anchor::TopRight,
-                                            (more.text.to_owned(), more.locale),
-                                            floating::ring(colors)
-                                                .w(px(128.))
-                                                .track_focus(&self.actions_focus)
-                                                .on_key_down(cx.listener(Self::actions_key))
-                                                .child(floating::menu(colors).children(
-                                                    items.into_iter().enumerate().map(
-                                                        |(index, (id, label, destructive))| {
-                                                            menu_item(
-                                                                id,
-                                                                label,
-                                                                destructive,
-                                                                false,
-                                                                colors,
-                                                            )
-                                                            .when(
-                                                                self.actions_index == Some(index),
-                                                                |item| {
-                                                                    item.bg(if destructive {
-                                                                        colors.alert
-                                                                    } else {
-                                                                        colors.accent
-                                                                    })
-                                                                    .aria_active_descendant()
-                                                                },
-                                                            )
-                                                            .on_click(cx.listener(
-                                                                move |this, _, window, cx| {
-                                                                    this.choose_action(
-                                                                        index, window, cx,
-                                                                    )
-                                                                },
-                                                            ))
-                                                        },
-                                                    ),
-                                                )),
-                                            cx,
+                                        button.child(crate::i18n::locale_scope(
+                                            &self.actions_focus,
+                                            more.locale,
+                                            dropdown(
+                                                Anchor::TopRight,
+                                                (more.text.to_owned(), more.locale),
+                                                floating::ring(colors)
+                                                    .w(px(128.))
+                                                    .track_focus(&self.actions_focus)
+                                                    .on_key_down(cx.listener(Self::actions_key))
+                                                    .child(floating::menu(colors).children(
+                                                        items.into_iter().enumerate().map(
+                                                            |(index, (id, label, destructive))| {
+                                                                menu_item(
+                                                                    id,
+                                                                    label,
+                                                                    destructive,
+                                                                    false,
+                                                                    colors,
+                                                                )
+                                                                .when(
+                                                                    self.actions_index
+                                                                        == Some(index),
+                                                                    |item| {
+                                                                        item.bg(if destructive {
+                                                                            colors.alert
+                                                                        } else {
+                                                                            colors.accent
+                                                                        })
+                                                                        .aria_active_descendant()
+                                                                    },
+                                                                )
+                                                                .on_click(cx.listener(
+                                                                    move |this, _, window, cx| {
+                                                                        this.choose_action(
+                                                                            index, window, cx,
+                                                                        )
+                                                                    },
+                                                                ))
+                                                            },
+                                                        ),
+                                                    )),
+                                                cx,
+                                            ),
                                         ))
                                     }),
                             ),
