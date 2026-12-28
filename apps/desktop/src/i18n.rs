@@ -317,6 +317,13 @@ impl LocalizedText {
             locale: SOURCE_LOCALE,
         }
     }
+
+    pub fn to_uppercase(self) -> String {
+        match self.locale {
+            "az" | "tr" => self.text.replace('i', "İ").to_uppercase(),
+            _ => self.text.to_uppercase(),
+        }
+    }
 }
 
 pub fn t_resolved_for(locale: &str, msgid: &'static str) -> LocalizedText {
@@ -1058,6 +1065,18 @@ mod tests {
             tf_resolved_for("ko", "Nonexistent {0}", &[("0", "Korean")]),
             ("Nonexistent Korean".into(), "en")
         );
+    }
+
+    #[test]
+    fn capitals_follow_the_language_the_label_is_shown_in() {
+        for (locale, text, capitals) in [
+            ("tr", "Kitaplık", "KİTAPLIK"),
+            ("az", "İştirakçılar", "İŞTİRAKÇILAR"),
+            ("en", "Library", "LIBRARY"),
+            ("de", "Bibliothek", "BIBLIOTHEK"),
+        ] {
+            assert_eq!(LocalizedText { text, locale }.to_uppercase(), capitals);
+        }
     }
 
     #[test]

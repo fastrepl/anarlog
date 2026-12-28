@@ -988,7 +988,7 @@ impl ProductPane {
                                 .line_height(px(16.5))
                                 .font(crate::ui::theme::heading_font())
                                 .text_color(muted.opacity(0.6))
-                                .child(group_label.text.to_uppercase()),
+                                .child(group_label.to_uppercase()),
                         )
                     })
                     .children(identity)
