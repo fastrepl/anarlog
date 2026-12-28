@@ -7882,6 +7882,73 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_quit_refused_by_an_unsaved_stored_draft_hides_the_storage_error(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        const NOT_SAVED: &str =
+            "Quit paused: What you typed isn't saved yet. Copy it before you close Anarlog.";
+        const CHANGED: &str =
+            "Quit paused: The record changed or was removed. Reload before saving.";
+
+        for draft in ["memo", "summary", "window memo", "window summary"] {
+            let fixture = open_app_with_detached_note(cx);
+            let (window, editor) = match draft {
+                "memo" => (fixture.main_window, fixture.main_memo.clone()),
+                "summary" => (fixture.main_window, fixture.main_summary.clone()),
+                "window memo" => (fixture.detached_window, fixture.detached_memo.clone()),
+                _ => (fixture.detached_window, fixture.detached_summary.clone()),
+            };
+            run_sql(
+                &fixture.runtime,
+                "CREATE TRIGGER refuse_text BEFORE UPDATE ON session_documents
+                 BEGIN SELECT RAISE(ABORT, 'no such column'); END"
+                    .into(),
+            );
+            assert!(try_edit(window, &editor, "kept draft", cx));
+            assert!(!quit_outcome(&fixture, cx), "{draft}");
+            let showing = |text: &str, cx: &mut gpui::TestAppContext| {
+                cx.read(|cx| crate::application::toasts::is_showing(text, cx))
+            };
+            assert!(showing(NOT_SAVED, cx), "{draft}");
+            assert!(cx.read(|cx| editor.read(cx).is_dirty()), "{draft}");
+            run_sql(&fixture.runtime, "DROP TRIGGER refuse_text".into());
+            let id = cx.read(|cx| editor.read(cx).init.document.id.clone());
+            if draft == "memo" {
+                run_sql(
+                    &fixture.runtime,
+                    format!(
+                        "UPDATE session_documents SET body = '{{\"type\":\"doc\",\"content\":[{{\"type\":\"paragraph\"}}]}}',
+                           updated_at = '2099-01-01T00:00:00.000Z' WHERE id = '{}'",
+                        id.0
+                    ),
+                );
+                assert!(!quit_outcome(&fixture, cx));
+                assert!(showing(CHANGED, cx));
+                wait_until(cx, |cx| cx.read(|cx| editor.read(cx).save_conflict()));
+                cx.update(|cx| editor.update(cx, |editor, cx| editor.keep_draft(cx)));
+                wait_until(cx, |cx| !cx.read(|cx| editor.read(cx).is_dirty()));
+            }
+            assert!(quit_outcome(&fixture, cx), "{draft}");
+            let profile = close(fixture, cx);
+            let (runtime, ready) =
+                desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+                    database: profile.path().join("library.sqlite"),
+                })
+                .unwrap();
+            futures::executor::block_on(ready.receive()).unwrap();
+            let stored = run_sql(
+                &runtime,
+                format!("SELECT body FROM session_documents WHERE id = '{}'", id.0),
+            );
+            let _ = futures::executor::block_on(runtime.shutdown());
+            assert!(
+                stored[0]["body"].as_str().unwrap().contains("kept draft"),
+                "{draft}: {stored:?}"
+            );
+        }
+    }
+
+    #[gpui::test]
     fn text_typed_while_a_new_note_cannot_be_stored_saves_once_it_is(
         cx: &mut gpui::TestAppContext,
     ) {

@@ -2332,8 +2332,14 @@ impl EditorPane {
         }
     }
 
+    pub(crate) fn has_failed_save(&self) -> bool {
+        self.journal
+            .as_ref()
+            .is_some_and(|journal| journal.status() == JournalStatus::Failed)
+    }
+
     pub(crate) fn flush_error(&self, error: ServiceError, cx: &gpui::App) -> ServiceError {
-        if self.first_store == FirstStore::Missing
+        if (self.first_store == FirstStore::Missing || !matches!(error, ServiceError::Conflict))
             && !self.model.as_ref().is_some_and(|model| model.composing())
         {
             ServiceError::Failed(crate::i18n::unsaved_text_error(&error, cx).0.into())
