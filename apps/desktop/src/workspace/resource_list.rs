@@ -6,8 +6,8 @@ use futures::{
     future::{Either, select},
 };
 use gpui::{
-    AnyElement, Context, Hsla, IntoElement, SharedString, Stateful, Window, div, prelude::*, px,
-    rgb, svg,
+    AnyElement, App, Context, FocusHandle, Hsla, IntoElement, KeyDownEvent, SharedString, Stateful,
+    Subscription, Window, div, prelude::*, px, rgb, svg,
 };
 use serde_json::Value;
 
@@ -469,6 +469,74 @@ pub fn step_menu(current: Option<usize>, enabled: &[usize], forward: bool) -> Op
         None => enabled.len().checked_sub(1)?,
     };
     enabled.get(next).copied()
+}
+
+pub enum MenuCommand {
+    Dismiss,
+    Choose(usize),
+}
+
+pub struct MenuFocus {
+    pub handle: FocusHandle,
+    pub selected: Option<usize>,
+    previous: Option<FocusHandle>,
+    blur: Option<Subscription>,
+}
+
+impl MenuFocus {
+    pub fn new(cx: &App) -> Self {
+        Self {
+            handle: cx.focus_handle(),
+            selected: None,
+            previous: None,
+            blur: None,
+        }
+    }
+
+    pub fn open<T: 'static>(
+        &mut self,
+        dismiss: fn(&mut T, &mut Window, &mut Context<T>),
+        window: &mut Window,
+        cx: &mut Context<T>,
+    ) {
+        self.selected = None;
+        self.blur = Some(cx.on_blur(&self.handle, window, dismiss));
+        if !self.handle.is_focused(window) {
+            self.previous = window.focused(cx);
+        }
+        self.handle.focus(window, cx);
+    }
+
+    pub fn close(&mut self, window: &mut Window, cx: &mut App) {
+        if self.handle.is_focused(window)
+            && let Some(focus) = self.previous.take()
+        {
+            focus.focus(window, cx);
+        }
+    }
+
+    pub fn key<T: 'static>(
+        &mut self,
+        event: &KeyDownEvent,
+        items: usize,
+        cx: &mut Context<T>,
+    ) -> Option<MenuCommand> {
+        let command = match event.keystroke.key.as_str() {
+            "tab" => return Some(MenuCommand::Dismiss),
+            _ if event.keystroke.modifiers.modified() => return None,
+            "escape" => Some(MenuCommand::Dismiss),
+            key @ ("up" | "down") => {
+                let items = (0..items).collect::<Vec<_>>();
+                self.selected = step_menu(self.selected, &items, key == "down");
+                None
+            }
+            "enter" => self.selected.map(MenuCommand::Choose),
+            _ => return None,
+        };
+        cx.stop_propagation();
+        cx.notify();
+        command
+    }
 }
 
 pub fn context_menu(colors: Theme) -> gpui::Div {

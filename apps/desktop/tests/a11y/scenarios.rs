@@ -4744,6 +4744,127 @@ fn escape_closes_a_right_click_menu_before_leaving_contacts_or_automations() {
 }
 
 #[test]
+fn right_click_menus_in_contacts_and_automations_are_chosen_from_the_keyboard() {
+    let app = Harness::start();
+    let press = |keys: &[&'static str]| {
+        for key in keys {
+            app.key_press(key);
+        }
+        let tree = app.tree();
+        (tree.focused().role(), tree.focused().label().to_owned())
+    };
+    for (route, row, other, first, delete) in [
+        (
+            Route::Contacts,
+            "Fabrikam Studio",
+            "Contoso",
+            "Pin Organization",
+            "Delete Organization",
+        ),
+        (
+            Route::Automations,
+            "Post standup recaps, Enabled",
+            "Export every meeting as Markdown",
+            "Edit",
+            "Delete",
+        ),
+    ] {
+        app.open(route.clone());
+        let right_click = |row| {
+            let bounds = app.tree().find(Role::Button, row).raw().bounds().unwrap();
+            app.right_click(center(bounds));
+            assert_eq!(app.tree().focused().role(), Role::Menu, "{row}");
+        };
+        let item = |name: &str| (Role::MenuItem, name.to_owned());
+        app.focus(app.tree().root().items(Role::TextInput)[0].id);
+        let searching = press(&[]);
+
+        right_click(row);
+        assert_eq!(press(&["enter"]).0, Role::Menu, "nothing is preselected");
+        assert_eq!(press(&["down"]), item(first));
+        assert_eq!(press(&["up"]), item(delete));
+        assert_eq!(press(&["down"]), item(first));
+        right_click(other);
+        assert_eq!(press(&["escape"]), searching);
+        app.tree().find(Role::Button, other);
+
+        right_click(row);
+        assert_eq!(press(&["down", "enter"]), searching);
+        assert_eq!(current_route(&app), route);
+        app.tree().find(Role::Button, row);
+
+        right_click(row);
+        assert_eq!(press(&["up", "enter"]), searching);
+        app.until("the deleted row to leave", |tree| {
+            tree.try_find(Role::Button, row).is_none().then_some(())
+        });
+        app.tree().find(Role::Button, other);
+    }
+}
+
+#[test]
+fn escape_closes_a_dropdown_before_leaving_contacts_or_automations() {
+    let app = Harness::start();
+    resize(&app, 910., 1000.);
+    let contacts = (Route::Contacts, "Maya Chen");
+    let automations = (Route::Automations, "Post standup recaps");
+    for ((route, row), role, trigger) in [
+        (contacts.clone(), Role::Button, "Contact options"),
+        (contacts, Role::Button, "Sort options"),
+        (automations.clone(), Role::Button, "More"),
+        (automations.clone(), Role::ComboBox, "Trigger"),
+        (automations, Role::Button, "Add step"),
+    ] {
+        app.open(route.clone());
+        let click = |role, name: &str| {
+            let tree = app.tree();
+            let node = tree
+                .root()
+                .items(role)
+                .into_iter()
+                .find(|node| node.label().starts_with(name))
+                .unwrap_or_else(|| panic!("{name}: {}", tree.outline()));
+            app.click(center(node.raw().bounds().unwrap()));
+        };
+        let menus = || {
+            let tree = app.tree();
+            tree.root().items(Role::Menu).len() + tree.root().items(Role::ListBox).len()
+        };
+        let focused = || {
+            let tree = app.tree();
+            let focused = tree.focused();
+            (focused.id, focused.value().map(str::to_owned))
+        };
+        click(Role::Button, row);
+        let search = app.tree().root().items(Role::TextInput)[0].id;
+        app.focus(search);
+        app.keys(&["a"]);
+        let searching = (search, Some("a".to_owned()));
+        assert_eq!(focused(), searching);
+
+        for close in ["escape", "tab"] {
+            click(role, trigger);
+            assert_eq!(menus(), 1, "{trigger}");
+            assert_eq!(
+                app.tree().focused().label(),
+                trigger,
+                "the open list takes focus"
+            );
+            app.key_press(close);
+            assert_eq!(menus(), 0, "{close} on {trigger}");
+            assert_eq!(current_route(&app), route);
+            assert_eq!(focused(), searching, "{close} on {trigger}");
+        }
+        click(role, trigger);
+        click(role, trigger);
+        assert_eq!(menus(), 0, "{trigger}");
+        assert_eq!(focused(), searching, "{trigger}");
+        app.key_press("escape");
+        assert_eq!(focused(), (search, Some(String::new())));
+    }
+}
+
+#[test]
 fn contacts_announces_each_load_failure_until_that_load_recovers() {
     use desktop_gpui::i18n;
 
