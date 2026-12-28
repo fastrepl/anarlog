@@ -32,6 +32,7 @@ use crate::ui::a11y::Accessible;
 use crate::ui::{
     components::{Button, ButtonVariant, floating},
     theme::{Theme, monospace_font, radius, theme},
+    wrapped_text::wrapped_text,
 };
 
 const COMPACT_PAST_DAYS: u64 = 42;
@@ -3167,16 +3168,22 @@ impl Render for CalendarView {
                     }),
                 ))
             })
-            .when(!self.message.is_empty(), |view| {
-                view.child(
-                    div()
-                        .px_3()
-                        .py_1()
-                        .flex_shrink_0()
-                        .text_xs()
-                        .text_color(colors.muted_foreground)
-                        .child(self.message.clone()),
-                )
+            .map(|view| {
+                let line = div()
+                    .px_3()
+                    .py_1()
+                    .flex_shrink_0()
+                    .text_xs()
+                    .text_color(colors.muted_foreground);
+                match super::library_not_opened(&self.runtime, cx) {
+                    Some((message, locale)) => view.child(
+                        line.id("calendar-library-unavailable")
+                            .a11y_status_language(message.clone(), false, locale)
+                            .child(wrapped_text(message)),
+                    ),
+                    None if self.message.is_empty() => view,
+                    None => view.child(line.child(self.message.clone())),
+                }
             })
             .child(
                 canvas(

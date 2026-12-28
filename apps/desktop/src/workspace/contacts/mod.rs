@@ -15,8 +15,8 @@ use futures::{
     future::{Either, pending, select},
 };
 use gpui::{
-    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Hsla, KeyDownEvent, Render,
-    ScrollHandle, SharedString, Window, anchored, deferred, div, prelude::*, px, rgb, svg,
+    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Hsla, KeyDownEvent, MouseButton,
+    Render, ScrollHandle, SharedString, Window, anchored, deferred, div, prelude::*, px, rgb, svg,
 };
 use serde_json::Value;
 
@@ -29,9 +29,12 @@ use organization::OrganizationPage;
 use person::PersonPage;
 
 use crate::ui::a11y::Accessible;
-use crate::ui::{
-    components::floating,
-    theme::{Theme, radius, theme},
+use crate::{
+    ui::{
+        components::floating,
+        theme::{Theme, radius, theme},
+    },
+    workspace::resource_list::{MenuCommand, MenuFocus, menu_page},
 };
 
 pub enum ContactsEvent {
@@ -65,6 +68,7 @@ pub struct Contacts {
     page: Page,
     menu: bool,
     menu_dismissal: Dismissal,
+    menu_focus: MenuFocus,
     prompt: bool,
     crm: crate::product::crm::Enrichment,
     scroll: ScrollHandle,
@@ -226,6 +230,7 @@ impl Contacts {
             page: Page::Empty,
             menu: false,
             menu_dismissal: Dismissal::default(),
+            menu_focus: MenuFocus::new(cx),
             prompt: false,
             crm: Default::default(),
             scroll: ScrollHandle::new(),
@@ -577,6 +582,21 @@ impl Contacts {
         };
     }
 
+    fn dismiss_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu = false;
+        if let Page::Person(page) = &mut self.page {
+            page.notes_menu = false;
+        }
+        self.menu_focus.close(window, cx);
+        cx.notify();
+    }
+
+    fn menu_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(MenuCommand::Dismiss) = self.menu_focus.key(event, 0, cx) {
+            self.dismiss_menu(window, cx);
+        }
+    }
+
     fn header(
         &self,
         title: SharedString,
@@ -645,10 +665,16 @@ impl Contacts {
                             .a11y_button(options.text)
                             .a11y_language(options.locale)
                             .aria_expanded(self.menu)
+                            .on_mouse_down(MouseButton::Left, |_, window, _| {
+                                window.prevent_default()
+                            })
                             .on_click(cx.listener(
-                                |this, event, _, cx| {
-                                    if !this.menu_dismissal.closed_by(event) {
-                                        this.menu = !this.menu;
+                                |this, event, window, cx| {
+                                    if this.menu {
+                                        this.dismiss_menu(window, cx);
+                                    } else if !this.menu_dismissal.closed_by(event) {
+                                        this.menu = true;
+                                        this.menu_focus.open(Self::dismiss_menu, window, cx);
                                     }
                                     cx.notify();
                                 },
@@ -709,17 +735,21 @@ impl Contacts {
                 )
                 .child(resolved.text)
         };
+        let options = crate::i18n::t_resolved("Contact options", cx);
         let is_self = kind == Kind::Human && self.data.is_self(&id, &self.owner());
         let own_card = kind == Kind::Human && id == self.owner();
         let (pin_id, self_id, remove_id, delete_id) = (id.clone(), id.clone(), id.clone(), id);
         floating::ring(colors)
             .min_w(px(192.))
-            .id("contact-options-menu")
+            .id(&self.menu_focus.handle)
+            .a11y_group(gpui::Role::Menu, options.text)
+            .a11y_language(options.locale)
+            .track_focus(&self.menu_focus.handle)
+            .on_key_down(cx.listener(Self::menu_key))
             .occlude()
-            .on_mouse_down_out(cx.listener(|this, event, _, cx| {
-                this.menu = false;
+            .on_mouse_down_out(cx.listener(|this, event, window, cx| {
+                this.dismiss_menu(window, cx);
                 this.menu_dismissal.record(event);
-                cx.notify();
             }))
             .child(
                 floating::menu(colors)
@@ -736,8 +766,8 @@ impl Contacts {
                                 false,
                             )
                             .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    this.menu = false;
+                                move |this, _, window, cx| {
+                                    this.dismiss_menu(window, cx);
                                     this.toggle_pin(kind, pin_id.clone(), cx);
                                 },
                             )),
@@ -756,8 +786,8 @@ impl Contacts {
                                 false,
                             )
                             .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    this.menu = false;
+                                move |this, _, window, cx| {
+                                    this.dismiss_menu(window, cx);
                                     this.set_self_human((!is_self).then(|| self_id.clone()), cx);
                                 },
                             )),
@@ -772,8 +802,8 @@ impl Contacts {
                                 false,
                             )
                             .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    this.menu = false;
+                                move |this, _, window, cx| {
+                                    this.dismiss_menu(window, cx);
                                     this.set_avatar(kind, remove_id.clone(), None, cx);
                                 },
                             )),
@@ -783,8 +813,8 @@ impl Contacts {
                         menu.child(div().my_1().mx(px(-4.)).h(px(1.)).bg(colors.muted))
                             .child(
                                 item("contact-delete", "chat/TrashIcon.svg", "Delete", true)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.menu = false;
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.dismiss_menu(window, cx);
                                         this.delete(kind, delete_id.clone(), cx);
                                     })),
                             )
@@ -893,9 +923,8 @@ impl Render for Contacts {
                 .children(crate::platform::windows::title_bar_strip(cx))
                 .into_any_element(),
         };
-        div()
+        menu_page(div().track_focus(&self.focus), cx)
             .id("contacts-page")
-            .track_focus(&self.focus)
             .size_full()
             .flex()
             .flex_col()
