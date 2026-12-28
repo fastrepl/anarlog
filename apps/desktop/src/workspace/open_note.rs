@@ -199,6 +199,7 @@ pub struct NoteView {
     return_focus: Option<FocusHandle>,
     details: Details,
     view: Option<NoteTab>,
+    removing_summary: Option<Arc<str>>,
     tab_slide: Option<TabSlide>,
     tab_room: Rc<Cell<(Pixels, Pixels)>>,
     summary_editors: HashMap<DocumentId, SummaryEditor>,
@@ -783,6 +784,7 @@ impl NoteView {
                         && this.view != Some(NoteTab::Transcript)
                     {
                         this.view = None;
+                        this.removing_summary = None;
                         this.close_kept_version(cx);
                         cx.notify();
                     }
@@ -870,6 +872,7 @@ impl NoteView {
             return_focus: None,
             details: Details::default(),
             view: None,
+            removing_summary: None,
             tab_slide: None,
             tab_room: Rc::default(),
             summary_editors: HashMap::new(),
@@ -1374,6 +1377,7 @@ impl NoteView {
             self.find.update(cx, |find, cx| find.close(cx));
             self.close_kept_version(cx);
             self.view = None;
+            self.removing_summary = None;
         }
         if ended {
             self.player = None;
@@ -1543,6 +1547,7 @@ impl NoteView {
         self.details_pending = false;
         self.details_failed = false;
         self.view = None;
+        self.removing_summary = None;
         self.tab_slide = None;
         self.stopped = false;
         self.live_hover = LiveHover::default();
@@ -2774,16 +2779,15 @@ impl NoteView {
 
     fn remove_summary(&mut self, id: Arc<str>, cx: &mut Context<Self>) {
         let session = self.session_id().cloned();
-        let summary = NoteTab::Summary(id.clone());
+        let removed = id.clone();
         let tabs = self.tabs();
         let current = current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs);
-        let neighbor = tabs
-            .iter()
-            .position(|tab| *tab == summary)
-            .filter(|index| current == summary && *index > 0)
-            .map(|index| tabs[index - 1].clone());
-        if neighbor.is_some() {
-            self.view = neighbor.clone();
+        if current == NoteTab::Summary(id.clone())
+            && let Some(index) = tabs.iter().position(|tab| *tab == current)
+            && index > 0
+        {
+            self.view = Some(tabs[index - 1].clone());
+            self.removing_summary = Some(id.clone());
         }
         let reply = self.runtime.submit(move |services| async move {
             let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
@@ -2807,8 +2811,8 @@ impl NoteView {
                         toasts::localized_error((message, crate::i18n::current_locale(cx)), cx);
                         return;
                     }
-                    if neighbor.is_some() && this.view == neighbor {
-                        this.view = Some(summary);
+                    if this.removing_summary.take_if(|id| *id == removed).is_some() {
+                        this.view = Some(NoteTab::Summary(removed));
                     }
                     this.message = message;
                     cx.notify();
@@ -2997,6 +3001,7 @@ impl NoteView {
             });
         }
         self.view = Some(tab);
+        self.removing_summary = None;
         cx.notify();
     }
 
@@ -6797,6 +6802,27 @@ mod tests {
         note.read_with(cx, |note, _| {
             assert_eq!(note.view, Some(NoteTab::Summary("first".into())));
         });
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_late_summary_removal_failure_keeps_the_tab_chosen_since(cx: &mut gpui::TestAppContext) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first", "second"]);
+        let note = fixture.note.clone();
+        let first = NoteTab::Summary("first".into());
+        execute(&fixture.runtime, REFUSE_REMOVAL, vec![]);
+
+        note.update(cx, |note, cx| {
+            note.select_tab(NoteTab::Summary("second".into()), cx);
+            note.remove_summary("second".into(), cx);
+            assert_eq!(note.view.as_ref(), Some(&first));
+            note.select_tab(NoteTab::Memos, cx);
+            note.select_tab(first.clone(), cx);
+        });
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| !note.message.is_empty())
+        });
+        note.read_with(cx, |note, _| assert_eq!(note.view.as_ref(), Some(&first)));
         futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
     }
 
