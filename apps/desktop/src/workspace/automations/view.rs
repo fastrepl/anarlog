@@ -1557,11 +1557,12 @@ impl AutomationsView {
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .items_center()
                             .gap_2()
                             .child(
                                 div()
-                                    .truncate()
+                                    .min_w_0()
                                     .text_sm()
                                     .line_height(px(20.))
                                     .font(crate::ui::theme::heading_font())
@@ -3547,9 +3548,10 @@ fn button_ghost_icon(id: &str, colors: Theme) -> Stateful<Div> {
 fn badge(label: &'static str, small: bool, colors: Theme) -> Div {
     div()
         .flex_shrink_0()
+        .max_w_full()
         .px(px(if small { 7. } else { 9. }))
         .py(px(1.))
-        .rounded(radius::FULL)
+        .rounded(px(10.))
         .border_1()
         .border_color(colors.border)
         .text_xs()
