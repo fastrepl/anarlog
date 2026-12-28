@@ -99,6 +99,109 @@ fn a_recording_without_a_transcript_wraps_and_reads_out_why() {
 }
 
 #[test]
+fn long_labels_keep_automation_actions_inside_the_narrowest_window() {
+    use desktop_gpui::i18n;
+
+    let app = Harness::start();
+    app.app.update(|cx| i18n::set_locale("de", cx));
+    app.open(Route::Automations);
+    let row = {
+        let tree = app.tree();
+        let rows = tree.root().items(Role::Button);
+        let row = rows
+            .iter()
+            .find(|row| row.label().starts_with("Archive client calls"))
+            .expect("the draft automation");
+        row.raw().bounds().unwrap()
+    };
+    app.click(center(row));
+    for width in [500., 1280.] {
+        resize(&app, width, 1600.);
+        let bounds = |role, name| {
+            let tree = app.tree();
+            let control = tree.find(role, &i18n::t_for("de", name));
+            control.raw().bounds().unwrap()
+        };
+        for (role, name) in [
+            (Role::Button, "Share"),
+            (Role::ComboBox, "Trigger"),
+            (Role::Button, "Add step"),
+        ] {
+            let control = bounds(role, name);
+            assert!(
+                0. <= control.x0 && control.x0 < control.x1 && control.x1 <= f64::from(width),
+                "{width}: {name} {control:?}"
+            );
+        }
+        app.click(gpui::point(gpui::px(width - 18.), gpui::px(24.)));
+        let delete = bounds(Role::MenuItem, "Delete automation");
+        assert!(
+            0. <= delete.x0 && delete.x0 < delete.x1 && delete.x1 <= f64::from(width),
+            "{width}: {delete:?}"
+        );
+        app.click(gpui::point(gpui::px(width - 8.), gpui::px(1500.)));
+        let tree = app.tree();
+        assert!(tree.root().items(Role::MenuItem).is_empty());
+    }
+}
+
+#[test]
+fn a_very_long_automation_name_leaves_room_for_its_steps() {
+    let app = Harness::start();
+    let name = "Archive client calls ".repeat(60);
+    let reply = app
+        .runtime
+        .submit(move |services| async move {
+            services
+                .executor
+                .execute(
+                    "UPDATE app_settings SET value_json = replace(value_json, 'Archive client calls', ?1)
+                     WHERE id = 'automation_workflows'"
+                        .into(),
+                    vec![serde_json::json!(name.trim())],
+                )
+                .await
+                .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))?;
+            Ok(())
+        })
+        .unwrap();
+    futures::executor::block_on(reply.receive()).unwrap();
+    app.open(Route::Automations);
+    let row = {
+        let tree = app.tree();
+        let rows = tree.root().items(Role::Button);
+        let row = rows
+            .iter()
+            .find(|row| row.label().starts_with("Archive client calls Archive"))
+            .expect("the renamed automation");
+        row.raw().bounds().unwrap()
+    };
+    app.click(center(row));
+    resize(&app, 500., 600.);
+    let trigger = app.tree().find(Role::ComboBox, "Trigger").raw().bounds();
+    assert!(trigger.unwrap().y1 <= 600., "{trigger:?}");
+}
+
+#[test]
+fn the_automations_title_keeps_its_words_whole_in_the_narrowest_window() {
+    use desktop_gpui::i18n;
+
+    let app = Harness::start();
+    app.open(Route::Automations);
+    for (locale, width, height) in [("en", 500., 34.), ("de", 500., 28.), ("de", 1280., 34.)] {
+        app.app.update(|cx| i18n::set_locale(locale, cx));
+        resize(&app, width, 800.);
+        let title = app
+            .tree()
+            .find(Role::Heading, &i18n::t_for(locale, "Automations"))
+            .raw()
+            .bounds()
+            .unwrap();
+        assert_eq!(title.height(), height, "{locale} at {width}: {title:?}");
+    }
+}
+
+#[test]
 fn the_sidebar_toggle_stays_put_as_the_sidebar_opens_and_closes() {
     let app = Harness::start();
     let bounds = |name| {
