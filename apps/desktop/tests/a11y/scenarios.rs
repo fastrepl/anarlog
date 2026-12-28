@@ -4174,6 +4174,130 @@ fn the_event_in_a_note_opens_meeting_info_without_a_participant() {
 }
 
 #[test]
+fn a_failed_participant_removal_keeps_the_person_and_shows_the_error_in_meeting_info() {
+    let app = Harness::start();
+    let sql = |statement: &'static str| {
+        let reply = app
+            .runtime
+            .submit(move |services| async move {
+                sqlx::raw_sql(statement)
+                    .execute(services.db.pool())
+                    .await
+                    .map_err(|error| {
+                        desktop_runtime::ServiceError::Failed(error.to_string().into())
+                    })?;
+                Ok(())
+            })
+            .unwrap();
+        futures::executor::block_on(reply.receive()).unwrap();
+        app.settle();
+    };
+    let removable = |tree: &crate::tree::Tree| {
+        tree.root()
+            .items(Role::Button)
+            .iter()
+            .map(|button| button.label().to_owned())
+            .filter(|label| label.starts_with("Remove "))
+            .collect::<Vec<_>>()
+    };
+    let everyone = [
+        "Remove Alex Rivera",
+        "Remove Maya Chen",
+        "Remove Priya Patel",
+    ];
+    let failure = |previous: Option<gpui::accesskit::NodeId>| {
+        app.until("the failed removal", |tree| {
+            let panel = tree.root().try_find(Role::Group, "Meeting info")?;
+            let alert = *panel.items(Role::Alert).first()?;
+            if Some(alert.id) == previous {
+                return None;
+            }
+            assert!(alert.label().starts_with("Could not remove participant: "));
+            let (panel, shown) = (panel.raw().bounds()?, alert.raw().bounds()?);
+            assert!(
+                shown.y0 >= panel.y0 && shown.y1 <= panel.y1 && shown.x1 <= panel.x1,
+                "{shown:?} leaves {panel:?}"
+            );
+            assert_eq!(tree.root().items(Role::Alert).len(), 1);
+            assert_eq!(removable(tree), everyone);
+            assert_eq!(tree.focused().label(), "Remove Alex Rivera");
+            Some(alert.id)
+        })
+    };
+
+    resize(&app, 500., 500.);
+    app.open(Route::Session(SessionId("s-hiring".into())));
+    app.press(app.tree().find(Role::Button, "Hiring debrief").id);
+    sql(
+        "CREATE TRIGGER fail_removal BEFORE UPDATE ON session_participants
+         BEGIN SELECT RAISE(ABORT, 'synthetic'); END;",
+    );
+    app.focus(app.tree().find(Role::Button, "Remove Alex Rivera").id);
+    app.key_press("enter");
+    let first = failure(None);
+    app.key_press("enter");
+    failure(Some(first));
+
+    sql("DROP TRIGGER fail_removal;");
+    app.key_press("enter");
+    app.until("the removed participant", |tree| {
+        (removable(tree) == everyone[1..] && tree.root().items(Role::Alert).is_empty())
+            .then_some(())
+    });
+    assert_eq!(app.tree().focused().label(), "Remove Maya Chen");
+}
+
+#[test]
+fn a_participant_removal_that_fails_after_leaving_the_note_is_still_reported() {
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-hiring".into())));
+    app.press(app.tree().find(Role::Button, "Hiring debrief").id);
+    let (held, holding) = futures::channel::oneshot::channel();
+    let (release, released) = futures::channel::oneshot::channel::<()>();
+    let failed =
+        |error: sqlx::Error| desktop_runtime::ServiceError::Failed(error.to_string().into());
+    let setup = app
+        .runtime
+        .submit(move |services| async move {
+            sqlx::raw_sql(
+                "CREATE TRIGGER fail_removal BEFORE UPDATE ON session_participants
+                 BEGIN SELECT RAISE(ABORT, 'synthetic'); END;",
+            )
+            .execute(services.db.pool())
+            .await
+            .map_err(failed)?;
+            let lock = services
+                .db
+                .pool()
+                .begin_with("BEGIN IMMEDIATE")
+                .await
+                .map_err(failed)?;
+            held.send(()).unwrap();
+            released.await.unwrap();
+            lock.rollback().await.map_err(failed)
+        })
+        .unwrap();
+    futures::executor::block_on(holding).unwrap();
+    app.press(app.tree().find(Role::Button, "Remove Alex Rivera").id);
+    assert!(
+        app.tree()
+            .try_find(Role::Button, "Remove Alex Rivera")
+            .is_none()
+    );
+    app.open(Route::Home);
+    assert!(app.tree().root().items(Role::Alert).is_empty());
+    release.send(()).unwrap();
+    futures::executor::block_on(setup.receive()).unwrap();
+    app.until("the notice on Home", |tree| {
+        tree.root()
+            .items(Role::Alert)
+            .iter()
+            .any(|alert| alert.label().starts_with("Could not remove participant: "))
+            .then_some(())
+    });
+}
+
+#[test]
 fn note_actions_stay_in_the_home_row_and_out_of_docked_chat() {
     let app = Harness::start();
     app.open(Route::Session(SessionId("s-critique".into())));

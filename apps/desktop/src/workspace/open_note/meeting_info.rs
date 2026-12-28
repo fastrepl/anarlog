@@ -9,7 +9,7 @@ use chrono_tz::Tz;
 use desktop_runtime::{CancellationToken, Result, RuntimeHandle, SessionId};
 use gpui::{
     Context, Entity, EventEmitter, FocusHandle, Focusable, Hsla, KeyDownEvent, Pixels, Render,
-    SharedString, Subscription, Task, Window, div, prelude::*, px, rgb,
+    SharedString, Subscription, Task, WeakEntity, Window, div, prelude::*, px, rgb,
 };
 use serde_json::{Value, json};
 use sqlx::SqliteConnection;
@@ -34,6 +34,7 @@ use crate::{
         components::{Button, ButtonVariant, floating},
         input::{InputEvent, TextInput, TitleDate},
         theme::{MEDIUM, Theme, radius, theme},
+        wrapped_text::wrapped_text,
     },
 };
 
@@ -573,6 +574,12 @@ struct Pending {
     name: Arc<str>,
 }
 
+struct Failure {
+    number: usize,
+    text: SharedString,
+    locale: &'static str,
+}
+
 pub struct MeetingInfo {
     runtime: RuntimeHandle,
     session: SessionId,
@@ -590,7 +597,9 @@ pub struct MeetingInfo {
     refocus_template: bool,
     picking_template: bool,
     saving_template: bool,
+    stored_participants: Vec<Participant>,
     participants: Vec<Participant>,
+    removing: HashSet<Arc<str>>,
     me: SelfIdentity,
     attended: bool,
     humans: Vec<Candidate>,
@@ -602,6 +611,8 @@ pub struct MeetingInfo {
     date: Option<(Entity<TextInput>, Subscription)>,
     date_error: Option<&'static str>,
     message: Option<crate::i18n::LocalizedText>,
+    failure: Option<Failure>,
+    failures: usize,
     window: gpui::AnyWindowHandle,
     enriched: HashSet<Arc<str>>,
     enriching: Option<Task<()>>,
@@ -677,7 +688,9 @@ impl MeetingInfo {
             refocus_template: false,
             picking_template: false,
             saving_template: false,
+            stored_participants: Vec::new(),
             participants: Vec::new(),
+            removing: HashSet::new(),
             me: SelfIdentity::default(),
             attended: false,
             humans: Vec::new(),
@@ -689,6 +702,8 @@ impl MeetingInfo {
             date: None,
             date_error: None,
             message: None,
+            failure: None,
+            failures: 0,
             window,
             enriched: HashSet::new(),
             enriching: None,
@@ -767,10 +782,11 @@ impl MeetingInfo {
         }
         let people = people(row);
         self.me = people.me;
-        self.participants = people.participants;
+        self.stored_participants = people.participants;
+        self.list_participants();
         self.attended = people.attended;
         self.remove_focus.borrow_mut().retain(|id, _| {
-            self.participants.iter().any(|participant| {
+            self.stored_participants.iter().any(|participant| {
                 &participant.id == id && !participant.is_me && participant.shown()
             })
         });
@@ -782,6 +798,15 @@ impl MeetingInfo {
                 .is_none_or(|human| !added.contains(human))
         });
         self.enrich(cx);
+    }
+
+    fn list_participants(&mut self) {
+        self.participants = self
+            .stored_participants
+            .iter()
+            .filter(|participant| !self.removing.contains(&participant.id))
+            .cloned()
+            .collect();
     }
 
     fn enrich(&mut self, cx: &mut Context<Self>) {
@@ -894,6 +919,7 @@ impl MeetingInfo {
             return;
         }
         self.saving_template = true;
+        self.failure = None;
         let runtime = self.runtime.clone();
         let series = self.series_id.clone();
         let window = self.window;
@@ -924,6 +950,7 @@ impl MeetingInfo {
                             &[("error", &error)],
                             cx,
                         ),
+                        &this,
                         cx,
                     )
                 });
@@ -996,6 +1023,7 @@ impl MeetingInfo {
     fn add(&mut self, option: Candidate, cx: &mut Context<Self>) {
         let key = self.next_pending;
         self.next_pending += 1;
+        self.failure = None;
         let new = option.id.is_empty();
         self.pending.push(Pending {
             key,
@@ -1042,6 +1070,7 @@ impl MeetingInfo {
                             &[("error", &error)],
                             cx,
                         ),
+                        &this,
                         cx,
                     )
                 });
@@ -1051,17 +1080,37 @@ impl MeetingInfo {
         cx.notify();
     }
 
-    fn remove(&mut self, participant: Participant, cx: &mut Context<Self>) {
-        self.participants.retain(|p| p.id != participant.id);
+    fn remove(
+        &mut self,
+        participant: Participant,
+        moved_focus: Option<(FocusHandle, FocusHandle)>,
+        cx: &mut Context<Self>,
+    ) {
+        let id = participant.id;
+        if !self.removing.insert(id.clone()) {
+            return;
+        }
+        self.failure = None;
+        self.list_participants();
         let reply = remove_participant(
             &self.runtime,
             self.session.clone(),
-            participant.id,
+            id.clone(),
             participant.human,
         );
         let window = self.window;
-        cx.spawn(async move |_, cx| {
-            if let Err(error) = async { reply?.receive().await }.await {
+        cx.spawn(async move |this, cx| {
+            let result = async { reply?.receive().await }.await;
+            let listed = this.update(cx, |this, cx| {
+                this.removing.remove(&id);
+                if result.is_ok() {
+                    this.stored_participants.retain(|p| p.id != id);
+                }
+                this.list_participants();
+                cx.notify();
+                this.participants.iter().any(|p| p.id == id)
+            });
+            if let Err(error) = result {
                 cx.update(|cx| {
                     let (error, _) = crate::i18n::service_error(&error, cx);
                     fail(
@@ -1072,9 +1121,18 @@ impl MeetingInfo {
                             &[("error", &error)],
                             cx,
                         ),
+                        &this,
                         cx,
                     )
                 });
+                if let Some((from, to)) = moved_focus.filter(|_| listed.is_ok_and(|listed| listed))
+                {
+                    let _ = window.update(cx, |_, window, cx| {
+                        if to.is_focused(window) {
+                            from.focus(window, cx);
+                        }
+                    });
+                }
             }
         })
         .detach();
@@ -1134,6 +1192,7 @@ impl MeetingInfo {
             .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
             .into();
         self.date = None;
+        self.failure = None;
         self.pending_created_at = Some(value.clone());
         let session = self.session.clone();
         let reply = self.runtime.submit(move |services| async move {
@@ -1162,7 +1221,7 @@ impl MeetingInfo {
             if saved.is_err() {
                 cx.update(|cx| {
                     let message = crate::i18n::t_resolved("Could not update the note date.", cx);
-                    fail(window, DATE_FAILED, message, cx)
+                    fail(window, DATE_FAILED, message, &this, cx)
                 });
             }
         })
@@ -1194,7 +1253,7 @@ impl MeetingInfo {
                     .rfind(|participant| !participant.is_me && participant.shown())
                     .cloned()
                 {
-                    self.remove(last, cx);
+                    self.remove(last, None, cx);
                 }
             }
             _ => return,
@@ -1634,22 +1693,23 @@ impl MeetingInfo {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         let stops = this.remove_stops();
-                        let next = stops
+                        let moved_focus = stops
                             .iter()
                             .position(|(id, focus)| {
                                 *id == participant.id && focus.is_focused(window)
                             })
                             .map(|index| {
-                                stops
+                                let next = stops
                                     .get(index + 1)
                                     .or(index.checked_sub(1).and_then(|before| stops.get(before)))
                                     .map(|(_, focus)| focus.clone())
-                                    .unwrap_or_else(|| this.input.focus_handle(cx))
+                                    .unwrap_or_else(|| this.input.focus_handle(cx));
+                                (stops[index].1.clone(), next)
                             });
-                        this.remove(participant.clone(), cx);
-                        if let Some(next) = next {
+                        if let Some((_, next)) = &moved_focus {
                             next.focus(window, cx);
                         }
+                        this.remove(participant.clone(), moved_focus, cx);
                     }))
                     .child(
                         div()
@@ -2021,32 +2081,56 @@ impl Render for MeetingInfo {
             .track_focus(&self.focus)
             .capture_key_down(cx.listener(Self::tab_key))
             .max_h(window.viewport_size().height * 0.8)
-            .overflow_y_scroll()
+            .flex()
+            .flex_col()
             .text_color(colors.popover_foreground)
             .child(
                 div()
-                    .flex()
-                    .min_w_0()
-                    .flex_col()
-                    .gap_4()
-                    .p_4()
-                    .map(|view| match &event {
-                        Some(event) => view.child(self.event_display(event, colors, window, cx)),
-                        None => view
-                            .child(self.date_editor(colors, cx))
-                            .child(self.participants_view(colors, window, cx)),
-                    })
-                    .when_some(self.message, |view, message| {
-                        view.child(
-                            div()
-                                .id("meeting-info-failed")
-                                .a11y_status_language(message.text, false, message.locale)
-                                .text_xs()
-                                .text_color(colors.muted_foreground)
-                                .child(message.text),
-                        )
-                    }),
+                    .id("meeting-info-content")
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(
+                        div()
+                            .flex()
+                            .min_w_0()
+                            .flex_col()
+                            .gap_4()
+                            .p_4()
+                            .map(|view| match &event {
+                                Some(event) => {
+                                    view.child(self.event_display(event, colors, window, cx))
+                                }
+                                None => view
+                                    .child(self.date_editor(colors, cx))
+                                    .child(self.participants_view(colors, window, cx)),
+                            })
+                            .when_some(self.message, |view, message| {
+                                view.child(
+                                    div()
+                                        .id("meeting-info-failed")
+                                        .a11y_status_language(message.text, false, message.locale)
+                                        .text_xs()
+                                        .text_color(colors.muted_foreground)
+                                        .child(message.text),
+                                )
+                            }),
+                    ),
             )
+            .when_some(self.failure.as_ref(), |view, failure| {
+                view.child(
+                    div()
+                        .id(("meeting-info-failure", failure.number))
+                        .a11y_status_language(failure.text.clone(), true, failure.locale)
+                        .flex_shrink_0()
+                        .px_4()
+                        .py_3()
+                        .border_t_1()
+                        .border_color(colors.accent)
+                        .text_xs()
+                        .text_color(colors.alert_foreground)
+                        .child(wrapped_text(failure.text.clone())),
+                )
+            })
     }
 }
 
@@ -2054,10 +2138,22 @@ fn fail(
     window: gpui::AnyWindowHandle,
     id: &'static str,
     message: impl Into<toasts::Localized>,
+    view: &WeakEntity<MeetingInfo>,
     cx: &mut gpui::App,
 ) {
     let (text, locale) = message.into().parts();
-    toasts::show_for(window, toasts::Toast::error(text).locale(locale).id(id), cx);
+    let shown = view.update(cx, |view, cx| {
+        view.failures += 1;
+        view.failure = Some(Failure {
+            number: view.failures,
+            text: text.clone(),
+            locale,
+        });
+        cx.notify();
+    });
+    if shown.is_err() {
+        toasts::show_for(window, toasts::Toast::error(text).locale(locale).id(id), cx);
+    }
 }
 
 fn separator(colors: Theme) -> gpui::Div {
@@ -3144,15 +3240,13 @@ mod tests {
             },
         );
         window.update_view(|view, _, _| view._watch = None);
-        let stack =
-            window.update_view(|_, window, cx| toasts::window_stack(window.window_handle(), cx));
         futures::executor::block_on(runtime.shutdown()).unwrap();
 
         window.update_view(|view, _, cx| {
             view.add(human("h-maya", "Maya Chen", "maya@northwind.example"), cx)
         });
         crate::test_support::block_until("the add fail", || {
-            window.update_view(|_, _, cx| stack.read(cx).showing(ADD_FAILED))
+            window.update_view(|view, _, _| view.failure.is_some())
         });
         let tree = window.draw_tree();
         assert!(

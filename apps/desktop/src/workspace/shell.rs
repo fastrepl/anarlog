@@ -1269,6 +1269,9 @@ impl WorkspaceView {
                 cx,
             )
         });
+        if !matches!(route, Route::Session(_)) {
+            self.note.update(cx, |note, _| note.drop_meeting_info());
+        }
         self.route_content = None;
         if !matches!(&route, Route::Edit(id) if self.edit_review.as_ref().is_some_and(|review| review.read(cx).id == *id))
         {

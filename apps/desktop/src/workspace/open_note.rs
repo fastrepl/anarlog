@@ -2877,6 +2877,10 @@ impl NoteView {
         cx.notify();
     }
 
+    pub(super) fn drop_meeting_info(&mut self) {
+        self.meeting_info = None;
+    }
+
     fn close_meeting_info(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((info, _)) = self.meeting_info.take() else {
             return;
