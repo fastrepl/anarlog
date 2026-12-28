@@ -2856,7 +2856,7 @@ impl NoteView {
                         return;
                     }
                     if this.removing_summary.take_if(|id| *id == removed).is_some() {
-                        this.view = Some(NoteTab::Summary(removed));
+                        this.select_tab(NoteTab::Summary(removed), cx);
                     }
                     this.report(message);
                     cx.notify();
@@ -6892,6 +6892,29 @@ mod tests {
             note.read_with(cx, |note, _| !note.message.is_empty())
         });
         note.read_with(cx, |note, _| assert_eq!(note.view.as_ref(), Some(&first)));
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_failed_summary_removal_closes_find_before_returning(cx: &mut gpui::TestAppContext) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first", "second"]);
+        let note = fixture.note.clone();
+        execute(&fixture.runtime, REFUSE_REMOVAL, vec![]);
+
+        note.update_in(cx, |note, window, cx| {
+            note.select_tab(NoteTab::Summary("second".into()), cx);
+            note.remove_summary("second".into(), cx);
+            note.find
+                .update(cx, |find, cx| find.toggle_replace(window, cx));
+            assert!(note.find.read(cx).visible());
+        });
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| !note.message.is_empty())
+        });
+        note.read_with(cx, |note, cx| {
+            assert_eq!(note.view, Some(NoteTab::Summary("second".into())));
+            assert!(!note.find.read(cx).visible());
+        });
         futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
     }
 
