@@ -201,6 +201,7 @@ pub struct NoteView {
     details: Details,
     view: Option<NoteTab>,
     removing_summary: Option<Arc<str>>,
+    summary_removals: HashSet<Arc<str>>,
     tab_slide: Option<TabSlide>,
     tab_room: Rc<Cell<(Pixels, Pixels)>>,
     summary_editors: HashMap<DocumentId, SummaryEditor>,
@@ -876,6 +877,7 @@ impl NoteView {
             details: Details::default(),
             view: None,
             removing_summary: None,
+            summary_removals: HashSet::new(),
             tab_slide: None,
             tab_room: Rc::default(),
             summary_editors: HashMap::new(),
@@ -2828,6 +2830,10 @@ impl NoteView {
             self.view = Some(tabs[index - 1].clone());
             self.removing_summary = Some(id.clone());
         }
+        cx.notify();
+        if !self.summary_removals.insert(id.clone()) {
+            return;
+        }
         let reply = self.runtime.submit(move |services| async move {
             let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
             services
@@ -2843,8 +2849,10 @@ impl NoteView {
             Ok(())
         });
         cx.spawn(async move |this, cx| {
-            if let Err(error) = async { reply?.receive().await }.await {
-                let _ = this.update(cx, |this, cx| {
+            let result = async { reply?.receive().await }.await;
+            let _ = this.update(cx, |this, cx| {
+                this.summary_removals.remove(&removed);
+                if let Err(error) = result {
                     let (reason, _) = crate::i18n::action_error(&error, cx);
                     let message = crate::i18n::tf_resolved(
                         "Could not remove the summary: {error}",
@@ -2860,11 +2868,10 @@ impl NoteView {
                     }
                     this.report(message);
                     cx.notify();
-                });
-            }
+                }
+            });
         })
         .detach();
-        cx.notify();
     }
 
     fn recording_menu_items(&self, cx: &gpui::App) -> Vec<MenuItem> {
@@ -6892,6 +6899,67 @@ mod tests {
             note.read_with(cx, |note, _| !note.message.is_empty())
         });
         note.read_with(cx, |note, _| assert_eq!(note.view.as_ref(), Some(&first)));
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn removing_a_summary_again_waits_for_the_removal_already_running(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first", "second"]);
+        let note = fixture.note.clone();
+        let second = NoteTab::Summary("second".into());
+        note.update(cx, |note, cx| note.select_tab(second.clone(), cx));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, cx| {
+                note.summary_editors
+                    .get(&DocumentId("second".into()))
+                    .is_some_and(|summary| summary.editor.read(cx).is_loaded())
+            })
+        });
+        execute(
+            &fixture.runtime,
+            "CREATE TABLE refused_removals (id TEXT)",
+            vec![],
+        );
+        execute(
+            &fixture.runtime,
+            "CREATE TRIGGER refuse_first_removal BEFORE UPDATE OF deleted_at ON session_documents
+             WHEN NOT EXISTS (SELECT 1 FROM refused_removals)
+             BEGIN INSERT INTO refused_removals VALUES (OLD.id); SELECT RAISE(FAIL, 'busy'); END",
+            vec![],
+        );
+        let remove_twice = |cx: &mut gpui::VisualTestContext| {
+            note.update(cx, |note, cx| {
+                note.remove_summary("second".into(), cx);
+                note.select_tab(second.clone(), cx);
+                note.remove_summary("second".into(), cx);
+                assert_eq!(note.view, Some(NoteTab::Summary("first".into())));
+            })
+        };
+
+        remove_twice(cx);
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| !note.message.is_empty())
+        });
+        note.read_with(cx, |note, _| assert_eq!(note.view.as_ref(), Some(&second)));
+        let editor = summary_editor(&note, "second", cx);
+        edit_summary(&editor, summary_body("Standup", "Typed later"), cx);
+        drop(editor);
+        settle(cx, |cx| {
+            note.read_with(cx, |note, cx| !note.has_unsaved_summary(cx))
+        });
+        assert!(stored_body(&fixture.runtime, "second").contains("Typed later"));
+        note.read_with(cx, |note, _| assert!(note.tabs().contains(&second)));
+
+        remove_twice(cx);
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| !note.tabs().contains(&second))
+        });
+        note.read_with(cx, |note, _| {
+            assert_eq!(note.view, Some(NoteTab::Summary("first".into())));
+            assert_eq!(note.message, "");
+        });
         futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
     }
 
