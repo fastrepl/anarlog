@@ -1498,19 +1498,45 @@ fn holding_enter_on_the_automations_header_creates_one_and_shows_it_in_the_list(
     app.focus(app.tree().find(Role::Button, create).id);
     app.key_down("enter", &[false, true, true, true]);
     app.key_up("enter");
-    let created = app.until("the new automation", |tree| {
-        let rows = rows(tree);
-        (rows.len() > before).then_some(rows)
+    app.until("the new automation, selected and in view", |tree| {
+        rows(tree)
+            .into_iter()
+            .find(|(selected, _)| *selected == Some(true))
+            .filter(|(_, row)| row.y0 >= 0. && row.y1 <= 500.)
     });
     app.settle();
-    assert_eq!(rows(&app.tree()).len(), before + 1);
-    let row = created
-        .iter()
-        .find(|(selected, _)| *selected == Some(true))
-        .unwrap()
-        .1;
-    assert!(row.y0 >= 0. && row.y1 <= 500., "{row:?}");
-    assert_eq!(app.tree().focused().label(), create);
+    let tree = app.tree();
+    assert_eq!(rows(&tree).len(), before + 1);
+    assert_eq!(tree.focused().label(), create);
+
+    resize(&app, 500., 200.);
+    let share = desktop_gpui::i18n::t_static("ko", "Share");
+    let click = |name: &str| {
+        let row = app.tree().find(Role::Button, name).raw().bounds().unwrap();
+        app.click(center(row));
+    };
+    app.focus(app.tree().root().items(Role::TextInput)[0].id);
+    app.keys(&["s", "l", "a", "c", "k"]);
+    let starter = desktop_gpui::i18n::t_static("ko", "Share a meeting recap in Slack");
+    let first = desktop_gpui::i18n::t_static("ko", "Save meetings to Google Drive");
+    click(starter);
+    assert!(app.tree().try_find(Role::Button, share).is_none());
+    click(create);
+    app.until("the automation created while searching", |tree| {
+        tree.try_find(Role::Button, share).map(|_| ())
+    });
+    click(starter);
+    app.focus(app.tree().root().items(Role::TextInput)[0].id);
+    app.key_press("escape");
+    app.settle();
+    let tree = app.tree();
+    assert_eq!(rows(&tree).len(), before + 2);
+    let search = tree.root().items(Role::TextInput)[0]
+        .raw()
+        .bounds()
+        .unwrap();
+    let first = tree.find(Role::Button, first).raw().bounds().unwrap();
+    assert!(first.y0 >= search.y1, "the list jumped to {first:?}");
 }
 
 #[test]

@@ -288,6 +288,7 @@ impl AutomationsView {
     fn select(&mut self, selection: Selection, cx: &mut Context<Self>) {
         if self.current().as_ref() != Some(&selection) {
             self.show_preview = false;
+            self.created = None;
         }
         self.selection = Some(selection.clone());
         self.menu = None;
