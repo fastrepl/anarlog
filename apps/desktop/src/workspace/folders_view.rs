@@ -118,33 +118,33 @@ impl Action {
         };
         crate::i18n::t_static(locale, label).to_owned()
     }
-
-    fn reason(&self, error: &ServiceError) -> &'static str {
-        if let ServiceError::Failed(message) = error
-            && let Some(reason) = [
-                folders::NAME_TAKEN,
-                folders::RECORDING,
-                folders::FILE_TOO_LARGE,
-            ]
-            .into_iter()
-            .find(|reason| *reason == &**message)
-        {
-            return reason;
-        }
-        match self {
-            Self::SaveContext | Self::Rename | Self::Icon => "Could not save the folder.",
-            _ => "Something went wrong",
-        }
-    }
 }
 
 struct Problem {
     id: usize,
     folder: Option<Arc<str>>,
     action: Action,
-    reason: &'static str,
+    error: ServiceError,
     unsaved: Option<Arc<str>>,
     seen: bool,
+}
+
+impl Problem {
+    fn reason(&self, cx: &App) -> (String, &'static str) {
+        let fallback = match self.action {
+            Action::Rename | Action::Icon => "Could not save the folder.",
+            Action::List | Action::Watch | Action::Notes => {
+                "Something went wrong. Restart Anarlog to try again."
+            }
+            _ => "Something went wrong. Try again.",
+        };
+        let (reason, locale) = crate::i18n::action_error_or(&self.error, fallback, cx);
+        if self.unsaved.is_some() {
+            (crate::i18n::unsaved_text_error(&self.error, cx), locale)
+        } else {
+            (reason, locale)
+        }
+    }
 }
 
 struct Editor {
@@ -971,8 +971,8 @@ impl FoldersView {
         self.problems.push(Problem {
             id: self.problem_count,
             folder,
-            reason: action.reason(&error),
             action,
+            error,
             unsaved: None,
             seen: false,
         });
@@ -2372,7 +2372,7 @@ impl FoldersView {
         let retry = crate::i18n::t_resolved("Retry", cx);
         let mut shown = Vec::new();
         for problem in &self.problems {
-            let reason = crate::i18n::t_resolved(problem.reason, cx);
+            let (reason, locale) = problem.reason(cx);
             let folder = problem
                 .folder
                 .as_ref()
@@ -2380,11 +2380,11 @@ impl FoldersView {
                 .map(|folder| folder.to_string());
             let text = folder
                 .into_iter()
-                .chain([problem.action.label(reason.locale), reason.text.to_owned()])
+                .chain([problem.action.label(locale), reason])
                 .collect::<Vec<_>>()
                 .join(" · ");
             if shown.iter().all(|(_, _, other)| *other != text) {
-                shown.push((problem, reason.locale, text));
+                shown.push((problem, locale, text));
             }
         }
         if shown.is_empty() {
@@ -3447,7 +3447,7 @@ mod tests {
                 .iter()
                 .find(|problem| problem.action == Action::Icon)
                 .unwrap();
-            assert_eq!(problem.reason, "Could not save the folder.");
+            assert!(matches!(problem.error, ServiceError::Closed));
         });
     }
 

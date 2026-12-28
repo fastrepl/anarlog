@@ -4076,8 +4076,8 @@ fn a_failed_file_removal_stays_until_that_file_is_removed() {
     );
     pin_language(&app, "ko");
     app.open(Route::Folder("f-research".into()));
-    let guide = "interview-guide.pdf 제거 · 문제가 발생했어요";
-    let personas = "personas.md 제거 · 문제가 발생했어요";
+    let guide = "interview-guide.pdf 제거 · 문제가 발생했어요. 다시 시도하세요.";
+    let personas = "personas.md 제거 · 문제가 발생했어요. 다시 시도하세요.";
     let focused = || app.tree().focused().label().to_owned();
 
     app.focus(app.tree().find(Role::Button, "interview-guide.pdf 제거").id);
@@ -4128,7 +4128,7 @@ fn a_seen_folder_failure_never_follows_to_another_folder() {
     );
     assert_eq!(
         folder_problems(&app.tree()),
-        ["Remove interview-guide.pdf · Something went wrong"]
+        ["Remove interview-guide.pdf · Something went wrong. Try again."]
     );
     for folder in ["f-hiring", "f-research"] {
         app.open(Route::Folder(folder.into()));
@@ -4166,7 +4166,7 @@ fn context_that_was_not_saved_is_kept_and_named_until_it_is_saved() {
     app.open(Route::Folder("f-hiring".into()));
     assert_eq!(
         folder_problems(&app.tree()),
-        ["Research · Context · Could not save the folder."]
+        ["Research · Context · What you typed isn't saved yet. Copy it before you close Anarlog."]
     );
     assert_eq!(context(&app.tree()).1, "");
 
@@ -4174,7 +4174,7 @@ fn context_that_was_not_saved_is_kept_and_named_until_it_is_saved() {
     assert_eq!(context(&app.tree()).1, "New context");
     assert_eq!(
         folder_problems(&app.tree()),
-        ["Context · Could not save the folder."]
+        ["Context · What you typed isn't saved yet. Copy it before you close Anarlog."]
     );
     assert_eq!(stored(), before);
     folder_rows(&app, "DROP TRIGGER refuse");
@@ -4239,8 +4239,8 @@ fn a_folder_part_that_did_not_load_is_loaded_again_on_request() {
         "UPDATE folder_attachments SET filename = CAST(x'ff' AS TEXT) WHERE id = 'm-guide'",
     );
     app.open(Route::Folder("f-research".into()));
-    let context = "Context · Something went wrong";
-    let materials = "Materials · Something went wrong";
+    let context = "Context · Something went wrong. Try again.";
+    let materials = "Materials · Something went wrong. Try again.";
     assert_eq!(folder_problems(&app.tree()), [context, materials]);
     folder_rows(
         &app,

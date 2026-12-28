@@ -739,6 +739,9 @@ fn capture_slots<'a>(
 }
 
 const ACTION_REASONS: &[&str] = &[
+    crate::workspace::folders::NAME_TAKEN,
+    crate::workspace::folders::RECORDING,
+    crate::workspace::folders::FILE_TOO_LARGE,
     "Choose an existing folder",
     "Document is read-only",
     "Finish composition before restoring.",
