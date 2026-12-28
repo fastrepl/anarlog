@@ -1182,17 +1182,25 @@ mod tests {
     #[test]
     fn undo_restarts_re_transcribe_against_the_words_from_when_it_was_pressed() {
         let recording = Recording::new(&[voice("ana", 0), voice("ben", 1)]);
-        recording.retranscribe();
-        recording.edit("howdy");
-        let edited = recording.transcripts();
+        let session = &recording.session;
         recording.window.update_view(|_, _, cx| {
             Uploads::global(cx).update(cx, |uploads, cx| {
-                uploads.abandon(std::slice::from_ref(&recording.session), cx);
-                uploads.resume(&recording.runtime, &recording.session, cx);
+                uploads.retranscribe(&recording.runtime, session.clone(), cx);
+                uploads.abandon(std::slice::from_ref(session), cx);
+            })
+        });
+        recording.edit("howdy");
+        let edited = recording.transcripts();
+        assert_eq!(recording.sent(), 0);
+        recording.window.update_view(|_, _, cx| {
+            Uploads::global(cx).update(cx, |uploads, cx| {
+                uploads.resume(&recording.runtime, session, cx)
             })
         });
         block_until("the refusal", || recording.failed() || recording.saved());
         assert_eq!(recording.transcripts(), edited);
+        assert!(recording.failed());
+        assert_eq!(recording.sent(), 1);
         recording.close();
     }
 
