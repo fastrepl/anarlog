@@ -802,6 +802,22 @@ pub fn action_error_or(
     tf_resolved(message, &[], cx)
 }
 
+const UNSAVED_TEXT: &str = "What you typed isn't saved yet. Copy it before you close Anarlog.";
+
+pub fn unsaved_text_error(error: &desktop_runtime::ServiceError, cx: &App) -> String {
+    use desktop_runtime::ServiceError;
+    let unsaved = t_resolved(UNSAVED_TEXT, cx).text;
+    if matches!(error, ServiceError::Conflict) {
+        return unsaved.to_owned();
+    }
+    let (reason, _) = action_error_or(error, UNSAVED_TEXT, cx);
+    if reason == unsaved || matches!(error, ServiceError::Closed) {
+        reason
+    } else {
+        format!("{reason} {unsaved}")
+    }
+}
+
 pub fn message_resolved(message: &str, cx: &App) -> (String, &'static str) {
     message_resolved_for(current_locale(cx), message)
 }

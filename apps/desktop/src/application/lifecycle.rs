@@ -7923,6 +7923,13 @@ mod tests {
                 wait_until(cx, |cx| shown(&fixture, cx).0 == Route::Home);
             }
             assert!(!quit_outcome(&fixture, cx), "leaves: {leaves}");
+            assert!(
+                cx.read(|cx| crate::application::toasts::is_showing(
+                    "Quit paused: What you typed isn't saved yet. Copy it before you close Anarlog.",
+                    cx
+                )),
+                "leaves: {leaves}"
+            );
             run_sql(&fixture.runtime, "DROP TRIGGER refuse_note".into());
             wait_until(cx, |cx| {
                 cx.executor().advance_clock(Duration::from_millis(100));
