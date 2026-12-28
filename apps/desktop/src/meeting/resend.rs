@@ -272,7 +272,7 @@ pub(super) async fn clear_saved_audio(
 
 pub(super) enum Retry {
     Capture,
-    SavedAudio,
+    SavedAudio { words: Result<u64> },
 }
 
 pub(super) fn release(
@@ -301,7 +301,9 @@ pub(super) fn release(
             .await
             .map_err(failure)?
             .rows_affected();
+        let mut words = None;
         if captures == 0 {
+            words = Some(super::upload::current_words(&services, &id).await);
             sqlx::query("DELETE FROM app_settings WHERE id = ?")
                 .bind(setting(&id))
                 .execute(pool)
@@ -317,9 +319,9 @@ pub(super) fn release(
         }
         let mut sessions = unstored_audio();
         let retrying = &mut sessions.entry(id.to_string()).or_default().retrying;
-        if captures == 0 {
+        if let Some(words) = words {
             *retrying = BTreeSet::from([SAVED_AUDIO.to_owned()]);
-            return Ok(Some(Retry::SavedAudio));
+            return Ok(Some(Retry::SavedAudio { words }));
         }
         let stored = stored.and_then(|stored| serde_json::from_str::<Vec<String>>(&stored).ok());
         retrying.extend(stored.unwrap_or_default());

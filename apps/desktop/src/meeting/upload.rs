@@ -1020,15 +1020,18 @@ impl Stored {
     }
 }
 
+pub(super) async fn current_words(services: &Services, session: &str) -> Result<u64> {
+    let mut connection = services.db.pool().acquire().await.map_err(failure)?;
+    let rows = anlg_db_app::load_session_batch_transcripts(&mut connection, session)
+        .await
+        .map_err(failure)?;
+    Ok(Stored::read(rows).original.words)
+}
+
 fn original_words(runtime: &RuntimeHandle, session: &SessionId) -> OriginalWords {
-    let session = session.0.to_string();
-    let words = runtime.submit(move |services| async move {
-        let mut connection = services.db.pool().acquire().await.map_err(failure)?;
-        let rows = anlg_db_app::load_session_batch_transcripts(&mut connection, &session)
-            .await
-            .map_err(failure)?;
-        Ok(Stored::read(rows).original.words)
-    });
+    let session = session.0.clone();
+    let words =
+        runtime.submit(move |services| async move { current_words(&services, &session).await });
     async move { words?.receive().await }.boxed().shared()
 }
 
@@ -2113,12 +2116,10 @@ impl Uploads {
         self.offers.remove(&session);
         toasts::dismiss(&retry_toast_id(&session), cx);
         crate::application::lock::stop_recovery(&session, cx);
-        let words = original_words(runtime, &session);
         let released = resend::release(runtime, &session);
         let runtime = runtime.clone();
         cx.spawn(async move |this, cx| {
             let released = async { released?.receive().await }.await;
-            let original_read = words.clone().await.is_ok();
             let _ = this.update(cx, |this, cx| {
                 if !this.retrying.contains(&session) {
                     return;
@@ -2128,10 +2129,11 @@ impl Uploads {
                     Ok(Some(_)) if note_access(&session, cx) != NoteAccess::Open => {
                         this.ask_again(&runtime, session, cx)
                     }
-                    Ok(Some(resend::Retry::SavedAudio)) if !original_read => {
+                    Ok(Some(resend::Retry::SavedAudio { words: Err(_) })) => {
                         this.ask_again(&runtime, session, cx)
                     }
-                    Ok(Some(resend::Retry::SavedAudio)) => {
+                    Ok(Some(resend::Retry::SavedAudio { words })) => {
+                        let words = futures::future::ready(words).boxed().shared();
                         this.restart(&runtime, session, Request::Retry { words }, cx)
                     }
                     Ok(Some(resend::Retry::Capture)) => {

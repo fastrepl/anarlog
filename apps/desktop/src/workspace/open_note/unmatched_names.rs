@@ -1110,6 +1110,37 @@ mod tests {
     }
 
     #[test]
+    fn retry_still_runs_when_one_place_is_left_in_the_work_queue() {
+        let recording = Recording::new(&[voice("ana", 0), voice("ben", 1)]);
+        recording.offer(json!(["saved"]), false);
+        let release = Arc::new(tokio::sync::Semaphore::new(0));
+        let (started, running) = futures::channel::oneshot::channel();
+        let hold = |started: Option<futures::channel::oneshot::Sender<()>>| {
+            let release = release.clone();
+            let held = recording.runtime.submit(move |_| async move {
+                if let Some(started) = started {
+                    started.send(()).unwrap();
+                }
+                release.acquire().await.unwrap().forget();
+                Ok(())
+            });
+            held.unwrap()
+        };
+        let mut waiting = vec![hold(Some(started))];
+        futures::executor::block_on(running).unwrap();
+        waiting.extend((1..desktop_runtime::QUEUE_CAPACITY).map(|_| hold(None)));
+        recording.retry();
+        release.add_permits(waiting.len());
+        for reply in waiting {
+            futures::executor::block_on(reply.receive()).unwrap();
+        }
+        block_until("the new transcript", || recording.saved());
+        assert_eq!(recording.sent(), 1);
+        assert_eq!(recording.shown()[1].0, "Ana Lima");
+        recording.close();
+    }
+
+    #[test]
     fn re_transcribe_sends_nothing_if_it_cant_read_the_original() {
         let recording = Recording::new(&[voice("ana", 0), voice("ben", 1)]);
         let release = Arc::new(tokio::sync::Semaphore::new(0));
