@@ -6864,6 +6864,98 @@ msgid "Could not update templates: {error}"
 msgstr "Не удалось обновить шаблоны: {error}"
 
 #: src/workspace/open_note.rs
+msgid "The note was changed or deleted, so the title wasn't saved. {restore} will replace what you typed with the saved title."
+msgstr "Заметку изменили или удалили, поэтому заголовок не сохранён. «{restore}» заменит введённый текст сохранённым заголовком."
+
+#: src/workspace/open_note.rs
+msgid "Couldn't load the saved title. {restore} will replace what you typed with the saved title."
+msgstr "Не удалось загрузить сохранённый заголовок. «{restore}» заменит введённый текст сохранённым заголовком."
+
+#: src/workspace/open_note.rs
+msgid "Title not saved: {error}"
+msgstr "Заголовок не сохранён: {error}"
+
+#: src/i18n.rs
+msgid "Something went wrong. Try again."
+msgstr "Что-то пошло не так. Повторите попытку."
+
+#: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Что-то пошло не так. Чтобы повторить попытку, перезапустите Anarlog."
+
+#: src/i18n.rs
+msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
+msgstr "Что-то пошло не так. Скопируйте несохранённый текст, затем перезапустите Anarlog."
+
+#: src/i18n.rs
+msgid "Something was changed or deleted in the meantime. Check it, then try again."
+msgstr "За это время что-то изменили или удалили. Проверьте и повторите попытку."
+
+#: src/i18n.rs
+msgid "Your disk is full. Free up some space, then try again."
+msgstr "На диске нет места. Освободите место и повторите попытку."
+
+#: src/i18n.rs
+msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
+msgstr "Anarlog не может использовать свою папку с данными. Проверьте разрешения папки и повторите попытку."
+
+#: src/workspace/open_note/versions.rs
+msgid "This version of Anarlog can't read it. Updating Anarlog may help."
+msgstr "Эта версия Anarlog не может её прочитать. Может помочь обновление Anarlog."
+
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "У этой заметки нет папки на этом устройстве."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "Введённый текст ещё не сохранён. Скопируйте его, прежде чем закрыть Anarlog."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Что-то пошло не так. Закройте и снова откройте эти сведения, а затем повторите попытку."
+
+#: src/workspace/open_note/memo.rs
+msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
+msgstr "Шаблон есть в вашей заметке, но конспект может его не использовать. Его можно снова выбрать в конспекте."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "Не удалось открыть ваши заметки: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "Ваши заметки использует другая копия Anarlog. Закройте её и снова откройте Anarlog."
+
+#: src/workspace/open_note.rs
+msgid "Could not remove the summary: {error}"
+msgstr "Не удалось удалить конспект: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not show the other version: {error}"
+msgstr "Не удалось показать другую версию: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not resolve the conflict: {error}"
+msgstr "Не удалось разрешить конфликт: {error}"
+
+#: src/i18n.rs
+msgid "Document is read-only"
+msgstr "Документ доступен только для чтения"
+
+#: src/i18n.rs
+msgid "Finish composition before restoring."
+msgstr "Завершите ввод перед восстановлением."
+
+#: src/i18n.rs
+msgid "The note changed while restoring. Try again."
+msgstr "Заметка изменилась во время восстановления. Повторите попытку."
+
+#: src/i18n.rs
+msgid "The note is still loading."
+msgstr "Заметка ещё загружается."
+
+#: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Не удалось загрузить последние сведения о заметке. Откройте эту заметку заново."
 

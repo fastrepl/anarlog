@@ -6447,6 +6447,98 @@ msgid "Could not update templates: {error}"
 msgstr "Δεν ήταν δυνατή η ενημέρωση των προτύπων: {error}"
 
 #: src/workspace/open_note.rs
+msgid "The note was changed or deleted, so the title wasn't saved. {restore} will replace what you typed with the saved title."
+msgstr "Η σημείωση άλλαξε ή διαγράφηκε, γι' αυτό ο τίτλος δεν αποθηκεύτηκε. Η επιλογή «{restore}» θα αντικαταστήσει ό,τι πληκτρολογήσατε με τον αποθηκευμένο τίτλο."
+
+#: src/workspace/open_note.rs
+msgid "Couldn't load the saved title. {restore} will replace what you typed with the saved title."
+msgstr "Δεν ήταν δυνατή η φόρτωση του αποθηκευμένου τίτλου. Η επιλογή «{restore}» θα αντικαταστήσει ό,τι πληκτρολογήσατε με τον αποθηκευμένο τίτλο."
+
+#: src/workspace/open_note.rs
+msgid "Title not saved: {error}"
+msgstr "Ο τίτλος δεν αποθηκεύτηκε: {error}"
+
+#: src/i18n.rs
+msgid "Something went wrong. Try again."
+msgstr "Κάτι πήγε στραβά. Δοκιμάστε ξανά."
+
+#: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Κάτι πήγε στραβά. Επανεκκινήστε το Anarlog για να δοκιμάσετε ξανά."
+
+#: src/i18n.rs
+msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
+msgstr "Κάτι πήγε στραβά. Αντιγράψτε τυχόν μη αποθηκευμένο κείμενο και μετά επανεκκινήστε το Anarlog."
+
+#: src/i18n.rs
+msgid "Something was changed or deleted in the meantime. Check it, then try again."
+msgstr "Στο μεταξύ κάτι άλλαξε ή διαγράφηκε. Ελέγξτε το και δοκιμάστε ξανά."
+
+#: src/i18n.rs
+msgid "Your disk is full. Free up some space, then try again."
+msgstr "Ο δίσκος σας είναι γεμάτος. Ελευθερώστε χώρο και δοκιμάστε ξανά."
+
+#: src/i18n.rs
+msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
+msgstr "Το Anarlog δεν μπορεί να χρησιμοποιήσει τον φάκελο δεδομένων του. Ελέγξτε τα δικαιώματα του φακέλου και δοκιμάστε ξανά."
+
+#: src/workspace/open_note/versions.rs
+msgid "This version of Anarlog can't read it. Updating Anarlog may help."
+msgstr "Αυτή η έκδοση του Anarlog δεν μπορεί να τη διαβάσει. Η ενημέρωση του Anarlog μπορεί να βοηθήσει."
+
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "Αυτή η σημείωση δεν έχει φάκελο σε αυτή τη συσκευή."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "Ό,τι πληκτρολογήσατε δεν έχει αποθηκευτεί ακόμα. Αντιγράψτε το προτού κλείσετε το Anarlog."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Κάτι πήγε στραβά. Κλείστε και ανοίξτε ξανά αυτές τις λεπτομέρειες και μετά δοκιμάστε πάλι."
+
+#: src/workspace/open_note/memo.rs
+msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
+msgstr "Το πρότυπο υπάρχει στη σημείωσή σας, αλλά η σύνοψη ίσως να μην το χρησιμοποιήσει. Μπορείτε να το επιλέξετε ξανά στη σύνοψη."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "Δεν ήταν δυνατό το άνοιγμα των σημειώσεών σας: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "Ένα άλλο αντίγραφο του Anarlog χρησιμοποιεί τις σημειώσεις σας. Κλείστε το και ανοίξτε ξανά το Anarlog."
+
+#: src/workspace/open_note.rs
+msgid "Could not remove the summary: {error}"
+msgstr "Δεν ήταν δυνατή η αφαίρεση της σύνοψης: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not show the other version: {error}"
+msgstr "Δεν ήταν δυνατή η εμφάνιση της άλλης έκδοσης: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not resolve the conflict: {error}"
+msgstr "Δεν ήταν δυνατή η επίλυση της διένεξης: {error}"
+
+#: src/i18n.rs
+msgid "Document is read-only"
+msgstr "Το έγγραφο είναι μόνο για ανάγνωση"
+
+#: src/i18n.rs
+msgid "Finish composition before restoring."
+msgstr "Ολοκληρώστε την εισαγωγή χαρακτήρων πριν από την επαναφορά."
+
+#: src/i18n.rs
+msgid "The note changed while restoring. Try again."
+msgstr "Η σημείωση άλλαξε κατά την επαναφορά. Δοκιμάστε ξανά."
+
+#: src/i18n.rs
+msgid "The note is still loading."
+msgstr "Η σημείωση φορτώνεται ακόμη."
+
+#: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Δεν ήταν δυνατή η φόρτωση των πιο πρόσφατων στοιχείων της σημείωσης. Ανοίξτε ξανά αυτή τη σημείωση για να δοκιμάσετε πάλι."
 

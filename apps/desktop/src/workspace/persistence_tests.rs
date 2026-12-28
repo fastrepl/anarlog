@@ -745,7 +745,7 @@ fn note_folder_resolution_rejects_missing_directories_and_regular_files() {
             .receive()
             .await
             .unwrap_err();
-        assert!(error.to_string().contains("Note folder is unavailable"));
+        assert_eq!(error.to_string(), "This note has no folder on this device.");
         assert!(!path.exists());
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, "not a directory").unwrap();

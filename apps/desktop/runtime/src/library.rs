@@ -72,7 +72,11 @@ impl TagNames {
 }
 
 impl Services {
-    pub async fn session_tag_lines(&self, ids: &[&str]) -> Result<HashMap<String, Arc<str>>> {
+    pub async fn session_tag_lines(
+        &self,
+        ids: &[&str],
+        lossy: bool,
+    ) -> Result<HashMap<String, Arc<str>>> {
         if ids.len() > CACHE_ROWS as usize {
             return Err(ServiceError::Unsupported(
                 "Too many sessions for tag projection".into(),
@@ -81,7 +85,7 @@ impl Services {
         let locale = tag_locale(sys_locale::get_locale().as_deref());
         let collator =
             Collator::try_new(locale.into(), CollatorOptions::default()).map_err(failure)?;
-        let mut rows = sqlx::query_as::<_, (String, String)>(
+        let mut rows = sqlx::query_as::<_, (String, Vec<u8>)>(
             "SELECT st.session_id, substr(ltrim(t.name, ?2), 1, 4096)
              FROM session_tags st JOIN tags t ON t.id=st.tag_id AND t.deleted_at IS NULL
              WHERE st.session_id IN (SELECT value FROM json_each(?1)) AND st.deleted_at IS NULL",
@@ -91,6 +95,11 @@ impl Services {
         .fetch(self.db.pool());
         let mut tags: HashMap<String, TagNames> = HashMap::new();
         while let Some((session, name)) = rows.try_next().await.map_err(failure)? {
+            let name = match String::from_utf8(name) {
+                Ok(name) => name,
+                Err(error) if lossy => String::from_utf8_lossy(error.as_bytes()).into_owned(),
+                Err(error) => return Err(failure(error)),
+            };
             tags.entry(session).or_default().insert(&name, &collator);
         }
         Ok(tags
@@ -391,13 +400,15 @@ struct LibraryRow {
     has_event: i64,
     has_related_content: i64,
     meeting_kind: String,
-    note_body: String,
+    note_body: Vec<u8>,
     note_format: String,
 }
 
 impl LibraryRow {
     fn has_content(&self) -> bool {
-        self.has_related_content != 0 || has_note_body_content(&self.note_body, &self.note_format)
+        self.has_related_content != 0
+            || std::str::from_utf8(&self.note_body)
+                .map_or(true, |body| has_note_body_content(body, &self.note_format))
     }
 }
 
@@ -421,7 +432,7 @@ async fn read_rows(
     let mut tags = HashMap::new();
     for chunk in rows.chunks(CACHE_ROWS as usize) {
         let ids = chunk.iter().map(|row| row.id.as_str()).collect::<Vec<_>>();
-        tags.extend(services.session_tag_lines(&ids).await?);
+        tags.extend(services.session_tag_lines(&ids, true).await?);
     }
     let items = rows
         .into_iter()
@@ -838,7 +849,7 @@ async fn load_session(services: &Services, id: SessionId) -> Result<OpenSession>
             has_content,
             meeting_kind,
             tag_line: services
-                .session_tag_lines(&[&id.0])
+                .session_tag_lines(&[&id.0], false)
                 .await?
                 .remove(id.0.as_ref())
                 .unwrap_or_default(),

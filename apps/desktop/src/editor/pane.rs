@@ -54,7 +54,6 @@ use crate::{
 
 const REMOTELY_DELETED_MESSAGE: &str =
     "This document was removed remotely; local content retained.";
-const NOT_STORED_MESSAGE: &str = "Unsaved changes: This note is not stored yet. Draft retained.";
 const EXTERNAL_AVAILABLE_MESSAGE: &str = "A remote revision is available. Your draft and composition are retained; resolve before saving.";
 const WATCH_STOPPED_PREFIX: &str = "Document watch stopped:";
 const SYNC_PROJECTION_MAX_UNITS: usize = 4_096;
@@ -2305,9 +2304,13 @@ impl EditorPane {
                         self.enter(SyncState::SaveError {
                             external: existing_external,
                         });
-                        self.message = format!(
-                            "Unsaved changes: {error} Draft retained; retry or resolve the external revision."
-                        );
+                        self.message = if self.first_store == FirstStore::Missing {
+                            crate::i18n::unsaved_text_error(&error, cx)
+                        } else {
+                            format!(
+                                "Unsaved changes: {error} Draft retained; retry or resolve the external revision."
+                            )
+                        };
                     }
                 }
                 cx.emit(EditorEvent::SaveFailed {
@@ -2315,6 +2318,16 @@ impl EditorPane {
                     error,
                 });
             }
+        }
+    }
+
+    pub(crate) fn flush_error(&self, error: ServiceError, cx: &gpui::App) -> ServiceError {
+        if self.first_store == FirstStore::Missing
+            && !self.model.as_ref().is_some_and(|model| model.composing())
+        {
+            ServiceError::Failed(crate::i18n::unsaved_text_error(&error, cx).into())
+        } else {
+            error
         }
     }
 
@@ -5055,7 +5068,8 @@ impl EditorPane {
                                 .is_some_and(SaveJournal::reopen_conflict_for_retry) =>
                     {
                         this.enter(SyncState::SaveError { external: None });
-                        this.message = NOT_STORED_MESSAGE.into();
+                        this.message =
+                            crate::i18n::unsaved_text_error(&ServiceError::Conflict, cx);
                     }
                     Ok(DocumentWatchEvent::Absent { observed_seq }) => {
                         if this.init.document.is_unsaved()

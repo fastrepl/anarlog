@@ -1538,6 +1538,7 @@ impl FoldersView {
         query: &str,
         route: Option<&Route>,
         reveal: Option<&Arc<str>>,
+        focused: Option<(FocusHandle, gpui::ScrollHandle)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (Vec<AnyElement>, Option<usize>) {
@@ -1571,9 +1572,24 @@ impl FoldersView {
                     .clone()
             });
             element.relative().when_some(focus, |element, focus| {
-                element
-                    .track_focus(&focus)
-                    .children(self.revealed(&focus, &self.list_scroll, cx))
+                let element = element.track_focus(&focus);
+                if in_nav {
+                    return element.children(self.revealed(&focus, &self.list_scroll, cx));
+                }
+                let view = cx.entity_id();
+                element.children(
+                    focused
+                        .as_ref()
+                        .filter(|(focused, _)| *focused == focus)
+                        .map(|(_, scroll)| {
+                            div()
+                                .absolute()
+                                .inset(px(-1.))
+                                .child(list::scroll_into_view(scroll.clone(), move |cx| {
+                                    cx.notify(view)
+                                }))
+                        }),
+                )
             })
         };
         let focus_ring = |row: gpui::Stateful<gpui::Div>| {
@@ -1841,7 +1857,7 @@ impl FoldersView {
     pub fn render_nav(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = theme(window);
         let search = self.search.read(cx).buffer.text.clone();
-        let (rows, _) = self.render_outline(&search, None, None, window, cx);
+        let (rows, _) = self.render_outline(&search, None, None, None, window, cx);
         let focused = self.search.focus_handle(cx).is_focused(window);
         let composing = self.search.read(cx).buffer.marked.is_some();
         let new_folder = crate::i18n::t_resolved("New folder", cx);
