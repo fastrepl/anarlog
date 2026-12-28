@@ -237,6 +237,17 @@ pub fn is_rtl(locale: &str) -> bool {
     )
 }
 
+fn turkic_lowercase(text: &str) -> String {
+    text.replace('I', "ı").replace('İ', "i").to_lowercase()
+}
+
+pub fn label_folds(locale: &str) -> &'static [fn(&str) -> String] {
+    match resolve_display_locale(locale) {
+        "az" | "tr" => &[str::to_lowercase, turkic_lowercase],
+        _ => &[str::to_lowercase],
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LocaleState {
     locale: &'static str,

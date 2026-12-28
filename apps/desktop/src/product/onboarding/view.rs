@@ -110,6 +110,9 @@ pub struct OnboardingView {
     import_files_focus: FocusHandle,
     social_focus: [FocusHandle; 3],
     finish_focus: FocusHandle,
+    on_device_failures: usize,
+    switch_failures: usize,
+    finish_failures: usize,
     pub(crate) reveal: Option<FocusHandle>,
     scroll: ScrollHandle,
     _subscriptions: Vec<Subscription>,
@@ -155,6 +158,9 @@ impl OnboardingView {
             import_files_focus: cx.focus_handle(),
             social_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             finish_focus: cx.focus_handle().tab_stop(true),
+            on_device_failures: 0,
+            switch_failures: 0,
+            finish_failures: 0,
             reveal: None,
             scroll: ScrollHandle::new(),
             _subscriptions: Vec::new(),
@@ -444,6 +450,7 @@ impl OnboardingView {
                     Err(error) => {
                         tracing::warn!(%error, "on-device AI setup failed");
                         this.state.on_device = Some(OnDevice::Failed);
+                        this.on_device_failures += 1;
                     }
                 }
                 cx.notify();
@@ -935,6 +942,7 @@ impl OnboardingView {
                         );
                     }
                     this.state.switch_failed = true;
+                    this.switch_failures += 1;
                 }
                 cx.notify();
             });
@@ -1168,7 +1176,10 @@ impl OnboardingView {
                         crate::telemetry::track("onboarding_completed", &[]);
                         cx.emit(ProductEvent::OpenSession(session))
                     }
-                    _ => this.state.finish_failed = true,
+                    _ => {
+                        this.state.finish_failed = true;
+                        this.finish_failures += 1;
+                    }
                 }
                 cx.notify();
             });

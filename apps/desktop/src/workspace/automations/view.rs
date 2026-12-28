@@ -4,9 +4,9 @@ use chrono::{DateTime, Utc};
 use desktop_runtime::{CancellationToken, Reply, RuntimeHandle};
 use gpui::{
     AnyElement, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
-    Hsla, KeyDownEvent, MouseButton, Pixels, Point, Render, SharedString, Stateful, Subscription,
-    Transformation, Window, anchored, container_query, deferred, div, img, percentage, prelude::*,
-    px, rgb, svg,
+    Hsla, KeyDownEvent, MouseButton, Pixels, Point, Render, ScrollHandle, SharedString, Stateful,
+    Subscription, Transformation, Window, anchored, container_query, deferred, div, img,
+    percentage, prelude::*, px, rgb, svg,
 };
 
 use super::{
@@ -101,6 +101,7 @@ pub struct AutomationsView {
     filenames: HashMap<Arc<str>, (Entity<TextInput>, Subscription)>,
     sharing: Option<(Entity<ResourceShareDialog>, Subscription)>,
     shared_library: Entity<SharedLibrary>,
+    list_scroll: ScrollHandle,
     cancel: CancellationToken,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -131,11 +132,14 @@ impl AutomationsView {
             }
             cx.notify();
         });
+        search.focus_handle(cx).tab_stop(true);
+        let list_scroll = ScrollHandle::new();
         let shared_library = cx.new(|cx| {
             SharedLibrary::new(
                 runtime.clone(),
                 ResourceKind::Automation,
                 search.clone(),
+                list_scroll.clone(),
                 cx,
             )
         });
@@ -161,10 +165,39 @@ impl AutomationsView {
             filenames: HashMap::new(),
             sharing: None,
             shared_library,
+            list_scroll,
             cancel: CancellationToken::new(),
             focus: cx.focus_handle(),
             _subscriptions: vec![subscription, locale_subscription],
         }
+    }
+
+    pub(crate) fn tab(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let modifiers = event.keystroke.modifiers;
+        if event.keystroke.key != "tab"
+            || modifiers.control
+            || modifiers.alt
+            || modifiers.platform
+            || modifiers.function
+            || self.sharing.is_some()
+            || self.search.read(cx).buffer.marked.is_some()
+        {
+            return;
+        }
+        if modifiers.shift {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
+        }
+        self.shared_library
+            .update(cx, |library, cx| library.reveal_focused(window, cx));
+        cx.stop_propagation();
+        cx.notify();
     }
 
     fn share(
@@ -836,6 +869,7 @@ impl AutomationsView {
                     cx.stop_propagation();
                 }
             }))
+            .on_key_down(cx.listener(Self::tab))
             .size_full()
             .flex()
             .flex_col()
@@ -869,8 +903,11 @@ impl AutomationsView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .track_scroll(&self.list_scroll)
                     .child(list::list_rows().map(|view| {
-                        if items.is_empty() {
+                        if items.is_empty() && self.shared_library.read(cx).has_matches(cx) {
+                            view.child(self.shared_library.clone())
+                        } else if items.is_empty() {
                             view.child(list::empty_list(
                                 "ZapIcon",
                                 if searching {
@@ -1059,7 +1096,7 @@ impl AutomationsView {
 
     fn context_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event.keystroke.key.as_str() {
-            "tab" => {}
+            "tab" => cx.stop_propagation(),
             "escape" if !event.keystroke.modifiers.modified() => cx.stop_propagation(),
             _ => return,
         }

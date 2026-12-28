@@ -1,12 +1,16 @@
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use desktop_gpui::product::{
-    account,
+    account::{self, Account, User},
     cloud::{CloudConfig, CloudHost, CloudServices, SecretNames, auth::SecureStore},
+    sharing::SharingCloud,
 };
 use desktop_runtime::{Result, RuntimeHandle, SessionId};
 use futures::{future::BoxFuture, lock::Mutex};
+use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
 use zeroize::Zeroizing;
+
+use crate::Harness;
 
 #[derive(Clone, Default)]
 struct MemoryStore(Arc<Mutex<HashMap<String, Zeroizing<String>>>>);
@@ -98,4 +102,73 @@ pub fn signed_in(runtime: &RuntimeHandle, url: &str, user: &str) -> CloudService
         .await
     })
     .unwrap()
+}
+
+pub struct SharedResources {
+    account: &'static str,
+    cloud: CloudServices,
+    server: MockServer,
+    tokio: tokio::runtime::Runtime,
+}
+
+impl SharedResources {
+    pub fn serve(app: &Harness, titles: &[&str]) -> Self {
+        Self::serve_after(app, titles, Duration::ZERO)
+    }
+
+    pub fn serve_after(app: &Harness, titles: &[&str], delay: Duration) -> Self {
+        const ACCOUNT: &str = "7f1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b";
+        let rows = titles
+            .iter()
+            .map(|title| {
+                serde_json::json!({
+                    "access_kind": "guest",
+                    "share_id": format!("share-{title}"),
+                    "source_id": title,
+                    "resource_title": title,
+                    "owner_email": "maya@northwind.example",
+                    "payload": { "version": 1, "path": title, "notes": [] },
+                })
+            })
+            .collect::<Vec<_>>();
+        let tokio = tokio::runtime::Runtime::new().unwrap();
+        let server = tokio.block_on(MockServer::start());
+        tokio.block_on(
+            Mock::given(path("/rest/v1/rpc/list_shared_resources"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_json(rows)
+                        .set_delay(delay),
+                )
+                .mount(&server),
+        );
+        Self {
+            account: ACCOUNT,
+            cloud: signed_in(&app.runtime, &server.uri(), ACCOUNT),
+            server,
+            tokio,
+        }
+    }
+
+    pub fn requested(&self) -> bool {
+        let requests = self.tokio.block_on(self.server.received_requests());
+        !requests.unwrap().is_empty()
+    }
+
+    pub fn sign_in(&self, app: &Harness, signed_in: bool) {
+        app.app.update(|cx| {
+            cx.set_global(SharingCloud(self.cloud.clone()));
+            account::set(
+                Account {
+                    user: signed_in.then(|| User {
+                        id: self.account.into(),
+                        email: None,
+                        created_at: None,
+                    }),
+                    ..Account::default()
+                },
+                cx,
+            )
+        });
+    }
 }

@@ -920,6 +920,66 @@ fn the_folder_menu_has_new_ids_every_time_it_opens() {
 }
 
 #[test]
+fn home_folders_stay_in_the_tab_order_with_and_without_the_star_prompt() {
+    let app = Harness::start_with_star_prompt();
+    show_sidebar(&app);
+    let walk = |key: &'static str, stops: &[&str]| {
+        for stop in stops {
+            app.key_press(key);
+            let tree = app.tree();
+            assert_eq!(tree.focused().label(), *stop, "{key}\n{}", tree.outline());
+        }
+    };
+    let folders = [
+        "New folder",
+        "Clients",
+        "Folder actions",
+        "Hiring",
+        "Folder actions",
+        "Research",
+        "Folder actions",
+        "Open calendar",
+        "Timeline",
+    ];
+    let back = folders.iter().rev().skip(1).copied().collect::<Vec<_>>();
+
+    walk("tab", &["Star on GitHub", "Dismiss"]);
+    walk("tab", &folders);
+    app.key_press("tab");
+    walk("tab", &["Star on GitHub", "Dismiss"]);
+    walk("tab", &folders);
+    walk("shift-tab", &back);
+    walk("shift-tab", &["Dismiss", "Star on GitHub"]);
+    walk("tab", &["Dismiss"]);
+    app.key_press("space");
+    assert!(app.tree().try_find(Role::Button, "Dismiss").is_none());
+
+    walk("tab", &folders);
+    walk("shift-tab", &back);
+    walk("tab", &folders[1..]);
+    app.key_press("tab");
+    walk("tab", &folders[..2]);
+}
+
+#[test]
+fn the_star_prompt_stays_readable_beside_the_sidebar_in_a_narrow_window() {
+    let app = Harness::start_with_star_prompt();
+    show_sidebar(&app);
+    resize(&app, 500., 600.);
+    let tree = app.tree();
+    let card = tree.find(Role::Group, "Enjoying Anarlog?");
+    let bounds = card.raw().bounds().unwrap();
+    assert!(bounds.height() < 140., "{bounds:?}");
+    for name in ["Star on GitHub", "Dismiss"] {
+        let button = card.find(Role::Button, name).raw().bounds().unwrap();
+        assert!(
+            button.x0 >= bounds.x0 && button.x1 <= bounds.x1,
+            "{name} {button:?} in {bounds:?}"
+        );
+    }
+}
+
+#[test]
 fn closing_the_sidebar_from_the_keyboard_drops_its_folder_menu() {
     let app = Harness::start();
     show_sidebar(&app);
@@ -1051,47 +1111,9 @@ fn folders_are_filtered_and_opened_from_the_keyboard() {
 
 #[test]
 fn a_shared_folder_that_matches_is_never_reported_as_no_folders_found() {
-    use desktop_gpui::product::{
-        account::{self, Account, User},
-        sharing::SharingCloud,
-    };
-    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
-
-    const ACCOUNT: &str = "7f1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b";
     let app = Harness::start();
-    let tokio = tokio::runtime::Runtime::new().unwrap();
-    let server = tokio.block_on(MockServer::start());
-    tokio.block_on(
-        Mock::given(path("/rest/v1/rpc/list_shared_resources"))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_json(serde_json::json!([{
-                    "access_kind": "guest",
-                    "share_id": "share-vendor",
-                    "source_id": "Vendor 회의",
-                    "resource_title": "Vendor 회의",
-                    "owner_email": "maya@northwind.example",
-                    "payload": { "version": 1, "path": "Vendor 회의", "notes": [] },
-                }])),
-            )
-            .mount(&server),
-    );
-    let cloud = crate::cloud::signed_in(&app.runtime, &server.uri(), ACCOUNT);
-    let sign_in = |signed_in: bool| {
-        app.app.update(|cx| {
-            cx.set_global(SharingCloud(cloud.clone()));
-            account::set(
-                Account {
-                    user: signed_in.then(|| User {
-                        id: ACCOUNT.into(),
-                        email: None,
-                        created_at: None,
-                    }),
-                    ..Account::default()
-                },
-                cx,
-            )
-        });
-    };
+    let shared = crate::cloud::SharedResources::serve(&app, &["Vendor 회의"]);
+    let sign_in = |signed_in| shared.sign_in(&app, signed_in);
     let shows = |matched: bool| {
         let what = if matched {
             "the shared match"
@@ -1130,6 +1152,195 @@ fn a_shared_folder_that_matches_is_never_reported_as_no_folders_found() {
     shows(true);
     sign_in(false);
     shows(false);
+}
+
+#[test]
+fn shared_rows_are_opened_from_the_keyboard_on_every_page() {
+    let label = |title: &str| (Role::Button, format!("{title}, maya@northwind.example"));
+    for (route, empty) in [
+        (Route::Folders, "No folders found"),
+        (Route::Templates, "No templates found"),
+        (Route::Automations, "No automations found"),
+    ] {
+        let app = Harness::start();
+        let shared =
+            crate::cloud::SharedResources::serve(&app, &["Vendor 회의", "Hiring", "Vendor plan"]);
+        let focused = || {
+            let tree = app.tree();
+            (tree.focused().role(), tree.focused().label().to_owned())
+        };
+        let press = |key: &'static str| {
+            app.key_press(key);
+            focused()
+        };
+        let rows = || {
+            ["Vendor 회의", "Hiring", "Vendor plan"]
+                .into_iter()
+                .filter(|title| {
+                    let (role, label) = label(title);
+                    app.tree().try_find(role, &label).is_some()
+                })
+                .collect::<Vec<_>>()
+        };
+        let dialogs = || app.tree().root().items(Role::Dialog).len();
+        let claims_empty = || {
+            app.tree()
+                .all()
+                .iter()
+                .any(|node| node.label() == empty || node.value() == Some(empty))
+        };
+
+        app.open(route.clone());
+        shared.sign_in(&app, true);
+        app.until("the shared rows", |_| (rows().len() == 3).then_some(()));
+        assert!((0..4).any(|_| press("tab").0 == Role::TextInput));
+        app.keys(&["v", "e", "n", "d"]);
+        assert_eq!(rows(), ["Vendor 회의", "Vendor plan"]);
+        assert!(!claims_empty(), "{route:?} has a shared match");
+        assert_eq!(press("tab"), label("Vendor 회의"));
+        assert_eq!(press("tab"), label("Vendor plan"));
+        assert_eq!(press("shift-tab"), label("Vendor 회의"));
+        assert_eq!(press("tab"), label("Vendor plan"));
+
+        assert_eq!(press("enter"), (Role::Dialog, "Vendor plan".into()));
+        let covered = app.tree().find(Role::Button, &label("Vendor 회의").1).id;
+        app.press(covered);
+        assert_eq!(focused(), (Role::Dialog, "Vendor plan".into()));
+        for name in ["Cancel", "Add a copy", "Cancel"] {
+            assert_eq!(press("tab"), (Role::Button, name.into()));
+        }
+        assert_eq!(press("enter"), label("Vendor plan"));
+        assert_eq!(press("space"), (Role::Dialog, "Vendor plan".into()));
+        assert_eq!(press("escape"), label("Vendor plan"));
+        assert_eq!(dialogs(), 0);
+        assert_eq!(current_route(&app), route);
+
+        press("shift-tab");
+        press("shift-tab");
+        app.keys(&["x"]);
+        assert!(rows().is_empty());
+        assert!(claims_empty(), "nothing matches on {route:?}");
+        app.key_press("escape");
+
+        app.focus(app.tree().find(Role::Button, &label("Hiring").1).id);
+        shared.sign_in(&app, false);
+        app.settle();
+        assert!(rows().is_empty());
+        press("enter");
+        assert_eq!(dialogs(), 0);
+        assert_eq!(press("tab"), (Role::Button, "Go home".into()));
+
+        shared.sign_in(&app, true);
+        app.until("the shared rows again", |_| {
+            (rows().len() == 3).then_some(())
+        });
+        app.focus(app.tree().find(Role::Button, &label("Hiring").1).id);
+        press("enter");
+        shared.sign_in(&app, false);
+        app.settle();
+        assert_eq!(dialogs(), 0);
+        shared.sign_in(&app, true);
+        app.until("the shared rows after the dialog", |_| {
+            (rows().len() == 3).then_some(())
+        });
+        assert_eq!(dialogs(), 0, "a dialog closed by signing out stays closed");
+    }
+}
+
+#[test]
+fn signing_out_drops_shared_rows_that_are_still_loading() {
+    let app = Harness::start();
+    let shared = crate::cloud::SharedResources::serve_after(
+        &app,
+        &["Vendor 회의"],
+        std::time::Duration::from_secs(1),
+    );
+    app.open(Route::Folders);
+    shared.sign_in(&app, true);
+    assert!((0..500).any(|_| {
+        app.tick();
+        shared.requested()
+    }));
+    let answered = || {
+        app.tick();
+        let metrics = app.runtime.metrics();
+        metrics.completed >= metrics.accepted
+    };
+    assert!(!answered(), "the list is still loading");
+    shared.sign_in(&app, false);
+    assert!((0..500).any(|_| answered()));
+    app.settle();
+    let tree = app.tree();
+    assert!(
+        tree.try_find(Role::Button, "Vendor 회의, maya@northwind.example")
+            .is_none(),
+        "{}",
+        tree.outline()
+    );
+}
+
+#[test]
+fn a_shared_folder_is_copied_from_the_keyboard_and_focus_returns_to_its_row() {
+    let app = Harness::start();
+    let shared = crate::cloud::SharedResources::serve(&app, &["Vendor 회의"]);
+    app.open(Route::Folders);
+    shared.sign_in(&app, true);
+    let row = app.until("the shared row", |tree| {
+        tree.try_find(Role::Button, "Vendor 회의, maya@northwind.example")
+            .map(|row| row.id)
+    });
+    app.focus(row);
+    for key in ["enter", "tab", "tab", "enter"] {
+        app.key_press(key);
+    }
+    app.until("the copied folder", |tree| {
+        tree.find(Role::List, "Folders")
+            .try_find(Role::Button, "Vendor 회의")
+            .map(|_| ())
+    });
+    let tree = app.tree();
+    assert!(tree.root().items(Role::Dialog).is_empty());
+    assert_eq!(
+        tree.focused().label(),
+        "Vendor 회의, maya@northwind.example"
+    );
+}
+
+#[test]
+fn tabbing_through_a_long_shared_list_keeps_the_focused_row_in_view() {
+    let titles = (10..22).map(|i| format!("Vendor {i}")).collect::<Vec<_>>();
+    let labels = titles
+        .iter()
+        .map(|title| format!("{title}, maya@northwind.example"))
+        .collect::<Vec<_>>();
+    let titles = titles.iter().map(String::as_str).collect::<Vec<_>>();
+    for route in [Route::Folders, Route::Templates, Route::Automations] {
+        let app = Harness::start();
+        let shared = crate::cloud::SharedResources::serve(&app, &titles);
+        app.open(route.clone());
+        shared.sign_in(&app, true);
+        app.until("the shared rows", |tree| {
+            tree.try_find(Role::Button, labels.last().unwrap())
+                .map(|_| ())
+        });
+        resize(&app, 709., 500.);
+        app.focus(app.tree().root().items(Role::TextInput)[0].id);
+        app.keys(&["v", "e", "n", "d"]);
+        for label in &labels {
+            app.key_press("tab");
+            let tree = app.tree();
+            assert_eq!(tree.focused().label(), label, "{route:?}");
+            let bounds = tree.focused().raw().bounds().unwrap();
+            let search = tree.root().items(Role::TextInput)[0]
+                .raw()
+                .bounds()
+                .unwrap();
+            assert!(
+                bounds.y0 >= search.y1 && bounds.y1 <= 500.,
+                "{label} at {bounds:?} on {route:?}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -3339,6 +3550,277 @@ fn open_research_settings(app: &Harness) {
 }
 
 #[test]
+fn folder_settings_are_used_from_the_keyboard() {
+    let app = Harness::start();
+    let press = |keys: &[&'static str]| {
+        for key in keys {
+            app.key_press(key);
+        }
+        let tree = app.tree();
+        let node = tree.focused();
+        (node.role(), node.label().to_owned())
+    };
+    let stored = |sql: &'static str| {
+        let reply = app.runtime.submit(move |services| async move {
+            services
+                .executor
+                .execute(sql.into(), vec![])
+                .await
+                .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))
+        });
+        futures::executor::block_on(reply.unwrap().receive()).unwrap()
+    };
+    let context = || {
+        stored("SELECT instructions FROM folders WHERE id = 'f-research'")[0]["instructions"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let button = |label: &str| (Role::Button, label.to_owned());
+    let menu = (Role::Menu, "More".to_owned());
+    let route = Route::Folder("f-research".into());
+
+    app.open(route.clone());
+    assert_eq!(press(&["tab"]), button("Share"));
+    assert_eq!(press(&["tab"]), button("More"));
+    assert_eq!(press(&["tab"]).0, Role::MultilineTextInput);
+    let before = context();
+    app.keys(&["secondary-a", "a", "enter", "b"]);
+    assert_eq!(press(&["ctrl-tab"]).0, Role::MultilineTextInput);
+    app.compose(Some("\u{314e}"));
+    assert_eq!(
+        press(&["tab"]).0,
+        Role::MultilineTextInput,
+        "Tab belongs to the input method"
+    );
+    app.compose(None);
+    assert_eq!(context(), before);
+    assert_eq!(press(&["tab"]), button("Add file"));
+    app.until("the saved context", |_| {
+        (context() == "a\nb\u{314e}").then_some(())
+    });
+    assert_eq!(press(&["shift-tab"]).0, Role::MultilineTextInput);
+    press(&["tab"]);
+
+    let files = || {
+        stored(
+            "SELECT filename FROM folder_attachments WHERE folder_path = 'Research' AND deleted_at IS NULL",
+        )
+    };
+    let had = files().len();
+    assert_eq!(press(&["enter"]), button("Add file"));
+    assert_eq!(app.platform.file_prompts.get(), 1);
+    assert_eq!(files().len(), had, "a cancelled dialog adds nothing");
+    let picked = tempfile::tempdir().unwrap();
+    let file = picked.path().join("keyboard-brief.md");
+    std::fs::write(&file, "synthetic").unwrap();
+    *app.platform.picked_files.borrow_mut() = Some(vec![file]);
+    assert_eq!(press(&["space"]), button("Add file"));
+    assert_eq!(app.platform.file_prompts.get(), 2);
+    app.until("the added file", |_| {
+        let files = files();
+        (files.len() == had + 1
+            && files
+                .iter()
+                .any(|file| file["filename"] == "keyboard-brief.md"))
+        .then_some(())
+    });
+
+    assert_eq!(press(&["shift-tab", "shift-tab"]), button("More"));
+    assert_eq!(press(&["enter"]), menu);
+    assert_eq!(press(&["enter"]), menu, "nothing is preselected");
+    assert_eq!(press(&["down"]), (Role::MenuItem, "New note".into()));
+    assert_eq!(press(&["down"]), (Role::MenuItem, "Delete".into()));
+    assert_eq!(press(&["down"]), (Role::MenuItem, "New note".into()));
+    assert_eq!(press(&["escape"]), button("More"));
+    assert!(app.tree().try_find(Role::Menu, "More").is_none());
+    assert_eq!(current_route(&app), route);
+    assert_eq!(press(&["space", "shift-tab"]), button("Share"));
+    assert!(app.tree().try_find(Role::Menu, "More").is_none());
+
+    press(&["tab"]);
+    let mut announced = std::collections::HashSet::new();
+    for cancel in [&["escape"][..], &["tab", "enter"]] {
+        assert_eq!(press(&["enter"]), menu);
+        let opened = app.tree().focus;
+        assert_eq!(press(&["up"]), (Role::MenuItem, "Delete".into()));
+        for id in [opened, app.tree().focus] {
+            assert!(
+                announced.insert(id),
+                "Orca stays silent on a menu that returns under its old ID"
+            );
+        }
+        assert_eq!(
+            press(&["enter", "enter", "space"]),
+            (Role::Dialog, "Delete folder".into()),
+            "opening it chooses nothing"
+        );
+        assert_eq!(press(cancel), button("More"));
+        assert!(app.tree().root().items(Role::Dialog).is_empty());
+        assert_eq!(current_route(&app), route);
+    }
+    assert_eq!(
+        stored("SELECT id FROM folders WHERE id = 'f-research' AND deleted_at IS NULL").len(),
+        1
+    );
+
+    assert_eq!(press(&["enter"]), menu);
+    press(&["down", "enter"]);
+    assert!(matches!(current_route(&app), Route::Session(_)));
+}
+
+#[test]
+fn an_abandoned_folder_composition_neither_blocks_tab_nor_loses_text() {
+    let app = Harness::start();
+    let press = |keys: &[&'static str]| {
+        for key in keys {
+            app.key_press(key);
+        }
+        let tree = app.tree();
+        (tree.focused().role(), tree.focused().label().to_owned())
+    };
+    let context = || {
+        let tree = app.tree();
+        let field = tree
+            .root()
+            .items(Role::MultilineTextInput)
+            .into_iter()
+            .find(|field| field.raw().placeholder() == Some("Add context for this folder"))
+            .unwrap();
+        (
+            center(field.raw().bounds().unwrap()),
+            field.value().unwrap_or_default().to_owned(),
+        )
+    };
+    let click = |role, label: &str| {
+        app.click(center(app.tree().find(role, label).raw().bounds().unwrap()));
+    };
+    let button = |label: &str| (Role::Button, label.to_owned());
+
+    app.open(Route::Folders);
+    open_research_settings(&app);
+    app.click(context().0);
+    app.keys(&["secondary-a", "a"]);
+    let mut text = "a".to_owned();
+    for away in ["Share", "More", "Add file", "Research"] {
+        app.click(context().0);
+        app.keys(&["secondary-a", "right"]);
+        app.compose(Some("\u{314e}"));
+        text.push('\u{314e}');
+        click(Role::Button, away);
+        if matches!(away, "Share" | "More") {
+            app.key_press("escape");
+        }
+        assert_eq!(context().1, text, "{away}");
+        for (from, key, to) in [
+            ("Share", "tab", button("More")),
+            ("More", "shift-tab", button("Share")),
+            (
+                "Add file",
+                "shift-tab",
+                (Role::MultilineTextInput, String::new()),
+            ),
+        ] {
+            app.focus(app.tree().find(Role::Button, from).id);
+            assert_eq!(press(&[key]), to, "{away}");
+        }
+        app.keys(&["secondary-a", "right", "b", "left", "right", "backspace"]);
+        assert_eq!(context().1, text, "editing keys work after {away}");
+        app.compose(Some("\u{314f}"));
+        text.push('\u{314f}');
+        assert_eq!(context().1, text, "the next composition keeps {away}'s");
+        app.compose(None);
+        press(&["tab"]);
+    }
+
+    click(Role::TextInput, "Search folders...");
+    app.compose(Some("r"));
+    click(Role::Button, "Add file");
+    assert_eq!(press(&["shift-tab"]).0, Role::MultilineTextInput);
+    assert_eq!(press(&["shift-tab"]), button("More"));
+}
+
+#[test]
+fn folder_context_is_saved_only_when_left_and_kept_when_saving_fails() {
+    let app = Harness::start();
+    let run = |sql: &'static str| {
+        let reply = app.runtime.submit(move |services| async move {
+            sqlx::raw_sql(sql)
+                .execute(services.db.pool())
+                .await
+                .map(|_| ())
+                .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))
+        });
+        futures::executor::block_on(reply.unwrap().receive()).unwrap();
+    };
+    let stored = || {
+        let reply = app.runtime.submit(|services| async move {
+            services
+                .executor
+                .execute(
+                    "SELECT instructions FROM folders WHERE id = 'f-research'".into(),
+                    vec![],
+                )
+                .await
+                .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))
+        });
+        let rows = futures::executor::block_on(reply.unwrap().receive()).unwrap();
+        rows[0]["instructions"].as_str().unwrap().to_owned()
+    };
+    app.open(Route::Folder("f-research".into()));
+    let before = stored();
+    app.keys(&["tab", "tab", "tab"]);
+    let field = app.tree().focus;
+    app.focus(app.tree().find(Role::Button, "Share").id);
+    app.set_value(field, "dictated");
+    app.keys(&["tab", "shift-tab"]);
+    assert_eq!(stored(), before, "Tab between other controls saves nothing");
+
+    run(
+        "CREATE TRIGGER refuse_context BEFORE UPDATE OF instructions ON folders
+         BEGIN SELECT RAISE(ABORT, 'refused'); END",
+    );
+    app.keys(&["tab", "tab", "tab"]);
+    assert_eq!(app.tree().focused().label(), "Add file");
+    let (release, held) = futures::channel::oneshot::channel::<()>();
+    let hold = app.runtime.submit(|_| async move {
+        held.await.ok();
+        Ok(())
+    });
+    app.keys(&["shift-tab", "a", "tab", "shift-tab", "b", "tab"]);
+    release.send(()).unwrap();
+    futures::executor::block_on(hold.unwrap().receive()).unwrap();
+    app.settle();
+    assert_eq!(stored(), before);
+    run("DROP TRIGGER refuse_context");
+    app.keys(&["shift-tab", "backspace"]);
+    app.open(Route::Home);
+    app.until("the context saved on leaving", |_| {
+        (stored() == "dictateda").then_some(())
+    });
+}
+
+#[test]
+fn tabbing_to_a_folder_setting_scrolls_it_into_view() {
+    let app = Harness::start();
+    app.open(Route::Folder("f-research".into()));
+    resize(&app, 820., 260.);
+    app.keys(&["tab", "tab"]);
+    for (key, role) in [
+        ("tab", Role::MultilineTextInput),
+        ("tab", Role::Button),
+        ("shift-tab", Role::MultilineTextInput),
+    ] {
+        app.key_press(key);
+        let tree = app.tree();
+        let bounds = tree.focused().raw().bounds().unwrap();
+        let header = tree.find(Role::Button, "More").raw().bounds().unwrap();
+        assert_eq!(tree.focused().role(), role);
+        assert!(bounds.y0 >= header.y1 && bounds.y1 <= 260., "{bounds:?}");
+    }
+}
+
+#[test]
 fn the_blank_folder_header_is_title_bar_space_and_leaves_rename_to_the_name() {
     let app = Harness::start();
     app.open(Route::Folders);
@@ -5141,6 +5623,198 @@ fn the_earlier_onboarding_steps_are_usable_from_the_keyboard() {
     tab(button("Skip for now"));
     assert_eq!(press("enter"), heading("Ready to go"));
     assert_eq!(press("shift-tab"), button("Mute"));
+}
+
+#[test]
+fn onboarding_reports_its_errors_and_the_actions_it_is_ignoring() {
+    use desktop_gpui::{
+        i18n,
+        product::onboarding::{OnDevice, OnboardingPreview, Permission, State, Step, TrialPhase},
+    };
+
+    let signed_in = State {
+        signed_in: true,
+        ..State::default()
+    };
+    let setup = "Couldn't set up on-device AI. Please try again.";
+    let switch = "Couldn't switch accounts. Please try again.";
+    let google = "Connect Google Calendar";
+    let outlook = "Connect Outlook";
+    let import = "Sign in to connect";
+    let choose = Some(TrialPhase::Choose { email: None });
+    type Labels = Vec<&'static str>;
+    let cases: Vec<(Step, State, Labels, Labels, Labels)> = vec![
+        (
+            Step::Login,
+            State {
+                on_device: Some(OnDevice::Failed),
+                switch_failed: true,
+                ..State::default()
+            },
+            vec![setup, switch],
+            vec![],
+            vec!["Get started", "Use on-device AI"],
+        ),
+        (
+            Step::Login,
+            State {
+                trial: choose.clone(),
+                switch_failed: true,
+                ..signed_in.clone()
+            },
+            vec![switch],
+            vec![],
+            vec!["Use work email"],
+        ),
+        (
+            Step::Login,
+            State {
+                trial: Some(TrialPhase::Failed),
+                ..signed_in.clone()
+            },
+            vec!["Could not start trial"],
+            vec![],
+            vec![],
+        ),
+        (
+            Step::Login,
+            State {
+                trial: Some(TrialPhase::Starting),
+                ..signed_in.clone()
+            },
+            vec![],
+            vec![],
+            vec![],
+        ),
+        (
+            Step::Login,
+            State {
+                signing_in: true,
+                ..State::default()
+            },
+            vec![],
+            vec!["Get started"],
+            vec![],
+        ),
+        (
+            Step::Calendar,
+            State {
+                calendar_opening: Some("google"),
+                ..signed_in.clone()
+            },
+            vec![],
+            vec![google, outlook],
+            vec![],
+        ),
+        (
+            Step::Calendar,
+            State {
+                signing_in: true,
+                ..State::default()
+            },
+            vec![],
+            vec![],
+            vec![google, outlook],
+        ),
+        (
+            Step::Calendar,
+            State {
+                troubleshooting: true,
+                pending: Some(Permission::Calendar),
+                ..signed_in.clone()
+            },
+            vec![],
+            vec!["Request"],
+            vec!["Open", "Back"],
+        ),
+        (
+            Step::Imports,
+            State {
+                signing_in: true,
+                importing: true,
+                ..State::default()
+            },
+            vec![],
+            vec![import, "Use files"],
+            vec!["More import options", "Skip for now"],
+        ),
+        (
+            Step::Imports,
+            State::default(),
+            vec![],
+            vec![],
+            vec![import, "Use files"],
+        ),
+        (
+            Step::Final,
+            State {
+                finish_failed: true,
+                ..State::default()
+            },
+            vec!["Couldn't open Anarlog. Please try again."],
+            vec![],
+            vec!["Open Anarlog"],
+        ),
+        (
+            Step::Final,
+            State {
+                finishing: true,
+                ..State::default()
+            },
+            vec![],
+            vec!["Open Anarlog"],
+            vec![],
+        ),
+    ];
+
+    let locale = "ko";
+    let app = Harness::start();
+    pin_language(&app, locale);
+    for (step, state, errors, ignored, available) in &cases {
+        app.app.update(|cx| {
+            cx.set_global(OnboardingPreview {
+                step: Some(*step),
+                state: state.clone(),
+            })
+        });
+        app.open(Route::Onboarding);
+        let press = |label: &'static str| {
+            if let Some(button) = app
+                .tree()
+                .try_find(Role::Button, i18n::t_static(locale, label))
+            {
+                app.press(button.id);
+                app.settle();
+            }
+        };
+        if state.troubleshooting {
+            press("Having trouble?");
+        }
+        if *step == Step::Imports {
+            press("More import options");
+        }
+        let tree = app.tree();
+        let alerts = tree.root().items(Role::Alert);
+        assert_eq!(
+            alerts.iter().map(|alert| alert.label()).collect::<Vec<_>>(),
+            errors
+                .iter()
+                .map(|error| i18n::t_static(locale, error))
+                .collect::<Vec<_>>(),
+            "{step:?}"
+        );
+        for alert in alerts {
+            assert_eq!(alert.raw().live(), Some(gpui::accesskit::Live::Assertive));
+            assert_eq!(alert.effective_language(), Some(locale));
+        }
+        for (labels, disabled) in [(ignored, true), (available, false)] {
+            for label in labels {
+                let button = tree.find(Role::Button, i18n::t_static(locale, label));
+                assert_eq!(button.disabled(), disabled, "{step:?} {label}");
+                assert_eq!(button.effective_language(), Some(locale), "{label}");
+            }
+        }
+    }
 }
 
 #[test]

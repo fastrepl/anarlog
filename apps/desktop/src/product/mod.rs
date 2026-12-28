@@ -3,7 +3,7 @@ mod account_view;
 pub mod assets;
 pub mod catalog_remote;
 pub mod cloud;
-mod controls;
+pub(crate) mod controls;
 pub mod crm;
 pub(crate) mod dictation_shortcut;
 mod insights;
@@ -102,6 +102,7 @@ pub struct ProductPane {
     _search_subscription: Subscription,
     _shortcut_search_subscriptions: [Subscription; 2],
     _download_subscriptions: Vec<Subscription>,
+    onboarding_subscription: Option<Subscription>,
     service_subscription: Option<Subscription>,
     settings_subscription: Option<Subscription>,
     plan_subscription: Option<Subscription>,
@@ -248,6 +249,7 @@ impl ProductPane {
             _search_subscription: subscription,
             _shortcut_search_subscriptions: shortcut_search_subscriptions,
             _download_subscriptions: download_subscriptions,
+            onboarding_subscription: None,
             service_subscription: None,
             settings_subscription: None,
             plan_subscription: None,
@@ -334,7 +336,7 @@ impl ProductPane {
                         cx,
                     )
                 });
-                self.service_subscription =
+                self.onboarding_subscription =
                     Some(cx.subscribe(&view, |_, _, event: &ProductEvent, cx| {
                         cx.emit(event.clone())
                     }));

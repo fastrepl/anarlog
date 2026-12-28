@@ -380,7 +380,7 @@ const SEARCH_FILTER: &str =
 #[derive(sqlx::FromRow)]
 struct LibraryRow {
     id: String,
-    title: String,
+    title: Vec<u8>,
     created_at: String,
     updated_at: String,
     folder_path: String,
@@ -430,7 +430,7 @@ async fn read_rows(
             SessionSummary {
                 tag_line: tags.remove(&row.id).unwrap_or_default(),
                 id: row.id.into(),
-                title: row.title.into(),
+                title: String::from_utf8_lossy(&row.title).into(),
                 updated_at: row.updated_at.into(),
                 created_at: row.created_at.into(),
                 folder_path: row.folder_path.into(),
