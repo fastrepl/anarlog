@@ -7560,11 +7560,6 @@ mod tests {
             cx.executor().advance_clock(Duration::from_secs(1));
             cx.read(|cx| fixture.main_memo.read(cx).is_watch_stopped_message())
         });
-        for _ in 0..50 {
-            cx.executor().advance_clock(Duration::from_secs(1));
-            cx.run_until_parked();
-            run_sql(&fixture.runtime, "SELECT 1".into());
-        }
         let body = json!({"type": "doc", "content": [
             {"type": "paragraph", "content": [{"type": "text", "text": "Written meanwhile"}]}
         ]});
@@ -7582,6 +7577,7 @@ mod tests {
         wait_until(cx, |cx| shown(&fixture, cx).0 == Route::Home);
         move_to(&fixture, Route::Session(fixture.session_id.clone()), cx);
         wait_until(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_secs(1));
             cx.read(|cx| {
                 let memo = fixture.main_memo.read(cx);
                 !memo.is_watch_stopped_message()

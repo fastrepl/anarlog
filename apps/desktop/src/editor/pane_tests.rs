@@ -1,4 +1,4 @@
-use std::{cell::RefCell, path::PathBuf, rc::Rc, time::Duration};
+use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 
 use desktop_runtime::{
     DocumentSnapshot, OpenSession, Profile, RuntimeHandle, ServiceError, SessionId,
@@ -5375,6 +5375,7 @@ type WatchResults =
 fn unreadable_watch(
     fixture: &Fixture,
     editor: &Entity<EditorPane>,
+    resume: &Arc<tokio::sync::Notify>,
     cx: &mut VisualTestContext,
 ) -> WatchResults {
     interrupt_reads(fixture);
@@ -5384,7 +5385,7 @@ fn unreadable_watch(
             fixture._runtime.clone(),
             editor.read_with(cx, |editor, _| editor.init.document.id.clone()),
             Default::default(),
-            Default::default(),
+            resume.clone(),
             cx.background_executor.clone(),
             sender,
         ))
@@ -5399,26 +5400,7 @@ fn finish_reads(fixture: &Fixture, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-#[gpui::test]
-fn updates_are_said_to_stop_after_retries_at_one_two_and_four_seconds(cx: &mut TestAppContext) {
-    let (fixture, editor, cx) = followed_note(cx);
-    let mut results = unreadable_watch(&fixture, &editor, cx);
-    for delay in [1, 2, 4] {
-        assert!(results.try_recv().is_err());
-        cx.executor().advance_clock(Duration::from_secs(delay));
-        finish_reads(&fixture, cx);
-    }
-    assert!(results.try_recv().unwrap().is_err());
-
-    cx.executor().advance_clock(Duration::from_secs(3600));
-    finish_reads(&fixture, cx);
-    assert!(results.try_recv().is_err());
-}
-
-#[gpui::test]
-fn updates_are_said_to_stop_after_eight_seconds_when_a_retry_hangs(cx: &mut TestAppContext) {
-    let (fixture, editor, cx) = followed_note(cx);
-    let mut results = unreadable_watch(&fixture, &editor, cx);
+fn hold_reads(fixture: &Fixture) -> impl FnOnce() + use<> {
     let (release, held) = futures::channel::oneshot::channel::<()>();
     let hold = fixture
         ._runtime
@@ -5427,26 +5409,83 @@ fn updates_are_said_to_stop_after_eight_seconds_when_a_retry_hangs(cx: &mut Test
             Ok(())
         })
         .unwrap();
-    for _ in 0..7 {
-        cx.executor().advance_clock(Duration::from_secs(1));
-        cx.run_until_parked();
-        assert!(results.try_recv().is_err());
+    move || {
+        release.send(()).unwrap();
+        block_on(hold.receive()).unwrap();
     }
-    cx.executor().advance_clock(Duration::from_secs(1));
+}
+
+fn pass_seconds(cx: &mut VisualTestContext, seconds: u64) {
+    cx.executor().advance_clock(Duration::from_secs(seconds));
     cx.run_until_parked();
+}
+
+#[gpui::test]
+fn updates_are_said_to_stop_after_retries_at_one_two_and_four_seconds(cx: &mut TestAppContext) {
+    let (fixture, editor, cx) = followed_note(cx);
+    let saved_before = Arc::new(tokio::sync::Notify::new());
+    saved_before.notify_one();
+    let mut results = unreadable_watch(&fixture, &editor, &saved_before, cx);
+    saved_before.notify_one();
+    for delay in [1, 2, 4] {
+        assert!(results.try_recv().is_err());
+        pass_seconds(cx, delay);
+        finish_reads(&fixture, cx);
+    }
     assert!(results.try_recv().unwrap().is_err());
 
-    release.send(()).unwrap();
-    block_on(hold.receive()).unwrap();
-    run_sql(&fixture, RESTORE_NOTES.into());
-    let mut read = None;
-    wait_until(cx.executor(), "the note to be read again", || {
-        cx.executor().advance_clock(Duration::from_secs(1));
-        cx.run_until_parked();
-        read = results.try_recv().ok();
-        read.is_some()
-    });
-    assert!(read.unwrap().is_ok());
+    pass_seconds(cx, 3600);
+    finish_reads(&fixture, cx);
+    assert!(results.try_recv().is_err());
+}
+
+#[gpui::test]
+fn a_note_saved_during_the_last_retry_is_read_once_more(cx: &mut TestAppContext) {
+    let (fixture, editor, cx) = followed_note(cx);
+    let saved = Arc::default();
+    let mut results = unreadable_watch(&fixture, &editor, &saved, cx);
+    for delay in [1, 2] {
+        pass_seconds(cx, delay);
+        finish_reads(&fixture, cx);
+    }
+    let release = hold_reads(&fixture);
+    pass_seconds(cx, 4);
+    saved.notify_one();
+    release();
+    finish_reads(&fixture, cx);
+    assert!(results.try_recv().unwrap().is_err());
+    finish_reads(&fixture, cx);
+    assert!(results.try_recv().unwrap().is_err());
+
+    pass_seconds(cx, 3600);
+    finish_reads(&fixture, cx);
+    assert!(results.try_recv().is_err());
+}
+
+#[gpui::test]
+fn updates_are_said_to_stop_after_eight_seconds_when_a_retry_hangs(cx: &mut TestAppContext) {
+    for hangs_until in [7, 9] {
+        let (fixture, editor, cx) = followed_note(cx);
+        let mut results = unreadable_watch(&fixture, &editor, &Arc::default(), cx);
+        pass_seconds(cx, 1);
+        finish_reads(&fixture, cx);
+        let mut release = Some(hold_reads(&fixture));
+        for second in 2..=9 {
+            pass_seconds(cx, 1);
+            if second == hangs_until {
+                release.take().unwrap()();
+                finish_reads(&fixture, cx);
+            }
+            let said = results.try_recv();
+            assert_eq!(said.is_ok(), second == 8, "{hangs_until} {second}");
+            assert!(said.is_err() || said.unwrap().is_err());
+        }
+
+        run_sql(&fixture, RESTORE_NOTES.into());
+        pass_seconds(cx, 4);
+        finish_reads(&fixture, cx);
+        assert!(results.try_recv().unwrap().is_ok(), "{hangs_until}");
+    }
 }
 
 #[gpui::test]
@@ -5458,11 +5497,9 @@ fn unsaved_text_stays_the_warning_when_updates_also_stop(cx: &mut TestAppContext
         editor.read_with(cx, |editor, _| editor.has_failed_save())
     });
     let unsaved = notice(&editor, cx);
-    for _ in 0..20 {
-        cx.executor().advance_clock(Duration::from_secs(1));
-        frame(cx);
-        finish_reads(&fixture, cx);
-    }
+    editor.update_in(cx, |editor, window, cx| {
+        editor.handle_watch_result(Err("unreadable".into()), window, cx)
+    });
     assert_eq!(notice(&editor, cx), unsaved);
 }
 

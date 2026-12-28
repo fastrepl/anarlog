@@ -4,7 +4,7 @@ use desktop_runtime::{
     CancellationToken, DocumentId, DocumentSnapshot, DocumentWatch, DocumentWatchEvent,
     RuntimeHandle, ServiceError,
 };
-use futures::{SinkExt, channel::mpsc, future::OptionFuture};
+use futures::{FutureExt, SinkExt, channel::mpsc, future::OptionFuture};
 use gpui::{BackgroundExecutor, Task};
 use tokio::sync::Notify;
 
@@ -84,6 +84,7 @@ pub(super) async fn watch(
     let mut delays = WATCH_RETRY_DELAYS.iter();
     let mut unreported = None;
     loop {
+        let _ = resume.notified().now_or_never();
         let mut read = false;
         let Err(error) = follow(
             &runtime,
@@ -106,11 +107,14 @@ pub(super) async fn watch(
             unreported = Some((executor.timer(WATCH_NOTICE_DELAY), error.clone()));
         }
         if let Some(delay) = delays.next().filter(|_| retryable) {
-            tokio::select! {
-                biased;
-                _ = cancel.cancelled() => return,
-                _ = executor.timer(*delay) => continue,
+            let timer = executor.timer(*delay);
+            if report_overdue(timer, &cancel, &mut unreported, &mut sender)
+                .await
+                .is_none()
+            {
+                return;
             }
+            continue;
         }
         tokio::select! {
             biased;
@@ -139,23 +143,10 @@ async fn follow(
             .receive()
             .await
     };
-    tokio::pin!(opening);
-    let watch = loop {
-        let overdue = OptionFuture::from(unreported.as_mut().map(|(notice, _)| notice));
-        tokio::select! {
-            biased;
-            _ = cancel.cancelled() => return Ok(()),
-            watch = &mut opening => break watch?,
-            Some(()) = overdue => {}
-        }
-        if let Some((_, error)) = unreported.take() {
-            tokio::select! {
-                biased;
-                _ = cancel.cancelled() => return Ok(()),
-                sent = sender.send(Err(error)) => if sent.is_err() { return Ok(()); },
-            }
-        }
+    let Some(watch) = report_overdue(opening, cancel, unreported, sender).await else {
+        return Ok(());
     };
+    let watch = watch?;
     let mut watch = DocumentWatch(watch);
     let result = loop {
         let snapshot = watch.snapshot_and_update();
@@ -185,4 +176,29 @@ async fn follow(
     };
     let unsubscribed = watch.unsubscribe().await;
     result.and(unsubscribed)
+}
+
+async fn report_overdue<T>(
+    work: impl Future<Output = T>,
+    cancel: &CancellationToken,
+    unreported: &mut Option<(Task<()>, String)>,
+    sender: &mut mpsc::Sender<Result<DocumentWatchEvent, String>>,
+) -> Option<T> {
+    tokio::pin!(work);
+    loop {
+        let overdue = OptionFuture::from(unreported.as_mut().map(|(notice, _)| notice));
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return None,
+            done = &mut work => return Some(done),
+            Some(()) = overdue => {}
+        }
+        if let Some((_, error)) = unreported.take() {
+            tokio::select! {
+                biased;
+                _ = cancel.cancelled() => return None,
+                sent = sender.send(Err(error)) => if sent.is_err() { return None; },
+            }
+        }
+    }
 }
