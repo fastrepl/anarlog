@@ -8140,6 +8140,69 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_quit_refused_by_an_unsaved_title_hides_the_storage_error(cx: &mut gpui::TestAppContext) {
+        for (detached, locale, not_saved, changed) in [
+            (
+                false,
+                "en",
+                "Quit paused: What you typed isn't saved yet. Copy it before you close Anarlog.",
+                "Quit paused: The record changed or was removed. Reload before saving.",
+            ),
+            (
+                true,
+                "ko",
+                "종료를 중단했어요: 입력한 내용이 아직 저장되지 않았어요. Anarlog를 닫기 전에 복사해 두세요.",
+                "종료를 중단했어요: 항목이 변경되었거나 삭제되었어요. 저장하기 전에 다시 불러오세요.",
+            ),
+        ] {
+            let fixture = open_app_with_detached_note(cx);
+            cx.update(|cx| cx.set_global(crate::i18n::LocaleState::new(locale)));
+            let note = if detached {
+                detached_note(&fixture, cx)
+            } else {
+                cx.read(|cx| {
+                    let app = fixture.app_entity.read(cx);
+                    app.workspace.read(cx).note().clone()
+                })
+            };
+            run_sql(
+                &fixture.runtime,
+                "CREATE TRIGGER refuse_title BEFORE UPDATE OF title ON sessions
+                 BEGIN SELECT RAISE(ABORT, 'no such column'); END"
+                    .into(),
+            );
+            cx.update(|cx| {
+                note.update(cx, |note, cx| {
+                    note.edit_title_draft("Kept draft".into(), cx)
+                })
+            });
+            let showing = |text: &str, cx: &mut gpui::TestAppContext| {
+                cx.read(|cx| crate::application::toasts::is_showing(text, cx))
+            };
+            assert!(!quit_outcome(&fixture, cx), "{locale}");
+            assert!(showing(not_saved, cx), "{locale}");
+            assert!(cx.read(|cx| note.read(cx).has_unsaved_title(cx)));
+            run_sql(&fixture.runtime, "DROP TRIGGER refuse_title".into());
+            change_title_elsewhere(&fixture, "Renamed elsewhere");
+            assert!(!quit_outcome(&fixture, cx), "{locale}");
+            assert!(showing(changed, cx), "{locale}");
+            change_title_elsewhere(&fixture, "Quit drain note");
+            assert!(quit_outcome(&fixture, cx), "{locale}");
+            let session_id = fixture.session_id.clone();
+            let profile = close(fixture, cx);
+            let (runtime, ready) =
+                desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+                    database: profile.path().join("library.sqlite"),
+                })
+                .unwrap();
+            futures::executor::block_on(ready.receive()).unwrap();
+            let stored = stored_title(&runtime, &session_id);
+            let _ = futures::executor::block_on(runtime.shutdown());
+            assert_eq!(stored, "Kept draft", "{locale}");
+        }
+    }
+
+    #[gpui::test]
     fn text_typed_while_a_new_note_cannot_be_stored_saves_once_it_is(
         cx: &mut gpui::TestAppContext,
     ) {
