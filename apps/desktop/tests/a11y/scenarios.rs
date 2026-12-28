@@ -818,6 +818,45 @@ fn folder_actions_are_chosen_from_the_keyboard_and_return_focus() {
 }
 
 #[test]
+fn the_folder_menu_has_new_ids_every_time_it_opens() {
+    let app = Harness::start();
+    let mut seen = std::collections::HashSet::new();
+    for route in [Route::Folders, Route::Home] {
+        app.open(route.clone());
+        if route == Route::Home {
+            show_sidebar(&app);
+        }
+        let actions = app
+            .tree()
+            .find(Role::List, "Folders")
+            .find(Role::Button, "Research")
+            .find(Role::Button, "Folder actions")
+            .id;
+        app.focus(actions);
+        for _ in 0..3 {
+            app.key_press("enter");
+            let tree = app.tree();
+            let menu = tree.find(Role::Menu, "Folder actions");
+            assert_eq!(tree.focus, menu.id);
+            for id in [
+                menu.id,
+                menu.find(Role::MenuItem, "Folder settings").id,
+                menu.find(Role::MenuItem, "Delete folder").id,
+            ] {
+                assert!(
+                    seen.insert(id),
+                    "Orca stays silent on a control that returns under its old ID"
+                );
+            }
+            app.key_press("down");
+            assert_eq!(app.tree().focused().label(), "Folder settings");
+            app.key_press("escape");
+            assert_eq!(app.tree().focus, actions);
+        }
+    }
+}
+
+#[test]
 fn closing_the_sidebar_from_the_keyboard_drops_its_folder_menu() {
     let app = Harness::start();
     show_sidebar(&app);
