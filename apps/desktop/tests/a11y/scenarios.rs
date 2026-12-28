@@ -1429,6 +1429,98 @@ fn tabbing_through_a_long_folder_list_keeps_the_focused_row_in_view() {
 }
 
 #[test]
+fn the_open_sidebar_scrolls_to_the_focused_folder_in_a_short_window() {
+    for (app, route, after) in [
+        (
+            Harness::start_with_star_prompt(),
+            Route::Home,
+            "Open calendar",
+        ),
+        (
+            Harness::start(),
+            Route::Folder("f-research".into()),
+            "Choose folder icon",
+        ),
+    ] {
+        app.open(route.clone());
+        show_sidebar(&app);
+        resize(&app, 709., 140.);
+        let folder = |name: &str| {
+            let tree = app.tree();
+            let list = tree.find(Role::List, "Folders");
+            let row = list.find(Role::Button, name).raw().bounds().unwrap();
+            (row, list.raw().bounds().unwrap())
+        };
+        let assert_focus_in_view = || {
+            let tree = app.tree();
+            let bounds = tree.focused().raw().bounds().unwrap();
+            let list = tree.find(Role::List, "Folders").raw().bounds().unwrap();
+            assert!(
+                bounds.y0 >= list.y0 && bounds.y1 <= list.y1,
+                "{} at {bounds:?} outside {list:?} on {route:?}",
+                tree.focused().label()
+            );
+        };
+        let step = |key: &'static str, label: &str| {
+            let before = app.tree();
+            app.key_press(key);
+            let tree = app.tree();
+            assert_eq!(tree.focused().label(), label, "{key} on {route:?}");
+            assert_focus_in_view();
+            let list = before.find(Role::List, "Folders").raw().bounds().unwrap();
+            let was = before
+                .all()
+                .into_iter()
+                .find(|node| node.id == tree.focus)
+                .and_then(|node| node.raw().bounds())
+                .unwrap();
+            if was.y0 >= list.y0 && was.y1 <= list.y1 {
+                assert_eq!(tree.focused().raw().bounds(), Some(was), "a visible stop");
+            }
+        };
+
+        app.focus(app.tree().find(Role::Button, "New folder").id);
+        for name in ["Clients", "Hiring", "Research"] {
+            step("tab", name);
+            step("tab", "Folder actions");
+        }
+        app.key_press("tab");
+        assert_eq!(app.tree().focused().label(), after);
+        app.wheel(center(folder("Clients").1), 1000.);
+        step("shift-tab", "Folder actions");
+
+        let actions = app.tree().focus;
+        app.key_press("enter");
+        app.tree().find(Role::MenuItem, "Delete folder");
+        let (_, list) = folder("Research");
+        app.wheel(
+            gpui::point(gpui::px(list.x0 as f32 + 20.), center(list).y),
+            1000.,
+        );
+        let (row, list) = folder("Research");
+        assert!(row.y0 >= list.y1, "{row:?} in {list:?}");
+        app.key_press("escape");
+        assert_eq!(app.tree().focus, actions);
+        assert_focus_in_view();
+
+        step("shift-tab", "Research");
+        for name in ["Hiring", "Clients"] {
+            step("shift-tab", "Folder actions");
+            step("shift-tab", name);
+        }
+
+        app.key_press("shift-tab");
+        app.wheel(center(folder("Clients").1), 1000.);
+        app.wheel(center(folder("Clients").1), -16.);
+        let (row, list) = folder("Clients");
+        assert!(row.y0 < list.y0 && row.y1 > list.y0, "{row:?} in {list:?}");
+        app.click(gpui::point(center(row).x, gpui::px(row.y1 as f32 - 6.)));
+        assert_eq!(app.tree().focused().label(), "Clients");
+        assert_eq!(folder("Clients").0, row, "a click does not move the list");
+    }
+}
+
+#[test]
 fn the_empty_sidebar_opens_on_request_and_creates_a_folder_without_leaving_home() {
     let app = Harness::start_with_fixtures(false);
     let tree = app.tree();
