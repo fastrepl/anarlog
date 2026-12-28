@@ -733,6 +733,7 @@ struct Replacement {
 #[derive(Clone, PartialEq, Eq)]
 struct Original {
     transcripts: Vec<String>,
+    words: u64,
     content: u64,
 }
 
@@ -921,22 +922,32 @@ async fn replace_transcript(
     Ok(replaced)
 }
 
-impl Original {
-    fn read(rows: &[anlg_db_app::BatchTranscriptRow]) -> Self {
-        use std::hash::{DefaultHasher, Hash, Hasher};
+fn content_hash(content: &impl std::hash::Hash) -> u64 {
+    use std::hash::Hasher;
 
-        let mut content = DefaultHasher::new();
-        for row in rows {
-            (
-                &row.words_json,
-                &row.speaker_hints_json,
-                &row.pending_delta_jsons,
-            )
-                .hash(&mut content);
-        }
+    let mut hasher = std::hash::DefaultHasher::new();
+    content.hash(&mut hasher);
+    hasher.finish()
+}
+
+impl Original {
+    fn read(previous: &[BatchRefinementSource], content: u64) -> Self {
+        let words: Vec<_> = previous
+            .iter()
+            .flat_map(|source| &source.words)
+            .map(|word| {
+                (
+                    word.text.as_deref().map(str::trim),
+                    word.start_ms.map(f64::to_bits),
+                    word.end_ms.map(f64::to_bits),
+                    word.channel.map(f64::to_bits),
+                )
+            })
+            .collect();
         Self {
-            transcripts: rows.iter().map(|row| row.id.clone()).collect(),
-            content: content.finish(),
+            transcripts: previous.iter().map(|source| source.id.clone()).collect(),
+            words: content_hash(&words),
+            content,
         }
     }
 }
@@ -963,13 +974,17 @@ async fn save_whole_session(
     let rows = anlg_db_app::load_session_batch_transcripts(&mut transaction, &session)
         .await
         .map_err(failure)?;
-    let original = Original::read(&rows);
-    if let Names::CarryAndLoseUnmatched(confirmed) = &names
-        && confirmed.transcripts != original.transcripts
-    {
-        transaction.rollback().await.map_err(failure)?;
-        return Ok(Some(Replaced::OriginalChanged));
-    }
+    let content: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            (
+                &row.words_json,
+                &row.speaker_hints_json,
+                &row.pending_delta_jsons,
+            )
+        })
+        .collect();
+    let content = content_hash(&content);
     let readable = rows.iter().all(names_readable);
     let previous: Vec<_> = rows
         .into_iter()
@@ -1000,6 +1015,13 @@ async fn save_whole_session(
             }
         })
         .collect();
+    let original = Original::read(&previous, content);
+    if let Names::CarryAndLoseUnmatched(confirmed) = &names
+        && (&confirmed.transcripts, confirmed.words) != (&original.transcripts, original.words)
+    {
+        transaction.rollback().await.map_err(failure)?;
+        return Ok(Some(Replaced::OriginalChanged));
+    }
     let refined = anlg_transcript::refine_batch_transcript(BatchRefinementRequest {
         words: replacement.words.clone(),
         hints: replacement.hints.clone(),

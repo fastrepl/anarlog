@@ -227,7 +227,7 @@ mod tests {
     use crate::{
         meeting::{
             MeetingServices, capture::CaptureService, playback::Playback,
-            retention::session_directory, store::TranscriptStore, upload::*,
+            retention::session_directory, store::*, upload::*,
         },
         product::local::{data, export},
         test_support::block_until,
@@ -372,7 +372,7 @@ mod tests {
                 .map(|(index, (text, start, channel, _))| {
                     json!({
                         "id": format!("{id}{index}"), "text": format!(" {text}"), "channel": channel,
-                        "start_ms": start * 1000., "end_ms": start * 1000. + 400.,
+                        "start_ms": (start * 1000.) as i64, "end_ms": (start * 1000.) as i64 + 400,
                     })
                 })
                 .collect();
@@ -407,6 +407,47 @@ mod tests {
                 Uploads::global(cx).update(cx, |uploads, cx| {
                     uploads.retranscribe(&runtime, session, cx)
                 })
+            });
+        }
+
+        fn edit(&self, text: &str) {
+            let edited = TranscriptStore(self.runtime.clone()).edit_segment_text(
+                "old".into(),
+                vec!["old1".into()],
+                text.into(),
+                [("old1".into(), "hello".into())].into(),
+                None,
+            );
+            futures::executor::block_on(edited.unwrap().receive()).unwrap();
+        }
+
+        fn name(&self, person: &str, word: usize) {
+            let (_, _, channel, speaker) = ORIGINAL[word];
+            let named = TranscriptStore(self.runtime.clone()).assign(SpeakerAssignment {
+                transcript_id: "old".into(),
+                anchor: format!("old{word}"),
+                human_id: person.into(),
+                scope: SpeakerScope::All {
+                    channel: channel as i32,
+                    speaker_index: speaker.unwrap() as i32,
+                },
+            });
+            futures::executor::block_on(named.unwrap().receive()).unwrap();
+        }
+
+        fn replace_twice(&self) {
+            self.window.update_view(|_, _, cx| {
+                Uploads::global(cx).update(cx, |uploads, cx| {
+                    for _ in 0..2 {
+                        uploads.replace_original(&self.runtime, self.session.clone(), cx);
+                    }
+                })
+            });
+            block_until("the decision", || {
+                self.window.draw_tree();
+                !self
+                    .window
+                    .update_view(|_, _, cx| Uploads::global(cx).read(cx).running(&self.session))
             });
         }
 
@@ -696,6 +737,57 @@ mod tests {
         assert!(!recording.asks());
         assert!(!recording.saved());
         assert_eq!(recording.transcripts(), grown);
+        assert_eq!(recording.sent(), 1);
+        recording.close();
+    }
+
+    #[test]
+    fn replacing_never_overwrites_words_edited_while_the_question_is_open() {
+        for unnamed in [false, true] {
+            let recording = Recording::new(&[turn("ben", &["old3", "old4"])]);
+            recording.hears(without_ben);
+            recording.retranscribe();
+            block_until("the question", || recording.asks());
+
+            recording.edit("howdy");
+            if unnamed {
+                recording.sql(
+                    "UPDATE transcripts SET speaker_hints_json = json_remove(speaker_hints_json, '$[#-1]') WHERE id = 'old' AND ?",
+                    vec![json!(1)],
+                );
+            }
+            let edited = recording.transcripts();
+            recording.replace_twice();
+            assert_eq!(recording.transcripts(), edited);
+            assert!(!recording.asks());
+            assert_eq!(recording.sent(), 1);
+            recording.close();
+        }
+    }
+
+    #[test]
+    fn replacing_uses_names_changed_while_the_question_is_open() {
+        let recording = Recording::new(&[voice("ana", 0), voice("ben", 1)]);
+        recording.hears(without_ben);
+        recording.retranscribe();
+        block_until("the question", || recording.asks());
+
+        recording.edit("hello");
+        recording.name("ben", 1);
+        let renamed = recording.transcripts();
+        recording.replace_twice();
+        assert_eq!(recording.transcripts(), renamed);
+        assert!(recording.asks());
+
+        recording.replace_twice();
+        assert!(recording.saved());
+        assert_eq!(
+            recording.shown(),
+            lines(&[
+                ("You", "welcome"),
+                ("Ben Ortiz", "hello everyone lets start")
+            ])
+        );
         assert_eq!(recording.sent(), 1);
         recording.close();
     }
