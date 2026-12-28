@@ -457,33 +457,38 @@ impl NoteView {
             .versions
             .kept()
             .find(|conflict| !conflict.title)
-            .cloned()
-            .and_then(|conflict| {
-                match EditorPane::stored_document(conflict.value.clone(), &conflict.body_format) {
-                    Ok(document) => {
-                        let context = LaneContext {
-                            runtime: self.runtime.clone(),
-                        };
-                        let return_focus = cx.focus_handle();
-                        let preview = cx.new(|cx| match &memo {
-                            Some(memo) => EditorPane::preview_of(memo, document, window, cx),
-                            None => EditorPane::external(
-                                context,
-                                document,
-                                true,
-                                return_focus,
-                                window,
+            .cloned();
+        let body = body.and_then(|conflict| {
+            match EditorPane::stored_document(conflict.value.clone(), &conflict.body_format) {
+                Ok(document) => {
+                    let context = LaneContext {
+                        runtime: self.runtime.clone(),
+                    };
+                    let return_focus = cx.focus_handle();
+                    let preview = cx.new(|cx| match &memo {
+                        Some(memo) => EditorPane::preview_of(memo, document, window, cx),
+                        None => {
+                            EditorPane::external(context, document, true, return_focus, window, cx)
+                        }
+                    });
+                    Some((conflict, preview))
+                }
+                Err(_) => {
+                    self.report(crate::i18n::tf_resolved(
+                        "Could not show the other version: {error}",
+                        &[(
+                            "error",
+                            crate::i18n::t(
+                                "This version of Anarlog can't read it. Updating Anarlog may help.",
                                 cx,
                             ),
-                        });
-                        Some((conflict, preview))
-                    }
-                    Err(error) => {
-                        self.message = format!("Could not show the other version: {error}");
-                        None
-                    }
+                        )],
+                        cx,
+                    ));
+                    None
                 }
-            });
+            }
+        });
         if title.is_some() || body.is_some() {
             let focus = cx.focus_handle();
             self.versions.viewing = Some(Viewing {
@@ -565,6 +570,7 @@ impl NoteView {
                         session: shown.clone(),
                     });
             self.hold_title(cx);
+            self.clear_message();
             cx.notify();
             cx.spawn(async move |this, cx| {
                 let renamed = async { rename?.receive().await }.await;
@@ -595,7 +601,7 @@ impl NoteView {
                         Err(error) => Some(error),
                     };
                     if let Some(error) = error {
-                        this.message = format!("Could not resolve the conflict: {error}");
+                        this.report(conflict_not_resolved(&error, cx));
                     }
                     this.settle_named_refresh(cx);
                     cx.notify();
@@ -639,6 +645,7 @@ impl NoteView {
             return;
         };
         let generation = self.versions.begin(build_op);
+        self.clear_message();
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = action.await;
@@ -649,7 +656,7 @@ impl NoteView {
                 match result {
                     Ok(()) => done(&mut this.versions),
                     Err(error) => {
-                        this.message = format!("Could not resolve the conflict: {error}");
+                        this.report(conflict_not_resolved(&error, cx));
                     }
                 }
                 this.settle_named_refresh(cx);
@@ -1464,6 +1471,15 @@ fn resolve_all(runtime: &RuntimeHandle, session: SessionId) -> Result<Reply<()>>
             .map_err(failure)?;
         transaction.commit().await.map_err(failure)
     })
+}
+
+fn conflict_not_resolved(error: &ServiceError, cx: &gpui::App) -> (String, &'static str) {
+    let (reason, _) = crate::i18n::action_error(error, cx);
+    crate::i18n::tf_resolved(
+        "Could not resolve the conflict: {error}",
+        &[("error", &reason)],
+        cx,
+    )
 }
 
 fn resolve_one(runtime: &RuntimeHandle, conflict: Arc<str>) -> Result<Reply<()>> {

@@ -7519,6 +7519,74 @@ msgid "Could not update templates: {error}"
 msgstr "Tað bar ikki til at dagføra skabilónirnar: {error}"
 
 #: src/workspace/open_note.rs
+msgid "The note was changed or deleted, so the title wasn't saved. {restore} will replace what you typed with the saved title."
+msgstr "Notatið varð broytt ella strikað, og tí varð heitið ikki goymt. \"{restore}\" setir goymda heitið í staðin fyri tað, tú hevur skrivað."
+
+#: src/workspace/open_note.rs
+msgid "Couldn't load the saved title. {restore} will replace what you typed with the saved title."
+msgstr "Tað bar ikki til at heinta goymda heitið. \"{restore}\" setir goymda heitið í staðin fyri tað, tú hevur skrivað."
+
+#: src/workspace/open_note.rs
+msgid "Title not saved: {error}"
+msgstr "Heitið er ikki goymt: {error}"
+
+#: src/i18n.rs
+msgid "Something went wrong. Try again."
+msgstr "Okkurt gekk galið. Royn aftur."
+
+#: src/i18n.rs
+msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
+msgstr "Okkurt gekk galið. Avrita tekst, sum ikki er goymdur, og byrja síðani Anarlog av nýggjum."
+
+#: src/i18n.rs
+msgid "Something was changed or deleted in the meantime. Check it, then try again."
+msgstr "Okkurt varð broytt ella strikað í millumtíðini. Kanna tað, og royn aftur."
+
+#: src/i18n.rs
+msgid "Your disk is full. Free up some space, then try again."
+msgstr "Diskurin hjá tær er fullur. Ger pláss, og royn aftur."
+
+#: src/i18n.rs
+msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
+msgstr "Anarlog kann ikki brúka dátumappuna hjá sær. Kanna loyvini hjá mappuni, og royn aftur."
+
+#: src/workspace/open_note/versions.rs
+msgid "This version of Anarlog can't read it. Updating Anarlog may help."
+msgstr "Henda útgávan av Anarlog kann ikki lesa hana. Tað kann hjálpa at dagføra Anarlog."
+
+#: src/workspace/open_note/memo.rs
+msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
+msgstr "Skabilónin er í notatinum hjá tær, men samandrátturin brúkar hana kanska ikki. Tú kanst velja hana aftur í samandráttinum."
+
+#: src/workspace/open_note.rs
+msgid "Could not remove the summary: {error}"
+msgstr "Tað bar ikki til at taka samandráttin burtur: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not show the other version: {error}"
+msgstr "Tað bar ikki til at vísa hina útgávuna: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not resolve the conflict: {error}"
+msgstr "Tað bar ikki til at loysa ósamsvarið: {error}"
+
+#: src/i18n.rs
+msgid "Document is read-only"
+msgstr "Skjalið kann bara lesast"
+
+#: src/i18n.rs
+msgid "Finish composition before restoring."
+msgstr "Ger innskrivingina liðuga, áðrenn tú endurstovnar."
+
+#: src/i18n.rs
+msgid "The note changed while restoring. Try again."
+msgstr "Notatið varð broytt undir endurstovnanini. Royn aftur."
+
+#: src/i18n.rs
+msgid "The note is still loading."
+msgstr "Notatið verður framvegis heintað."
+
+#: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Tað bar ikki til at heinta nýggjastu upplýsingarnar um notatið. Lat hetta notatið upp aftur fyri at royna umaftur."
 

@@ -9716,6 +9716,74 @@ msgid "Could not update templates: {error}"
 msgstr "Kon nie sjablone bywerk nie: {error}"
 
 #: src/workspace/open_note.rs
+msgid "The note was changed or deleted, so the title wasn't saved. {restore} will replace what you typed with the saved title."
+msgstr "Die nota is verander of uitgevee, daarom is die titel nie gestoor nie. “{restore}” sal dit wat jy getik het met die gestoorde titel vervang."
+
+#: src/workspace/open_note.rs
+msgid "Couldn't load the saved title. {restore} will replace what you typed with the saved title."
+msgstr "Kon nie die gestoorde titel laai nie. “{restore}” sal dit wat jy getik het met die gestoorde titel vervang."
+
+#: src/workspace/open_note.rs
+msgid "Title not saved: {error}"
+msgstr "Titel nie gestoor nie: {error}"
+
+#: src/i18n.rs
+msgid "Something went wrong. Try again."
+msgstr "Iets het verkeerd geloop. Probeer weer."
+
+#: src/i18n.rs
+msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
+msgstr "Iets het verkeerd geloop. Kopieer enige ongestoorde teks en herbegin dan Anarlog."
+
+#: src/i18n.rs
+msgid "Something was changed or deleted in the meantime. Check it, then try again."
+msgstr "Iets is intussen verander of uitgevee. Kyk daarna en probeer dan weer."
+
+#: src/i18n.rs
+msgid "Your disk is full. Free up some space, then try again."
+msgstr "Jou skyf is vol. Maak plek oop en probeer dan weer."
+
+#: src/i18n.rs
+msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
+msgstr "Anarlog kan nie sy datavouer gebruik nie. Gaan die vouer se toestemmings na en probeer dan weer."
+
+#: src/workspace/open_note/versions.rs
+msgid "This version of Anarlog can't read it. Updating Anarlog may help."
+msgstr "Hierdie weergawe van Anarlog kan dit nie lees nie. Dit kan help om Anarlog op te dateer."
+
+#: src/workspace/open_note/memo.rs
+msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
+msgstr "Die sjabloon is in jou nota, maar jou opsomming gebruik dit dalk nie. Jy kan dit weer by die opsomming kies."
+
+#: src/workspace/open_note.rs
+msgid "Could not remove the summary: {error}"
+msgstr "Kon nie die opsomming verwyder nie: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not show the other version: {error}"
+msgstr "Kon nie die ander weergawe wys nie: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not resolve the conflict: {error}"
+msgstr "Kon nie die konflik oplos nie: {error}"
+
+#: src/i18n.rs
+msgid "Document is read-only"
+msgstr "Die dokument is leesalleen"
+
+#: src/i18n.rs
+msgid "Finish composition before restoring."
+msgstr "Voltooi die karaktersamestelling voordat jy herstel."
+
+#: src/i18n.rs
+msgid "The note changed while restoring. Try again."
+msgstr "Die nota het tydens herstel verander. Probeer weer."
+
+#: src/i18n.rs
+msgid "The note is still loading."
+msgstr "Die nota laai nog."
+
+#: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Kon nie die nuutste besonderhede van die nota laai nie. Maak hierdie nota weer oop om weer te probeer."
 

@@ -174,6 +174,7 @@ pub struct NoteView {
     current: Option<Arc<OpenSession>>,
     content: Option<AnyView>,
     message: String,
+    message_locale: Option<&'static str>,
     load_phase: NoteLoadPhase,
     load_generation: Generation,
     rename_state: RenameState,
@@ -847,6 +848,7 @@ impl NoteView {
             message: "Select a note from your local library.".into(),
             load_phase: NoteLoadPhase::Idle,
             load_generation: Generation::default(),
+            message_locale: None,
             rename_state: RenameState::Idle,
             rename_generation: 0,
             newer_session: None,
@@ -1476,9 +1478,7 @@ impl NoteView {
             });
             self.observe_memo(&content, cx);
             self.content = Some(content);
-            if !self.rename_state.is_failed() {
-                self.message.clear();
-            }
+            self.clear_message();
             cx.notify();
         }
     }
@@ -1655,9 +1655,7 @@ impl NoteView {
                         cx.emit(NoteEvent::TitleUpdated(session));
                     }
                     Err(error) => {
-                        this.message = format!(
-                            "Could not load the saved title: {error}. Your input is preserved."
-                        );
+                        this.report(this.title_not_loaded(&error, cx));
                         cx.emit(NoteEvent::RenameFailed);
                     }
                 }
@@ -1666,6 +1664,35 @@ impl NoteView {
             });
         })
         .detach();
+    }
+
+    fn report(&mut self, (message, locale): (String, &'static str)) {
+        self.message = message;
+        self.message_locale = Some(locale);
+    }
+
+    fn clear_message(&mut self) {
+        if !self.rename_state.is_failed() {
+            self.message.clear();
+        }
+    }
+
+    fn title_not_loaded(
+        &self,
+        error: &desktop_runtime::ServiceError,
+        cx: &gpui::App,
+    ) -> (String, &'static str) {
+        if matches!(error, desktop_runtime::ServiceError::Conflict) {
+            return crate::i18n::tf_resolved("This note is unavailable.", &[], cx);
+        }
+        if !self.rename_state.is_failed() {
+            return crate::i18n::tf_resolved(DETAILS_FAILED, &[], cx);
+        }
+        crate::i18n::tf_resolved(
+            "Couldn't load the saved title. {restore} will replace what you typed with the saved title.",
+            &[("restore", crate::i18n::t("Restore", cx))],
+            cx,
+        )
     }
 
     pub fn open(&mut self, id: SessionId, cx: &mut Context<Self>) {
@@ -2266,8 +2293,7 @@ impl NoteView {
                         }
                     }
                     Err(error) => {
-                        this.message =
-                            format!("Title not saved: {error}. Your input is preserved.");
+                        this.report(title_not_saved(&error, cx));
                         cx.emit(NoteEvent::RenameFailed);
                         let reason: Arc<str> = error.to_string().into();
                         resolve_rename_waiters(waiters, || {
@@ -2773,6 +2799,7 @@ impl NoteView {
     }
 
     fn remove_summary(&mut self, id: Arc<str>, cx: &mut Context<Self>) {
+        self.clear_message();
         let tabs = self.tabs();
         let current = current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs);
         if current == NoteTab::Summary(id.clone())
@@ -2798,7 +2825,12 @@ impl NoteView {
         cx.spawn(async move |this, cx| {
             if let Err(error) = async { reply?.receive().await }.await {
                 let _ = this.update(cx, |this, cx| {
-                    this.message = format!("Could not remove the summary: {error}");
+                    let (reason, _) = crate::i18n::action_error(&error, cx);
+                    this.report(crate::i18n::tf_resolved(
+                        "Could not remove the summary: {error}",
+                        &[("error", &reason)],
+                        cx,
+                    ));
                     cx.notify();
                 });
             }
@@ -4478,6 +4510,21 @@ fn loading_skeleton(colors: Theme) -> impl IntoElement {
         )
 }
 
+fn title_not_saved(
+    error: &desktop_runtime::ServiceError,
+    cx: &gpui::App,
+) -> (String, &'static str) {
+    if matches!(error, desktop_runtime::ServiceError::Conflict) {
+        return crate::i18n::tf_resolved(
+            "The note was changed or deleted, so the title wasn't saved. {restore} will replace what you typed with the saved title.",
+            &[("restore", crate::i18n::t("Restore", cx))],
+            cx,
+        );
+    }
+    let (reason, _) = crate::i18n::action_error(error, cx);
+    crate::i18n::tf_resolved("Title not saved: {error}", &[("error", &reason)], cx)
+}
+
 fn resolve_rename_waiters(
     waiters: Vec<futures::channel::oneshot::Sender<desktop_runtime::Result<()>>>,
     result: impl Fn() -> desktop_runtime::Result<()>,
@@ -4675,7 +4722,12 @@ impl Render for NoteView {
                 view.child(note_width(
                     div()
                         .id("note-message")
-                        .a11y_status(self.message.clone(), rename_error)
+                        .a11y_status_language(
+                            self.message.clone(),
+                            rename_error,
+                            self.message_locale
+                                .unwrap_or_else(|| crate::i18n::current_locale(cx)),
+                        )
                         .px_3()
                         .py_1()
                         .text_sm()
@@ -8352,11 +8404,7 @@ mod tests {
         let (fixture, cx, events) = retype_the_stored_title_during_a_reload(cx, true);
         let note = fixture.note.clone();
         note.read_with(cx, |note, cx| {
-            assert!(
-                note.message.starts_with("Could not load the saved title:"),
-                "{}",
-                note.message
-            );
+            assert_eq!(note.message, "This note is unavailable.");
             assert_eq!(note.current.as_ref().unwrap().summary.title.as_ref(), "Old");
             assert!(!note.has_unsaved_title(cx));
         });

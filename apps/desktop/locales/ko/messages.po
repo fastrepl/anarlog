@@ -7533,6 +7533,74 @@ msgid "Could not update templates: {error}"
 msgstr "템플릿을 업데이트하지 못했어요: {error}"
 
 #: src/workspace/open_note.rs
+msgid "The note was changed or deleted, so the title wasn't saved. {restore} will replace what you typed with the saved title."
+msgstr "노트가 변경되었거나 삭제되어 제목을 저장하지 못했어요. ‘{restore}’ 버튼을 누르면 입력한 내용이 저장된 제목으로 바뀌어요."
+
+#: src/workspace/open_note.rs
+msgid "Couldn't load the saved title. {restore} will replace what you typed with the saved title."
+msgstr "저장된 제목을 불러오지 못했어요. ‘{restore}’ 버튼을 누르면 입력한 내용이 저장된 제목으로 바뀌어요."
+
+#: src/workspace/open_note.rs
+msgid "Title not saved: {error}"
+msgstr "제목을 저장하지 못했어요: {error}"
+
+#: src/i18n.rs
+msgid "Something went wrong. Try again."
+msgstr "문제가 발생했어요. 다시 시도하세요."
+
+#: src/i18n.rs
+msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
+msgstr "문제가 발생했어요. 저장되지 않은 텍스트를 복사한 다음 Anarlog를 다시 시작하세요."
+
+#: src/i18n.rs
+msgid "Something was changed or deleted in the meantime. Check it, then try again."
+msgstr "그사이에 변경되거나 삭제된 내용이 있어요. 확인한 후 다시 시도하세요."
+
+#: src/i18n.rs
+msgid "Your disk is full. Free up some space, then try again."
+msgstr "디스크가 가득 찼어요. 공간을 확보한 후 다시 시도하세요."
+
+#: src/i18n.rs
+msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
+msgstr "Anarlog가 데이터 폴더를 사용할 수 없어요. 폴더 권한을 확인한 후 다시 시도하세요."
+
+#: src/workspace/open_note/versions.rs
+msgid "This version of Anarlog can't read it. Updating Anarlog may help."
+msgstr "이 버전의 Anarlog에서는 읽을 수 없어요. Anarlog를 업데이트하면 해결될 수도 있어요."
+
+#: src/workspace/open_note/memo.rs
+msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
+msgstr "템플릿이 노트에 들어갔지만 요약에는 쓰이지 않을 수 있어요. 요약에서 다시 선택할 수 있어요."
+
+#: src/workspace/open_note.rs
+msgid "Could not remove the summary: {error}"
+msgstr "요약을 제거하지 못했어요: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not show the other version: {error}"
+msgstr "다른 버전을 표시하지 못했어요: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not resolve the conflict: {error}"
+msgstr "충돌을 해결하지 못했어요: {error}"
+
+#: src/i18n.rs
+msgid "Document is read-only"
+msgstr "문서가 읽기 전용이에요"
+
+#: src/i18n.rs
+msgid "Finish composition before restoring."
+msgstr "복원하기 전에 입력 조합을 완료하세요."
+
+#: src/i18n.rs
+msgid "The note changed while restoring. Try again."
+msgstr "복원하는 동안 노트가 변경됐어요. 다시 시도하세요."
+
+#: src/i18n.rs
+msgid "The note is still loading."
+msgstr "노트를 아직 불러오는 중이에요."
+
+#: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "노트의 최신 정보를 불러오지 못했어요. 이 노트를 다시 열어 주세요."
 

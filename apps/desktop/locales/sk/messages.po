@@ -7439,6 +7439,74 @@ msgid "Could not update templates: {error}"
 msgstr "Šablóny sa nepodarilo aktualizovať: {error}"
 
 #: src/workspace/open_note.rs
+msgid "The note was changed or deleted, so the title wasn't saved. {restore} will replace what you typed with the saved title."
+msgstr "Poznámka bola zmenená alebo odstránená, preto sa názov neuložil. „{restore}“ nahradí to, čo ste napísali, uloženým názvom."
+
+#: src/workspace/open_note.rs
+msgid "Couldn't load the saved title. {restore} will replace what you typed with the saved title."
+msgstr "Uložený názov sa nepodarilo načítať. „{restore}“ nahradí to, čo ste napísali, uloženým názvom."
+
+#: src/workspace/open_note.rs
+msgid "Title not saved: {error}"
+msgstr "Názov sa neuložil: {error}"
+
+#: src/i18n.rs
+msgid "Something went wrong. Try again."
+msgstr "Niečo sa pokazilo. Skúste to znova."
+
+#: src/i18n.rs
+msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
+msgstr "Niečo sa pokazilo. Skopírujte si neuložený text a potom reštartujte Anarlog."
+
+#: src/i18n.rs
+msgid "Something was changed or deleted in the meantime. Check it, then try again."
+msgstr "Medzitým sa niečo zmenilo alebo odstránilo. Skontrolujte to a skúste to znova."
+
+#: src/i18n.rs
+msgid "Your disk is full. Free up some space, then try again."
+msgstr "Disk je plný. Uvoľnite miesto a skúste to znova."
+
+#: src/i18n.rs
+msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
+msgstr "Anarlog nemôže používať svoj priečinok s údajmi. Skontrolujte povolenia priečinka a skúste to znova."
+
+#: src/workspace/open_note/versions.rs
+msgid "This version of Anarlog can't read it. Updating Anarlog may help."
+msgstr "Táto verzia Anarlogu ju nevie prečítať. Môže pomôcť aktualizácia Anarlogu."
+
+#: src/workspace/open_note/memo.rs
+msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
+msgstr "Šablóna je vo vašej poznámke, ale súhrn ju nemusí použiť. Môžete ju znova vybrať pri súhrne."
+
+#: src/workspace/open_note.rs
+msgid "Could not remove the summary: {error}"
+msgstr "Súhrn sa nepodarilo odstrániť: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not show the other version: {error}"
+msgstr "Druhú verziu sa nepodarilo zobraziť: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not resolve the conflict: {error}"
+msgstr "Konflikt sa nepodarilo vyriešiť: {error}"
+
+#: src/i18n.rs
+msgid "Document is read-only"
+msgstr "Dokument je len na čítanie"
+
+#: src/i18n.rs
+msgid "Finish composition before restoring."
+msgstr "Pred obnovením dokončite rozpísaný vstup."
+
+#: src/i18n.rs
+msgid "The note changed while restoring. Try again."
+msgstr "Poznámka sa počas obnovovania zmenila. Skúste to znova."
+
+#: src/i18n.rs
+msgid "The note is still loading."
+msgstr "Poznámka sa ešte načítava."
+
+#: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Najnovšie podrobnosti o poznámke sa nepodarilo načítať. Otvorte túto poznámku znova."
 

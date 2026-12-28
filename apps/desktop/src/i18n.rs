@@ -727,6 +727,69 @@ fn capture_slots<'a>(
     found
 }
 
+const ACTION_REASONS: &[&str] = &[
+    "Choose an existing folder",
+    "Document is read-only",
+    "Finish composition before restoring.",
+    "The note changed while restoring. Try again.",
+    "The note is still loading.",
+    "This note is unavailable",
+    "This note is unavailable.",
+];
+
+fn is_storage_full(message: &str) -> bool {
+    message.contains("database or disk is full")
+        || message.ends_with(if cfg!(windows) {
+            "(os error 112)"
+        } else {
+            "(os error 28)"
+        })
+}
+
+fn is_storage_denied(message: &str) -> bool {
+    let codes: &[&str] = if cfg!(windows) {
+        &["(os error 5)", "(os error 19)"]
+    } else {
+        &["(os error 1)", "(os error 13)", "(os error 30)"]
+    };
+    message.contains("attempt to write a readonly database")
+        || codes.iter().any(|code| message.ends_with(code))
+}
+
+pub fn action_error(error: &desktop_runtime::ServiceError, cx: &App) -> (String, &'static str) {
+    action_error_or(error, "Something went wrong. Try again.", cx)
+}
+
+pub fn action_error_or(
+    error: &desktop_runtime::ServiceError,
+    fallback: &'static str,
+    cx: &App,
+) -> (String, &'static str) {
+    use desktop_runtime::ServiceError;
+    let message = match error {
+        ServiceError::Unsupported(_) => return service_error(error, cx),
+        ServiceError::Busy | ServiceError::Cancelled => fallback,
+        ServiceError::Closed => {
+            "Something went wrong. Copy any unsaved text, then restart Anarlog."
+        }
+        ServiceError::Conflict => {
+            "Something was changed or deleted in the meantime. Check it, then try again."
+        }
+        ServiceError::Failed(message) if is_storage_full(message) => {
+            "Your disk is full. Free up some space, then try again."
+        }
+        ServiceError::Failed(message) if is_storage_denied(message) => {
+            "Anarlog can't use its data folder. Check the folder's permissions, then try again."
+        }
+        ServiceError::Failed(message) => ACTION_REASONS
+            .iter()
+            .copied()
+            .find(|reason| *reason == message.as_ref())
+            .unwrap_or(fallback),
+    };
+    tf_resolved(message, &[], cx)
+}
+
 pub fn message_resolved(message: &str, cx: &App) -> (String, &'static str) {
     message_resolved_for(current_locale(cx), message)
 }
@@ -1173,6 +1236,46 @@ mod tests {
             rich_segments("한<0>글"),
             vec![RichSegment::Text("한<0>글".into())]
         );
+    }
+
+    #[gpui::test]
+    fn action_errors_keep_only_reasons_a_person_can_act_on(cx: &mut gpui::TestAppContext) {
+        use desktop_runtime::ServiceError;
+        let code = |unix: &'static str, windows: &'static str| {
+            if cfg!(windows) { windows } else { unix }
+        };
+        for (raw, shown) in [
+            (
+                "error returned from database: (code: 13) database or disk is full",
+                "Your disk is full. Free up some space, then try again.",
+            ),
+            (
+                code(
+                    "No space left on device (os error 28)",
+                    "There is not enough space on the disk. (os error 112)",
+                ),
+                "Your disk is full. Free up some space, then try again.",
+            ),
+            (
+                code(
+                    "Permission denied (os error 13)",
+                    "Access is denied. (os error 5)",
+                ),
+                "Anarlog can't use its data folder. Check the folder's permissions, then try again.",
+            ),
+            (
+                "error returned from database: (code: 8) attempt to write a readonly database",
+                "Anarlog can't use its data folder. Check the folder's permissions, then try again.",
+            ),
+            ("Choose an existing folder", "Choose an existing folder"),
+            (
+                "error returned from database: (code: 1) no such table: sessions",
+                "Something went wrong. Try again.",
+            ),
+        ] {
+            let error = ServiceError::Failed(raw.into());
+            assert_eq!(cx.update(|cx| action_error(&error, cx).0), shown, "{raw}");
+        }
     }
 
     #[test]

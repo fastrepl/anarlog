@@ -9265,6 +9265,74 @@ msgid "Could not update templates: {error}"
 msgstr "Predlošci se nisu mogli ažurirati: {error}"
 
 #: src/workspace/open_note.rs
+msgid "The note was changed or deleted, so the title wasn't saved. {restore} will replace what you typed with the saved title."
+msgstr "Bilješka je promijenjena ili izbrisana, pa naslov nije spremljen. „{restore}” će zamijeniti ono što ste upisali spremljenim naslovom."
+
+#: src/workspace/open_note.rs
+msgid "Couldn't load the saved title. {restore} will replace what you typed with the saved title."
+msgstr "Spremljeni naslov nije se mogao učitati. „{restore}” će zamijeniti ono što ste upisali spremljenim naslovom."
+
+#: src/workspace/open_note.rs
+msgid "Title not saved: {error}"
+msgstr "Naslov nije spremljen: {error}"
+
+#: src/i18n.rs
+msgid "Something went wrong. Try again."
+msgstr "Nešto nije u redu. Pokušajte ponovno."
+
+#: src/i18n.rs
+msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
+msgstr "Nešto nije u redu. Kopirajte nespremljeni tekst, a zatim ponovno pokrenite Anarlog."
+
+#: src/i18n.rs
+msgid "Something was changed or deleted in the meantime. Check it, then try again."
+msgstr "U međuvremenu je nešto promijenjeno ili izbrisano. Provjerite, pa pokušajte ponovno."
+
+#: src/i18n.rs
+msgid "Your disk is full. Free up some space, then try again."
+msgstr "Vaš je disk pun. Oslobodite malo prostora, pa pokušajte ponovno."
+
+#: src/i18n.rs
+msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
+msgstr "Anarlog ne može koristiti svoju mapu s podacima. Provjerite dopuštenja mape, pa pokušajte ponovno."
+
+#: src/workspace/open_note/versions.rs
+msgid "This version of Anarlog can't read it. Updating Anarlog may help."
+msgstr "Ova verzija Anarloga to ne može pročitati. Ažuriranje Anarloga moglo bi pomoći."
+
+#: src/workspace/open_note/memo.rs
+msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
+msgstr "Predložak je u vašoj bilješci, ali ga sažetak možda neće koristiti. Možete ga ponovno odabrati u sažetku."
+
+#: src/workspace/open_note.rs
+msgid "Could not remove the summary: {error}"
+msgstr "Sažetak se nije mogao ukloniti: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not show the other version: {error}"
+msgstr "Druga verzija nije se mogla prikazati: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not resolve the conflict: {error}"
+msgstr "Sukob se nije mogao riješiti: {error}"
+
+#: src/i18n.rs
+msgid "Document is read-only"
+msgstr "Dokument je samo za čitanje"
+
+#: src/i18n.rs
+msgid "Finish composition before restoring."
+msgstr "Dovršite unos znaka prije vraćanja."
+
+#: src/i18n.rs
+msgid "The note changed while restoring. Try again."
+msgstr "Bilješka se promijenila tijekom vraćanja. Pokušajte ponovno."
+
+#: src/i18n.rs
+msgid "The note is still loading."
+msgstr "Bilješka se još učitava."
+
+#: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Najnoviji podaci o bilješci nisu se mogli učitati. Ponovno otvorite ovu bilješku za novi pokušaj."
 
