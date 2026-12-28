@@ -5978,7 +5978,7 @@ fn holding_escape_closes_only_the_menu_in_contacts_and_automations() {
 }
 
 #[test]
-fn typing_before_escape_is_released_keeps_every_letter() {
+fn keys_pressed_before_escape_is_released_still_work() {
     use desktop_gpui::chat::state::ChatEvent;
 
     let app = Harness::start();
@@ -6026,6 +6026,23 @@ fn typing_before_escape_is_released_keeps_every_letter() {
         assert_eq!(tree.focused().value(), Some("ab"), "{place}");
         app.keys(&["backspace", "backspace"]);
     }
+
+    let tree = app.tree();
+    let row = tree.find(Role::Button, "Post standup recaps, Enabled");
+    let row = center(row.raw().bounds().unwrap());
+    let tab = |menu: bool| {
+        app.click(row);
+        if menu {
+            app.right_click(row);
+            app.key_down("escape", &[false]);
+        }
+        app.key_press("tab");
+        app.key_up("escape");
+        app.tree().focused().label().to_owned()
+    };
+    let next = tab(false);
+    assert!(!next.is_empty());
+    assert_eq!(tab(true), next, "Tab moves on while Escape is down");
 }
 
 #[test]

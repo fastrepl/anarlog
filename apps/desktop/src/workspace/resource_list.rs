@@ -483,10 +483,13 @@ pub struct MenuFocus {
     blur: Option<Subscription>,
 }
 
+const MENU_PAGE: &str = "MenuPage";
+
 #[derive(Default)]
 struct HeldEscape {
     down: bool,
-    waiting: Option<(FocusHandle, FocusHandle)>,
+    target: Option<FocusHandle>,
+    waiting: Option<FocusHandle>,
     focus_out: Option<Subscription>,
 }
 
@@ -502,8 +505,8 @@ impl HeldEscape {
             return;
         }
         let held = std::mem::take(cx.default_global::<Self>());
-        if let Some((page, previous)) = held.waiting
-            && page.is_focused(window)
+        if let (Some(target), Some(previous)) = (held.target, held.waiting)
+            && target.is_focused(window)
         {
             previous.focus(window, cx);
         }
@@ -511,32 +514,37 @@ impl HeldEscape {
 }
 
 pub fn menu_sidebar<E: InteractiveElement>(view: E) -> E {
-    view.capture_key_down(|event, window, cx| {
-        if !HeldEscape::is_down(cx) {
-            return;
-        }
-        if event.keystroke.key == "escape" {
-            cx.stop_propagation();
-        } else if cx.default_global::<HeldEscape>().waiting.is_some() {
-            HeldEscape::release(window, cx);
-        }
-    })
-    .capture_key_up(|event, window, cx| {
-        if event.keystroke.key == "escape" {
-            HeldEscape::release(window, cx);
-        }
-    })
+    view.key_context(MENU_PAGE)
+        .capture_key_down(|event, window, cx| {
+            if !HeldEscape::is_down(cx) {
+                return;
+            }
+            let held = cx.default_global::<HeldEscape>();
+            let waits = held.waiting.is_some();
+            let left = held
+                .target
+                .as_ref()
+                .is_some_and(|target| !target.is_focused(window));
+            let escape = event.keystroke.key == "escape";
+            if left || waits && !escape {
+                HeldEscape::release(window, cx);
+            } else if escape {
+                cx.stop_propagation();
+            }
+        })
+        .capture_key_up(|event, window, cx| {
+            if event.keystroke.key == "escape" {
+                HeldEscape::release(window, cx);
+            }
+        })
 }
 
-pub fn menu_page<E: InteractiveElement>(view: E, cx: &App) -> E {
-    let view = menu_sidebar(view);
-    match cx
+pub fn menu_page<E: InteractiveElement + ParentElement>(view: E, cx: &App) -> E {
+    let target = cx
         .try_global::<HeldEscape>()
-        .and_then(|held| held.waiting.as_ref())
-    {
-        Some((page, _)) => view.track_focus(page),
-        None => view,
-    }
+        .filter(|held| held.waiting.is_some())
+        .and_then(|held| held.target.as_ref());
+    menu_sidebar(view).children(target.map(|target| div().absolute().track_focus(target)))
 }
 
 impl MenuFocus {
@@ -572,21 +580,30 @@ impl MenuFocus {
         let Some(previous) = self.previous.take() else {
             return HeldEscape::release(window, cx);
         };
+        previous.focus(window, cx);
         if !HeldEscape::is_down(cx) {
-            return previous.focus(window, cx);
+            return;
         }
-        let waits = previous.contains(&self.handle, window);
-        let focus = if waits {
+        let on_page = window
+            .context_stack()
+            .iter()
+            .any(|context| context.contains(MENU_PAGE));
+        let waits = !on_page && previous.contains(&self.handle, window);
+        if !on_page && !waits {
+            return HeldEscape::release(window, cx);
+        }
+        let target = if waits {
             cx.focus_handle()
         } else {
             previous.clone()
         };
-        focus.focus(window, cx);
-        let focus_out = window.on_focus_out(&focus, cx, |_, window, cx| {
+        target.focus(window, cx);
+        let focus_out = window.on_focus_out(&target, cx, |_, window, cx| {
             HeldEscape::release(window, cx);
         });
         let held = cx.default_global::<HeldEscape>();
-        held.waiting = waits.then_some((focus, previous));
+        held.target = Some(target);
+        held.waiting = waits.then_some(previous);
         held.focus_out = Some(focus_out);
     }
 
