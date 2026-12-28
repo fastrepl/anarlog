@@ -68,8 +68,9 @@ pub fn decide(
         };
         if let Some((_, approvals)) = claimed {
             match (&decided, approved) {
+                (Ok(_), true) if stored => approvals.settle(&id, Decision::Applied),
                 (Ok(_), true) => approvals.settle(&id, Decision::Approved),
-                (Ok(_), false) => approvals.settle(&id, Decision::Declined),
+                (Ok(_), false) => approvals.settle(&id, Decision::Dismissed),
                 (Err(_), _) => approvals.release(&id),
             };
         }
