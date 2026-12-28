@@ -238,11 +238,41 @@ impl Panel {
         self.name.read(cx).buffer.text.trim().to_owned()
     }
 
-    fn show_saved_name(&mut self, cx: &mut App) {
-        self.name_base = self.workspace.name.clone();
+    fn renaming(&self) -> bool {
+        self.busy == Some(Busy::Rename)
+    }
+
+    fn discard_name_edit(&mut self, cx: &mut App) {
+        if !self.renaming() {
+            self.name_base = self.workspace.name.clone();
+        }
         self.name_held = None;
+        self.rename_waiting = false;
         let name = self.name_base.to_string();
         self.name.update(cx, |input, cx| input.set_text(name, cx));
+    }
+
+    fn follow_saved_name(&mut self, cx: &mut App) {
+        let name = self.name.read(cx);
+        if self.renaming() || has_marked_text(name) || self.name_base == self.workspace.name {
+            return;
+        }
+        if *name.buffer.text == *self.name_base {
+            self.discard_name_edit(cx);
+        } else if *name.buffer.text == *self.workspace.name {
+            self.name_base = self.workspace.name.clone();
+        }
+    }
+
+    fn unsaved_name(&self, cx: &App) -> Option<(String, Arc<str>)> {
+        let draft = self.typed_name(cx);
+        let base = if self.renaming() {
+            &self.workspace.name
+        } else {
+            &self.name_base
+        };
+        let edited = !draft.is_empty() && *draft != **base && *draft != *self.workspace.name;
+        edited.then(|| (draft, base.clone()))
     }
 
     fn can_rename(&self) -> bool {
@@ -329,6 +359,8 @@ impl TeamsView {
                     this.user = viewer(cx);
                     this.panel = None;
                     this.name_drafts.clear();
+                    this.invitations = Arc::from([]);
+                    this.refreshing = Task::ready(());
                     this.selected = None;
                     this.workspaces = None;
                     this.refresh(cx);
@@ -454,22 +486,13 @@ impl TeamsView {
             && panel.workspace.id == workspace.id
         {
             panel.workspace = workspace.clone();
-            let name = panel.name.read(cx);
-            if !has_marked_text(name) && panel.name_base != workspace.name {
-                if *name.buffer.text == *panel.name_base {
-                    panel.show_saved_name(cx);
-                } else if *name.buffer.text == *workspace.name {
-                    panel.name_base = workspace.name.clone();
-                }
-            }
+            panel.follow_saved_name(cx);
             return;
         }
-        if let Some(panel) = self.panel.take() {
-            let draft = panel.typed_name(cx);
-            if !draft.is_empty() && *draft != *panel.name_base && *draft != *panel.workspace.name {
-                self.name_drafts
-                    .insert(panel.workspace.id, (draft, panel.name_base));
-            }
+        if let Some(panel) = self.panel.take()
+            && let Some(draft) = panel.unsaved_name(cx)
+        {
+            self.name_drafts.insert(panel.workspace.id, draft);
         }
         let Some(workspace) = workspace else {
             return;
@@ -714,9 +737,6 @@ impl TeamsView {
                     return;
                 };
                 let renaming = panel.busy.take() == Some(Busy::Rename);
-                if renaming && result.is_err() {
-                    panel.rename_waiting = false;
-                }
                 match result {
                     Ok(value) => {
                         done(this, value, cx);
@@ -852,13 +872,14 @@ impl TeamsView {
         let Some(panel) = &mut self.panel else {
             return;
         };
-        if panel.busy.is_some() {
-            panel.rename_waiting = true;
+        let draft = panel.typed_name(cx);
+        let saved = *draft == *panel.workspace.name && !panel.renaming();
+        if draft.is_empty() || saved || *draft == *panel.name_base {
+            panel.discard_name_edit(cx);
             return;
         }
-        let draft = panel.typed_name(cx);
-        if draft.is_empty() || *draft == *panel.workspace.name || *draft == *panel.name_base {
-            panel.show_saved_name(cx);
+        if panel.busy.is_some() {
+            panel.rename_waiting = true;
             return;
         }
         if !panel.can_rename() {
@@ -866,27 +887,37 @@ impl TeamsView {
             return;
         }
         panel.name_held = None;
+        let name: Arc<str> = draft.into();
+        panel.name_base = name.clone();
+        let generation = panel.generation;
         let id = panel.workspace.id.clone();
         let user = self.user.clone();
         let calls = self.calls.clone();
         let rename = cx.spawn(async move |this, cx| {
-            let body = json!({"p_workspace_id": id.as_ref(), "p_name": draft});
-            client::call(&*calls, "rename_workspace", body).await?;
+            let body = json!({"p_workspace_id": id.as_ref(), "p_name": name.as_ref()});
+            let result = client::call(&*calls, "rename_workspace", body).await;
             let _ = this.update(cx, |this, cx| {
-                if this.user == user {
-                    this.renamed(&id, draft.into(), cx);
+                let here = this.panel.as_mut().filter(|p| p.generation == generation);
+                if result.is_err() {
+                    if let Some(panel) = here {
+                        panel.name_base = panel.workspace.name.clone();
+                    }
+                } else if this.user == user {
+                    let elsewhere = here.is_none();
+                    this.renamed(&id, name, cx);
+                    if elsewhere {
+                        this.refresh(cx);
+                    }
                 }
             });
-            Ok(())
+            result
         });
         self.mutate(Busy::Rename, rename, |_, (), _| {}, cx);
     }
 
     fn renamed(&mut self, id: &Arc<str>, name: Arc<str>, cx: &mut Context<Self>) {
-        if self
-            .name_drafts
-            .get(id)
-            .is_some_and(|(draft, _)| **draft == *name)
+        if let Some((draft, _)) = self.name_drafts.get(id)
+            && **draft == *name
         {
             self.name_drafts.remove(id);
         }
@@ -900,8 +931,8 @@ impl TeamsView {
         if let Some(panel) = &mut self.panel
             && panel.workspace.id == *id
         {
-            panel.workspace.name = name.clone();
-            panel.name_base = name;
+            panel.workspace.name = name;
+            panel.follow_saved_name(cx);
         }
         self.calls.refresh_account(cx);
     }
@@ -1541,7 +1572,7 @@ impl TeamsView {
         }
         let email = &panel.invite_email;
         let composing =
-            email.focus_handle(cx).is_focused(window) && email.read(cx).buffer.marked.is_some();
+            email.focus_handle(cx).is_focused(window) && has_marked_text(email.read(cx));
         match event.keystroke.key.as_str() {
             "escape" | "tab" if composing => {}
             "escape" => self.cancel_dialog(cx),
@@ -2465,7 +2496,10 @@ impl TeamsView {
                             && !this.composing(window, cx)
                             && let Some(panel) = &mut this.panel
                         {
-                            panel.show_saved_name(cx);
+                            panel.discard_name_edit(cx);
+                            if panel.renaming() {
+                                panel.name_held = Some(panel.name_base.to_string());
+                            }
                             window.blur(cx);
                         }
                     }))
@@ -4549,6 +4583,19 @@ mod tests {
         view
     }
 
+    #[gpui::test]
+    fn signing_out_drops_a_workspace_list_still_on_its_way(cx: &mut TestAppContext) {
+        let cloud = Cloud::holding(&["workspaces"]);
+        let view = open(cx, cloud.clone());
+        cx.update(|cx| cx.set_global(Account::default()));
+        cx.run_until_parked();
+        let _ = cloud.take("workspaces").send(workspaces("Acme"));
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| {
+            assert!(view.workspaces.is_none() && view.panel.is_none());
+        });
+    }
+
     fn domains(view: &Entity<TeamsView>, cx: &mut TestAppContext) -> Vec<String> {
         view.read_with(cx, |view, _| {
             let panel = view.panel.as_ref().expect("the workspace is open");
@@ -5187,6 +5234,32 @@ mod tests {
         cloud.take("rename_workspace").send(Value::Null).unwrap();
         settle();
 
+        for (saved, shown) in [
+            (true, "Renamed elsewhere한x"),
+            (false, "Renamed elsewhere한xx"),
+        ] {
+            type_x();
+            press("enter", false);
+            press("escape", false);
+            let reply = cloud.take("rename_workspace");
+            let _ = saved.then(|| reply.send(Value::Null));
+            settle();
+            assert_eq!(renames(), 0, "Escape while saving sends the old name");
+            assert_eq!(state(), (shown.into(), false));
+            focus();
+            press("tab", false);
+            assert_eq!(renames(), 0, "a name given up with Escape is sent");
+        }
+        type_x();
+        press("enter", false);
+        type_x();
+        press("tab", false);
+        drop(cloud.take("rename_workspace"));
+        settle();
+        assert_eq!(renames(), 1, "an edit made while a save fails is lost");
+        cloud.take("rename_workspace").send(Value::Null).unwrap();
+        settle();
+
         let leave_while_busy = || {
             type_x();
             press("tab", false);
@@ -5274,6 +5347,10 @@ mod tests {
             settle();
         };
         let both = || json!([workspace(WORKSPACE, "Acme"), workspace(OTHER, "Contoso")]);
+        let list = |workspaces: Value| {
+            window.update_view(|view, _, cx| view.refresh(cx));
+            listed(workspaces);
+        };
         let renames = || std::mem::take(&mut *cloud.renames.lock().unwrap());
         let rename = |id: &str, name: &str| json!({"p_workspace_id": id, "p_name": name});
 
@@ -5300,11 +5377,28 @@ mod tests {
         press("enter");
         assert_eq!(renames(), [rename(WORKSPACE, "Acme Labs")]);
 
-        window.update_view(|view, _, cx| view.refresh(cx));
-        listed(json!([workspace(OTHER, "Contoso")]));
+        list(json!([workspace(OTHER, "Contoso")]));
         assert_eq!(name(), "Contoso");
+        list(both());
+        select(WORKSPACE);
+        assert_eq!(name(), "Acme Labs");
+        focus();
+        press("escape");
+        assert_eq!(name(), "Acme");
+        select(OTHER);
+        select(WORKSPACE);
+        window.update_view(|view, _, cx| view.refresh(cx));
+        settle();
+        let stale = cloud.take("workspaces");
         cloud.take("rename_workspace").send(Value::Null).unwrap();
         settle();
+        let _ = stale.send(both());
+        settle();
+        assert_eq!(name(), "Acme Labs", "a late reply is lost");
+        focus();
+        press("tab");
+        assert_eq!(renames(), [] as [Value; 0], "a late reply is undone");
+        select(OTHER);
         assert_eq!(name(), "Contoso", "a late reply renames another workspace");
         focus();
         press("tab");
