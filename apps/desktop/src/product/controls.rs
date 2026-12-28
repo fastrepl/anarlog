@@ -24,11 +24,10 @@ pub fn page_title(title: impl Into<SharedString>) -> Stateful<Div> {
         .id(SharedString::from(format!("page-title:{title}")))
         .a11y_heading(title.clone(), 1)
         .min_w_0()
-        .truncate()
         .text_size(px(20.))
         .line_height(px(28.))
         .font(crate::ui::theme::heading_font())
-        .child(title)
+        .child(div().truncate().m(px(-8.)).p(px(8.)).child(title))
 }
 
 pub fn section_title(title: crate::i18n::LocalizedText) -> Stateful<Div> {

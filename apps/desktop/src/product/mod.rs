@@ -1187,6 +1187,7 @@ impl ProductPane {
             (action, None)
         };
         let inset = crate::zoom::window_controls_top(cx);
+        let height = (inset + BUTTON_HEIGHT).max(px(48.));
         let header = div()
             .flex_shrink_0()
             .flex()
@@ -1194,8 +1195,12 @@ impl ProductPane {
             .child(
                 crate::platform::windows::title_area()
                     .flex_auto()
-                    .h(px(48.))
-                    .pt(inset)
+                    .h(height)
+                    .pt(if crate::ui::heading_script::needs_sans(title.text) {
+                        inset.max(px(2.))
+                    } else {
+                        inset
+                    })
                     .pl_5()
                     .child(
                         div().h(px(28.)).flex().items_center().child(
@@ -1208,7 +1213,7 @@ impl ProductPane {
             .children(action.map(|action| {
                 div()
                     .ml_auto()
-                    .h(px(48.))
+                    .h(height)
                     .pt((inset - px(2.)).max(px(0.)))
                     .pl_3()
                     .pr_5()
@@ -1727,6 +1732,81 @@ mod tests {
         assert_eq!(*opened.lock().unwrap(), vec!["changelog"]);
 
         drop(pane);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    struct Underlined(Entity<ProductPane>);
+
+    impl Render for Underlined {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().underline().child(self.0.clone())
+        }
+    }
+
+    #[gpui::test]
+    fn a_settings_title_has_room_for_marks_at_every_size(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            crate::ui::theme::UiFonts::init(cx);
+            crate::i18n::set_locale("th", cx);
+        });
+        let directory = tempfile::tempdir().unwrap();
+        cx.set_global(crate::zoom::Zoom::load(directory.path().join("zoom")));
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let pane = cx.new(|cx| {
+                ProductPane::new(
+                    LaneContext {
+                        runtime: runtime.clone(),
+                    },
+                    ProductRoute::Settings,
+                    window,
+                    cx,
+                )
+            });
+            pane.update(cx, |pane, cx| {
+                pane.select_page(navigation::page("notifications"), cx)
+            });
+            Underlined(pane)
+        });
+        cx.simulate_resize(gpui::size(px(900.), px(600.)));
+        for factor in crate::zoom::STEPS {
+            cx.update(|_, cx| crate::zoom::set(factor, cx));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let title = cx.debug_bounds("settings-title").unwrap();
+            let mask = cx.update(|window, _| {
+                let scale = window.scale_factor();
+                window
+                    .painted_underlines()
+                    .iter()
+                    .map(|line| (line.bounds, line.content_mask.bounds))
+                    .map(|(line, mask)| {
+                        (
+                            line.map(|length| px(length.as_f32() / scale)),
+                            mask.map(|length| px(length.as_f32() / scale)),
+                        )
+                    })
+                    .find(|(line, _)| title.contains(&line.origin))
+                    .expect("the title's text")
+                    .1
+            });
+            let content =
+                view.read_with(cx, |view, cx| view.0.read(cx).content_scroll.bounds().top());
+            assert!(
+                mask.top() <= title.top() - px(2.)
+                    && mask.bottom() >= title.bottom() + px(4.)
+                    && mask.right() >= title.right() + px(4.)
+                    && content >= title.bottom() + px(4.),
+                "{factor}: {title:?} in {mask:?} above {content:?}"
+            );
+        }
+
+        drop(view);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
