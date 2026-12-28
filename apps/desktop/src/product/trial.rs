@@ -14,12 +14,12 @@ use crate::ui::theme::{Theme, radius, theme};
 
 use super::{
     account::{self, Account},
-    cloud::{CloudServices, Referrals},
+    cloud::{CloudServices, Referrals, teams_view::step_focus_within},
     processing::{self, ProcessingRegion},
 };
 use crate::ui::a11y::Accessible;
 use crate::ui::components::{BUTTON_HEIGHT, Button, ButtonVariant};
-use crate::workspace::resource_list as list;
+use crate::workspace::resource_list::scroll_into_view;
 
 const SEEN_KEY: &str = "gpui_trial_dialogs_seen";
 const PRO_TRIAL_DAYS: i64 = super::onboarding::PRO_TRIAL_DAYS as i64;
@@ -342,7 +342,7 @@ impl TrialDialogs {
                 }
             }
             "tab" => {
-                list::step_dialog_focus(&self.focus, modifiers.shift, window, cx);
+                step_focus_within(&self.focus, modifiers.shift, window, cx);
                 self.reveal = window.focused(cx);
                 cx.notify();
             }
@@ -374,7 +374,7 @@ impl TrialDialogs {
             })
             .when(self.reveal.as_ref() == Some(focus), |element| {
                 let view = cx.weak_entity();
-                let scroll = list::scroll_into_view(self.scroll.clone(), move |cx| {
+                let scroll = scroll_into_view(self.scroll.clone(), move |cx| {
                     let _ = view.update(cx, |this, cx| {
                         this.reveal = None;
                         cx.notify();

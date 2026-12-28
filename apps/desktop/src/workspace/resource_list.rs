@@ -734,31 +734,6 @@ pub fn modal(window: &Window, content: AnyElement) -> AnyElement {
     .into_any_element()
 }
 
-pub fn step_dialog_focus(
-    dialog: &gpui::FocusHandle,
-    back: bool,
-    window: &mut Window,
-    cx: &mut gpui::App,
-) {
-    let mut outside = None;
-    loop {
-        if back {
-            window.focus_prev(cx);
-        } else {
-            window.focus_next(cx);
-        }
-        if dialog.contains_focused(window, cx) {
-            return;
-        }
-        let focused = window.focused(cx);
-        if focused.is_none() || focused == outside {
-            dialog.focus(window, cx);
-            return;
-        }
-        outside = outside.or(focused);
-    }
-}
-
 pub fn glass_dialog(colors: Theme) -> Stateful<gpui::Div> {
     div()
         .id("glass-dialog")
