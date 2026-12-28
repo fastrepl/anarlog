@@ -592,6 +592,15 @@ impl RuntimeHandle {
         self.submit(|_| async { Ok(()) })
     }
 
+    pub async fn queue_space(&self) -> Result<()> {
+        self.ensure_ready()?;
+        self.sender
+            .reserve()
+            .await
+            .map(drop)
+            .map_err(|_| ServiceError::Closed)
+    }
+
     pub async fn shutdown(&self) -> Result<()> {
         {
             let mut admission = self.admission.lock().map_err(types::failure)?;

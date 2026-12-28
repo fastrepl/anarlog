@@ -19,6 +19,46 @@ pub(crate) fn wait_until(executor: BackgroundExecutor, what: &str, mut done: imp
     }
 }
 
+pub(crate) fn block_queue(
+    runtime: &desktop_runtime::RuntimeHandle,
+    sql: String,
+    full: bool,
+) -> impl FnOnce() {
+    let (started, running) = futures::channel::oneshot::channel();
+    let (release, held) = futures::channel::oneshot::channel::<()>();
+    let blocker = runtime
+        .submit(move |services| async move {
+            let _ = started.send(());
+            let _ = held.await;
+            services
+                .executor
+                .execute(sql, vec![])
+                .await
+                .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))
+        })
+        .unwrap();
+    futures::executor::block_on(running).unwrap();
+    let waiting =
+        std::iter::from_fn(|| full.then(|| runtime.flush().ok()).flatten()).collect::<Vec<_>>();
+    move || {
+        release.send(()).unwrap();
+        futures::executor::block_on(async {
+            blocker.receive().await.unwrap();
+            for reply in waiting {
+                reply.receive().await.unwrap();
+            }
+        });
+    }
+}
+
+pub(crate) fn run_queued(executor: BackgroundExecutor, runtime: &desktop_runtime::RuntimeHandle) {
+    for _ in 0..3 {
+        executor.run_until_parked();
+        futures::executor::block_on(runtime.flush().unwrap().receive()).unwrap();
+    }
+    executor.run_until_parked();
+}
+
 #[track_caller]
 pub(crate) fn block_until(what: &str, mut done: impl FnMut() -> bool) {
     let started = Instant::now();
