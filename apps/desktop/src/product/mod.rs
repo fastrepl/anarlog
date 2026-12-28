@@ -419,6 +419,9 @@ impl ProductPane {
                     cx,
                 )
             });
+            view.update(cx, |view, cx| {
+                view.set_scroll(self.content_scroll.clone(), cx)
+            });
             self.service_subscription =
                 Some(cx.subscribe(&view, |_, _, event: &ProductEvent, cx| {
                     cx.emit(event.clone())
@@ -523,8 +526,13 @@ impl ProductPane {
             || modifiers.platform
             || modifiers.function
             || self.add_model
-            || self.service.is_some()
+            || self.search.focus_handle(cx).is_focused(window)
+                && self.search.read(cx).buffer.marked.is_some()
         {
+            return;
+        }
+        if let Some(service) = self.service.clone() {
+            service.update(cx, |view, cx| view.tab(modifiers.shift, window, cx));
             return;
         }
         let providers = self.ai_providers().cloned();

@@ -7432,3 +7432,203 @@ fn a_press_on_a_covered_settings_control_never_reaches_what_covers_it() {
         Some(true)
     );
 }
+
+fn team_settings(app: &Harness, server: &wiremock::MockServer) {
+    use desktop_gpui::product::{
+        account::{self, Account, User, Workspace, WorkspaceTier},
+        cloud::calls::AccountCloud,
+    };
+    use wiremock::{
+        Mock, ResponseTemplate,
+        matchers::{any, path},
+    };
+
+    const ALEX: &str = "7f1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b";
+    const NORTHWIND: &str = "5d8f2c1a-7b3e-4f6a-9c2d-1e0b7a6f5c4d";
+    futures::executor::block_on(async {
+        for (at, body) in [
+            (
+                "/rest/v1/workspaces",
+                serde_json::json!([{"id": NORTHWIND, "name": "Northwind", "kind": "shared",
+                    "owner_user_id": ALEX, "share_slug": null, "logo_data": null,
+                    "workspace_memberships": [{"role": "owner"}]}]),
+            ),
+            (
+                "/rest/v1/rpc/get_workspace_access",
+                serde_json::json!([{"workspace_role": "owner", "workspace_tier": "team",
+                    "used_seats": 2, "seat_limit": 9,
+                    "capabilities": ["team.manage_members", "team.manage_workspace"]}]),
+            ),
+            (
+                "/rest/v1/rpc/list_workspace_members_with_profiles",
+                serde_json::json!([
+                    {"user_id": ALEX, "user_email": "alex@example.invalid",
+                        "user_name": "Alex Rivera", "role": "owner"},
+                    {"user_id": "9f1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b", "role": "admin",
+                        "user_email": "maximiliana.featherstonehaugh@research.example.invalid",
+                        "user_name": LONG_MEMBER},
+                ]),
+            ),
+            (
+                "/rest/v1/rpc/list_workspace_invitations",
+                serde_json::json!([{"invitation_id": "bf1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b",
+                    "invitee_email": "priya@example.invalid", "accepted_at": null,
+                    "revoked_at": null, "expires_at": "2099-12-01T00:00:00Z"}]),
+            ),
+        ] {
+            Mock::given(path(at))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .mount(server)
+                .await;
+        }
+        Mock::given(any())
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([])))
+            .with_priority(9)
+            .mount(server)
+            .await;
+    });
+    let cloud = crate::cloud::signed_in(&app.runtime, &server.uri(), ALEX);
+    app.app.update(|cx| {
+        cx.set_global(AccountCloud(std::sync::Arc::new(cloud)));
+        account::set(
+            Account {
+                user: Some(User {
+                    id: ALEX.into(),
+                    email: Some("alex@example.invalid".into()),
+                    created_at: None,
+                }),
+                workspaces: Some(
+                    [Workspace {
+                        id: NORTHWIND.into(),
+                        name: "Northwind".into(),
+                        tier: WorkspaceTier::Team,
+                        seat_limit: Some(9),
+                        used_seats: 2,
+                    }]
+                    .into_iter()
+                    .collect(),
+                ),
+                ..Account::default()
+            },
+            cx,
+        );
+    });
+    pin_language(app, "en");
+    app.open(Route::Settings("team".into()));
+    app.until("the members", |tree| {
+        (tree.root().items(Role::ComboBox).len() == 2).then_some(())
+    });
+}
+
+const LONG_MEMBER: &str = "Maximiliana Wolfeschlegelsteinhausenbergerdorff-Featherstonehaugh";
+
+#[test]
+fn a_long_member_name_never_pushes_the_role_and_actions_off_the_team_page() {
+    let app = Harness::start();
+    let tokio = tokio::runtime::Runtime::new().unwrap();
+    let server = tokio.block_on(wiremock::MockServer::start());
+    team_settings(&app, &server);
+    const ACTIONS: f64 = 64.;
+    for width in [910., 725., 500.] {
+        resize(&app, width, 900.);
+        let tree = app.tree();
+        let roles = tree.root().items(Role::ComboBox);
+        assert_eq!(roles.len(), 2, "{width}");
+        for role in roles {
+            let bounds = role.raw().bounds().unwrap();
+            assert!(
+                bounds.x1 + ACTIONS <= f64::from(width),
+                "{width}: {bounds:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn team_member_actions_are_named_and_reached_from_the_keyboard() {
+    let app = Harness::start();
+    let tokio = tokio::runtime::Runtime::new().unwrap();
+    let server = tokio.block_on(wiremock::MockServer::start());
+    team_settings(&app, &server);
+    resize(&app, 500., 500.);
+    let press = |key| {
+        app.key_press(key);
+        let tree = app.tree();
+        (tree.focused().role(), tree.focused().label().to_owned())
+    };
+    let button = |label: &str| (Role::Button, label.to_owned());
+    let role = |person: &str| (Role::ComboBox, format!("Role, {person}"));
+    let invitation = button("More options, priya@example.invalid");
+    let stops = [
+        button("Add members"),
+        role("Alex Rivera"),
+        role(LONG_MEMBER),
+        button(&format!("More options, {LONG_MEMBER}")),
+        invitation.clone(),
+        button("Delete workspace"),
+    ];
+    for stop in &stops {
+        assert_eq!(press("tab"), *stop);
+        let at = app.tree().focused().raw().bounds().unwrap();
+        assert!(
+            at.y0 >= 60. && at.y1 <= 500. && at.x1 <= 500.,
+            "{stop:?} is out of view: {at:?}"
+        );
+    }
+    assert_eq!(press("shift-tab"), invitation);
+
+    let menu = (Role::Menu, "More options, priya@example.invalid".to_owned());
+    let item = |label: &str| (Role::MenuItem, label.to_owned());
+    let dialogs = || app.tree().root().items(Role::Dialog).len();
+    assert_eq!(press("enter"), menu);
+    assert_eq!(press("enter"), menu, "nothing is chosen yet");
+    assert_eq!(press("down"), item("Resend invitation"));
+    assert_eq!(press("tab"), invitation, "Tab closes the menu");
+    assert_eq!(press("space"), menu);
+    assert_eq!(press("up"), item("Cancel invitation"));
+    assert_eq!(
+        press("enter"),
+        (Role::Dialog, "Cancel invitation?".to_owned())
+    );
+    for label in ["Cancel", "Cancel invitation", "Cancel"] {
+        assert_eq!(press("tab"), button(label), "Tab stays in the dialog");
+    }
+    assert_eq!(press("escape"), invitation);
+    assert_eq!(dialogs(), 0);
+
+    for _ in 0..4 {
+        press("shift-tab");
+    }
+    assert_eq!(press("enter"), (Role::TextInput, String::new()));
+    assert_eq!(dialogs(), 1);
+    assert_eq!(press("escape"), button("Add members"));
+
+    let search = (Role::TextInput, "Search settings".to_owned());
+    app.press(app.tree().find(Role::TextInput, "Search settings").id);
+    app.compose(Some("t"));
+    assert_eq!(press("tab"), search, "Tab belongs to the composition");
+    app.compose(None);
+    assert_eq!(press("tab"), button("Add members"));
+
+    app.press(app.tree().find(invitation.0, &invitation.1).id);
+    app.tree().find(menu.0, &menu.1);
+    tokio.block_on(
+        wiremock::Mock::given(wiremock::matchers::path(
+            "/rest/v1/rpc/list_workspace_invitations",
+        ))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!([])))
+        .with_priority(1)
+        .mount(&server),
+    );
+    app.until("the invitation to go", |tree| {
+        tree.root().items(Role::Menu).is_empty().then_some(())
+    });
+    assert_eq!(press("tab"), button("Add members"), "its menu is gone too");
+
+    let asked = tokio.block_on(server.received_requests()).unwrap();
+    for request in asked {
+        let path = request.url.path();
+        let read = ["/workspaces", "/get_", "/list_"];
+        assert!(read.iter().any(|read| path.contains(read)), "{path}");
+    }
+}
