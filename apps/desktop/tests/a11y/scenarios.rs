@@ -6227,12 +6227,17 @@ fn failed_note_event_and_participant_actions_hide_database_text() {
         TRY_AGAIN,
     );
 
-    let new_note = if cfg!(target_os = "macos") {
-        "cmd-n"
-    } else {
-        "ctrl-n"
-    };
-    app.keys(&[new_note, "h", "i"]);
+    let (release, held) = futures::channel::oneshot::channel::<()>();
+    let hold = app
+        .runtime
+        .submit(move |_| async move {
+            let _ = held.await;
+            Ok(())
+        })
+        .unwrap();
+    app.keys(&["secondary-n", "h", "i"]);
+    release.send(()).unwrap();
+    futures::executor::block_on(hold.receive()).unwrap();
     expect_korean(
         &app,
         Role::Alert,
