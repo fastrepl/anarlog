@@ -51,12 +51,21 @@ pub(crate) fn block_queue(
     }
 }
 
-pub(crate) fn run_queued(executor: BackgroundExecutor, runtime: &desktop_runtime::RuntimeHandle) {
-    for _ in 0..3 {
-        executor.run_until_parked();
+#[track_caller]
+pub(crate) fn run_queued(
+    executor: BackgroundExecutor,
+    runtime: &desktop_runtime::RuntimeHandle,
+) -> u64 {
+    let accepted = || runtime.metrics().accepted;
+    let (before, mut flushes) = (accepted(), 0);
+    wait_until(executor.clone(), "the queued work settle", || {
+        let sent = accepted();
         futures::executor::block_on(runtime.flush().unwrap().receive()).unwrap();
-    }
-    executor.run_until_parked();
+        flushes += 1;
+        executor.run_until_parked();
+        accepted() == sent + 1
+    });
+    accepted() - before - flushes
 }
 
 #[track_caller]

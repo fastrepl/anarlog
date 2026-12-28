@@ -3382,10 +3382,8 @@ pub(in crate::workspace) mod tests {
         view.update(cx, |view, cx| view.load(cx));
         refused(cx);
         view.update(cx, |view, _| view.suspend());
-        let cancelled = runtime.metrics().cancelled;
         release();
-        run_queued(cx.executor(), &runtime);
-        assert_eq!(runtime.metrics().cancelled, cancelled);
+        assert_eq!(run_queued(cx.executor(), &runtime), 0);
         view.read_with(cx, |view, _| {
             assert!(view.watch_range.is_none());
             assert_eq!(&*view.page.as_ref().unwrap().items[0].title, "Watched");
@@ -3419,7 +3417,7 @@ pub(in crate::workspace) mod tests {
 
     #[gpui::test]
     fn a_page_without_a_free_watch_loads_once(cx: &mut gpui::TestAppContext) {
-        use crate::test_support::{run_queued, wait_until};
+        use crate::test_support::run_queued;
 
         let (_directory, runtime) = library(cx);
         let watches = std::iter::from_fn(|| {
@@ -3430,12 +3428,8 @@ pub(in crate::workspace) mod tests {
         let sync = cx.new(|_| super::super::calendar_accounts::CalendarSync::new());
         let view = cx.new(|cx| CalendarView::new(runtime.clone(), sync, cx));
         view.update(cx, |view, cx| view.activate(cx));
-        wait_until(cx.executor(), "the refused watch", || {
-            view.read_with(cx, |view, _| view.message.contains("watch failed"))
-        });
-        let accepted = runtime.metrics().accepted;
-        run_queued(cx.executor(), &runtime);
-        assert_eq!(runtime.metrics().accepted, accepted + 3);
+        assert_eq!(run_queued(cx.executor(), &runtime), 2);
+        assert!(view.read_with(cx, |view, _| view.message.contains("watch failed")));
         drop(watches);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }

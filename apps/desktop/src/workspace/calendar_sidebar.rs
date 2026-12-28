@@ -2187,7 +2187,7 @@ mod tests {
         cx.run_until_parked();
         sidebar.update(cx, |sidebar, _| sidebar.suspend());
         release();
-        run_queued(cx.executor(), &runtime);
+        assert_eq!(run_queued(cx.executor(), &runtime), 0);
         sidebar.read_with(cx, |sidebar, _| {
             assert_eq!(&*sidebar.calendars[0].name, "Freed at once");
             assert!(sidebar.labels.is_empty());
@@ -2232,14 +2232,8 @@ mod tests {
             for viewer in viewers {
                 change(cx, *viewer);
             }
-            let accepted = runtime.metrics().accepted;
             release();
-            run_queued(cx.executor(), &runtime);
-            assert_eq!(
-                runtime.metrics().accepted,
-                accepted + 3 + reads,
-                "{viewers:?}"
-            );
+            assert_eq!(run_queued(cx.executor(), &runtime), reads, "{viewers:?}");
             assert_eq!(label(cx).as_deref(), *viewers.last().unwrap());
         }
 
@@ -2254,10 +2248,8 @@ mod tests {
                 sidebar.update(cx, |sidebar, cx| sidebar.activate(cx));
                 cx.run_until_parked();
             }
-            let accepted = runtime.metrics().accepted;
             release();
-            run_queued(cx.executor(), &runtime);
-            assert_eq!(runtime.metrics().accepted, accepted + 3 + reads, "{reopen}");
+            assert_eq!(run_queued(cx.executor(), &runtime), reads, "{reopen}");
             assert_eq!(label(cx).as_deref(), reopen.then_some("b"));
         }
         sidebar.update(cx, |sidebar, cx| sidebar.activate(cx));
@@ -2271,7 +2263,7 @@ mod tests {
         }
         assert_eq!(runtime.metrics().queued, 1);
         release();
-        run_queued(cx.executor(), &runtime);
+        assert_eq!(run_queued(cx.executor(), &runtime), 1);
         assert_eq!(label(cx).as_deref(), Some("b"));
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
