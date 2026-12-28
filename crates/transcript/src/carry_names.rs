@@ -475,13 +475,15 @@ fn gather(
                     right.end - right.start,
                 )
         })
-    }) || (crosses_layout
-        && word.channel != MIXED_CHANNEL
-        && heard.over(word.start, word.end).any(|(other, overlap)| {
-            other != index
-                && next[other].channel != word.channel
-                && substantial(overlap, length, next[other].end - next[other].start)
-        }));
+    }) || heard.over(word.start, word.end).any(|(at, overlap)| {
+        let other = &next[at];
+        let rival = if other.channel == word.channel {
+            other.speaker != word.speaker
+        } else {
+            crosses_layout && word.channel != MIXED_CHANNEL
+        };
+        at != index && rival && substantial(overlap, length, other.end - other.start)
+    });
     if let Some(first) = evidence.pieces.first()
         && word.usable
         && !evidence.crowded
@@ -857,6 +859,12 @@ mod tests {
         let (shown, unmatched, _) = carry(&[old], &transcript("n", &said));
         assert_eq!(shown, "ana ana ben ben - -");
         assert_eq!(unmatched, ["ana", "ben"]);
+
+        let mut said = TALK.to_vec();
+        said.push(("sorry", 0, 400, REMOTE, Some(2)));
+        let (shown, unmatched, _) = carry(&[both_named()], &transcript("n", &said));
+        assert_eq!(shown, "- ana ben ben -");
+        assert_eq!(unmatched, ["ana"]);
 
         let mut said = TALK.to_vec();
         said.push(("missed", 9_000, 9_600, REMOTE, Some(0)));
