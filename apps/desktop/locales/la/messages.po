@@ -6083,6 +6083,10 @@ msgstr "Aliquid male evenit. Anarlog iterum incipe ut denuo coneris."
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Aliquid male evenit. Exscribe textum nondum servatum, deinde Anarlog iterum incipe."
 
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Haec nota renovari desiit. Exscribe textum nondum servatum, deinde Anarlog iterum incipe."
+
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
 msgstr "Interea aliquid mutatum vel deletum est. Inspice, deinde iterum conare."

@@ -9262,6 +9262,10 @@ msgstr "Radās kļūda. Lai mēģinātu vēlreiz, restartējiet Anarlog."
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Radās kļūda. Nokopējiet nesaglabāto tekstu un pēc tam restartējiet Anarlog."
 
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Šī piezīme vairs netiek atjaunināta. Nokopējiet nesaglabāto tekstu un pēc tam restartējiet Anarlog."
+
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
 msgstr "Pa to laiku kaut kas tika mainīts vai izdzēsts. Pārbaudiet un mēģiniet vēlreiz."

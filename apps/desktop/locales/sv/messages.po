@@ -8092,6 +8092,10 @@ msgstr "Något gick fel. Starta om Anarlog för att försöka igen."
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Något gick fel. Kopiera text som inte har sparats och starta sedan om Anarlog."
 
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Den här anteckningen uppdateras inte längre. Kopiera text som inte har sparats och starta sedan om Anarlog."
+
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
 msgstr "Något ändrades eller togs bort under tiden. Kontrollera det och försök igen."

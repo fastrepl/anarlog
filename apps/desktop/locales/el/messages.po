@@ -6470,6 +6470,10 @@ msgstr "Κάτι πήγε στραβά. Επανεκκινήστε το Anarlog 
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Κάτι πήγε στραβά. Αντιγράψτε τυχόν μη αποθηκευμένο κείμενο και μετά επανεκκινήστε το Anarlog."
 
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Αυτή η σημείωση σταμάτησε να ενημερώνεται. Αντιγράψτε τυχόν μη αποθηκευμένο κείμενο και μετά επανεκκινήστε το Anarlog."
+
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
 msgstr "Στο μεταξύ κάτι άλλαξε ή διαγράφηκε. Ελέγξτε το και δοκιμάστε ξανά."

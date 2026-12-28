@@ -6470,6 +6470,10 @@ msgstr "Нещо се обърка. Рестартирайте Anarlog, за д�
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Нещо се обърка. Копирайте незапазения текст, след което рестартирайте Anarlog."
 
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Тази бележка вече не се актуализира. Копирайте незапазения текст, след което рестартирайте Anarlog."
+
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
 msgstr "Междувременно нещо е променено или изтрито. Проверете и опитайте отново."

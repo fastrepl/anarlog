@@ -7542,6 +7542,10 @@ msgstr "Okkurt gekk galið. Byrja Anarlog av nýggjum fyri at royna aftur."
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Okkurt gekk galið. Avrita tekst, sum ikki er goymdur, og byrja síðani Anarlog av nýggjum."
 
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Hetta notatið verður ikki dagført longur. Avrita tekst, sum ikki er goymdur, og byrja síðani Anarlog av nýggjum."
+
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
 msgstr "Okkurt varð broytt ella strikað í millumtíðini. Kanna tað, og royn aftur."
