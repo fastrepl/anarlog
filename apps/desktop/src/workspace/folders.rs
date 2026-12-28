@@ -377,6 +377,17 @@ pub const LIBRARY_SQL: &str = "SELECT id, path AS folder_path, icon_json FROM fo
         WHERE deleted_at IS NULL AND folder_path != ''
     LIMIT 5000";
 
+pub fn library(runtime: &RuntimeHandle) -> Result<Reply<Library>> {
+    runtime.read(CancellationToken::new(), |services| async move {
+        let rows = services
+            .executor
+            .execute(LIBRARY_SQL.into(), vec![])
+            .await
+            .map_err(failure)?;
+        Ok(decode_library(&rows))
+    })
+}
+
 pub const ALL_PATHS_SQL: &str = "SELECT path AS folder_path FROM folders
         WHERE deleted_at IS NULL AND path != ''
     UNION SELECT folder_path FROM sessions
@@ -855,6 +866,19 @@ async fn refuse_recording(
     Ok(())
 }
 
+async fn unrecorded(
+    executor: &DbExecutor,
+    folder: &Target,
+    capture: Option<&CaptureService>,
+) -> Result<Value> {
+    refuse_recording(executor, &folder.path, capture).await?;
+    let row = ensure(executor, folder).await?;
+    if let Some(path) = row["path"].as_str().filter(|path| *path != &*folder.path) {
+        refuse_recording(executor, path, capture).await?;
+    }
+    Ok(row)
+}
+
 pub fn rename(
     runtime: &RuntimeHandle,
     old: Target,
@@ -863,8 +887,7 @@ pub fn rename(
 ) -> Result<Reply<Arc<str>>> {
     runtime.submit(move |services| async move {
         let new = named(&new)?;
-        refuse_recording(&services.executor, &old.path, capture.as_ref()).await?;
-        let base = ensure(&services.executor, &old).await?;
+        let base = unrecorded(&services.executor, &old, capture.as_ref()).await?;
         rename_row(&services.executor, &services.vault, base, &new).await?;
         Ok(new.into())
     })
@@ -876,8 +899,7 @@ pub fn delete(
     capture: Option<CaptureService>,
 ) -> Result<Reply<()>> {
     runtime.submit(move |services| async move {
-        refuse_recording(&services.executor, &folder.path, capture.as_ref()).await?;
-        let base = ensure(&services.executor, &folder).await?;
+        let base = unrecorded(&services.executor, &folder, capture.as_ref()).await?;
         remove(&services.executor, &services.vault, base).await?;
         Ok(())
     })
