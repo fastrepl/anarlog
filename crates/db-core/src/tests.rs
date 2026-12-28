@@ -843,6 +843,45 @@ async fn rollback_clears_pending_table_changes() {
 }
 
 #[tokio::test]
+async fn a_repeated_write_is_announced_after_sync_setup_changes_the_schema() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Db::open(DbOpenOptions {
+        storage: DbStorage::Local(&dir.path().join("app.db")),
+        cloudsync_enabled: true,
+        journal_mode_wal: true,
+        foreign_keys: true,
+        max_connections: Some(2),
+    })
+    .await
+    .unwrap();
+    sqlx::raw_sql(
+        "CREATE TABLE synced (id TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL DEFAULT '');
+         CREATE TABLE notes (id TEXT PRIMARY KEY NOT NULL, body TEXT NOT NULL);
+         CREATE VIRTUAL TABLE notes_index USING fts5(body);
+         CREATE TRIGGER notes_index_update AFTER UPDATE ON notes BEGIN
+           DELETE FROM notes_index;
+           INSERT INTO notes_index (body) VALUES (NEW.body);
+         END;
+         INSERT INTO notes (id, body) VALUES ('a', 'draft');",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+    let mut writer = db.pool().acquire().await.unwrap();
+    let update = "UPDATE notes SET body = body || '!' WHERE id = 'a'";
+    sqlx::query(update).execute(&mut *writer).await.unwrap();
+    db.cloudsync_init("synced", None, None).await.unwrap();
+    let mut changes = db.change_notifier().subscribe();
+
+    sqlx::query(update).execute(&mut *writer).await.unwrap();
+
+    let tables: Vec<_> = std::iter::from_fn(|| changes.try_recv().ok())
+        .map(|change| change.table)
+        .collect();
+    assert!(tables.contains(&"notes".to_string()), "{tables:?}");
+}
+
+#[tokio::test]
 async fn coalesces_multiple_writes_in_a_transaction() {
     let db = Db::connect_memory_plain().await.unwrap();
     let notifier = db.change_notifier();

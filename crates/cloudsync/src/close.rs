@@ -4,10 +4,10 @@ use std::ptr;
 use std::sync::OnceLock;
 
 use libsqlite3_sys::{
-    SQLITE_OK, SQLITE_TRACE_CLOSE, SQLITE_TRACE_PROFILE, SQLITE_TRACE_STMT, sqlite3,
-    sqlite3_api_routines, sqlite3_auto_extension, sqlite3_db_handle, sqlite3_exec,
-    sqlite3_get_autocommit, sqlite3_sql, sqlite3_stmt, sqlite3_trace_v2, sqlite3_wal_checkpoint,
-    sqlite3_wal_hook,
+    SQLITE_OK, SQLITE_TRACE_CLOSE, SQLITE_TRACE_PROFILE, SQLITE_TRACE_STMT, SQLITE_TXN_WRITE,
+    sqlite3, sqlite3_api_routines, sqlite3_auto_extension, sqlite3_db_handle, sqlite3_exec,
+    sqlite3_get_autocommit, sqlite3_sql, sqlite3_stmt, sqlite3_trace_v2, sqlite3_txn_state,
+    sqlite3_wal_checkpoint, sqlite3_wal_hook,
 };
 use sqlx::sqlite::LockedSqliteHandle;
 
@@ -111,7 +111,9 @@ unsafe extern "C" fn trace_cloudsync_connection(
             if !observer.closing && observer.active_statement.is_null() {
                 let statement = object.cast::<sqlite3_stmt>();
                 let database = sqlite3_db_handle(statement);
-                if !database.is_null() && sqlite3_get_autocommit(database) != 0 {
+                if !database.is_null()
+                    && sqlite3_txn_state(database, ptr::null()) != SQLITE_TXN_WRITE
+                {
                     invoke_observer(observer.on_rollback.as_mut());
                 }
                 observer.active_statement = statement;
