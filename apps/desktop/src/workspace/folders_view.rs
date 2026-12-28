@@ -72,6 +72,7 @@ struct Editor {
     name: Entity<TextInput>,
     instructions: Entity<TextInput>,
     saved_instructions: Arc<str>,
+    blur: Option<Subscription>,
     materials: Vec<Material>,
     _subscriptions: Vec<Subscription>,
 }
@@ -206,6 +207,15 @@ impl FoldersView {
         cx: &mut Context<Self>,
     ) {
         let modifiers = event.keystroke.modifiers;
+        let context = self
+            .editor
+            .as_ref()
+            .map(|editor| &editor.instructions)
+            .filter(|input| input.focus_handle(cx).is_focused(window));
+        let leaving_context = context.is_some();
+        let composing = context
+            .or(Some(&self.search).filter(|input| input.focus_handle(cx).is_focused(window)))
+            .is_some_and(|input| input.read(cx).buffer.marked.is_some());
         if event.keystroke.key != "tab"
             || modifiers.control
             || modifiers.alt
@@ -213,16 +223,14 @@ impl FoldersView {
             || modifiers.function
             || self.dialog.is_some()
             || self.sharing.is_some()
-            || self.search.read(cx).buffer.marked.is_some()
-            || self
-                .editor
-                .as_ref()
-                .is_some_and(|editor| editor.instructions.read(cx).buffer.marked.is_some())
+            || composing
         {
             return;
         }
         step_focus(event, window, cx);
-        self.commit_instructions(cx);
+        if leaving_context {
+            self.commit_instructions(cx);
+        }
         self.reveal = window.focused(cx);
         cx.notify();
     }
@@ -673,6 +681,7 @@ impl FoldersView {
             name,
             instructions,
             saved_instructions: "".into(),
+            blur: None,
             materials: Vec::new(),
             _subscriptions: subscriptions,
         };
@@ -811,7 +820,9 @@ impl FoldersView {
         if text == editor.saved_instructions {
             return;
         }
-        editor.saved_instructions = text.clone();
+        let generation = editor.generation;
+        let previous = std::mem::replace(&mut editor.saved_instructions, text.clone());
+        let submitted = text.clone();
         let reply = match editor.id.clone() {
             Some(id) => folders::save_instructions(&self.runtime, id, text),
             None => folders::update(
@@ -820,7 +831,32 @@ impl FoldersView {
                 Update::Instructions(text),
             ),
         };
-        self.run(reply, |_, (), _| {}, cx);
+        cx.spawn(async move |this, cx| {
+            let result = async { reply?.receive().await }.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Err(error) = result {
+                    if let Some(editor) = this
+                        .editor_at(generation)
+                        .filter(|editor| editor.saved_instructions == submitted)
+                    {
+                        editor.saved_instructions = previous;
+                    }
+                    this.message = error.to_string();
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn end_composition(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editor) = &self.editor else { return };
+        if !editor.instructions.focus_handle(cx).is_focused(window) {
+            editor.instructions.update(cx, |input, cx| {
+                input.buffer.unmark();
+                cx.notify();
+            });
+        }
     }
 
     fn add_material(&mut self, cx: &mut Context<Self>) {
@@ -2075,6 +2111,10 @@ impl Drop for FoldersView {
 
 impl Render for FoldersView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(editor) = self.editor.as_mut().filter(|editor| editor.blur.is_none()) {
+            let focus = editor.instructions.focus_handle(cx);
+            editor.blur = Some(cx.on_blur(&focus, window, Self::end_composition));
+        }
         let colors = theme(window);
         let content = match &self.editor {
             Some(editor) => self.render_editor(editor, window, cx),

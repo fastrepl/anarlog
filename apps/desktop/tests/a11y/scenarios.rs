@@ -3348,6 +3348,127 @@ fn folder_settings_are_used_from_the_keyboard() {
 }
 
 #[test]
+fn an_abandoned_folder_composition_neither_blocks_tab_nor_loses_text() {
+    let app = Harness::start();
+    let press = |keys: &[&'static str]| {
+        for key in keys {
+            app.key_press(key);
+        }
+        let tree = app.tree();
+        (tree.focused().role(), tree.focused().label().to_owned())
+    };
+    let context = || {
+        let tree = app.tree();
+        let field = tree
+            .root()
+            .items(Role::MultilineTextInput)
+            .into_iter()
+            .find(|field| field.raw().placeholder() == Some("Add context for this folder"))
+            .unwrap();
+        (
+            center(field.raw().bounds().unwrap()),
+            field.value().unwrap_or_default().to_owned(),
+        )
+    };
+    let click = |role, label: &str| {
+        app.click(center(app.tree().find(role, label).raw().bounds().unwrap()));
+    };
+    let button = |label: &str| (Role::Button, label.to_owned());
+
+    app.open(Route::Folders);
+    open_research_settings(&app);
+    app.click(context().0);
+    app.keys(&["secondary-a", "a"]);
+    let mut text = "a".to_owned();
+    for away in ["Share", "More", "Add file", "Research"] {
+        app.click(context().0);
+        app.keys(&["secondary-a", "right"]);
+        app.compose(Some("\u{314e}"));
+        text.push('\u{314e}');
+        click(Role::Button, away);
+        if matches!(away, "Share" | "More") {
+            app.key_press("escape");
+        }
+        assert_eq!(context().1, text, "{away}");
+        for (from, key, to) in [
+            ("Share", "tab", button("More")),
+            ("More", "shift-tab", button("Share")),
+            (
+                "Add file",
+                "shift-tab",
+                (Role::MultilineTextInput, String::new()),
+            ),
+        ] {
+            app.focus(app.tree().find(Role::Button, from).id);
+            assert_eq!(press(&[key]), to, "{away}");
+        }
+        app.keys(&["secondary-a", "right", "b", "left", "right", "backspace"]);
+        assert_eq!(context().1, text, "editing keys work after {away}");
+        app.compose(Some("\u{314f}"));
+        text.push('\u{314f}');
+        assert_eq!(context().1, text, "the next composition keeps {away}'s");
+        app.compose(None);
+        press(&["tab"]);
+    }
+
+    click(Role::TextInput, "Search folders...");
+    app.compose(Some("r"));
+    click(Role::Button, "Add file");
+    assert_eq!(press(&["shift-tab"]).0, Role::MultilineTextInput);
+    assert_eq!(press(&["shift-tab"]), button("More"));
+}
+
+#[test]
+fn folder_context_is_saved_only_when_left_and_kept_when_saving_fails() {
+    let app = Harness::start();
+    let run = |sql: &'static str| {
+        let reply = app.runtime.submit(move |services| async move {
+            sqlx::raw_sql(sql)
+                .execute(services.db.pool())
+                .await
+                .map(|_| ())
+                .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))
+        });
+        futures::executor::block_on(reply.unwrap().receive()).unwrap();
+    };
+    let stored = || {
+        let reply = app.runtime.submit(|services| async move {
+            services
+                .executor
+                .execute(
+                    "SELECT instructions FROM folders WHERE id = 'f-research'".into(),
+                    vec![],
+                )
+                .await
+                .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))
+        });
+        let rows = futures::executor::block_on(reply.unwrap().receive()).unwrap();
+        rows[0]["instructions"].as_str().unwrap().to_owned()
+    };
+    app.open(Route::Folder("f-research".into()));
+    let before = stored();
+    app.keys(&["tab", "tab", "tab"]);
+    let field = app.tree().focus;
+    app.focus(app.tree().find(Role::Button, "Share").id);
+    app.set_value(field, "dictated");
+    app.keys(&["tab", "shift-tab"]);
+    assert_eq!(stored(), before, "Tab between other controls saves nothing");
+
+    run(
+        "CREATE TRIGGER refuse_context BEFORE UPDATE OF instructions ON folders
+         BEGIN SELECT RAISE(ABORT, 'refused'); END",
+    );
+    app.keys(&["tab", "tab", "tab"]);
+    assert_eq!(app.tree().focused().label(), "Add file");
+    assert_eq!(stored(), before);
+    run("DROP TRIGGER refuse_context");
+    app.open(Route::Home);
+    app.until("the context saved on leaving", |_| {
+        (stored() == "dictated").then_some(())
+    });
+}
+
+#[test]
 fn tabbing_to_a_folder_setting_scrolls_it_into_view() {
     let app = Harness::start();
     app.open(Route::Folder("f-research".into()));
