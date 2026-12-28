@@ -88,9 +88,7 @@ pub struct AutomationsView {
     search: Entity<TextInput>,
     menu: Option<Menu>,
     context: Option<(Point<Pixels>, Selection)>,
-    context_focus: FocusHandle,
-    context_blur: Option<Subscription>,
-    return_focus: Option<FocusHandle>,
+    menu_focus: list::MenuFocus,
     show_preview: bool,
     pending: bool,
     client: Option<AutomationClient>,
@@ -152,9 +150,7 @@ impl AutomationsView {
             search,
             menu: None,
             context: None,
-            context_focus: cx.focus_handle(),
-            context_blur: None,
-            return_focus: None,
+            menu_focus: list::MenuFocus::new(cx),
             show_preview: false,
             pending: false,
             client: None,
@@ -351,9 +347,14 @@ impl AutomationsView {
         cx.notify();
     }
 
-    fn toggle(&mut self, menu: Menu, cx: &mut Context<Self>) {
+    fn toggle(&mut self, menu: Menu, window: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
-        self.menu = (self.menu.as_ref() != Some(&menu)).then_some(menu);
+        if self.menu.as_ref() == Some(&menu) {
+            self.dismiss_menu(window, cx);
+        } else {
+            self.menu = Some(menu);
+            self.menu_focus.open(Self::dismiss_menu, window, cx);
+        }
         cx.notify();
     }
 
@@ -867,7 +868,7 @@ impl AutomationsView {
                 .gap(px(2.))
                 .child(list::section_label(title, colors))
         };
-        div()
+        list::menu_sidebar(div())
             .id("automations-nav")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
@@ -962,20 +963,20 @@ impl AutomationsView {
                 let automations = crate::i18n::t_resolved("Automations", cx);
                 view.child(list::drawn_menu(
                     div()
-                        .id("automation-context-menu")
+                        .id(&self.menu_focus.handle)
                         .aria_label(automations.text)
                         .a11y_language(automations.locale)
-                        .track_focus(&self.context_focus)
-                        .on_key_down(cx.listener(Self::context_key)),
+                        .track_focus(&self.menu_focus.handle)
+                        .on_key_down(cx.listener(Self::menu_key)),
                     position,
                     Self::context_items(&item, cx),
-                    None,
+                    self.menu_focus.selected,
                     colors,
                     cx.listener(move |this, index: &usize, window, cx| {
-                        this.dismiss_context(window, cx);
+                        this.dismiss_menu(window, cx);
                         this.choose_context(item.clone(), *index, cx)
                     }),
-                    cx.listener(|this, _: &(), window, cx| this.dismiss_context(window, cx)),
+                    cx.listener(|this, _: &(), window, cx| this.dismiss_menu(window, cx)),
                 ))
             })
             .into_any_element()
@@ -1051,7 +1052,8 @@ impl AutomationsView {
                         cx,
                         move |this, index, _, cx| this.choose_context(chosen, index, cx),
                     ) {
-                        this.open_context(event.position, menu.clone(), window, cx);
+                        this.context = Some((event.position, menu.clone()));
+                        this.menu_focus.open(Self::dismiss_menu, window, cx);
                     }
                     cx.notify();
                 }),
@@ -1081,36 +1083,28 @@ impl AutomationsView {
         ]
     }
 
-    fn open_context(
-        &mut self,
-        position: Point<Pixels>,
-        item: Selection,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.context = Some((position, item));
-        self.context_blur = Some(cx.on_blur(&self.context_focus, window, Self::dismiss_context));
-        self.return_focus = window.focused(cx);
-        self.context_focus.focus(window, cx);
-    }
-
-    fn dismiss_context(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn dismiss_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu = None;
         self.context = None;
-        if self.context_focus.is_focused(window)
-            && let Some(focus) = self.return_focus.take()
-        {
-            focus.focus(window, cx);
-        }
+        self.menu_focus.close(window, cx);
         cx.notify();
     }
 
-    fn context_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        match event.keystroke.key.as_str() {
-            "tab" => cx.stop_propagation(),
-            "escape" if !event.keystroke.modifiers.modified() => cx.stop_propagation(),
-            _ => return,
+    fn menu_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let items = self
+            .context
+            .as_ref()
+            .map_or(0, |(_, item)| Self::context_items(item, cx).len());
+        match self.menu_focus.key(event, items, cx) {
+            Some(list::MenuCommand::Dismiss) => self.dismiss_menu(window, cx),
+            Some(list::MenuCommand::Choose(index)) => {
+                if let Some((_, item)) = self.context.clone() {
+                    self.dismiss_menu(window, cx);
+                    self.choose_context(item, index, cx);
+                }
+            }
+            None => {}
         }
-        self.dismiss_context(window, cx);
     }
 
     fn choose_context(&mut self, item: Selection, index: usize, cx: &mut Context<Self>) {
@@ -1292,13 +1286,18 @@ impl AutomationsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let open = self.menu == Some(Menu::Actions);
+        let more = crate::i18n::t_resolved("More", cx);
         div()
             .relative()
             .child(
                 list::ghost_icon_button("automation-actions", "MoreHorizontalIcon", colors)
+                    .a11y_button(more.text)
+                    .a11y_language(more.locale)
+                    .a11y_pointer_press()
+                    .aria_expanded(open)
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|this, _, _, cx| this.toggle(Menu::Actions, cx)),
+                        cx.listener(|this, _, window, cx| this.toggle(Menu::Actions, window, cx)),
                     ),
             )
             .when(open, |view| {
@@ -1311,7 +1310,11 @@ impl AutomationsView {
                                 .child(
                                     floating::ring(colors)
                                         .min_w(px(128.))
-                                        .id("automation-actions-menu")
+                                        .id(&self.menu_focus.handle)
+                                        .a11y_group(gpui::Role::Menu, more.text)
+                                        .a11y_language(more.locale)
+                                        .track_focus(&self.menu_focus.handle)
+                                        .on_key_down(cx.listener(Self::menu_key))
                                         .occlude()
                                         .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                             cx.stop_propagation()
@@ -1325,9 +1328,12 @@ impl AutomationsView {
                                                     false,
                                                     colors,
                                                 )
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    this.delete(selection.clone(), cx)
-                                                })),
+                                                .on_click(cx.listener(
+                                                    move |this, _, window, cx| {
+                                                        this.dismiss_menu(window, cx);
+                                                        this.delete(selection.clone(), cx)
+                                                    },
+                                                )),
                                             ),
                                         ),
                                 ),
@@ -1337,6 +1343,81 @@ impl AutomationsView {
                 )
             })
             .into_any_element()
+    }
+
+    fn select_menu(
+        &self,
+        label: &'static str,
+        options: Vec<SelectOption>,
+        width: Option<f32>,
+        colors: Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        dropdown(
+            div()
+                .id(&self.menu_focus.handle)
+                .a11y_group(gpui::Role::ListBox, label)
+                .track_focus(&self.menu_focus.handle)
+                .on_key_down(cx.listener(Self::menu_key))
+                .mt_1()
+                .min_w(px(width.unwrap_or(128.).max(128.)))
+                .p_1()
+                .rounded(radius::LG)
+                .flex()
+                .flex_col()
+                .border_1()
+                .border_color(colors.border)
+                .bg(colors.popover)
+                .text_color(colors.popover_foreground)
+                .shadow_md()
+                .occlude()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .children(options.into_iter().map(|option| {
+                    let dismiss = cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                        this.dismiss_menu(window, cx)
+                    });
+                    div()
+                        .id(ElementId::Name(option.key))
+                        .a11y_option(option.label.clone(), option.selected)
+                        .a11y_disabled(!option.enabled)
+                        .relative()
+                        .w_full()
+                        .py(px(6.))
+                        .pl_3()
+                        .pr(px(36.))
+                        .rounded(radius::FULL)
+                        .text_sm()
+                        .line_height(px(20.))
+                        .whitespace_nowrap()
+                        .when(option.selected, |item| item.bg(colors.accent))
+                        .map(|item| {
+                            if option.enabled {
+                                item.cursor_pointer()
+                                    .hover(|style| style.bg(colors.accent))
+                                    .on_click(move |event, window, cx| {
+                                        dismiss(event, window, cx);
+                                        (option.on_select)(event, window, cx);
+                                    })
+                            } else {
+                                item.opacity(0.5)
+                            }
+                        })
+                        .child(option.label)
+                        .when(option.selected, |item| {
+                            item.child(
+                                div()
+                                    .absolute()
+                                    .right_3()
+                                    .top_0()
+                                    .bottom_0()
+                                    .flex()
+                                    .items_center()
+                                    .child(list::icon("CheckIcon", 16., colors.foreground)),
+                            )
+                        })
+                })),
+        )
+        .into_any_element()
     }
 
     fn render_workflow(
@@ -1470,7 +1551,7 @@ impl AutomationsView {
                 .aria_label(crate::i18n::t("Trigger", cx))
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(|this, _, _, cx| this.toggle(Menu::Trigger, cx)),
+                    cx.listener(|this, _, window, cx| this.toggle(Menu::Trigger, window, cx)),
                 ),
             )
             .when(trigger_open, |view| {
@@ -1505,7 +1586,13 @@ impl AutomationsView {
                     }
                 })
                 .collect();
-                view.child(select_menu(options, Some(320.), colors))
+                view.child(self.select_menu(
+                    crate::i18n::t("Trigger", cx),
+                    options,
+                    Some(320.),
+                    colors,
+                    cx,
+                ))
             });
         let mut cards = vec![workflow_card(
             WorkflowCardKind::Trigger,
@@ -1704,7 +1791,9 @@ impl AutomationsView {
                             .child(caret(colors))
                             .on_mouse_down(
                                 MouseButton::Left,
-                                cx.listener(|this, _, _, cx| this.toggle(Menu::AddStep, cx)),
+                                cx.listener(|this, _, window, cx| {
+                                    this.toggle(Menu::AddStep, window, cx)
+                                }),
                             ),
                     )
                     .when(open, |view| {
@@ -1731,7 +1820,7 @@ impl AutomationsView {
                                 }
                             })
                             .collect();
-                        view.child(select_menu(options, Some(176.), colors))
+                        view.child(self.select_menu(add_step.text, options, Some(176.), colors, cx))
                     }),
             )
             .into_any_element()
@@ -1766,7 +1855,9 @@ impl AutomationsView {
                     MouseButton::Left,
                     cx.listener({
                         let step_id = step_id.clone();
-                        move |this, _, _, cx| this.toggle(Menu::StepType(step_id.clone()), cx)
+                        move |this, _, window, cx| {
+                            this.toggle(Menu::StepType(step_id.clone()), window, cx)
+                        }
                     }),
                 ),
             )
@@ -1796,7 +1887,7 @@ impl AutomationsView {
                         }
                     })
                     .collect();
-                view.child(select_menu(options, Some(320.), colors))
+                view.child(self.select_menu("Step", options, Some(320.), colors, cx))
             });
         let config = self.render_step_config(Some(workflow), step, window, cx);
         div()
@@ -2230,7 +2321,9 @@ impl AutomationsView {
                     MouseButton::Left,
                     cx.listener({
                         let menu_key = menu_key.clone();
-                        move |this, _, _, cx| this.toggle(Menu::BriefLead(menu_key.clone()), cx)
+                        move |this, _, window, cx| {
+                            this.toggle(Menu::BriefLead(menu_key.clone()), window, cx)
+                        }
                     }),
                 ),
             )
@@ -2255,7 +2348,7 @@ impl AutomationsView {
                         }
                     })
                     .collect();
-                view.child(select_menu(options, Some(208.), colors))
+                view.child(self.select_menu(when_label, options, Some(208.), colors, cx))
             })
             .into_any_element();
 
@@ -2276,7 +2369,9 @@ impl AutomationsView {
                     MouseButton::Left,
                     cx.listener({
                         let menu_key = menu_key.clone();
-                        move |this, _, _, cx| this.toggle(Menu::BriefCrm(menu_key.clone()), cx)
+                        move |this, _, window, cx| {
+                            this.toggle(Menu::BriefCrm(menu_key.clone()), window, cx)
+                        }
                     }),
                 ),
             )
@@ -2315,7 +2410,7 @@ impl AutomationsView {
                         })),
                     });
                 }
-                view.child(select_menu(options, Some(208.), colors))
+                view.child(self.select_menu(crm_context_label, options, Some(208.), colors, cx))
             })
             .into_any_element();
 
@@ -2427,7 +2522,9 @@ impl AutomationsView {
                     MouseButton::Left,
                     cx.listener({
                         let menu_key = menu_key.clone();
-                        move |this, _, _, cx| this.toggle(Menu::Targets(menu_key.clone()), cx)
+                        move |this, _, window, cx| {
+                            this.toggle(Menu::Targets(menu_key.clone()), window, cx)
+                        }
                     }),
                 ),
             )
@@ -2452,7 +2549,7 @@ impl AutomationsView {
                         }
                     })
                     .collect();
-                view.child(select_menu(options, Some(208.), colors))
+                view.child(self.select_menu(choose_crm, options, Some(208.), colors, cx))
             })
             .into_any_element();
 
@@ -2624,9 +2721,9 @@ impl AutomationsView {
                             MouseButton::Left,
                             cx.listener({
                                 let menu_key = menu_key.clone();
-                                move |this, _, _, cx| {
+                                move |this, _, window, cx| {
                                     if !loading {
-                                        this.toggle(Menu::Targets(menu_key.clone()), cx);
+                                        this.toggle(Menu::Targets(menu_key.clone()), window, cx);
                                     }
                                 }
                             }),
@@ -2658,7 +2755,7 @@ impl AutomationsView {
                                 }
                             })
                             .collect();
-                        view.child(select_menu(options, Some(208.), colors))
+                        view.child(self.select_menu(placeholder, options, Some(208.), colors, cx))
                     })
                     .into_any_element()
             }
@@ -2862,8 +2959,8 @@ impl AutomationsView {
                             MouseButton::Left,
                             cx.listener({
                                 let key = key.clone();
-                                move |this, _, _, cx| {
-                                    this.toggle(Menu::DriveFormat(key.clone()), cx)
+                                move |this, _, window, cx| {
+                                    this.toggle(Menu::DriveFormat(key.clone()), window, cx)
                                 }
                             }),
                         ),
@@ -2884,7 +2981,7 @@ impl AutomationsView {
                                 }
                             })
                             .collect();
-                        view.child(select_menu(options, None, colors))
+                        view.child(self.select_menu(file_format, options, None, colors, cx))
                     }),
             );
         let gate = self.gate("google-drive", "Google Drive", cx, colors);
@@ -3411,7 +3508,7 @@ impl Render for AutomationsView {
             Some(Selection::Starter(id)) => self.render_starter(*id, window, cx),
             Some(selection) => self.render_workflow(selection, window, cx),
         };
-        div()
+        list::menu_page(div(), cx)
             .id("automations")
             .relative()
             .size_full()
@@ -3421,10 +3518,9 @@ impl Render for AutomationsView {
             .when(is_dark(window), |view| view.bg(colors.accent))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
+                cx.listener(|this, _, window, cx| {
                     if this.menu.is_some() {
-                        this.menu = None;
-                        cx.notify();
+                        this.dismiss_menu(window, cx);
                     }
                 }),
             )
@@ -3629,63 +3725,6 @@ struct SelectOption {
     selected: bool,
     enabled: bool,
     on_select: Handler,
-}
-
-fn select_menu(options: Vec<SelectOption>, width: Option<f32>, colors: Theme) -> AnyElement {
-    dropdown(
-        div()
-            .id("select-menu")
-            .mt_1()
-            .min_w(px(width.unwrap_or(128.).max(128.)))
-            .p_1()
-            .rounded(radius::LG)
-            .flex()
-            .flex_col()
-            .border_1()
-            .border_color(colors.border)
-            .bg(colors.popover)
-            .text_color(colors.popover_foreground)
-            .shadow_md()
-            .occlude()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .children(options.into_iter().map(|option| {
-                div()
-                    .id(ElementId::Name(option.key))
-                    .relative()
-                    .w_full()
-                    .py(px(6.))
-                    .pl_3()
-                    .pr(px(36.))
-                    .rounded(radius::FULL)
-                    .text_sm()
-                    .line_height(px(20.))
-                    .whitespace_nowrap()
-                    .when(option.selected, |item| item.bg(colors.accent))
-                    .map(|item| {
-                        if option.enabled {
-                            item.cursor_pointer()
-                                .hover(|style| style.bg(colors.accent))
-                                .on_click(option.on_select)
-                        } else {
-                            item.opacity(0.5)
-                        }
-                    })
-                    .child(option.label)
-                    .when(option.selected, |item| {
-                        item.child(
-                            div()
-                                .absolute()
-                                .right_3()
-                                .top_0()
-                                .bottom_0()
-                                .flex()
-                                .items_center()
-                                .child(list::icon("CheckIcon", 16., colors.foreground)),
-                        )
-                    })
-            })),
-    )
-    .into_any_element()
 }
 
 fn dropdown(menu: impl IntoElement) -> Div {

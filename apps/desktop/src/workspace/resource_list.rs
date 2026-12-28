@@ -6,8 +6,8 @@ use futures::{
     future::{Either, select},
 };
 use gpui::{
-    AnyElement, Context, Hsla, IntoElement, SharedString, Stateful, Window, div, prelude::*, px,
-    rgb, svg,
+    AnyElement, App, Context, FocusHandle, Global, Hsla, IntoElement, KeyDownEvent, SharedString,
+    Stateful, Subscription, Window, div, prelude::*, px, rgb, svg,
 };
 use serde_json::Value;
 
@@ -469,6 +469,185 @@ pub fn step_menu(current: Option<usize>, enabled: &[usize], forward: bool) -> Op
         None => enabled.len().checked_sub(1)?,
     };
     enabled.get(next).copied()
+}
+
+pub enum MenuCommand {
+    Dismiss,
+    Choose(usize),
+}
+
+pub struct MenuFocus {
+    pub handle: FocusHandle,
+    pub selected: Option<usize>,
+    previous: Option<FocusHandle>,
+    subscriptions: Option<[Subscription; 2]>,
+}
+
+const MENU_PAGE: &str = "MenuPage";
+
+#[derive(Default)]
+struct HeldEscape {
+    down: bool,
+    target: Option<FocusHandle>,
+    waiting: Option<FocusHandle>,
+    focus_out: Option<[Subscription; 2]>,
+}
+
+impl Global for HeldEscape {}
+
+impl HeldEscape {
+    fn is_down(cx: &App) -> bool {
+        cx.try_global::<Self>().is_some_and(|held| held.down)
+    }
+
+    fn has_focus(window: &Window, cx: &App) -> bool {
+        cx.try_global::<Self>()
+            .and_then(|held| held.target.as_ref())
+            .is_some_and(|target| target.is_focused(window))
+    }
+
+    fn release(window: &mut Window, cx: &mut App) {
+        if !Self::is_down(cx) {
+            return;
+        }
+        let held = std::mem::take(cx.default_global::<Self>());
+        if let (Some(target), Some(previous)) = (held.target, held.waiting)
+            && target.is_focused(window)
+        {
+            previous.focus(window, cx);
+        }
+    }
+}
+
+pub fn menu_sidebar<E: InteractiveElement>(view: E) -> E {
+    view.key_context(MENU_PAGE)
+        .capture_key_down(|event, window, cx| {
+            if !HeldEscape::is_down(cx) {
+                return;
+            }
+            let waits = cx.global::<HeldEscape>().waiting.is_some();
+            let escape = event.keystroke.key == "escape";
+            if !HeldEscape::has_focus(window, cx) || waits && !escape {
+                HeldEscape::release(window, cx);
+            } else if escape {
+                cx.stop_propagation();
+            }
+        })
+        .capture_key_up(|event, window, cx| {
+            if event.keystroke.key == "escape" {
+                HeldEscape::release(window, cx);
+            }
+        })
+}
+
+pub fn menu_page<E: InteractiveElement + ParentElement>(view: E, cx: &App) -> E {
+    let target = cx
+        .try_global::<HeldEscape>()
+        .filter(|held| held.waiting.is_some())
+        .and_then(|held| held.target.as_ref());
+    menu_sidebar(view).children(target.map(|target| div().absolute().track_focus(target)))
+}
+
+impl MenuFocus {
+    pub fn new(cx: &App) -> Self {
+        Self {
+            handle: cx.focus_handle(),
+            selected: None,
+            previous: None,
+            subscriptions: None,
+        }
+    }
+
+    pub fn open<T: 'static>(
+        &mut self,
+        dismiss: fn(&mut T, &mut Window, &mut Context<T>),
+        window: &mut Window,
+        cx: &mut Context<T>,
+    ) {
+        self.selected = None;
+        HeldEscape::release(window, cx);
+        if !self.handle.is_focused(window) {
+            self.previous = window.focused(cx);
+        }
+        self.handle = cx.focus_handle();
+        self.subscriptions = Some([
+            cx.on_blur(&self.handle, window, dismiss),
+            cx.observe_window_activation(window, |_, window, cx| {
+                if !window.is_window_active() {
+                    HeldEscape::release(window, cx);
+                }
+            }),
+        ]);
+        self.handle.focus(window, cx);
+    }
+
+    pub fn close(&mut self, window: &mut Window, cx: &mut App) {
+        if !self.handle.is_focused(window) {
+            return;
+        }
+        let Some(previous) = self.previous.take() else {
+            return HeldEscape::release(window, cx);
+        };
+        previous.focus(window, cx);
+        if !HeldEscape::is_down(cx) {
+            return;
+        }
+        let on_page = window
+            .context_stack()
+            .iter()
+            .any(|context| context.contains(MENU_PAGE));
+        let waits =
+            !on_page && (!previous.is_rendered(window) || previous.contains(&self.handle, window));
+        if !on_page && !waits {
+            return HeldEscape::release(window, cx);
+        }
+        let target = if waits {
+            cx.focus_handle()
+        } else {
+            previous.clone()
+        };
+        target.focus(window, cx);
+        let focus_out = [
+            window.on_focus_out(&self.handle, cx, |_, window, cx| {
+                if !HeldEscape::has_focus(window, cx) {
+                    HeldEscape::release(window, cx);
+                }
+            }),
+            window.on_focus_out(&target, cx, |_, window, cx| {
+                HeldEscape::release(window, cx);
+            }),
+        ];
+        let held = cx.default_global::<HeldEscape>();
+        held.target = Some(target);
+        held.waiting = waits.then_some(previous);
+        held.focus_out = Some(focus_out);
+    }
+
+    pub fn key<T: 'static>(
+        &mut self,
+        event: &KeyDownEvent,
+        items: usize,
+        cx: &mut Context<T>,
+    ) -> Option<MenuCommand> {
+        let command = match event.keystroke.key.as_str() {
+            "tab" => Some(MenuCommand::Dismiss),
+            _ if event.keystroke.modifiers.modified() => return None,
+            "escape" => {
+                cx.default_global::<HeldEscape>().down = true;
+                Some(MenuCommand::Dismiss)
+            }
+            key @ ("up" | "down") => {
+                let items = (0..items).collect::<Vec<_>>();
+                self.selected = step_menu(self.selected, &items, key == "down");
+                None
+            }
+            "enter" => self.selected.map(MenuCommand::Choose),
+            _ => return None,
+        };
+        cx.stop_propagation();
+        cx.notify();
+        command
+    }
 }
 
 pub fn context_menu(colors: Theme) -> gpui::Div {

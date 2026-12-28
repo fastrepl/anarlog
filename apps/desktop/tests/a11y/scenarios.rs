@@ -6594,6 +6594,371 @@ fn escape_closes_a_right_click_menu_before_leaving_contacts_or_automations() {
 }
 
 #[test]
+fn right_click_menus_in_contacts_and_automations_are_chosen_from_the_keyboard() {
+    let app = Harness::start();
+    let press = |keys: &[&'static str]| {
+        for key in keys {
+            app.key_press(key);
+        }
+        let tree = app.tree();
+        (tree.focused().role(), tree.focused().label().to_owned())
+    };
+    for (route, row, other, first, then, delete) in [
+        (
+            Route::Contacts,
+            "Fabrikam Studio",
+            "Contoso",
+            "Pin Organization",
+            "Unpin Organization",
+            "Delete Organization",
+        ),
+        (
+            Route::Automations,
+            "Post standup recaps, Enabled",
+            "Export every meeting as Markdown",
+            "Edit",
+            "Edit",
+            "Delete",
+        ),
+    ] {
+        app.open(route.clone());
+        let mut seen = std::collections::HashSet::new();
+        let mut right_click = |row| {
+            let bounds = app.tree().find(Role::Button, row).raw().bounds().unwrap();
+            app.right_click(center(bounds));
+            assert_eq!(app.tree().focused().role(), Role::Menu, "{row}");
+            assert!(
+                seen.insert(app.tree().focus),
+                "{row} reopens under an old ID"
+            );
+        };
+        let item = |name: &str| (Role::MenuItem, name.to_owned());
+        app.focus(app.tree().root().items(Role::TextInput)[0].id);
+        let searching = press(&[]);
+
+        right_click(row);
+        assert_eq!(press(&["enter"]).0, Role::Menu, "nothing is preselected");
+        assert_eq!(press(&["down"]), item(first));
+        assert_eq!(press(&["up"]), item(delete));
+        assert_eq!(press(&["down"]), item(first));
+        right_click(other);
+        assert_eq!(press(&["escape"]), searching);
+        app.tree().find(Role::Button, other);
+
+        right_click(row);
+        assert_eq!(press(&["down", "enter"]), searching);
+        assert_eq!(current_route(&app), route);
+        app.tree().find(Role::Button, row);
+
+        right_click(row);
+        assert_eq!(press(&["down"]), item(then));
+        assert_eq!(press(&["up", "enter"]), searching);
+        app.until("the deleted row to leave", |tree| {
+            tree.try_find(Role::Button, row).is_none().then_some(())
+        });
+        app.tree().find(Role::Button, other);
+    }
+}
+
+#[test]
+fn holding_escape_closes_only_the_menu_in_contacts_and_automations() {
+    let app = Harness::start();
+    resize(&app, 910., 1000.);
+    for (route, row, button, right_click_from_search) in [
+        (Route::Contacts, "Maya Chen", "Contact options", false),
+        (Route::Automations, "Post standup recaps", "More", true),
+    ] {
+        for (searching, held) in [(true, true), (false, false)] {
+            let right_click = searching == right_click_from_search;
+            app.open(Route::Home);
+            app.open(route.clone());
+            let at = |name: &str| {
+                let tree = app.tree();
+                let button = tree
+                    .root()
+                    .items(Role::Button)
+                    .into_iter()
+                    .find(|node| node.label().starts_with(name))
+                    .unwrap();
+                center(button.raw().bounds().unwrap())
+            };
+            let before = app.tree().focus;
+            app.click(at(row));
+            if searching {
+                app.focus(app.tree().root().items(Role::TextInput)[0].id);
+                app.keys(&["a"]);
+            } else {
+                assert_eq!(app.tree().focus, before);
+            }
+            let focused = || {
+                let tree = app.tree();
+                (tree.focus, tree.focused().value().map(str::to_owned))
+            };
+            let start = focused();
+
+            if right_click {
+                app.right_click(at(row));
+            } else {
+                app.click(at(button));
+            }
+            assert_ne!(focused(), start);
+            app.key_down("escape", &[false, held, held, held]);
+            assert!(app.tree().root().items(Role::Menu).is_empty());
+            assert_eq!(current_route(&app), route);
+            app.key_up("escape");
+            assert_eq!(focused(), start, "{row} {right_click} {searching}");
+
+            if searching {
+                app.key_press("escape");
+                assert_eq!(focused(), (start.0, Some(String::new())));
+            } else {
+                for _ in 0..2 {
+                    assert_eq!(current_route(&app), route);
+                    app.key_press("escape");
+                }
+                assert_ne!(current_route(&app), route);
+            }
+        }
+
+        app.open(route.clone());
+        let bounds = app.tree().find(Role::Button, button).raw().bounds();
+        app.focus(app.tree().root().items(Role::TextInput)[0].id);
+        app.keys(&["a"]);
+        app.click(center(bounds.unwrap()));
+        app.key_down("escape", &[false]);
+        app.open(Route::Home);
+        app.key_up("escape");
+        app.open(route);
+        app.focus(app.tree().root().items(Role::TextInput)[0].id);
+        assert_eq!(app.tree().focused().value(), Some("a"), "{button}");
+        app.key_press("escape");
+        assert_eq!(app.tree().focused().value(), Some(""), "{button}");
+    }
+
+    app.open(Route::Contacts);
+    let click = |name: &str| {
+        let bounds = app.tree().find(Role::Button, name).raw().bounds();
+        app.click(center(bounds.unwrap()));
+    };
+    app.click(
+        app.tree()
+            .root()
+            .items(Role::Button)
+            .into_iter()
+            .find(|node| node.label().starts_with("Maya Chen"))
+            .map(|node| center(node.raw().bounds().unwrap()))
+            .unwrap(),
+    );
+    click("Add email");
+    click("Contact options");
+    app.key_down("escape", &[false, true]);
+    assert!(app.tree().root().items(Role::Menu).is_empty());
+    assert_eq!(current_route(&app), Route::Contacts);
+    app.key_up("escape");
+    app.key_press("escape");
+    assert_ne!(current_route(&app), Route::Contacts);
+}
+
+#[test]
+fn keys_pressed_before_escape_is_released_still_work() {
+    use desktop_gpui::chat::state::ChatEvent;
+
+    let app = Harness::start();
+    resize(&app, 1100., 1000.);
+    for (route, row, place) in [
+        (Route::Contacts, "Fabrikam Studio", "search"),
+        (Route::Contacts, "Fabrikam Studio", "new contact"),
+        (Route::Automations, "Post standup recaps", "search"),
+        (Route::Automations, "Post standup recaps", "chat"),
+    ] {
+        app.open(Route::Home);
+        app.open(route.clone());
+        let button = |name: &str| {
+            let tree = app.tree();
+            let button = tree
+                .root()
+                .items(Role::Button)
+                .into_iter()
+                .find(|node| node.label().starts_with(name))
+                .unwrap();
+            center(button.raw().bounds().unwrap())
+        };
+        match place {
+            "new contact" => app.click(button("Add contact")),
+            "chat" => {
+                app.chat(|chat, window, cx| chat.event(ChatEvent::OpenRightPanel, window, cx));
+                app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
+            }
+            _ => app.focus(app.tree().root().items(Role::TextInput)[0].id),
+        }
+        let field = app.tree().focus;
+
+        app.right_click(button(row));
+        assert_ne!(app.tree().focus, field);
+        app.key_down("escape", &[false]);
+        app.keys(&["a"]);
+        if place != "chat" {
+            app.key_down("escape", &[true]);
+        }
+        app.key_up("escape");
+        app.keys(&["b"]);
+        assert_eq!(current_route(&app), route);
+        let tree = app.tree();
+        assert_eq!(tree.focus, field, "{place}");
+        assert_eq!(tree.focused().value(), Some("ab"), "{place}");
+        app.keys(&["backspace", "backspace"]);
+    }
+
+    let tree = app.tree();
+    let row = tree.find(Role::Button, "Post standup recaps, Enabled");
+    let row = center(row.raw().bounds().unwrap());
+    let tab = |menu: bool| {
+        app.click(row);
+        if menu {
+            app.right_click(row);
+            app.key_down("escape", &[false]);
+        }
+        app.key_press("tab");
+        app.key_up("escape");
+        app.tree().focused().label().to_owned()
+    };
+    let next = tab(false);
+    assert!(!next.is_empty());
+    assert_eq!(tab(true), next, "Tab moves on while Escape is down");
+}
+
+#[test]
+fn leaving_a_page_right_after_escape_does_not_block_the_next_escape() {
+    use desktop_gpui::chat::state::ChatEvent;
+
+    let app = Harness::start();
+    resize(&app, 1100., 1000.);
+    for (route, row) in [
+        (Route::Contacts, "Fabrikam Studio"),
+        (Route::Automations, "Post standup recaps"),
+    ] {
+        app.open(route.clone());
+        app.chat(|chat, window, cx| chat.event(ChatEvent::OpenRightPanel, window, cx));
+        let tree = app.tree();
+        let row = tree
+            .root()
+            .items(Role::Button)
+            .into_iter()
+            .find(|node| node.label().starts_with(row))
+            .unwrap();
+        let row = center(row.raw().bounds().unwrap());
+        let chat = tree.root().items(Role::MultilineTextInput)[0];
+        let (chat, composer) = (chat.id, center(chat.raw().bounds().unwrap()));
+        let search = tree.root().items(Role::TextInput)[0].id;
+        app.focus(search);
+        app.keys(&["a"]);
+        app.right_click(row);
+
+        let button = gpui::MouseButton::Left;
+        for event in [
+            gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                keystroke: gpui::Keystroke::parse("escape").unwrap(),
+                is_held: false,
+                prefer_character_input: false,
+            }),
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                button,
+                position: composer,
+                click_count: 1,
+                ..Default::default()
+            }),
+            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                button,
+                position: composer,
+                click_count: 1,
+                ..Default::default()
+            }),
+        ] {
+            app.app.update(|cx| {
+                gpui::AnyWindowHandle::from(app.window)
+                    .update(cx, |_, window, cx| window.dispatch_event(event, cx))
+                    .unwrap()
+            });
+        }
+        app.key_up("escape");
+        assert_eq!(app.tree().focus, chat, "{route:?}");
+
+        app.focus(search);
+        assert_eq!(app.tree().focused().value(), Some("a"), "{route:?}");
+        app.key_press("escape");
+        assert_eq!(app.tree().focused().value(), Some(""), "{route:?}");
+        assert_eq!(current_route(&app), route);
+    }
+}
+
+#[test]
+fn escape_closes_a_dropdown_before_leaving_contacts_or_automations() {
+    let app = Harness::start();
+    resize(&app, 910., 1000.);
+    let contacts = (Route::Contacts, "Maya Chen");
+    let automations = (Route::Automations, "Post standup recaps");
+    for ((route, row), role, trigger) in [
+        (contacts.clone(), Role::Button, "Contact options"),
+        (contacts, Role::Button, "Sort options"),
+        (automations.clone(), Role::Button, "More"),
+        (automations.clone(), Role::ComboBox, "Trigger"),
+        (automations, Role::Button, "Add step"),
+    ] {
+        app.open(route.clone());
+        let click = |role, name: &str| {
+            let tree = app.tree();
+            let node = tree
+                .root()
+                .items(role)
+                .into_iter()
+                .find(|node| node.label().starts_with(name))
+                .unwrap_or_else(|| panic!("{name}: {}", tree.outline()));
+            app.click(center(node.raw().bounds().unwrap()));
+        };
+        let menus = || {
+            let tree = app.tree();
+            tree.root().items(Role::Menu).len() + tree.root().items(Role::ListBox).len()
+        };
+        let focused = || {
+            let tree = app.tree();
+            let focused = tree.focused();
+            (focused.id, focused.value().map(str::to_owned))
+        };
+        click(Role::Button, row);
+        let search = app.tree().root().items(Role::TextInput)[0].id;
+        app.focus(search);
+        app.keys(&["a"]);
+        let searching = (search, Some("a".to_owned()));
+        assert_eq!(focused(), searching);
+
+        let mut seen = std::collections::HashSet::new();
+        for close in ["escape", "tab"] {
+            click(role, trigger);
+            assert_eq!(menus(), 1, "{trigger}");
+            assert_eq!(
+                app.tree().focused().label(),
+                trigger,
+                "the open list takes focus"
+            );
+            assert!(
+                seen.insert(app.tree().focus),
+                "{trigger} reopens under an old ID"
+            );
+            app.key_press(close);
+            assert_eq!(menus(), 0, "{close} on {trigger}");
+            assert_eq!(current_route(&app), route);
+            assert_eq!(focused(), searching, "{close} on {trigger}");
+        }
+        click(role, trigger);
+        click(role, trigger);
+        assert_eq!(menus(), 0, "{trigger}");
+        assert_eq!(focused(), searching, "{trigger}");
+        app.key_press("escape");
+        assert_eq!(focused(), (search, Some(String::new())));
+    }
+}
+
+#[test]
 fn contacts_announces_each_load_failure_until_that_load_recovers() {
     use desktop_gpui::i18n;
 
