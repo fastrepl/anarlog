@@ -3441,6 +3441,7 @@ mod tests {
         shows(last, window);
         let earlier = grows_past_the_limit("0900", window);
         let kept = grows_past_the_limit("0001", window);
+        assert_eq!(kept.items.len(), 900);
         assert!(earlier == kept);
         sql(&runtime, "UPDATE events SET description=''".into());
         shows(0, window);
