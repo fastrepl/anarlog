@@ -183,9 +183,10 @@ async fn readable_hits(
     cancel: CancellationToken,
 ) -> Result<Vec<SearchHit>> {
     let mut hits = query(runtime, request.clone(), cancel.clone()).await?.hits;
+    let mut stored = HashSet::new();
     loop {
         let exhausted = hits.len() < request.limit;
-        retain_stored_titles(runtime, &mut hits, cancel.clone()).await?;
+        retain_stored_titles(runtime, &mut hits, &mut stored, cancel.clone()).await?;
         if exhausted || hits.len() >= LIMIT {
             break;
         }
@@ -210,6 +211,7 @@ async fn readable_hits(
 async fn retain_stored_titles(
     runtime: &RuntimeHandle,
     hits: &mut Vec<SearchHit>,
+    stored: &mut HashSet<(String, String, String)>,
     cancel: CancellationToken,
 ) -> Result<()> {
     let replaced = |hit: &SearchHit| hit.document.title.contains(char::REPLACEMENT_CHARACTER);
@@ -221,14 +223,13 @@ async fn retain_stored_titles(
     if ids.is_empty() {
         return Ok(());
     }
-    let stored = match stored_titles(runtime, json!(ids).to_string(), cancel).await {
-        Ok(stored) => stored,
+    match stored_titles(runtime, json!(ids).to_string(), cancel).await {
+        Ok(titles) => *stored = titles,
         Err(ServiceError::Cancelled) => return Err(ServiceError::Cancelled),
         Err(error) => {
             tracing::debug!(%error, "mention titles could not be checked; leaving out the unchecked ones");
-            HashSet::new()
         }
-    };
+    }
     hits.retain(|hit| {
         let document = &hit.document;
         !replaced(hit)
