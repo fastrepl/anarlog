@@ -3,7 +3,7 @@ mod account_view;
 pub mod assets;
 pub mod catalog_remote;
 pub mod cloud;
-mod controls;
+pub(crate) mod controls;
 pub mod crm;
 pub(crate) mod dictation_shortcut;
 mod insights;

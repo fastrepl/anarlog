@@ -37,6 +37,27 @@ impl Harness {
         Self::start_with_fixtures(true)
     }
 
+    pub fn start_with_star_prompt() -> Self {
+        desktop_gpui::platform::os::go_headless();
+        let profile = tempfile::tempdir().unwrap();
+        let (runtime, ready) = desktop_gpui::runtime_bridge::start(Profile {
+            database: profile.path().join("library.sqlite"),
+        })
+        .unwrap();
+        prepare(&runtime, true);
+        let reply = runtime
+            .submit(|services| async move {
+                sqlx::query("DELETE FROM app_settings WHERE id = 'github_star_prompt_answered'")
+                    .execute(services.db.pool())
+                    .await
+                    .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+                Ok(())
+            })
+            .unwrap();
+        futures::executor::block_on(reply.receive()).unwrap();
+        Self::open_main(profile, runtime, ready, |_| {})
+    }
+
     fn start_with_fixtures(fixtures: bool) -> Self {
         desktop_gpui::platform::os::go_headless();
         let profile = tempfile::tempdir().unwrap();
