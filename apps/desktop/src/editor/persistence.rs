@@ -372,6 +372,14 @@ impl SaveJournal {
         if !state.base.is_unsaved() || state.last_saved.is_some() {
             return false;
         }
+        Self::reopen_conflict(&mut state)
+    }
+
+    pub fn reopen_conflict_for_retry(&self) -> bool {
+        Self::reopen_conflict(&mut self.shared.state.lock().expect("editor journal"))
+    }
+
+    fn reopen_conflict(state: &mut State) -> bool {
         match std::mem::replace(&mut state.phase, JournalPhase::Clean) {
             JournalPhase::Conflicted { draft } => {
                 state.phase = JournalPhase::Failed {

@@ -519,7 +519,7 @@ impl NotePicker {
                                 .line_height(px(16.))
                                 .font(heading_font())
                                 .text_color(muted)
-                                .children(tracked(&heading.text.to_uppercase(), 12., window)),
+                                .children(tracked(&heading.to_uppercase(), 12., window)),
                         )
                         .into_any_element();
                 }

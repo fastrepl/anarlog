@@ -220,6 +220,10 @@ impl DocumentSnapshot {
         self.updated_at.is_empty()
     }
 
+    pub fn awaits_first_store(&self) -> bool {
+        !self.is_unsaved() && self.observed_seq == Some(0)
+    }
+
     pub fn same_revision_content(&self, other: &Self) -> bool {
         self.id == other.id
             && self.session_id == other.session_id
