@@ -222,29 +222,6 @@ fn replace_embeds_with_names(node: &mut Value, format: Format, names: &mut Vec<(
             json!({"type": "text", "text": name, "marks": [{"type": "code"}]})
         };
         *node = json!({"type": "paragraph", "content": [text]});
-    } else if node["type"] == "mention-@"
-        && node["content"].as_array().is_none_or(Vec::is_empty)
-        && let Some(label) = node["attrs"]["label"].as_str()
-    {
-        let label = label.replace(char::is_control, " ");
-        let mut marks = node["marks"].as_array().cloned().unwrap_or_default();
-        if label.trim().is_empty() {
-            marks.clear();
-        }
-        let plain = matches!(format, Format::Text | Format::Org);
-        let text = if !plain && marks.iter().any(|mark| mark["type"] == "code") {
-            label
-        } else {
-            let marker = uuid::Uuid::new_v4().simple().to_string();
-            let name = if plain {
-                label
-            } else {
-                escape_markdown(&label, !marks.is_empty())
-            };
-            names.push((marker.clone(), name));
-            marker
-        };
-        *node = json!({"type": "text", "text": text, "marks": marks});
     } else if let Some(children) = node.get_mut("content").and_then(Value::as_array_mut) {
         if let [.., mention, space] = children.as_slice()
             && mention["type"] == "mention-@"
@@ -254,23 +231,74 @@ fn replace_embeds_with_names(node: &mut Value, format: Format, names: &mut Vec<(
         {
             children.pop();
         }
-        for child in children {
-            replace_embeds_with_names(child, format, names);
+        for mut child in std::mem::take(children) {
+            if let Some(text) = mention_text(&child, format, names) {
+                children.extend(text);
+            } else {
+                replace_embeds_with_names(&mut child, format, names);
+                children.push(child);
+            }
         }
     }
 }
 
-fn escape_markdown(text: &str, marked: bool) -> String {
-    let space = if marked { "&#x20;" } else { " " };
-    let indented = text.starts_with(' ');
-    let text = text.trim_start_matches(' ');
-    let trailing = text.ends_with(' ');
-    let text = text.trim_end_matches(' ');
+fn mention_text(
+    node: &Value,
+    format: Format,
+    names: &mut Vec<(String, String)>,
+) -> Option<Vec<Value>> {
+    if node["type"] != "mention-@"
+        || node["content"]
+            .as_array()
+            .is_some_and(|content| !content.is_empty())
+    {
+        return None;
+    }
+    let label = node["attrs"]["label"]
+        .as_str()?
+        .replace(char::is_control, " ");
+    let start = label.trim_start_matches(' ');
+    let name = start.trim_end_matches(' ');
+    let leading = label.len() - start.len();
+    let trailing = start.len() - name.len();
+    let plain = matches!(format, Format::Text | Format::Org);
+    let space = if format == Format::Pdf { "\u{a0}" } else { " " };
+    let before = if format == Format::Markdown && leading > 0 {
+        format!("&#x20;{}", space.repeat(leading - 1))
+    } else {
+        space.repeat(leading)
+    };
+    let marks = node["marks"]
+        .as_array()
+        .filter(|_| !name.is_empty())
+        .cloned()
+        .unwrap_or_default();
+
+    let mut literal = |text: String, marks: Vec<Value>| {
+        let marker = uuid::Uuid::new_v4().simple().to_string();
+        names.push((marker.clone(), text));
+        json!({"type": "text", "text": marker, "marks": marks})
+    };
+    let mut nodes = Vec::new();
+    if leading > 0 {
+        nodes.push(literal(before, Vec::new()));
+    }
+    nodes.push(if plain {
+        literal(name.to_owned(), marks)
+    } else if marks.iter().any(|mark| mark["type"] == "code") {
+        json!({"type": "text", "text": name, "marks": marks})
+    } else {
+        literal(escape_markdown(name), marks)
+    });
+    if trailing > 0 {
+        nodes.push(literal(space.repeat(trailing), Vec::new()));
+    }
+    Some(nodes)
+}
+
+fn escape_markdown(text: &str) -> String {
     let digits = text.bytes().take_while(u8::is_ascii_digit).count();
     let mut escaped = String::with_capacity(text.len());
-    if indented {
-        escaped.push_str(space);
-    }
     for (index, ch) in text.char_indices() {
         let starts_block = (index == 0 && "#+-=>(".contains(ch))
             || (index > 0
@@ -284,9 +312,6 @@ fn escape_markdown(text: &str, marked: bool) -> String {
             escaped.push('\\');
         }
         escaped.push(ch);
-    }
-    if trailing {
-        escaped.push_str(space);
     }
     escaped
 }

@@ -2659,10 +2659,19 @@ fn exports_show_mentions_by_their_saved_label_only() {
     }
 
     let root = tempfile::tempdir().unwrap();
-    let labels = [
+    let mention = |label: Value, marks: &[&str]| {
+        let marks: Vec<_> = marks.iter().map(|mark| json!({"type":mark})).collect();
+        json!({"type":"mention-@","marks":marks,"attrs":{
+            "id":"private-id", "type":"human", "label":label, "email":"private@example.com"
+        }})
+    };
+    let text = |text: &str| json!({"type":"text","text":text});
+    let paragraph = |nodes: &[Value]| json!({"type":"paragraph","content":nodes});
+    let mut blocks = Vec::new();
+    let mut shown = Vec::new();
+    for label in [
         "Maya Chen",
         "@Sam",
-        "",
         "R&D [Core](x) *Labs* _v2_ <b> `a` ~~b~~ \\ #1",
         "1. Plan",
         "# Plan",
@@ -2670,14 +2679,7 @@ fn exports_show_mentions_by_their_saved_label_only() {
         " # Goals",
         "     2) Goals",
         "预算 😀",
-    ];
-    let mention = |label: Value| {
-        json!({"type":"mention-@","attrs":{
-            "id":"private-id", "type":"human", "label":label, "email":"private@example.com"
-        }})
-    };
-    let mut blocks = Vec::new();
-    for label in labels {
+    ] {
         let mut editor = crate::editor::model::EditorModel::new(
             crate::editor::document::Document::parse(
                 r#"{"type":"doc","content":[{"type":"paragraph"}]}"#.into(),
@@ -2686,29 +2688,34 @@ fn exports_show_mentions_by_their_saved_label_only() {
         );
         editor.replace(1..1, " about it").unwrap();
         editor.select(crate::editor::model::Selection::caret(1));
-        let attrs = mention(json!(label))["attrs"].as_object().unwrap().clone();
+        let attrs = mention(json!(label), &[])["attrs"]
+            .as_object()
+            .unwrap()
+            .clone();
         editor.insert_inline_atom("mention-@", attrs).unwrap();
         let saved: Value =
             serde_json::from_str(&editor.document.serialize_for_save().unwrap()).unwrap();
         blocks.push(saved["content"][0].clone());
+        shown.push(format!("{label} about it"));
     }
-    let marked_labels = [("bold", "a*b_c"), ("code", "a*b_c"), ("italic", " c*d ")];
-    for (mark, label) in marked_labels {
-        let mut marked = mention(json!(label));
-        marked["marks"] = json!([{"type": mark}]);
-        blocks.push(json!({"type":"paragraph","content":[
-            marked, {"type":"text","text":" about it"}
-        ]}));
+    for label in ["  Ada  ", "   ", "", "a*b_c"] {
+        for marks in [&[][..], &["bold"], &["code"]] {
+            for (before, after) in [("Ask ", " done"), ("x", "y")] {
+                blocks.push(paragraph(&[
+                    text(before),
+                    mention(json!(label), marks),
+                    text(after),
+                ]));
+                shown.push(format!("{before}{label}{after}"));
+            }
+        }
     }
-    blocks.push(json!({"type":"paragraph","content":[
-        {"type":"text","text":"about it"}, mention(json!("")), mention(json!(" last")), {"type":"text","text":" "}
-    ]}));
-    let shown: Vec<_> = labels
-        .into_iter()
-        .chain(marked_labels.map(|(_, label)| label))
-        .map(|label| format!("{label} about it").trim().to_owned())
-        .chain(["about it last".to_owned()])
-        .collect();
+    blocks.push(paragraph(&[
+        text("last"),
+        mention(json!(" Maya"), &[]),
+        text(" "),
+    ]));
+    shown.push("last Maya".into());
     let body = |blocks: &[Value]| json!(json!({"type":"doc","content":blocks}).to_string());
 
     let mut meeting = data::parse("md", "Mentions", "").unwrap().remove(0);
@@ -2730,33 +2737,44 @@ fn exports_show_mentions_by_their_saved_label_only() {
         export::export(&meeting, &options(format, true), &path).unwrap();
         if matches!(format, Format::Text | Format::Org) {
             let output = fs::read_to_string(&path).unwrap();
-            for line in shown[..labels.len()].iter().chain(shown.last()) {
-                let found = output.lines().filter(|shown| shown.trim() == line).count();
-                assert_eq!(found, 2, "{format:?} {line}: {output}");
-            }
             assert!(!output.contains("private"), "{output}");
+            let output = if format == Format::Org {
+                assert!(output.contains("Ask   *Ada*   done"), "{output}");
+                assert!(output.contains("Ask   ~Ada~   done"), "{output}");
+                output
+                    .replace("*Ada*", "Ada")
+                    .replace("~Ada~", "Ada")
+                    .replace("*a*b_c*", "a*b_c")
+                    .replace("~a*b_c~", "a*b_c")
+            } else {
+                output
+            };
+            let lines: Vec<_> = output.lines().filter(|line| !line.is_empty()).collect();
+            let memo = lines.iter().position(|line| *line == shown[0]).unwrap();
+            assert_eq!(lines[memo..][..shown.len()], shown, "{format:?}");
+            assert_eq!(lines[lines.len() - shown.len()..], shown, "{format:?}");
         } else {
             let input = export::content(&meeting, &options(format, true), &mut Vec::new()).unwrap();
             for output in [input.memo_md.unwrap(), input.enhanced_md] {
+                assert!(!output.contains("private"), "{output}");
                 let rendered = anlg_tiptap::md_to_tiptap_json(&output).unwrap();
                 let lines: Vec<_> = rendered["content"]
                     .as_array()
                     .unwrap()
                     .iter()
-                    .map(|block| plain(block).trim().to_owned())
+                    .map(|block| plain(block).replace('\u{a0}', " "))
                     .collect();
                 assert_eq!(lines, shown, "{format:?}: {output}");
-                assert!(!output.contains("private"), "{output}");
             }
         }
     }
     assert_eq!(meeting.documents, stored);
 
     for unsupported in [
-        mention(Value::Null),
+        mention(Value::Null, &[]),
         json!({"type":"mention-#","attrs":{"label":"Tag"}}),
     ] {
-        meeting.documents[0]["body"] = body(&[json!({"type":"paragraph","content":[unsupported]})]);
+        meeting.documents[0]["body"] = body(&[paragraph(&[unsupported])]);
         let path = root.path().join("unsupported.md");
         assert!(export::export(&meeting, &options(Format::Markdown, true), &path).is_err());
         assert!(!path.exists());
