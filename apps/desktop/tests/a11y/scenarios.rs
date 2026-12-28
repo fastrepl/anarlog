@@ -780,7 +780,7 @@ fn folder_actions_are_chosen_from_the_keyboard_and_return_focus() {
     assert_eq!(press(&["up"]), delete);
     assert_eq!(press(&["escape"]), button);
     assert!(closed());
-    assert!(app.tree().try_find(Role::Dialog, "").is_none());
+    assert!(app.tree().try_find(Role::Dialog, "Delete folder").is_none());
 
     open_menu();
     assert_eq!(press(&["shift-tab"]), (Role::Button, "Research".into()));
@@ -798,9 +798,9 @@ fn folder_actions_are_chosen_from_the_keyboard_and_return_focus() {
 
     open_menu();
     press(&["up", "enter", "enter"]);
-    app.tree().find(Role::Dialog, "");
+    app.tree().find(Role::Dialog, "Delete folder");
     app.key_press("escape");
-    assert!(app.tree().try_find(Role::Dialog, "").is_none());
+    assert!(app.tree().try_find(Role::Dialog, "Delete folder").is_none());
     app.tree()
         .find(Role::List, "Folders")
         .find(Role::Button, "Research");
@@ -1528,6 +1528,81 @@ fn the_folder_sidebar_stays_closed_until_requested_as_folders_come_and_go() {
             .then_some(())
     });
     app.tree().find(Role::Button, "Hide sidebar");
+}
+
+#[test]
+fn the_delete_folder_dialog_keeps_tab_inside_and_returns_focus() {
+    let app = Harness::start();
+    let press = |keys: &[&'static str]| {
+        for key in keys {
+            app.key_press(key);
+        }
+        let tree = app.tree();
+        (tree.focused().role(), tree.focused().label().to_owned())
+    };
+    let button = |label: &str| (Role::Button, label.to_owned());
+    let research = |tree: &crate::tree::Tree| {
+        tree.find(Role::List, "Folders")
+            .try_find(Role::Button, "Research")
+            .map(|row| row.find(Role::Button, "Folder actions").id)
+    };
+    let ask = || {
+        let actions = research(&app.tree()).unwrap();
+        app.focus(actions);
+        let (role, _) = press(&["enter", "up", "enter", "enter", "space"]);
+        assert_eq!(role, Role::Dialog, "opening it chooses nothing");
+        actions
+    };
+
+    app.open(Route::Folders);
+    let actions = ask();
+    let warning = desktop_gpui::i18n::t_resolved_for(
+        "en",
+        "Notes stay in All notes. Materials in this folder will be deleted.",
+    );
+    assert_eq!(
+        app.tree()
+            .find(Role::Dialog, "Delete folder")
+            .children()
+            .iter()
+            .map(|node| (node.role(), node.value().unwrap_or(node.label()).to_owned()))
+            .collect::<Vec<_>>(),
+        [
+            (Role::Label, warning.text.to_owned()),
+            button("Cancel"),
+            button("Delete folder"),
+        ]
+    );
+    assert_eq!(press(&["tab"]), button("Cancel"));
+    let cancel = app.tree().focus;
+    assert_eq!(press(&["tab"]), button("Delete folder"));
+    assert_eq!(press(&["tab"]), button("Cancel"));
+    assert_eq!(press(&["shift-tab"]), button("Delete folder"));
+    press(&["escape"]);
+    assert_eq!(app.tree().focus, actions);
+
+    ask();
+    assert_eq!(press(&["tab"]), button("Cancel"));
+    assert_ne!(
+        app.tree().focus,
+        cancel,
+        "Orca stays silent on a control that returns under its old ID"
+    );
+    press(&["enter"]);
+    assert_eq!(app.tree().focus, actions);
+    assert!(app.tree().root().items(Role::Dialog).is_empty());
+
+    app.open(Route::Home);
+    show_sidebar(&app);
+    let actions = ask();
+    press(&["escape"]);
+    assert_eq!(app.tree().focus, actions);
+    ask();
+    press(&["tab", "tab", "enter"]);
+    app.until("the folder to be deleted", |tree| {
+        research(tree).is_none().then_some(())
+    });
+    assert!(app.tree().root().items(Role::Dialog).is_empty());
 }
 
 #[test]
