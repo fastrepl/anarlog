@@ -14,7 +14,7 @@ use desktop_runtime::{
 use futures::{
     StreamExt,
     channel::mpsc,
-    future::{BoxFuture, LocalBoxFuture},
+    future::{BoxFuture, FutureExt, LocalBoxFuture, Shared},
 };
 use gpui::{
     App, AppContext, Bounds, Context, Entity, EventEmitter, ExternalPaths, Global, IntoElement,
@@ -758,7 +758,7 @@ struct UnmatchedNames {
 #[derive(Clone)]
 enum Names {
     Discard,
-    Carry,
+    Carry { words: u64 },
     CarryAndLoseUnmatched(Original),
 }
 
@@ -1020,6 +1020,18 @@ impl Stored {
     }
 }
 
+fn original_words(runtime: &RuntimeHandle, session: &SessionId) -> OriginalWords {
+    let session = session.0.to_string();
+    let words = runtime.submit(move |services| async move {
+        let mut connection = services.db.pool().acquire().await.map_err(failure)?;
+        let rows = anlg_db_app::load_session_batch_transcripts(&mut connection, &session)
+            .await
+            .map_err(failure)?;
+        Ok(Stored::read(rows).original.words)
+    });
+    async move { words?.receive().await }.boxed().shared()
+}
+
 fn names_readable(row: &anlg_db_app::BatchTranscriptRow) -> bool {
     let hints = serde_json::from_str::<Vec<Value>>(&row.speaker_hints_json);
     hints.is_ok_and(|hints| {
@@ -1050,9 +1062,12 @@ async fn save_whole_session(
         transcripts: previous,
         readable,
     } = Stored::read(rows);
-    if let Names::CarryAndLoseUnmatched(confirmed) = &names
-        && confirmed.words != original.words
-    {
+    let expected_words = match &names {
+        Names::Discard => None,
+        Names::Carry { words } => Some(*words),
+        Names::CarryAndLoseUnmatched(confirmed) => Some(confirmed.words),
+    };
+    if expected_words.is_some_and(|words| words != original.words) {
         transaction.rollback().await.map_err(failure)?;
         return Ok(Some(Replaced::OriginalChanged));
     }
@@ -1517,11 +1532,13 @@ enum Update {
     OriginalChanged,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+type OriginalWords = Shared<BoxFuture<'static, Result<u64>>>;
+
+#[derive(Clone)]
 enum Request {
     Import,
     Retry,
-    Retranscribe,
+    Retranscribe { words: OriginalWords },
 }
 
 struct Run {
@@ -1659,7 +1676,9 @@ impl Uploads {
             self.offers.remove(session);
             let lookup = self.lookups.remove(session);
             let work = match self.slots.get(session) {
-                Some(Slot::Running(run)) => Some((run.request, Interrupted::Running(run.id))),
+                Some(Slot::Running(run)) => {
+                    Some((run.request.clone(), Interrupted::Running(run.id)))
+                }
                 _ if self.abandoned.contains_key(session) => None,
                 _ => lookup.map(|(request, _)| {
                     let work = Interrupted::Finished(Err(ServiceError::Cancelled));
@@ -1773,7 +1792,7 @@ impl Uploads {
                     Err(ServiceError::Cancelled) => {}
                     Err(error) => {
                         let message = SharedString::from(message(&error));
-                        if run.request != Request::Import {
+                        if !matches!(run.request, Request::Import) {
                             let title = crate::i18n::t_resolved("Re-transcription failed", cx);
                             let (detail, _) = crate::i18n::service_error(&error, cx);
                             toasts::show(
@@ -1948,15 +1967,18 @@ impl Uploads {
         let Ok(audio) = services.capture.audio_path(session.clone()) else {
             return;
         };
+        let request = Request::Retranscribe {
+            words: original_words(runtime, &session),
+        };
+        let pending = request.clone();
         let (runtime, id) = (runtime.clone(), session.clone());
         let lookup = cx.spawn(async move |this, cx| {
             let audio = audio.await.ok().and_then(Result::ok);
             let _ = this.update(cx, |this, cx| {
-                this.found_audio(&runtime, id, audio, None, Request::Retranscribe, cx)
+                this.found_audio(&runtime, id, audio, None, request, cx)
             });
         });
-        self.lookups
-            .insert(session, (Request::Retranscribe, lookup));
+        self.lookups.insert(session, (pending, lookup));
     }
 
     pub fn unmatched_names(&self, session: &SessionId) -> Option<&[UnmatchedPerson]> {
@@ -1987,11 +2009,16 @@ impl Uploads {
         let Some(unmatched) = self.unmatched_names.get(&session).cloned() else {
             return;
         };
+        let request = Request::Retranscribe {
+            words: futures::future::ready(Ok(unmatched.original.words))
+                .boxed()
+                .shared(),
+        };
         self.start(
             runtime,
             session,
             Phase::Transcribing,
-            Request::Retranscribe,
+            request,
             cx,
             move |host, session, updates, cancellation| {
                 Box::pin(async move {
@@ -2145,6 +2172,7 @@ impl Uploads {
         };
         let capture = services.capture.clone();
         self.restarting(&session, cx);
+        let pending = request.clone();
         let (runtime, id) = (runtime.clone(), session.clone());
         let lookup = cx.spawn(async move |this, cx| {
             let audio = async {
@@ -2171,7 +2199,7 @@ impl Uploads {
                 this.found_audio(&runtime, id, audio, Some(activity), request, cx)
             });
         });
-        self.lookups.insert(session, (request, lookup));
+        self.lookups.insert(session, (pending, lookup));
     }
 
     fn found_audio(
@@ -2196,15 +2224,11 @@ impl Uploads {
             );
             return;
         };
-        let names = match request {
-            Request::Retranscribe => Names::Carry,
-            Request::Import | Request::Retry => Names::Discard,
-        };
         self.start(
             runtime,
             session,
             Phase::Transcribing,
-            request,
+            request.clone(),
             cx,
             move |host, session, updates, cancellation| {
                 Box::pin(async move {
@@ -2214,6 +2238,12 @@ impl Uploads {
                             activity
                         }
                         None => host.activities.acquire(session.clone())?,
+                    };
+                    let names = match request {
+                        Request::Import | Request::Retry => Names::Discard,
+                        Request::Retranscribe { words } => Names::Carry {
+                            words: words.await?,
+                        },
                     };
                     transcribe_and_retain(&host, session, audio, updates, cancellation, names).await
                 })

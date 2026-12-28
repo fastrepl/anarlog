@@ -439,6 +439,41 @@ mod tests {
             futures::executor::block_on(named.unwrap().receive()).unwrap();
         }
 
+        fn hold_answers(&self) -> Arc<tokio::sync::Semaphore> {
+            let answers = Arc::new(tokio::sync::Semaphore::new(0));
+            let (heard, sent, held) = (self.heard.clone(), self.sent.clone(), answers.clone());
+            let transcriber: Transcriber = Arc::new(move |_, _, _, _, cancellation| {
+                sent.fetch_add(1, Ordering::SeqCst);
+                let response = response(&heard.lock().unwrap());
+                let held = held.clone();
+                Box::pin(async move {
+                    tokio::select! {
+                        _ = cancellation.cancelled() => return Err(ServiceError::Cancelled),
+                        answer = held.acquire() => answer.unwrap().forget(),
+                    }
+                    Ok(Transcription {
+                        response,
+                        provider: "deepgram".into(),
+                        model: "synthetic".into(),
+                        coverage: None,
+                    })
+                })
+            });
+            self.window
+                .update_view(|_, _, cx| cx.set_global(TranscriberGlobal(transcriber)));
+            answers
+        }
+
+        fn failed(&self) -> bool {
+            self.window.draw_tree();
+            self.window.update_view(|_, _, cx| {
+                matches!(
+                    Uploads::global(cx).read(cx).job(&self.session),
+                    Some(Job::Failed(_))
+                )
+            })
+        }
+
         fn click_replace(&self, click_count: usize) {
             let tree = self.window.draw_tree();
             let button = tree.find(Role::Button, "Replace original");
@@ -855,6 +890,74 @@ mod tests {
         recording.click_replace(1);
         block_until("the new transcript", || recording.saved());
         assert_eq!(recording.sent(), 1);
+        recording.close();
+    }
+
+    #[test]
+    fn a_new_transcript_never_overwrites_words_edited_while_it_was_made() {
+        let recording = Recording::new(&[voice("ana", 0), voice("ben", 1)]);
+        let answers = recording.hold_answers();
+        for text in ["howdy", "howdy partner"] {
+            let sent = recording.sent();
+            recording.retranscribe();
+            block_until("the send", || {
+                recording.window.draw_tree();
+                recording.sent() > sent
+            });
+            recording.edit(text);
+            let edited = recording.transcripts();
+            answers.add_permits(1);
+            block_until("the refusal", || recording.failed());
+            assert_eq!(recording.transcripts(), edited);
+            assert!(!recording.asks());
+            assert_eq!(recording.sent(), sent + 1);
+        }
+        recording.close();
+    }
+
+    #[test]
+    fn re_transcribe_sends_nothing_if_it_cant_read_the_original() {
+        let recording = Recording::new(&[voice("ana", 0), voice("ben", 1)]);
+        let release = Arc::new(tokio::sync::Semaphore::new(0));
+        let mut waiting = Vec::new();
+        let full = loop {
+            let release = release.clone();
+            match recording.runtime.submit(move |_| async move {
+                release.acquire().await.unwrap().forget();
+                Ok(())
+            }) {
+                Ok(reply) => waiting.push(reply),
+                Err(error) => break error,
+            }
+        };
+        assert!(matches!(full, ServiceError::Busy));
+        recording.retranscribe();
+        release.add_permits(waiting.len());
+        for reply in waiting {
+            futures::executor::block_on(reply.receive()).unwrap();
+        }
+        recording.edit("howdy");
+        let edited = recording.transcripts();
+        block_until("the refusal", || recording.failed() || recording.saved());
+        assert_eq!(recording.transcripts(), edited);
+        assert_eq!(recording.sent(), 0);
+        recording.close();
+    }
+
+    #[test]
+    fn undo_restarts_re_transcribe_against_the_words_from_when_it_was_pressed() {
+        let recording = Recording::new(&[voice("ana", 0), voice("ben", 1)]);
+        recording.retranscribe();
+        recording.edit("howdy");
+        let edited = recording.transcripts();
+        recording.window.update_view(|_, _, cx| {
+            Uploads::global(cx).update(cx, |uploads, cx| {
+                uploads.abandon(std::slice::from_ref(&recording.session), cx);
+                uploads.resume(&recording.runtime, &recording.session, cx);
+            })
+        });
+        block_until("the refusal", || recording.failed() || recording.saved());
+        assert_eq!(recording.transcripts(), edited);
         recording.close();
     }
 
