@@ -3197,19 +3197,10 @@ mod tests {
     fn an_earlier_save_never_clears_newer_context_that_was_refused(cx: &mut gpui::TestAppContext) {
         let directory = tempfile::tempdir().unwrap();
         let (runtime, view) = open_clients(cx, &directory);
-        let (release, held) = futures::channel::oneshot::channel::<()>();
-        let hold = runtime
-            .submit(|_| async move {
-                let _ = held.await;
-                Ok(())
-            })
-            .unwrap();
+        let (release, hold) = hold_queue(&runtime);
         view.update(cx, |view, cx| save_typed_context(view, "First", cx));
         cx.run_until_parked();
-        let mut waiting = Vec::new();
-        while let Ok(reply) = runtime.submit(|_| async { Ok(()) }) {
-            waiting.push(reply);
-        }
+        let waiting = fill_queue(&runtime);
         view.update(cx, |view, cx| save_typed_context(view, "Second", cx));
         cx.run_until_parked();
         release.send(()).unwrap();
@@ -3263,13 +3254,7 @@ mod tests {
             !view.problems.is_empty()
         });
         execute("DROP TRIGGER refuse");
-        let (release, held) = futures::channel::oneshot::channel::<()>();
-        let hold = runtime
-            .submit(|_| async move {
-                let _ = held.await;
-                Ok(())
-            })
-            .unwrap();
+        let (release, hold) = hold_queue(&runtime);
         view.update(cx, |view, cx| {
             save_typed_context(view, "Second", cx);
             view.select("Archive".into(), cx);
@@ -3870,13 +3855,16 @@ mod tests {
     }
 
     fn hold_queue(runtime: &RuntimeHandle) -> (futures::channel::oneshot::Sender<()>, Reply<()>) {
+        let (start, started) = futures::channel::oneshot::channel::<()>();
         let (release, held) = futures::channel::oneshot::channel::<()>();
         let hold = runtime
             .submit(|_| async move {
+                let _ = start.send(());
                 let _ = held.await;
                 Ok(())
             })
             .unwrap();
+        block_on(started).unwrap();
         (release, hold)
     }
 
