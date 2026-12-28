@@ -111,6 +111,9 @@ impl Db {
                 anlg_db_change::ChangeNotifier::new_with_cloudsync(cloudsync_initializer.clone())
             }
             (true, DbStorage::Memory) => anlg_db_change::ChangeNotifier::disabled(),
+            (false, _) if options.journal_mode_wal => {
+                anlg_db_change::ChangeNotifier::new_with_wal()
+            }
             (false, _) => anlg_db_change::ChangeNotifier::new(),
         };
         connect_with_options(
