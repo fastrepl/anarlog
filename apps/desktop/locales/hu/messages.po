@@ -1283,7 +1283,7 @@ msgstr "Fájlok kiválasztása"
 #: src/settings/automations/starter-config.tsx
 #: src/settings/general/storage/export-location.tsx
 msgid "Choose folder"
-msgstr "Mappa kiválasztása"
+msgstr "Mappaválasztás"
 
 #: src/settings/automations/google-drive-config.tsx
 msgid "Choose Google Drive folder"
@@ -1409,7 +1409,7 @@ msgstr "A kódok megegyeznek"
 #: src/automations/starters.tsx
 #: src/settings/automations/markdown-export-options.tsx
 msgid "Collect action items"
-msgstr "Teendők összegyűjtése"
+msgstr "Teendők gyűjtése"
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Collected"
@@ -2787,7 +2787,7 @@ msgstr "Tartalom"
 
 #: src/settings/automations/markdown-export-options.tsx
 msgid "Include meeting ID"
-msgstr "Megbeszélésazonosító belefoglalása"
+msgstr "Megbeszélésazonosító"
 
 #: src/settings/stats/index.tsx
 msgid "Includes imported transcripts. Deleted conversations are excluded."
@@ -4594,7 +4594,7 @@ msgstr "Mentés"
 
 #: src/settings/automations/index.tsx
 msgid "Save & enable"
-msgstr "Mentés és engedélyezés"
+msgstr "Engedélyezés"
 
 #: src/automations/starters.tsx
 msgid "Save completed meetings as local Markdown files."
@@ -5403,7 +5403,7 @@ msgstr "Az összefoglaló létrehozása nem sikerült"
 #: src/automations/starters.tsx
 #: src/services/enhancer/summary-notification.ts
 msgid "Summary ready"
-msgstr "Elkészült az összefoglaló"
+msgstr "Összefoglaló kész"
 
 #: src/workspace/open_note/summary.rs
 msgid "Summary wasn't generated"
@@ -6150,7 +6150,7 @@ msgstr "Ha az ismerőse megkezdi az ingyenes próbaidőszakát, az Öné egy hó
 
 #: src/settings/automations/workflow-builder.tsx
 msgid "When this happens"
-msgstr "Amikor ez történik"
+msgstr "Ha ez történik"
 
 #: src/settings/ai/stt/local-file-model.tsx
 msgid "whisper.cpp models"

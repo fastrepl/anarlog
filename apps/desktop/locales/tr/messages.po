@@ -2787,7 +2787,7 @@ msgstr "Dahil et"
 
 #: src/settings/automations/markdown-export-options.tsx
 msgid "Include meeting ID"
-msgstr "Toplantı kimliğini dahil et"
+msgstr "Toplantı kimliği"
 
 #: src/settings/stats/index.tsx
 msgid "Includes imported transcripts. Deleted conversations are excluded."
@@ -4594,7 +4594,7 @@ msgstr "Kaydet"
 
 #: src/settings/automations/index.tsx
 msgid "Save & enable"
-msgstr "Kaydet ve etkinleştir"
+msgstr "Etkinleştir"
 
 #: src/automations/starters.tsx
 msgid "Save completed meetings as local Markdown files."
@@ -6150,7 +6150,7 @@ msgstr "Onlar ücretsiz denemelerini başlattığında sizinki bir ay daha uzar.
 
 #: src/settings/automations/workflow-builder.tsx
 msgid "When this happens"
-msgstr "Bu gerçekleştiğinde"
+msgstr "Bu olduğunda"
 
 #: src/settings/ai/stt/local-file-model.tsx
 msgid "whisper.cpp models"
