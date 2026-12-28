@@ -8820,7 +8820,7 @@ msgstr "Yalnızca geçmiş notlar"
 
 #: src/workspace/automations/view.rs
 msgid "{0} minutes before start"
-msgstr "Başlamadan {0} dakika önce"
+msgstr "Başlamadan {0} dk önce"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs

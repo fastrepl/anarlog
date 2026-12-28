@@ -611,7 +611,7 @@ msgstr "A megbeszélés vége után"
 
 #: src/settings/automations/workflow-builder.tsx
 msgid "After the meeting summary is ready"
-msgstr "A megbeszélés összefoglalójának elkészülte után"
+msgstr "Ha elkészült az összefoglaló"
 
 #: src/settings/developers/skills.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -2392,7 +2392,7 @@ msgstr "Exportálás helye"
 
 #: src/settings/automations/workflow-builder.tsx
 msgid "Export the meeting as Markdown"
-msgstr "Megbeszélés exportálása Markdown formátumban"
+msgstr "Megbeszélés exportálása Markdownba"
 
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Exporting..."
@@ -4410,7 +4410,7 @@ msgstr "Fotó eltávolítása"
 
 #: src/automations/starters.tsx
 msgid "Render canonical Markdown"
-msgstr "Kanonikus Markdown létrehozása"
+msgstr "Egységes Markdown létrehozása"
 
 #: src/settings/general/billing.tsx
 msgid "renews {formattedPeriodEnd}"
@@ -5626,7 +5626,7 @@ msgstr "Ez a verzió már nem tud szinkronizálni. A jegyzetei ezen az eszközö
 
 #: src/settings/todo/index.tsx
 msgid "Ticket"
-msgstr "Feladat"
+msgstr "Feladatok"
 
 #: src/settings/general/timezone.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -7255,7 +7255,7 @@ msgstr "A folytatáshoz jelentkezzen be"
 
 #: src/workspace/automations/view.rs
 msgid "Connected CRMs (auto)"
-msgstr "Csatlakoztatott CRM-ek (automatikus)"
+msgstr "CRM-ek (automatikus)"
 
 #: src/workspace/automations/view.rs
 msgid "Past notes only"
@@ -7263,7 +7263,7 @@ msgstr "Csak korábbi jegyzetek"
 
 #: src/workspace/automations/view.rs
 msgid "{0} minutes before start"
-msgstr "{0} perccel a kezdés előtt"
+msgstr "{0} perccel előtte"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
