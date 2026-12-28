@@ -3329,6 +3329,21 @@ impl NoteView {
             .collect()
     }
 
+    pub(crate) fn title_flush_error(
+        error: desktop_runtime::ServiceError,
+        cx: &gpui::App,
+    ) -> desktop_runtime::ServiceError {
+        use desktop_runtime::ServiceError;
+        match &error {
+            ServiceError::Failed(reason)
+                if reason.as_ref() != ServiceError::Conflict.to_string() =>
+            {
+                ServiceError::Failed(crate::i18n::unsaved_text_error(&error, cx).0.into())
+            }
+            _ => error,
+        }
+    }
+
     pub(crate) fn flush_error(
         &self,
         error: desktop_runtime::ServiceError,
