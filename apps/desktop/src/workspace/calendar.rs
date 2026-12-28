@@ -3,7 +3,7 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 use chrono::{DateTime, Datelike, Days, Local, Months, NaiveDate, NaiveDateTime, Utc};
 use chrono_tz::Tz;
 use desktop_runtime::{
-    CancellationToken, Generation, Reply, Result, RuntimeHandle, ServiceError, Services, SessionId,
+    CancellationToken, Generation, Reply, Result, RuntimeHandle, ServiceError, SessionId,
 };
 use futures::{
     FutureExt,
@@ -395,14 +395,6 @@ fn query_bounds(from: NaiveDate, to: NaiveDate) -> [Value; 2] {
     ]
 }
 
-async fn read_items(services: &Services, from: NaiveDate, to: NaiveDate) -> Result<Vec<Value>> {
-    services
-        .executor
-        .execute_for_display(ITEM_QUERY.into(), query_bounds(from, to).to_vec(), "title")
-        .await
-        .map_err(failure)
-}
-
 pub fn load_calendar(
     runtime: &RuntimeHandle,
     from: NaiveDate,
@@ -410,7 +402,11 @@ pub fn load_calendar(
     cancel: CancellationToken,
 ) -> Result<Reply<CalendarPage>> {
     runtime.read(cancel, move |services| async move {
-        let rows = read_items(&services, from, to).await?;
+        let rows = services
+            .executor
+            .execute_for_display(ITEM_QUERY.into(), query_bounds(from, to).to_vec(), "title")
+            .await
+            .map_err(failure)?;
         let rules = services
             .executor
             .execute(calendar_rules::QUERY.into(), vec![])
@@ -1459,9 +1455,11 @@ impl CalendarView {
                         return Err(error);
                     }
                     runtime
-                        .read(cancel.clone(), move |services| async move {
-                            read_items(&services, from, to).await
-                        })?
+                        .read_display_rows(
+                            ITEM_QUERY.into(),
+                            query_bounds(from, to).to_vec(),
+                            "title",
+                        )?
                         .receive()
                         .await
                 }
@@ -3363,6 +3361,72 @@ mod tests {
             "SELECT hex(title) AS title FROM sessions WHERE id='damaged'",
         );
         assert_eq!(stored[0]["title"], "506C616E6E696E6720FF");
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn an_oversized_calendar_update_keeps_the_earlier_rows(cx: &mut gpui::TestAppContext) {
+        use crate::workspace::{
+            navigation::Route,
+            shell::tests::{settle, shortcut_workspace},
+        };
+
+        let read = |reply: Result<Reply<Vec<Value>>>| {
+            futures::executor::block_on(reply.unwrap().receive()).unwrap()
+        };
+        let sql = |runtime: &RuntimeHandle, sql: String| read(runtime.read_rows(sql, vec![]));
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, _, window) = shortcut_workspace(cx, directory.path());
+        sql(
+            &runtime,
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<900)
+             INSERT INTO events(id,title,started_at,ended_at)
+             SELECT printf('%04d',i),printf('%.*c',4096,'a'),strftime('%Y-%m-%dT10:00:00Z','now'),
+                 strftime('%Y-%m-%dT11:00:00Z','now') FROM n"
+                .into(),
+        );
+        workspace.update(window, |workspace, cx| {
+            workspace.open_route(Route::Calendar, false, cx)
+        });
+        let shows = |last: usize, failed: bool, cx: &mut gpui::VisualTestContext| {
+            settle(cx, |cx| {
+                workspace.read_with(cx, |workspace, cx| {
+                    let calendar = workspace.calendar.read(cx);
+                    calendar.message.is_empty() != failed
+                        && calendar.page.as_ref().is_some_and(|page| {
+                            page.items.len() == 900 && page.items[899].description.len() == last
+                        })
+                })
+            })
+        };
+        shows(0, false, window);
+        let (from, to) = workspace
+            .read_with(window, |workspace, cx| {
+                workspace.calendar.read(cx).watch_range
+            })
+            .unwrap();
+        let rows = read(runtime.read_display_rows(
+            ITEM_QUERY.into(),
+            query_bounds(from, to).to_vec(),
+            "title",
+        ));
+        let room = desktop_runtime::MAX_DOCUMENT_BYTES - serde_json::to_vec(&rows).unwrap().len();
+        let last = room / 900;
+        sql(
+            &runtime,
+            format!(
+                "UPDATE events SET description=printf('%.*c',{last}+(CAST(id AS INTEGER)<={}),'b')",
+                room % 900
+            ),
+        );
+        shows(last, false, window);
+        sql(
+            &runtime,
+            "UPDATE events SET description=description||'b' WHERE id='0900'".into(),
+        );
+        shows(last, true, window);
+        sql(&runtime, "UPDATE events SET description=''".into());
+        shows(0, false, window);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
