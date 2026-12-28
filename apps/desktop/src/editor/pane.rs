@@ -57,8 +57,6 @@ const REMOTELY_DELETED_MESSAGE: &str =
 const EXTERNAL_AVAILABLE_MESSAGE: &str = "A remote revision is available. Your draft and composition are retained; resolve before saving.";
 const WATCH_STOPPED_PREFIX: &str = "Document watch stopped:";
 const WATCH_STOPPED_MESSAGE: &str = "Document watch stopped.";
-const NOT_SAVED_MESSAGE: &str =
-    "Unsaved changes: Draft retained; retry or resolve the external revision.";
 const SYNC_PROJECTION_MAX_UNITS: usize = 4_096;
 const ACTIVE_SYNC_PROJECTION_MAX_UNITS: usize = 32_768;
 
@@ -2323,16 +2321,7 @@ impl EditorPane {
                         self.enter(SyncState::SaveError {
                             external: existing_external,
                         });
-                        if self.first_store == FirstStore::Missing {
-                            self.warn_not_stored(&error, cx);
-                        } else {
-                            self.warn_as(
-                                format!(
-                                    "Unsaved changes: {error} Draft retained; retry or resolve the external revision."
-                                ),
-                                NOT_SAVED_MESSAGE,
-                            );
-                        }
+                        self.warn_not_saved(&error, cx);
                     }
                 }
                 cx.emit(EditorEvent::SaveFailed {
@@ -2343,8 +2332,14 @@ impl EditorPane {
         }
     }
 
+    pub(crate) fn has_failed_save(&self) -> bool {
+        self.journal
+            .as_ref()
+            .is_some_and(|journal| journal.status() == JournalStatus::Failed)
+    }
+
     pub(crate) fn flush_error(&self, error: ServiceError, cx: &gpui::App) -> ServiceError {
-        if self.first_store == FirstStore::Missing
+        if (self.first_store == FirstStore::Missing || !matches!(error, ServiceError::Conflict))
             && !self.model.as_ref().is_some_and(|model| model.composing())
         {
             ServiceError::Failed(crate::i18n::unsaved_text_error(&error, cx).0.into())
@@ -5090,7 +5085,7 @@ impl EditorPane {
                                 .is_some_and(SaveJournal::reopen_conflict_for_retry) =>
                     {
                         this.enter(SyncState::SaveError { external: None });
-                        this.warn_not_stored(&ServiceError::Conflict, cx);
+                        this.warn_not_saved(&ServiceError::Conflict, cx);
                     }
                     Ok(DocumentWatchEvent::Absent { observed_seq }) => {
                         if this.init.document.is_unsaved()
@@ -5304,9 +5299,10 @@ impl EditorPane {
         );
     }
 
-    fn warn_not_stored(&mut self, error: &ServiceError, cx: &App) {
+    fn warn_not_saved(&mut self, error: &ServiceError, cx: &App) {
         let (message, locale) = crate::i18n::unsaved_text_error(error, cx);
-        let announce = std::mem::take(&mut self.announce_retry);
+        let retried = std::mem::take(&mut self.announce_retry);
+        let announce = retried || self.first_store != FirstStore::Missing;
         self.show_warning(SaveWarning {
             spoken: message.clone().into(),
             shown: message,
@@ -5507,7 +5503,7 @@ impl EditorPane {
                         }
                         Some(JournalStatus::Failed) => {
                             self.enter(SyncState::SaveError { external: None });
-                            self.warn(NOT_SAVED_MESSAGE);
+                            self.warn_not_saved(&ServiceError::Conflict, cx);
                             self.apply_read_only(cx);
                         }
                         Some(JournalStatus::Clean { acknowledged }) => {

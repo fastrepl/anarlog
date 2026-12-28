@@ -11562,6 +11562,18 @@ msgstr "Il-mudelli GGUF ta' transcribe.cpp għadhom mhumiex appoġġjati. Minflo
 msgid "unlock this note"
 msgstr "jiftaħ il-lokk ta' din in-nota"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "jiftaħ Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "jiftaħ din in-nota"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "juri l-folder ta' din in-nota"
+
 #. Placeholders hold raw paths, OS errors, provider text, ids or counts inserted verbatim; {status} is digits.
 msgid "voice recording failed: {error}"
 msgstr "ir-reġistrazzjoni tal-vuċi falliet: {error}"

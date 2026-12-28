@@ -11570,6 +11570,18 @@ msgstr "GGUF-modellar for transcribe.cpp er ikkje støtta enno. Vel ein whisper.
 msgid "unlock this note"
 msgstr "låse opp dette notatet"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "opne Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "opne dette notatet"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "vise mappa til dette notatet"
+
 #. Placeholders hold raw paths, OS errors, provider text, ids or counts inserted verbatim; {status} is digits.
 msgid "voice recording failed: {error}"
 msgstr "taleopptaket feila: {error}"

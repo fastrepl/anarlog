@@ -6356,6 +6356,18 @@ msgstr "bloķēt šo piezīmi"
 msgid "unlock this note"
 msgstr "atbloķēt šo piezīmi"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "atvērt Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "atvērt šo piezīmi"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "parādīt šīs piezīmes mapi"
+
 #: src/application/meeting_schedule.rs
 msgid "Meeting chat capture needs the desktop accessibility bus"
 msgstr "Sapulces tērzēšanas tveršanai nepieciešama darbvirsmas pieejamības kopne"

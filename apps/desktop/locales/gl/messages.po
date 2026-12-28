@@ -6586,6 +6586,18 @@ msgstr "bloquear esta nota"
 msgid "unlock this note"
 msgstr "desbloquear esta nota"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "abrir Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "abrir esta nota"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "mostrar o cartafol desta nota"
+
 #: src/application/meeting_schedule.rs
 msgid "Meeting chat capture needs the desktop accessibility bus"
 msgstr "A captura do chat da reunión necesita o bus de accesibilidade do escritorio"

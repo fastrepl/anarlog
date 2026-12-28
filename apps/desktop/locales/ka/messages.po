@@ -11562,6 +11562,18 @@ msgstr "transcribe.cpp-ის GGUF მოდელები ჯერ მხა�
 msgid "unlock this note"
 msgstr "ამ ჩანიშვნის განბლოკვა"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "Anarlog-ის გახსნა"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "ამ ჩანიშვნის გახსნა"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "ამ ჩანიშვნის საქაღალდის ჩვენება"
+
 #. Placeholders hold raw paths, OS errors, provider text, ids or counts inserted verbatim; {status} is digits.
 msgid "voice recording failed: {error}"
 msgstr "ხმის ჩაწერა ვერ მოხერხდა: {error}"

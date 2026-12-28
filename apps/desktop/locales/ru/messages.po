@@ -8082,6 +8082,18 @@ msgstr "заблокировать эту заметку"
 msgid "unlock this note"
 msgstr "разблокировать эту заметку"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "открыть Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "открыть эту заметку"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "показать папку этой заметки"
+
 msgid "Begins in {time}"
 msgstr "Начало через {time}"
 

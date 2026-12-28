@@ -6396,6 +6396,18 @@ msgstr "заблакіраваць гэту нататку"
 msgid "unlock this note"
 msgstr "разблакіраваць гэту нататку"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "адкрыць Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "адкрыць гэту нататку"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "паказаць папку гэтай нататкі"
+
 #: src/application/meeting_schedule.rs
 #: src/meeting/schedule/capture.rs
 msgid "Meeting chat capture needs the desktop accessibility bus"

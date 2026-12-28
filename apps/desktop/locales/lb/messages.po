@@ -6586,6 +6586,18 @@ msgstr "dës Notiz ze spären"
 msgid "unlock this note"
 msgstr "dës Notiz ze entspären"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "Anarlog opzemaachen"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "dës Notiz opzemaachen"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "den Dossier vun dëser Notiz ze weisen"
+
 #: src/application/meeting_schedule.rs
 msgid "Meeting chat capture needs the desktop accessibility bus"
 msgstr "Fir den Chat vun der Reunioun ze erfaassen, brauch et den Accessibilitéitsbus vum Desktop"

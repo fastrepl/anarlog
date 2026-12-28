@@ -7536,6 +7536,18 @@ msgstr "zaključati ovu bilješku"
 msgid "unlock this note"
 msgstr "otključati ovu bilješku"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "otvoriti Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "otvoriti ovu bilješku"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "prikazati folder ove bilješke"
+
 #: src/application/startup.rs
 msgid "Your data was updated by a newer version of Anarlog, such as Anarlog Nightly, and this version cannot open it yet. Your existing data was left unchanged. Install the latest version of Anarlog, or keep using the newer app until this version catches up."
 msgstr "Vaše podatke je ažurirala novija verzija Anarloga, kao što je Anarlog Nightly, pa ih ova verzija još ne može otvoriti. Vaši postojeći podaci nisu mijenjani. Instalirajte najnoviju verziju Anarloga ili nastavite koristiti noviju aplikaciju dok je ova verzija ne sustigne."

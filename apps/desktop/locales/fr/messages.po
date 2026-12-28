@@ -8841,6 +8841,18 @@ msgstr "verrouiller cette note"
 msgid "unlock this note"
 msgstr "déverrouiller cette note"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "ouvrir Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "ouvrir cette note"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "afficher le dossier de cette note"
+
 #: src/editor/document.rs
 msgid "A local attachment has no catalogued attachmentId. Draft retained; catalog the attachment before saving."
 msgstr "Une pièce jointe locale n'a pas d'attachmentId catalogué. Brouillon conservé ; cataloguez la pièce jointe avant d'enregistrer."
