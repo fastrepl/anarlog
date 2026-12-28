@@ -1038,15 +1038,15 @@ impl MeetingInfo {
         self.next_pending += 1;
         self.failure = None;
         let new = option.id.is_empty();
-        let replaced = if new {
-            CancellationToken::new()
-        } else {
+        let replaced = CancellationToken::new();
+        if !new {
             if let Some(removal) = self.removing.remove(&option.id) {
                 removal.cancel();
             }
+            self.cancel_add(&option.id);
+            self.adding.insert(option.id.clone(), replaced.clone());
             self.list_participants();
-            self.adding.entry(option.id.clone()).or_default().clone()
-        };
+        }
         self.pending.push(Pending {
             key,
             human: (!new).then(|| option.id.clone()),
@@ -1113,11 +1113,7 @@ impl MeetingInfo {
         }
         let replaced = CancellationToken::new();
         self.removing.insert(person.clone(), replaced.clone());
-        if let Some(adding) = self.adding.remove(&person) {
-            adding.cancel();
-            self.pending
-                .retain(|pending| pending.human.as_ref() != Some(&person));
-        }
+        self.cancel_add(&person);
         self.refocus = None;
         self.failure = None;
         self.list_participants();
@@ -1164,6 +1160,14 @@ impl MeetingInfo {
         })
         .detach();
         cx.notify();
+    }
+
+    fn cancel_add(&mut self, person: &Arc<str>) {
+        if let Some(adding) = self.adding.remove(person) {
+            adding.cancel();
+            self.pending
+                .retain(|pending| pending.human.as_ref() != Some(person));
+        }
     }
 
     fn return_focus(&mut self, person: &Arc<str>, window: &mut Window, cx: &mut Context<Self>) {
@@ -1734,20 +1738,21 @@ impl MeetingInfo {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         let stops = this.remove_stops();
-                        let next = stops
-                            .iter()
-                            .position(|(id, focus)| {
-                                *id == participant.id && focus.is_focused(window)
-                            })
-                            .map(|index| {
-                                stops
-                                    .get(index + 1)
-                                    .or(index.checked_sub(1).and_then(|before| stops.get(before)))
-                                    .map(|(_, focus)| focus.clone())
-                                    .unwrap_or_else(|| this.input.focus_handle(cx))
-                            });
+                        let index = stops.iter().position(|(id, focus)| {
+                            *id == participant.id && focus.is_focused(window)
+                        });
                         this.remove(participant.clone(), cx);
-                        if let Some(next) = next {
+                        if let Some(index) = index {
+                            let left = this.remove_stops();
+                            let listed = |(id, _): &&(Arc<str>, FocusHandle)| {
+                                left.iter().any(|(other, _)| other == id)
+                            };
+                            let next = stops[index..]
+                                .iter()
+                                .find(listed)
+                                .or_else(|| stops[..index].iter().rfind(listed))
+                                .map(|(_, focus)| focus.clone())
+                                .unwrap_or_else(|| this.input.focus_handle(cx));
                             next.focus(window, cx);
                             this.refocus = Some((participant.person().clone(), next));
                         }
@@ -3570,6 +3575,57 @@ mod tests {
                 assert!(removals.focused("p-jordan"));
             }
         }
+    }
+
+    #[test]
+    fn removing_someone_listed_twice_moves_focus_to_another_person() {
+        let removals = Removals::watching();
+        removals.sql(
+            "INSERT INTO session_participants (id,session_id,human_id,display_name,source)
+             VALUES ('p-maya-2','s','h-maya','Maya Chen','manual');",
+        );
+        crate::test_support::block_until("the second row", || {
+            removals.window.draw_tree();
+            removals.listed() == ["Jordan Lee", "Maya Chen", "Maya Chen"]
+        });
+        removals.focus("p-maya");
+        let tree = removals.window.draw_tree();
+        let remove = tree
+            .all()
+            .iter()
+            .find(|node| node.label() == "Remove Maya Chen")
+            .unwrap()
+            .id;
+        removals.window.press(remove);
+        removals.window.draw_tree();
+        assert_eq!(removals.listed(), ["Jordan Lee"]);
+        assert!(removals.focused("p-jordan"));
+    }
+
+    #[test]
+    fn an_earlier_failed_add_leaves_the_same_persons_later_add_alone() {
+        let removals = Removals::start();
+        removals.sql(
+            "INSERT INTO humans (id,name) VALUES ('h-priya','Priya Patel');
+             CREATE TRIGGER fail_add BEFORE INSERT ON session_participants
+             BEGIN SELECT RAISE(ABORT, 'synthetic'); END;",
+        );
+        let (_, release) = removals.hold();
+        let add = || {
+            removals.window.update_view(|view, _, cx| {
+                view.add(human("h-priya", "Priya Patel", ""), cx);
+            });
+        };
+        add();
+        removals.sql("DROP TRIGGER fail_add;");
+        add();
+        release.send(()).unwrap();
+        removals.finish();
+        assert!(!removals.failed());
+        assert_eq!(
+            removals.window.update_view(|view, _, _| view.pending.len()),
+            1
+        );
     }
 
     #[test]
