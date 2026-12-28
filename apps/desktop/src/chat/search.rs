@@ -163,7 +163,9 @@ pub(crate) async fn readable_mentions(
         let mut read = 0;
         while let Some((id, label, kind)) = rows.try_next().await.map_err(failure)? {
             read += 1;
-            if let (Ok(id), Ok(label)) = (String::from_utf8(id), String::from_utf8(label)) {
+            if let (Ok(id), Ok(label)) = (String::from_utf8(id), String::from_utf8(label))
+                && !label.trim().is_empty()
+            {
                 found.push((id, label, kind));
             }
             if found.len() == MENTIONS {
@@ -545,6 +547,58 @@ mod tests {
                 .unwrap_err();
             assert!(matches!(err, ServiceError::Cancelled));
 
+            runtime.shutdown().await.unwrap();
+        });
+    }
+
+    #[test]
+    fn blank_titles_and_names_never_crowd_named_entries_out_of_bare_chat_mentions() {
+        futures::executor::block_on(async {
+            let directory = tempfile::tempdir().unwrap();
+            let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+                database: directory.path().join("library.sqlite"),
+            })
+            .unwrap();
+            ready.receive().await.unwrap();
+            let offered = async |script: &'static str| {
+                runtime
+                    .submit(move |services| async move {
+                        sqlx::raw_sql(script)
+                            .execute(services.db.pool())
+                            .await
+                            .map_err(failure)?;
+                        Ok(())
+                    })
+                    .unwrap()
+                    .receive()
+                    .await
+                    .unwrap();
+                mentions(&runtime, String::new(), CancellationToken::new())
+                    .await
+                    .unwrap()
+                    .into_iter()
+                    .map(|item| item.label)
+                    .collect::<Vec<_>>()
+            };
+            let blank = offered(
+                "INSERT INTO sessions(id,title,created_at) VALUES
+                 ('s1',' ','2026-01-01T00:00:00Z'),('s2','  ','2026-01-02T00:00:00Z'),
+                 ('s3','\u{a0}\u{3000}','2026-01-03T00:00:00Z'),('s4',' ','2026-01-04T00:00:00Z'),
+                 ('s5',' ','2026-01-05T00:00:00Z');
+                 INSERT INTO humans(id,name,email) VALUES ('h1',' ','kim@example.com');
+                 INSERT INTO organizations(id,name) VALUES ('o1',' ')",
+            )
+            .await;
+            assert!(blank.is_empty(), "{blank:?}");
+            let named = offered(
+                "INSERT INTO sessions(id,title,created_at) VALUES
+                 ('s6','Weekly','2026-01-06T00:00:00Z'),('s7',' Agenda','2026-01-07T00:00:00Z'),
+                 ('s8','Budget','2026-01-08T00:00:00Z'),('s9','Zeta','2026-01-09T00:00:00Z');
+                 INSERT INTO humans(id,name) VALUES ('h2','Ana Lima');
+                 INSERT INTO organizations(id,name) VALUES ('o2','Acme')",
+            )
+            .await;
+            assert_eq!(named, ["Weekly", "Ana Lima", "Acme", " Agenda", "Budget"]);
             runtime.shutdown().await.unwrap();
         });
     }

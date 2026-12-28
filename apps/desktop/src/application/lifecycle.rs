@@ -6998,7 +6998,7 @@ mod tests {
         }
     }
 
-    fn hold_queue(runtime: &desktop_runtime::RuntimeHandle) -> impl FnOnce() {
+    fn hold_queue(runtime: &desktop_runtime::RuntimeHandle) -> impl FnOnce() + use<> {
         let (release, held) = futures::channel::oneshot::channel::<()>();
         let hold = runtime
             .submit(move |_| async move {
@@ -7949,6 +7949,143 @@ mod tests {
             assert!(
                 stored[0]["body"].as_str().unwrap().contains("kept draft"),
                 "{draft}: {stored:?}"
+            );
+        }
+    }
+
+    fn quit_as_a_summary_heading_is_saved(
+        detached: bool,
+        saved_first: bool,
+        cx: &mut gpui::TestAppContext,
+    ) -> (
+        DetachedNoteFixture,
+        gpui::Entity<crate::workspace::NoteView>,
+        impl FnOnce() + use<>,
+    ) {
+        let fixture = open_app_with_detached_note(cx);
+        let (window, editor, note) = if detached {
+            (
+                fixture.detached_window,
+                fixture.detached_summary.clone(),
+                detached_note(&fixture, cx),
+            )
+        } else {
+            (
+                fixture.main_window,
+                fixture.main_summary.clone(),
+                cx.read(|cx| {
+                    fixture
+                        .app_entity
+                        .read(cx)
+                        .workspace
+                        .read(cx)
+                        .note()
+                        .clone()
+                }),
+            )
+        };
+        let quit = |cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| {
+                fixture
+                    .app_entity
+                    .update(cx, |app, cx| app.request_quit(cx))
+            })
+        };
+        let flush = |cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| editor.update(cx, |editor, _| editor.flush()))
+        };
+        let release = hold_queue(&fixture.runtime);
+        assert!(try_edit(window, &editor, "Renamed ", cx));
+        if !saved_first {
+            quit(cx);
+        }
+        let saved = flush(cx);
+        release();
+        futures::executor::block_on(saved).unwrap().unwrap();
+        let release = hold_queue(&fixture.runtime);
+        if saved_first {
+            quit(cx);
+        }
+        (fixture, note, release)
+    }
+
+    #[gpui::test]
+    fn quit_waits_for_the_title_from_a_summary_heading_to_be_stored(cx: &mut gpui::TestAppContext) {
+        for (detached, saved_first) in [(false, false), (false, true), (true, false), (true, true)]
+        {
+            let (fixture, note, release) =
+                quit_as_a_summary_heading_is_saved(detached, saved_first, cx);
+            wait_until(cx, |cx| {
+                cx.read(|cx| {
+                    note.read(cx).has_unsaved_title(cx) || !fixture.app_entity.read(cx).closing
+                })
+            });
+            cx.run_until_parked();
+            let waiting = cx
+                .read(|cx| note.read(cx).is_renaming() && fixture.app_entity.read(cx).closing)
+                && fixture.runtime.submit(|_| async { Ok(()) }).is_ok();
+            release();
+            let drained = quit_outcome(&fixture, cx);
+            let session = fixture.session_id.clone();
+            drop(note);
+            let profile = close(fixture, cx);
+            let (runtime, ready) =
+                desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+                    database: profile.path().join("library.sqlite"),
+                })
+                .unwrap();
+            futures::executor::block_on(ready.receive()).unwrap();
+            let title = stored_title(&runtime, &session);
+            let _ = futures::executor::block_on(runtime.shutdown());
+            assert!(waiting, "detached: {detached}, saved first: {saved_first}");
+            assert_eq!(
+                (drained, title.as_str()),
+                (true, "Renamed Quit drain note"),
+                "detached: {detached}, saved first: {saved_first}"
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn a_heading_title_that_cannot_be_stored_pauses_quit_until_it_can(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        for detached in [false, true] {
+            let (fixture, note, release) = quit_as_a_summary_heading_is_saved(detached, false, cx);
+            release();
+            run_sql(
+                &fixture.runtime,
+                "CREATE TRIGGER refuse_title BEFORE UPDATE OF title ON sessions
+                 BEGIN SELECT RAISE(ABORT, 'no such column'); END"
+                    .into(),
+            );
+            let refused = !quit_outcome(&fixture, cx);
+            let notice = format!("Quit paused: {}", crate::application::TITLE_UNSAVED_AT_QUIT);
+            let noticed = cx.read(|cx| crate::application::toasts::is_showing(&notice, cx));
+            let kept = cx.read(|cx| note.read(cx).has_unsaved_title(cx));
+            run_sql(&fixture.runtime, "DROP TRIGGER refuse_title".into());
+            let before = stored_title(&fixture.runtime, &fixture.session_id);
+            let drained = quit_outcome(&fixture, cx);
+            let session = fixture.session_id.clone();
+            drop(note);
+            let profile = close(fixture, cx);
+            let (runtime, ready) =
+                desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+                    database: profile.path().join("library.sqlite"),
+                })
+                .unwrap();
+            futures::executor::block_on(ready.receive()).unwrap();
+            let after = stored_title(&runtime, &session);
+            let _ = futures::executor::block_on(runtime.shutdown());
+            assert!(
+                refused && noticed && kept,
+                "detached: {detached} {refused} {noticed} {kept}"
+            );
+            assert_eq!(before, "Quit drain note", "detached: {detached}");
+            assert_eq!(
+                (drained, after.as_str()),
+                (true, "Renamed Quit drain note"),
+                "detached: {detached}"
             );
         }
     }

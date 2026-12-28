@@ -1739,11 +1739,16 @@ impl FoldersView {
                                 if !rows.is_empty() {
                                     view.children(rows)
                                 } else if search.is_empty() {
-                                    view.child(list::empty_list(
-                                        "Folder01Icon",
-                                        crate::i18n::t("No folders yet", cx),
-                                        colors,
-                                    ))
+                                    view.when(
+                                        super::library_not_opened(&self.runtime, cx).is_none(),
+                                        |view| {
+                                            view.child(list::empty_list(
+                                                "Folder01Icon",
+                                                crate::i18n::t("No folders yet", cx),
+                                                colors,
+                                            ))
+                                        },
+                                    )
                                 } else if self.shared_library.read(cx).has_matches(cx) {
                                     view
                                 } else {
@@ -2370,23 +2375,34 @@ impl Render for FoldersView {
                 .justify_center()
                 .text_sm()
                 .text_color(colors.muted_foreground)
-                .child(
-                    div()
+                .child({
+                    let hint = div()
                         .debug_selector(|| "folders-hint".into())
                         .min_w_0()
-                        .text_center()
-                        .child(wrapped_text(if self.library.paths.is_empty() {
-                            crate::i18n::t(
-                                "No folders yet. Create one to group notes and materials.",
-                                cx,
-                            )
-                        } else {
-                            crate::i18n::t(
-                                "Choose Folder settings from a folder's menu to edit it.",
-                                cx,
-                            )
-                        })),
-                )
+                        .text_center();
+                    match super::library_not_opened(&self.runtime, cx)
+                        .filter(|_| self.library.paths.is_empty())
+                    {
+                        Some((message, locale)) => hint
+                            .id("folders-library-unavailable")
+                            .a11y_status_language(message.clone(), false, locale)
+                            .child(wrapped_text(message))
+                            .into_any_element(),
+                        None => hint
+                            .child(wrapped_text(if self.library.paths.is_empty() {
+                                crate::i18n::t(
+                                    "No folders yet. Create one to group notes and materials.",
+                                    cx,
+                                )
+                            } else {
+                                crate::i18n::t(
+                                    "Choose Folder settings from a folder's menu to edit it.",
+                                    cx,
+                                )
+                            }))
+                            .into_any_element(),
+                    }
+                })
                 .children(crate::platform::windows::title_bar_strip(cx))
                 .into_any_element(),
         };
