@@ -1096,7 +1096,7 @@ impl AutomationsView {
 
     fn context_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event.keystroke.key.as_str() {
-            "tab" => {}
+            "tab" => cx.stop_propagation(),
             "escape" if !event.keystroke.modifiers.modified() => cx.stop_propagation(),
             _ => return,
         }
