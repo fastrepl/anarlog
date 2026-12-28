@@ -9277,6 +9277,98 @@ msgid "Could not update templates: {error}"
 msgstr "Не можеше да се ажурираат шаблоните: {error}"
 
 #: src/workspace/open_note.rs
+msgid "The note was changed or deleted, so the title wasn't saved. {restore} will replace what you typed with the saved title."
+msgstr "Белешката е сменета или избришана, па насловот не е зачуван. „{restore}“ ќе го замени она што го напишавте со зачуваниот наслов."
+
+#: src/workspace/open_note.rs
+msgid "Couldn't load the saved title. {restore} will replace what you typed with the saved title."
+msgstr "Не можеше да се вчита зачуваниот наслов. „{restore}“ ќе го замени она што го напишавте со зачуваниот наслов."
+
+#: src/workspace/open_note.rs
+msgid "Title not saved: {error}"
+msgstr "Насловот не е зачуван: {error}"
+
+#: src/i18n.rs
+msgid "Something went wrong. Try again."
+msgstr "Нешто тргна наопаку. Обидете се повторно."
+
+#: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Нешто тргна наопаку. Рестартирајте го Anarlog за да се обидете повторно."
+
+#: src/i18n.rs
+msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
+msgstr "Нешто тргна наопаку. Копирајте го незачуваниот текст, а потоа рестартирајте го Anarlog."
+
+#: src/i18n.rs
+msgid "Something was changed or deleted in the meantime. Check it, then try again."
+msgstr "Во меѓувреме нешто е сменето или избришано. Проверете и обидете се повторно."
+
+#: src/i18n.rs
+msgid "Your disk is full. Free up some space, then try again."
+msgstr "Вашиот диск е полн. Ослободете простор и обидете се повторно."
+
+#: src/i18n.rs
+msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
+msgstr "Anarlog не може да ја користи својата папка со податоци. Проверете ги дозволите на папката и обидете се повторно."
+
+#: src/workspace/open_note/versions.rs
+msgid "This version of Anarlog can't read it. Updating Anarlog may help."
+msgstr "Оваа верзија на Anarlog не може да ја прочита. Можеби ќе помогне ажурирање на Anarlog."
+
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "Оваа белешка нема папка на овој уред."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "Она што го напишавте сè уште не е зачувано. Копирајте го пред да го затворите Anarlog."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Нешто тргна наопаку. Затворете ги и повторно отворете ги овие детали, па обидете се повторно."
+
+#: src/workspace/open_note/memo.rs
+msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
+msgstr "Шаблонот е во вашата белешка, но резимето можеби нема да го користи. Можете повторно да го изберете во резимето."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "Вашите белешки не можеа да се отворат: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "Друга копија на Anarlog ги користи вашите белешки. Затворете ја, па повторно отворете го Anarlog."
+
+#: src/workspace/open_note.rs
+msgid "Could not remove the summary: {error}"
+msgstr "Не можеше да се отстрани резимето: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not show the other version: {error}"
+msgstr "Не можеше да се прикаже другата верзија: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not resolve the conflict: {error}"
+msgstr "Не можеше да се реши конфликтот: {error}"
+
+#: src/i18n.rs
+msgid "Document is read-only"
+msgstr "Документот е само за читање"
+
+#: src/i18n.rs
+msgid "Finish composition before restoring."
+msgstr "Завршете го внесувањето знаци пред враќањето."
+
+#: src/i18n.rs
+msgid "The note changed while restoring. Try again."
+msgstr "Белешката се смени при враќањето. Обидете се повторно."
+
+#: src/i18n.rs
+msgid "The note is still loading."
+msgstr "Белешката сѐ уште се вчитува."
+
+#: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Не можеше да се вчитаат најновите податоци за белешката. Отворете ја белешкава повторно за да се обидете пак."
 

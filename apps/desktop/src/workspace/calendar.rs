@@ -1707,7 +1707,12 @@ impl CalendarView {
                 match result {
                     Ok(()) => this.load(cx),
                     Err(error) => {
-                        this.message = format!("Could not update default template: {error}")
+                        let (error, _) = crate::i18n::action_error(&error, cx);
+                        this.message = crate::i18n::tf(
+                            "Could not update default template: {error}",
+                            &[("error", &error)],
+                            cx,
+                        )
                     }
                 }
                 cx.notify();
@@ -1888,7 +1893,14 @@ impl CalendarView {
                         cx.emit(CalendarOpen(id));
                         this.load(cx);
                     }
-                    Err(error) => this.message = format!("Could not open event: {error}"),
+                    Err(error) => {
+                        let (error, _) = crate::i18n::action_error(&error, cx);
+                        this.message = crate::i18n::tf(
+                            "Could not open event: {error}",
+                            &[("error", &error)],
+                            cx,
+                        )
+                    }
                 }
                 cx.notify();
             });

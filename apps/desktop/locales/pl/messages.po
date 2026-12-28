@@ -2864,6 +2864,98 @@ msgid "Could not update templates: {error}"
 msgstr "Nie udało się zaktualizować szablonów: {error}"
 
 #: src/workspace/open_note.rs
+msgid "The note was changed or deleted, so the title wasn't saved. {restore} will replace what you typed with the saved title."
+msgstr "Notatka została zmieniona lub usunięta, więc tytułu nie zapisano. „{restore}” zastąpi wpisany tekst zapisanym tytułem."
+
+#: src/workspace/open_note.rs
+msgid "Couldn't load the saved title. {restore} will replace what you typed with the saved title."
+msgstr "Nie udało się wczytać zapisanego tytułu. „{restore}” zastąpi wpisany tekst zapisanym tytułem."
+
+#: src/workspace/open_note.rs
+msgid "Title not saved: {error}"
+msgstr "Nie zapisano tytułu: {error}"
+
+#: src/i18n.rs
+msgid "Something went wrong. Try again."
+msgstr "Coś poszło nie tak. Spróbuj ponownie."
+
+#: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Coś poszło nie tak. Uruchom Anarlog ponownie, aby spróbować jeszcze raz."
+
+#: src/i18n.rs
+msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
+msgstr "Coś poszło nie tak. Skopiuj niezapisany tekst, a potem uruchom Anarlog ponownie."
+
+#: src/i18n.rs
+msgid "Something was changed or deleted in the meantime. Check it, then try again."
+msgstr "W międzyczasie coś zmieniono lub usunięto. Sprawdź to i spróbuj ponownie."
+
+#: src/i18n.rs
+msgid "Your disk is full. Free up some space, then try again."
+msgstr "Dysk jest pełny. Zwolnij trochę miejsca i spróbuj ponownie."
+
+#: src/i18n.rs
+msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
+msgstr "Anarlog nie może korzystać ze swojego folderu danych. Sprawdź uprawnienia folderu i spróbuj ponownie."
+
+#: src/workspace/open_note/versions.rs
+msgid "This version of Anarlog can't read it. Updating Anarlog may help."
+msgstr "Ta wersja Anarlog nie może jej odczytać. Może pomóc aktualizacja Anarlog."
+
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "Ta notatka nie ma folderu na tym urządzeniu."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "Wpisany tekst nie jest jeszcze zapisany. Skopiuj go przed zamknięciem Anarlog."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Coś poszło nie tak. Zamknij te szczegóły, otwórz je ponownie i spróbuj jeszcze raz."
+
+#: src/workspace/open_note/memo.rs
+msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
+msgstr "Szablon jest w notatce, ale podsumowanie może go nie użyć. Możesz wybrać go ponownie w podsumowaniu."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "Nie udało się otworzyć notatek: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "Inna kopia Anarlog używa Twoich notatek. Zamknij ją, a potem otwórz Anarlog ponownie."
+
+#: src/workspace/open_note.rs
+msgid "Could not remove the summary: {error}"
+msgstr "Nie udało się usunąć podsumowania: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not show the other version: {error}"
+msgstr "Nie udało się pokazać drugiej wersji: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not resolve the conflict: {error}"
+msgstr "Nie udało się rozwiązać konfliktu: {error}"
+
+#: src/i18n.rs
+msgid "Document is read-only"
+msgstr "Dokument jest tylko do odczytu"
+
+#: src/i18n.rs
+msgid "Finish composition before restoring."
+msgstr "Dokończ wprowadzanie znaków przed przywróceniem."
+
+#: src/i18n.rs
+msgid "The note changed while restoring. Try again."
+msgstr "Notatka zmieniła się podczas przywracania. Spróbuj ponownie."
+
+#: src/i18n.rs
+msgid "The note is still loading."
+msgstr "Notatka wciąż się wczytuje."
+
+#: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Nie udało się wczytać najnowszych szczegółów notatki. Otwórz tę notatkę ponownie, aby spróbować jeszcze raz."
 

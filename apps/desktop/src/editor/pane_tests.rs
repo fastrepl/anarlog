@@ -5114,6 +5114,7 @@ fn returning_to_the_note_reports_an_unmoved_caret(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_draft_typed_before_its_note_was_stored_saves_only_over_that_note(cx: &mut TestAppContext) {
+    const NOT_SAVED: &str = "What you typed isn't saved yet. Copy it before you close Anarlog.";
     let (fixture, cx) = fixture(cx, vec![]);
     let runtime = fixture._runtime.clone();
     let execute = |sql: &'static str, params: Vec<Value>| {
@@ -5194,6 +5195,7 @@ fn a_draft_typed_before_its_note_was_stored_saves_only_over_that_note(cx: &mut T
                     editor.can_mutate_document() && !editor.save_conflict(),
                     "{case}"
                 );
+                assert_eq!(editor.message, NOT_SAVED, "{case}");
             });
         }
         match case {
@@ -5234,6 +5236,18 @@ fn a_draft_typed_before_its_note_was_stored_saves_only_over_that_note(cx: &mut T
                 _ => !editor.is_dirty(),
             })
         });
+        if case.starts_with("changed") {
+            editor.read_with(cx, |editor, cx| {
+                assert_eq!(editor.message, "", "{case}");
+                assert!(
+                    matches!(
+                        editor.flush_error(ServiceError::Conflict, cx),
+                        ServiceError::Conflict
+                    ),
+                    "{case}"
+                );
+            });
+        }
         let row = execute(
             "SELECT body, deleted_at IS NOT NULL AS deleted FROM session_documents WHERE id = ?",
             vec![json!(id)],

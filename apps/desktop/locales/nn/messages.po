@@ -7527,6 +7527,98 @@ msgid "Could not update templates: {error}"
 msgstr "Klarte ikkje å oppdatere malane: {error}"
 
 #: src/workspace/open_note.rs
+msgid "The note was changed or deleted, so the title wasn't saved. {restore} will replace what you typed with the saved title."
+msgstr "Notatet blei endra eller sletta, så tittelen blei ikkje lagra. «{restore}» byter ut det du har skrive, med den lagra tittelen."
+
+#: src/workspace/open_note.rs
+msgid "Couldn't load the saved title. {restore} will replace what you typed with the saved title."
+msgstr "Klarte ikkje å laste inn den lagra tittelen. «{restore}» byter ut det du har skrive, med den lagra tittelen."
+
+#: src/workspace/open_note.rs
+msgid "Title not saved: {error}"
+msgstr "Tittelen blei ikkje lagra: {error}"
+
+#: src/i18n.rs
+msgid "Something went wrong. Try again."
+msgstr "Noko gjekk gale. Prøv igjen."
+
+#: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Noko gjekk gale. Start Anarlog på nytt for å prøve igjen."
+
+#: src/i18n.rs
+msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
+msgstr "Noko gjekk gale. Kopier tekst som ikkje er lagra, og start så Anarlog på nytt."
+
+#: src/i18n.rs
+msgid "Something was changed or deleted in the meantime. Check it, then try again."
+msgstr "Noko blei endra eller sletta i mellomtida. Sjekk det, og prøv igjen."
+
+#: src/i18n.rs
+msgid "Your disk is full. Free up some space, then try again."
+msgstr "Disken din er full. Frigjer plass, og prøv igjen."
+
+#: src/i18n.rs
+msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
+msgstr "Anarlog kan ikkje bruke datamappa si. Sjekk løyva til mappa, og prøv igjen."
+
+#: src/workspace/open_note/versions.rs
+msgid "This version of Anarlog can't read it. Updating Anarlog may help."
+msgstr "Denne versjonen av Anarlog kan ikkje lese han. Det kan hjelpe å oppdatere Anarlog."
+
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "Dette notatet har inga mappe på denne eininga."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "Det du har skrive, er ikkje lagra enno. Kopier det før du lèt att Anarlog."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Noko gjekk gale. Lukk desse detaljane, opne dei på nytt, og prøv igjen."
+
+#: src/workspace/open_note/memo.rs
+msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
+msgstr "Malen er i notatet ditt, men samandraget brukar han kanskje ikkje. Du kan velje han på nytt i samandraget."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "Klarte ikkje å opne notata dine: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "Ein annan kopi av Anarlog brukar notata dine. Lukk han, og opne Anarlog på nytt."
+
+#: src/workspace/open_note.rs
+msgid "Could not remove the summary: {error}"
+msgstr "Klarte ikkje å fjerne samandraget: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not show the other version: {error}"
+msgstr "Klarte ikkje å vise den andre versjonen: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not resolve the conflict: {error}"
+msgstr "Klarte ikkje å løyse konflikten: {error}"
+
+#: src/i18n.rs
+msgid "Document is read-only"
+msgstr "Dokumentet er skriveverna"
+
+#: src/i18n.rs
+msgid "Finish composition before restoring."
+msgstr "Fullfør den pågåande tekstinntastinga før du gjenopprettar."
+
+#: src/i18n.rs
+msgid "The note changed while restoring. Try again."
+msgstr "Notatet blei endra under gjenopprettinga. Prøv igjen."
+
+#: src/i18n.rs
+msgid "The note is still loading."
+msgstr "Notatet blir framleis lasta inn."
+
+#: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Klarte ikkje å laste inn dei nyaste detaljane om notatet. Opne dette notatet på nytt for å prøve igjen."
 

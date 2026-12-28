@@ -2871,6 +2871,98 @@ msgid "Could not update templates: {error}"
 msgstr "Не вдалося оновити шаблони: {error}"
 
 #: src/workspace/open_note.rs
+msgid "The note was changed or deleted, so the title wasn't saved. {restore} will replace what you typed with the saved title."
+msgstr "Нотатку змінили або видалили, тому назву не збережено. «{restore}» замінить введений текст збереженою назвою."
+
+#: src/workspace/open_note.rs
+msgid "Couldn't load the saved title. {restore} will replace what you typed with the saved title."
+msgstr "Не вдалося завантажити збережену назву. «{restore}» замінить введений текст збереженою назвою."
+
+#: src/workspace/open_note.rs
+msgid "Title not saved: {error}"
+msgstr "Назву не збережено: {error}"
+
+#: src/i18n.rs
+msgid "Something went wrong. Try again."
+msgstr "Щось пішло не так. Спробуйте ще раз."
+
+#: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Щось пішло не так. Щоб спробувати ще раз, перезапустіть Anarlog."
+
+#: src/i18n.rs
+msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
+msgstr "Щось пішло не так. Скопіюйте незбережений текст, а потім перезапустіть Anarlog."
+
+#: src/i18n.rs
+msgid "Something was changed or deleted in the meantime. Check it, then try again."
+msgstr "За цей час щось змінили або видалили. Перевірте й спробуйте ще раз."
+
+#: src/i18n.rs
+msgid "Your disk is full. Free up some space, then try again."
+msgstr "На диску немає місця. Звільніть місце й спробуйте ще раз."
+
+#: src/i18n.rs
+msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
+msgstr "Anarlog не може використовувати свою папку з даними. Перевірте дозволи папки й спробуйте ще раз."
+
+#: src/workspace/open_note/versions.rs
+msgid "This version of Anarlog can't read it. Updating Anarlog may help."
+msgstr "Ця версія Anarlog не може її прочитати. Може допомогти оновлення Anarlog."
+
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "Ця нотатка не має папки на цьому пристрої."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "Введений текст ще не збережено. Скопіюйте його, перш ніж закрити Anarlog."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Щось пішло не так. Закрийте й знову відкрийте ці відомості, а потім спробуйте ще раз."
+
+#: src/workspace/open_note/memo.rs
+msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
+msgstr "Шаблон є у вашій нотатці, але підсумок може його не використати. Його можна знову вибрати в підсумку."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "Не вдалося відкрити ваші нотатки: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "Ваші нотатки використовує інша копія Anarlog. Закрийте її та знову відкрийте Anarlog."
+
+#: src/workspace/open_note.rs
+msgid "Could not remove the summary: {error}"
+msgstr "Не вдалося вилучити підсумок: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not show the other version: {error}"
+msgstr "Не вдалося показати іншу версію: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not resolve the conflict: {error}"
+msgstr "Не вдалося вирішити конфлікт: {error}"
+
+#: src/i18n.rs
+msgid "Document is read-only"
+msgstr "Документ доступний лише для читання"
+
+#: src/i18n.rs
+msgid "Finish composition before restoring."
+msgstr "Завершіть введення символів перед відновленням."
+
+#: src/i18n.rs
+msgid "The note changed while restoring. Try again."
+msgstr "Нотатка змінилася під час відновлення. Спробуйте ще раз."
+
+#: src/i18n.rs
+msgid "The note is still loading."
+msgstr "Нотатка ще завантажується."
+
+#: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Не вдалося завантажити останні відомості про нотатку. Відкрийте цю нотатку знову, щоб повторити спробу."
 

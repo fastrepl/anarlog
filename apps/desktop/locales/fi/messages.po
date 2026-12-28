@@ -7472,6 +7472,98 @@ msgid "Could not update templates: {error}"
 msgstr "Mallipohjia ei voitu päivittää: {error}"
 
 #: src/workspace/open_note.rs
+msgid "The note was changed or deleted, so the title wasn't saved. {restore} will replace what you typed with the saved title."
+msgstr "Muistiinpanoa muutettiin tai se poistettiin, joten otsikkoa ei tallennettu. ”{restore}” korvaa kirjoittamasi tekstin tallennetulla otsikolla."
+
+#: src/workspace/open_note.rs
+msgid "Couldn't load the saved title. {restore} will replace what you typed with the saved title."
+msgstr "Tallennettua otsikkoa ei voitu ladata. ”{restore}” korvaa kirjoittamasi tekstin tallennetulla otsikolla."
+
+#: src/workspace/open_note.rs
+msgid "Title not saved: {error}"
+msgstr "Otsikkoa ei tallennettu: {error}"
+
+#: src/i18n.rs
+msgid "Something went wrong. Try again."
+msgstr "Jokin meni pieleen. Yritä uudelleen."
+
+#: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Jokin meni pieleen. Yritä uudelleen käynnistämällä Anarlog uudelleen."
+
+#: src/i18n.rs
+msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
+msgstr "Jokin meni pieleen. Kopioi tallentamaton teksti ja käynnistä sitten Anarlog uudelleen."
+
+#: src/i18n.rs
+msgid "Something was changed or deleted in the meantime. Check it, then try again."
+msgstr "Jotain muutettiin tai poistettiin sillä välin. Tarkista tilanne ja yritä uudelleen."
+
+#: src/i18n.rs
+msgid "Your disk is full. Free up some space, then try again."
+msgstr "Levysi on täynnä. Vapauta tilaa ja yritä uudelleen."
+
+#: src/i18n.rs
+msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
+msgstr "Anarlog ei voi käyttää tietokansiotaan. Tarkista kansion käyttöoikeudet ja yritä uudelleen."
+
+#: src/workspace/open_note/versions.rs
+msgid "This version of Anarlog can't read it. Updating Anarlog may help."
+msgstr "Tämä Anarlogin versio ei osaa lukea sitä. Anarlogin päivittäminen voi auttaa."
+
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "Tällä muistiinpanolla ei ole kansiota tässä laitteessa."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "Kirjoittamaasi tekstiä ei ole vielä tallennettu. Kopioi se ennen kuin suljet Anarlogin."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Jokin meni pieleen. Sulje nämä tiedot, avaa ne uudelleen ja yritä sitten uudelleen."
+
+#: src/workspace/open_note/memo.rs
+msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
+msgstr "Mallipohja on muistiinpanossasi, mutta yhteenveto ei ehkä käytä sitä. Voit valita sen uudelleen yhteenvedossa."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "Muistiinpanojasi ei voitu avata: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "Toinen Anarlogin kopio käyttää muistiinpanojasi. Sulje se ja avaa Anarlog uudelleen."
+
+#: src/workspace/open_note.rs
+msgid "Could not remove the summary: {error}"
+msgstr "Yhteenvetoa ei voitu poistaa: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not show the other version: {error}"
+msgstr "Toista versiota ei voitu näyttää: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not resolve the conflict: {error}"
+msgstr "Ristiriitaa ei voitu ratkaista: {error}"
+
+#: src/i18n.rs
+msgid "Document is read-only"
+msgstr "Asiakirja on vain luku -tilassa"
+
+#: src/i18n.rs
+msgid "Finish composition before restoring."
+msgstr "Viimeistele tekstin syöttö ennen palauttamista."
+
+#: src/i18n.rs
+msgid "The note changed while restoring. Try again."
+msgstr "Muistiinpano muuttui palauttamisen aikana. Yritä uudelleen."
+
+#: src/i18n.rs
+msgid "The note is still loading."
+msgstr "Muistiinpanoa ladataan vielä."
+
+#: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Muistiinpanon uusimpia tietoja ei voitu ladata. Yritä uudelleen avaamalla tämä muistiinpano uudestaan."
 

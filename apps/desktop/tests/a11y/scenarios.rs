@@ -6672,6 +6672,272 @@ fn failed_note_details_list_and_calendar_loads_hide_database_text_and_recover() 
     shown("the failed calendar load", Role::Alert, &calendar, 1);
 }
 
+fn run_sql(app: &Harness, statement: &'static str) {
+    let reply = app
+        .runtime
+        .submit(move |services| async move {
+            sqlx::raw_sql(statement)
+                .execute(services.db.pool())
+                .await
+                .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))?;
+            Ok(())
+        })
+        .unwrap();
+    futures::executor::block_on(reply.receive()).unwrap();
+    app.settle();
+}
+
+fn expect_korean(app: &Harness, role: Role, msgid: &str, reason: Option<(&str, &str)>) {
+    use desktop_gpui::i18n;
+
+    let reason = reason.map(|(name, value)| (name, i18n::t_for("ko", value)));
+    let args: Vec<(&str, &str)> = reason
+        .iter()
+        .map(|(name, value)| (*name, value.as_ref()))
+        .collect();
+    let (text, locale) = i18n::tf_resolved_for("ko", msgid, &args);
+    assert_eq!(locale, "ko", "{msgid}");
+    app.until(msgid, |tree| {
+        let outline = tree.outline();
+        assert!(!outline.contains("no such"), "{outline}");
+        tree.root()
+            .items(role)
+            .iter()
+            .any(|item| item.label() == text && item.effective_language() == Some("ko"))
+            .then_some(())
+    });
+}
+
+const TRY_AGAIN: Option<(&str, &str)> = Some(("error", "Something went wrong. Try again."));
+
+#[test]
+fn failed_title_summary_and_conflict_actions_hide_database_text_and_can_be_retried() {
+    use desktop_gpui::i18n;
+
+    let app = Harness::start();
+    app.app.update(|cx| i18n::set_locale("ko", cx));
+    let press = |name: &str| {
+        app.press(
+            app.tree()
+                .find(Role::Button, i18n::t_for("ko", name).as_ref())
+                .id,
+        )
+    };
+    let title = || {
+        app.tree().root().items(Role::TextInput)[0]
+            .value()
+            .unwrap()
+            .to_owned()
+    };
+    let conflicted = "The note was changed or deleted, so the title wasn't saved. {restore} will replace what you typed with the saved title.";
+
+    const FAIL: &str = "INSERT INTO failing VALUES (1);";
+    const RECOVER: &str = "DELETE FROM failing;";
+    run_sql(
+        &app,
+        "CREATE TABLE failing (id INTEGER);
+         CREATE TRIGGER fail_title BEFORE UPDATE OF title ON sessions
+         WHEN EXISTS (SELECT 1 FROM failing)
+         BEGIN SELECT RAISE(ABORT, 'no such column'); END;
+         CREATE TRIGGER fail_summary BEFORE UPDATE OF deleted_at ON session_documents
+         WHEN EXISTS (SELECT 1 FROM failing)
+         BEGIN SELECT RAISE(ABORT, 'no such column'); END;
+         CREATE TRIGGER fail_conflict BEFORE UPDATE ON e2ee_field_conflicts
+         WHEN EXISTS (SELECT 1 FROM failing)
+         BEGIN SELECT RAISE(ABORT, 'no such column'); END;
+         INSERT INTO session_documents (id, session_id, kind, title, body_format, body, sort_order)
+         SELECT 'second', session_id, 'template_output', 'Second', body_format, body, 1
+         FROM session_documents WHERE id = 's-critique-summary';",
+    );
+
+    app.open(Route::Session(SessionId("s-hiring".into())));
+    run_sql(&app, FAIL);
+    let field = app.tree().root().items(Role::TextInput)[0].id;
+    app.focus(field);
+    app.set_value(field, "Mine");
+    app.keys(&["enter"]);
+    expect_korean(&app, Role::Alert, "Title not saved: {error}", TRY_AGAIN);
+    assert_eq!(title(), "Mine");
+
+    run_sql(&app, RECOVER);
+    run_sql(
+        &app,
+        "UPDATE sessions SET title = 'Theirs' WHERE id = 's-hiring';",
+    );
+    press("Retry");
+    expect_korean(&app, Role::Alert, conflicted, Some(("restore", "Restore")));
+    assert_eq!(title(), "Mine");
+
+    run_sql(
+        &app,
+        "ALTER TABLE session_participants RENAME TO session_participants_gone;",
+    );
+    press("Restore");
+    expect_korean(
+        &app,
+        Role::Alert,
+        "Couldn't load the saved title. {restore} will replace what you typed with the saved title.",
+        Some(("restore", "Restore")),
+    );
+    assert_eq!(title(), "Mine");
+    run_sql(
+        &app,
+        "ALTER TABLE session_participants_gone RENAME TO session_participants;",
+    );
+    let release = hold_runtime(&app);
+    press("Restore");
+    let loading = app
+        .tree()
+        .find(Role::Alert, "Loading saved title…")
+        .effective_language()
+        .map(str::to_owned);
+    assert_eq!(loading.as_deref(), Some("en"));
+    release();
+    app.until("the saved title", |_| (title() == "Theirs").then_some(()));
+
+    run_sql(&app, FAIL);
+    app.open(Route::Session(SessionId("s-critique".into())));
+    let remove = || {
+        let tree = app.tree();
+        let tab = tree.find(Role::Tab, "Second");
+        app.press(tab.id);
+        app.right_click(center(tab.raw().bounds().unwrap()));
+        app.press(
+            app.tree()
+                .find(Role::MenuItem, i18n::t_for("ko", "Remove").as_ref())
+                .id,
+        );
+    };
+    remove();
+    expect_korean(
+        &app,
+        Role::Status,
+        "Could not remove the summary: {error}",
+        TRY_AGAIN,
+    );
+    run_sql(&app, RECOVER);
+    remove();
+    app.until("the removed summary", |tree| {
+        tree.try_find(Role::Tab, "Second").is_none().then_some(())
+    });
+
+    run_sql(&app, FAIL);
+    app.open(Route::Session(SessionId("s-offsite".into())));
+    press("Dismiss");
+    let conflict = "Could not resolve the conflict: {error}";
+    expect_korean(&app, Role::Status, conflict, TRY_AGAIN);
+    run_sql(&app, RECOVER);
+    press("Dismiss");
+    let resolved = i18n::t_for("ko", conflict).replace("{error}", "");
+    app.until("the resolved conflict", |tree| {
+        (!tree.outline().contains(resolved.trim())).then_some(())
+    });
+}
+
+fn hold_runtime(app: &Harness) -> impl FnOnce() {
+    let (release, held) = futures::channel::oneshot::channel::<()>();
+    let hold = app
+        .runtime
+        .submit(move |_| async move {
+            let _ = held.await;
+            Ok(())
+        })
+        .unwrap();
+    move || {
+        release.send(()).unwrap();
+        futures::executor::block_on(hold.receive()).unwrap();
+    }
+}
+
+#[test]
+fn a_new_note_that_cannot_be_saved_says_what_was_typed_is_unsaved_and_why() {
+    use desktop_gpui::i18n;
+
+    let unsaved = i18n::t_for(
+        "ko",
+        "What you typed isn't saved yet. Copy it before you close Anarlog.",
+    );
+    let full = i18n::t_for(
+        "ko",
+        "Your disk is full. Free up some space, then try again.",
+    );
+    let denied = i18n::t_for(
+        "ko",
+        "Anarlog can't use its data folder. Check the folder's permissions, then try again.",
+    );
+    for (fail, reason) in [
+        (
+            "CREATE TRIGGER fail_note BEFORE INSERT ON sessions
+             BEGIN SELECT RAISE(ABORT, 'no such column'); END;",
+            unsaved.to_string(),
+        ),
+        (
+            "CREATE TRIGGER fail_note BEFORE INSERT ON sessions
+             BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END;",
+            format!("{full} {unsaved}"),
+        ),
+        (
+            "CREATE TRIGGER fail_note BEFORE INSERT ON sessions
+             BEGIN SELECT RAISE(ABORT, 'attempt to write a readonly database'); END;",
+            format!("{denied} {unsaved}"),
+        ),
+    ] {
+        let app = Harness::start();
+        app.app.update(|cx| i18n::set_locale("ko", cx));
+        run_sql(&app, fail);
+        let release = hold_runtime(&app);
+        app.keys(&["secondary-n", "h", "i"]);
+        release();
+        expect_korean(
+            &app,
+            Role::Alert,
+            "Note not created: {error}",
+            Some(("error", &reason)),
+        );
+    }
+}
+
+#[test]
+fn failed_event_and_participant_actions_hide_database_text() {
+    use desktop_gpui::i18n;
+
+    let app = Harness::start();
+    app.app.update(|cx| i18n::set_locale("ko", cx));
+    run_sql(
+        &app,
+        "CREATE TRIGGER fail_note BEFORE INSERT ON sessions
+         BEGIN SELECT RAISE(ABORT, 'no such column'); END;
+         CREATE TRIGGER fail_participant BEFORE UPDATE ON session_participants
+         BEGIN SELECT RAISE(ABORT, 'no such column'); END;",
+    );
+    let upcoming = app
+        .tree()
+        .find(Role::List, i18n::t_for("ko", "Upcoming").as_ref())
+        .items(Role::Button)[1]
+        .id;
+    app.press(upcoming);
+    expect_korean(
+        &app,
+        Role::Alert,
+        "Could not open event: {error}",
+        TRY_AGAIN,
+    );
+
+    app.open(Route::Session(SessionId("s-hiring".into())));
+    app.press(app.tree().find(Role::Button, "Hiring debrief").id);
+    let remove = i18n::tf_resolved_for("ko", "Remove {0}", &[("0", "Alex Rivera")]).0;
+    app.press(app.tree().find(Role::Button, &remove).id);
+    expect_korean(
+        &app,
+        Role::Alert,
+        "Could not remove participant: {error}",
+        Some((
+            "error",
+            "Something went wrong. Close and reopen these details, then try again.",
+        )),
+    );
+}
+
 #[test]
 fn open_note_dialog_is_a_dialog_whose_highlight_is_read() {
     let app = Harness::start();
@@ -7843,10 +8109,7 @@ fn a_library_that_fails_to_open_says_why() {
     app.until("the library error", |tree| {
         tree.all()
             .into_iter()
-            .any(|node| {
-                node.label()
-                    .starts_with("Could not open the isolated library")
-            })
+            .any(|node| node.label().starts_with("Couldn't open your notes: "))
             .then_some(())
     });
 }

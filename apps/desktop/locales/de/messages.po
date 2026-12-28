@@ -9209,6 +9209,98 @@ msgid "Could not update templates: {error}"
 msgstr "Vorlagen konnten nicht aktualisiert werden: {error}"
 
 #: src/workspace/open_note.rs
+msgid "The note was changed or deleted, so the title wasn't saved. {restore} will replace what you typed with the saved title."
+msgstr "Die Notiz wurde geändert oder gelöscht, daher wurde der Titel nicht gespeichert. „{restore}“ ersetzt Ihre Eingabe durch den gespeicherten Titel."
+
+#: src/workspace/open_note.rs
+msgid "Couldn't load the saved title. {restore} will replace what you typed with the saved title."
+msgstr "Der gespeicherte Titel konnte nicht geladen werden. „{restore}“ ersetzt Ihre Eingabe durch den gespeicherten Titel."
+
+#: src/workspace/open_note.rs
+msgid "Title not saved: {error}"
+msgstr "Titel nicht gespeichert: {error}"
+
+#: src/i18n.rs
+msgid "Something went wrong. Try again."
+msgstr "Etwas ist schiefgelaufen. Versuchen Sie es erneut."
+
+#: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Etwas ist schiefgelaufen. Starten Sie Anarlog neu, um es erneut zu versuchen."
+
+#: src/i18n.rs
+msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
+msgstr "Etwas ist schiefgelaufen. Kopieren Sie nicht gespeicherten Text und starten Sie Anarlog dann neu."
+
+#: src/i18n.rs
+msgid "Something was changed or deleted in the meantime. Check it, then try again."
+msgstr "In der Zwischenzeit wurde etwas geändert oder gelöscht. Sehen Sie nach und versuchen Sie es dann erneut."
+
+#: src/i18n.rs
+msgid "Your disk is full. Free up some space, then try again."
+msgstr "Ihr Speicherplatz ist voll. Geben Sie Speicherplatz frei und versuchen Sie es dann erneut."
+
+#: src/i18n.rs
+msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
+msgstr "Anarlog kann seinen Datenordner nicht verwenden. Prüfen Sie die Berechtigungen des Ordners und versuchen Sie es dann erneut."
+
+#: src/workspace/open_note/versions.rs
+msgid "This version of Anarlog can't read it. Updating Anarlog may help."
+msgstr "Diese Version von Anarlog kann sie nicht lesen. Ein Update von Anarlog kann helfen."
+
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "Diese Notiz hat auf diesem Gerät keinen Ordner."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "Ihre Eingabe ist noch nicht gespeichert. Kopieren Sie sie, bevor Sie Anarlog schließen."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Etwas ist schiefgelaufen. Schließen und öffnen Sie diese Details und versuchen Sie es dann erneut."
+
+#: src/workspace/open_note/memo.rs
+msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
+msgstr "Die Vorlage ist in Ihrer Notiz, aber Ihre Zusammenfassung verwendet sie möglicherweise nicht. Sie können sie bei der Zusammenfassung erneut auswählen."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "Ihre Notizen konnten nicht geöffnet werden: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "Eine andere Kopie von Anarlog verwendet Ihre Notizen. Schließen Sie sie und öffnen Sie Anarlog dann erneut."
+
+#: src/workspace/open_note.rs
+msgid "Could not remove the summary: {error}"
+msgstr "Die Zusammenfassung konnte nicht entfernt werden: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not show the other version: {error}"
+msgstr "Die andere Version konnte nicht angezeigt werden: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not resolve the conflict: {error}"
+msgstr "Der Konflikt konnte nicht gelöst werden: {error}"
+
+#: src/i18n.rs
+msgid "Document is read-only"
+msgstr "Das Dokument ist schreibgeschützt"
+
+#: src/i18n.rs
+msgid "Finish composition before restoring."
+msgstr "Schließen Sie die laufende Eingabe ab, bevor Sie eine Version wiederherstellen."
+
+#: src/i18n.rs
+msgid "The note changed while restoring. Try again."
+msgstr "Die Notiz wurde während der Wiederherstellung geändert. Versuchen Sie es erneut."
+
+#: src/i18n.rs
+msgid "The note is still loading."
+msgstr "Die Notiz wird noch geladen."
+
+#: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Die neuesten Details zur Notiz konnten nicht geladen werden. Öffnen Sie diese Notiz erneut, um es noch einmal zu versuchen."
 

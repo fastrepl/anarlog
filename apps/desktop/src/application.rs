@@ -2474,9 +2474,9 @@ impl ApplicationView {
         }
         let flush = self
             .editor
-            .as_ref()
+            .clone()
             .filter(|editor| editor.read(cx).is_dirty())
-            .map(|editor| editor.update(cx, |editor, _| editor.flush()));
+            .map(|editor| (editor.update(cx, |editor, _| editor.flush()), Some(editor)));
         let save_title = !self.writers_paused;
         let note = self.workspace.read(cx).note().clone();
         let mut summaries = note
@@ -2487,13 +2487,18 @@ impl ApplicationView {
             .collect::<Vec<_>>();
         summaries.extend(note.update(cx, |note, cx| note.flush_summaries(true, cx)));
         summaries.extend(note.update(cx, |note, cx| note.flush_transcript(true, cx)));
-        summaries.extend(self.workspace.update(cx, |workspace, cx| {
+        let left = self.workspace.update(cx, |workspace, cx| {
             workspace
                 .saving
                 .values()
-                .map(|(editor, _)| editor.update(cx, |editor, _| editor.flush()))
+                .map(|(editor, _)| {
+                    (
+                        editor.update(cx, |editor, _| editor.flush()),
+                        Some(editor.clone()),
+                    )
+                })
                 .collect::<Vec<_>>()
-        }));
+        });
         let notes = self
             .note_windows
             .values()
@@ -2569,7 +2574,13 @@ impl ApplicationView {
                         "A chat reply, attachment import or update save did not stop in time; retry quitting.".into(),
                     )));
                 }
-                for flush in flush.into_iter().chain(summaries) { saved.push(flush.await.map_err(|_| ServiceError::Closed).and_then(|result| result)); }
+                for (flush, memo) in flush.into_iter().chain(summaries.into_iter().map(|flush| (flush, None))).chain(left) {
+                    let result = flush.await.map_err(|_| ServiceError::Closed).and_then(|result| result);
+                    saved.push(match memo {
+                        Some(memo) => result.map_err(|error| cx.update(|cx| memo.read(cx).flush_error(error, cx))),
+                        None => result,
+                    });
+                }
                 for note in notes {
                     saved.push(match note {
                         futures::future::Either::Left(paused) => paused.await,
