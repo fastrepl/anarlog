@@ -6673,11 +6673,8 @@ impl EditorPane {
             }
             return;
         };
-        let bottom = if self.rows_changed {
-            (viewport.bottom() - self.bottom_inset).max(viewport.top() + caret.size.height)
-        } else {
-            viewport.bottom()
-        };
+        let bottom =
+            (viewport.bottom() - self.bottom_inset).max(viewport.top() + caret.size.height);
         let distance = if caret.top() < viewport.top() {
             caret.top() - viewport.top()
         } else if caret.bottom() > bottom {
