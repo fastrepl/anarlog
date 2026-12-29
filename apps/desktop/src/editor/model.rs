@@ -175,6 +175,7 @@ impl EditorModel {
         let revision = self.revision;
         let mapping = self.last_mapping.take();
         let marks = self.stored_marks.clone();
+        let input_rule = self.last_input_rule.clone();
         self.batch_cost = Some(0);
         let result = action(self).and_then(|()| {
             if self.document.too_deep_to_save() {
@@ -190,6 +191,7 @@ impl EditorModel {
             self.revision = revision;
             self.last_mapping = mapping;
             self.stored_marks = marks;
+            self.last_input_rule = input_rule;
         } else if revision != self.revision {
             if let Some(composition) = &mut self.composition {
                 composition.bytes += cost;
@@ -3209,6 +3211,8 @@ impl EditorModel {
         extend: impl FnOnce(&mut Self) -> EditResult<()>,
     ) -> EditResult<()> {
         let before = self.selection;
+        let marks = self.stored_marks.clone();
+        let input_rule = self.last_input_rule.clone();
         if self.selection.is_empty() {
             if self.remove_adjacent_block_atom(forward)? {
                 return Ok(());
@@ -3225,8 +3229,11 @@ impl EditorModel {
                 return Ok(());
             }
         }
-        self.replace(self.selection.range(), "")
-            .inspect_err(|_| self.selection = before)
+        self.replace(self.selection.range(), "").inspect_err(|_| {
+            self.selection = before;
+            self.stored_marks = marks;
+            self.last_input_rule = input_rule;
+        })
     }
 
     pub fn backspace_smart(&mut self, allow_undo_input_rule: bool) -> EditResult<()> {

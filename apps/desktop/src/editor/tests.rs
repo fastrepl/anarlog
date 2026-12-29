@@ -1856,6 +1856,54 @@ fn edits_nested_too_deeply_to_save_are_refused_and_change_nothing() {
 }
 
 #[test]
+fn a_refused_edit_keeps_the_typing_style_and_the_undoable_shortcut() {
+    let quoted = |levels: usize, block: Value| {
+        (0..levels).fold(
+            block,
+            |block, _| json!({"type":"blockquote","content":[block]}),
+        )
+    };
+    let linked = json!({"type":"paragraph","content":[
+        {"type":"text","text":"Link","marks":[{"type":"link","attrs":{"href":"https://example.com"}}]}
+    ]});
+    let demo = json!({"type":"paragraph","content":[{"type":"text","text":"Demo"}]});
+    let mut styled = fixture(json!({"type":"doc","content":[quoted(60, demo), linked]}));
+    styled.move_document_boundary(true, false);
+    let start = styled.selection.head - 4;
+    styled.select(Selection::caret(start));
+    styled.toggle_mark("bold").unwrap();
+    styled.delete(false).unwrap_err();
+    assert_eq!(styled.selection, Selection::caret(start));
+    styled.type_text(styled.selection.range(), "s").unwrap();
+    styled.select(Selection {
+        anchor: start,
+        head: start + 1,
+    });
+    assert!(styled.mark_active("bold"));
+
+    let mut shortcut = fixture(json!({"type":"doc","content":[
+        quoted(61, json!({"type":"paragraph"}))
+    ]}));
+    shortcut.move_document_boundary(true, false);
+    for text in [">", " "] {
+        shortcut
+            .type_text(shortcut.selection.range(), text)
+            .unwrap();
+    }
+    shortcut
+        .type_text(shortcut.selection.range(), "a")
+        .unwrap_err();
+    shortcut.backspace_smart(true).unwrap();
+    assert!(
+        shortcut
+            .document
+            .serialize()
+            .unwrap()
+            .contains(r#""text":"> ""#)
+    );
+}
+
+#[test]
 fn saved_attachments_match_portable_url_normalization() {
     let value = json!({"type":"doc","content":[
         {"type":"image","attrs":{"attachmentId":"id","src":"asset://localhost/private/file.png","path":"/private/file.png","editorWidth":80,"future":true}},

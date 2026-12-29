@@ -2329,7 +2329,7 @@ impl EditorPane {
                         }
                     } else if self.current_external().is_none()
                         && !self.is_watch_stopped_message()
-                        && self.message != crate::i18n::t(crate::i18n::NESTED_TOO_DEEPLY, cx)
+                        && !self.is_nested_too_deeply_message()
                     {
                         self.message.clear();
                     }
@@ -5359,6 +5359,14 @@ impl EditorPane {
             locale: refusal.locale,
             announce: true,
         });
+    }
+
+    fn is_nested_too_deeply_message(&self) -> bool {
+        self.save_warning.as_ref().is_some_and(|warning| {
+            warning.shown == self.message
+                && warning.shown
+                    == crate::i18n::t_for(warning.locale, crate::i18n::NESTED_TOO_DEEPLY)
+        })
     }
 
     fn clear_banner(&mut self, banner: &str) {

@@ -5660,3 +5660,31 @@ fn note_menu_labels_are_not_cut_off_above_or_below() {
     });
     assert_eq!((commands, mentions), (0, 0), "cut off (commands, mentions)");
 }
+
+#[gpui::test]
+fn a_refusal_outlives_an_earlier_save_and_a_language_change(cx: &mut TestAppContext) {
+    let nested = (0..62).fold(
+        json!({"type": "paragraph"}),
+        |block, _| json!({"type": "blockquote", "content": [block]}),
+    );
+    let (fixture, cx) = fixture(cx, vec![nested]);
+    fixture.editor.update(cx, |editor, cx| {
+        editor
+            .model
+            .as_mut()
+            .unwrap()
+            .move_document_boundary(true, false);
+        assert!(!editor.replace_text(None, "a", cx));
+        let refusal = editor.message.clone();
+        assert!(!refusal.is_empty());
+        crate::i18n::set_locale("ko", cx);
+        editor.handle_save_event(
+            super::persistence::SaveEvent::Saved {
+                revision: editor.model.as_ref().unwrap().revision,
+                snapshot: editor.init.document.clone(),
+            },
+            cx,
+        );
+        assert_eq!(editor.message, refusal);
+    });
+}

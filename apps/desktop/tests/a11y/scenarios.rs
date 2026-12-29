@@ -9429,7 +9429,7 @@ fn text_nested_too_deeply_is_refused_aloud_each_time_and_fits_one_level_out() {
     let tree = app.tree();
     assert!(tree.try_find(Role::Status, &refusal).is_none());
     let editor = &tree.root().items(Role::MultilineTextInput)[0];
-    assert_eq!(editor.value().map(str::trim), Some("hi"));
+    assert_eq!(editor.value().map(str::trim), Some("> hi"));
 }
 
 #[test]
