@@ -7612,6 +7612,10 @@ msgstr "Bu belligiň şu enjamda bukjasy ýok."
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Ýazan zadyňyz entek ýatda saklanmady. Anarlogy ýapmazdan öň ony göçürip alyň."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Ýazan zadyňyz entek ýatda saklanmady. Anarlogy ýapmazdan öň ony göçürip alyň we başga ýere goýuň."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Bir näsazlyk ýüze çykdy. Bu jikme-jiklikleri ýapyp, täzeden açyň, soň gaýtadan synanyşyň."
@@ -7717,6 +7721,10 @@ msgstr "{app} programmasyna üns berilmesinmi?"
 
 msgid "Images must be 8 MB or smaller."
 msgstr "Suratlar 8 MB ýa-da ondan kiçi bolmaly."
+
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Faýllar 32 MB ýa-da ondan kiçi bolmaly."
 
 msgid "Integration refreshed."
 msgstr "Integrasiýa täzelendi."

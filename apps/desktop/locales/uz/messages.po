@@ -7518,6 +7518,10 @@ msgstr "Bu qaydning shu qurilmada jildi yo'q."
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Yozganingiz hali saqlanmagan. Anarlogni yopishdan oldin undan nusxa oling."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Yozganingiz hali saqlanmagan. Anarlogni yopishdan oldin undan nusxa olib, boshqa joyga joylang."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Nimadir xato ketdi. Bu tafsilotlarni yopib, qayta oching, so'ng yana urinib ko'ring."
@@ -8480,6 +8484,10 @@ msgstr "Rasm kengligi raqam bo'lishi kerak"
 
 msgid "Images must be 8 MB or smaller."
 msgstr "Rasmlar 8 MB yoki undan kichik bo'lishi kerak."
+
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Fayllar 32 MB yoki undan kichik bo'lishi kerak."
 
 #: src/product/local/data.rs
 #: src/product/local/imports.rs

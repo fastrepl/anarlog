@@ -10926,6 +10926,10 @@ msgstr "Ин ёддошт дар ин дастгоҳ ҷузвдон надора
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Матни навиштаи шумо ҳанӯз нигоҳ дошта нашудааст. Пеш аз пӯшидани Anarlog онро нусха бардоред."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Матни навиштаи шумо ҳанӯз нигоҳ дошта нашудааст. Пеш аз пӯшидани Anarlog онро нусха бардошта, ба ҷойи дигар гузоред."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Хатое рӯй дод. Ин тафсилотро пӯшед, аз нав кушоед ва баъд боз кӯшиш кунед."
@@ -11031,6 +11035,10 @@ msgstr "{app}-ро нодида мегиред?"
 
 msgid "Images must be 8 MB or smaller."
 msgstr "Ҳаҷми тасвирҳо набояд аз 8 MB зиёд бошад."
+
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Ҳаҷми файлҳо набояд аз 32 MB зиёд бошад."
 
 msgid "Integration refreshed."
 msgstr "Ҳамгироӣ навсозӣ шуд."

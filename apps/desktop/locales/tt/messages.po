@@ -7604,6 +7604,10 @@ msgstr "Бу язманың шушы җайланмада папкасы юк."
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Сез язган текст әлегә сакланмаган. Anarlog кушымтасын япканчы аны күчереп алыгыз."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Сез язган текст әлегә сакланмаган. Anarlog кушымтасын япканчы аны күчереп, башка урынга куегыз."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Ниндидер хата килеп чыкты. Бу мәгълүматны ябыгыз да яңадан ачыгыз, аннары кабатлап карагыз."
@@ -7709,6 +7713,10 @@ msgstr "{app} кушымтасына игътибар итмәскәме?"
 
 msgid "Images must be 8 MB or smaller."
 msgstr "Рәсемнәр 8 МБ яки кечерәк булырга тиеш."
+
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Файллар 32 МБ яки кечерәк булырга тиеш."
 
 msgid "Integration refreshed."
 msgstr "Интеграция яңартылды."

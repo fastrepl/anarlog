@@ -9785,6 +9785,10 @@ msgstr "Бұл жазбаның осы құрылғыда қалтасы жоқ.
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Сіз терген мәтін әлі сақталған жоқ. Anarlog қолданбасын жаппас бұрын оны көшіріп алыңыз."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Сіз терген мәтін әлі сақталған жоқ. Anarlog қолданбасын жаппас бұрын оны көшіріп, басқа жерге қойыңыз."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Бірдеңе дұрыс болмады. Бұл мәліметтерді жауып, қайта ашыңыз да, қайталап көріңіз."
@@ -9887,6 +9891,10 @@ msgstr "{app} қолданбасын елемеу керек пе?"
 
 msgid "Images must be 8 MB or smaller."
 msgstr "Суреттердің көлемі 8 МБ-тан аспауы керек."
+
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Файлдардың көлемі 32 МБ-тан аспауы керек."
 
 msgid "Integration refreshed."
 msgstr "Интеграция жаңартылды."
