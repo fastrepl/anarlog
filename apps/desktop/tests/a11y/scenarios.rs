@@ -9401,6 +9401,105 @@ fn tab_does_not_reach_the_transcript_behind_its_menu() {
     assert_eq!(app.tree().focused().id, window);
 }
 
+fn hold_database(app: &Harness) -> futures::channel::oneshot::Sender<()> {
+    let (held, holding) = futures::channel::oneshot::channel();
+    let (release, released) = futures::channel::oneshot::channel::<()>();
+    app.runtime
+        .submit(move |_| async move {
+            held.send(()).unwrap();
+            let _ = released.await;
+            Ok(())
+        })
+        .unwrap();
+    futures::executor::block_on(holding).unwrap();
+    release
+}
+
+#[test]
+fn tab_does_not_reach_a_note_being_left_while_its_title_saves() {
+    use gpui::{
+        AppContext as _,
+        accesskit::{Action, ActionData, ActionRequest, NodeId, TreeId},
+    };
+
+    for (separate, leave) in [(true, "escape"), (false, "secondary-[")] {
+        let app = Harness::start();
+        app.open(Route::Session(SessionId("s-critique".into())));
+        app.open(Route::Session(SessionId("s-sync".into())));
+        let mut window: gpui::AnyWindowHandle = app.window.into();
+        if separate {
+            app.app.update(|cx| {
+                app.window
+                    .update(cx, |root, _, cx| {
+                        root.workspace().clone().update(cx, |_, cx| {
+                            cx.emit(desktop_gpui::workspace::WorkspaceAction::OpenNoteWindow(
+                                SessionId("s-sync".into()),
+                            ))
+                        })
+                    })
+                    .unwrap()
+            });
+            app.settle();
+            window = app
+                .app
+                .update(|cx| cx.windows().into_iter().find(|other| *other != window))
+                .expect("the note window");
+        }
+        let shows = |value: &str| {
+            let tree = app.window_tree(window);
+            let texts = tree.root().items(Role::MultilineTextInput);
+            let text = texts.first().and_then(|text| text.value());
+            text.is_some_and(|text| text.contains(value))
+        };
+        let act = |target_node: NodeId, action: Action, data: Option<ActionData>| {
+            let state = app.platform.window(window);
+            (state.borrow().callbacks.as_ref().unwrap().action)(ActionRequest {
+                action,
+                target_tree: TreeId::ROOT,
+                target_node,
+                data,
+            });
+            app.platform.dispatcher.run_until_parked();
+        };
+        let key = |key: &str| {
+            app.app.update(|cx| {
+                cx.update_window(window, |_, window, cx| {
+                    window.draw(cx).clear(cx);
+                    let stroke =
+                        gpui::Keystroke::parse_with_os(key, cx.platform_info().os).unwrap();
+                    window.dispatch_keystroke(stroke, cx);
+                })
+                .unwrap()
+            });
+            app.platform.dispatcher.run_until_parked();
+        };
+        app.until("the note", |_| shows("Agenda").then_some(()));
+        let release = hold_database(&app);
+        let tree = app.window_tree(window);
+        act(
+            tree.root().items(Role::TextInput)[0].id,
+            Action::SetValue,
+            Some(ActionData::Value("Renamed".into())),
+        );
+        act(tree.find(Role::Button, "More").id, Action::Click, None);
+        key("escape");
+        key(leave);
+        for tab in ["tab", "shift-tab"] {
+            key(tab);
+            assert_eq!(app.window_tree(window).focused().role(), Role::Window);
+        }
+        release.send(()).unwrap();
+        app.until("the note left", |_| {
+            let left = if separate {
+                !app.app.update(|cx| cx.windows().contains(&window))
+            } else {
+                shows("Decision")
+            };
+            left.then_some(())
+        });
+    }
+}
+
 #[test]
 fn tab_does_not_reach_the_previous_note_while_another_opens() {
     let app = Harness::start();

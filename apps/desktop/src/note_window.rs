@@ -744,6 +744,7 @@ impl Render for NoteWindow {
                         && !modifiers.alt
                         && !modifiers.platform
                         && !modifiers.function
+                        && this.close_state == CloseState::Open
                         && this.focus.is_focused(window)
                         && this
                             .note

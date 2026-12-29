@@ -213,6 +213,8 @@ impl WorkspaceView {
 
     fn tab_to_note_text(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         matches!(self.current_route(), Route::Session(_))
+            && self.pending.is_none()
+            && self.pending_create.is_none()
             && self
                 .note
                 .update(cx, |note, cx| note.tab_to_text(window, cx))
