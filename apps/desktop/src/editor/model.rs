@@ -3079,8 +3079,11 @@ impl EditorModel {
     }
 
     pub fn task_at_caret(&self) -> Option<usize> {
-        let [anchor, head] = [self.selection.anchor, self.selection.head]
-            .map(|position| self.normalize_endpoint(position, false));
+        let Selection { anchor, head } = if self.selection.is_empty() {
+            Selection::caret(self.normalize_endpoint(self.selection.head, false))
+        } else {
+            self.selection
+        };
         let resolved = self.document.resolve(head).ok()?;
         let (_, parent) = resolved.path.split_last()?;
         (resolved.node.kind() == "paragraph"

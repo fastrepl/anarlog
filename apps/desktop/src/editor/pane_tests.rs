@@ -1387,6 +1387,19 @@ fn secondary_enter_outside_one_task_row_still_splits(cx: &mut TestAppContext) {
     assert_eq!(texts(&editor, cx)[1..], ["Plain", ""]);
     cx.simulate_keystrokes("secondary-home shift-down secondary-enter");
     assert!(!body(&editor, cx).to_string().contains(r#""status":"done""#));
+
+    let only_task = json!({"type": "doc", "content": [{"type": "horizontalRule"},
+        {"type": "taskList", "content": [{"type": "taskItem", "attrs": {"status": "todo", "checked": false,
+            "taskId": "task", "taskItemId": "item"}, "content": [paragraph("Task")]}]}]});
+    editor.update(cx, |editor, cx| {
+        let model = editor.model.as_mut().unwrap();
+        let before = model.revision;
+        let document = Document::parse(only_task.to_string().into()).unwrap();
+        let result = model.replace_all(document);
+        editor.edited(before, result, cx);
+    });
+    cx.simulate_keystrokes("secondary-a secondary-enter");
+    assert!(!body(&editor, cx).to_string().contains(r#""status":"done""#));
 }
 
 #[gpui::test]
