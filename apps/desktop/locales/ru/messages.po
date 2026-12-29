@@ -6923,6 +6923,10 @@ msgstr "У этой заметки нет папки на этом устрой�
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Введённый текст ещё не сохранён. Скопируйте его, прежде чем закрыть Anarlog."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Введённый текст ещё не сохранён. Скопируйте его и вставьте в другое место, прежде чем закрыть Anarlog."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Что-то пошло не так. Закройте и снова откройте эти сведения, а затем повторите попытку."
@@ -7042,6 +7046,10 @@ msgstr "Игнорировать {app}?"
 #: src/chat/composer.rs
 msgid "Images must be 8 MB or smaller."
 msgstr "Размер изображения не должен превышать 8 МБ."
+
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Размер файла не должен превышать 32 МБ."
 
 #: src/application.rs
 msgid "Integration refreshed."
