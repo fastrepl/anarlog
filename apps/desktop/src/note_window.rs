@@ -493,6 +493,26 @@ impl NoteWindow {
         }
     }
 
+    fn wait_for_unsaved_title(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.note.read(cx).has_unsaved_title(cx) {
+            return false;
+        }
+        if self.paused {
+            self.show_close_warning(
+                CloseHold::PausedTitle,
+                message_resolved(
+                    "Close paused; writers are paused with an unsaved title.",
+                    cx,
+                ),
+                cx,
+            );
+        } else {
+            self.close_state = CloseState::WaitingForTitle;
+            self.note.update(cx, |note, cx| note.rename(cx));
+        }
+        true
+    }
+
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_closing() {
             return;
@@ -508,26 +528,18 @@ impl NoteWindow {
             );
             return;
         }
-        if self.note.read(cx).has_unsaved_title(cx) {
-            if self.paused {
-                self.show_close_warning(
-                    CloseHold::PausedTitle,
-                    message_resolved(
-                        "Close paused; writers are paused with an unsaved title.",
-                        cx,
-                    ),
-                    cx,
-                );
-                return;
-            }
-            self.close_state = CloseState::WaitingForTitle;
-            self.note.update(cx, |note, cx| note.rename(cx));
+        if self.wait_for_unsaved_title(cx) {
+            return;
+        }
+        self.lock_read_only(EditorReadOnlyReason::WindowClosing, cx);
+        if self.wait_for_unsaved_title(cx) {
+            self.unlock_read_only(EditorReadOnlyReason::WindowClosing, cx);
             return;
         }
         self.close_state = CloseState::Flushing;
         self.sync_input_blocked(cx);
         cx.notify();
-        let flush = self.flush_with_lock(Some(EditorReadOnlyReason::WindowClosing), cx);
+        let flush = self.flush(false, cx);
         cx.spawn_in(window, async move |this, cx| {
             let result = flush.await;
             let _ = this.update_in(cx, |this, window, cx| {
