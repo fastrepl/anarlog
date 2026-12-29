@@ -37,6 +37,13 @@ impl EditorPane {
         let raw_key = event.keystroke.key.as_str();
         let modifiers = event.keystroke.modifiers;
 
+        if raw_key == "escape" && self.block_drag.take().is_some() {
+            cx.stop_active_drag(window);
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+
         if self.resize.is_some() && raw_key == "escape" {
             self.resize = None;
             cx.stop_propagation();
@@ -368,11 +375,16 @@ impl EditorPane {
         }
 
         if modifiers.alt && !modifiers.secondary(cx) && matches!(raw_key, "up" | "down") {
-            if let Some(model) = &mut self.model {
+            let up = raw_key == "up";
+            if self.model.as_ref().is_some_and(EditorModel::is_in_list) {
+                let model = self.model.as_mut().expect("model");
                 let before = model.revision;
-                let result = model.move_list_item(raw_key == "up").map(|_| ());
+                let result = model.move_list_item(up).map(|_| ());
                 self.edited(before, result, cx);
                 self.reveal_caret();
+            } else if !modifiers.shift {
+                let first = self.first_movable();
+                self.reorder(|model| model.move_text_block(up, first), cx);
             }
             cx.stop_propagation();
             return;

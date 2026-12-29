@@ -10,6 +10,7 @@ use serde_json::Value;
 use super::{
     EditorPane,
     document::{Document, NodeRef, utf8},
+    drop::BlockDrag,
     model::Selection,
     sequence::Measured,
 };
@@ -732,6 +733,7 @@ pub fn render_row(
     placeholder: Option<SharedString>,
     suffix: Option<String>,
     marked: Option<Range<usize>>,
+    grip: Option<(BlockDrag, f32)>,
     window: &mut Window,
     cx: &mut Context<EditorPane>,
 ) -> gpui::AnyElement {
@@ -1176,9 +1178,59 @@ pub fn render_row(
                     .child(placeholder),
             )
         })
-        .child(content);
+        .child(content)
+        .when_some(grip, |view, (drag, reach)| {
+            view.child(block_grip(
+                drag,
+                reach,
+                px(font_size * 0.125),
+                px(line_height),
+                colors.muted_foreground,
+                cx,
+            ))
+        });
 
     outer.into_any_element()
+}
+
+fn block_grip(
+    drag: BlockDrag,
+    reach: f32,
+    top: Pixels,
+    height: Pixels,
+    color: gpui::Hsla,
+    cx: &Context<EditorPane>,
+) -> impl IntoElement {
+    let group = SharedString::from(format!("block-{}", drag.id));
+    div()
+        .group(group.clone())
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left(px(-reach))
+        .right_0()
+        .child(
+            div()
+                .id(("block-grip", drag.id))
+                .invisible()
+                .group_hover(group, |style| style.visible())
+                .absolute()
+                .top(top)
+                .left_0()
+                .h(height)
+                .w(px(12. + reach))
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(2.))
+                .cursor_grab()
+                .children((0..2).map(|_| {
+                    div().flex().flex_col().gap(px(2.)).children(
+                        (0..3).map(|_| div().size(px(2.5)).rounded(radius::FULL).bg(color)),
+                    )
+                }))
+                .on_drag(drag, EditorPane::start_block_drag(cx)),
+        )
 }
 
 pub(crate) fn apply_marked_underline(

@@ -2150,11 +2150,11 @@ fn move_block_atom_reorders_images_in_one_undo_step_and_ignores_noop() {
     ]}));
     let image_id = editor.document.root.children.get(0).unwrap().id;
     let rev = editor.revision;
-    editor.move_block_atom(0, image_id, 0).unwrap();
+    editor.move_block(0, image_id, 0).unwrap();
     assert_eq!(editor.revision, rev);
 
     let target = editor.document.units();
-    editor.move_block_atom(0, image_id, target).unwrap();
+    editor.move_block(0, image_id, target).unwrap();
     let kinds: Vec<&str> = (0..editor.document.root.children.len())
         .map(|i| editor.document.root.children.get(i).unwrap().kind())
         .collect();
@@ -2165,6 +2165,62 @@ fn move_block_atom_reorders_images_in_one_undo_step_and_ignores_noop() {
         .map(|i| editor.document.root.children.get(i).unwrap().kind())
         .collect();
     assert_eq!(kinds, ["image", "paragraph", "paragraph"]);
+}
+
+#[test]
+fn moving_a_text_block_keeps_nodes_caret_and_nested_lists_whole_in_one_undo() {
+    let paragraph = |text| json!({"type":"paragraph","content":[{"type":"text","text":text}]});
+    let original = json!({"type":"doc","content":[
+        {"type":"heading","attrs":{"level":2,"future":"kept"},"content":[
+            {"type":"text","text":"한글 "},
+            {"type":"text","text":"bold","marks":[{"type":"bold"}]}
+        ]},
+        {"type":"bulletList","content":[{"type":"listItem","content":[
+            paragraph("outer"),
+            {"type":"bulletList","content":[{"type":"listItem","content":[paragraph("inner")]}]}
+        ]}]},
+        paragraph("tail")
+    ]});
+    let mut editor = fixture(original.clone());
+    let ids = |editor: &EditorModel| -> Vec<u64> {
+        let blocks = &editor.document.root.children;
+        (0..blocks.len())
+            .map(|i| blocks.get(i).unwrap().id)
+            .collect()
+    };
+    let before = ids(&editor);
+    editor.select(Selection::caret(caret_at(&editor, &[0], 5)));
+
+    editor
+        .move_block(0, before[0], editor.document.root.children.prefix(2))
+        .unwrap();
+    assert_eq!(ids(&editor), [before[1], before[0], before[2]]);
+    let content = &original["content"];
+    assert_eq!(
+        editor.document.root.value()["content"],
+        json!([content[1], content[0], content[2]])
+    );
+    let caret = editor.document.resolve(editor.selection.head).unwrap();
+    assert_eq!((caret.node.id, caret.offset), (before[0], 5));
+
+    editor.undo().unwrap();
+    assert_eq!(editor.document.root.value(), original);
+    editor.undo().unwrap();
+    assert_eq!(editor.document.root.value(), original);
+
+    let inner = editor.document.position_at_path(&[1, 0, 1, 0, 0]).unwrap();
+    let id = editor.document.node(&[1, 0, 1, 0, 0]).unwrap().id;
+    editor.move_block(inner, id, 0).unwrap();
+    editor.select(Selection::caret(inner + 1));
+    editor.move_text_block(true, 0).unwrap();
+    editor.select(Selection::caret(caret_at(&editor, &[0], 0)));
+    editor.move_text_block(true, 0).unwrap();
+    assert_eq!(editor.document.root.value(), original);
+
+    editor.select(Selection::caret(caret_at(&editor, &[2], 1)));
+    editor.move_text_block(true, 1).unwrap();
+    editor.move_text_block(true, 1).unwrap();
+    assert_eq!(ids(&editor), [before[0], before[2], before[1]]);
 }
 
 #[test]
@@ -2386,7 +2442,7 @@ fn image_repair_remaps_caret_undo_checkpoint_and_moved_image_caret() {
     ]}));
     let b_pos = editor.document.root.children.prefix(2);
     let b_id = editor.document.root.children.get(2).unwrap().id;
-    editor.move_block_atom(b_pos, b_id, 1).unwrap();
+    editor.move_block(b_pos, b_id, 1).unwrap();
     let resolved = editor.document.resolve(editor.selection.head).unwrap();
     assert_eq!(super::document::inline_text(&resolved.node.children), "P");
 }

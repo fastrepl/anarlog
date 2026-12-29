@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use desktop_runtime::SessionId;
 use gpui::{Context, SharedString, Window, div, prelude::*, px};
 
+use super::document::NodeRef;
 use crate::ui::theme::{radius, theme};
 
 #[derive(Clone, Debug)]
@@ -57,6 +58,7 @@ pub struct BlockDrag {
     pub start: usize,
     pub id: u64,
     pub label: SharedString,
+    pub root: NodeRef,
 }
 
 impl Render for BlockDrag {

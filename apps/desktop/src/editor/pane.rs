@@ -32,6 +32,7 @@ use super::{
         Document, EditResult, MAX_IMAGE_WIDTH, MIN_IMAGE_WIDTH, image_accessible_label,
         parse_image_metadata,
     },
+    drop::BlockDrag,
     find::FindOptions,
     holds::{EditorRevisions, NoteHolds},
     menu::{
@@ -327,6 +328,8 @@ pub struct EditorPane {
     pub(super) drop_cursor: Option<DropTarget>,
     drop_block_mode: bool,
     drop_declined: bool,
+    pub(super) block_drag: Option<(BlockDrag, Point<Pixels>)>,
+    first_block_top: Option<Pixels>,
     hovered_image: Option<u64>,
     pub(super) selected_image: Option<(usize, u64)>,
     pub(super) image_widths: HashMap<u64, Pixels>,
@@ -644,6 +647,8 @@ impl EditorPane {
             drop_cursor: None,
             drop_block_mode: false,
             drop_declined: false,
+            block_drag: None,
+            first_block_top: None,
             hovered_image: None,
             selected_image: None,
             image_widths: HashMap::new(),
@@ -1032,6 +1037,8 @@ impl EditorPane {
             drop_cursor: None,
             drop_block_mode: false,
             drop_declined: false,
+            block_drag: None,
+            first_block_top: None,
             hovered_image: None,
             selected_image: None,
             image_widths: HashMap::new(),
@@ -1455,33 +1462,194 @@ impl EditorPane {
         }
     }
 
-    fn drop_block(
+    pub(super) fn first_movable(&self) -> usize {
+        usize::from(self.title.is_some())
+    }
+
+    fn block_drag(&self, start: usize, id: u64, label: SharedString) -> Option<BlockDrag> {
+        let model = self.model.as_ref()?;
+        let path = model.atom_path(start, id)?;
+        (self.can_mutate_document()
+            && !model.composing()
+            && path.len() == 1
+            && path[0] >= self.first_movable())
+        .then(|| BlockDrag {
+            start,
+            id,
+            label,
+            root: model.document.root.clone(),
+        })
+    }
+
+    pub(super) fn start_block_drag(
+        cx: &Context<Self>,
+    ) -> impl Fn(&BlockDrag, Point<Pixels>, &mut Window, &mut App) -> Entity<BlockDrag> + use<>
+    {
+        let editor = cx.weak_entity();
+        move |drag, _, window, cx| {
+            let _ = editor.update(cx, |this, cx| {
+                this.block_drag = Some((drag.clone(), window.mouse_position()));
+                if std::mem::take(&mut this.dragging)
+                    && let Some(model) = &mut this.model
+                {
+                    model.select(Selection::caret(model.selection.anchor));
+                }
+                this.drag_scroll = None;
+                this.focus.focus(window, cx);
+                cx.notify();
+            });
+            cx.new(|_| drag.clone())
+        }
+    }
+
+    fn unobscured(&self) -> Option<gpui::Bounds<Pixels>> {
+        let mut viewport = self.viewport?;
+        viewport.size.height -= self.bottom_inset;
+        Some(viewport)
+    }
+
+    pub(super) fn block_drop(&self) -> Option<(usize, Pixels)> {
+        let (drag, position) = self.block_drag.as_ref()?;
+        let model = self.model.as_ref()?;
+        let viewport = self.unobscured()?;
+        if !self.can_mutate_document()
+            || model.composing()
+            || !Arc::ptr_eq(&drag.root, &model.document.root)
+            || !viewport.contains(position)
+        {
+            return None;
+        }
+        let blocks = &model.document.root.children;
+        let from = *model.atom_path(drag.start, drag.id)?.first()?;
+        let shift = viewport.top() - self.list.viewport_bounds().top();
+        let edge = |index: usize| {
+            if index == 0 && self.first_block_top.is_some() {
+                return self.first_block_top;
+            }
+            let item = blocks.render_prefix(index);
+            let edge = if index < blocks.len() {
+                self.list.bounds_for_item(item)?.top()
+            } else {
+                self.list.bounds_for_item(item.checked_sub(1)?)?.bottom()
+            };
+            Some(edge + shift)
+        };
+        let (top, _, _) = blocks.locate_render(self.list.logical_scroll_top().item_ix)?;
+        let (index, y) = (top.max(self.first_movable())..=blocks.len())
+            .map(|index| (index, edge(index)))
+            .skip_while(|(index, y)| y.map_or(*index == top, |y| y < viewport.top() - px(1.)))
+            .map_while(|(index, y)| Some((index, y.filter(|y| *y <= viewport.bottom())?)))
+            .min_by(|(_, a), (_, b)| {
+                interval_distance(position.y, *a, *a)
+                    .total_cmp(&interval_distance(position.y, *b, *b))
+            })?;
+        (index != from && index != from + 1).then(|| (blocks.prefix(index), y))
+    }
+
+    fn drop_block(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((_, position)) = &mut self.block_drag {
+            *position = window.mouse_position();
+        }
+        let target = self.block_drop();
+        let Some((drag, _)) = self.block_drag.take() else {
+            return;
+        };
+        if let Some((target, _)) = target {
+            self.reorder(|model| model.move_block(drag.start, drag.id, target), cx);
+        }
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn reorder(
         &mut self,
-        drag: &super::drop::BlockDrag,
-        window: &mut Window,
+        action: impl FnOnce(&mut EditorModel) -> EditResult<()>,
         cx: &mut Context<Self>,
     ) {
-        if self.read_only {
-            return;
-        }
-        let target = self
-            .drop_cursor
-            .take()
-            .or_else(|| self.drop_hit(window.mouse_position(), true));
-        self.drop_block_mode = false;
-        let (Some(target), Some(model)) = (target, &mut self.model) else {
+        let Some(model) = &mut self.model else {
             return;
         };
         let before = model.revision;
-        let result = model.move_block_atom(drag.start, drag.id, target.position());
-        if result.is_ok()
-            && let Some((_, selected_id)) = self.selected_image
-            && let Some(new_pos) = model.document.position_at_id(selected_id)
+        let mut top = self.list.logical_scroll_top();
+        let top_block =
+            surface::block_layout(&model.document, top.item_ix).map(|(node, _, _)| node.id);
+        let endpoint = |position| {
+            let resolved = model.document.resolve(position).ok()?;
+            Some((resolved.node.id, resolved.offset))
+        };
+        let anchors: Vec<_> = self
+            .comment_anchors
+            .iter()
+            .filter_map(|anchor| {
+                Some((
+                    anchor.comment_id.clone(),
+                    endpoint(anchor.from)?,
+                    endpoint(anchor.to)?,
+                ))
+            })
+            .collect();
+        let result = action(model);
+        if model.revision == before {
+            self.edited(before, result, cx);
+            return;
+        }
+        let position = |(id, offset)| Some(model.document.position_at_id(id)? + 1 + offset);
+        self.comment_anchors = anchors
+            .into_iter()
+            .filter_map(|(comment_id, from, to)| {
+                let (from, to) = (position(from)?, position(to)?);
+                (from < to).then_some(ResolvedCommentAnchor {
+                    comment_id,
+                    from,
+                    to,
+                })
+            })
+            .collect();
+        self.comment_anchors
+            .sort_by_key(|anchor| (anchor.from, anchor.to));
+        if let Some((selected, id)) = &mut self.selected_image
+            && let Some(position) = model.document.position_at_id(*id)
         {
-            self.selected_image = Some((new_pos, selected_id));
+            *selected = position;
+        }
+        let old = top.item_ix;
+        if old > 0 {
+            let same = (old - 1..old + 3).find(|item| {
+                surface::block_layout(&model.document, *item).map(|(node, _, _)| node.id)
+                    == top_block
+            });
+            top = ListOffset {
+                item_ix: same.unwrap_or(old),
+                offset_in_item: same.map_or(px(0.), |_| top.offset_in_item),
+            };
+        }
+        if let Some(item) = surface::block_index(&model.document, model.selection.head) {
+            let slot = (item + old).saturating_sub(top.item_ix);
+            match self.list.bounds_for_item(slot) {
+                None => {
+                    top = ListOffset {
+                        item_ix: item,
+                        offset_in_item: px(0.),
+                    }
+                }
+                Some(bounds)
+                    if self
+                        .unobscured()
+                        .is_some_and(|viewport| bounds.bottom() > viewport.bottom()) =>
+                {
+                    self.list.scroll_to_reveal_item(slot);
+                    let revealed = self.list.logical_scroll_top();
+                    top = ListOffset {
+                        item_ix: (revealed.item_ix + top.item_ix).saturating_sub(old),
+                        ..revealed
+                    };
+                }
+                Some(_) => {}
+            }
         }
         self.edited(before, result, cx);
-        self.focus.focus(window, cx);
+        self.reset_list(cx);
+        self.list.scroll_to(top);
     }
 
     fn drop_session(
@@ -4527,13 +4695,6 @@ impl EditorPane {
             .into_any_element()
     }
 
-    fn is_top_level_atom(&self, start: usize, id: u64) -> bool {
-        self.model
-            .as_ref()
-            .and_then(|model| model.atom_path(start, id))
-            .is_some_and(|path| path.len() == 1)
-    }
-
     #[allow(clippy::too_many_arguments)]
     fn render_image(
         &mut self,
@@ -4548,8 +4709,6 @@ impl EditorPane {
     ) -> gpui::AnyElement {
         let colors = theme(window);
         let id = node.id;
-        let reorderable =
-            !self.read_only && self.resize.is_none() && self.is_top_level_atom(start, id);
         let hovered = self.hovered_image == Some(id);
         let selected = self
             .selected_image
@@ -4592,7 +4751,9 @@ impl EditorPane {
         .filter(|size| size.width.0 > 0 && size.height.0 > 0);
         let aspect_ratio = natural.map(|size| size.width.0 as f32 / size.height.0 as f32);
         let a11y_label = image_accessible_label(node);
-        let drag_label: SharedString = a11y_label.clone().into();
+        let drag = self
+            .block_drag(start, id, a11y_label.clone().into())
+            .filter(|_| self.resize.is_none());
         let inset = if place == RowPlace::Cell { 0. } else { 12. };
         let indent = style.indent() as f32;
         let entity = cx.entity();
@@ -4702,15 +4863,8 @@ impl EditorPane {
                         (None, None, None) => view.w_full(),
                     })
                     .when_some(aspect_ratio, |view, ratio| view.aspect_ratio(ratio))
-                    .when(reorderable, |view| {
-                        view.on_drag(
-                            super::drop::BlockDrag {
-                                start,
-                                id,
-                                label: drag_label,
-                            },
-                            |drag, _, _, cx| cx.new(|_| drag.clone()),
-                        )
+                    .when_some(drag, |view, drag| {
+                        view.on_drag(drag, Self::start_block_drag(cx))
                     })
                     .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                         let next = if *hovered {
@@ -4842,8 +4996,7 @@ impl EditorPane {
                 let name = preview.name.clone();
                 let size = preview.size;
                 let backup = is_local_owner.then(|| preview.backup.clone()).flatten();
-                let drag_label: SharedString = name.clone().into();
-                let reorderable = !self.read_only && self.is_top_level_atom(start, node.id);
+                let drag = self.block_drag(start, node.id, name.clone().into());
                 let backup_control = backup
                     .filter(|backup| self.show_cloud_backup_status(backup, cx))
                     .map(|backup| {
@@ -4872,15 +5025,8 @@ impl EditorPane {
                         .items_center()
                         .gap_3()
                         .cursor_pointer()
-                        .when(reorderable, |view| {
-                            view.on_drag(
-                                super::drop::BlockDrag {
-                                    start,
-                                    id: node.id,
-                                    label: drag_label,
-                                },
-                                |drag, _, _, cx| cx.new(|_| drag.clone()),
-                            )
+                        .when_some(drag, |view, drag| {
+                            view.on_drag(drag, Self::start_block_drag(cx))
                         })
                         .a11y_button(format!("{}, {:.1} KB", name, size as f64 / 1024.))
                         .a11y_press(cx, {
@@ -5980,6 +6126,18 @@ impl EditorPane {
                 }
             }
         }
+        let grip = cached
+            .as_ref()
+            .filter(|block| {
+                current
+                    && !cx.has_active_drag()
+                    && matches!(block.source.kind(), "paragraph" | "heading")
+            })
+            .and_then(|block| block.rows.first())
+            .filter(|row| !row.text.trim().is_empty())
+            .and_then(|row| self.block_drag(start, row.id, row.text.clone()))
+            .filter(|drag| drag.root.children.len() > self.first_movable() + 1)
+            .map(|drag| (drag, if self.full_width { 0. } else { 10. }));
         match cached {
             Some(block) if block.grid.is_some() => {
                 let grid = block.grid.as_ref().expect("grid");
@@ -6050,6 +6208,7 @@ impl EditorPane {
                                         placeholder(row),
                                         None,
                                         marked.clone(),
+                                        None,
                                         window,
                                         cx,
                                     )
@@ -6061,6 +6220,12 @@ impl EditorPane {
             Some(block) => div()
                 .w_full()
                 .min_w_0()
+                .when(
+                    self.block_drag
+                        .as_ref()
+                        .is_some_and(|(drag, _)| drag.id == block.source.id),
+                    |view| view.opacity(0.4),
+                )
                 .children(block.rows.iter().map(|row| {
                     if let Some(preview) = row.spans.first().and_then(|span| {
                         self.render_attachment(
@@ -6091,6 +6256,7 @@ impl EditorPane {
                                 .filter(|_| is_title(row))
                                 .and_then(|dated| dated.suffix(&row.text)),
                             marked.clone(),
+                            grip.clone(),
                             window,
                             cx,
                         )
@@ -6421,7 +6587,7 @@ impl EditorPane {
                 let keep_running = entity
                     .update(cx, |this, cx| {
                         if !this.dragging {
-                            return false;
+                            return this.scroll_block_drag(cx);
                         }
                         if let (Some(point), Some(bounds)) = (this.drag_position, this.viewport) {
                             let delta = drag_scroll_delta(point.y, bounds);
@@ -6438,6 +6604,24 @@ impl EditorPane {
                 }
             }
         }));
+    }
+
+    fn scroll_block_drag(&mut self, cx: &mut Context<Self>) -> bool {
+        let (Some((_, position)), Some(viewport), Some(unobscured)) =
+            (&self.block_drag, self.viewport, self.unobscured())
+        else {
+            return false;
+        };
+        if viewport.contains(position) {
+            let top = self.list.logical_scroll_top();
+            self.list
+                .scroll_by(drag_scroll_delta(position.y, unobscured));
+            let scrolled = self.list.logical_scroll_top();
+            if (top.item_ix, top.offset_in_item) != (scrolled.item_ix, scrolled.offset_in_item) {
+                cx.notify();
+            }
+        }
+        cx.has_active_drag()
     }
 
     fn activate_at(&mut self, position: usize, cx: &mut Context<Self>) {
@@ -6565,6 +6749,9 @@ impl Render for EditorPane {
             self.drop_cursor = None;
             self.drop_block_mode = false;
             self.drop_declined = false;
+            if self.block_drag.take().is_some() {
+                self.drag_scroll = None;
+            }
         }
         self.caret.update(cx, |caret, cx| {
             caret.set_enabled(
@@ -6626,10 +6813,12 @@ impl Render for EditorPane {
         self.layouts.clear();
         self.a11y_layouts.borrow_mut().clear();
         self.image_bounds.clear();
+        self.first_block_top = None;
         let colors = theme(window);
         let entity = cx.entity();
         let handler = entity.clone();
         let viewport_entity = entity.clone();
+        let line_entity = entity.clone();
         let full_width = self.full_width;
         let top = self.list.logical_scroll_top();
         let title_room = if self.first_block.is_some()
@@ -7085,11 +7274,15 @@ impl Render for EditorPane {
                     this.drag_over(event.event.position, event.bounds, false, false, cx)
                 },
             ))
-            .on_drag_move(cx.listener(
-                |this, event: &gpui::DragMoveEvent<super::drop::BlockDrag>, _, cx| {
-                    this.drag_over(event.event.position, event.bounds, false, true, cx)
-                },
-            ))
+            .on_drag_move(
+                cx.listener(|this, event: &gpui::DragMoveEvent<BlockDrag>, _, cx| {
+                    if let Some((_, position)) = &mut this.block_drag {
+                        *position = event.event.position;
+                        this.start_drag_scroll(cx);
+                        cx.notify();
+                    }
+                }),
+            )
             .on_drag_move(cx.listener(
                 |this, event: &gpui::DragMoveEvent<gpui::ExternalPaths>, _, cx| {
                     let declined = super::drop::note_audio_drop(event.drag(cx).paths());
@@ -7102,11 +7295,7 @@ impl Render for EditorPane {
                         this.drop_session(drag, window, cx)
                     }),
                 )
-                .on_drop(cx.listener(
-                    |this, drag: &super::drop::BlockDrag, window, cx| {
-                        this.drop_block(drag, window, cx)
-                    },
-                ))
+                .on_drop(cx.listener(|this, _: &BlockDrag, window, cx| this.drop_block(window, cx)))
             })
             .when(!self.read_only && !self.drop_declined, |view| {
                 view.on_drop(
@@ -7548,7 +7737,26 @@ impl Render for EditorPane {
                             let block =
                                 entity.update(cx, |this, cx| this.render_block(index, window, cx));
                             let block = match entity.read(cx).first_block.clone() {
-                                Some(render) if index == 0 => render(block, window, cx),
+                                Some(render) if index == 0 => {
+                                    let editor = entity.downgrade();
+                                    let block = div()
+                                        .relative()
+                                        .child(
+                                            canvas(
+                                                move |bounds, _, cx| {
+                                                    let _ = editor.update(cx, |this, _| {
+                                                        this.first_block_top = Some(bounds.top())
+                                                    });
+                                                },
+                                                |_, (), _, _| {},
+                                            )
+                                            .absolute()
+                                            .size_full(),
+                                        )
+                                        .child(block)
+                                        .into_any_element();
+                                    render(block, window, cx)
+                                }
                                 _ => block,
                             };
                             crate::chat::note_width(block, full_width)
@@ -7617,6 +7825,31 @@ impl Render for EditorPane {
                                         );
                                     }
                                 });
+                            },
+                        )
+                        .absolute()
+                        .inset_0(),
+                    )
+                    .child(
+                        canvas(
+                            move |bounds, window, cx| {
+                                let (_, y) = line_entity.read(cx).block_drop()?;
+                                let mut line = crate::chat::note_width(
+                                    div().px_3().child(div().h(px(2.)).bg(colors.primary)),
+                                    full_width,
+                                );
+                                line.prepaint_as_root(
+                                    gpui::point(bounds.left(), y - px(1.)),
+                                    gpui::size(bounds.size.width, px(2.)).into(),
+                                    window,
+                                    cx,
+                                );
+                                Some(line)
+                            },
+                            |_, line: Option<gpui::AnyElement>, window, cx| {
+                                if let Some(mut line) = line {
+                                    line.paint(window, cx);
+                                }
                             },
                         )
                         .absolute()

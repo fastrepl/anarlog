@@ -5671,3 +5671,210 @@ fn note_menu_labels_are_not_cut_off_above_or_below() {
         matches!(*state.borrow(), RuntimeState::Closed(_))
     });
 }
+
+fn grip(
+    editor: &Entity<EditorPane>,
+    text: &str,
+    cx: &mut VisualTestContext,
+) -> gpui::Point<gpui::Pixels> {
+    editor.read_with(cx, |editor, _| {
+        let row = editor
+            .layouts
+            .values()
+            .find(|layout| layout.row.text.as_ref() == text)
+            .expect("visible row");
+        let bounds = row.layout.bounds();
+        point(
+            bounds.left() - px(11.),
+            bounds.top() + row.layout.line_height() / 2.,
+        )
+    })
+}
+
+fn drag_grip(
+    editor: &Entity<EditorPane>,
+    text: &str,
+    to: gpui::Point<gpui::Pixels>,
+    cx: &mut VisualTestContext,
+) {
+    let from = grip(editor, text, cx);
+    cx.simulate_mouse_move(from, None, Modifiers::none());
+    frame(cx);
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    frame(cx);
+    for position in [from + point(px(4.), px(0.)), to] {
+        cx.simulate_mouse_move(position, MouseButton::Left, Modifiers::none());
+        frame(cx);
+    }
+}
+
+#[gpui::test]
+fn a_dragged_text_block_lands_where_the_line_is_shown_without_splitting_a_list(
+    cx: &mut TestAppContext,
+) {
+    let item = |text| json!({"type": "listItem", "content": [paragraph(text)]});
+    let list = json!({"type": "bulletList", "content": [item("a"), item("b"), item("c")]});
+    let content = vec![
+        paragraph("One"),
+        paragraph("Two"),
+        list.clone(),
+        paragraph("Three"),
+    ];
+    let (fixture, cx) = fixture(cx, content.clone());
+    let editor = fixture.editor.clone();
+    let original = body(&editor, cx);
+
+    let over = grip(&editor, "b", cx) + point(px(40.), px(6.));
+    drag_grip(&editor, "One", over, cx);
+    let (_, line) = editor
+        .read_with(cx, |editor, _| editor.block_drop())
+        .expect("insertion line");
+    assert!(line > grip(&editor, "c", cx).y);
+    assert!(line < grip(&editor, "Three", cx).y);
+    cx.simulate_mouse_up(over, MouseButton::Left, Modifiers::none());
+    frame(cx);
+    assert_eq!(
+        body(&editor, cx)["content"],
+        json!([content[1], list, content[0], content[3]])
+    );
+
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(body(&editor, cx), original);
+
+    let beside = grip(&editor, "Two", cx) + point(px(40.), px(2.));
+    drag_grip(&editor, "Two", beside, cx);
+    assert!(editor.read_with(cx, |editor, _| editor.block_drop().is_none()));
+    cx.simulate_mouse_up(beside, MouseButton::Left, Modifiers::none());
+    assert_eq!(body(&editor, cx), original);
+}
+
+#[gpui::test]
+fn a_block_drag_moves_nothing_once_cancelled_locked_or_out_of_date(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(
+        cx,
+        vec![paragraph("One"), paragraph("Two"), paragraph("Three")],
+    );
+    let editor = fixture.editor.clone();
+    for interruption in ["escape", "lock", "edit"] {
+        let end = grip(&editor, "Three", cx) + point(px(40.), px(20.));
+        drag_grip(&editor, "One", end, cx);
+        assert!(editor.read_with(cx, |editor, _| editor.block_drop().is_some()));
+        match interruption {
+            "escape" => cx.simulate_keystrokes("escape"),
+            "lock" => editor.update(cx, |editor, cx| {
+                editor.lock_read_only(super::EditorReadOnlyReason::WritersPaused, cx)
+            }),
+            _ => type_x(&editor, cx),
+        }
+        let expected = body(&editor, cx);
+        assert!(editor.read_with(cx, |editor, _| editor.block_drop().is_none()));
+        cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+        frame(cx);
+        assert_eq!(body(&editor, cx), expected, "{interruption}");
+        editor.update(cx, |editor, cx| {
+            editor.unlock_read_only(super::EditorReadOnlyReason::WritersPaused, cx)
+        });
+        frame(cx);
+    }
+}
+
+#[gpui::test]
+fn a_summary_title_stays_first_when_blocks_move(cx: &mut TestAppContext) {
+    let title = json!({
+        "type": "heading",
+        "attrs": {"level": 1},
+        "content": [{"type": "text", "text": "Title"}],
+    });
+    let (fixture, cx) = fixture(cx, vec![title.clone(), paragraph("One"), paragraph("Two")]);
+    let editor = fixture.editor.clone();
+    editor.update(cx, |editor, cx| {
+        editor.title = Some("Title".into());
+        cx.notify();
+    });
+    frame(cx);
+    let top = grip(&editor, "Title", cx) + point(px(40.), px(-8.));
+
+    drag_grip(&editor, "Title", grip(&editor, "Two", cx), cx);
+    assert!(!cx.update(|_, cx| cx.has_active_drag()));
+    cx.simulate_mouse_up(top, MouseButton::Left, Modifiers::none());
+    frame(cx);
+
+    drag_grip(&editor, "Two", top, cx);
+    cx.simulate_mouse_up(top, MouseButton::Left, Modifiers::none());
+    frame(cx);
+    assert_eq!(texts(&editor, cx), ["Title", "Two", "One"]);
+    cx.simulate_keystrokes("alt-up");
+    assert_eq!(texts(&editor, cx), ["Title", "Two", "One"]);
+    cx.simulate_keystrokes("alt-down");
+    assert_eq!(texts(&editor, cx), ["Title", "One", "Two"]);
+}
+
+#[gpui::test]
+fn moving_a_visible_block_by_keyboard_keeps_the_scroll_position(cx: &mut TestAppContext) {
+    let blocks = (0..80).map(|n| paragraph(&format!("Block {n}"))).collect();
+    let (fixture, cx) = fixture(cx, blocks);
+    let editor = fixture.editor.clone();
+    editor.update(cx, |editor, cx| {
+        let start = editor
+            .model
+            .as_ref()
+            .unwrap()
+            .document
+            .root
+            .children
+            .prefix(3);
+        editor
+            .model
+            .as_mut()
+            .unwrap()
+            .select(super::model::Selection::caret(start + 1));
+        editor.list.scroll_to(gpui::ListOffset::default());
+        cx.notify();
+    });
+    frame(cx);
+    cx.simulate_keystrokes("alt-down");
+    frame(cx);
+    assert_eq!(texts(&editor, cx)[4], "Block 3");
+    let top = editor.read_with(cx, |editor, _| editor.list.logical_scroll_top());
+    assert_eq!((top.item_ix, top.offset_in_item), (0, px(0.)));
+}
+
+#[gpui::test]
+fn dragging_a_block_to_the_edge_scrolls_to_a_further_drop(cx: &mut TestAppContext) {
+    let blocks = (0..80).map(|n| paragraph(&format!("Block {n}"))).collect();
+    let (fixture, cx) = fixture(cx, blocks);
+    let editor = fixture.editor.clone();
+    editor.update(cx, |editor, cx| {
+        editor
+            .model
+            .as_mut()
+            .unwrap()
+            .select(super::model::Selection::caret(1));
+        editor.list.scroll_to(gpui::ListOffset::default());
+        cx.notify();
+    });
+    frame(cx);
+    let viewport = editor.read_with(cx, |editor, _| editor.viewport.unwrap());
+    let edge = point(viewport.center().x, viewport.bottom() - px(4.));
+    drag_grip(&editor, "Block 1", edge, cx);
+    settle(cx, |cx| {
+        cx.executor().advance_clock(Duration::from_millis(30));
+        editor.read_with(cx, |editor, _| {
+            editor.list.logical_scroll_top().item_ix > 20
+        })
+    });
+    frame(cx);
+    let (_, line) = editor
+        .read_with(cx, |editor, _| editor.block_drop())
+        .expect("insertion line");
+    assert!(viewport.contains(&point(edge.x, line)));
+    cx.simulate_mouse_up(edge, MouseButton::Left, Modifiers::none());
+    frame(cx);
+    let at = texts(&editor, cx)
+        .iter()
+        .position(|text| text == "Block 1")
+        .unwrap();
+    assert!(at > 20);
+    let landed = grip(&editor, "Block 1", cx);
+    assert!((landed.y - line).abs() < px(30.));
+}
