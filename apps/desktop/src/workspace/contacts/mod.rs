@@ -75,6 +75,7 @@ pub struct Contacts {
     focus: FocusHandle,
     contacts_failed: bool,
     notes_failed: bool,
+    saving_emails: usize,
     watching: bool,
     watch_cancel: CancellationToken,
     notes_cancel: CancellationToken,
@@ -237,6 +238,7 @@ impl Contacts {
             focus: cx.focus_handle(),
             contacts_failed: false,
             notes_failed: false,
+            saving_emails: 0,
             watching: false,
             watch_cancel: CancellationToken::new(),
             notes_cancel: CancellationToken::new(),
@@ -313,12 +315,32 @@ impl Contacts {
             Write::Merge { .. } => Some(("contact_merged", "contact_details")),
             _ => None,
         };
+        let email = match &write {
+            Write::AdditionalEmail {
+                id,
+                previous,
+                email,
+            } => {
+                self.saving_emails += 1;
+                Some((id.clone(), previous.clone(), email.clone()))
+            }
+            _ => None,
+        };
         let reply = ops::submit(&self.runtime, write);
-        cx.spawn(async move |_, cx| {
+        cx.spawn(async move |this, cx| {
             let result = match reply {
                 Ok(reply) => reply.receive().await,
                 Err(error) => Err(error),
             };
+            if let Some((id, previous, email)) = email {
+                let _ = this.update(cx, |this, cx| {
+                    this.saving_emails -= 1;
+                    if result.is_ok() {
+                        this.show_saved_email(&id, previous.as_deref(), &email);
+                    }
+                    cx.notify();
+                });
+            }
             match result {
                 Ok(()) => match analytics {
                     Some(("contact_created", entry_point)) => crate::telemetry::track(
@@ -559,7 +581,9 @@ impl Contacts {
                 && let Some(human) = self.data.human(&page.id)
             {
                 page.sync_fields(human, window, cx);
-                page.sync_emails(human, window, cx);
+                if self.saving_emails == 0 {
+                    page.sync_emails(human, window, cx);
+                }
             }
             return;
         }

@@ -59,9 +59,10 @@ pub enum Write {
         field: Field,
         value: String,
     },
-    AdditionalEmails {
+    AdditionalEmail {
         id: String,
-        emails: Vec<String>,
+        previous: Option<String>,
+        email: String,
     },
     RenameOrganization {
         id: String,
@@ -141,16 +142,30 @@ async fn run(conn: &mut SqliteConnection, write: Write, now: &str) -> Result<()>
                 }
             }
         }
-        Write::AdditionalEmails { id, emails } => {
-            let primary: String =
+        Write::AdditionalEmail {
+            id,
+            previous,
+            email,
+        } => {
+            let primary: Option<String> =
                 sqlx::query_scalar("SELECT email FROM humans WHERE id = ? AND deleted_at IS NULL")
                     .bind(&id)
                     .fetch_optional(&mut *conn)
                     .await
-                    .map_err(failure)?
-                    .unwrap_or_default();
-            let normalized = db::normalize_additional_emails(&primary, emails);
-            save_additional_emails(conn, &id, &normalized, now).await?;
+                    .map_err(failure)?;
+            let Some(primary) = primary else {
+                return if email.is_empty() {
+                    Ok(())
+                } else {
+                    Err(ServiceError::Conflict)
+                };
+            };
+            let stored = stored_additional_emails(conn, &id).await?;
+            let emails =
+                edit_additional_emails(&primary, stored.clone(), previous.as_deref(), &email)?;
+            if emails != stored {
+                save_additional_emails(conn, &id, &emails, now).await?;
+            }
         }
         Write::RenameOrganization { id, name } => {
             db::update_contact_fields(conn, "organizations", &[("name = ?", name)], now, &id)
@@ -244,6 +259,25 @@ async fn run(conn: &mut SqliteConnection, write: Write, now: &str) -> Result<()>
         }
     }
     Ok(())
+}
+
+pub fn edit_additional_emails(
+    primary: &str,
+    mut emails: Vec<String>,
+    previous: Option<&str>,
+    email: &str,
+) -> Result<Vec<String>> {
+    match previous {
+        None => emails.push(email.to_owned()),
+        Some(previous) => match emails.iter().position(|stored| stored == previous) {
+            Some(index) => emails[index] = email.to_owned(),
+            None if email.is_empty() || emails.iter().any(|stored| stored == email) => {
+                return Ok(emails);
+            }
+            None => return Err(ServiceError::Conflict),
+        },
+    }
+    Ok(anlg_db_app::normalize_additional_emails(primary, emails))
 }
 
 async fn stored_additional_emails(conn: &mut SqliteConnection, id: &str) -> Result<Vec<String>> {
@@ -555,19 +589,17 @@ mod tests {
                 },
             )
             .await;
-            apply(
-                &runtime,
-                Write::AdditionalEmails {
-                    id: "h".into(),
-                    emails: vec![
-                        "a@x.com".into(),
-                        " A@X.com ".into(),
-                        "b@x.com".into(),
-                        "".into(),
-                    ],
-                },
-            )
-            .await;
+            for email in ["a@x.com", " A@X.com ", "b@x.com", ""] {
+                apply(
+                    &runtime,
+                    Write::AdditionalEmail {
+                        id: "h".into(),
+                        previous: None,
+                        email: email.into(),
+                    },
+                )
+                .await;
+            }
             assert_eq!(
                 sql(
                     &runtime,
@@ -589,6 +621,53 @@ mod tests {
                 sql(&runtime, "SELECT email || ' ' || json_extract(metadata_json, '$.additionalEmails') AS value FROM humans").await,
                 r#"B@x.com ["a@x.com"]"#
             );
+            runtime.shutdown().await.unwrap();
+        });
+    }
+
+    #[test]
+    fn an_email_edit_spares_newer_addresses_and_deleted_contacts() {
+        block_on(async {
+            let (_directory, runtime) = start().await;
+            sql(
+                &runtime,
+                r#"INSERT INTO humans (id, metadata_json) VALUES ('h', '{"additionalEmails":["a@x.com","new@x.com"]}')"#,
+            )
+            .await;
+            let edit = |previous: Option<&str>, email: &str| {
+                submit(
+                    &runtime,
+                    Write::AdditionalEmail {
+                        id: "h".into(),
+                        previous: previous.map(str::to_owned),
+                        email: email.into(),
+                    },
+                )
+                .unwrap()
+                .receive()
+            };
+            let stored = || {
+                sql(
+                    &runtime,
+                    "SELECT json_extract(metadata_json, '$.additionalEmails') AS value FROM humans",
+                )
+            };
+
+            edit(Some("a@x.com"), "b@x.com").await.unwrap();
+            edit(Some("a@x.com"), "").await.unwrap();
+            assert_eq!(stored().await, r#"["b@x.com","new@x.com"]"#);
+            assert!(matches!(
+                edit(Some("a@x.com"), "c@x.com").await,
+                Err(ServiceError::Conflict)
+            ));
+            assert_eq!(stored().await, r#"["b@x.com","new@x.com"]"#);
+
+            apply(&runtime, Write::Delete(Kind::Human, "h".into())).await;
+            assert!(matches!(
+                edit(None, "c@x.com").await,
+                Err(ServiceError::Conflict)
+            ));
+            assert_eq!(stored().await, r#"["b@x.com","new@x.com"]"#);
             runtime.shutdown().await.unwrap();
         });
     }

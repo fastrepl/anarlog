@@ -12657,3 +12657,77 @@ fn leaving_a_note_from_the_processing_dialog_saves_its_half_typed_title() {
     assert_eq!(current_route(&app), Route::settings("transcription"));
     assert_eq!(stored_note_title(&app), "Weekly product sync\u{d55c}");
 }
+
+#[test]
+fn changing_a_contact_email_keeps_the_others_while_an_earlier_change_saves() {
+    let app = Harness::start();
+    folder_rows(
+        &app,
+        r#"UPDATE humans SET metadata_json = '{"additionalEmails":["a@x.example","b@x.example","c@x.example"]}' WHERE id = 'h-maya'"#,
+    );
+    app.open(Route::Human("h-maya".into()));
+    let row = |tree: &crate::tree::Tree, email: &str| {
+        let inputs = tree.root().items(Role::TextInput);
+        let input = inputs.iter().find(|input| input.value() == Some(email))?;
+        let field = center(input.raw().bounds().unwrap());
+        tree.root()
+            .items(Role::Button)
+            .iter()
+            .filter(|button| button.label() == "Remove email")
+            .map(|button| center(button.raw().bounds().unwrap()))
+            .find(|remove| (remove.y - field.y).abs() < gpui::px(20.))
+            .map(|remove| (field, remove))
+    };
+    let shown = |email: &str| app.until(email, |tree| row(tree, email));
+    let stored = || {
+        folder_rows(
+            &app,
+            "SELECT json_extract(metadata_json, '$.additionalEmails') AS emails FROM humans WHERE id = 'h-maya'",
+        )[0]["emails"]
+            .clone()
+    };
+
+    let down = |position| {
+        app.pointer([gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+            button: gpui::MouseButton::Left,
+            position,
+            click_count: 1,
+            ..Default::default()
+        })])
+    };
+    let up = |position| {
+        app.pointer([gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+            button: gpui::MouseButton::Left,
+            position,
+            click_count: 1,
+            ..Default::default()
+        })])
+    };
+
+    let (_, remove_b) = shown("b@x.example");
+    app.click(shown("a@x.example").0);
+    app.key_press("end");
+    app.key_press("shift-home");
+    app.key_press("backspace");
+    down(remove_b);
+    app.until("the rows to move up", |tree| {
+        (row(tree, "c@x.example")?.1.y < remove_b.y + gpui::px(5.)).then_some(())
+    });
+    up(remove_b);
+    assert_eq!(stored(), r#"["b@x.example","c@x.example"]"#);
+
+    let (release, held) = futures::channel::oneshot::channel::<()>();
+    let waiting = app.runtime.submit(move |_| async move {
+        let _ = held.await;
+        Ok(())
+    });
+    app.press(app.tree().find(Role::Button, "Add email").id);
+    app.keys(&["n", "@", "x", ".", "e", "x"]);
+    let (_, remove_b) = shown("b@x.example");
+    down(remove_b);
+    up(remove_b);
+    release.send(()).unwrap();
+    futures::executor::block_on(waiting.unwrap().receive()).unwrap();
+    assert_eq!(stored(), r#"["c@x.example","n@x.ex"]"#);
+    shown("n@x.ex");
+}

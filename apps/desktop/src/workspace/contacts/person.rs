@@ -7,7 +7,7 @@ use super::{
     Contacts, ContactsEvent, Dismissal, Page, avatar,
     data::{Human, RelatedNote, note_date, visible_notes},
     dropdown, focus_input, icon_button, menu_trigger,
-    ops::{Field, Kind, Write},
+    ops::{Field, Kind, Write, edit_additional_emails},
     radio_item, red, related_note_label, text_sm, text_xs,
 };
 use crate::ui::a11y::Accessible;
@@ -181,13 +181,6 @@ impl PersonPage {
             )
             .collect();
     }
-
-    fn committed_emails(&self) -> Vec<String> {
-        self.emails
-            .iter()
-            .map(|row| row.committed.to_string())
-            .collect()
-    }
 }
 
 fn stored(human: &Human, field: Field) -> &SharedString {
@@ -246,15 +239,22 @@ impl Contacts {
             .is_some_and(|row| row.input.entity_id() == input)
         {
             let row = page.new_email.take().unwrap();
-            let value = row.input.read(cx).buffer.text.trim().to_owned();
-            if !value.is_empty() {
-                let mut emails = page.committed_emails();
-                emails.push(value.clone());
+            let email = row.input.read(cx).buffer.text.trim().to_owned();
+            if !email.is_empty() {
+                row.input
+                    .update(cx, |input, cx| input.set_text(email.clone(), cx));
                 page.emails.push(EmailRow {
-                    committed: value.into(),
+                    committed: email.clone().into(),
                     ..row
                 });
-                self.write(Write::AdditionalEmails { id, emails }, cx);
+                self.write(
+                    Write::AdditionalEmail {
+                        id,
+                        previous: None,
+                        email,
+                    },
+                    cx,
+                );
             }
             cx.notify();
             return;
@@ -266,37 +266,70 @@ impl Contacts {
         else {
             return;
         };
-        let value = page.emails[index]
+        let email = page.emails[index]
             .input
             .read(cx)
             .buffer
             .text
             .trim()
             .to_owned();
-        if page.emails[index].committed == value {
+        if page.emails[index].committed == email {
             return;
         }
-        if value.is_empty() {
-            page.emails.remove(index);
+        let previous = if email.is_empty() {
+            page.emails.remove(index).committed
         } else {
-            page.emails[index].committed = value.into();
-        }
-        let emails = page.committed_emails();
-        self.write(Write::AdditionalEmails { id, emails }, cx);
+            let row = &mut page.emails[index];
+            row.input
+                .update(cx, |input, cx| input.set_text(email.clone(), cx));
+            std::mem::replace(&mut row.committed, email.clone().into())
+        };
+        self.write(
+            Write::AdditionalEmail {
+                id,
+                previous: Some(previous.to_string()),
+                email,
+            },
+            cx,
+        );
         cx.notify();
     }
 
-    fn remove_email(&mut self, index: usize, cx: &mut Context<Self>) {
+    fn remove_email(&mut self, input: EntityId, cx: &mut Context<Self>) {
         let Some(page) = self.person_page() else {
             return;
         };
-        if index >= page.emails.len() {
+        let Some(index) = page
+            .emails
+            .iter()
+            .position(|row| row.input.entity_id() == input)
+        else {
             return;
-        }
-        page.emails.remove(index);
-        let (id, emails) = (page.id.to_string(), page.committed_emails());
-        self.write(Write::AdditionalEmails { id, emails }, cx);
+        };
+        let write = Write::AdditionalEmail {
+            id: page.id.to_string(),
+            previous: Some(page.emails.remove(index).committed.to_string()),
+            email: String::new(),
+        };
+        self.write(write, cx);
         cx.notify();
+    }
+
+    pub(super) fn show_saved_email(&mut self, id: &str, previous: Option<&str>, email: &str) {
+        if let Some(human) = std::sync::Arc::make_mut(&mut self.data)
+            .humans
+            .iter_mut()
+            .find(|human| human.id == id)
+        {
+            let emails = human
+                .additional_emails
+                .iter()
+                .map(ToString::to_string)
+                .collect();
+            if let Ok(emails) = edit_additional_emails(&human.email, emails, previous, email) {
+                human.additional_emails = emails.into_iter().map(Into::into).collect();
+            }
+        }
     }
 
     fn add_email(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -557,7 +590,8 @@ impl Contacts {
                     .child(self.company(&human, colors, cx)),
             )
             .child(single(Field::Email, "Email"))
-            .children(page.emails.iter().enumerate().map(|(index, row)| {
+            .children(page.emails.iter().map(|row| {
+                let input = row.input.entity_id();
                 field_row(None, colors).child(
                     div()
                         .flex_1()
@@ -568,7 +602,7 @@ impl Contacts {
                         .child(input_box(row.input.clone()).min_w_0())
                         .child(
                             icon_button(
-                                SharedString::from(format!("remove-email-{index}")),
+                                SharedString::from(format!("remove-email-{input}")),
                                 "chat/XIcon.svg",
                                 14.,
                                 colors,
@@ -577,7 +611,7 @@ impl Contacts {
                             .a11y_language(remove_email.locale)
                             .size(px(24.))
                             .on_click(
-                                cx.listener(move |this, _, _, cx| this.remove_email(index, cx)),
+                                cx.listener(move |this, _, _, cx| this.remove_email(input, cx)),
                             ),
                         ),
                 )
