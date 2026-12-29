@@ -64,7 +64,7 @@ pub fn carry_manual_names(
                 lose(&mut unmatched, &assignments[owner].human_id);
             }
         }
-        if aligned.contains(&true) {
+        if aligned.contains(&true) && (after_the_others || !fits_later(&previous, &next, &heard)) {
             turns.extend(old_turns(&previous, &owners, names.len()));
             old.extend(old_words(previous, &owners, names.len()));
         }
@@ -560,6 +560,43 @@ fn same_audio<'a>(
         }
     }
     total > 0 && agreed as f64 >= total as f64 * MIN_TEXT_AGREEMENT_RATIO
+}
+
+fn fits_later(previous: &[Speech<'_>], next: &[Speech<'_>], heard: &Timeline) -> bool {
+    let spoken = || previous.iter().filter(|word| word.usable);
+    let end = spoken().fold(0.0, |end: f64, word| end.max(word.end));
+    let mut later: HashMap<&str, Vec<&Speech<'_>>> = HashMap::new();
+    for word in next.iter().filter(|word| word.timed && word.start >= end) {
+        later.entry(&word.text).or_default().push(word);
+    }
+    let mut here = 0;
+    let mut there: HashMap<i64, (usize, usize)> = HashMap::new();
+    for (index, word) in spoken().enumerate() {
+        let length = word.text.chars().count();
+        let again =
+            |other: &Speech<'_>| other.text == word.text && compatible(word.channel, other.channel);
+        if heard
+            .over(word.start - TEXT_WINDOW_MS, word.end + TEXT_WINDOW_MS)
+            .any(|(at, _)| again(&next[at]))
+        {
+            here += length;
+        }
+        for other in later.get(word.text.as_str()).into_iter().flatten() {
+            let shift = other.start - word.start;
+            if shift < end || !again(other) {
+                continue;
+            }
+            let place = (shift / TEXT_WINDOW_MS) as i64;
+            for place in [place, place + 1] {
+                let (last, agreed) = there.entry(place).or_insert((usize::MAX, 0));
+                if *last != index {
+                    *last = index;
+                    *agreed += length;
+                }
+            }
+        }
+    }
+    there.values().any(|(_, agreed)| *agreed >= here)
 }
 
 fn in_channel_order<'a>(words: &'a [Speech<'_>]) -> Vec<(usize, &'a Speech<'a>)> {
@@ -1680,6 +1717,24 @@ mod tests {
         let first = transcript("o", &[hello]);
         let (shown, unmatched, _) = carry(&[first, second], &transcript("n", &next));
         assert_eq!(shown, "- - - -");
+        assert_eq!(unmatched, ["ana"]);
+    }
+
+    #[test]
+    fn a_resumed_part_heard_later_leaves_the_first_part_its_names() {
+        let hello = ("hello", 0, 400, REMOTE, Some(0));
+        let again = ("hello", 60_000, 60_400, REMOTE, Some(0));
+        let ana = || voice("ana", REMOTE, Some(0));
+        let first = || named(transcript("o", &[hello]), &[ana()]);
+        let second = named(transcript("p", &[hello]), &[ana()]);
+        let (shown, unmatched, _) = carry(&[first(), second], &transcript("n", &[hello, again]));
+        assert_eq!(shown, "ana -");
+        assert_eq!(unmatched, ["ana"]);
+
+        let resumed = [hello, ("back", 700, 1_200, REMOTE, Some(0))];
+        let second = transcript("p", &resumed);
+        let (shown, unmatched, _) = carry(&[first(), second], &transcript("n", &resumed));
+        assert_eq!(shown, "- -");
         assert_eq!(unmatched, ["ana"]);
     }
 }
