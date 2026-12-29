@@ -1503,7 +1503,12 @@ impl CalendarView {
                 {
                     break;
                 }
-                if queue_full && runtime.queue_space().await.is_ok() {
+                if queue_full
+                    && matches!(
+                        cancel.run_until_cancelled(runtime.queue_space()).await,
+                        Some(Ok(()))
+                    )
+                {
                     continue;
                 }
                 match select(
@@ -3663,6 +3668,47 @@ pub(in crate::workspace) mod tests {
         assert_eq!(run_queued(cx.executor(), &runtime), 2);
         assert!(view.read_with(cx, |view, _| view.message.contains("watch failed")));
         drop(watches);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn leaving_the_calendar_while_the_queue_is_full_frees_its_watch(cx: &mut gpui::TestAppContext) {
+        use crate::test_support::{block_queue, run_queued, wait_until};
+
+        let (_directory, runtime) = library(cx);
+        let sync = cx.new(|_| super::super::calendar_accounts::CalendarSync::new());
+        let view = cx.new(|cx| CalendarView::new(runtime.clone(), sync, cx));
+        view.update(cx, |view, cx| view.activate(cx));
+        run_queued(cx.executor(), &runtime);
+        let take_watch = || {
+            let reply = runtime.watch_query("SELECT 1".into(), vec![]).ok()?;
+            futures::executor::block_on(reply.receive()).ok()
+        };
+        let watches = std::iter::from_fn(take_watch).collect::<Vec<_>>();
+
+        let release = block_queue(&runtime, "SELECT 1".into(), true);
+        let mut ahead = runtime.queue_space().boxed();
+        assert!(ahead.as_mut().now_or_never().is_none());
+        let change = runtime.service(|services| async move {
+            services
+                .executor
+                .execute(
+                    "INSERT INTO events(id,title) VALUES('one','First')".into(),
+                    vec![],
+                )
+                .await
+                .map_err(failure)
+        });
+        futures::executor::block_on(change.unwrap().receive()).unwrap();
+        wait_until(cx.executor(), "the refused change", || {
+            view.read_with(cx, |view, _| view.message.contains("queue is full"))
+        });
+        view.update(cx, |view, _| view.suspend());
+        release();
+        wait_until(cx.executor(), "the calendar's watch to be free", || {
+            take_watch().is_some()
+        });
+        drop((ahead, watches));
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
