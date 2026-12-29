@@ -9426,6 +9426,16 @@ msgstr "Integráció frissítve."
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "A megszakadt felvétel helyreállítása nem sikerült: {error}"
 
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux Secret Service is unavailable. Start your desktop keyring service, then try again."
+msgstr "A Linux Secret Service nem érhető el. Indítsa el az asztali környezet kulcstár-szolgáltatását, majd próbálja újra."
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux couldn't access Secret Service. Unlock your login keyring, then try again."
+msgstr "A Linux nem tudott hozzáférni a Secret Service szolgáltatáshoz. Oldja fel a bejelentkezési kulcstárat, majd próbálja újra."
+
 #: src/i18n.rs
 msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
 msgstr "Az Anarlog nem tudta befejezni a megszakadt felvételek keresését. A következő megnyitáskor újra ellenőrzi."

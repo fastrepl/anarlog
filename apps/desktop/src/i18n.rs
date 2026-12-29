@@ -599,6 +599,10 @@ const MESSAGE_TEMPLATES: &[&str] = &[
     "{provider} transcription timed out after {seconds} seconds.",
     "Local transcription supports at most {max} audio channels; the recording declares {count}.",
     desktop_runtime::PROFILE_IN_USE,
+    #[cfg(target_os = "linux")]
+    anlg_desktop_identity::secure_store::LINUX_SECRET_SERVICE_ACCESS_ERROR,
+    #[cfg(target_os = "linux")]
+    anlg_desktop_identity::secure_store::LINUX_SECRET_SERVICE_UNAVAILABLE_ERROR,
     desktop_antigravity::REMOVE_FAILED,
     desktop_antigravity::MODEL_LIST_SAVE_FAILED,
     desktop_antigravity::SIGN_IN_UNFINISHED,

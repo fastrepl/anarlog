@@ -7836,6 +7836,16 @@ msgstr "Intégration actualisée."
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "Échec de la récupération de l'enregistrement interrompu : {error}"
 
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux Secret Service is unavailable. Start your desktop keyring service, then try again."
+msgstr "Linux Secret Service est indisponible. Démarrez le service de trousseau de votre bureau, puis réessayez."
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux couldn't access Secret Service. Unlock your login keyring, then try again."
+msgstr "Linux n'a pas pu accéder à Secret Service. Déverrouillez votre trousseau de session, puis réessayez."
+
 #: src/i18n.rs
 msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
 msgstr "Anarlog n'a pas pu terminer la recherche d'enregistrements interrompus. Il vérifiera de nouveau à sa prochaine ouverture."

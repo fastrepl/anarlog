@@ -9500,6 +9500,16 @@ msgstr "Интеграција је освежена."
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "Опоравак прекинутог снимања није успео: {error}"
 
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux Secret Service is unavailable. Start your desktop keyring service, then try again."
+msgstr "Linux Secret Service није доступан. Покрените услугу привеска кључева на радној површини, па покушајте поново."
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux couldn't access Secret Service. Unlock your login keyring, then try again."
+msgstr "Linux није успео да приступи услузи Secret Service. Откључајте привезак кључева за пријаву, па покушајте поново."
+
 #: src/i18n.rs
 msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
 msgstr "Anarlog није успео да доврши проверу прекинутих снимања. Провериће поново када га следећи пут отворите."

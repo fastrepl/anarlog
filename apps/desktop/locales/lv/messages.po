@@ -9458,6 +9458,16 @@ msgstr "Integrācija ir atsvaidzināta."
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "Pārtrauktā ieraksta atkopšana neizdevās: {error}"
 
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux Secret Service is unavailable. Start your desktop keyring service, then try again."
+msgstr "Linux Secret Service nav pieejams. Palaidiet darbvirsmas atslēgu saišķa pakalpojumu un mēģiniet vēlreiz."
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux couldn't access Secret Service. Unlock your login keyring, then try again."
+msgstr "Linux nevarēja piekļūt Secret Service. Atbloķējiet pieteikšanās atslēgu saišķi un mēģiniet vēlreiz."
+
 #: src/i18n.rs
 msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
 msgstr "Anarlog neizdevās pabeigt pārtraukto ierakstu pārbaudi. Tā tiks veikta vēlreiz nākamajā atvēršanas reizē."

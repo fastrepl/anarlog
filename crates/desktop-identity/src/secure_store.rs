@@ -5,10 +5,10 @@ const SECURE_STORE_SUFFIX: &str = "secure-store";
 #[cfg(target_os = "macos")]
 const MACOS_KEYCHAIN_ACCESS_ERROR_PREFIX: &str = "macOS couldn't access your login Keychain.";
 #[cfg(target_os = "linux")]
-const LINUX_SECRET_SERVICE_ACCESS_ERROR: &str =
+pub const LINUX_SECRET_SERVICE_ACCESS_ERROR: &str =
     "Linux couldn't access Secret Service. Unlock your login keyring, then try again.";
 #[cfg(target_os = "linux")]
-const LINUX_SECRET_SERVICE_UNAVAILABLE_ERROR: &str =
+pub const LINUX_SECRET_SERVICE_UNAVAILABLE_ERROR: &str =
     "Linux Secret Service is unavailable. Start your desktop keyring service, then try again.";
 
 #[cfg(target_os = "macos")]

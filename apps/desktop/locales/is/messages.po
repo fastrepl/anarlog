@@ -8714,6 +8714,16 @@ msgstr "OpenRouter-lykill var vistaður undir Gervigreind í millitíðinni og �
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "Ekki tókst að endurheimta upptöku sem rofnaði: {error}"
 
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux Secret Service is unavailable. Start your desktop keyring service, then try again."
+msgstr "Linux Secret Service er ekki tiltækt. Ræstu lyklakippuþjónustu skjáborðsins og reyndu svo aftur."
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux couldn't access Secret Service. Unlock your login keyring, then try again."
+msgstr "Linux fékk ekki aðgang að Secret Service. Taktu innskráningarlyklakippuna úr lás og reyndu svo aftur."
+
 #: src/i18n.rs
 msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
 msgstr "Anarlog gat ekki lokið við að athuga hvort til séu upptökur sem rofnuðu. Það athugar aftur næst þegar þú opnar það."

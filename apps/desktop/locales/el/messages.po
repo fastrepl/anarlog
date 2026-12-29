@@ -6666,6 +6666,16 @@ msgstr "Η ενσωμάτωση ανανεώθηκε."
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "Αποτυχία ανάκτησης της διακοπείσας εγγραφής: {error}"
 
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux Secret Service is unavailable. Start your desktop keyring service, then try again."
+msgstr "Το Linux Secret Service δεν είναι διαθέσιμο. Ξεκινήστε την υπηρεσία κλειδοθήκης της επιφάνειας εργασίας σας και δοκιμάστε ξανά."
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux couldn't access Secret Service. Unlock your login keyring, then try again."
+msgstr "Το Linux δεν μπόρεσε να αποκτήσει πρόσβαση στο Secret Service. Ξεκλειδώστε την κλειδοθήκη σύνδεσής σας και δοκιμάστε ξανά."
+
 #: src/i18n.rs
 msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
 msgstr "Το Anarlog δεν μπόρεσε να ολοκληρώσει τον έλεγχο για διακοπείσες εγγραφές. Θα ελέγξει ξανά την επόμενη φορά που θα το ανοίξετε."

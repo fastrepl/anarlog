@@ -5096,6 +5096,16 @@ msgstr "W międzyczasie w sekcji Modele AI zapisano klucz OpenRouter, więc nicz
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "Nie udało się odzyskać przerwanego nagrania: {error}"
 
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux Secret Service is unavailable. Start your desktop keyring service, then try again."
+msgstr "Usługa Linux Secret Service jest niedostępna. Uruchom usługę pęku kluczy swojego pulpitu i spróbuj ponownie."
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux couldn't access Secret Service. Unlock your login keyring, then try again."
+msgstr "Linux nie mógł uzyskać dostępu do Secret Service. Odblokuj pęk kluczy logowania i spróbuj ponownie."
+
 #: src/i18n.rs
 msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
 msgstr "Anarlog nie zdołał dokończyć sprawdzania, czy są przerwane nagrania. Sprawdzi ponownie przy następnym otwarciu."

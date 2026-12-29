@@ -9036,6 +9036,16 @@ msgstr "En OpenRouter-nyckel sparades under tiden i Intelligens, så inget ändr
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "Det gick inte att återställa den avbrutna inspelningen: {error}"
 
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux Secret Service is unavailable. Start your desktop keyring service, then try again."
+msgstr "Linux Secret Service är inte tillgänglig. Starta skrivbordets nyckelringstjänst och försök igen."
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux couldn't access Secret Service. Unlock your login keyring, then try again."
+msgstr "Linux kunde inte komma åt Secret Service. Lås upp din nyckelring för inloggning och försök igen."
+
 #: src/i18n.rs
 msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
 msgstr "Anarlog kunde inte slutföra sökningen efter avbrutna inspelningar. Appen söker igen nästa gång du öppnar den."

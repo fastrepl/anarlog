@@ -7265,6 +7265,23 @@ mod tests {
                         "{raw}"
                     );
                 }
+                #[cfg(target_os = "linux")]
+                for error in [
+                    keyring::Error::PlatformFailure("synthetic".into()),
+                    keyring::Error::NoStorageAccess("synthetic".into()),
+                ] {
+                    let raw = anlg_desktop_identity::secure_store::error_message(error);
+                    let (reason, resolved) = i18n::message_resolved(&raw, cx);
+                    assert_eq!(resolved, locale, "{raw}");
+                    assert_eq!(
+                        i18n::recording_retry_error(&failed(&raw), cx).0,
+                        i18n::tf_for(
+                            locale,
+                            "Interrupted recording recovery failed: {error}",
+                            &[("error", &reason)],
+                        )
+                    );
+                }
             });
             close(fixture, cx);
         }

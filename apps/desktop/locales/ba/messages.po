@@ -9951,6 +9951,16 @@ msgstr "Интеграция яңыртылды."
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "Өҙөлгән яҙҙырыуҙы тергеҙеп булманы: {error}"
 
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux Secret Service is unavailable. Start your desktop keyring service, then try again."
+msgstr "Linux Secret Service эшләмәй. Эш өҫтәленең асҡыстар һаҡлағысы хеҙмәтен эшләтеп ебәрегеҙ ҙә тағы бер тапҡыр тырышып ҡарағыҙ."
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux couldn't access Secret Service. Unlock your login keyring, then try again."
+msgstr "Linux Secret Service хеҙмәтенә инә алманы. Инеү асҡыстары һаҡлағысының йоҙағын асығыҙ ҙа тағы бер тапҡыр тырышып ҡарағыҙ."
+
 #: src/i18n.rs
 msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
 msgstr "Anarlog өҙөлгән яҙҙырыуҙар бармы икәнен тикшереп бөтә алманы. Киләһе асҡанда ҡабат тикшерәсәк."

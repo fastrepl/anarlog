@@ -9616,6 +9616,16 @@ msgstr "Mentrestant, Intel·ligència ha desat una clau d'OpenRouter i, per tant
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "No s'ha pogut recuperar la gravació interrompuda: {error}"
 
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux Secret Service is unavailable. Start your desktop keyring service, then try again."
+msgstr "Linux Secret Service no està disponible. Inicia el servei de clauer de l'escriptori i torna-ho a provar."
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux couldn't access Secret Service. Unlock your login keyring, then try again."
+msgstr "Linux no ha pogut accedir a Secret Service. Desbloca el clauer d'inici de sessió i torna-ho a provar."
+
 #: src/i18n.rs
 msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
 msgstr "L'Anarlog no ha pogut acabar de comprovar si hi ha gravacions interrompudes. Ho tornarà a comprovar la pròxima vegada que l'obris."

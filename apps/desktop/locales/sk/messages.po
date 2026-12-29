@@ -8584,6 +8584,16 @@ msgstr "V Jazykových modeloch sa medzitým uložil kľúč OpenRouter, takže s
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "Obnovenie prerušenej nahrávky zlyhalo: {error}"
 
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux Secret Service is unavailable. Start your desktop keyring service, then try again."
+msgstr "Služba Linux Secret Service nie je dostupná. Spustite službu úložiska kľúčov svojho desktopového prostredia a skúste to znova."
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux couldn't access Secret Service. Unlock your login keyring, then try again."
+msgstr "Linux nemá prístup k službe Secret Service. Odomknite prihlasovacie úložisko kľúčov a skúste to znova."
+
 #: src/i18n.rs
 msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
 msgstr "Anarlogu sa nepodarilo dokončiť kontrolu prerušených nahrávok. Skontroluje ich znova pri ďalšom otvorení."

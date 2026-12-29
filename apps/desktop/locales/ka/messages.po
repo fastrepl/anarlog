@@ -8749,6 +8749,16 @@ msgstr "ამასობაში „ინტელექტში“ OpenRou
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "შეწყვეტილი ჩანაწერის აღდგენა ვერ მოხერხდა: {error}"
 
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux Secret Service is unavailable. Start your desktop keyring service, then try again."
+msgstr "Linux Secret Service მიუწვდომელია. გაუშვით სამუშაო მაგიდის გასაღებების საცავის სერვისი და სცადეთ ხელახლა."
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux couldn't access Secret Service. Unlock your login keyring, then try again."
+msgstr "Linux-მა ვერ მიიღო წვდომა Secret Service-ზე. განბლოკეთ შესვლის გასაღებების საცავი და სცადეთ ხელახლა."
+
 #: src/i18n.rs
 msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
 msgstr "Anarlog-მა ვერ დაასრულა შეწყვეტილი ჩანაწერების შემოწმება. ის ხელახლა შეამოწმებს შემდეგ გახსნაზე."

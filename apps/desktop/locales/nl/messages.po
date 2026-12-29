@@ -9466,6 +9466,16 @@ msgstr "Integratie vernieuwd."
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "Onderbroken opname herstellen is mislukt: {error}"
 
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux Secret Service is unavailable. Start your desktop keyring service, then try again."
+msgstr "Linux Secret Service is niet beschikbaar. Start de sleutelopslagservice van je desktop en probeer het dan opnieuw."
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux couldn't access Secret Service. Unlock your login keyring, then try again."
+msgstr "Linux had geen toegang tot Secret Service. Ontgrendel je sleutelopslag voor aanmelding en probeer het dan opnieuw."
+
 #: src/i18n.rs
 msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
 msgstr "Anarlog kon de controle op onderbroken opnamen niet afronden. Er wordt opnieuw gecontroleerd wanneer je het de volgende keer opent."

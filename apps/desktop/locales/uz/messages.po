@@ -8597,6 +8597,16 @@ msgstr "Shu orada Intellekt OpenRouter kalitini saqladi, shuning uchun hech nars
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "Uzilib qolgan yozuvni tiklab bo'lmadi: {error}"
 
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux Secret Service is unavailable. Start your desktop keyring service, then try again."
+msgstr "Linux Secret Service mavjud emas. Ish stolingizning kalitlar ombori xizmatini ishga tushirib, qayta urinib ko'ring."
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux couldn't access Secret Service. Unlock your login keyring, then try again."
+msgstr "Linux Secret Service xizmatiga kira olmadi. Kirish kalitlar omborining qulfini ochib, qayta urinib ko'ring."
+
 #: src/i18n.rs
 msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
 msgstr "Anarlog uzilib qolgan yozuvlar bor-yo'qligini oxirigacha tekshira olmadi. Keyingi safar ochganingizda qayta tekshiradi."

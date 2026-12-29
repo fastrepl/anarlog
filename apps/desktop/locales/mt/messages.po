@@ -8749,6 +8749,16 @@ msgstr "Sadanittant l-Intelliġenza ssejvjat ċavetta OpenRouter, għalhekk ma n
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "L-irkupru tar-reġistrazzjoni interrotta falla: {error}"
 
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux Secret Service is unavailable. Start your desktop keyring service, then try again."
+msgstr "Linux Secret Service mhux disponibbli. Ibda s-servizz tal-keyring tad-desktop tiegħek, imbagħad erġa' pprova."
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux couldn't access Secret Service. Unlock your login keyring, then try again."
+msgstr "Linux ma setax jaċċessa Secret Service. Iftaħ il-keyring tal-login tiegħek, imbagħad erġa' pprova."
+
 #: src/i18n.rs
 msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
 msgstr "Anarlog ma setax jispiċċa jiċċekkja jekk hemmx reġistrazzjonijiet interrotti. Jerġa' jiċċekkja meta terġa' tiftħu."

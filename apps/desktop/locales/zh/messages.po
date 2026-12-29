@@ -9048,6 +9048,16 @@ msgstr "集成已刷新。"
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "恢复中断的录音失败：{error}"
 
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux Secret Service is unavailable. Start your desktop keyring service, then try again."
+msgstr "Linux Secret Service 不可用。请启动桌面的钥匙串服务，然后重试。"
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux couldn't access Secret Service. Unlock your login keyring, then try again."
+msgstr "Linux 无法访问 Secret Service。请解锁登录钥匙串，然后重试。"
+
 #: src/i18n.rs
 msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
 msgstr "Anarlog 未能完成对中断录音的检查。下次打开时会再次检查。"

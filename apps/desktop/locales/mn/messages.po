@@ -8757,6 +8757,16 @@ msgstr "Энэ хооронд Хиймэл оюун хэсэг OpenRouter түл
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "Тасалдсан бичлэгийг сэргээж чадсангүй: {error}"
 
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux Secret Service is unavailable. Start your desktop keyring service, then try again."
+msgstr "Linux Secret Service ашиглах боломжгүй байна. Ширээний орчныхоо түлхүүрийн сангийн үйлчилгээг эхлүүлээд дахин оролдоно уу."
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux couldn't access Secret Service. Unlock your login keyring, then try again."
+msgstr "Linux Secret Service-д хандаж чадсангүй. Нэвтрэх түлхүүрийн сангийнхаа түгжээг тайлаад дахин оролдоно уу."
+
 #: src/i18n.rs
 msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
 msgstr "Anarlog тасалдсан бичлэг байгаа эсэхийг шалгаж дуусгаж чадсангүй. Дараагийн удаа нээхэд дахин шалгана."

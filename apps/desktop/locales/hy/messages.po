@@ -8749,6 +8749,16 @@ msgstr "Այդ ընթացքում «Բանականություն» բաժնու�
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "Ընդհատված ձայնագրության վերականգնումը ձախողվեց՝ {error}"
 
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux Secret Service is unavailable. Start your desktop keyring service, then try again."
+msgstr "Linux Secret Service-ը հասանելի չէ։ Գործարկեք աշխատասեղանի բանալիների պահոցի ծառայությունը և նորից փորձեք։"
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux couldn't access Secret Service. Unlock your login keyring, then try again."
+msgstr "Linux-ը չկարողացավ մուտք գործել Secret Service։ Ապակողպեք մուտքի բանալիների պահոցը և նորից փորձեք։"
+
 #: src/i18n.rs
 msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
 msgstr "Anarlog-ը չկարողացավ ավարտել ընդհատված ձայնագրությունների ստուգումը։ Այն նորից կստուգի, երբ հաջորդ անգամ բացեք այն։"
