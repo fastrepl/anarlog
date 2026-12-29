@@ -3730,6 +3730,56 @@ fn a_click_on_a_stacked_toast_does_not_open_the_note_beneath() {
 }
 
 #[test]
+fn a_notice_behind_a_newer_one_is_not_announced_again() {
+    use desktop_gpui::application::toasts::{self, Toast};
+
+    let app = Harness::start();
+    app.until("the startup notice", |tree| {
+        tree.try_find(Role::Status, "Transcription provider needed")
+            .map(|_| ())
+    });
+    let show = |names: &[&'static str]| {
+        app.app.update(|cx| {
+            toasts::dismiss("missing-stt", cx);
+            for name in names {
+                toasts::show(Toast::error(*name).id(*name).sticky(), cx);
+            }
+        })
+    };
+    let hide = |name: &str| {
+        app.app.update(|cx| toasts::dismiss(name, cx));
+        app.until("the dismissed notice", |tree| {
+            tree.try_find(Role::Alert, name).is_none().then_some(())
+        });
+    };
+    let shown = |name: &str| app.until(name, |tree| Some(tree.try_find(Role::Alert, name)?.id));
+
+    show(&["Older"]);
+    let older = shown("Older");
+    let focus = app.tree().focus;
+    show(&["Newer"]);
+    shown("Newer");
+    assert_eq!(shown("Older"), older, "behind the newer notice");
+    let newer = app.tree().find(Role::Alert, "Newer").raw().bounds();
+    app.hover(center(newer.unwrap()));
+    assert_eq!(shown("Older"), older, "beside the newer notice");
+    hide("Newer");
+    assert_eq!(shown("Older"), older, "in front again");
+    assert_eq!(app.tree().focus, focus);
+    hide("Older");
+
+    app.hover(gpui::point(gpui::px(1.), gpui::px(1.)));
+    show(&["Never in front", "In front"]);
+    let behind = shown("Never in front");
+    hide("In front");
+    assert_ne!(
+        shown("Never in front"),
+        behind,
+        "its buttons are offered for the first time"
+    );
+}
+
+#[test]
 fn toasts_rest_near_the_bottom_edge_without_getting_in_the_way_of_chat() {
     use desktop_gpui::{
         application::toasts::{self, Toast},
@@ -11319,6 +11369,81 @@ fn korean_localization_smoke_updates_settings_ui_menus_and_accesskit_language() 
         tree.find(Role::Switch, "Start Anarlog at login")
             .effective_language(),
         Some("en")
+    );
+}
+
+#[test]
+fn the_display_language_can_be_chosen_with_the_keyboard_alone() {
+    use desktop_gpui::i18n;
+
+    let app = Harness::start();
+    pin_language(&app, "en");
+    app.open(Route::Settings("app".into()));
+    let locale = || app.app.update(|cx| i18n::current_locale(cx));
+    let select = || {
+        app.tree()
+            .find(Role::Group, i18n::t_static(locale(), "Language"))
+            .items(Role::ComboBox)[0]
+            .id
+    };
+    let options = || app.tree().root().items(Role::ListBoxOption).len();
+    let closed_on_selector = || {
+        assert_eq!(options(), 0);
+        assert_eq!(app.tree().focus, select(), "{}", app.tree().outline());
+    };
+    app.focus(select());
+
+    app.key_press("enter");
+    app.keys(&["k", "o", "r"]);
+    app.key_press("enter");
+    assert_eq!(locale(), "en", "nothing is highlighted yet");
+    app.key_press("down");
+    app.tree().find(Role::Status, "Korean");
+    app.compose(Some("\u{314e}"));
+    for key in ["down", "enter", "tab"] {
+        app.key_press(key);
+    }
+    assert_eq!(app.tree().root().items(Role::ListBox).len(), 1);
+    assert_eq!(locale(), "en", "the keys belong to the composition");
+    app.compose(None);
+    app.keys(&["backspace", "down", "x"]);
+    app.key_press("down");
+    app.key_press("enter");
+    app.keys(&["backspace"]);
+    app.key_press("enter");
+    assert_eq!(locale(), "en", "a new search drops the highlight");
+    app.key_press("down");
+    app.key_down("enter", &[false]);
+    assert_eq!(locale(), "ko");
+    app.key_down("enter", &[true, true]);
+    app.key_up("enter");
+    closed_on_selector();
+
+    app.key_press("enter");
+    app.keys(&["f", "r", "e", "n", "c", "h", "down"]);
+    app.key_down("shift-tab", &[false]);
+    app.key_down("shift-tab", &[false, false]);
+    app.key_up("shift-tab");
+    assert_eq!(locale(), "ko");
+    closed_on_selector();
+
+    app.key_press("enter");
+    app.keys(&["down", "down", "up"]);
+    app.key_down("enter", &[false]);
+    app.key_down("enter", &[false, false]);
+    app.key_up("enter");
+    assert_eq!(locale(), "ar", "the first language in the list");
+    closed_on_selector();
+    app.key_press("enter");
+    assert_ne!(options(), 0, "a new press opens the list");
+    app.key_press("down");
+    app.key_press("enter");
+    closed_on_selector();
+    app.key_press("enter");
+    assert_ne!(
+        options(),
+        0,
+        "a quick press is let go before the next frame"
     );
 }
 

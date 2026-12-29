@@ -792,6 +792,7 @@ const ACTION_REASONS: &[&str] = &[
     "Choose an existing folder",
     "Document is read-only",
     "Finish composition before restoring.",
+    "Something was changed or deleted in the meantime. Check it, then try again.",
     "The note changed while restoring. Try again.",
     "The note is still loading.",
     "This note has no folder on this device.",
