@@ -473,6 +473,7 @@ impl EditorModel {
             return Ok(());
         }
         self.replace(range, text)
+            .inspect_err(|_| self.end_erased_composition())
     }
 
     pub fn type_text_at(
@@ -496,7 +497,9 @@ impl EditorModel {
                 typing.revision == self.revision && now.duration_since(typing.at) < TYPING_PAUSE
             });
         self.joining_bytes = joins.then_some(text.len());
-        let result = self.replace(range, text);
+        let result = self
+            .replace(range, text)
+            .inspect_err(|_| self.end_erased_composition());
         self.joining_bytes = None;
         if typed && result.is_ok() {
             self.typing = Some(Typing {
@@ -1410,12 +1413,17 @@ impl EditorModel {
                 bytes: 0,
                 replaced: !replacement.is_empty(),
             });
+        } else if let Some(composition) = &mut self.composition {
+            composition.replaced |= replacement.start < composition.range.start
+                || replacement.end > composition.range.end;
         }
         let start = match self.replace_inner(replacement.clone(), text) {
             Ok(start) => start,
             Err(error) => {
                 if new_composition {
                     self.composition = None;
+                } else {
+                    self.end_erased_composition();
                 }
                 return Err(error);
             }
@@ -1429,14 +1437,15 @@ impl EditorModel {
             anchor: start + selected.start,
             head: start + selected.end,
         };
-        if text.is_empty() {
-            self.end_erased_composition();
-        }
+        self.end_erased_composition();
         Ok(())
     }
 
     fn end_erased_composition(&mut self) {
-        if let Some(composition) = self.composition.take() {
+        if let Some(composition) = self
+            .composition
+            .take_if(|composition| composition.range.is_empty())
+        {
             if composition.replaced {
                 self.push_history(composition.before.clone(), composition.bytes.max(2048));
             }
@@ -1462,6 +1471,7 @@ impl EditorModel {
     }
 
     pub fn commit_composition(&mut self) {
+        self.erased_composition = None;
         if let Some(composition) = self.composition.take() {
             self.push_history(composition.before, composition.bytes.max(2048));
         }

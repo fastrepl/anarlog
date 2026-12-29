@@ -778,10 +778,11 @@ impl EntityInputHandler for EditorPane {
             let Some(model) = &mut self.model else {
                 return;
             };
-            if !model.composing() {
+            let composing = model.composing();
+            model.commit_composition();
+            if !composing {
                 return;
             }
-            model.commit_composition();
             (model.read_only, model.revision, model.document.clone())
         };
         if self.is_remotely_deleted() || self.read_only || model_read_only {

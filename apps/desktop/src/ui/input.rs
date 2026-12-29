@@ -2959,6 +2959,7 @@ mod tests {
         input.update_in(cx, |input, window, cx| {
             input.replace_text_in_range(None, "한", window, cx);
         });
+        assert_eq!(text(cx), "a한");
         cx.simulate_keystrokes("secondary-z");
         assert_eq!(text(cx), "a");
         cx.simulate_keystrokes("secondary-z");
