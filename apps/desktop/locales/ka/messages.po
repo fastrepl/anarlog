@@ -3581,6 +3581,14 @@ msgstr "ფაილი {file} ძალიან დიდია ჩანი�
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "ფაილი {file} ძალიან დიდია ჩანიშვნად გასახსნელად, ამიტომ არაფრის იმპორტი არ მოხდა. დაყავით ის უფრო პატარა ფაილებად და იმპორტი გაიმეორეთ."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "ფაილში {file} სიები ან ციტატები ზედმეტად ღრმად არის ერთმანეთში ჩადგმული ჩანიშვნად გასახსნელად, ამიტომ მისი იმპორტი არ მოხდა. შეამცირეთ ჩადგმის დონეები და იმპორტი გაიმეორეთ."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "ფაილში {file} სიები ან ციტატები ზედმეტად ღრმად არის ერთმანეთში ჩადგმული ჩანიშვნად გასახსნელად, ამიტომ არაფრის იმპორტი არ მოხდა. შეამცირეთ ჩადგმის დონეები და იმპორტი გაიმეორეთ."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "შესაბამისი კონტაქტი ვერ მოიძებნა: {providers}."
@@ -7447,6 +7455,10 @@ msgstr "ჩანიშვნის გადატანა ვერ მოხ
 msgid "Could not open event: {error}"
 msgstr "ღონისძიება ვერ გაიხსნა: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "ღონისძიების ჩანიშვნა საქაღალდეში ვერ მოთავსდა: {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "დანიშნულების გვერდი ვერ გაიხსნა. მიმდინარე ჩანართი უცვლელია."
 
@@ -7613,6 +7625,10 @@ msgstr "თქვენი დისკი სავსეა. გაათა�
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog ვერ იყენებს თავის მონაცემთა საქაღალდეს. შეამოწმეთ საქაღალდის ნებართვები და სცადეთ ხელახლა."
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog ამ ღონისძიებას ვერ კითხულობს. ამის ნაცვლად შექმენით ახალი ჩანიშვნა."
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."

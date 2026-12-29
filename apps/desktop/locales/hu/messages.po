@@ -3589,6 +3589,14 @@ msgstr "Túl nagy fájl, jegyzetként nem nyitható meg: {file}. Nem lett import
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "Túl nagy fájl, jegyzetként nem nyitható meg: {file}. Semmi sem lett importálva. Ossza fel kisebb fájlokra, majd importálja újra."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "Túl mélyen egymásba ágyazott listák vagy idézetek miatt jegyzetként nem nyitható meg: {file}. Nem lett importálva. Csökkentse a beágyazási szintek számát, majd importálja újra."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "Túl mélyen egymásba ágyazott listák vagy idézetek miatt jegyzetként nem nyitható meg: {file}. Semmi sem lett importálva. Csökkentse a beágyazási szintek számát, majd importálja újra."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Nincs egyező kontakt itt: {providers}."
@@ -9191,6 +9199,10 @@ msgstr "Nem sikerült áthelyezni a jegyzetet: {error}"
 msgid "Could not open event: {error}"
 msgstr "Nem sikerült megnyitni az eseményt: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Nem sikerült mappába helyezni az esemény jegyzetét: {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Nem sikerült megnyitni a célt. A jelenlegi lap nem változott."
 
@@ -9253,6 +9265,10 @@ msgstr "A lemez megtelt. Szabadítson fel helyet, majd próbálja újra."
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Az Anarlog nem tudja használni az adatmappáját. Ellenőrizze a mappa engedélyeit, majd próbálja újra."
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Az Anarlog nem tudja beolvasni ezt az eseményt. Hozzon létre helyette új jegyzetet."
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."

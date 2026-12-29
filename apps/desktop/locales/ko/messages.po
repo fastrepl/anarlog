@@ -3619,6 +3619,14 @@ msgstr "{file} 파일은 노트로 열기에 너무 커서 가져오지 않았�
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "{file} 파일은 노트로 열기에 너무 커서 아무것도 가져오지 않았어요. 더 작은 파일로 나눈 뒤 다시 가져와 주세요."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "{file} 파일은 목록이나 인용이 너무 깊게 중첩되어 노트로 열 수 없어서 가져오지 않았어요. 중첩 단계를 줄인 뒤 다시 가져와 주세요."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "{file} 파일은 목록이나 인용이 너무 깊게 중첩되어 노트로 열 수 없어서 아무것도 가져오지 않았어요. 중첩 단계를 줄인 뒤 다시 가져와 주세요."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "{providers}에서 일치하는 연락처를 찾지 못했어요."
@@ -7409,6 +7417,10 @@ msgstr "노트를 이동하지 못했어요: {error}"
 msgid "Could not open event: {error}"
 msgstr "일정을 열지 못했어요: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "일정 노트를 폴더에 정리하지 못했어요: {error}"
+
 #: src/workspace/shell.rs
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "이동할 위치를 열지 못했어요. 현재 탭은 그대로예요."
@@ -7579,6 +7591,10 @@ msgstr "디스크가 가득 찼어요. 공간을 확보한 후 다시 시도하�
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog가 데이터 폴더를 사용할 수 없어요. 폴더 권한을 확인한 후 다시 시도하세요."
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog가 이 일정을 읽을 수 없어요. 대신 새 노트를 만드세요."
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
