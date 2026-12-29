@@ -188,6 +188,14 @@ pub struct QueryWatch {
 }
 
 impl QueryWatch {
+    pub fn follows_changes(&self) -> bool {
+        self.slot.is_none()
+            || matches!(
+                self.registration.analysis,
+                DependencyAnalysis::Reactive { .. }
+            )
+    }
+
     pub fn terminal_error(&self) -> Option<ServiceError> {
         self.terminal_error
             .lock()
