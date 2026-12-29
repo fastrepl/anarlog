@@ -664,8 +664,20 @@ impl Render for NoteWindow {
                 .track_focus(&self.focus)
                 .capture_key_down(cx.listener(Self::capture_input_block_key))
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    let modifiers = event.keystroke.modifiers;
                     if event.keystroke.key == "escape" {
                         this.escape(window, cx);
+                        cx.stop_propagation();
+                    } else if event.keystroke.key == "tab"
+                        && !modifiers.control
+                        && !modifiers.alt
+                        && !modifiers.platform
+                        && !modifiers.function
+                        && this.focus.is_focused(window)
+                        && this
+                            .note
+                            .update(cx, |note, cx| note.tab_to_text(window, cx))
+                    {
                         cx.stop_propagation();
                     }
                 }))

@@ -6,7 +6,7 @@ use gpui::{
 };
 use serde_json::json;
 
-use super::shell::WorkspaceView;
+use super::{navigation::Route, shell::WorkspaceView};
 use crate::product::controls::wrapping_label;
 use crate::ui::a11y::Accessible;
 use crate::ui::components::{Button, ButtonVariant, raised_shadow};
@@ -193,15 +193,24 @@ impl WorkspaceView {
             return true;
         };
         if stops.len() == 1 {
-            return false;
+            return self.tab_to_note_text(window, cx);
         }
         if sidebar && !back && index == stops.len() - 1 {
-            window.focus_next(cx);
+            if !self.tab_to_note_text(window, cx) {
+                window.focus_next(cx);
+            }
         } else {
             let step = if back { stops.len() - 1 } else { 1 };
             stops[(index + step) % stops.len()].focus(window, cx);
         }
         true
+    }
+
+    fn tab_to_note_text(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        matches!(self.current_route(), Route::Session(_))
+            && self
+                .note
+                .update(cx, |note, cx| note.tab_to_text(window, cx))
     }
 
     pub(super) fn shows_star_prompt(&self) -> bool {

@@ -8324,6 +8324,113 @@ fn a_note_window_announces_every_close_refused_until_the_title_saves() {
     });
 }
 
+#[test]
+fn tab_returns_to_the_note_text_without_editing_it_in_each_window() {
+    use gpui::{
+        AppContext as _,
+        accesskit::{Action, ActionRequest, NodeId, TreeId},
+    };
+
+    let app = Harness::start();
+    run_sql(
+        &app,
+        r#"INSERT INTO session_documents (id, session_id, kind, body_format, body)
+           VALUES ('s-sync', 's-sync', 'note', 'prosemirror_json',
+             '{"type":"doc","content":[{"type":"bulletList","content":[
+               {"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"First"}]}]},
+               {"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"Second"}]}]}]}]}')
+           ON CONFLICT (id) DO UPDATE SET body_format = excluded.body_format, body = excluded.body"#,
+    );
+    let main: gpui::AnyWindowHandle = app.window.into();
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |root, _, cx| {
+                root.workspace().clone().update(cx, |workspace, cx| {
+                    workspace.open_session(SessionId("s-sync".into()), cx);
+                    cx.emit(desktop_gpui::workspace::WorkspaceAction::OpenNoteWindow(
+                        SessionId("s-sync".into()),
+                    ))
+                })
+            })
+            .unwrap()
+    });
+    app.settle();
+    let separate = app
+        .app
+        .update(|cx| cx.windows().into_iter().find(|window| *window != main))
+        .expect("the note window");
+    app.until("the list in both windows", |_| {
+        [main, separate]
+            .into_iter()
+            .all(|window| {
+                app.window_tree(window)
+                    .root()
+                    .items(Role::MultilineTextInput)
+                    .first()
+                    .is_some_and(|text| text.value().is_some_and(|text| text.contains("Second")))
+            })
+            .then_some(())
+    });
+    for window in [main, separate] {
+        let act = |target_node: NodeId, action: Action| {
+            let state = app.platform.window(window);
+            (state.borrow().callbacks.as_ref().unwrap().action)(ActionRequest {
+                action,
+                target_tree: TreeId::ROOT,
+                target_node,
+                data: None,
+            });
+            app.platform.dispatcher.run_until_parked();
+        };
+        let keys = |keys: &[&str]| {
+            for key in keys {
+                app.app.update(|cx| {
+                    cx.update_window(window, |_, window, cx| {
+                        window.draw(cx).clear(cx);
+                        let stroke =
+                            gpui::Keystroke::parse_with_os(key, cx.platform_info().os).unwrap();
+                        window.dispatch_keystroke(stroke, cx);
+                        window.draw(cx).clear(cx);
+                    })
+                    .unwrap()
+                });
+                app.platform.dispatcher.run_until_parked();
+            }
+        };
+        let copied = || {
+            app.app
+                .update(|cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("Old".into())));
+            keys(&["secondary-a", "secondary-c"]);
+            app.app
+                .update(|cx| cx.read_from_clipboard().and_then(|item| item.text()))
+                .unwrap()
+        };
+        let text = app
+            .window_tree(window)
+            .root()
+            .items(Role::MultilineTextInput)[0]
+            .id;
+        act(text, Action::Focus);
+        let whole = copied();
+        assert_ne!(whole, "Old");
+        let list = || {
+            let tree = app.window_tree(window);
+            tree.root().items(Role::MultilineTextInput)[0].outline()
+        };
+        let unedited = list();
+
+        let more = app.window_tree(window).find(Role::Button, "More").id;
+        act(more, Action::Click);
+        keys(&["escape"]);
+        assert_eq!(copied(), "Old", "nothing outside the text is copied");
+        keys(&["tab"]);
+        assert_eq!(app.window_tree(window).focused().id, text);
+        keys(&["tab"]);
+        assert_eq!(list(), unedited, "a held Tab does not indent the list");
+        assert_eq!(copied(), whole);
+    }
+}
+
 fn hold_runtime(app: &Harness) -> impl FnOnce() {
     let (release, held) = futures::channel::oneshot::channel::<()>();
     let hold = app

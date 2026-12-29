@@ -240,6 +240,7 @@ pub struct NoteView {
     metadata_bounds: Rc<Cell<gpui::Bounds<Pixels>>>,
     export: Option<(Entity<ExportModal>, Subscription)>,
     tab_menu: Option<(Point<Pixels>, TabMenu)>,
+    tab_held: bool,
     pending_edits: Entity<super::edit_review::PendingEdits>,
     versions: versions::Versions,
     standalone: bool,
@@ -920,6 +921,7 @@ impl NoteView {
             metadata_bounds: Rc::default(),
             export: None,
             tab_menu: None,
+            tab_held: false,
             pending_edits,
             versions: Default::default(),
             standalone: false,
@@ -3134,6 +3136,27 @@ impl NoteView {
         true
     }
 
+    pub(crate) fn tab_to_text(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.searchable() || self.tab_menu.is_some() || self.is_choosing_home() {
+            return false;
+        }
+        let tab = current_tab(
+            self.view.as_ref(),
+            self.mode == SessionMode::Active,
+            &self.tabs(),
+        );
+        let Some(focus) = self
+            .find_target(&tab)
+            .and_then(|(target, _)| target.focus_handle(cx))
+            .filter(|focus| focus.is_rendered(window))
+        else {
+            return false;
+        };
+        focus.focus(window, cx);
+        self.tab_held = true;
+        true
+    }
+
     fn find_target(&self, tab: &NoteTab) -> Option<(FindTarget, bool)> {
         match tab {
             NoteTab::Summary(id) => self
@@ -4781,8 +4804,15 @@ impl Render for NoteView {
             .relative()
             .flex()
             .flex_col()
+            .capture_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, _| {
+                if event.keystroke.key == "tab" {
+                    this.tab_held = false;
+                }
+            }))
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                let handled = if event.keystroke.key == "escape" && this.dismiss_live_transcript(cx)
+                this.tab_held &= event.keystroke.key == "tab";
+                let handled = if this.tab_held
+                    || event.keystroke.key == "escape" && this.dismiss_live_transcript(cx)
                 {
                     true
                 } else if event.keystroke.key == "escape" {
