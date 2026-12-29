@@ -1647,6 +1647,57 @@ fn windows_altgr_text_is_typed_instead_of_running_ctrl_shortcuts(cx: &mut TestAp
 }
 
 #[gpui::test]
+fn escape_after_the_linux_compose_key_cancels_it_and_stays_in_the_note(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("Note")]);
+    let editor = fixture.editor.clone();
+    cx.update(|window, _| window.activate_window());
+    editor.update_in(cx, |e, window, cx| e.focus.focus(window, cx));
+    frame(cx);
+    let press = |cx: &mut VisualTestContext, key: &str, composing: bool| {
+        if composing {
+            editor.update_in(cx, |e, window, cx| {
+                gpui::EntityInputHandler::replace_and_mark_text_in_range(
+                    e, None, "", None, window, cx,
+                )
+            });
+        }
+        cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke {
+                modifiers: Modifiers::none(),
+                key: key.into(),
+                key_char: None,
+            },
+            is_held: false,
+            prefer_character_input: false,
+        });
+        frame(cx);
+        editor.update_in(cx, |e, window, _| e.focus.is_focused(window))
+    };
+    for sequence in [
+        &["multi_key"][..],
+        &["multi_key", "'"],
+        &["multi_key", "space"],
+    ] {
+        for key in sequence {
+            press(cx, key, true);
+        }
+        assert!(press(cx, "escape", false));
+    }
+    press(cx, "multi_key", true);
+    cx.deactivate_window();
+    frame(cx);
+    cx.update(|window, _| window.activate_window());
+    frame(cx);
+    assert!(!press(cx, "escape", false));
+    editor.update_in(cx, |e, window, cx| e.focus.focus(window, cx));
+    frame(cx);
+    press(cx, "multi_key", true);
+    press(cx, "left", false);
+    assert!(!press(cx, "escape", false));
+    assert_eq!(texts(&editor, cx), ["Note"]);
+}
+
+#[gpui::test]
 fn native_spelling_pick_after_document_replacement_is_dropped(cx: &mut TestAppContext) {
     let shared = |text: &str| {
         let value = json!({"type": "doc", "content": [paragraph(text)]});
@@ -6583,5 +6634,37 @@ fn note_menu_labels_are_not_cut_off_above_or_below() {
     let executor = glyphs.cx.background_executor().clone();
     wait_until(executor, "the runtime close", || {
         matches!(*state.borrow(), RuntimeState::Closed(_))
+    });
+}
+
+#[gpui::test]
+fn a_refusal_outlives_an_earlier_save_and_a_language_change(cx: &mut TestAppContext) {
+    let nested = (0..62).fold(
+        json!({"type": "paragraph"}),
+        |block, _| json!({"type": "blockquote", "content": [block]}),
+    );
+    let (fixture, cx) = fixture(cx, vec![nested]);
+    fixture.editor.update_in(cx, |editor, window, cx| {
+        editor
+            .model
+            .as_mut()
+            .unwrap()
+            .move_document_boundary(true, false);
+        assert!(!editor.replace_text(None, "a", cx));
+        let refusal = editor.message.clone();
+        assert!(!refusal.is_empty());
+        gpui::EntityInputHandler::replace_and_mark_text_in_range(
+            editor, None, "", None, window, cx,
+        );
+        assert_eq!(editor.message, refusal);
+        cx.set_global(crate::i18n::LocaleState::new("ko"));
+        editor.handle_save_event(
+            super::persistence::SaveEvent::Saved {
+                revision: editor.model.as_ref().unwrap().revision,
+                snapshot: editor.init.document.clone(),
+            },
+            cx,
+        );
+        assert_eq!(editor.message, refusal);
     });
 }

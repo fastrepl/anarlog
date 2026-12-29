@@ -7609,6 +7609,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "입력한 내용이 아직 저장되지 않았어요. Anarlog를 닫기 전에 복사해 두세요."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "단계가 너무 깊어져서 변경하지 않았어요. 단계를 줄인 뒤 다시 시도하세요."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "입력한 내용이 아직 저장되지 않았어요. Anarlog를 닫기 전에 복사해서 다른 곳에 붙여넣으세요."
 

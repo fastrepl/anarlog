@@ -9283,6 +9283,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Ce ați scris nu este salvat încă. Copiați textul înainte de a închide Anarlog."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Nu s-a modificat nimic, deoarece ar fi prea multe niveluri imbricate. Folosiți mai puține niveluri, apoi încercați din nou."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "Ce ați scris nu este salvat încă. Copiați textul și lipiți-l în altă parte înainte de a închide Anarlog."
 

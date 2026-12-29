@@ -7643,6 +7643,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "თქვენი აკრეფილი ტექსტი ჯერ არ შენახულა. დააკოპირეთ, სანამ Anarlog-ს დახურავთ."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "არაფერი შეცვლილა, რადგან ჩადგმის დონეები ძალიან ბევრი იქნებოდა. გამოიყენეთ ნაკლები დონე და სცადეთ ხელახლა."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "თქვენი აკრეფილი ტექსტი ჯერ არ შენახულა. დააკოპირეთ და სხვაგან ჩასვით, სანამ Anarlog-ს დახურავთ."
 
