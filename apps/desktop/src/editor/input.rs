@@ -38,6 +38,11 @@ impl EditorPane {
         Caret::reset_entity(&self.caret, cx);
         let raw_key = event.keystroke.key.as_str();
         let modifiers = event.keystroke.modifiers;
+        let composing_key = self.compose_key;
+        self.compose_key = raw_key == "multi_key"
+            || composing_key
+                && event.keystroke.key_char.is_none()
+                && (raw_key == "space" || raw_key.chars().count() == 1);
 
         if raw_key == "escape" && self.block_drag.take().is_some() {
             self.drag_scroll = None;
@@ -228,6 +233,10 @@ impl EditorPane {
                 self.edited(before, Ok(()), cx);
                 cx.stop_propagation();
             }
+            return;
+        }
+        if composing_key && raw_key == "escape" {
+            cx.stop_propagation();
             return;
         }
         if event.prefer_character_input {
@@ -867,6 +876,9 @@ impl EntityInputHandler for EditorPane {
         let before = model.revision;
         let end = text.encode_utf16().count();
         let result = model.compose(range, text, selected.unwrap_or(end..end));
+        if result.is_ok() && model.revision == before && !model.composing() {
+            return;
+        }
         self.edited(before, result, cx);
         self.typed(Some(before), cx);
     }

@@ -9283,6 +9283,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "A beírt szöveg még nincs mentve. Másolja ki, mielőtt bezárja az Anarlogot."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Nem történt módosítás, mert túl sok lenne az egymásba ágyazott szint. Használjon kevesebb szintet, majd próbálja újra."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "A beírt szöveg még nincs mentve. Másolja ki, és illessze be máshová, mielőtt bezárja az Anarlogot."
 

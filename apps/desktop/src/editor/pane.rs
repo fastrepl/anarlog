@@ -305,6 +305,7 @@ pub struct EditorPane {
     pub(super) drag_scroll: Option<gpui::Task<()>>,
     bottom_inset: Pixels,
     full_width: bool,
+    pub(super) compose_key: bool,
     pub(super) wrap_end: bool,
     pub(super) preferred_x: Option<Pixels>,
     ime_caret: Option<(gpui::Bounds<Pixels>, f32)>,
@@ -549,6 +550,7 @@ impl EditorPane {
             .detach();
         cx.on_blur(&focus, window, |this, _, cx| {
             this.focused = false;
+            this.compose_key = false;
             this.ime_caret = None;
             this.resize = None;
             this.dragging = false;
@@ -627,6 +629,7 @@ impl EditorPane {
             drag_scroll: None,
             bottom_inset: px(0.),
             full_width: true,
+            compose_key: false,
             wrap_end: false,
             preferred_x: None,
             ime_caret: None,
@@ -736,6 +739,7 @@ impl EditorPane {
             .detach();
         cx.on_blur(&focus, window, |this, _, cx| {
             this.focused = false;
+            this.compose_key = false;
             this.ime_caret = None;
             this.resize = None;
             this.dragging = false;
@@ -1024,6 +1028,7 @@ impl EditorPane {
             drag_scroll: None,
             bottom_inset: px(0.),
             full_width: true,
+            compose_key: false,
             wrap_end: false,
             preferred_x: None,
             ime_caret: None,
@@ -2512,7 +2517,9 @@ impl EditorPane {
                         } else {
                             self.set_external_available_message();
                         }
-                    } else if self.current_external().is_none() && !self.is_watch_stopped_message()
+                    } else if self.current_external().is_none()
+                        && !self.is_watch_stopped_message()
+                        && !self.is_nested_too_deeply_message()
                     {
                         self.message.clear();
                     }
@@ -3315,7 +3322,11 @@ impl EditorPane {
         Caret::reset_entity(&self.caret, cx);
         if let Err(error) = result {
             if !self.is_remotely_deleted() {
-                self.message = error;
+                if error == crate::i18n::NESTED_TOO_DEEPLY {
+                    self.warn_nested_too_deeply(cx);
+                } else {
+                    self.message = error;
+                }
             }
         } else if !self.is_remotely_deleted() && !self.is_watch_stopped_message() {
             match self.unsaved_warning.clone() {
@@ -3608,18 +3619,20 @@ impl EditorPane {
             MentionTarget::Session(id) => ("session", id),
             MentionTarget::Organization(id) => ("organization", id),
         };
-        model.select(Selection {
+        let mention = Selection {
             anchor: start,
             head: model.selection.head,
+        };
+        let result = model.edit_at(mention, |model| {
+            model.insert_inline_atom(
+                "mention-@",
+                serde_json::Map::from_iter([
+                    ("id".into(), serde_json::json!(id)),
+                    ("type".into(), serde_json::json!(kind)),
+                    ("label".into(), serde_json::json!(candidate.label)),
+                ]),
+            )
         });
-        let result = model.insert_inline_atom(
-            "mention-@",
-            serde_json::Map::from_iter([
-                ("id".into(), serde_json::json!(id)),
-                ("type".into(), serde_json::json!(kind)),
-                ("label".into(), serde_json::json!(candidate.label)),
-            ]),
-        );
         self.edited(before, result, cx);
     }
 
@@ -5608,6 +5621,25 @@ impl EditorPane {
         };
         self.unsaved_warning = Some(warning.clone());
         self.show_warning(warning);
+    }
+
+    fn warn_nested_too_deeply(&mut self, cx: &App) {
+        let refusal = crate::i18n::t_resolved(crate::i18n::NESTED_TOO_DEEPLY, cx);
+        self.message.clear();
+        self.show_warning(SaveWarning {
+            shown: refusal.text.into(),
+            spoken: refusal.text.into(),
+            locale: refusal.locale,
+            announce: true,
+        });
+    }
+
+    fn is_nested_too_deeply_message(&self) -> bool {
+        self.save_warning.as_ref().is_some_and(|warning| {
+            warning.shown == self.message
+                && warning.shown
+                    == crate::i18n::t_for(warning.locale, crate::i18n::NESTED_TOO_DEEPLY)
+        })
     }
 
     fn clear_banner(&mut self, banner: &str) {

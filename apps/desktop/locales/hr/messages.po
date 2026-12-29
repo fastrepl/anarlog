@@ -9357,6 +9357,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Ono što ste upisali još nije spremljeno. Kopirajte to prije nego što zatvorite Anarlog."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Ništa nije promijenjeno jer bi ugniježđenost bila preduboka. Koristite manje razina, pa pokušajte ponovno."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "Ono što ste upisali još nije spremljeno. Kopirajte to i zalijepite na drugo mjesto prije nego što zatvorite Anarlog."
 

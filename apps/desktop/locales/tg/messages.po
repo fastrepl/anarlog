@@ -10943,6 +10943,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Матни навиштаи шумо ҳанӯз нигоҳ дошта нашудааст. Пеш аз пӯшидани Anarlog онро нусха бардоред."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Ҳеҷ чиз тағйир наёфт, зеро сатҳҳои дохилӣ аз ҳад зиёд мешуданд. Сатҳҳоро кам кунед ва аз нав кӯшиш кунед."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "Матни навиштаи шумо ҳанӯз нигоҳ дошта нашудааст. Пеш аз пӯшидани Anarlog онро нусха бардошта, ба ҷойи дигар гузоред."
 
