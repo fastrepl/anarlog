@@ -454,9 +454,14 @@ impl NoteWindow {
         let unsaved = self.has_unsaved_draft(cx);
         let not_ready =
             matches!(error, ServiceError::Failed(message) if message.as_ref() == FLUSH_NOT_READY);
+        let load_failed = self
+            .editor
+            .as_ref()
+            .is_some_and(|editor| editor.read(cx).load_failed());
         let reason = match (unsaved, not_ready) {
             (true, true) => service_error(error, cx),
             (true, false) => action_error_or(error, UNSAVED_TEXT, cx),
+            (false, true) if load_failed => message_resolved("This note is unavailable.", cx),
             (false, true) => message_resolved("The note is still loading.", cx),
             (false, false) => action_error_or(error, "Something went wrong. Try again.", cx),
         };
