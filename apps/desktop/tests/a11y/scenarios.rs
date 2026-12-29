@@ -11246,7 +11246,11 @@ fn settings_switches_keep_focus_when_the_language_loads_late() {
                 "Start Anarlog at login",
                 "Download updates automatically",
                 "Restart automatically to install updates",
-                "Show in system tray",
+                if cfg!(target_os = "macos") {
+                    "Show in menu bar"
+                } else {
+                    "Show in system tray"
+                },
                 "Use 24-hour time",
                 "Full width",
             ][..],
