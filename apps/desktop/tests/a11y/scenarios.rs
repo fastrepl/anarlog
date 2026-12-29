@@ -1793,6 +1793,145 @@ fn automation_edits_from_the_keyboard_keep_focus_in_view() {
 }
 
 #[test]
+fn a_running_notion_page_search_is_not_sent_again() {
+    use desktop_gpui::{
+        product::account::{self, Account, Claims, User},
+        workspace::automation_runner::AutomationClient,
+    };
+
+    let app = Harness::start();
+    let (address, searches) = held_notion_searches();
+    let client = AutomationClient::new(&address, "synthetic".into(), "Fixture".into()).unwrap();
+    app.app.update(|cx| {
+        account::set(
+            Account {
+                user: Some(User {
+                    id: "7f1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b".into(),
+                    email: None,
+                    created_at: None,
+                }),
+                claims: Some(Claims {
+                    entitlements: vec!["hyprnote_pro".into()],
+                    ..Claims::default()
+                }),
+                ..Account::default()
+            },
+            cx,
+        );
+        app.window
+            .update(cx, |root, _, cx| {
+                root.workspace().clone().update(cx, |workspace, cx| {
+                    workspace.set_automation_client(Some(client), cx)
+                })
+            })
+            .unwrap()
+    });
+    app.open(Route::Automations);
+    resize(&app, 910., 900.);
+    let archive = {
+        let tree = app.tree();
+        let rows = tree.root().items(Role::Button);
+        let row = rows
+            .iter()
+            .find(|row| row.label().starts_with("Archive client calls"));
+        row.unwrap().id
+    };
+    app.focus(archive);
+    app.key_press("enter");
+    let field = app.until("the page search", |tree| {
+        tree.try_find(Role::TextInput, "Search pages shared with Anarlog…")
+            .map(|field| field.id)
+    });
+    app.focus(field);
+    let sent = || {
+        let searches = searches.lock().unwrap();
+        let queries = searches.iter().map(|(body, _)| body["query"].clone());
+        queries.collect::<Vec<_>>()
+    };
+    let answer = |index: usize, status, body| {
+        answer_search(&mut searches.lock().unwrap()[index].1, status, body);
+    };
+    let arrived = |count| app.until("the next search", |_| (sent().len() == count).then_some(()));
+
+    app.set_value(field, "weekly");
+    let search = app.tree().find(Role::Button, "Search").raw().bounds();
+    app.click(center(search.unwrap()));
+    arrived(1);
+    app.focus(field);
+    app.key_press("enter");
+    app.set_value(field, "notes");
+    app.key_press("enter");
+    answer(0, 503, serde_json::json!({}));
+    arrived(2);
+    assert_eq!(sent(), ["weekly", "notes"]);
+
+    answer(1, 200, serde_json::json!({"pages": []}));
+    app.set_value(field, "weekly");
+    app.key_press("enter");
+    arrived(3);
+    let pages = serde_json::json!({"pages": [{"id": "page", "title": "Weekly plan"}]});
+    answer(2, 200, pages);
+    app.until("the page found", |tree| {
+        tree.try_find(Role::Button, "Weekly plan").map(|_| ())
+    });
+    app.key_press("enter");
+    arrived(4);
+    assert_eq!(sent(), ["weekly", "notes", "weekly", "weekly"]);
+}
+
+type HeldSearches = std::sync::Arc<std::sync::Mutex<Vec<(serde_json::Value, std::net::TcpStream)>>>;
+
+fn held_notion_searches() -> (String, HeldSearches) {
+    use std::io::{BufRead as _, Read as _};
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let searches = HeldSearches::default();
+    let held = searches.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut reader = std::io::BufReader::new(stream.unwrap());
+            let mut head = String::new();
+            while !head.ends_with("\r\n\r\n") {
+                assert!(reader.read_line(&mut head).unwrap() > 0);
+            }
+            let head = head.to_ascii_lowercase();
+            let size = head
+                .lines()
+                .find_map(|line| line.strip_prefix("content-length:")?.trim().parse().ok());
+            let mut body = vec![0; size.unwrap_or(0)];
+            reader.read_exact(&mut body).unwrap();
+            let mut stream = reader.into_inner();
+            if head.starts_with("get /nango/connections ") {
+                let connections = serde_json::json!({"connections": [{
+                    "integration_id": "notion",
+                    "connection_id": "notion-connection",
+                    "status": "connected"
+                }]});
+                answer_search(&mut stream, 200, connections);
+            } else {
+                assert!(head.starts_with("post /notion/search-pages "), "{head}");
+                let body = serde_json::from_slice(&body).unwrap();
+                held.lock().unwrap().push((body, stream));
+            }
+        }
+    });
+    (address, searches)
+}
+
+fn answer_search(stream: &mut std::net::TcpStream, status: u16, body: serde_json::Value) {
+    use std::io::Write as _;
+
+    let body = body.to_string();
+    write!(
+        stream,
+        "HTTP/1.1 {status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+}
+
+#[test]
 fn the_folders_header_creates_a_folder_and_takes_focus_back() {
     let app = Harness::start();
     app.open(Route::Folders);
