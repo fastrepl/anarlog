@@ -3145,13 +3145,20 @@ impl NoteView {
             self.mode == SessionMode::Active,
             &self.tabs(),
         );
-        let Some(focus) = self
-            .find_target(&tab)
-            .and_then(|(target, _)| target.focus_handle(cx))
+        let Some((target, _)) = self.find_target(&tab) else {
+            return false;
+        };
+        let Some(focus) = target
+            .focus_handle(cx)
             .filter(|focus| focus.is_rendered(window))
         else {
             return false;
         };
+        if let FindTarget::Editor(editor) = target {
+            let _ = editor.update(cx, |editor, cx| {
+                gpui::EntityInputHandler::unmark_text(editor, window, cx)
+            });
+        }
         focus.focus(window, cx);
         self.tab_held = true;
         true

@@ -8431,6 +8431,28 @@ fn tab_returns_to_the_note_text_without_editing_it_in_each_window() {
     }
 }
 
+#[test]
+fn tab_back_to_the_note_text_keeps_an_unfinished_composition() {
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-sync".into())));
+    let text = || {
+        let tree = app.tree();
+        let text = tree.root().items(Role::MultilineTextInput)[0];
+        (text.id, text.value().unwrap_or_default().to_owned())
+    };
+    app.focus(text().0);
+    app.keys(&["secondary-a", "right"]);
+    let before = text().1;
+    app.compose(Some("\u{d55c}"));
+    app.press(app.tree().find(Role::Button, "More").id);
+    app.keys(&["escape"]);
+    app.key_press("tab");
+    assert_eq!(app.tree().focused().id, text().0);
+    app.compose(Some("\u{ae00}"));
+    app.compose(None);
+    assert_eq!(text().1, format!("{before}\u{d55c}\u{ae00}"));
+}
+
 fn hold_runtime(app: &Harness) -> impl FnOnce() {
     let (release, held) = futures::channel::oneshot::channel::<()>();
     let hold = app
