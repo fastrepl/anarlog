@@ -398,6 +398,49 @@ mod tests {
     }
 
     #[test]
+    fn nested_list_items_get_their_own_markers() {
+        let nest = |levels: usize| -> String {
+            (0..levels)
+                .map(|level| format!("{}- L{level}\n", "  ".repeat(level)))
+                .collect()
+        };
+        let split: String = (0..16)
+            .map(|level| format!("{}L{level}", ["•", "‣", "–"][level % 3]))
+            .collect();
+        let joined: String = (1..20).map(|level| format!(" - L{level}")).collect();
+        for (markdown, visible) in [
+            (
+                "- outer\n  - inner_a\n    - deep\n  - inner_b\n- next",
+                "•outer‣inner_a–deep‣inner_b•next",
+            ),
+            (
+                "1. one\n   - a\n   - b\n2. two\n   1. c\n   2. d",
+                "1.one•a•b2.two1.c2.d",
+            ),
+            ("- [ ] todo\n  - [x] done", "•☐ todo‣☑\u{fe0e} done"),
+            (&nest(16), &split),
+            (
+                &format!("{}\nz\n\n- a\n  - b", nest(20)),
+                &format!("•L0{joined}z•a‣b"),
+            ),
+            (
+                &format!("- a\n  - b\n    - {}", "7c".repeat(32)),
+                &format!("•a‣b–{}", "7c".repeat(32)),
+            ),
+            (
+                &format!("- a\n  - b\n    - {}", "7c".repeat(41)),
+                &format!("•a - b - {}", "7c".repeat(41)),
+            ),
+            (
+                &format!("- a\n  - `https://x.invalid/{}`", "a".repeat(84)),
+                &format!("•a - https://x.invalid/{}", "a".repeat(84)),
+            ),
+        ] {
+            assert_eq!(render(markdown_to_typst(markdown)).0, visible);
+        }
+    }
+
+    #[test]
     fn whole_link_opens_its_address() {
         let long = format!("https://x.invalid/{}", "a_b/".repeat(60));
         let too_long = format!("https://x.invalid/{}", "a".repeat(8000));
