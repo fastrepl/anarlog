@@ -10994,6 +10994,26 @@ msgstr "Ёддошт ҳанӯз бор карда мешавад."
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Маълумоти охирини ёддошт бор карда нашуд. Барои кӯшиши такрорӣ ин ёддоштро аз нав кушоед."
 
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "Ин матн барои кушодан хеле калон аст."
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Он ҳанӯз нигоҳ дошта шудааст, аммо дар ин ҷо нишон додан ё таҳрир кардани он мумкин нест. Агар онро аз файл ворид карда бошед, он файлро нест накунед."
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "Ин матн кушода нашуд."
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Кӯшиши кушодан матни нигоҳдошташударо тағйир надод, аммо дар ин ҷо нишон додан ё таҳрир кардани он мумкин нест. Агар онро аз файл ворид карда бошед, он файлро нест накунед."
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "Баъзе маълумоти ин ёддоштро нишон додан мумкин нест."
+
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."
 msgstr "Рӯйхати ёддоштҳо навсозӣ нашуд. Шояд он кӯҳна бошад."
