@@ -2147,8 +2147,8 @@ impl EditorPane {
     }
 
     fn resend_first_draft(&mut self, cx: &mut Context<Self>) -> bool {
-        match self.lifecycle {
-            DocumentLifecycle::Loaded(SyncState::SaveError { .. }) => {}
+        let settled = match self.lifecycle {
+            DocumentLifecycle::Loaded(SyncState::SaveError { .. }) => self.has_failed_save(),
             DocumentLifecycle::Loaded(SyncState::SaveConflict { .. })
                 if self
                     .journal
@@ -2157,10 +2157,13 @@ impl EditorPane {
             {
                 self.next_external_generation();
                 self.enter(SyncState::SaveError { external: None });
+                true
             }
             _ => return false,
+        };
+        if settled {
+            self.first_store = FirstStore::Settled;
         }
-        self.first_store = FirstStore::Settled;
         self.retry_save(cx);
         true
     }
