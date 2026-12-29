@@ -8125,6 +8125,43 @@ mod tests {
         close(fixture, cx);
     }
 
+    #[gpui::test]
+    fn a_failed_pin_save_never_replaces_a_newer_saved_one(cx: &mut gpui::TestAppContext) {
+        use crate::workspace::{navigation::Route, pins};
+
+        let fixture = open_app_with_detached_note(cx);
+        wait_until(cx, |cx| {
+            cx.read(|cx| fixture.app_entity.read(cx).pins_revision.is_some())
+        });
+        let save = |pins: &[Route], cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| {
+                fixture
+                    .app_entity
+                    .update(cx, |app, cx| app.save_pins(pins.into(), cx))
+            });
+            wait_until(cx, |cx| {
+                cx.read(|cx| !fixture.app_entity.read(cx).pins_saving)
+            });
+        };
+        save(&[Route::Calendar, Route::Contacts], cx);
+        run_sql(
+            &fixture.runtime,
+            "CREATE TRIGGER refuse_pins BEFORE UPDATE ON app_settings
+             WHEN NEW.id = 'gpui_pinned_tabs'
+             BEGIN SELECT RAISE(ABORT, 'disk is full'); END"
+                .into(),
+        );
+        save(&[Route::Contacts], cx);
+        run_sql(&fixture.runtime, "DROP TRIGGER refuse_pins".into());
+        save(&[], cx);
+        let stored = run_sql(
+            &fixture.runtime,
+            "SELECT value_json FROM app_settings WHERE id = 'gpui_pinned_tabs'".into(),
+        );
+        assert_eq!(stored[0]["value_json"], pins::encode(&[]).unwrap());
+        close(fixture, cx);
+    }
+
     const QUIT_PAUSED_BY_PREEDIT: &str =
         "Quit paused: Finish composition and loading before flushing the editor";
 
