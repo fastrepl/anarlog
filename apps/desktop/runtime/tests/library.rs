@@ -1107,6 +1107,48 @@ async fn bounded_queue_rejects_overflow_drains_writes_and_flushes_on_shutdown() 
 }
 
 #[tokio::test]
+async fn one_free_place_reaches_one_waiter_instead_of_passing_between_them() {
+    let directory = tempfile::tempdir().unwrap();
+    let runtime = start(&Profile {
+        database: directory.path().join("library.sqlite"),
+    })
+    .await;
+    let hold = || {
+        let (started_tx, started_rx) = oneshot::channel();
+        let (release_tx, release_rx) = oneshot::channel::<()>();
+        runtime
+            .submit(move |_| async move {
+                let _ = started_tx.send(());
+                let _ = release_rx.await;
+                Ok(())
+            })
+            .unwrap();
+        (started_rx, release_tx)
+    };
+    let (started, release) = hold();
+    started.await.unwrap();
+    let (next_started, release_next) = hold();
+    while runtime.flush().is_ok() {}
+    let mut waiters = [
+        Box::pin(runtime.queue_space()),
+        Box::pin(runtime.queue_space()),
+    ];
+    for waiter in &mut waiters {
+        assert!(futures::FutureExt::now_or_never(waiter).is_none());
+    }
+    release.send(()).unwrap();
+    next_started.await.unwrap();
+    let (space, _, others) = futures::future::select_all(waiters).await;
+    space.unwrap();
+    runtime.flush().unwrap();
+    release_next.send(()).unwrap();
+    for waiter in others {
+        waiter.await.unwrap();
+    }
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn cancellation_and_generation_do_not_apply_stale_reads() {
     let directory = tempfile::tempdir().unwrap();
     let runtime = start(&Profile {
