@@ -965,6 +965,10 @@ pub async fn move_contents(
                     }
                 }
             }
+            if services.has_unsaved_text(&from) || services.has_unsaved_text(&to) {
+                transaction.rollback().await.map_err(failure)?;
+                return Err(failure(MEETINGS_CHANGED));
+            }
             transaction.commit().await.map_err(failure)?;
             Ok((transcripts, summaries, action_items))
         })?

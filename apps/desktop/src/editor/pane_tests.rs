@@ -5776,6 +5776,92 @@ fn text_that_never_loads_keeps_its_stored_values_out_of_the_log(cx: &mut TestApp
     assert!(!log.contains("synthetic stored value"), "{log}");
 }
 
+#[gpui::test]
+fn a_move_refuses_a_note_whose_text_is_not_saved_yet(cx: &mut TestAppContext) {
+    use crate::meeting::{
+        ai::{MeetingTool, ToolContext},
+        tools::Approvals,
+    };
+    use gpui::EntityInputHandler;
+    let (fixture, cx) = fixture(cx, vec![paragraph("Agenda")]);
+    let editor = fixture.editor.clone();
+    let runtime = fixture._runtime.clone();
+    let target = editor.read_with(cx, |e, _| e.init.session_id.0.to_string());
+    let sql = |sql: &'static str| {
+        block_on(
+            runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute(sql.into(), vec![])
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap()
+    };
+    let stored = || {
+        sql(
+            "SELECT id, session_id, body, updated_at FROM session_documents
+            UNION ALL SELECT id, session_id, '', updated_at FROM transcripts ORDER BY id",
+        )
+    };
+    let approve_move = |cx: &mut VisualTestContext| {
+        let approvals = Approvals::default();
+        let execute = crate::meeting::tools::executor(runtime.clone(), approvals.clone(), None);
+        let call = execute(
+            MeetingTool::MoveMeetingContents {
+                source_meeting_id: Some("from".into()),
+                target_meeting_id: target.clone(),
+            },
+            ToolContext {
+                call_id: "move".into(),
+                review: Some(Arc::new(|_| true)),
+                ..Default::default()
+            },
+            desktop_runtime::CancellationToken::new(),
+        );
+        let moved = runtime.service(move |_| call).unwrap();
+        wait_until(cx.executor(), "the move wait for review", || {
+            approvals.is_pending("move")
+        });
+        approvals.resolve("move", true);
+        block_on(moved.receive()).unwrap()["status"].clone()
+    };
+    sql("INSERT INTO sessions (id, title) VALUES ('from', 'From')");
+    sql(
+        r#"INSERT INTO session_documents (id, session_id, kind, body) VALUES ('from', 'from', 'note',
+        '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Budget"}]}]}')"#,
+    );
+    sql("INSERT INTO transcripts (id, session_id) VALUES ('transcript', 'from')");
+    settle(cx, |cx| editor.read_with(cx, |e, _| !e.is_dirty()));
+    sql(
+        "CREATE TRIGGER refuse BEFORE UPDATE ON session_documents WHEN instr(NEW.body, '漢')
+        BEGIN SELECT RAISE(ABORT, 'synthetic'); END",
+    );
+    let before = stored();
+
+    editor.update_in(cx, |e, window, cx| {
+        EntityInputHandler::replace_and_mark_text_in_range(e, None, "漢", None, window, cx);
+    });
+    assert_eq!(approve_move(cx), "error", "composing");
+    assert_eq!(stored(), before);
+
+    editor.update_in(cx, |e, window, cx| {
+        EntityInputHandler::unmark_text(e, window, cx);
+    });
+    settle(cx, |cx| editor.read_with(cx, |e, _| e.has_failed_save()));
+    assert_eq!(approve_move(cx), "error", "failed save");
+    assert_eq!(stored(), before);
+
+    sql("DROP TRIGGER refuse");
+    editor.update(cx, |e, cx| e.retry_save(cx));
+    settle(cx, |cx| editor.read_with(cx, |e, _| !e.is_dirty()));
+    assert_eq!(approve_move(cx), "moved", "saved");
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn note_menu_labels_are_not_cut_off_above_or_below() {
