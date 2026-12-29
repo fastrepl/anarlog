@@ -3259,7 +3259,11 @@ impl EditorPane {
         })
     }
 
-    fn slash_shortcut(&self, start: usize, command: BlockCommand) -> Option<&'static str> {
+    pub(super) fn slash_shortcut(
+        &self,
+        start: usize,
+        command: BlockCommand,
+    ) -> Option<&'static str> {
         let document = &self.model.as_ref()?.document;
         let line = document.resolve(start).ok()?;
         let (_, parent) = line.path.split_last()?;
@@ -3270,7 +3274,12 @@ impl EditorPane {
             command,
             BlockCommand::BulletList | BlockCommand::OrderedList | BlockCommand::TaskList
         );
-        if line.node.kind() != "paragraph" || line.offset != 0 || (in_list && is_list) {
+        let in_code = line
+            .node
+            .children
+            .locate(0)
+            .is_some_and(|(_, _, text)| text.marks().iter().any(|mark| mark["type"] == "code"));
+        if line.node.kind() != "paragraph" || line.offset != 0 || in_code || (in_list && is_list) {
             return None;
         }
         command.shortcut()
@@ -6763,16 +6772,29 @@ impl Render for EditorPane {
                             },
                         ));
                     let start = menu.start;
-                    let pane = cx.entity();
+                    let entity = cx.entity();
                     canvas(
                         move |_, window, cx| {
-                            let pane = pane.read(cx);
+                            let pane = entity.read(cx);
                             let viewport = pane.viewport.unwrap_or_default();
-                            let trigger = pane
+                            let Some(trigger) = pane
                                 .layouts
                                 .values()
                                 .find_map(|layout| layout.bounds_for(start..start))
-                                .unwrap_or(gpui::Bounds::new(viewport.origin, Default::default()));
+                                .filter(|line| {
+                                    line.bottom() > viewport.top() && line.top() < viewport.bottom()
+                                })
+                            else {
+                                if pane.pending_reveal.is_none() {
+                                    cx.defer(move |cx| {
+                                        entity.update(cx, |pane, cx| {
+                                            pane.slash = None;
+                                            cx.notify();
+                                        });
+                                    });
+                                }
+                                return None;
+                            };
                             let above = trigger.top() - viewport.top();
                             let below = viewport.bottom() - trigger.bottom();
                             let all = px(32.) * BlockCommand::ALL.len() as f32 + px(22.);
@@ -6797,9 +6819,13 @@ impl Render for EditorPane {
                                 window,
                                 cx,
                             );
-                            popup
+                            Some(popup)
                         },
-                        |_, mut popup, window, cx| popup.paint(window, cx),
+                        |_, popup, window, cx| {
+                            if let Some(mut popup) = popup {
+                                popup.paint(window, cx);
+                            }
+                        },
                     )
                     .absolute()
                     .size_0()

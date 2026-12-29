@@ -15,7 +15,7 @@ use super::{
     document::{Document, inline_text},
     drop::SessionDrag,
     find::FindOptions,
-    menu::EditorRequest,
+    menu::{BlockCommand, EditorRequest},
     pane::{ConflictRemote, DocumentLifecycle, EditorReadOnlyReason, SyncState},
 };
 use crate::contracts::{EditorInit, LaneContext};
@@ -5685,4 +5685,14 @@ fn a_locked_note_offers_no_slash_commands(cx: &mut TestAppContext) {
         editor.read_with(cx, |editor, _| editor.slash.is_some())
     };
     assert_eq!((open(false), open(true)), (true, false));
+}
+
+#[gpui::test]
+fn markdown_shortcuts_are_not_offered_inside_inline_code(cx: &mut TestAppContext) {
+    let slash = |marks: Value| json!({"type": "paragraph", "content": [{"type": "text", "text": "/", "marks": marks}]});
+    let (fixture, cx) = fixture(cx, vec![slash(json!([])), slash(json!([{"type": "code"}]))]);
+    let shortcuts = fixture.editor.read_with(cx, |editor, _| {
+        [1, 4].map(|start| editor.slash_shortcut(start, BlockCommand::Heading(1)))
+    });
+    assert_eq!(shortcuts, [Some("#"), None]);
 }

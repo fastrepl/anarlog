@@ -6188,7 +6188,7 @@ fn slash_commands_never_touch_text_the_caret_moved_past() {
 #[test]
 fn slash_commands_sit_by_the_line_and_keep_the_pointer_to_themselves() {
     let app = Harness::start();
-    open_lines(&app, 14);
+    open_lines(&app, 30);
     app.keys(&["/"]);
     let (_, full) = visible_slash_command(&app);
     app.keys(&["h", "2"]);
@@ -6208,6 +6208,9 @@ fn slash_commands_sit_by_the_line_and_keep_the_pointer_to_themselves() {
     app.wheel(middle, 1000.);
     app.wheel(middle, 1000.);
     assert_eq!(visible_slash_command(&app).1.y1, full.y1);
+
+    app.wheel(gpui::point(gpui::px(full.x1 as f32 + 40.), middle.y), 1000.);
+    assert!(app.tree().try_find(Role::ListBox, "Commands").is_none());
 }
 
 #[test]
