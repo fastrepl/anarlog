@@ -1902,79 +1902,6 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn mention_labels_are_not_cut_off_above_or_below() {
-        #[derive(Clone, Debug)]
-        struct Glyph {
-            bounds: Bounds<gpui::ScaledPixels>,
-            clip: Bounds<gpui::ScaledPixels>,
-        }
-
-        struct Glyphs(Arc<std::sync::Mutex<Vec<Glyph>>>);
-
-        impl gpui::PlatformHeadlessRenderer for Glyphs {
-            fn render_scene_to_image(
-                &mut self,
-                scene: &gpui::Scene,
-                _: gpui::Size<gpui::DevicePixels>,
-            ) -> gpui::Result<image::RgbaImage> {
-                let grayscale = scene.monochrome_sprites.iter().map(|sprite| Glyph {
-                    bounds: sprite.bounds,
-                    clip: sprite.content_mask.bounds,
-                });
-                let subpixel = scene.subpixel_sprites.iter().map(|sprite| Glyph {
-                    bounds: sprite.bounds,
-                    clip: sprite.content_mask.bounds,
-                });
-                *self.0.lock().unwrap() = grayscale.chain(subpixel).collect();
-                Ok(image::RgbaImage::new(1, 1))
-            }
-
-            fn render_scene(
-                &mut self,
-                _: &gpui::Scene,
-                _: gpui::Size<gpui::DevicePixels>,
-            ) -> gpui::Result<()> {
-                Ok(())
-            }
-
-            fn sprite_atlas(&self) -> Arc<dyn gpui::PlatformAtlas> {
-                Arc::new(GlyphSizes)
-            }
-        }
-
-        struct GlyphSizes;
-
-        impl gpui::PlatformAtlas for GlyphSizes {
-            fn get_or_insert_with<'a>(
-                &self,
-                _: gpui::AtlasKey,
-                build: &mut dyn FnMut() -> gpui::Result<
-                    Option<(gpui::Size<gpui::DevicePixels>, std::borrow::Cow<'a, [u8]>)>,
-                >,
-            ) -> gpui::Result<Option<gpui::AtlasTile>> {
-                Ok(build()?.map(|(size, _)| gpui::AtlasTile {
-                    texture_id: gpui::AtlasTextureId {
-                        index: 0,
-                        kind: gpui::AtlasTextureKind::Monochrome,
-                    },
-                    tile_id: gpui::TileId(0),
-                    padding: 0,
-                    bounds: Bounds::new(Point::default(), size),
-                }))
-            }
-
-            fn remove(&self, _: &gpui::AtlasKey) {}
-        }
-
-        struct Host(Entity<Composer>);
-        impl Render for Host {
-            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-                div()
-                    .size_full()
-                    .font_family("Noto Sans")
-                    .child(self.0.clone())
-            }
-        }
-
         let directory = tempfile::tempdir().unwrap();
         let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
             database: directory.path().join("library.sqlite"),
@@ -1982,35 +1909,14 @@ mod tests {
         .unwrap();
         futures::executor::block_on(ready.receive()).unwrap();
 
-        let fonts = gpui_platform::current_platform(true).text_system();
-        let catalog = concat!(env!("CARGO_MANIFEST_DIR"), "/../web/public/fonts/catalog");
-        for path in [
-            "notosans/NotoSans[wdth,wght].ttf",
-            "notoseriftibetan/NotoSerifTibetan[wght].ttf",
-        ] {
-            let font = std::fs::read(format!("{catalog}/{path}")).unwrap();
-            fonts.add_fonts(vec![font.into()]).unwrap();
-        }
-        let glyphs = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let drawn = glyphs.clone();
-        let mut cx = gpui::HeadlessAppContext::with_platform(fonts, Arc::new(()), move || {
-            Ok(Some(Box::new(Glyphs(drawn.clone()))))
-        });
-        cx.update(crate::ui::theme::UiFonts::init);
-        let composer = cx.update(|cx| cx.new(|cx| Composer::new(runtime.clone(), cx)));
-        let host = composer.clone();
-        let window = cx
-            .open_window(size(px(500.), px(300.)), |_, cx| cx.new(|_| Host(host)))
-            .unwrap();
-        let draw = |cx: &mut gpui::HeadlessAppContext| {
-            cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
-                .unwrap();
-            cx.capture_screenshot(window.into()).unwrap();
-            glyphs.lock().unwrap().clone()
-        };
-        cx.update(|cx| composer.update(cx, |composer, cx| composer.insert_text("@", cx)));
-        let closed = draw(&mut cx).len();
-        cx.update(|cx| {
+        let mut glyphs = crate::test_support::glyphs::GlyphWindow::new();
+        let (window, composer) =
+            glyphs.open(|_, cx| cx.new(|cx| Composer::new(runtime.clone(), cx)));
+        glyphs
+            .cx
+            .update(|cx| composer.update(cx, |composer, cx| composer.insert_text("@", cx)));
+        let closed = glyphs.draw(window).len();
+        glyphs.cx.update(|cx| {
             composer.update(cx, |composer, cx| {
                 composer.mention.as_mut().unwrap().items = ["Gregory Quigley", "སྤྱི་ཚོགས་ཀྱི་གྲོས་ཚོགས"]
                     .map(|label| MentionItem {
@@ -2022,14 +1928,9 @@ mod tests {
                 cx.notify();
             })
         });
-        let open = draw(&mut cx);
+        let open = glyphs.draw(window);
         assert!(open.len() > closed + 20, "the mention list was not drawn");
-        let cut: Vec<_> = open
-            .iter()
-            .filter(|glyph| {
-                glyph.bounds.top() < glyph.clip.top() || glyph.bounds.bottom() > glyph.clip.bottom()
-            })
-            .collect();
+        let cut: Vec<_> = open.iter().filter(|glyph| glyph.is_cut_off()).collect();
         assert!(cut.is_empty(), "cut off: {cut:?}");
     }
 

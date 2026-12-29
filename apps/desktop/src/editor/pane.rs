@@ -6716,7 +6716,7 @@ impl Render for EditorPane {
                                             .flex_1()
                                             .truncate()
                                             .text_sm()
-                                            .line_height(px(16.))
+                                            .line_height(px(32.))
                                             .child(label),
                                     )
                             },
@@ -6790,7 +6790,7 @@ impl Render for EditorPane {
                                         .min_w_0()
                                         .truncate()
                                         .text_sm()
-                                        .line_height(px(16.))
+                                        .line_height(px(32.))
                                         .child(candidate.label.clone()),
                                 )
                         },
