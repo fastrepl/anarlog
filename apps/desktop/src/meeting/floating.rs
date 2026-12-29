@@ -652,11 +652,11 @@ pub fn bubbles_for_locale(
                     (label.to_string(), false)
                 }
             } else if split {
-                (format!("Speaker {number}"), false)
+                (unknown_speaker(locale, number), false)
             } else if microphone_self {
                 (self_label.clone(), true)
             } else {
-                (format!("Speaker {number}"), false)
+                (unknown_speaker(locale, number), false)
             };
             Some(Bubble {
                 id: segment.id.clone(),
@@ -672,6 +672,14 @@ pub fn bubbles_for_locale(
         .collect();
     mark_overlaps(&mut bubbles);
     bubbles
+}
+
+fn unknown_speaker(locale: &str, number: usize) -> String {
+    crate::i18n::tf_for(
+        locale,
+        "Speaker {number}",
+        &[("number", number.to_string().as_str())],
+    )
 }
 
 fn anonymous(key: &SegmentKey) -> SegmentKey {
@@ -1654,6 +1662,40 @@ mod tests {
         assert!(!bubbles[2].overlaps_previous && !bubbles[2].overlaps_next);
         let later = super::bubbles(&segments[2..3], &mut labeler);
         assert_eq!(later[0].speaker.as_ref(), "Speaker 3");
+    }
+
+    #[test]
+    fn captions_number_voices_in_the_app_language_and_keep_saved_names() {
+        let named = |id: &str, name: &str| (id.to_owned(), (SharedString::from(name), false));
+        let speakers = NoteSpeakers {
+            assigned: [named("w1", "Speaker 2"), named("w2", "You")].into(),
+            ..Default::default()
+        };
+        let turn = |id: &str, channel, speaker, start: i64, word: Option<&str>| {
+            let mut segment = segment(id, channel, speaker, (start, start + 100), &["Hi"]);
+            Arc::get_mut(&mut segment).unwrap().words[0].id = word.map(Into::into);
+            segment
+        };
+        let segments = [
+            turn("mic", ChannelProfile::DirectMic, None, 0, None),
+            turn("a", ChannelProfile::RemoteParty, Some(0), 1000, None),
+            turn("b", ChannelProfile::RemoteParty, Some(1), 2000, Some("w1")),
+            turn("c", ChannelProfile::RemoteParty, Some(2), 3000, Some("w2")),
+        ];
+        let labels = |locale| {
+            bubbles_for_locale(
+                &segments,
+                &mut SpeakerLabeler::new(),
+                locale,
+                Some(&speakers),
+            )
+            .into_iter()
+            .map(|bubble| bubble.speaker.to_string())
+            .collect::<Vec<_>>()
+        };
+
+        assert_eq!(labels("ko"), ["나", "화자 2", "Speaker 2", "You"]);
+        assert_eq!(labels("en"), ["You", "Speaker 2", "Speaker 2", "You"]);
     }
 
     #[gpui::test]

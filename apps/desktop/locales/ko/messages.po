@@ -1193,6 +1193,15 @@ msgstr "사진 변경"
 msgid "Change speaker"
 msgstr "화자 변경"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "화자: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "화자 {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "동기화를 재개할 때까지 변경 사항은 이 기기에만 남아 있어요."

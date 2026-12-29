@@ -1193,6 +1193,15 @@ msgstr "Change photo"
 msgid "Change speaker"
 msgstr "Change speaker"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Speaker: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Speaker {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Changes stay on this device until you resume sync."
