@@ -37,6 +37,9 @@ impl EditorPane {
         Caret::reset_entity(&self.caret, cx);
         let raw_key = event.keystroke.key.as_str();
         let modifiers = event.keystroke.modifiers;
+        let composing_key = self.compose_key;
+        self.compose_key = raw_key == "multi_key"
+            || composing_key && event.keystroke.key_char.is_none() && raw_key.chars().count() == 1;
 
         if self.resize.is_some() && raw_key == "escape" {
             self.resize = None;
@@ -219,6 +222,10 @@ impl EditorPane {
                 self.edited(before, Ok(()), cx);
                 cx.stop_propagation();
             }
+            return;
+        }
+        if composing_key && raw_key == "escape" {
+            cx.stop_propagation();
             return;
         }
         if event.prefer_character_input {

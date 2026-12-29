@@ -1478,6 +1478,44 @@ fn windows_altgr_text_is_typed_instead_of_running_ctrl_shortcuts(cx: &mut TestAp
 }
 
 #[gpui::test]
+fn escape_after_the_linux_compose_key_cancels_it_and_stays_in_the_note(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("Note")]);
+    let editor = fixture.editor.clone();
+    editor.update_in(cx, |e, window, cx| e.focus.focus(window, cx));
+    frame(cx);
+    let press = |cx: &mut VisualTestContext, key: &str, composing: bool| {
+        if composing {
+            editor.update_in(cx, |e, window, cx| {
+                gpui::EntityInputHandler::replace_and_mark_text_in_range(
+                    e, None, "", None, window, cx,
+                )
+            });
+        }
+        cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke {
+                modifiers: Modifiers::none(),
+                key: key.into(),
+                key_char: None,
+            },
+            is_held: false,
+            prefer_character_input: false,
+        });
+        frame(cx);
+        editor.update_in(cx, |e, window, _| e.focus.is_focused(window))
+    };
+    for sequence in [&["multi_key"][..], &["multi_key", "'"]] {
+        for key in sequence {
+            press(cx, key, true);
+        }
+        assert!(press(cx, "escape", false));
+    }
+    press(cx, "multi_key", true);
+    press(cx, "left", false);
+    assert!(!press(cx, "escape", false));
+    assert_eq!(texts(&editor, cx), ["Note"]);
+}
+
+#[gpui::test]
 fn native_spelling_pick_after_document_replacement_is_dropped(cx: &mut TestAppContext) {
     let shared = |text: &str| {
         let value = json!({"type": "doc", "content": [paragraph(text)]});
