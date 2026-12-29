@@ -11323,6 +11323,81 @@ fn korean_localization_smoke_updates_settings_ui_menus_and_accesskit_language() 
 }
 
 #[test]
+fn the_display_language_can_be_chosen_with_the_keyboard_alone() {
+    use desktop_gpui::i18n;
+
+    let app = Harness::start();
+    pin_language(&app, "en");
+    app.open(Route::Settings("app".into()));
+    let locale = || app.app.update(|cx| i18n::current_locale(cx));
+    let select = || {
+        app.tree()
+            .find(Role::Group, i18n::t_static(locale(), "Language"))
+            .items(Role::ComboBox)[0]
+            .id
+    };
+    let options = || app.tree().root().items(Role::ListBoxOption).len();
+    let closed_on_selector = || {
+        assert_eq!(options(), 0);
+        assert_eq!(app.tree().focus, select(), "{}", app.tree().outline());
+    };
+    app.focus(select());
+
+    app.key_press("enter");
+    app.keys(&["k", "o", "r"]);
+    app.key_press("enter");
+    assert_eq!(locale(), "en", "nothing is highlighted yet");
+    app.key_press("down");
+    app.tree().find(Role::Status, "Korean");
+    app.compose(Some("\u{314e}"));
+    for key in ["down", "enter", "tab"] {
+        app.key_press(key);
+    }
+    assert_eq!(app.tree().root().items(Role::ListBox).len(), 1);
+    assert_eq!(locale(), "en", "the keys belong to the composition");
+    app.compose(None);
+    app.keys(&["backspace", "down", "x"]);
+    app.key_press("down");
+    app.key_press("enter");
+    app.keys(&["backspace"]);
+    app.key_press("enter");
+    assert_eq!(locale(), "en", "a new search drops the highlight");
+    app.key_press("down");
+    app.key_down("enter", &[false]);
+    assert_eq!(locale(), "ko");
+    app.key_down("enter", &[true, true]);
+    app.key_up("enter");
+    closed_on_selector();
+
+    app.key_press("enter");
+    app.keys(&["f", "r", "e", "n", "c", "h", "down"]);
+    app.key_down("shift-tab", &[false]);
+    app.key_down("shift-tab", &[false, false]);
+    app.key_up("shift-tab");
+    assert_eq!(locale(), "ko");
+    closed_on_selector();
+
+    app.key_press("enter");
+    app.keys(&["down", "down", "up"]);
+    app.key_down("enter", &[false]);
+    app.key_down("enter", &[false, false]);
+    app.key_up("enter");
+    assert_eq!(locale(), "ar", "the first language in the list");
+    closed_on_selector();
+    app.key_press("enter");
+    assert_ne!(options(), 0, "a new press opens the list");
+    app.key_press("down");
+    app.key_press("enter");
+    closed_on_selector();
+    app.key_press("enter");
+    assert_ne!(
+        options(),
+        0,
+        "a quick press is let go before the next frame"
+    );
+}
+
+#[test]
 fn the_language_selector_keeps_focus_when_the_language_changes() {
     use desktop_gpui::{i18n, product::settings};
 

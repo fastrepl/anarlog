@@ -5426,7 +5426,7 @@ const EFFORTS: [(&str, &str); 4] = [
     ("high", "High"),
 ];
 
-fn stepped(index: Option<usize>, step: isize, len: usize) -> Option<usize> {
+pub(super) fn stepped(index: Option<usize>, step: isize, len: usize) -> Option<usize> {
     let last = len.checked_sub(1)?;
     Some(match index {
         Some(index) => index.saturating_add_signed(step).min(last),
