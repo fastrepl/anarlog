@@ -12483,3 +12483,54 @@ fn the_question_about_names_waits_for_composed_title_text() {
     assert_eq!(title(&app).1.as_deref(), Some("Names\u{d55c}"));
     assert!(app.tree().try_find(Role::Button, "Keep original").is_none());
 }
+
+#[test]
+fn a_held_escape_that_answers_the_question_about_names_leaves_the_chat_open() {
+    let app = Harness::start();
+    let session = open_a_note_that_will_ask_about_names(&app);
+    app.keys(&["secondary-j"]);
+    assert_eq!(app.tree().focused().label(), "Chat draft");
+    retranscribe_until_it_asks_about_names(&app, &session);
+    app.until("the question", |tree| {
+        tree.try_find(Role::Button, "Keep original").map(|_| ())
+    });
+
+    app.key_down("escape", &[false]);
+    app.key_down("escape", &[true]);
+    app.key_down("escape", &[true]);
+    app.key_up("escape");
+    assert!(app.tree().try_find(Role::Button, "Keep original").is_none());
+    assert_eq!(app.tree().focused().label(), "Chat draft");
+}
+
+#[test]
+fn the_question_about_names_keeps_the_keyboard_when_a_summary_opens_behind_it() {
+    let app = Harness::start();
+    let session = open_a_note_that_will_ask_about_names(&app);
+    run_sql(
+        &app,
+        r#"INSERT INTO session_documents (id, session_id, kind, title, body_format, body, sort_order)
+         VALUES ('names-summary', 's-names', 'summary', 'Summary', 'prosemirror_json',
+           '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Body"}]}]}', 0);"#,
+    );
+    let tab = |name: &str| {
+        app.until(name, |tree| {
+            tree.all()
+                .into_iter()
+                .find(|node| node.label().starts_with(name) && node.clickable())
+                .map(|node| node.id)
+        })
+    };
+    let summary = tab("Summary");
+    app.press(tab("Memos"));
+    app.focus(app.tree().find(Role::TextInput, "Session title").id);
+    app.compose(Some("\u{d558}"));
+    retranscribe_until_it_asks_about_names(&app, &session);
+
+    app.press(summary);
+    app.until("the question", |tree| {
+        tree.try_find(Role::Button, "Keep original").map(|_| ())
+    });
+    app.key_press("tab");
+    assert_eq!(app.tree().focused().label(), "Keep original");
+}

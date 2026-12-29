@@ -3,7 +3,7 @@ use gpui::{
     px,
 };
 
-use super::{NoteView, Theme, Uploads};
+use super::{FindTarget, NoteView, SessionMode, Theme, Uploads, current_tab};
 use crate::{
     i18n,
     ui::{
@@ -30,6 +30,18 @@ impl NoteView {
         })
     }
 
+    pub(crate) fn ignores_held_escape(&mut self, event: &KeyDownEvent) -> bool {
+        self.names_escape &= event.is_held && event.keystroke.key == "escape";
+        self.names_escape
+    }
+
+    fn text_has_focus(&self, window: &Window, cx: &gpui::App) -> bool {
+        let tabs = self.tabs();
+        let tab = current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs);
+        matches!(self.find_target(&tab), Some((FindTarget::Editor(editor), _))
+            if editor.upgrade().is_some_and(|editor| editor.focus_handle(cx).is_focused(window)))
+    }
+
     pub(super) fn sync_unmatched_names(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let asking = self.asks_about_names(cx);
         if asking && self.unmatched_names.is_none() {
@@ -47,7 +59,7 @@ impl NoteView {
             self.unmatched_names = Some(dialog);
         } else if asking
             && let Some(dialog) = &self.unmatched_names
-            && !dialog.focus.is_rendered(window)
+            && (!dialog.focus.is_rendered(window) || self.text_has_focus(window, cx))
         {
             dialog.focus.focus(window, cx);
         } else if !asking

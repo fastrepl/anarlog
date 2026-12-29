@@ -4994,10 +4994,7 @@ impl Render for NoteView {
             .flex_col()
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 let modifiers = event.keystroke.modifiers;
-                this.names_escape &= event.is_held && event.keystroke.key == "escape";
-                let handled = if this.names_escape {
-                    true
-                } else if this.unmatched_names.is_some() {
+                let handled = if this.unmatched_names.is_some() {
                     false
                 } else if event.keystroke.key == "escape" && this.dismiss_live_transcript(cx) {
                     true
