@@ -11076,6 +11076,14 @@ msgstr "Gludwch y cod awdurdodi i barhau."
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Mae'r tabiau wedi'u pinio yn fwy na'r terfyn o 64 KiB."
 
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Doedd dim modd llwytho eich tabiau wedi'u pinio. Does dim modd darllen y rhestr a gadwyd, felly fe'i gadawyd heb ei newid."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Doedd dim modd llwytho eich tabiau wedi'u pinio. Ailgychwynnwch Anarlog i roi cynnig arall arni."
+
 #: src/application.rs
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the read limit; stored data retained."

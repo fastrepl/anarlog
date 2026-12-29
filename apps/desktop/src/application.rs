@@ -432,7 +432,7 @@ impl ApplicationView {
                         workspace.set_pin_persistence(true);
                     });
                 }
-                Err(error) => this.status_error(&error, cx),
+                Err(error) => this.status(pins::load_error(&error, cx), cx),
             });
             let _ = this.update(cx, |_, cx| {
                 release_notes::offer_after_update(pins_runtime.clone(), cx)

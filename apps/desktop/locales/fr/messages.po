@@ -10893,6 +10893,14 @@ msgstr "Collez le code d'autorisation pour continuer."
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Les onglets épinglés dépassent la limite de 64 Kio."
 
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Impossible de charger vos onglets épinglés. La liste enregistrée est illisible et n'a donc pas été modifiée."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Impossible de charger vos onglets épinglés. Redémarrez Anarlog pour réessayer."
+
 #: src/application.rs
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the read limit; stored data retained."
