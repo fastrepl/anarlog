@@ -9555,6 +9555,14 @@ msgstr "It-tabs imwaħħla għadhom qed jiġu ssejvjati; erġa' pprova oħroġ w
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "It-tabs imwaħħla jaqbżu l-limitu ta' 64 KiB."
 
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "It-tabs imwaħħla tiegħek ma setgħux jitgħabbew. Il-lista ssejvjata ma tistax tinqara, għalhekk tħalliet kif kienet."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "It-tabs imwaħħla tiegħek ma setgħux jitgħabbew. Erġa' ibda Anarlog biex terġa' tipprova."
+
 #. Reason shown after the translated "Unsupported:" prefix in the window status line when saved pinned tabs are too large to load. "Stored data retained" means the saved pins were left untouched.
 #: src/application.rs
 #: src/workspace/pins.rs

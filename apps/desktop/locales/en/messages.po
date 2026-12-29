@@ -7720,6 +7720,14 @@ msgstr "Title not saved: {error}"
 msgid "Something went wrong. Try again."
 msgstr "Something went wrong. Try again."
 
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Couldn't load your pinned tabs. Restart Anarlog to try again."
+
 #: src/i18n.rs
 msgid "Something went wrong. Restart Anarlog to try again."
 msgstr "Something went wrong. Restart Anarlog to try again."

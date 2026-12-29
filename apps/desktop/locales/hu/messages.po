@@ -11315,6 +11315,14 @@ msgstr "Az összefoglalók létrehozása még nem áll készen."
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "A kitűzött lapok túllépik a 64 KiB-os korlátot."
 
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Nem sikerült betölteni a kitűzött lapjait. A mentett lista nem olvasható, ezért változatlan maradt."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Nem sikerült betölteni a kitűzött lapjait. Az újrapróbálkozáshoz indítsa újra az Anarlogot."
+
 #: src/application.rs
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the read limit; stored data retained."

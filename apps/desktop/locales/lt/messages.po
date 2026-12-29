@@ -10922,6 +10922,14 @@ msgstr "Kad galėtumėte tęsti, įklijuokite autorizavimo kodą."
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Prisegti skirtukai viršija 64 KiB ribą."
 
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Nepavyko įkelti jūsų prisegtų skirtukų. Išsaugoto sąrašo nepavyksta perskaityti, todėl jis paliktas nepakeistas."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Nepavyko įkelti jūsų prisegtų skirtukų. Paleiskite „Anarlog“ iš naujo ir bandykite dar kartą."
+
 #: src/application.rs
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the read limit; stored data retained."

@@ -9563,6 +9563,14 @@ msgstr "Skedat e fiksuara po ruhen ende; provo përsëri të dalësh pasi të p�
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Skedat e fiksuara e kalojnë kufirin prej 64 KiB."
 
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Skedat e tua të fiksuara nuk u ngarkuan dot. Lista e ruajtur nuk mund të lexohet, prandaj u la e pandryshuar."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Skedat e tua të fiksuara nuk u ngarkuan dot. Rinise Anarlog për të provuar përsëri."
+
 #. Reason shown after the translated "Unsupported:" prefix in the window status line when saved pinned tabs are too large to load. "Stored data retained" means the saved pins were left untouched.
 #: src/application.rs
 #: src/workspace/pins.rs

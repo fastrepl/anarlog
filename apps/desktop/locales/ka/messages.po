@@ -9555,6 +9555,14 @@ msgstr "ჩამაგრებული ჩანართები ჯერ 
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "ჩამაგრებული ჩანართები 64 კიბ ლიმიტს აჭარბებს."
 
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "თქვენი ჩამაგრებული ჩანართები ვერ ჩაიტვირთა. შენახული სიის წაკითხვა შეუძლებელია, ამიტომ ის უცვლელი დარჩა."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "თქვენი ჩამაგრებული ჩანართები ვერ ჩაიტვირთა. ხელახლა საცდელად გადატვირთეთ Anarlog."
+
 #. Reason shown after the translated "Unsupported:" prefix in the window status line when saved pinned tabs are too large to load. "Stored data retained" means the saved pins were left untouched.
 #: src/application.rs
 #: src/workspace/pins.rs

@@ -7144,6 +7144,14 @@ msgstr "Przypięte karty są wciąż zapisywane; po zakończeniu zapisu spróbuj
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Przypięte karty przekraczają limit 64 KiB."
 
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Nie udało się wczytać przypiętych kart. Zapisanej listy nie można odczytać, dlatego pozostała bez zmian."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Nie udało się wczytać przypiętych kart. Uruchom Anarlog ponownie, aby spróbować jeszcze raz."
+
 #: src/application.rs
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the read limit; stored data retained."

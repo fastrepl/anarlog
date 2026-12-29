@@ -9515,6 +9515,14 @@ msgstr "Dei festa fanene blir framleis lagra. Prøv å avslutte igjen når lagri
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Dei festa fanene er over grensa på 64 KiB."
 
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Klarte ikkje å laste inn dei festa fanene dine. Den lagra lista kan ikkje lesast, så ho er ikkje endra."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Klarte ikkje å laste inn dei festa fanene dine. Start Anarlog på nytt for å prøve igjen."
+
 #. Reason shown after the translated "Unsupported:" prefix in the window status line when saved pinned tabs are too large to load. "Stored data retained" means the saved pins were left untouched.
 #: src/application.rs
 #: src/workspace/pins.rs

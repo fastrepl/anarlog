@@ -11374,6 +11374,14 @@ msgstr "'n Inskrywing in die regstreekse opnamejoernaal is te groot."
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Vasgespelde oortjies oorskry die limiet van 64 KiB."
 
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Kon nie jou vasgespelde oortjies laai nie. Die gestoorde lys kan nie gelees word nie en is onveranderd gelaat."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Kon nie jou vasgespelde oortjies laai nie. Herbegin Anarlog om weer te probeer."
+
 #: src/application.rs
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the read limit; stored data retained."

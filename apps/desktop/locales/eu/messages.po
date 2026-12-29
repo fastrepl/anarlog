@@ -10825,6 +10825,14 @@ msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Fitxa ainguratuek 64 KiB-ko muga gainditzen dute."
 
 #: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Ezin izan dira zure fitxa ainguratuak kargatu. Gordetako zerrenda ezin da irakurri; beraz, aldatu gabe utzi da."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Ezin izan dira zure fitxa ainguratuak kargatu. Berrabiarazi Anarlog berriro saiatzeko."
+
+#: src/workspace/pins.rs
 msgid "Pinned tabs exceed the read limit; stored data retained."
 msgstr "Fitxa ainguratuek irakurketa-muga gainditzen dute; gordetako datuak mantendu dira."
 

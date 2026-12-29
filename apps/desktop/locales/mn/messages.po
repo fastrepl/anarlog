@@ -9563,6 +9563,14 @@ msgstr "Бэхэлсэн табуудыг хадгалсаар байна; ха�
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Бэхэлсэн табууд 64 KiB хязгаараас хэтэрсэн."
 
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Таны бэхэлсэн табуудыг ачаалж чадсангүй. Хадгалсан жагсаалтыг унших боломжгүй тул хэвээр нь үлдээсэн."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Таны бэхэлсэн табуудыг ачаалж чадсангүй. Дахин оролдох бол Anarlog-ийг дахин эхлүүлнэ үү."
+
 #. Reason shown after the translated "Unsupported:" prefix in the window status line when saved pinned tabs are too large to load. "Stored data retained" means the saved pins were left untouched.
 #: src/application.rs
 #: src/workspace/pins.rs

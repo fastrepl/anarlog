@@ -11374,6 +11374,14 @@ msgstr "Нақты уақыттағы журнал жазбасы тым үлк�
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Бекітілген қойындылар 64 КиБ шегінен асады."
 
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Бекітілген қойындыларыңызды жүктеу мүмкін болмады. Сақталған тізімді оқу мүмкін емес, сондықтан ол өзгеріссіз қалдырылды."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Бекітілген қойындыларыңызды жүктеу мүмкін болмады. Қайталап көру үшін Anarlog қолданбасын қайта іске қосыңыз."
+
 #: src/application.rs
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the read limit; stored data retained."

@@ -885,7 +885,7 @@ pub fn detached_text_error(
     with_reason(error, DETACHED_TEXT, cx)
 }
 
-fn with_reason(
+pub(crate) fn with_reason(
     error: &desktop_runtime::ServiceError,
     advice: &'static str,
     cx: &App,

@@ -11268,6 +11268,14 @@ msgstr "Ere arload (deep link) didalvoudek pe n'eo ket skoret"
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Mont a ra an ivinelloù spilhennet dreist ar vevenn 64 Kio."
 
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "N'eus ket bet gallet kargañ hoc'h ivinelloù spilhennet. Ne c'haller ket lenn ar roll miret, setu n'eo ket bet cheñchet."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "N'eus ket bet gallet kargañ hoc'h ivinelloù spilhennet. Adlañsit Anarlog evit esaeañ adarre."
+
 #: src/application.rs
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the read limit; stored data retained."

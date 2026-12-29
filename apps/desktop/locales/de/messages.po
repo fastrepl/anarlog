@@ -10663,6 +10663,14 @@ msgstr "Ungültiger oder nicht unterstützter Deep Link"
 msgid "Invalid deep link"
 msgstr "Ungültiger Deep Link"
 
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Ihre angehefteten Tabs konnten nicht geladen werden. Die gespeicherte Liste ist nicht lesbar und wurde daher nicht verändert."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Ihre angehefteten Tabs konnten nicht geladen werden. Starten Sie Anarlog neu, um es erneut zu versuchen."
+
 #: src/application.rs
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the read limit; stored data retained."

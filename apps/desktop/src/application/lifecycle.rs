@@ -774,7 +774,7 @@ impl ApplicationView {
                     let read = runtime.read(CancellationToken::new(), move |services| async move {
                         services
                             .executor
-                            .execute(timeline::MENU_BAR_QUERY.into(), vec![])
+                            .execute_for_display(timeline::MENU_BAR_QUERY.into(), vec![], "title")
                             .await
                             .map_err(|error| ServiceError::Failed(error.to_string().into()))
                     });
@@ -11456,6 +11456,53 @@ mod tests {
             vec![],
         );
         shows(&["Errand", "Invite"], cx);
+
+        close(fixture, cx);
+    }
+
+    #[gpui::test]
+    fn an_unreadable_event_title_does_not_freeze_the_menu_bar(cx: &mut gpui::TestAppContext) {
+        let fixture = open_app_with_detached_note(cx);
+        let execute = |sql: &str| {
+            let reply = fixture.runtime.read_rows(sql.into(), vec![]).unwrap();
+            futures::executor::block_on(reply.receive()).unwrap()
+        };
+        let shows = |expected: &[&str], cx: &mut gpui::TestAppContext| {
+            wait_until(cx, |cx| {
+                cx.executor().advance_clock(Duration::from_secs(1));
+                let model = cx.read(|cx| fixture.app_entity.read(cx).tray_model(cx));
+                let countdown = model
+                    .title
+                    .as_deref()
+                    .and_then(|title| title.split(" • ").next());
+                let agenda = model.items.iter().filter_map(|item| match item {
+                    crate::platform::tray::TrayItem::Item { id, label, .. } => id
+                        .starts_with("anlg_tray_agenda_")
+                        .then(|| label.split(" · ").next().unwrap()),
+                    _ => None,
+                });
+                agenda.eq(expected.iter().copied()) && countdown == expected.first().copied()
+            });
+        };
+        execute(
+            "INSERT INTO events(id,title,meeting_link,started_at,ended_at)
+             SELECT value,value,'https://meet.example/'||value,
+                 strftime('%Y-%m-%dT%H:%M:%SZ','now','+'||(key+1)||' hours'),
+                 strftime('%Y-%m-%dT%H:%M:%SZ','now','+'||(key+2)||' hours')
+             FROM json_each('[\"Standup\",\"Planning\",\"Review\"]')",
+        );
+        shows(&["Standup", "Planning", "Review"], cx);
+        execute(
+            "UPDATE events SET title=CAST(CAST(title AS BLOB) || x'20ff' AS TEXT) WHERE id='Planning'",
+        );
+        shows(&["Standup", "Planning \u{fffd}", "Review"], cx);
+        execute("DELETE FROM events WHERE id='Review'");
+        for title in (1..=10).map(|n| format!("회의 {n}")) {
+            execute(&format!(
+                "UPDATE events SET title='{title}' WHERE id='Standup'"
+            ));
+            shows(&[&title, "Planning \u{fffd}"], cx);
+        }
 
         close(fixture, cx);
     }
