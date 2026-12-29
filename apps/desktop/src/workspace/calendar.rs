@@ -1222,7 +1222,8 @@ async fn file_event_note(
     let filed = session.is_some();
     let folder = if create && !filed {
         let path = anlg_fs_sync_core::normalize_folder_path(&folder).map_err(failure)?;
-        if path.split('/').next().unwrap_or("").trim().is_empty() {
+        let trimmed = anlg_fs_sync_core::normalize_folder_path(folder.trim()).map_err(failure)?;
+        if trimmed.is_empty() {
             return Err(failure("A folder name is required"));
         }
         path.into()
@@ -4225,6 +4226,8 @@ pub(in crate::workspace) mod tests {
             " /Clients",
             " \\Clients",
             "\u{3000}/Clients",
+            " ../Clients",
+            "Clients/.. ",
         ] {
             assert!(file("legacy", blank).is_err(), "{blank:?}");
             assert!(sql("SELECT path FROM folders UNION ALL SELECT id FROM sessions").is_empty());
@@ -4235,14 +4238,12 @@ pub(in crate::workspace) mod tests {
         file("child", "Clients/ ").unwrap();
         assert_eq!(
             sql(
-                "SELECT group_concat(folder_path, '|') AS paths FROM (SELECT folder_path FROM sessions ORDER BY folder_path)"
+                "SELECT group_concat(folder_path, '|' ORDER BY folder_path) AS paths FROM sessions"
             )[0]["paths"],
             "Clients/ |Legacy "
         );
         assert_eq!(
-            sql(
-                "SELECT group_concat(path, '|') AS paths FROM (SELECT path FROM folders ORDER BY path)"
-            )[0]["paths"],
+            sql("SELECT group_concat(path, '|' ORDER BY path) AS paths FROM folders")[0]["paths"],
             "Clients|Clients/ |Legacy "
         );
         block_on(runtime.shutdown()).unwrap();
