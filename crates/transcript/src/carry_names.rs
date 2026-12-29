@@ -580,16 +580,19 @@ fn fits_later(previous: &[Speech<'_>], next: &[Speech<'_>], heard: &Timeline) ->
         later.entry(&word.text).or_default().push(word);
     }
     let (mut here, mut total) = (0, 0);
+    let mut matched = HashSet::new();
     let mut there: HashMap<i64, (usize, f64, usize)> = HashMap::new();
     for (index, word) in spoken().enumerate() {
         let length = word.text.chars().count();
         total += length;
         let again =
             |other: &Speech<'_>| other.text == word.text && compatible(word.channel, other.channel);
-        if heard
+        let found = heard
             .over(word.start - TEXT_WINDOW_MS, word.end + TEXT_WINDOW_MS)
-            .any(|(at, _)| again(&next[at]))
-        {
+            .map(|(at, _)| at)
+            .find(|at| again(&next[*at]) && !matched.contains(at));
+        if let Some(at) = found {
+            matched.insert(at);
             here += length;
         }
         for other in later.get(word.text.as_str()).into_iter().flatten() {
@@ -1889,5 +1892,18 @@ mod tests {
             assert_eq!(shown, format!("{right} - - - -"));
             assert_eq!(!unmatched.is_empty(), lost);
         }
+    }
+
+    #[test]
+    fn a_repeated_word_counts_once_wherever_a_part_is_looked_for() {
+        let said = |start| ("hello", start, start + 200, REMOTE, Some(0));
+        let old = named(
+            transcript("o", &[said(0), said(350), said(700)]),
+            &[voice("ana", REMOTE, Some(0))],
+        );
+        let next = transcript("n", &[said(50), said(1_200), said(60_000), said(60_350)]);
+        let (shown, unmatched, _) = carry(&[old], &next);
+        assert_eq!(shown, "- - - -");
+        assert_eq!(unmatched, ["ana"]);
     }
 }
