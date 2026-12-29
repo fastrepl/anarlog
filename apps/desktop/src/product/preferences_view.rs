@@ -805,6 +805,7 @@ impl PreferencesView {
                 .aria_label(camera_title.text),
                 &colors,
             )
+            .id("setting:camera-watermark-enabled")
             .a11y_language(camera_title.locale)
             .into_any_element(),
             Some(Box::new(cx.listener(move |this, _, _, cx| {
@@ -944,6 +945,7 @@ impl PreferencesView {
                     .aria_label(auto_switch_title.text),
                     &colors,
                 )
+                .id("setting:camera-watermark-auto-switch")
                 .a11y_language(auto_switch_title.locale)
                 .into_any_element(),
                 enabled.then(|| {
@@ -1104,6 +1106,7 @@ impl PreferencesView {
             .aria_label(title.text),
             colors,
         )
+        .id(SharedString::from(format!("setting:{key}")))
         .a11y_language(title.locale)
         .into_any_element()
     }
@@ -1180,6 +1183,7 @@ impl PreferencesView {
             .aria_label(title.text),
             colors,
         )
+        .id(SharedString::from(format!("setting:{key}")))
         .a11y_language(title.locale)
         .into_any_element()
     }

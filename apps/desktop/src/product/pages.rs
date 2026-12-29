@@ -2092,6 +2092,7 @@ impl PreferencesView {
                 .aria_label(lock_label.text),
                 &colors,
             )
+            .id("setting:lock_app")
         };
         let device = [keep_recordings.into_any_element(), lock.into_any_element()]
             .into_iter()
