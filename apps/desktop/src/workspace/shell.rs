@@ -1494,7 +1494,7 @@ impl WorkspaceView {
                 Ok(events) => this
                     .library
                     .update(cx, |library, cx| library.set_events(events, cx)),
-                Err(desktop_runtime::ServiceError::Cancelled) => {}
+                Err(ServiceError::Cancelled | ServiceError::Closed) => {}
                 Err(error) => this.report_load_failure("Calendar", &error, cx),
             });
         })
@@ -1508,7 +1508,7 @@ impl WorkspaceView {
         }
         let cancel = self.watch_cancel.child_token();
         self.events_watch = Some((cancel.clone(), today));
-        let reply = super::timeline::watch_events(&self.runtime, today);
+        let reply = super::timeline::watch_events(&self.runtime);
         cx.spawn(async move |this, cx| {
             let watch = match reply {
                 Ok(reply) => reply.receive().await,
