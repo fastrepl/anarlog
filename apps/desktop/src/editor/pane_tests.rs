@@ -1003,6 +1003,8 @@ fn link_input_entity_commits_on_submit_prepopulates_and_dismisses(cx: &mut TestA
 #[gpui::test]
 fn a_link_field_never_links_text_it_was_not_opened_for(cx: &mut TestAppContext) {
     let (fixture, cx) = fixture(cx, vec![paragraph("visit anarlog today")]);
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
     let editor = fixture.editor.clone();
     let start = editor.read_with(cx, |e, _| {
         e.model.as_ref().unwrap().document.edge_caret(false)
@@ -1026,7 +1028,7 @@ fn a_link_field_never_links_text_it_was_not_opened_for(cx: &mut TestAppContext) 
             frame(cx);
             let input = editor.read_with(cx, |e, _| e.link_input.as_ref().unwrap().input.clone());
             input.update(cx, |i, cx| i.set_text("https://example.com".into(), cx));
-            let changed = editor.update(cx, |e, cx| {
+            let changed = editor.update_in(cx, |e, window, cx| {
                 match change {
                     "selection" => select(e, 14, 19),
                     "text" => {
@@ -1049,18 +1051,18 @@ fn a_link_field_never_links_text_it_was_not_opened_for(cx: &mut TestAppContext) 
                         );
                     }
                 }
+                let changed = e.model.as_ref().unwrap().document.serialize().unwrap();
+                if !repaint {
+                    e.commit_link(window, cx);
+                }
                 cx.notify();
-                e.model.as_ref().unwrap().document.serialize().unwrap()
+                changed
             });
-            if repaint {
-                frame(cx);
-                assert!(
-                    editor.read_with(cx, |e, _| e.link_input.is_none()),
-                    "{change}"
-                );
-            }
-            cx.simulate_keystrokes("enter");
             frame(cx);
+            assert!(
+                cx.update(|window, cx| editor.read(cx).focus.is_focused(window)),
+                "{change} {repaint}"
+            );
             editor.update(cx, |e, cx| {
                 assert!(e.link_input.is_none(), "{change}");
                 e.set_read_only_reason(super::pane::EditorReadOnlyReason::WritersPaused, false, cx);

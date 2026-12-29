@@ -6016,6 +6016,26 @@ fn a_double_click_on_show_more_adds_no_mark() {
 }
 
 #[test]
+fn a_double_click_on_show_less_keeps_the_selection() {
+    let app = Harness::start();
+    open_two_paragraphs(&app);
+    app.keys(&["secondary-a"]);
+    let selection = || {
+        app.tree().root().items(Role::MultilineTextInput)[0]
+            .raw()
+            .text_selection()
+            .copied()
+    };
+    let before = selection();
+    app.click(center(format_button(&app, "Show more").unwrap()));
+    let less = center(format_button(&app, "Show less").unwrap());
+    app.double_click(less);
+    let more = format_button(&app, "Show more").unwrap();
+    assert!(more.x1 < f64::from(less.x), "the bar left the pointer");
+    assert_eq!(selection(), before);
+}
+
+#[test]
 fn a_format_bar_scrolled_away_under_the_pointer_stays_away() {
     let app = Harness::start();
     open_two_paragraphs(&app);

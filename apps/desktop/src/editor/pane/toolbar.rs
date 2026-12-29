@@ -108,6 +108,18 @@ impl EditorPane {
         ))
     }
 
+    pub(super) fn ignore_repeat_of_refold(
+        &mut self,
+        event: &gpui::MouseDownEvent,
+        cx: &mut Context<Self>,
+    ) {
+        if event.click_count == 1 {
+            self.toolbar.just_refolded = false;
+        } else if self.toolbar.just_refolded {
+            cx.stop_propagation();
+        }
+    }
+
     fn format_bar(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let model = self.model.as_ref()?;
         if model.selection.is_empty()
@@ -144,14 +156,7 @@ impl EditorPane {
         Some(
             bar_frame("format-toolbar", colors)
                 .a11y_group(gpui::Role::Toolbar, "Format selection")
-                .capture_any_mouse_down(cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
-                    if event.click_count == 1 {
-                        this.toolbar.just_refolded = false;
-                    } else if this.toolbar.just_refolded {
-                        cx.stop_propagation();
-                    }
-                    this.hold_toolbar(cx);
-                }))
+                .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.hold_toolbar(cx)))
                 .on_hover(cx.listener(|this, hovered, _, cx| {
                     if *hovered {
                         this.hold_toolbar(cx);
@@ -452,13 +457,14 @@ fn toolbar_origin(
 
 pub(super) fn web_address(typed: &str) -> String {
     let secure = format!("https://{typed}");
-    let is_site = !typed.contains(|c: char| c.is_whitespace() || c == '\\')
+    let host = typed.split(['/', '?', '#']).next().unwrap_or_default();
+    let is_site = !host.is_empty()
+        && !host.contains('@')
+        && !typed.contains(|c: char| c.is_whitespace() || c == '\\')
         && url::Url::parse(&secure).is_ok_and(|url| {
-            url.username().is_empty()
-                && url.password().is_none()
-                && url.domain().is_some_and(|domain| {
-                    domain.contains('.') && domain.split('.').all(|label| !label.is_empty())
-                })
+            url.domain().is_some_and(|domain| {
+                domain.contains('.') && domain.split('.').all(|label| !label.is_empty())
+            })
         });
     if is_site { secure } else { typed.to_owned() }
 }
@@ -573,6 +579,9 @@ mod tests {
             "see example.com",
             "a\\b.com",
             "me@example.com",
+            "@example.com",
+            "/notes.md",
+            "//example.com",
             "mailto:me@example.com",
             "javascript:alert(1.5)",
             "http://example.com",

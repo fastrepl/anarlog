@@ -6427,8 +6427,11 @@ impl EditorPane {
                 this.commit_link(window, cx);
             }
         });
-        let sub_blur = cx.on_blur(&focus_handle, window, |this, window, cx| {
-            if this.link_input.take().is_some() {
+        let field = focus_handle.clone();
+        let sub_blur = cx.on_blur(&focus_handle, window, move |this, window, cx| {
+            if field.is_focused(window) {
+                this.close_link_editor(window, cx);
+            } else if this.link_input.take().is_some() {
                 this.focused = this.focus.is_focused(window);
                 this.maybe_load_deferred_external(cx);
                 cx.notify();
@@ -7203,6 +7206,9 @@ impl Render for EditorPane {
             document_input
         };
         editor
+            .capture_any_mouse_down(cx.listener(|this, event, _, cx| {
+                this.ignore_repeat_of_refold(event, cx);
+            }))
             .on_drag_move(cx.listener(
                 |this, event: &gpui::DragMoveEvent<super::drop::SessionDrag>, _, cx| {
                     this.drag_over(event.event.position, event.bounds, false, false, cx)
