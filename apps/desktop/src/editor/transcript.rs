@@ -68,7 +68,6 @@ pub struct TranscriptView {
     viewer: Option<Arc<str>>,
     speaker_context: Option<SpeakerContext>,
     latest_started_at: i64,
-    sole_remote: Option<RenderTranscriptHuman>,
     awaits_retry: bool,
     loaded: bool,
     audio: Option<PathBuf>,
@@ -302,7 +301,6 @@ impl TranscriptView {
             viewer,
             speaker_context: None,
             latest_started_at: 0,
-            sole_remote: None,
             awaits_retry: false,
             loaded: false,
             audio: None,
@@ -366,7 +364,7 @@ impl TranscriptView {
                     AND json_extract(t.metadata_json, '$.self_human_id') = h.id
                   )
                 )) AS humans,
-               NULL AS participants, 0 AS awaits_retry, NULL AS profile
+               0 AS awaits_retry, NULL AS profile
              FROM transcripts t
              WHERE t.session_id = ?1 AND t.deleted_at IS NULL
              UNION ALL
@@ -385,10 +383,6 @@ impl TranscriptView {
                     WHERE a.id = 'self_human_id' AND instr(a.value_json, h.id) > 0
                   )
                 )) AS humans,
-               (SELECT json_group_array(json_object('id', p.human_id, 'name', h.name, 'display_name', p.display_name))
-                FROM session_participants p LEFT JOIN humans h ON h.id = p.human_id AND h.deleted_at IS NULL
-                WHERE p.session_id = ?1 AND p.deleted_at IS NULL AND p.source <> 'excluded'
-                  AND (p.human_id = '' OR p.human_id IS NOT (SELECT s.owner_user_id FROM sessions s WHERE s.id = p.session_id))) AS participants,
                EXISTS (SELECT 1 FROM app_settings a WHERE a.id = 'capture_retry:' || ?1) AS awaits_retry,
                {} AS profile
              ORDER BY row_kind DESC, started_at_ms, created_at, id", speaker::PROFILE_SQL),
@@ -425,7 +419,6 @@ impl TranscriptView {
                                 this.self_identity = rendered.self_identity;
                                 this.speaker_context = rendered.speaker_context;
                                 this.latest_started_at = rendered.latest_started_at;
-                                this.sole_remote = rendered.sole_remote;
                                 this.awaits_retry = rendered.awaits_retry;
                                 this.clear_refreshed_splits();
                                 this.hovered = None;
@@ -1250,7 +1243,6 @@ struct RenderedTranscripts {
     self_identity: SelfIdentity,
     speaker_context: Option<SpeakerContext>,
     latest_started_at: i64,
-    sole_remote: Option<RenderTranscriptHuman>,
     awaits_retry: bool,
 }
 
@@ -1265,7 +1257,6 @@ fn segments(rows: &[Value]) -> Result<RenderedTranscripts, String> {
     let mut latest_transcript = None;
     let mut latest_started_at = 0;
     let mut humans = Vec::new();
-    let mut participants: Vec<RenderTranscriptHuman> = Vec::new();
     let mut speaker_context = None;
     let mut raw_self_human_id = None;
     let mut profile = &Value::Null;
@@ -1291,20 +1282,6 @@ fn segments(rows: &[Value]) -> Result<RenderedTranscripts, String> {
                 .as_str()
                 .and_then(speaker::parse_self_human_id);
             profile = &row["profile"];
-            for participant in parse(row, "participants")? {
-                let participant = speaker::render_participant(
-                    participant["id"].as_str().unwrap_or_default(),
-                    participant["name"].as_str(),
-                    participant["display_name"].as_str(),
-                );
-                if participant.human_id.is_empty()
-                    || !participants
-                        .iter()
-                        .any(|known| known.human_id == participant.human_id)
-                {
-                    participants.push(participant);
-                }
-            }
             continue;
         }
         let id: Arc<str> = row["id"].as_str().unwrap_or_default().into();
@@ -1356,10 +1333,9 @@ fn segments(rows: &[Value]) -> Result<RenderedTranscripts, String> {
         })
         .unwrap_or_default()
         .with_profile(profile);
-    let (mut segments, sole_remote) = speaker::render_session_transcript(
+    let mut segments = speaker::render_session_transcript_segments(
         transcripts,
         speaker_context.clone(),
-        &participants,
         self_identity.human_id.clone(),
         humans,
     );
@@ -1382,7 +1358,6 @@ fn segments(rows: &[Value]) -> Result<RenderedTranscripts, String> {
         self_identity,
         speaker_context,
         latest_started_at,
-        sole_remote,
         awaits_retry,
     })
 }
@@ -1465,7 +1440,6 @@ fn merge(
     self_identity: Option<&SelfIdentity>,
     speaker_context: Option<&SpeakerContext>,
     live_started_at: i64,
-    sole_remote: Option<&RenderTranscriptHuman>,
 ) -> Vec<Row> {
     let live_ids: HashSet<&str> = live.iter().map(|segment| segment.id.as_str()).collect();
     let live_words: HashSet<&str> = live
@@ -1549,12 +1523,6 @@ fn merge(
                 && identity.own_id() == Some(human_id)
             {
                 return (SharedString::from(identity.label().to_owned()), true, true);
-            }
-            if segment.key.channel == ChannelProfile::RemoteParty
-                && segment.key.speaker_human_id.is_none()
-                && let Some(remote) = sole_remote
-            {
-                return (SharedString::from(remote.name.clone()), false, false);
             }
             rows.iter()
                 .find(|row| row.key == segment.key && !owner_rows.contains(&row.id))
@@ -2088,7 +2056,6 @@ impl TranscriptView {
             Some(&self.self_identity),
             self.speaker_context.as_ref(),
             self.latest_started_at,
-            self.sole_remote.as_ref(),
         )
     }
 
@@ -4296,7 +4263,7 @@ mod tests {
             text: String::new(),
             words: vec![word(Some("b"), " there", true), word(None, " frie", false)],
         })];
-        let rows = merge(&stored, &live, &HashMap::new(), None, None, None, 0, None);
+        let rows = merge(&stored, &live, &HashMap::new(), None, None, None, 0);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].label.as_ref(), "Speaker 1");
         let (text, highlights, _) = row_text(&rows[0], None, None, false, gpui::black());
@@ -4306,7 +4273,7 @@ mod tests {
     }
 
     #[test]
-    fn a_live_remote_turn_shows_the_only_other_participant_beside_an_older_numbered_voice() {
+    fn a_live_remote_turn_keeps_the_number_of_the_same_stored_voice() {
         let key = SegmentKey {
             channel: ChannelProfile::RemoteParty,
             speaker_index: Some(0),
@@ -4330,25 +4297,12 @@ mod tests {
             text: String::new(),
             words: vec![word(Some("b"), "Later", true)],
         })];
-        let ana = RenderTranscriptHuman {
-            human_id: "h-ana".into(),
-            name: "Ana Lima".into(),
-        };
-        let rows = merge(
-            &stored,
-            &live,
-            &HashMap::new(),
-            None,
-            None,
-            None,
-            0,
-            Some(&ana),
-        );
+        let rows = merge(&stored, &live, &HashMap::new(), None, None, None, 0);
         assert_eq!(
             rows.iter()
                 .map(|row| row.label.as_ref())
                 .collect::<Vec<_>>(),
-            ["Speaker 1", "Ana Lima"]
+            ["Speaker 1"]
         );
     }
 
@@ -8318,7 +8272,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn transcript_view_names_remote_voices_after_the_only_other_participant(
+    fn transcript_view_numbers_remote_voices_beside_the_only_other_participant(
         cx: &mut gpui::TestAppContext,
     ) {
         cx.executor().allow_parking();
@@ -8371,13 +8325,13 @@ mod tests {
             });
         };
 
-        wait_labels(cx, ["You", "Ana Lima", "Ana Lima", "Ana Lima"]);
+        wait_labels(cx, ["You", "Speaker 1", "Speaker 2", "Speaker 3"]);
 
         sql(
             &runtime,
             r#"UPDATE transcripts SET speaker_hints_json = json_insert(speaker_hints_json, '$[#]', json('{"id":"w4:user_speaker_assignment","word_id":"w4","type":"user_speaker_assignment","value":"{\"human_id\":\"h-cy\",\"scope\":\"speaker\",\"channel\":1,\"speaker_index\":2}"}')), content_revision = content_revision + 1 WHERE id = 't'"#,
         );
-        wait_labels(cx, ["You", "Ana Lima", "Ana Lima", "Cy Park"]);
+        wait_labels(cx, ["You", "Speaker 1", "Speaker 2", "Cy Park"]);
 
         sql(
             &runtime,
@@ -8389,7 +8343,7 @@ mod tests {
             &runtime,
             "UPDATE session_participants SET source = 'excluded' WHERE id = 'p-ben'",
         );
-        wait_labels(cx, ["You", "Ana Lima", "Ana Lima", "Cy Park"]);
+        wait_labels(cx, ["You", "Speaker 1", "Speaker 2", "Cy Park"]);
 
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
