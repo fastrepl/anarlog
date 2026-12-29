@@ -2181,6 +2181,91 @@ fn shortcuts_typed_near_a_link_keep_the_link_text() {
 }
 
 #[test]
+fn shortcuts_typed_near_inline_code_keep_the_code() {
+    let code = |text: &str| json!({"type":"text","text":text,"marks":[{"type":"code"}]});
+    let plain = |text: &str| json!({"type":"text","text":text});
+    let paragraph = |content: Value| {
+        fixture(json!({"type":"doc","content":[{"type":"paragraph","content":content}]}))
+    };
+    let type_text = |editor: &mut EditorModel, text: &str| {
+        for ch in text.chars() {
+            editor
+                .type_text(editor.selection.range(), &ch.to_string())
+                .unwrap();
+        }
+    };
+    let content =
+        |editor: &EditorModel| editor.document.root.value()["content"][0]["content"].clone();
+    let after_code = |label: &str, text: &str| {
+        let mut editor = paragraph(json!([code(label)]));
+        let end = editor.document.edge_caret(true);
+        editor.select(Selection::caret(end));
+        editor.toggle_mark("code").unwrap();
+        type_text(&mut editor, text);
+        content(&editor)
+    };
+
+    for (delim, mark) in [
+        ("_", "italic"),
+        ("*", "italic"),
+        ("~", "strike"),
+        ("`", "code"),
+        ("__", "bold"),
+        ("**", "bold"),
+        ("~~", "strike"),
+        ("==", "highlight"),
+    ] {
+        let label = format!("a{delim}😀{delim}e\u{301}");
+        assert_eq!(
+            after_code(&label, &format!(" and {delim}x{delim}")),
+            json!([
+                code(&label),
+                plain(" and "),
+                {"type":"text","text":"x","marks":[{"type":mark}]}
+            ])
+        );
+
+        let mut editor = paragraph(json!([plain("see "), code(&label), plain(" now")]));
+        editor.select(Selection::caret(1));
+        type_text(&mut editor, delim);
+        let end = editor.document.edge_caret(true);
+        editor.select(Selection::caret(end));
+        type_text(&mut editor, delim);
+        assert_eq!(
+            content(&editor),
+            json!([
+                plain(&format!("{delim}see ")),
+                code(&label),
+                plain(&format!(" now{delim}"))
+            ])
+        );
+    }
+
+    let link = json!({"type":"link","attrs":{"href":"https://example.invalid/a","target":null}});
+    let linked = json!({"type":"text","text":"a`","marks":[link]});
+    let mut editor = paragraph(json!([linked, code("`b"), plain(" c")]));
+    let end = editor.document.edge_caret(true);
+    editor.select(Selection::caret(end));
+    type_text(&mut editor, "`");
+    assert_eq!(content(&editor), json!([linked, code("`b"), plain(" c`")]));
+
+    for (label, typed, expected) in [
+        ("1/2", " ", " "),
+        ("a-", ">", ">"),
+        ("a..", ".", "."),
+        ("a (", "\"b\"", "“b”"),
+        ("a (", "1/2 ", "½ "),
+        ("#", " ", " "),
+    ] {
+        assert_eq!(
+            after_code(label, typed),
+            json!([code(label), plain(expected)]),
+            "{label}{typed}"
+        );
+    }
+}
+
+#[test]
 fn select_all_navigation_and_partial_copy_normalize_structural_endpoints() {
     let mut editor = fixture(json!({"type":"doc","content":[
         {"type":"paragraph","content":[{"type":"text","text":"alpha"}]},

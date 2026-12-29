@@ -501,7 +501,7 @@ impl EditorModel {
                         all_text = false;
                     }
                 });
-                if all_text && mask_other_links(&prefix_slice, typed_link).1 == resolved.offset {
+                if all_text && mask_links_and_code(&prefix_slice, typed_link).1 == resolved.offset {
                     let prefix = inline_text(&prefix_slice);
                     let candidate = format!("{prefix}{text}");
                     if let Some(res) =
@@ -527,7 +527,7 @@ impl EditorModel {
             }
         };
         let tail_at_block_start = offset == 0;
-        let (masked_tail, unlinked_units) = mask_other_links(&left, typed_link);
+        let (masked_tail, unlinked_units) = mask_links_and_code(&left, typed_link);
         self.try_inline_input_rule(
             &range,
             &left,
@@ -978,11 +978,6 @@ impl EditorModel {
 
         let unmasked = candidate;
         let candidate = format!("{masked_tail}{text}");
-        let keeps_marks =
-            |unmasked: Option<&str>, content_units: usize, units: usize, mark: &str| {
-                unmasked.is_some_and(|content| content.encode_utf16().count() == content_units)
-                    || !strips_marks(left, units, mark)
-            };
         const MARK_RULES: [(&str, &str); 8] = [
             ("**", "bold"),
             ("__", "bold"),
@@ -1002,10 +997,11 @@ impl EditorModel {
                 let delim_units = delim.encode_utf16().count();
                 let content_units = content.encode_utf16().count();
                 let in_doc_units = delim_units + content_units + (delim_units - 1);
-                let unmasked = match_delimited_suffix(&unmasked, delim, tail_at_block_start);
-                if range.start >= in_doc_units
-                    && keeps_marks(unmasked, content_units, in_doc_units, mark)
-                {
+                let clears_marks = mark == "code"
+                    && match_delimited_suffix(&unmasked, delim, tail_at_block_start)
+                        .is_none_or(|content| content.encode_utf16().count() != content_units)
+                    && has_marks(left, in_doc_units);
+                if range.start >= in_doc_units && !clears_marks {
                     let open_start = range.start - in_doc_units;
                     let close_in_doc = delim_units - 1;
                     let range_end = range.end;
@@ -1023,26 +1019,31 @@ impl EditorModel {
 
         if self.allow_underline
             && text == ">"
-            && let Some(content) = match_underline_suffix(&candidate)
+            && candidate.len() >= 8
+            && candidate.as_bytes()[candidate.len() - 4..].eq_ignore_ascii_case(b"</u>")
         {
-            let open_units = 3usize;
-            let content_units = content.encode_utf16().count();
-            let close_in_doc = 3usize;
-            let in_doc_units = open_units + content_units + close_in_doc;
-            let unmasked = match_underline_suffix(&unmasked);
-            if range.start >= in_doc_units
-                && keeps_marks(unmasked, content_units, in_doc_units, "underline")
-            {
-                let open_start = range.start - in_doc_units;
-                let range_end = range.end;
-                return Some(self.apply_mark_input_rule(
-                    open_start,
-                    open_units,
-                    content_units,
-                    close_in_doc,
-                    range_end,
-                    "underline",
-                ));
+            let before_close = &candidate[..candidate.len() - 4];
+            let lower_before = before_close.to_ascii_lowercase();
+            if let Some(open_idx) = lower_before.rfind("<u>") {
+                let content = &before_close[open_idx + 3..];
+                if !content.is_empty() && !content.contains('<') {
+                    let open_units = 3usize;
+                    let content_units = content.encode_utf16().count();
+                    let close_in_doc = 3usize;
+                    let in_doc_units = open_units + content_units + close_in_doc;
+                    if range.start >= in_doc_units {
+                        let open_start = range.start - in_doc_units;
+                        let range_end = range.end;
+                        return Some(self.apply_mark_input_rule(
+                            open_start,
+                            open_units,
+                            content_units,
+                            close_in_doc,
+                            range_end,
+                            "underline",
+                        ));
+                    }
+                }
             }
         }
 
@@ -3350,7 +3351,10 @@ fn block_boundary_path(document: &Document, boundary: usize) -> Option<(Vec<usiz
     }
 }
 
-fn mask_other_links(children: &Sequence<NodeRef>, typed_link: Option<&Value>) -> (String, usize) {
+fn mask_links_and_code(
+    children: &Sequence<NodeRef>,
+    typed_link: Option<&Value>,
+) -> (String, usize) {
     let mut nodes = Vec::new();
     children.visit(&mut |node| nodes.push(node.clone()));
     let mut in_typed_link = typed_link.is_some();
@@ -3361,14 +3365,15 @@ fn mask_other_links(children: &Sequence<NodeRef>, typed_link: Option<&Value>) ->
         let link = node.marks().iter().find(|mark| mark["type"] == "link");
         in_typed_link &= link == typed_link;
         let text = inline_text(&Sequence::one(node.clone()));
-        let spans_nested_content = text.encode_utf16().count() != node.units();
-        if spans_nested_content || (link.is_some() && !in_typed_link) {
+        let off_limits = text.encode_utf16().count() != node.units()
+            || node.marks().iter().any(|mark| mark["type"] == "code");
+        if off_limits || (link.is_some() && !in_typed_link) {
             unlinked_units.get_or_insert(units);
             masked.push("\u{fffc}".repeat(node.units()));
         } else {
             masked.push(text);
         }
-        if spans_nested_content {
+        if off_limits {
             break;
         }
         units += node.units();
@@ -3377,29 +3382,13 @@ fn mask_other_links(children: &Sequence<NodeRef>, typed_link: Option<&Value>) ->
     (masked.concat(), unlinked_units.unwrap_or(units))
 }
 
-fn strips_marks(children: &Sequence<NodeRef>, units: usize, mark: &str) -> bool {
+fn has_marks(children: &Sequence<NodeRef>, units: usize) -> bool {
     let Ok((_, span)) = split_inline(children, children.units().saturating_sub(units)) else {
         return true;
     };
-    let mut strips = false;
-    span.visit(&mut |node| {
-        strips |= node
-            .marks()
-            .iter()
-            .any(|existing| (existing["type"] == "code") != (mark == "code"));
-    });
-    strips
-}
-
-fn match_underline_suffix(candidate: &str) -> Option<&str> {
-    let close = candidate.len().checked_sub(4)?;
-    if !candidate.as_bytes()[close..].eq_ignore_ascii_case(b"</u>") {
-        return None;
-    }
-    let before_close = &candidate[..close];
-    let open_idx = before_close.to_ascii_lowercase().rfind("<u>")?;
-    let content = &before_close[open_idx + 3..];
-    (!content.is_empty() && !content.contains('<')).then_some(content)
+    let mut marked = false;
+    span.visit(&mut |node| marked |= !node.marks().is_empty());
+    marked
 }
 
 fn match_delimited_suffix<'a>(
