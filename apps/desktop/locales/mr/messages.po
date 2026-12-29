@@ -8630,6 +8630,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "तुम्ही टाइप केलेले अजून सेव्ह झालेले नाही. Anarlog बंद करण्यापूर्वी ते कॉपी करा."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "काहीही बदलले नाही, कारण त्यात खूप जास्त स्तर झाले असते. कमी स्तर वापरा आणि पुन्हा प्रयत्न करा."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "तुम्ही टाइप केलेले अजून सेव्ह झालेले नाही. Anarlog बंद करण्यापूर्वी ते कॉपी करून दुसरीकडे पेस्ट करा."
 
