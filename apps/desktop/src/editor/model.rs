@@ -3338,6 +3338,7 @@ impl EditorModel {
             }
             extend(self)?;
             if self.selection.is_empty() {
+                self.typing = typing;
                 return Ok(());
             }
             let range = self.selection.range();

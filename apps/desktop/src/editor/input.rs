@@ -39,7 +39,9 @@ impl EditorPane {
         let modifiers = event.keystroke.modifiers;
         let composing_key = self.compose_key;
         self.compose_key = raw_key == "multi_key"
-            || composing_key && event.keystroke.key_char.is_none() && raw_key.chars().count() == 1;
+            || composing_key
+                && event.keystroke.key_char.is_none()
+                && (raw_key == "space" || raw_key.chars().count() == 1);
 
         if self.resize.is_some() && raw_key == "escape" {
             self.resize = None;

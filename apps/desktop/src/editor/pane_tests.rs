@@ -1511,7 +1511,11 @@ fn escape_after_the_linux_compose_key_cancels_it_and_stays_in_the_note(cx: &mut 
         frame(cx);
         editor.update_in(cx, |e, window, _| e.focus.is_focused(window))
     };
-    for sequence in [&["multi_key"][..], &["multi_key", "'"]] {
+    for sequence in [
+        &["multi_key"][..],
+        &["multi_key", "'"],
+        &["multi_key", "space"],
+    ] {
         for key in sequence {
             press(cx, key, true);
         }

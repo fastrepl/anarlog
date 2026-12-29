@@ -1915,8 +1915,8 @@ fn edits_nested_too_deeply_to_save_are_refused_and_change_nothing() {
     }
 }
 
-#[test]
-fn a_refused_insertion_elsewhere_leaves_the_cursor_where_it_was() {
+#[gpui::test]
+fn a_refused_insertion_elsewhere_leaves_the_cursor_where_it_was(cx: &mut gpui::TestAppContext) {
     let quoted = |levels: usize, block: Value| {
         (0..levels).fold(
             block,
@@ -1941,12 +1941,18 @@ fn a_refused_insertion_elsewhere_leaves_the_cursor_where_it_was() {
         .unwrap_err();
     assert_eq!(mention.selection, end);
 
-    let now = Instant::now();
+    let now = cx.executor().now();
     mention.type_text_at(end.range(), "a", now).unwrap();
     let after = mention.selection;
     mention
         .edit_at(typed, |model| model.wrap_block("blockquote"))
         .unwrap_err();
+    mention.type_text_at(after.range(), "b", now).unwrap();
+    mention.undo().unwrap();
+    assert_eq!(mention.selection, end);
+
+    mention.type_text_at(end.range(), "a", now).unwrap();
+    mention.delete(true).unwrap();
     mention.type_text_at(after.range(), "b", now).unwrap();
     mention.undo().unwrap();
     assert_eq!(mention.selection, end);
