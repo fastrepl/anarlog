@@ -1,7 +1,7 @@
 use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 
 use desktop_runtime::{
-    DocumentSnapshot, OpenSession, Profile, RuntimeHandle, RuntimeState, ServiceError, SessionId,
+    DocumentSnapshot, OpenSession, Profile, RuntimeHandle, ServiceError, SessionId,
 };
 use futures::executor::block_on;
 use gpui::{
@@ -5603,6 +5603,7 @@ fn a_note_too_large_to_follow_says_its_updates_stopped(cx: &mut TestAppContext) 
 #[test]
 fn note_menu_labels_are_not_cut_off_above_or_below() {
     use super::menu::{MentionCandidate, MentionTarget};
+    use desktop_runtime::RuntimeState;
 
     let directory = tempfile::tempdir().unwrap();
     let (runtime, ready) = RuntimeHandle::start(Profile {
