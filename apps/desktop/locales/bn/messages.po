@@ -682,11 +682,11 @@ msgstr "আপনাকে দেখাতে Anarlog Camera-র আপনার
 
 #: src/onboarding/permissions.tsx
 msgid "Anarlog can hear others"
-msgstr "Anarlog অন্যদের কণ্ঠ শুনতে পাচ্ছে"
+msgstr "Anarlog অন্যদের কণ্ঠ শুনতে পারে"
 
 #: src/onboarding/permissions.tsx
 msgid "Anarlog can hear your voice"
-msgstr "Anarlog আপনার কণ্ঠ শুনতে পাচ্ছে"
+msgstr "Anarlog আপনার কণ্ঠ শুনতে পারে"
 
 #: src/onboarding/permissions.tsx
 msgid "Anarlog can read meeting details"
@@ -9198,7 +9198,7 @@ msgstr "বন্ধ করা থেমে আছে; শিরোনাম স
 
 #: src/note_window.rs
 msgid "Close paused; writers are paused with an unsaved title."
-msgstr "বন্ধ করা থেমে আছে; শিরোনাম সেভ না হওয়ায় লেখার কাজও থেমে আছে।"
+msgstr "বন্ধ করা থেমে আছে; লেখার কাজ থেমে আছে এবং শিরোনাম সেভ হয়নি।"
 
 #. macOS inserts this phrase into its own sentence, for example: "Anarlog" is trying to lock this note. Translate as a lowercase verb phrase without a final period.
 #: src/platform/device_auth.rs
