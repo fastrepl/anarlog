@@ -3299,7 +3299,12 @@ impl NoteView {
             "h" => true,
             _ => return false,
         };
-        if !modifiers.secondary(cx) || modifiers.shift || modifiers.alt || !self.searchable() {
+        if !modifiers.secondary(cx)
+            || modifiers.shift
+            || modifiers.alt
+            || self.unmatched_names.is_some()
+            || !self.searchable()
+        {
             return false;
         }
         self.find.update(cx, |find, cx| {

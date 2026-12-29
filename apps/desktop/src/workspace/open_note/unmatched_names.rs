@@ -40,6 +40,11 @@ impl NoteView {
             };
             dialog.focus.focus(window, cx);
             self.unmatched_names = Some(dialog);
+        } else if asking
+            && let Some(dialog) = &self.unmatched_names
+            && !dialog.focus.is_rendered(window)
+        {
+            dialog.focus.focus(window, cx);
         } else if !asking
             && let Some(dialog) = self.unmatched_names.take()
             && dialog.focus.contains_focused(window, cx)

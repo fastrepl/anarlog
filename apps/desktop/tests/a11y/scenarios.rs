@@ -12327,3 +12327,85 @@ fn leaving_a_note_from_the_processing_dialog_saves_its_half_typed_title() {
     assert_eq!(current_route(&app), Route::settings("transcription"));
     assert_eq!(stored_note_title(&app), "Weekly product sync\u{d55c}");
 }
+
+#[test]
+fn the_question_about_names_stays_in_reach_of_the_keyboard() {
+    use desktop_gpui::meeting::upload::{
+        Progress, Transcriber, TranscriberGlobal, Transcription, Uploads, Warn,
+    };
+    use owhisper_interface::batch::{Alternatives, Channel, Response, Results, Word};
+
+    let app = Harness::start();
+    let session = SessionId("s-names".into());
+    run_sql(
+        &app,
+        r#"INSERT INTO sessions (id, title) VALUES ('s-names', 'Names');
+         INSERT INTO humans (id, name) VALUES ('ana', 'Ana Lima');
+         INSERT INTO transcripts (id, session_id, words_json, speaker_hints_json) VALUES ('t', 's-names',
+           '[{"id":"w0","text":" hello","start_ms":0,"end_ms":400,"channel":1},{"id":"w1","text":" fine","start_ms":4000,"end_ms":4400,"channel":1}]',
+           '[{"id":"u","word_id":"w1","type":"user_speaker_assignment","value":"{\"human_id\":\"ana\",\"scope\":\"segment\",\"word_ids\":[\"w1\"]}"}]');"#,
+    );
+    let audio = app._profile.path().join("vault/sessions/s-names");
+    std::fs::create_dir_all(&audio).unwrap();
+    std::fs::write(audio.join("audio.wav"), b"RIFF").unwrap();
+    let transcriber: Transcriber = std::sync::Arc::new(
+        |_: SessionId, _: std::path::PathBuf, _: Progress, _: Warn, _| {
+            let word = Word {
+                word: "hello".into(),
+                start: 0.,
+                end: 0.4,
+                confidence: 1.,
+                channel: 1,
+                speaker: None,
+                punctuated_word: None,
+            };
+            let response = Response {
+                metadata: serde_json::json!({}),
+                results: Results {
+                    channels: vec![Channel {
+                        alternatives: vec![Alternatives {
+                            transcript: "hello".into(),
+                            confidence: 1.,
+                            words: vec![word],
+                        }],
+                    }],
+                },
+            };
+            Box::pin(async move {
+                Ok(Transcription {
+                    response,
+                    provider: "deepgram".into(),
+                    model: "synthetic".into(),
+                    coverage: None,
+                })
+            })
+        },
+    );
+    app.app
+        .update(|cx| cx.set_global(TranscriberGlobal(transcriber)));
+    app.open(Route::Session(session.clone()));
+    let tree = app.tree();
+    let transcript = tree
+        .all()
+        .into_iter()
+        .find(|node| node.label().starts_with("Transcript") && node.clickable());
+    app.press(transcript.unwrap().id);
+    let runtime = app.runtime.clone();
+    app.app.update(|cx| {
+        Uploads::global(cx).update(cx, |uploads, cx| {
+            uploads.retranscribe(&runtime, session.clone(), cx)
+        })
+    });
+    app.until("the question", |tree| {
+        tree.try_find(Role::Button, "Keep original").map(|_| ())
+    });
+
+    app.keys(&["secondary-f"]);
+    app.key_press("tab");
+    assert_eq!(app.tree().focused().label(), "Keep original");
+
+    app.open(Route::Contacts);
+    app.open(Route::Session(session));
+    app.key_press("tab");
+    assert_eq!(app.tree().focused().label(), "Keep original");
+}
