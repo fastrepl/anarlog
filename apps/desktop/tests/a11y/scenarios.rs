@@ -6151,6 +6151,90 @@ fn slash_commands_stay_inside_the_smallest_window() {
 }
 
 #[test]
+fn chat_mentions_translate_missing_names_and_leave_real_ones_alone() {
+    use desktop_gpui::{chat::state::ChatEvent, i18n};
+
+    let app = Harness::start();
+    run_sql(
+        &app,
+        "INSERT INTO sessions (id, title) VALUES ('blank-note', ' '), ('real-note', 'Untitled');
+         INSERT INTO session_documents (id, session_id, kind, body_format, body) VALUES
+         ('blank-note', 'blank-note', 'note', 'markdown', 'harborlight'),
+         ('real-note', 'real-note', 'note', 'markdown', 'harborlight');
+         UPDATE humans SET deleted_at = '2026-01-01T00:00:00Z' WHERE name = '';
+         INSERT INTO humans (id, name) VALUES ('blank-human', ''), ('real-human', 'Unknown');
+         INSERT INTO organizations (id, name) VALUES
+         ('blank-org', ''), ('real-org', 'Unknown Organization');",
+    );
+    futures::executor::block_on(app.runtime.sync_search().unwrap().receive()).unwrap();
+    app.chat(|chat, window, cx| chat.event(ChatEvent::Open, window, cx));
+    let show_in = |locale| {
+        app.app.update(|cx| {
+            cx.set_global(i18n::LocaleState::new(locale));
+            cx.refresh_windows();
+        });
+        app.settle();
+    };
+    let search = |query| {
+        app.chat(|chat, _, cx| {
+            chat.composer().update(cx, |composer, cx| {
+                composer.clear(cx);
+                composer.insert_text(query, cx);
+            })
+        });
+    };
+    let names = |count| {
+        app.until("the matches", |tree| {
+            let mut names = tree
+                .root()
+                .items(Role::ListBoxOption)
+                .iter()
+                .map(|option| (option.label().to_owned(), option.raw().language().is_some()))
+                .collect::<Vec<_>>();
+            names.sort();
+            (names.len() == count).then_some(names)
+        })
+    };
+    let missing = |locale, name, kind| {
+        let name = i18n::t_static(locale, name);
+        (format!("{name}, {}", i18n::t_static(locale, kind)), true)
+    };
+    let real = |name: &str| (name.to_owned(), false);
+    let sorted = |mut names: Vec<_>| {
+        names.sort();
+        names
+    };
+
+    show_in("ko");
+    search("@harborlight");
+    assert_eq!(
+        names(2),
+        sorted(vec![missing("ko", "Untitled", "Notes"), real("Untitled")])
+    );
+    search("@unknown");
+    for locale in ["ko", "hu"] {
+        show_in(locale);
+        assert_eq!(
+            names(4),
+            sorted(vec![
+                missing(locale, "Unnamed", "People"),
+                missing(locale, "Unnamed", "Organizations"),
+                real("Unknown"),
+                real("Unknown Organization"),
+            ])
+        );
+    }
+
+    let (organization, _) = missing("hu", "Unnamed", "Organizations");
+    app.press(app.tree().find(Role::ListBoxOption, &organization).id);
+    app.chat(|chat, _, cx| {
+        let composer = chat.composer().read(cx);
+        assert_eq!(composer.text(), "@Unknown Organization ");
+        assert_eq!(composer.context_refs()[0].id, "blank-org");
+    });
+}
+
+#[test]
 fn chat_panel_names_its_toolbar_history_and_composer() {
     use desktop_gpui::chat::state::ChatEvent;
 
