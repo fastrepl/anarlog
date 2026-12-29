@@ -16,6 +16,7 @@ const REMOVE: &str = "UPDATE app_settings SET value_json = (SELECT json_group_ar
 const KEEP_SAVED: &str = "UPDATE app_settings SET value_json = (SELECT json_group_array(value) FROM json_each(app_settings.value_json) WHERE value = ?2) WHERE id = ?1";
 const DROP_EMPTY: &str =
     "DELETE FROM app_settings WHERE id = ? AND json_array_length(value_json) = 0";
+const DROP_ANSWERED: &str = "DELETE FROM app_settings WHERE id = ? AND (json_array_length(value_json) = 0 OR NOT EXISTS (SELECT 1 FROM app_settings WHERE id = ?))";
 
 #[derive(Default)]
 struct Unstored {
@@ -124,7 +125,14 @@ pub(super) fn answered_saved_audio(runtime: &RuntimeHandle, session: &SessionId)
                 vec![json!(id), json!(json!([SAVED_AUDIO]).to_string())],
                 None,
             ),
-            statement(DROP_EMPTY, vec![json!(id)], None),
+            statement(
+                DROP_ANSWERED,
+                vec![
+                    json!(id),
+                    json!(format!("capture_lifecycle_pending:{}", session.0)),
+                ],
+                None,
+            ),
         ],
     );
 }
@@ -261,7 +269,7 @@ pub(super) async fn clear_saved_audio(
         .execute(&mut *transaction)
         .await
         .map_err(failure)?;
-    sqlx::query("DELETE FROM app_settings WHERE id = ? AND (json_array_length(value_json) = 0 OR NOT EXISTS (SELECT 1 FROM app_settings WHERE id = ?))")
+    sqlx::query(DROP_ANSWERED)
         .bind(&id)
         .bind(format!("capture_lifecycle_pending:{session}"))
         .execute(transaction)

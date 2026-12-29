@@ -2058,8 +2058,60 @@ fn apply_assignment(
         snapshot.hints = updated_hints;
     } else {
         snapshot.hints.retain(|hint| hint["id"] != id);
+        release_renamed_voice(snapshot, assignment)?;
     }
     snapshot.hints.push(json!({"id": id, "word_id": assignment.anchor, "type": "user_speaker_assignment", "value": value.to_string()}));
+    Ok(())
+}
+
+fn release_renamed_voice(snapshot: &mut Transcript, assignment: &SpeakerAssignment) -> Result<()> {
+    let SpeakerScope::All {
+        channel,
+        speaker_index,
+    } = assignment.scope
+    else {
+        return Ok(());
+    };
+    let named = |hint: &Value| {
+        if hint["type"] != "user_speaker_assignment" {
+            return None;
+        }
+        let mut value = super::model::hint_value(hint).ok()?;
+        let word_ids = segment_ids(&mut value)?.clone();
+        Some((value["human_id"].as_str()?.to_owned(), word_ids))
+    };
+    let Some((renamed, _)) = snapshot
+        .hints
+        .iter()
+        .filter_map(named)
+        .rfind(|(_, word_ids)| word_ids.iter().any(|id| id == &assignment.anchor))
+    else {
+        return Ok(());
+    };
+    let input = snapshot.render_input()?;
+    let voice: std::collections::HashSet<&str> = input
+        .words
+        .iter()
+        .filter(|word| word.channel == channel && word.speaker_index == Some(speaker_index))
+        .map(|word| word.id.as_str())
+        .collect();
+    let mut used_ids = snapshot
+        .hints
+        .iter()
+        .filter_map(|hint| hint["id"].as_str().map(str::to_owned))
+        .collect();
+    snapshot.hints = std::mem::take(&mut snapshot.hints)
+        .into_iter()
+        .filter_map(|hint| {
+            if named(&hint).is_none_or(|(human, _)| human != renamed) {
+                return Some(hint);
+            }
+            match trim_segment_assignment_hint(hint, &voice, None, &mut used_ids) {
+                SegmentHintTrim::Retained(hint) | SegmentHintTrim::NotSegment(hint) => Some(hint),
+                SegmentHintTrim::Removed => None,
+            }
+        })
+        .collect();
     Ok(())
 }
 

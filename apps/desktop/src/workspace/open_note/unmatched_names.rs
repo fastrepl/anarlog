@@ -1028,6 +1028,7 @@ mod tests {
     fn keeping_the_original_ends_only_the_answered_retry() {
         for (audio, capture_pending, offered) in [
             (json!(["saved"]), false, false),
+            (json!(["saved", "live:part"]), false, false),
             (json!(["saved", "live:part"]), true, true),
             (json!(["live:part"]), true, true),
         ] {
@@ -1067,6 +1068,53 @@ mod tests {
         recording.press("Keep original");
         assert!(!recording.offered());
         assert_eq!(recording.sent(), 1);
+        recording.close();
+    }
+
+    #[test]
+    fn a_kept_name_can_be_changed_for_the_whole_voice_afterwards() {
+        let recording = Recording::new(&[voice("ana", 0), voice("ben", 1)]);
+        recording.sql(
+            "INSERT INTO humans (id, name) VALUES ('cleo', 'Cleo Park')",
+            vec![],
+        );
+        {
+            let mut heard = recording.heard.lock().unwrap();
+            heard.insert(5, ("wait", 6.6, REMOTE, Some(0)));
+        }
+        recording.retranscribe();
+        block_until("the save", || recording.saved());
+        let transcript = &recording.transcripts()[0];
+        let words: Vec<Value> =
+            serde_json::from_str(transcript["words_json"].as_str().unwrap()).unwrap();
+        let anchor = words
+            .iter()
+            .find(|word| word["text"].as_str().unwrap().trim() == "hello")
+            .unwrap();
+        let named = TranscriptStore(recording.runtime.clone()).assign(SpeakerAssignment {
+            transcript_id: transcript["id"].as_str().unwrap().into(),
+            anchor: anchor["id"].as_str().unwrap().into(),
+            human_id: "cleo".into(),
+            scope: SpeakerScope::All {
+                channel: REMOTE as i32,
+                speaker_index: 0,
+            },
+        });
+        futures::executor::block_on(named.unwrap().receive()).unwrap();
+        let shown = recording.shown();
+        let shown: Vec<_> = shown
+            .iter()
+            .map(|(name, text)| (name.as_str(), text.as_str()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("You", "welcome"),
+                ("Cleo Park", "hello everyone"),
+                ("Ben Ortiz", "good morning"),
+                ("Cleo Park", "wait lets start"),
+            ]
+        );
         recording.close();
     }
 
