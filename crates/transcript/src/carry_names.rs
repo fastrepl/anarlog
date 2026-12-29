@@ -13,7 +13,6 @@ const TEXT_WINDOW_MS: f64 = 500.0;
 const MIN_TEXT_AGREEMENT_RATIO: f64 = 0.5;
 const MIN_HEARD_RATIO: f64 = 0.5;
 const MAX_FRAGMENT_WORDS: usize = 3;
-const MIN_FRAGMENT_MATCHES: usize = 2;
 const MIC_CHANNEL: i64 = 0;
 const REMOTE_CHANNEL: i64 = 1;
 const MIXED_CHANNEL: i64 = 2;
@@ -569,18 +568,34 @@ fn same_audio<'a>(
 }
 
 fn fits_later(previous: &[Speech<'_>], next: &[Speech<'_>], heard: &Timeline) -> bool {
-    let spoken = in_time_order(previous);
+    let mut spoken = in_time_order(previous);
+    spoken.sort_by(|left, right| left.text.cmp(&right.text));
     let end = spoken.iter().fold(0.0, |end: f64, word| end.max(word.end));
     let mut later: HashMap<&str, Vec<&Speech<'_>>> = HashMap::new();
     for word in next.iter().filter(|word| word.timed && word.start >= end) {
         later.entry(&word.text).or_default().push(word);
     }
+    for words in later.values_mut() {
+        words.sort_by(|left, right| by_time(left, right));
+    }
     let (mut here, mut total) = (0, 0);
     let mut matched = HashSet::new();
-    let mut there: HashMap<i64, (usize, [f64; 3], usize)> = HashMap::new();
+    let mut there: HashMap<i64, (usize, usize, [usize; 3], usize)> = HashMap::new();
+    let mut group = 0;
+    let channels: HashSet<i64> = (next.iter().filter(|word| word.timed))
+        .map(|word| word.channel)
+        .collect();
     for (index, word) in spoken.iter().enumerate() {
+        if spoken[group].text != word.text {
+            group = index;
+        }
         let length = word.text.chars().count();
-        total += length;
+        if channels
+            .iter()
+            .any(|channel| compatible(word.channel, *channel))
+        {
+            total += length;
+        }
         let again =
             |other: &Speech<'_>| other.text == word.text && compatible(word.channel, other.channel);
         let found = heard
@@ -591,26 +606,32 @@ fn fits_later(previous: &[Speech<'_>], next: &[Speech<'_>], heard: &Timeline) ->
             matched.insert(at);
             here += length;
         }
-        for other in later.get(word.text.as_str()).into_iter().flatten() {
+        for (at, other) in later
+            .get(word.text.as_str())
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
             let shift = other.start - word.start;
             if shift < end || !again(other) {
                 continue;
             }
             let place = (shift / TEXT_WINDOW_MS) as i64;
             for place in [place, place.saturating_add(1)] {
-                let (last, until, agreed) =
-                    there
-                        .entry(place)
-                        .or_insert((usize::MAX, [f64::NEG_INFINITY; 3], 0));
+                let (last, text, until, agreed) =
+                    there.entry(place).or_insert((usize::MAX, group, [0; 3], 0));
+                if *text != group {
+                    (*text, *until) = (group, [0; 3]);
+                }
                 let until = &mut until[other.channel as usize];
-                if *last != index && other.start > *until {
-                    (*last, *until) = (index, other.start);
+                if *last != index && at >= *until {
+                    (*last, *until) = (index, at + 1);
                     *agreed += length;
                 }
             }
         }
     }
-    there.values().any(|(_, _, agreed)| {
+    there.values().any(|(_, _, _, agreed)| {
         *agreed >= here && *agreed as f64 >= total as f64 * MIN_TEXT_AGREEMENT_RATIO
     })
 }
@@ -620,8 +641,14 @@ fn in_time_order<'a, 'b>(words: &'b [Speech<'a>]) -> Vec<&'b Speech<'a>> {
         .iter()
         .filter(|word| word.usable && !word.text.is_empty())
         .collect();
-    words.sort_by(|left, right| left.start.total_cmp(&right.start));
+    words.sort_by(|left, right| by_time(left, right));
     words
+}
+
+fn by_time(left: &Speech<'_>, right: &Speech<'_>) -> std::cmp::Ordering {
+    (left.start.total_cmp(&right.start))
+        .then(left.end.total_cmp(&right.end))
+        .then(left.channel.cmp(&right.channel))
 }
 
 fn rests_on_one_word(previous: &[Speech<'_>], next: &[Speech<'_>], heard: &Timeline) -> bool {
@@ -636,19 +663,23 @@ fn rests_on_one_word(previous: &[Speech<'_>], next: &[Speech<'_>], heard: &Timel
         .iter()
         .filter(|word| word.timed && !word.text.is_empty() && word.start >= end)
         .count();
-    let mut matched = HashSet::new();
-    for word in &fragment {
-        let found = heard
-            .over(word.start - TEXT_WINDOW_MS, word.end + TEXT_WINDOW_MS)
-            .map(|(index, _)| index)
-            .find(|index| {
-                next[*index].text == word.text
-                    && compatible(word.channel, next[*index].channel)
-                    && !matched.contains(index)
-            });
-        matched.extend(found);
-    }
-    after > fragment.len() && matched.len() < MIN_FRAGMENT_MATCHES
+    let matches: Vec<Vec<usize>> = fragment
+        .iter()
+        .map(|word| {
+            heard
+                .over(word.start - TEXT_WINDOW_MS, word.end + TEXT_WINDOW_MS)
+                .map(|(index, _)| index)
+                .filter(|index| {
+                    next[*index].text == word.text && compatible(word.channel, next[*index].channel)
+                })
+                .take(2)
+                .collect()
+        })
+        .collect();
+    let two = matches.iter().enumerate().any(|(at, left)| {
+        (matches[at + 1..].iter().flatten()).any(|right| left.iter().any(|left| left != right))
+    });
+    after > fragment.len() && !two
 }
 
 fn in_channel_order<'a>(words: &'a [Speech<'_>]) -> Vec<(usize, &'a Speech<'a>)> {
@@ -1953,5 +1984,86 @@ mod tests {
             &read_speech(&next.words, &next.speaker_hints),
             &heard,
         ));
+    }
+
+    #[test]
+    fn a_part_said_again_later_is_found_however_its_words_are_stored() {
+        let word = |text, start, channel, number| (text, start, start + 300, channel, number);
+        let mixed = |text, start| word(text, start, MIXED_CHANNEL, None);
+        let far = |text, start, number| word(text, start, REMOTE, Some(number));
+        let mic = |text, start| word(text, start, MIC, None);
+        let hello = far("hello", 1_000, 0);
+        let yeah = [mixed("yeah", 0), mic("yeah", 100), far("okay", 600, 0)];
+        for (old, heard) in [
+            (
+                vec![hello, mic("thanks", 5_000), far("everyone", 5_000, 1)],
+                vec![
+                    mixed("hello", 1_000),
+                    mixed("thanks", 5_000),
+                    mixed("everyone", 5_000),
+                ],
+            ),
+            (
+                vec![hello, far("thanks", 5_000, 1), far("everyone", 5_000, 2)],
+                vec![hello, far("thanks", 5_000, 1), far("everyone", 5_000, 2)],
+            ),
+            (
+                yeah.to_vec(),
+                vec![mic("yeah", 100), far("yeah", 0, 1), far("okay", 600, 0)],
+            ),
+            (
+                vec![mic("understood", 2_000), mic("perfectly", 3_000), hello],
+                vec![
+                    hello,
+                    far("understood", 2_000, 1),
+                    far("perfectly", 3_000, 1),
+                ],
+            ),
+        ] {
+            let later = heard.iter().map(|(text, start, end, channel, number)| {
+                (*text, start + 60_000, end + 60_000, *channel, *number)
+            });
+            let next: Vec<_> = heard.iter().copied().chain(later).collect();
+            let old = named(transcript("o", &old), &[voice("ana", REMOTE, Some(0))]);
+            let (_, unmatched, _) = carry(&[old], &transcript("n", &next));
+            assert_eq!(unmatched, ["ana"], "{next:?}");
+        }
+    }
+
+    #[test]
+    fn a_matching_fragment_keeps_its_names_however_its_words_are_stored() {
+        let okay = ("okay", 1_000, 1_300, REMOTE, Some(0));
+        let goes_on = ["we", "go", "now", "then"].map(|text| (text, 3_000, 3_300, REMOTE, Some(1)));
+        for (old, heard) in [
+            (
+                [
+                    ("yeah", 0, 600, MIC, None),
+                    ("yeah", 0, 100, REMOTE, Some(1)),
+                    okay,
+                ],
+                [
+                    ("yeah", 400, 500, MIXED_CHANNEL, None),
+                    ("yeah", 800, 900, MIXED_CHANNEL, None),
+                    ("ok", 1_000, 1_300, REMOTE, Some(0)),
+                ],
+            ),
+            (
+                [
+                    ("yeah", 100, 400, MIC, None),
+                    ("yeah", 0, 300, REMOTE, Some(1)),
+                    okay,
+                ],
+                [
+                    ("yeah", 0, 300, MIXED_CHANNEL, None),
+                    ("yeah", 100, 400, REMOTE, Some(1)),
+                    ("ok", 1_000, 1_300, REMOTE, Some(0)),
+                ],
+            ),
+        ] {
+            let old = named(transcript("o", &old), &[voice("ana", REMOTE, Some(0))]);
+            let next = [&heard[..], &goes_on].concat();
+            let (_, unmatched, _) = carry(&[old], &transcript("n", &next));
+            assert!(unmatched.is_empty(), "{next:?}");
+        }
     }
 }
