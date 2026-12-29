@@ -8288,6 +8288,34 @@ fn restoring_a_title_never_saves_what_was_typed() {
 }
 
 #[test]
+fn a_new_note_waiting_to_be_stored_does_not_offer_to_drop_its_title() {
+    let note = DeletedNote::start();
+    let app = &note.0;
+    run_sql(
+        app,
+        "CREATE TRIGGER fail_note BEFORE INSERT ON sessions
+         BEGIN SELECT RAISE(ABORT, 'synthetic'); END;",
+    );
+    let release = hold_runtime(app);
+    app.keys(&["secondary-n"]);
+    note.type_title("Mine");
+    release();
+    note.quit();
+    for _ in 0..2 {
+        app.until("the refused title", |tree| {
+            tree.try_find(Role::Button, "Restore").map(|_| ())
+        });
+        note.press("Restore");
+        app.until("the failed reload", |tree| {
+            tree.try_find(Role::Alert, "This note is unavailable.")
+                .map(|_| ())
+        });
+        assert!(app.tree().try_find(Role::Button, "Don't save").is_none());
+        assert_eq!(note.title(), "Mine");
+    }
+}
+
+#[test]
 fn a_new_note_that_cannot_be_saved_says_what_was_typed_is_unsaved_and_why() {
     use desktop_gpui::i18n;
 

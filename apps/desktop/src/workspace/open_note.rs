@@ -1759,7 +1759,13 @@ impl NoteView {
                     return;
                 }
                 let unchanged = this.rename_state.replaces(&this.title.read(cx).buffer);
-                let unavailable = matches!(result, Err(desktop_runtime::ServiceError::Conflict));
+                let awaits_store = this
+                    .current
+                    .as_ref()
+                    .and_then(|session| session.note.as_ref())
+                    .is_some_and(DocumentSnapshot::awaits_first_store);
+                let unavailable =
+                    !awaits_store && matches!(result, Err(desktop_runtime::ServiceError::Conflict));
                 let failure = this.rename_state.failure().cloned();
                 let keep_draft = drop_draft && result.is_ok() && failure.is_some();
                 let drop_draft = drop_draft && unavailable && unchanged && failure.is_some();
