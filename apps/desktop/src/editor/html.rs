@@ -71,6 +71,23 @@ fn plain_drawing(
     match &handle.data {
         NodeData::Text { contents } => return Ok(contents.borrow().trim().is_empty()),
         NodeData::Element { name, attrs, .. } => {
+            let plain = attrs.borrow().iter().all(|attr| {
+                let outside = |value: &str| {
+                    let target = value.trim_start().trim_start_matches(['"', '\'']);
+                    !target.starts_with('#')
+                };
+                let value = attr.value.to_ascii_lowercase();
+                !value.split("url(").skip(1).any(outside)
+                    && match attr.name.local.as_ref() {
+                        "href" => value.starts_with('#'),
+                        "aria-label" | "aria-labelledby" => hidden,
+                        "role" => hidden || value != "img",
+                        name => !name.starts_with("on"),
+                    }
+            });
+            if !plain {
+                return Ok(false);
+            }
             if matches!(name.local.as_ref(), "title" | "desc") {
                 return Ok(handle.children.borrow().iter().all(|child| {
                     matches!(&child.data, NodeData::Text { contents }
@@ -97,16 +114,7 @@ fn plain_drawing(
                     | "radialGradient"
                     | "stop"
             );
-            let plain = attrs
-                .borrow()
-                .iter()
-                .all(|attr| match attr.name.local.as_ref() {
-                    "href" => attr.value.starts_with('#'),
-                    "aria-label" | "aria-labelledby" => hidden,
-                    "role" => hidden || !attr.value.eq_ignore_ascii_case("img"),
-                    name => !name.starts_with("on"),
-                });
-            if !shape || !plain {
+            if !shape {
                 return Ok(false);
             }
         }
@@ -131,12 +139,21 @@ fn mail_link(href: &str) -> bool {
 fn style_marks(tag: &str, style: &str, marks: &mut Vec<Value>) {
     let mut bold = matches!(tag, "b" | "strong").then_some(true);
     let mut italic = matches!(tag, "i" | "em").then_some(true);
-    let mut strike = matches!(tag, "s" | "del" | "strike");
-    let mut underline = tag == "u";
-    for (name, value) in style.split(';').filter_map(|entry| entry.split_once(':')) {
-        let value = value.to_ascii_lowercase();
-        let value = value.trim().trim_end_matches("!important").trim_end();
-        match name.trim().to_ascii_lowercase().as_str() {
+    let mut decoration = "underline line-through";
+    let style = style.to_ascii_lowercase();
+    let mut declarations: Vec<_> = style
+        .split(';')
+        .filter_map(|entry| entry.split_once(':'))
+        .map(
+            |(name, value)| match value.trim().strip_suffix("!important") {
+                Some(value) => (name.trim(), value.trim_end(), true),
+                None => (name.trim(), value.trim(), false),
+            },
+        )
+        .collect();
+    declarations.sort_by_key(|&(_, _, important)| important);
+    for (name, value, _) in declarations {
+        match name {
             "font-weight" => match value {
                 "bold" | "bolder" => bold = Some(true),
                 "normal" | "lighter" => bold = Some(false),
@@ -151,12 +168,12 @@ fn style_marks(tag: &str, style: &str, marks: &mut Vec<Value>) {
                 Some("normal") => italic = Some(false),
                 _ => {}
             },
-            "text-decoration" | "text-decoration-line" => {
-                let has = |line| value.split_ascii_whitespace().any(|part| part == line);
-                if has("none") || has("underline") || has("line-through") {
-                    underline &= has("underline");
-                    strike &= has("line-through");
-                }
+            "text-decoration" | "text-decoration-line"
+                if ["none", "underline", "line-through"]
+                    .iter()
+                    .any(|line| value.contains(line)) =>
+            {
+                decoration = value;
             }
             _ => {}
         }
@@ -164,6 +181,8 @@ fn style_marks(tag: &str, style: &str, marks: &mut Vec<Value>) {
     if matches!(tag, "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "th") {
         bold = bold.filter(|bold| !bold);
     }
+    let strike = matches!(tag, "s" | "del" | "strike") && decoration.contains("line-through");
+    let underline = tag == "u" && decoration.contains("underline");
     for (mark, on) in [
         ("bold", bold),
         ("italic", italic),

@@ -735,7 +735,7 @@ fn pasted_icons_and_mail_links_leave_the_text_around_them() {
     let original = editor.document.root.value();
     editor.select(Selection { anchor: 5, head: 8 });
     let (fragment, open) = super::html::parse(
-        "<p>안녕 <svg viewBox='0 0 9 9'><path d='M1 1h7'/></svg><a href='https://example.com'>site \
+        "<p>안녕 <svg viewBox='0 0 9 9'><path d='M1 1h7' fill='url(#b)'/></svg><a href='https://example.com'>site \
          <svg aria-hidden='true' role='img'><title>opens</title><use href='#icon'/></svg></a>, \
          <a href='mailto:avery@example.com' style='text-decoration:underline'>Avery <b>🎉</b></a></p>",
     )
@@ -768,6 +768,9 @@ fn pasted_icons_and_mail_links_leave_the_text_around_them() {
         "<p>a <svg aria-hidden='true' onload='1'><path/></svg></p>",
         "<p>a <svg aria-hidden='true'><use xlink:href='https://example.com/i.svg#a'/></svg></p>",
         "<p>a <svg aria-hidden='true'><image href='https://example.com/a.png'/></svg></p>",
+        "<p>a <svg><path fill='url(https://example.com/a.svg#b)'/></svg></p>",
+        "<p>a <svg><path style='fill:URL( \"/a.svg#b\")'/></svg></p>",
+        "<p>a <svg aria-hidden='true'><title onload='1'>b</title><path/></svg></p>",
         "<p>a <svg><path>never closed",
         "<p>a <video></video></p>",
         "<p><a href='mailto:'>a</a></p>",
@@ -799,6 +802,10 @@ fn pasted_styles_set_and_reset_marks() {
             vec!["a<bold>"],
         ),
         (
+            "<b style='font-weight:700!important;font-weight:400'>a</b>",
+            vec!["a<bold>"],
+        ),
+        (
             "<span style='font-style:italic'>a<i style='font-style:normal'>b</i></span>",
             vec!["a<italic>", "b"],
         ),
@@ -816,7 +823,7 @@ fn pasted_styles_set_and_reset_marks() {
             vec!["ab<strike>", "c"],
         ),
         (
-            "<u style='text-decoration:underline'>a</u>",
+            "<u style='text-decoration:none;text-decoration:underline'>a</u>",
             vec!["a<underline>"],
         ),
         (
