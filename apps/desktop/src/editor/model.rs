@@ -251,11 +251,13 @@ impl EditorModel {
         let before = self.selection;
         let marks = self.stored_marks.clone();
         let input_rule = self.last_input_rule.clone();
+        let typing = self.typing.take();
         self.select(selection);
         edit(self).inspect_err(|_| {
             self.selection = before;
             self.stored_marks = marks;
             self.last_input_rule = input_rule;
+            self.typing = typing;
         })
     }
 
@@ -3305,6 +3307,7 @@ impl EditorModel {
         let before = self.selection;
         let marks = self.stored_marks.clone();
         let input_rule = self.last_input_rule.clone();
+        let typing = self.typing.take();
         if self.selection.is_empty() {
             if self.remove_adjacent_block_atom(forward)? {
                 return Ok(());
@@ -3325,6 +3328,7 @@ impl EditorModel {
             self.selection = before;
             self.stored_marks = marks;
             self.last_input_rule = input_rule;
+            self.typing = typing;
         })
     }
 

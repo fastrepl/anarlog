@@ -854,6 +854,9 @@ impl EntityInputHandler for EditorPane {
         let before = model.revision;
         let end = text.encode_utf16().count();
         let result = model.compose(range, text, selected.unwrap_or(end..end));
+        if result.is_ok() && model.revision == before && !model.composing() {
+            return;
+        }
         self.edited(before, result, cx);
         self.typed(Some(before), cx);
     }

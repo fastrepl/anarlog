@@ -543,6 +543,7 @@ impl EditorPane {
             .detach();
         cx.on_blur(&focus, window, |this, _, cx| {
             this.focused = false;
+            this.compose_key = false;
             this.ime_caret = None;
             this.resize = None;
             this.dragging = false;
@@ -726,6 +727,7 @@ impl EditorPane {
             .detach();
         cx.on_blur(&focus, window, |this, _, cx| {
             this.focused = false;
+            this.compose_key = false;
             this.ime_caret = None;
             this.resize = None;
             this.dragging = false;

@@ -1941,6 +1941,16 @@ fn a_refused_insertion_elsewhere_leaves_the_cursor_where_it_was() {
         .unwrap_err();
     assert_eq!(mention.selection, end);
 
+    let now = Instant::now();
+    mention.type_text_at(end.range(), "a", now).unwrap();
+    let after = mention.selection;
+    mention
+        .edit_at(typed, |model| model.wrap_block("blockquote"))
+        .unwrap_err();
+    mention.type_text_at(after.range(), "b", now).unwrap();
+    mention.undo().unwrap();
+    assert_eq!(mention.selection, end);
+
     let mut title = fixture(json!({"type":"doc","content":[
         quoted(62, json!({"type":"paragraph"})), demo
     ]}));

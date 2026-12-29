@@ -1481,6 +1481,7 @@ fn windows_altgr_text_is_typed_instead_of_running_ctrl_shortcuts(cx: &mut TestAp
 fn escape_after_the_linux_compose_key_cancels_it_and_stays_in_the_note(cx: &mut TestAppContext) {
     let (fixture, cx) = fixture(cx, vec![paragraph("Note")]);
     let editor = fixture.editor.clone();
+    cx.update(|window, _| window.activate_window());
     editor.update_in(cx, |e, window, cx| e.focus.focus(window, cx));
     frame(cx);
     let press = |cx: &mut VisualTestContext, key: &str, composing: bool| {
@@ -1509,6 +1510,14 @@ fn escape_after_the_linux_compose_key_cancels_it_and_stays_in_the_note(cx: &mut 
         }
         assert!(press(cx, "escape", false));
     }
+    press(cx, "multi_key", true);
+    cx.deactivate_window();
+    frame(cx);
+    cx.update(|window, _| window.activate_window());
+    frame(cx);
+    assert!(!press(cx, "escape", false));
+    editor.update_in(cx, |e, window, cx| e.focus.focus(window, cx));
+    frame(cx);
     press(cx, "multi_key", true);
     press(cx, "left", false);
     assert!(!press(cx, "escape", false));
@@ -5894,7 +5903,7 @@ fn a_refusal_outlives_an_earlier_save_and_a_language_change(cx: &mut TestAppCont
         |block, _| json!({"type": "blockquote", "content": [block]}),
     );
     let (fixture, cx) = fixture(cx, vec![nested]);
-    fixture.editor.update(cx, |editor, cx| {
+    fixture.editor.update_in(cx, |editor, window, cx| {
         editor
             .model
             .as_mut()
@@ -5903,6 +5912,10 @@ fn a_refusal_outlives_an_earlier_save_and_a_language_change(cx: &mut TestAppCont
         assert!(!editor.replace_text(None, "a", cx));
         let refusal = editor.message.clone();
         assert!(!refusal.is_empty());
+        gpui::EntityInputHandler::replace_and_mark_text_in_range(
+            editor, None, "", None, window, cx,
+        );
+        assert_eq!(editor.message, refusal);
         crate::i18n::set_locale("ko", cx);
         editor.handle_save_event(
             super::persistence::SaveEvent::Saved {
