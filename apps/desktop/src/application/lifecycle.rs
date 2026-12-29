@@ -11496,9 +11496,13 @@ mod tests {
             "UPDATE events SET title=CAST(CAST(title AS BLOB) || x'20ff' AS TEXT) WHERE id='Planning'",
         );
         shows(&["Standup", "Planning \u{fffd}", "Review"], cx);
-        execute("UPDATE events SET title='Daily 회의' WHERE id='Standup'");
         execute("DELETE FROM events WHERE id='Review'");
-        shows(&["Daily 회의", "Planning \u{fffd}"], cx);
+        for title in (1..=10).map(|n| format!("회의 {n}")) {
+            execute(&format!(
+                "UPDATE events SET title='{title}' WHERE id='Standup'"
+            ));
+            shows(&[&title, "Planning \u{fffd}"], cx);
+        }
 
         close(fixture, cx);
     }
