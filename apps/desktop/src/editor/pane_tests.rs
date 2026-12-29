@@ -4922,6 +4922,50 @@ fn multi_owner_read_only_locks_preserve_sibling_and_remotely_deleted_locks(
 }
 
 #[gpui::test]
+fn a_table_keeps_the_next_block_below_it_at_full_width(cx: &mut TestAppContext) {
+    let table = json!({"type": "table", "content": [
+        {"type": "tableRow", "content": [
+            {"type": "tableCell", "content": [paragraph("Import")]},
+            {"type": "tableCell", "content": [paragraph("Maya")]}]},
+        {"type": "tableRow", "content": [
+            {"type": "tableCell", "content": [paragraph("Billing")]},
+            {"type": "tableCell", "content": [paragraph("Theo")]}]}]});
+    let code = json!({"type": "codeBlock", "content": [{"type": "text", "text": "run"}]});
+    let (fixture, cx) = fixture(
+        cx,
+        vec![
+            paragraph("Above"),
+            table,
+            paragraph("Between"),
+            code,
+            paragraph("Below"),
+        ],
+    );
+    let editor = fixture.editor.clone();
+    settle(cx, |cx| {
+        editor.read_with(cx, |editor, _| editor.layouts.len() == 8)
+    });
+    let mut tops = |full_width| {
+        editor.update(cx, |editor, cx| editor.set_full_width(full_width, cx));
+        frame(cx);
+        editor.read_with(cx, |editor, _| {
+            let mut tops: Vec<_> = editor
+                .layouts
+                .values()
+                .map(|layout| {
+                    let origin = layout.layout.bounds().origin;
+                    (layout.position(origin), origin.y)
+                })
+                .collect();
+            tops.sort_by_key(|(position, _)| *position);
+            tops
+        })
+    };
+    let centered = tops(false);
+    assert_eq!(tops(true), centered);
+}
+
+#[gpui::test]
 fn a_note_has_room_above_its_title_only_near_the_top(cx: &mut TestAppContext) {
     let (fixture, cx) = fixture(cx, vec![paragraph("Agenda"); 80]);
     let editor = fixture.editor.clone();
