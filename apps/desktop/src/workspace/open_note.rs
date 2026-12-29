@@ -7167,18 +7167,17 @@ mod tests {
                     .is_some_and(|summary| summary.editor.read(cx).is_loaded())
             })
         });
-        execute(
-            &fixture.runtime,
-            "CREATE TRIGGER IF NOT EXISTS refuse_text BEFORE UPDATE OF body ON session_documents
-             BEGIN SELECT RAISE(ABORT, 'busy'); END",
-            vec![],
-        );
+        execute(&fixture.runtime, REFUSE_TEXT, vec![]);
         let editor = summary_editor(note, id, cx);
         edit_summary(&editor, summary_body("Standup", "Typed here"), cx);
         settle(cx, |cx| {
             editor.read_with(cx, |editor, _| editor.has_failed_save())
         });
     }
+
+    const REFUSE_TEXT: &str =
+        "CREATE TRIGGER IF NOT EXISTS refuse_text BEFORE UPDATE OF body ON session_documents
+         BEGIN SELECT RAISE(ABORT, 'busy'); END";
 
     const REMOVE_ELSEWHERE: &str =
         "UPDATE session_documents SET deleted_at = '2099-01-01T00:00:00.000Z' WHERE id = ?";
@@ -7411,6 +7410,7 @@ mod tests {
         let note = fixture.note.clone();
         let session = fixture.open.summary.id.clone();
         let editor = summary_editor(&note, "first", cx);
+        execute(&fixture.runtime, REFUSE_TEXT, vec![]);
         let href = "x".repeat(desktop_runtime::MAX_DOCUMENT_BYTES - 1000);
         let body = json!({ "type": "doc", "content": [{ "type": "paragraph", "content": [
             { "type": "text", "text": "Link", "marks": [{ "type": "link", "attrs": { "href": href } }] }
