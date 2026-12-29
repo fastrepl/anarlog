@@ -1782,7 +1782,7 @@ impl EditorModel {
             let mut blocks = super::transform::selected_blocks(&self.document, range.clone())?;
             blocks.retain(|block| {
                 let end = block.start + block.node.children.units();
-                range.end > block.start && (range.start < end || block.start == end)
+                range.end > block.start && range.start < end
             });
             if blocks.is_empty() {
                 return Ok(());
