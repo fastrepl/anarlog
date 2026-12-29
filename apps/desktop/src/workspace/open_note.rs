@@ -7711,6 +7711,73 @@ mod tests {
     }
 
     #[gpui::test]
+    fn unfinished_input_in_an_edited_summary_never_brings_the_old_title_back(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Old", &["summary"]);
+        let (note, runtime) = (fixture.note.clone(), fixture.runtime.clone());
+        settle(cx, |cx| {
+            note.read_with(cx, |note, cx| {
+                note.summary_editors
+                    .values()
+                    .any(|summary| summary.editor.read(cx).is_loaded())
+            })
+        });
+        execute(
+            &runtime,
+            "UPDATE session_documents
+             SET body = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+             WHERE id = 'summary'",
+            vec![json!(
+                stored_body(&runtime, "summary").replace("Old", "New")
+            )],
+        );
+        let shown = |cx: &mut gpui::VisualTestContext| {
+            summary_editor(&note, "summary", cx)
+                .read_with(cx, |editor, _| editor.document_body())
+                .unwrap_or_default()
+        };
+        settle(cx, |cx| {
+            shown(cx).contains("Old") && shown(cx).contains("New")
+        });
+        let editor = summary_editor(&note, "summary", cx);
+        let draft = shown(cx).replace("Body", "Body edited");
+        editor.update_in(cx, |editor, window, cx| {
+            editor.replace_content(&draft, cx);
+            gpui::EntityInputHandler::replace_and_mark_text_in_range(
+                editor, None, "日本", None, window, cx,
+            );
+        });
+        retitle_elsewhere(&runtime, "Old", "New");
+        settle(cx, |_| stored_body(&runtime, "summary").contains("edited"));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                !note.is_busy() && note.current.as_ref().unwrap().summary.title.as_ref() == "New"
+            })
+        });
+        let body = stored_body(&runtime, "summary");
+        assert_eq!(first_line_title(&body).as_deref(), Some("New"), "{body}");
+        assert!(!body.contains("日本"));
+        editor.update_in(cx, |editor, window, cx| {
+            gpui::EntityInputHandler::replace_text_in_range(editor, None, "日本語", window, cx);
+        });
+        settle(cx, |_| stored_body(&runtime, "summary").contains("日本語"));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, cx| {
+                !note.is_busy() && !note.has_unsaved_title(cx)
+            })
+        });
+        let body = stored_body(&runtime, "summary");
+        assert_eq!(first_line_title(&body).as_deref(), Some("New"), "{body}");
+        assert!(!body.contains("Old"), "{body}");
+        assert_eq!(
+            execute(&runtime, "SELECT title FROM sessions", vec![])[0]["title"],
+            "New"
+        );
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
     fn a_title_saved_elsewhere_never_replaces_typing(cx: &mut gpui::TestAppContext) {
         let (fixture, cx) = summary_fixture(cx, "Old", &["summary"]);
         let (note, runtime) = (fixture.note.clone(), fixture.runtime.clone());

@@ -2407,8 +2407,15 @@ impl EditorPane {
         if title.is_empty()
             || self.read_only
             || self.save_conflict()
-            || self.journal.as_ref().is_some_and(SaveJournal::is_saving)
             || super::title::first_line_title(&self.init.document.body).as_deref() != Some(title)
+            || self.model.as_ref().is_none_or(|model| {
+                let blocks = &model.document.root.children;
+                !super::title::starts_with_added_title(blocks, added.trim(), title)
+            })
+            || self
+                .journal
+                .as_ref()
+                .is_some_and(|journal| !journal.remove_added_title(added.trim(), title))
         {
             return false;
         }

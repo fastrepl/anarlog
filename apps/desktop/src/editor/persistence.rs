@@ -107,6 +107,7 @@ impl State {
         !matches!(self.phase, JournalPhase::Clean)
     }
 
+    #[cfg(test)]
     fn is_saving(&self) -> bool {
         matches!(self.phase, JournalPhase::Saving { .. })
     }
@@ -205,6 +206,22 @@ impl SaveJournal {
             }
         }
         self.shared.wake.notify_one();
+    }
+
+    pub fn remove_added_title(&self, added: &str, title: &str) -> bool {
+        let mut state = self.shared.state.lock().expect("editor journal");
+        match &mut state.phase {
+            JournalPhase::Clean => true,
+            JournalPhase::Pending { draft, .. } | JournalPhase::Failed { draft, .. } => {
+                let root = &mut draft.document.root;
+                let removed = super::title::starts_with_added_title(&root.children, added, title);
+                if removed {
+                    *root = root.with_children(root.children.split(1).1);
+                }
+                removed
+            }
+            JournalPhase::Saving { .. } | JournalPhase::Conflicted { .. } => false,
+        }
     }
 
     pub fn retry(&self) {
@@ -495,6 +512,7 @@ impl SaveJournal {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn is_saving(&self) -> bool {
         self.shared
             .state

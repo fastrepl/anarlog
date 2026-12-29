@@ -1,6 +1,9 @@
 use serde_json::{Value, json};
 
-use super::{document::NodeRef, sequence::Sequence};
+use super::{
+    document::{NodeRef, inline_text},
+    sequence::Sequence,
+};
 
 fn text(node: &Value) -> String {
     node["text"].as_str().unwrap_or_default().to_owned()
@@ -62,6 +65,21 @@ pub fn first_line_title(body: &str) -> Option<String> {
     } else {
         Some(String::new())
     }
+}
+
+pub(super) fn starts_with_added_title(
+    blocks: &Sequence<NodeRef>,
+    added: &str,
+    title: &str,
+) -> bool {
+    let is_title = |index: usize, text: &str| {
+        blocks.get(index).is_some_and(|block| {
+            block.kind() == "heading"
+                && block.attr("level").and_then(Value::as_u64) == Some(1)
+                && inline_text(&block.children).trim() == text
+        })
+    };
+    is_title(0, added) && is_title(1, title)
 }
 
 pub(super) fn is_pristine(blocks: &Sequence<NodeRef>) -> bool {

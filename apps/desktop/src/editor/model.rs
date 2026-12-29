@@ -1996,43 +1996,52 @@ impl EditorModel {
     }
 
     pub fn remove_added_title(&mut self, added: &str, title: &str) -> Option<usize> {
-        let children = &self.document.root.children;
-        let is_title = |index: usize, text: &str| {
-            children.get(index).is_some_and(|block| {
-                block.kind() == "heading"
-                    && block.attr("level").and_then(Value::as_u64) == Some(1)
-                    && super::document::inline_text(&block.children).trim() == text
-            })
-        };
-        if !is_title(0, added) || !is_title(1, title) {
+        if !super::title::starts_with_added_title(&self.document.root.children, added, title) {
             return None;
         }
-        let heading = children.get(0)?;
+        let heading = self.document.root.children.get(0)?;
         let (id, units) = (heading.id, heading.units());
-        let shift = |position: usize, units: usize| position.saturating_sub(units).max(1);
-        let strip = |checkpoint: &mut Checkpoint| {
+        let shift = |position: usize, units: usize, first: usize| {
+            if position > units {
+                position - units
+            } else {
+                first
+            }
+        };
+        let mut document = self.document.clone();
+        let mut strip = |checkpoint: &mut Checkpoint| {
             let children = &checkpoint.root.children;
             if let Some(heading) = children.get(0).filter(|block| block.id == id) {
                 let units = heading.units();
-                checkpoint.selection = Selection {
-                    anchor: shift(checkpoint.selection.anchor, units),
-                    head: shift(checkpoint.selection.head, units),
+                let children = if children.len() == 1 {
+                    Sequence::one(Node::fresh("paragraph", Sequence::default()))
+                } else {
+                    children.split(1).1
                 };
-                checkpoint.root = checkpoint.root.with_children(children.split(1).1);
+                checkpoint.root = checkpoint.root.with_children(children);
+                document.root = checkpoint.root.clone();
+                let first = document.first_caret();
+                checkpoint.selection = Selection {
+                    anchor: shift(checkpoint.selection.anchor, units, first),
+                    head: shift(checkpoint.selection.head, units, first),
+                };
             }
         };
         let mut current = self.checkpoint();
         strip(&mut current);
-        self.document.root = current.root;
-        self.selection = current.selection;
         for entry in self.undo.iter_mut().chain(&mut self.redo) {
             strip(&mut entry.before);
             strip(&mut entry.after);
         }
         if let Some(composition) = &mut self.composition {
             strip(&mut composition.before);
-            composition.range =
-                shift(composition.range.start, units)..shift(composition.range.end, units);
+        }
+        self.document.root = current.root;
+        self.selection = current.selection;
+        let first = self.document.first_caret();
+        if let Some(composition) = &mut self.composition {
+            composition.range = shift(composition.range.start, units, first)
+                ..shift(composition.range.end, units, first);
         }
         self.last_input_rule = None;
         self.last_mapping = Some(Mapping {

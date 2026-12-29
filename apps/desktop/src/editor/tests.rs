@@ -825,6 +825,22 @@ fn removing_an_added_title_keeps_the_edit_cursor_composition_and_undo() {
     shortened.undo().unwrap();
     assert_eq!(shortened.selection.head, caret_at(&shortened, &[1], 9));
 
+    let mut emptied = fixture(shown.clone());
+    let range = 4..emptied.document.units() - 1;
+    emptied.replace(range, "").unwrap();
+    emptied.undo().unwrap();
+    assert_eq!(emptied.remove_added_title("Old", "New"), Some(5));
+    emptied.redo().unwrap();
+    let saved = emptied.document.serialize().unwrap();
+    assert!(Document::parse(saved).is_ok());
+    assert!(emptied.document.resolve(emptied.selection.head).is_ok());
+    let caret = emptied.selection.range();
+    emptied.replace(caret, "Typed").unwrap();
+    assert_eq!(
+        emptied.document.root.value(),
+        json!({"type":"doc","content":[body("Typed")]})
+    );
+
     let mut distinct = fixture(shown);
     distinct.replace(4..4, "er").unwrap();
     assert_eq!(distinct.remove_added_title("Old", "New"), None);
