@@ -1001,6 +1001,39 @@ fn link_input_entity_commits_on_submit_prepopulates_and_dismisses(cx: &mut TestA
 }
 
 #[gpui::test]
+fn a_link_field_never_links_a_note_that_was_replaced(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("visit anarlog today")]);
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    let editor = fixture.editor.clone();
+    let show = |cx: &mut VisualTestContext, text: &str| {
+        let content = json!({"type": "doc", "content": [paragraph(text)]});
+        let document = Document::parse(content.to_string().into()).unwrap();
+        editor.update(cx, |e, cx| {
+            e.replace_external_document(document, false, cx);
+            let model = e.model.as_mut().unwrap();
+            let start = model.document.edge_caret(false);
+            model.select(super::model::Selection {
+                anchor: start + 6,
+                head: start + 13,
+            });
+            cx.notify();
+        });
+        body(&editor, cx)
+    };
+    show(cx, "visit anarlog today");
+    editor.update_in(cx, |e, window, cx| e.open_link_editor(window, cx));
+    frame(cx);
+    let input = editor.read_with(cx, |e, _| e.link_input.as_ref().unwrap().input.clone());
+    input.update(cx, |i, cx| i.set_text("https://example.com".into(), cx));
+    let replaced = show(cx, "email support first");
+    cx.simulate_keystrokes("enter");
+    frame(cx);
+    assert!(editor.read_with(cx, |e, _| e.link_input.is_none()));
+    assert_eq!(body(&editor, cx), replaced);
+}
+
+#[gpui::test]
 fn a_link_field_never_changes_text_it_was_not_opened_for(cx: &mut TestAppContext) {
     let (fixture, cx) = fixture(cx, vec![paragraph("visit anarlog today")]);
     cx.update(|window, _| window.activate_window());

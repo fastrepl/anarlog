@@ -417,7 +417,7 @@ enum EditorDragMode {
 
 pub(super) struct LinkEditor {
     pub(super) input: Entity<TextInput>,
-    target: Option<(u64, super::model::Selection)>,
+    target: Option<(super::document::NodeRef, u64, super::model::Selection)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -6443,17 +6443,23 @@ impl EditorPane {
         cx.notify();
     }
 
-    fn link_target(&self) -> Option<(u64, super::model::Selection)> {
+    fn link_target(&self) -> Option<(super::document::NodeRef, u64, super::model::Selection)> {
         self.model
             .as_ref()
             .filter(|_| !self.read_only)
-            .map(|model| (model.revision, model.selection))
+            .map(|model| (model.document.root.clone(), model.revision, model.selection))
     }
 
     fn link_field_has_its_text(&self) -> bool {
-        self.link_input
+        let opened_for = self
+            .link_input
             .as_ref()
-            .is_some_and(|editor| editor.target == self.link_target())
+            .and_then(|editor| editor.target.as_ref());
+        opened_for.zip(self.link_target().as_ref()).is_some_and(
+            |((root, revision, selection), (now, now_revision, now_selection))| {
+                Arc::ptr_eq(root, now) && revision == now_revision && selection == now_selection
+            },
+        )
     }
 
     pub(super) fn close_link_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
