@@ -2286,6 +2286,7 @@ impl NoteView {
             self.cancel_open();
         }
         let session_id = session.summary.id.clone();
+        let user = account::current(cx).user.map(|user| user.id);
         let cancel = CancellationToken::new();
         let reply = self.runtime.rename_session_with_editor(
             RenameSession {
@@ -2324,7 +2325,7 @@ impl NoteView {
                     Err(error) => RenameState::Failed {
                         source,
                         _resend: (!restoring && is_not_started(error))
-                            .then(|| this.resend_title_when_writable(cx)),
+                            .then(|| this.resend_title_when_writable(user, cx)),
                     },
                 };
                 let RenameState::Saving {
@@ -2372,8 +2373,11 @@ impl NoteView {
         .detach();
     }
 
-    fn resend_title_when_writable(&self, cx: &mut Context<Self>) -> Task<()> {
-        let user = account::current(cx).user.map(|user| user.id);
+    fn resend_title_when_writable(
+        &self,
+        user: Option<Arc<str>>,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(TITLE_RETRY_DELAY).await;
@@ -2390,7 +2394,10 @@ impl NoteView {
                 match async { check?.receive().await }.await {
                     Ok(()) => {}
                     Err(error) if is_not_started(&error) => continue,
-                    Err(_) => return,
+                    Err(error) => {
+                        tracing::error!(%error, "refused title was not sent again");
+                        return;
+                    }
                 }
                 let _ = this.update(cx, |this, cx| {
                     if this.shows_entered_title(cx)
@@ -7381,12 +7388,17 @@ mod tests {
             .to_owned()
     }
 
-    fn pass_title_retries(runtime: &RuntimeHandle, cx: &mut gpui::VisualTestContext) {
-        for _ in 0..4 {
-            cx.executor().advance_clock(TITLE_RETRY_DELAY);
+    fn finish_title_retry(runtime: &RuntimeHandle, cx: &mut gpui::VisualTestContext) {
+        cx.run_until_parked();
+        cx.executor().advance_clock(TITLE_RETRY_DELAY);
+        loop {
+            let accepted = runtime.metrics().accepted;
             cx.run_until_parked();
             futures::executor::block_on(runtime.flush().unwrap().receive()).unwrap();
             cx.run_until_parked();
+            if runtime.metrics().accepted == accepted + 1 {
+                return;
+            }
         }
     }
 
@@ -7451,7 +7463,7 @@ mod tests {
                 for reply in full {
                     futures::executor::block_on(reply.receive()).unwrap();
                 }
-                pass_title_retries(runtime, cx);
+                finish_title_retry(runtime, cx);
                 assert_eq!(stored_title(runtime), stored, "{case}, {checking}");
                 if let Some(shown) = shown {
                     note.read_with(cx, |note, cx| {
@@ -7524,7 +7536,7 @@ mod tests {
                 note.read_with(cx, |note, _| note.rename_state.is_failed())
             });
             repair();
-            pass_title_retries(runtime, cx);
+            finish_title_retry(runtime, cx);
             assert_eq!(stored_title(runtime), "Old", "{at_commit}");
             note.update(cx, |note, cx| note.rename(cx));
             settle(cx, |cx| {
