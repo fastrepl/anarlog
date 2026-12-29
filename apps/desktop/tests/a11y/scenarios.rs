@@ -12328,17 +12328,15 @@ fn leaving_a_note_from_the_processing_dialog_saves_its_half_typed_title() {
     assert_eq!(stored_note_title(&app), "Weekly product sync\u{d55c}");
 }
 
-#[test]
-fn the_question_about_names_stays_in_reach_of_the_keyboard() {
+fn open_a_note_that_will_ask_about_names(app: &Harness) -> SessionId {
     use desktop_gpui::meeting::upload::{
-        Progress, Transcriber, TranscriberGlobal, Transcription, Uploads, Warn,
+        Progress, Transcriber, TranscriberGlobal, Transcription, Warn,
     };
     use owhisper_interface::batch::{Alternatives, Channel, Response, Results, Word};
 
-    let app = Harness::start();
     let session = SessionId("s-names".into());
     run_sql(
-        &app,
+        app,
         r#"INSERT INTO sessions (id, title) VALUES ('s-names', 'Names');
          INSERT INTO humans (id, name) VALUES ('ana', 'Ana Lima');
          INSERT INTO transcripts (id, session_id, words_json, speaker_hints_json) VALUES ('t', 's-names',
@@ -12384,18 +12382,39 @@ fn the_question_about_names_stays_in_reach_of_the_keyboard() {
     app.app
         .update(|cx| cx.set_global(TranscriberGlobal(transcriber)));
     app.open(Route::Session(session.clone()));
-    let tree = app.tree();
-    let transcript = tree
-        .all()
-        .into_iter()
-        .find(|node| node.label().starts_with("Transcript") && node.clickable());
-    app.press(transcript.unwrap().id);
+    session
+}
+
+fn retranscribe_until_it_asks_about_names(app: &Harness, session: &SessionId) {
+    use desktop_gpui::meeting::upload::Uploads;
+
     let runtime = app.runtime.clone();
     app.app.update(|cx| {
         Uploads::global(cx).update(cx, |uploads, cx| {
             uploads.retranscribe(&runtime, session.clone(), cx)
         })
     });
+    app.until("the names to be unmatched", |_| {
+        app.app.update(|cx| {
+            Uploads::global(cx)
+                .read(cx)
+                .unmatched_names(session)
+                .map(|_| ())
+        })
+    });
+}
+
+#[test]
+fn the_question_about_names_stays_in_reach_of_the_keyboard() {
+    let app = Harness::start();
+    let session = open_a_note_that_will_ask_about_names(&app);
+    let tree = app.tree();
+    let transcript = tree
+        .all()
+        .into_iter()
+        .find(|node| node.label().starts_with("Transcript") && node.clickable());
+    app.press(transcript.unwrap().id);
+    retranscribe_until_it_asks_about_names(&app, &session);
     app.until("the question", |tree| {
         tree.try_find(Role::Button, "Keep original").map(|_| ())
     });
@@ -12408,4 +12427,35 @@ fn the_question_about_names_stays_in_reach_of_the_keyboard() {
     app.open(Route::Session(session));
     app.key_press("tab");
     assert_eq!(app.tree().focused().label(), "Keep original");
+}
+
+#[test]
+fn a_held_escape_only_answers_the_question_about_names() {
+    let app = Harness::start();
+    let session = open_a_note_that_will_ask_about_names(&app);
+    run_sql(
+        &app,
+        "CREATE TRIGGER refuse_title BEFORE UPDATE OF title ON sessions BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+    );
+    let title = |app: &Harness| {
+        let tree = app.tree();
+        let field = tree.find(Role::TextInput, "Session title");
+        (field.id, field.value().map(str::to_owned))
+    };
+    app.focus(title(&app).0);
+    app.set_value(title(&app).0, "Mine");
+    app.key_press("enter");
+    app.focus(title(&app).0);
+    retranscribe_until_it_asks_about_names(&app, &session);
+    app.until("the question", |tree| {
+        tree.try_find(Role::Button, "Keep original").map(|_| ())
+    });
+
+    app.key_down("escape", &[false, true, true]);
+    app.key_up("escape");
+    assert!(app.tree().try_find(Role::Button, "Keep original").is_none());
+    assert_eq!(title(&app).1.as_deref(), Some("Mine"));
+
+    app.key_press("escape");
+    assert_eq!(title(&app).1.as_deref(), Some("Names"));
 }

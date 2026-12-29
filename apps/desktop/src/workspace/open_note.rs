@@ -262,6 +262,7 @@ pub struct NoteView {
     folder_picker: Entity<FolderPicker>,
     folder_open: bool,
     home: home::HomeState,
+    names_escape: bool,
     unmatched_names: Option<unmatched_names::UnmatchedNamesDialog>,
     clock: Clock,
     day: Option<chrono::NaiveDate>,
@@ -950,6 +951,7 @@ impl NoteView {
             folder_picker,
             folder_open: false,
             home: Default::default(),
+            names_escape: false,
             unmatched_names: None,
             clock: Clock::default(),
             day: None,
@@ -4992,7 +4994,10 @@ impl Render for NoteView {
             .flex_col()
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 let modifiers = event.keystroke.modifiers;
-                let handled = if this.unmatched_names.is_some() {
+                this.names_escape &= event.is_held && event.keystroke.key == "escape";
+                let handled = if this.names_escape {
+                    true
+                } else if this.unmatched_names.is_some() {
                     false
                 } else if event.keystroke.key == "escape" && this.dismiss_live_transcript(cx) {
                     true

@@ -88,7 +88,10 @@ impl NoteView {
             return;
         };
         match event.keystroke.key.as_str() {
-            "escape" => self.keep_original_transcript(window, cx),
+            "escape" => {
+                self.names_escape = true;
+                self.keep_original_transcript(window, cx)
+            }
             "tab" => {
                 let next = if dialog.keep.is_focused(window)
                     || (event.keystroke.modifiers.shift && !dialog.replace.is_focused(window))
