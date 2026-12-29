@@ -4558,6 +4558,41 @@ fn multi_owner_read_only_locks_preserve_sibling_and_remotely_deleted_locks(
 }
 
 #[gpui::test]
+fn a_note_has_room_above_its_title_only_near_the_top(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("Agenda"); 80]);
+    let editor = fixture.editor.clone();
+    editor.update(cx, |editor, _| {
+        editor.set_first_block(|block, _, _| {
+            div()
+                .debug_selector(|| "note-top".into())
+                .child(block)
+                .into_any_element()
+        })
+    });
+    let scrolled = |cx: &mut VisualTestContext, item_ix: usize, y: f32| {
+        editor.update(cx, |editor, cx| {
+            editor.list.scroll_to(gpui::ListOffset {
+                item_ix,
+                offset_in_item: px(y),
+            });
+            cx.notify();
+        });
+        frame(cx);
+        editor.read_with(cx, |editor, _| editor.list.viewport_bounds())
+    };
+    let far = scrolled(cx, 20, 0.);
+    for (y, room) in [(0., 10.), (4., 6.), (12., 0.)] {
+        let list = scrolled(cx, 0, y);
+        assert_eq!(list.top(), far.top() - px(room));
+        assert_eq!(list.bottom(), far.bottom());
+        assert_eq!(
+            cx.debug_bounds("note-top").unwrap().top(),
+            far.top() - px(y)
+        );
+    }
+}
+
+#[gpui::test]
 fn typing_projects_edited_and_new_blocks_synchronously_without_stale_frame_or_scroll_jump(
     cx: &mut TestAppContext,
 ) {

@@ -1204,6 +1204,10 @@ impl ApplicationView {
         );
     }
 
+    pub(crate) fn is_quitting(&self) -> bool {
+        self.closing
+    }
+
     pub(super) fn resume_writers(&mut self, cx: &mut Context<Self>) {
         self.writers_paused = false;
         self.activities_frozen = None;
@@ -2794,8 +2798,13 @@ impl ApplicationView {
                     toasts::dismiss("quit", cx);
                     crate::native_events::answer_quit_events(false);
                     let (error, _) = crate::i18n::service_error(&error, cx);
-                    this.status(
-                        crate::i18n::tf_resolved("Quit paused: {error}", &[("error", &error)], cx),
+                    let (message, locale) =
+                        crate::i18n::tf_resolved("Quit paused: {error}", &[("error", &error)], cx);
+                    toasts::show(
+                        toasts::Toast::error(message.clone())
+                            .id(message)
+                            .locale(locale)
+                            .announce_again(),
                         cx,
                     );
                 }
