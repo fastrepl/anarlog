@@ -8315,6 +8315,46 @@ mod tests {
     }
 
     #[gpui::test]
+    fn the_first_quit_works_after_an_empty_note_was_not_stored(cx: &mut gpui::TestAppContext) {
+        use crate::workspace::navigation::Route;
+
+        let fixture = open_app_with_detached_note(cx);
+        wait_until(cx, |cx| {
+            cx.read(|cx| fixture.app_entity.read(cx).pins_revision.is_some())
+        });
+        move_to(&fixture, Route::Home, cx);
+        wait_until(cx, |cx| shown(&fixture, cx).0 == Route::Home);
+        for table in ["sessions", "app_settings"] {
+            run_sql(
+                &fixture.runtime,
+                format!(
+                    "CREATE TRIGGER refuse_{table} BEFORE INSERT ON {table}
+                     BEGIN SELECT RAISE(ABORT, 'database is locked'); END"
+                ),
+            );
+        }
+        let release = hold_queue(&fixture.runtime);
+        cx.update(|cx| {
+            fixture.app_entity.update(cx, |app, cx| {
+                app.workspace.update(cx, |workspace, cx| {
+                    workspace.create_note(false, None, "".into(), cx)
+                })
+            })
+        });
+        wait_until(cx, |cx| matches!(shown(&fixture, cx).0, Route::Session(_)));
+        release();
+        wait_until(cx, |cx| {
+            shown(&fixture, cx).0 == Route::Home
+                && !cx.read(|cx| fixture.app_entity.read(cx).pins_saving)
+        });
+        for table in ["sessions", "app_settings"] {
+            run_sql(&fixture.runtime, format!("DROP TRIGGER refuse_{table}"));
+        }
+        assert!(quit_outcome(&fixture, cx));
+        close(fixture, cx);
+    }
+
+    #[gpui::test]
     fn text_typed_while_a_new_note_cannot_be_stored_saves_once_it_is(
         cx: &mut gpui::TestAppContext,
     ) {
