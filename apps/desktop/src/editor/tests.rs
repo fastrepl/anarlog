@@ -2326,6 +2326,75 @@ fn shortcuts_typed_near_inline_code_keep_the_code() {
 }
 
 #[test]
+fn replacements_typed_beside_inline_code_stay_out_of_it() {
+    let code = |text: &str| json!({"type":"text","text":text,"marks":[{"type":"code"}]});
+    let plain = |text: &str| json!({"type":"text","text":text});
+    let link = json!({"type":"text","text":"-링크","marks":[
+        {"type":"link","attrs":{"href":"https://example.invalid/a","target":null}}
+    ]});
+    for (label, before, key, after) in [
+        ("한글", "-", ">", "→"),
+        ("e\u{301}😀", "-", "-", "—"),
+        ("a", "..", ".", "…"),
+        ("a ", "(c", ")", "©"),
+        ("a (", "1/2", " ", "½ "),
+    ] {
+        let content = json!([code(label), plain(before), link]);
+        let mut editor =
+            fixture(json!({"type":"doc","content":[{"type":"paragraph","content":content}]}));
+        let caret = 1 + format!("{label}{before}").encode_utf16().count();
+        editor.select(Selection::caret(caret));
+        editor.type_text(caret..caret, key).unwrap();
+        editor.type_text(editor.selection.range(), "x").unwrap();
+        assert_eq!(
+            editor.document.root.value()["content"][0]["content"],
+            json!([code(label), plain(&format!("{after}x")), link])
+        );
+        editor.undo().unwrap();
+        editor.undo().unwrap();
+        assert_eq!(
+            editor.document.root.value()["content"][0]["content"],
+            content
+        );
+    }
+}
+
+#[test]
+fn backspace_after_a_smart_quote_keeps_the_typed_quote_out_of_inline_code() {
+    let link = json!({"type":"text","text":"링크","marks":[
+        {"type":"link","attrs":{"href":"https://example.invalid/a","target":null}}
+    ]});
+    for quote in ["\"", "'"] {
+        for typed_as_backticks in [false, true] {
+            let mut editor = fixture(json!({"type":"doc","content":[
+                {"type":"paragraph","content":[link]}
+            ]}));
+            editor.select(Selection::caret(1));
+            if typed_as_backticks {
+                for key in ["`", "한", "`"] {
+                    editor.type_text(editor.selection.range(), key).unwrap();
+                }
+            } else {
+                editor.toggle_mark("code").unwrap();
+                editor.type_text(1..1, "한").unwrap();
+                editor.toggle_mark("code").unwrap();
+            }
+            editor.type_text(2..2, quote).unwrap();
+            editor.backspace_smart(true).unwrap();
+            editor.type_text(editor.selection.range(), "x").unwrap();
+            assert_eq!(
+                editor.document.root.value()["content"][0]["content"],
+                json!([
+                    {"type":"text","text":"한","marks":[{"type":"code"}]},
+                    {"type":"text","text":format!("{quote}x")},
+                    link
+                ])
+            );
+        }
+    }
+}
+
+#[test]
 fn select_all_navigation_and_partial_copy_normalize_structural_endpoints() {
     let mut editor = fixture(json!({"type":"doc","content":[
         {"type":"paragraph","content":[{"type":"text","text":"alpha"}]},

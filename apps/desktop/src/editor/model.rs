@@ -65,6 +65,7 @@ struct InputRuleUndo {
     before: Checkpoint,
     trigger_range: Range<usize>,
     trigger_text: String,
+    stored_marks: Option<Vec<Value>>,
     revision: u64,
 }
 
@@ -501,12 +502,14 @@ impl EditorModel {
             return false;
         }
         let before = self.checkpoint();
+        let stored_marks = self.stored_marks.clone();
         let applied = matches!(self.try_input_rule(range.clone(), text), Some(Ok(())));
         if applied {
             self.last_input_rule = Some(InputRuleUndo {
                 before,
                 trigger_range: range.clone(),
                 trigger_text: text.to_owned(),
+                stored_marks,
                 revision: self.revision,
             });
         }
@@ -526,7 +529,11 @@ impl EditorModel {
             model.document.root = rule.before.root;
             model.selection = rule.before.selection;
             model.stored_marks = None;
+            if model.joins_code(rule.trigger_range.start)? {
+                model.stored_marks = rule.stored_marks;
+            }
             model.replace(rule.trigger_range, &rule.trigger_text)?;
+            model.stored_marks = None;
             model.record(before, 4096);
             Ok(())
         })?;
@@ -929,7 +936,9 @@ impl EditorModel {
             if candidate.ends_with(pat) {
                 let remove_before = pat.encode_utf16().count().saturating_sub(trigger_units);
                 if unlinked_units >= remove_before {
-                    return Some(self.replace(range.start - remove_before..range.end, replacement));
+                    return Some(
+                        self.replace_shortcut(range.start - remove_before..range.end, replacement),
+                    );
                 }
             }
         }
@@ -939,7 +948,7 @@ impl EditorModel {
             && tail.ends_with('-')
             && tail.chars().rev().nth(1).is_some_and(|c| c != '-')
         {
-            return Some(self.replace(range.start - 1..range.end, "—"));
+            return Some(self.replace_shortcut(range.start - 1..range.end, "—"));
         }
 
         if text == ")" {
@@ -959,9 +968,10 @@ impl EditorModel {
                         let remove_before =
                             pat.encode_utf16().count().saturating_sub(trigger_units);
                         if unlinked_units >= remove_before {
-                            return Some(
-                                self.replace(range.start - remove_before..range.end, replacement),
-                            );
+                            return Some(self.replace_shortcut(
+                                range.start - remove_before..range.end,
+                                replacement,
+                            ));
                         }
                     }
                 }
@@ -1008,7 +1018,7 @@ impl EditorModel {
                             let mut out = String::from(replacement);
                             out.push_str(text);
                             return Some(
-                                self.replace(range.start - remove_before..range.end, &out),
+                                self.replace_shortcut(range.start - remove_before..range.end, &out),
                             );
                         }
                     }
@@ -1017,7 +1027,7 @@ impl EditorModel {
         }
 
         if text == "." && unlinked_units >= 2 && tail.ends_with("..") {
-            return Some(self.replace(range.start - 2..range.end, "…"));
+            return Some(self.replace_shortcut(range.start - 2..range.end, "…"));
         }
 
         if matches!(text, "\"" | "'") {
@@ -1335,6 +1345,28 @@ impl EditorModel {
         }
         self.record(before, fragment.original.len() + range.len() * 4 + 8192);
         Ok(())
+    }
+
+    fn replace_shortcut(&mut self, range: Range<usize>, replacement: &str) -> EditResult<()> {
+        if !self.joins_code(range.start)? {
+            return self.replace(range, replacement);
+        }
+        self.stored_marks = Some(self.insertion_marks(range.end)?);
+        let result = self.replace(range, replacement);
+        self.stored_marks = None;
+        result
+    }
+
+    fn joins_code(&self, position: usize) -> EditResult<bool> {
+        let marks = self.insertion_marks(position)?;
+        Ok(marks.iter().any(|mark| mark["type"] == "code"))
+    }
+
+    fn insertion_marks(&self, position: usize) -> EditResult<Vec<Value>> {
+        let resolved = self.document.resolve(position)?;
+        let fields = self.insertion_fields(&resolved.node, resolved.offset);
+        let marks = fields.get("marks").and_then(Value::as_array);
+        Ok(marks.cloned().unwrap_or_default())
     }
 
     fn insertion_fields(&self, block: &NodeRef, offset: usize) -> Arc<Map<String, Value>> {
