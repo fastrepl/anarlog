@@ -116,7 +116,9 @@ fn error_code(error: &ServiceError) -> &'static str {
         ServiceError::Cancelled => "cancelled",
         ServiceError::Conflict => "conflict",
         ServiceError::Unsupported(_) => "unsupported",
-        ServiceError::Failed(message) => error_code_text(message),
+        ServiceError::Failed(message) | ServiceError::NotStarted(message) => {
+            error_code_text(message)
+        }
     }
 }
 
