@@ -381,6 +381,22 @@ impl EditorPane {
             return;
         }
 
+        if raw_key == "enter"
+            && modifiers.secondary(cx)
+            && !modifiers.shift
+            && !modifiers.alt
+            && let Some(model) = &mut self.model
+            && let Some(task) = model.task_at_caret()
+        {
+            if !event.is_held {
+                let before = model.revision;
+                let result = model.toggle_task(task);
+                self.edited(before, result, cx);
+            }
+            cx.stop_propagation();
+            return;
+        }
+
         let supports_underline = self.supports_mark("underline");
         let Some(model) = &mut self.model else {
             return;
