@@ -352,6 +352,16 @@ fn edit_in_place(
         .map(|(a, _)| a.len_utf8())
         .sum();
     let document: Value = serde_json::from_str(body).ok()?;
+    let markup = |text: &str| {
+        text.chars()
+            .filter(|c| "*_`[]()".contains(*c))
+            .collect::<String>()
+    };
+    if markup(old) != markup(new)
+        && anlg_tiptap::md_to_tiptap_json(current).as_ref() == Ok(&document)
+    {
+        return None;
+    }
     let widen: [fn(char) -> bool; 3] = [|_| true, word_char, |c| !c.is_whitespace()];
     widen.into_iter().find_map(|widen| {
         let start = old[..shared].trim_end_matches(widen).len();
@@ -1420,6 +1430,33 @@ mod tests {
         };
         assert!(edit("12k").is_some());
         assert!(edit("**12k**").is_none());
+    }
+
+    #[tokio::test]
+    async fn completed_formatting_is_applied_only_when_nothing_else_is_lost() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("formatting.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        sql(&runtime, "INSERT INTO sessions (id) VALUES ('open')").await;
+        sql(&runtime, r#"INSERT INTO session_documents (id, session_id, kind, body) VALUES ('summary', 'open', 'summary', '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"*10k"}]}]}')"#).await;
+        assert_eq!(correct(&runtime, "*10k", "*12k*").await, 1);
+        assert_eq!(
+            serde_json::from_str::<Value>(&summary(&runtime).await.1).unwrap(),
+            json!({"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "12k", "marks": [{"type": "italic"}]}]}]})
+        );
+        sql(&runtime, r#"UPDATE session_documents SET body = '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"*10k"}]},{"type":"fileAttachment","attrs":{"name":"agenda.pdf","attachmentId":"file"}}]}' WHERE id = 'summary'"#).await;
+        assert_eq!(correct(&runtime, "*10k", "*12k*").await, 1);
+        assert_eq!(
+            serde_json::from_str::<Value>(&summary(&runtime).await.1).unwrap(),
+            json!({"type": "doc", "content": [
+                {"type": "paragraph", "content": [{"type": "text", "text": "*12k*"}]},
+                {"type": "fileAttachment", "attrs": {"name": "agenda.pdf", "attachmentId": "file"}},
+            ]})
+        );
+        runtime.shutdown().await.unwrap();
     }
 
     #[test]
