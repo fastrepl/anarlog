@@ -5466,31 +5466,41 @@ fn a_press_on_retry_or_merge_under_the_format_bar_saves_the_note_and_leaves_the_
                 .map(|mark| mark.label().to_owned())
                 .collect::<Vec<_>>()
         };
+        let under_a_mark = |vertically: bool| {
+            let tree = app.tree();
+            let button = tree.find(Role::Button, target);
+            let at = center(button.raw().bounds().unwrap());
+            let (x, y) = (f64::from(f32::from(at.x)), f64::from(f32::from(at.y)));
+            tree.find(Role::Toolbar, "Format selection")
+                .items(Role::Button)
+                .iter()
+                .any(|mark| {
+                    let mark = mark.raw().bounds().unwrap();
+                    mark.x0 + 2. < x
+                        && x < mark.x1 - 2.
+                        && (!vertically || (mark.y0 < y && y < mark.y1))
+                })
+                .then_some((button.id, at))
+        };
         let covered = || {
-            app.keys(&["secondary-a", "left", "shift-end"]);
+            app.keys(&["secondary-a", "left"]);
+            (0..14)
+                .find_map(|_| {
+                    app.keys(&["shift-right"]);
+                    under_a_mark(false)
+                })
+                .expect("the button level with a formatting button");
             (0..20)
                 .find_map(|_| {
                     app.wheel(gpui::point(gpui::px(450.), gpui::px(300.)), -6.);
-                    let tree = app.tree();
-                    let button = tree.find(Role::Button, target);
-                    let at = center(button.raw().bounds().unwrap());
-                    let point =
-                        gpui::accesskit::Point::new(f32::from(at.x).into(), f32::from(at.y).into());
-                    tree.find(Role::Toolbar, "Format selection")
-                        .items(Role::Button)
-                        .iter()
-                        .any(|mark| {
-                            let mark = mark.raw().bounds().unwrap();
-                            mark.contains(point) && mark.x0 + 2. < point.x && point.x < mark.x1 - 2.
-                        })
-                        .then_some((button.id, at))
+                    under_a_mark(true)
                 })
                 .expect("the button behind a formatting button")
         };
 
         app.click(covered().1);
-        assert_eq!(marked(), ["Underline"]);
-        app.keys(&["secondary-u"]);
+        assert_eq!(marked().len(), 1);
+        app.keys(&["secondary-z"]);
         let (button, _) = covered();
         assert_eq!(marked(), Vec::<String>::new());
         run_sql(&app, "DROP TRIGGER fail_text;");
