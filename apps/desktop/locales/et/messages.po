@@ -3573,6 +3573,14 @@ msgstr "Ikoone ei leitud"
 msgid "No imports yet."
 msgstr "Imporditud pole veel midagi."
 
+#: src/product/local/imports_view.rs
+msgid "{file} is too large to open as a note, so it wasn't imported. Split it into smaller files, then import again."
+msgstr "Fail {file} on märkmena avamiseks liiga suur, seega seda ei imporditud. Jagage see väiksemateks failideks ja importige uuesti."
+
+#: src/i18n.rs
+msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
+msgstr "Fail {file} on märkmena avamiseks liiga suur, seega ei imporditud midagi. Jagage see väiksemateks failideks ja importige uuesti."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Sobivat kontakti ei leitud: {providers}."
@@ -7523,6 +7531,10 @@ msgstr "Sellel märkmel pole selles seadmes kausta."
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Teie kirjutatu pole veel salvestatud. Kopeerige see enne Anarlogi sulgemist."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Teie kirjutatu pole veel salvestatud. Kopeerige see ja kleepige mujale enne Anarlogi sulgemist."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Midagi läks valesti. Sulgege need üksikasjad, avage need uuesti ja proovige siis uuesti."
@@ -8510,6 +8522,10 @@ msgstr "Pildi laius peab olema arv"
 #: src/chat/composer.rs
 msgid "Images must be 8 MB or smaller."
 msgstr "Pildid võivad olla kuni 8 MB."
+
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Failid võivad olla kuni 32 MB."
 
 #: src/product/local/data.rs
 #: src/product/local/imports.rs

@@ -3573,6 +3573,14 @@ msgstr "ხატულები ვერ მოიძებნა"
 msgid "No imports yet."
 msgstr "იმპორტი ჯერ არ ყოფილა."
 
+#: src/product/local/imports_view.rs
+msgid "{file} is too large to open as a note, so it wasn't imported. Split it into smaller files, then import again."
+msgstr "ფაილი {file} ძალიან დიდია ჩანიშვნად გასახსნელად, ამიტომ მისი იმპორტი არ მოხდა. დაყავით ის უფრო პატარა ფაილებად და იმპორტი გაიმეორეთ."
+
+#: src/i18n.rs
+msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
+msgstr "ფაილი {file} ძალიან დიდია ჩანიშვნად გასახსნელად, ამიტომ არაფრის იმპორტი არ მოხდა. დაყავით ის უფრო პატარა ფაილებად და იმპორტი გაიმეორეთ."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "შესაბამისი კონტაქტი ვერ მოიძებნა: {providers}."
@@ -7618,6 +7626,10 @@ msgstr "ამ ჩანიშვნას ამ მოწყობილობ
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "თქვენი აკრეფილი ტექსტი ჯერ არ შენახულა. დააკოპირეთ, სანამ Anarlog-ს დახურავთ."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "თქვენი აკრეფილი ტექსტი ჯერ არ შენახულა. დააკოპირეთ და სხვაგან ჩასვით, სანამ Anarlog-ს დახურავთ."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "რაღაც შეცდომა მოხდა. დახურეთ და ხელახლა გახსენით ეს დეტალები, შემდეგ კი სცადეთ ხელახლა."
@@ -8619,6 +8631,10 @@ msgstr "სურათის სიგანე რიცხვი უნდა
 
 msgid "Images must be 8 MB or smaller."
 msgstr "სურათები 8 მბ ან ნაკლები უნდა იყოს."
+
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "ფაილები 32 მბ ან ნაკლები უნდა იყოს."
 
 #: src/product/local/data.rs
 #: src/product/local/imports.rs

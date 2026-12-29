@@ -3581,6 +3581,14 @@ msgstr "Nu s-a găsit nicio pictogramă"
 msgid "No imports yet."
 msgstr "Niciun import încă."
 
+#: src/product/local/imports_view.rs
+msgid "{file} is too large to open as a note, so it wasn't imported. Split it into smaller files, then import again."
+msgstr "Fișierul {file} este prea mare pentru a fi deschis ca notă, așa că nu a fost importat. Împărțiți-l în fișiere mai mici, apoi importați din nou."
+
+#: src/i18n.rs
+msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
+msgstr "Fișierul {file} este prea mare pentru a fi deschis ca notă, așa că nu s-a importat nimic. Împărțiți-l în fișiere mai mici, apoi importați din nou."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Niciun contact potrivit găsit în {providers}."
@@ -9258,6 +9266,10 @@ msgstr "Această notă nu are dosar pe acest dispozitiv."
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Ce ați scris nu este salvat încă. Copiați textul înainte de a închide Anarlog."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Ce ați scris nu este salvat încă. Copiați textul și lipiți-l în altă parte înainte de a închide Anarlog."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Ceva nu a funcționat. Închideți și redeschideți aceste detalii, apoi încercați din nou."
@@ -9363,6 +9375,10 @@ msgstr "Ignorați {app}?"
 
 msgid "Images must be 8 MB or smaller."
 msgstr "Imaginile trebuie să aibă cel mult 8 MB."
+
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Fișierele trebuie să aibă cel mult 32 MB."
 
 msgid "Integration refreshed."
 msgstr "Integrare reîmprospătată."

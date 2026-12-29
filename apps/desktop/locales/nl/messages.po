@@ -3601,6 +3601,14 @@ msgstr "Geen pictogrammen gevonden"
 msgid "No imports yet."
 msgstr "Nog niets geïmporteerd."
 
+#: src/product/local/imports_view.rs
+msgid "{file} is too large to open as a note, so it wasn't imported. Split it into smaller files, then import again."
+msgstr "Het bestand {file} is te groot om als notitie te openen, dus het is niet geïmporteerd. Splits het op in kleinere bestanden en importeer opnieuw."
+
+#: src/i18n.rs
+msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
+msgstr "Het bestand {file} is te groot om als notitie te openen, dus er is niets geïmporteerd. Splits het op in kleinere bestanden en importeer opnieuw."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Geen overeenkomend contact gevonden in {providers}."
@@ -9268,6 +9276,10 @@ msgstr "Deze notitie heeft geen map op dit apparaat."
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Wat je hebt getypt, is nog niet opgeslagen. Kopieer het voordat je Anarlog sluit."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Wat je hebt getypt, is nog niet opgeslagen. Kopieer het en plak het ergens anders voordat je Anarlog sluit."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Er is iets misgegaan. Sluit deze details, open ze weer en probeer het dan opnieuw."
@@ -9400,6 +9412,10 @@ msgstr "{app} negeren?"
 #: src/chat/composer.rs
 msgid "Images must be 8 MB or smaller."
 msgstr "Afbeeldingen mogen maximaal 8 MB groot zijn."
+
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Bestanden mogen maximaal 32 MB groot zijn."
 
 #: src/application.rs
 msgid "Integration refreshed."

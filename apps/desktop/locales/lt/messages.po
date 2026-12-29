@@ -3581,6 +3581,14 @@ msgstr "Piktogramų nerasta"
 msgid "No imports yet."
 msgstr "Dar nieko neimportuota."
 
+#: src/product/local/imports_view.rs
+msgid "{file} is too large to open as a note, so it wasn't imported. Split it into smaller files, then import again."
+msgstr "Failas {file} yra per didelis, kad jį būtų galima atidaryti kaip užrašą, todėl jis nebuvo importuotas. Padalykite jį į mažesnius failus ir importuokite dar kartą."
+
+#: src/i18n.rs
+msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
+msgstr "Failas {file} yra per didelis, kad jį būtų galima atidaryti kaip užrašą, todėl niekas nebuvo importuota. Padalykite jį į mažesnius failus ir importuokite dar kartą."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Atitinkančio kontakto nerasta: {providers}."
@@ -9290,6 +9298,10 @@ msgstr "Šis užrašas šiame įrenginyje neturi aplanko."
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Tai, ką įvedėte, dar neišsaugota. Nukopijuokite tai prieš uždarydami „Anarlog“."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Tai, ką įvedėte, dar neišsaugota. Nukopijuokite tai ir įklijuokite kitur prieš uždarydami „Anarlog“."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Įvyko klaida. Uždarykite šią informaciją, atidarykite ją iš naujo ir bandykite dar kartą."
@@ -9395,6 +9407,10 @@ msgstr "Nepaisyti „{app}“?"
 
 msgid "Images must be 8 MB or smaller."
 msgstr "Vaizdai turi būti ne didesni kaip 8 MB."
+
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Failai turi būti ne didesni kaip 32 MB."
 
 msgid "Integration refreshed."
 msgstr "Integracija atnaujinta."

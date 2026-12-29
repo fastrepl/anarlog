@@ -3359,6 +3359,14 @@ msgstr "Non se atoparon iconas"
 msgid "No imports yet."
 msgstr "Aínda non hai importacións."
 
+#: src/product/local/imports_view.rs
+msgid "{file} is too large to open as a note, so it wasn't imported. Split it into smaller files, then import again."
+msgstr "O ficheiro {file} é demasiado grande para abrilo como nota, así que non se importou. Divídeo en ficheiros máis pequenos e volve importar."
+
+#: src/i18n.rs
+msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
+msgstr "O ficheiro {file} é demasiado grande para abrilo como nota, así que non se importou nada. Divídeo en ficheiros máis pequenos e volve importar."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Non se atopou ningún contacto coincidente en {providers}."
@@ -6119,6 +6127,10 @@ msgstr "Esta nota non ten cartafol neste dispositivo."
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "O que escribiches aínda non se gardou. Cópiao antes de pechar Anarlog."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "O que escribiches aínda non se gardou. Cópiao e pégao noutro lugar antes de pechar Anarlog."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Algo saíu mal. Pecha estes detalles, ábreos de novo e volve tentalo."
@@ -6224,6 +6236,10 @@ msgstr "Queres ignorar {app}?"
 
 msgid "Images must be 8 MB or smaller."
 msgstr "As imaxes non poden superar os 8 MB."
+
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Os ficheiros non poden superar os 32 MB."
 
 msgid "Integration refreshed."
 msgstr "Actualizouse a integración."

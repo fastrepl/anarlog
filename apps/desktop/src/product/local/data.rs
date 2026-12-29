@@ -1,4 +1,8 @@
-use std::{io::Read, path::PathBuf, sync::Arc};
+use std::{
+    io::Read,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use anlg_db_execute::TransactionStatement;
 use desktop_runtime::{
@@ -210,7 +214,14 @@ pub async fn import_files(
                         .file_stem()
                         .and_then(|v| v.to_str())
                         .unwrap_or("Imported meeting");
-                    meetings.extend(parse_cancellable(&extension, title, &content, &cancel)?);
+                    let parsed = parse_cancellable(&extension, title, &content, &cancel)?;
+                    if markdown_too_large(&extension, &parsed) {
+                        return Err(failure(crate::i18n::source_message(
+                            crate::i18n::IMPORT_STOPPED_BY_LARGE_NOTE,
+                            &[("file", &file_name(&path))],
+                        )));
+                    }
+                    meetings.extend(parsed);
                 }
                 if cancel.is_cancelled() {
                     return Err(ServiceError::Cancelled);
@@ -796,6 +807,22 @@ async fn insert_row(
         &format!("INSERT INTO {table} ({names}) VALUES ({placeholders})"),
         row.values().cloned().collect(),
     ))
+}
+
+pub fn markdown_too_large(extension: &str, meetings: &[CanonicalMeeting]) -> bool {
+    matches!(extension, "md" | "markdown")
+        && meetings
+            .iter()
+            .flat_map(|meeting| &meeting.documents)
+            .filter_map(|document| document["body"].as_str())
+            .any(crate::editor::document::too_large)
+}
+
+pub fn file_name(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy()
+        .into_owned()
 }
 
 pub fn parse(extension: &str, title: &str, content: &str) -> Result<Vec<CanonicalMeeting>> {

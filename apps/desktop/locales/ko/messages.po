@@ -3611,6 +3611,14 @@ msgstr "아이콘을 찾을 수 없음"
 msgid "No imports yet."
 msgstr "아직 가져온 항목이 없어요."
 
+#: src/product/local/imports_view.rs
+msgid "{file} is too large to open as a note, so it wasn't imported. Split it into smaller files, then import again."
+msgstr "{file} 파일은 노트로 열기에 너무 커서 가져오지 않았어요. 더 작은 파일로 나눈 뒤 다시 가져와 주세요."
+
+#: src/i18n.rs
+msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
+msgstr "{file} 파일은 노트로 열기에 너무 커서 아무것도 가져오지 않았어요. 더 작은 파일로 나눈 뒤 다시 가져와 주세요."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "{providers}에서 일치하는 연락처를 찾지 못했어요."
@@ -7584,6 +7592,10 @@ msgstr "이 기기에는 이 노트의 폴더가 없어요."
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "입력한 내용이 아직 저장되지 않았어요. Anarlog를 닫기 전에 복사해 두세요."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "입력한 내용이 아직 저장되지 않았어요. Anarlog를 닫기 전에 복사해서 다른 곳에 붙여넣으세요."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "문제가 발생했어요. 이 세부 정보를 닫았다가 다시 연 후 다시 시도하세요."
@@ -8560,6 +8572,10 @@ msgstr "이미지 너비는 숫자여야 해요"
 #: src/chat/composer.rs
 msgid "Images must be 8 MB or smaller."
 msgstr "이미지는 8MB 이하여야 해요."
+
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "파일은 32MB 이하여야 해요."
 
 #: src/product/local/data.rs
 #: src/product/local/imports.rs

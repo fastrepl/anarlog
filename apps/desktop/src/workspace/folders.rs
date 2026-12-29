@@ -20,6 +20,10 @@ use crate::meeting::capture::CaptureService;
 pub const MAX_FOLDER_PATH_LENGTH: usize = 200;
 pub const MAX_FOLDER_SEGMENT_LENGTH: usize = 80;
 
+pub const NAME_TAKEN: &str = "A folder with this name already exists.";
+pub const RECORDING: &str = "A recording is in progress";
+pub const FILE_TOO_LARGE: &str = "Files must be 32 MB or smaller.";
+
 pub fn normalize_stored_folder_path(path: &str) -> Option<String> {
     normalize_folder_path(path).ok()
 }
@@ -77,6 +81,25 @@ pub fn materials(runtime: &RuntimeHandle, folder: Arc<str>) -> Result<Reply<Vec<
     })
 }
 
+pub fn live_materials(runtime: &RuntimeHandle, ids: Vec<Arc<str>>) -> Result<Reply<Vec<Arc<str>>>> {
+    runtime.read(CancellationToken::new(), move |services| async move {
+        let rows = services
+            .executor
+            .execute(
+                "SELECT id FROM folder_attachments
+                 WHERE deleted_at IS NULL AND id IN (SELECT value FROM json_each(?))"
+                    .into(),
+                vec![json!(json!(ids).to_string())],
+            )
+            .await
+            .map_err(failure)?;
+        Ok(rows
+            .iter()
+            .filter_map(|row| row["id"].as_str().map(Arc::from))
+            .collect())
+    })
+}
+
 pub fn material_command(
     runtime: &RuntimeHandle,
     folder: Arc<str>,
@@ -92,7 +115,7 @@ pub fn material_command(
                 let name=path.file_name().and_then(|name| name.to_str()).ok_or_else(|| failure("Invalid material filename"))?;
                 let mut bytes=Vec::new();
                 std::fs::File::open(&path).map_err(failure)?.take(32*1024*1024+1).read_to_end(&mut bytes).map_err(failure)?;
-                if bytes.len()>32*1024*1024 {return Err(failure("Materials are limited to 32 MiB"));}
+                if bytes.len()>32*1024*1024 {return Err(failure(FILE_TOO_LARGE));}
                 let content_type=match path.extension().and_then(|ext| ext.to_str()) {Some("pdf")=>"application/pdf",Some("md")=>"text/markdown",Some("txt")=>"text/plain",_=>"application/octet-stream"};
                 let fs=filesystem(&services.vault);
                 let saved=fs.folder_attachment_save(&folder,&bytes,name).map_err(failure)?;
@@ -137,7 +160,7 @@ async fn rename_row(executor: &DbExecutor, vault: &Path, base: Value, path: &str
             .await
             .map_err(failure)?;
         if !collision.is_empty() {
-            return Err(failure("A folder with that name already exists"));
+            return Err(failure(NAME_TAKEN));
         }
         if let Some(old) = old {
             if is_in_folder(&path, old) {
@@ -149,6 +172,11 @@ async fn rename_row(executor: &DbExecutor, vault: &Path, base: Value, path: &str
                     if message == "folder_source_missing" =>
                 {
                     fs.create_folder(&path).map_err(failure)?
+                }
+                Err(anlg_fs_sync_core::Error::Path(message))
+                    if message == "folder_target_exists" =>
+                {
+                    return Err(failure(NAME_TAKEN));
                 }
                 Err(error) => return Err(failure(error)),
             }
@@ -349,6 +377,17 @@ pub const LIBRARY_SQL: &str = "SELECT id, path AS folder_path, icon_json FROM fo
         WHERE deleted_at IS NULL AND folder_path != ''
     LIMIT 5000";
 
+pub fn library(runtime: &RuntimeHandle) -> Result<Reply<Library>> {
+    runtime.read(CancellationToken::new(), |services| async move {
+        let rows = services
+            .executor
+            .execute(LIBRARY_SQL.into(), vec![])
+            .await
+            .map_err(failure)?;
+        Ok(decode_library(&rows))
+    })
+}
+
 pub const ALL_PATHS_SQL: &str = "SELECT path AS folder_path FROM folders
         WHERE deleted_at IS NULL AND path != ''
     UNION SELECT folder_path FROM sessions
@@ -364,6 +403,11 @@ pub struct Library {
 }
 
 impl Library {
+    pub fn path(&self, id: &Arc<str>) -> Option<Arc<str>> {
+        let (path, _) = self.ids.iter().find(|(_, other)| *other == id)?;
+        Some(path.clone())
+    }
+
     pub fn icon(&self, path: &str) -> super::resource_list::Glyph {
         self.icons
             .get(path)
@@ -586,17 +630,59 @@ pub fn outline(
     rows
 }
 
-fn insert_folder(path: &str, expected: Option<u64>) -> TransactionStatement {
+pub type Claims = std::collections::HashMap<Arc<str>, Arc<str>>;
+
+pub struct Target {
+    pub path: Arc<str>,
+    pub claim: Option<Arc<str>>,
+    pub claims: Claims,
+}
+
+impl From<Arc<str>> for Target {
+    fn from(path: Arc<str>) -> Self {
+        Self {
+            path,
+            claim: None,
+            claims: Claims::new(),
+        }
+    }
+}
+
+impl From<&str> for Target {
+    fn from(path: &str) -> Self {
+        Arc::<str>::from(path).into()
+    }
+}
+
+fn insert_folder(path: &str, id: Option<&str>, expected: Option<u64>) -> TransactionStatement {
+    let id = id.map_or_else(|| Uuid::new_v4().to_string(), str::to_owned);
     statement(
         format!(
             "INSERT INTO folders(id,path,created_at,updated_at) SELECT ?1,?2,{NOW},{NOW} WHERE NOT EXISTS(SELECT 1 FROM folders WHERE path=?2 AND deleted_at IS NULL)"
         ),
-        vec![json!(Uuid::new_v4().to_string()), json!(path)],
+        vec![json!(id), json!(path)],
         expected,
     )
 }
 
-async fn ensure(executor: &DbExecutor, path: &str) -> Result<Value> {
+async fn ensure(executor: &DbExecutor, folder: &Target) -> Result<Value> {
+    if let Some(claim) = &folder.claim {
+        let rows = executor
+            .execute(
+                "SELECT * FROM folders WHERE id=?".into(),
+                vec![json!(claim)],
+            )
+            .await
+            .map_err(failure)?;
+        if let Some(row) = rows.into_iter().next() {
+            return if row["deleted_at"].is_null() {
+                Ok(row)
+            } else {
+                Err(ServiceError::Conflict)
+            };
+        }
+    }
+    let path = &*folder.path;
     let mut statements = Vec::new();
     let mut ancestor = String::new();
     for segment in path.split('/') {
@@ -604,7 +690,11 @@ async fn ensure(executor: &DbExecutor, path: &str) -> Result<Value> {
             ancestor.push('/');
         }
         ancestor.push_str(segment);
-        statements.push(insert_folder(&ancestor, None));
+        let claim = match &folder.claim {
+            Some(claim) if ancestor == path => Some(claim),
+            _ => folder.claims.get(ancestor.as_str()),
+        };
+        statements.push(insert_folder(&ancestor, claim.map(|id| &**id), None));
     }
     transaction(executor, statements).await?;
     let rows = executor
@@ -614,7 +704,15 @@ async fn ensure(executor: &DbExecutor, path: &str) -> Result<Value> {
         )
         .await
         .map_err(failure)?;
-    rows.into_iter().next().ok_or(ServiceError::Conflict)
+    rows.into_iter()
+        .next()
+        .filter(|row| {
+            folder
+                .claim
+                .as_ref()
+                .is_none_or(|claim| row["id"] == **claim)
+        })
+        .ok_or(ServiceError::Conflict)
 }
 
 fn named(path: &str) -> Result<String> {
@@ -628,7 +726,7 @@ fn named(path: &str) -> Result<String> {
 pub fn create(runtime: &RuntimeHandle, path: Arc<str>) -> Result<Reply<Arc<str>>> {
     runtime.submit(move |services| async move {
         let path = named(&path)?;
-        ensure(&services.executor, &path).await?;
+        ensure(&services.executor, &path.as_str().into()).await?;
         filesystem(&services.vault)
             .create_folder(&path)
             .map_err(failure)?;
@@ -641,7 +739,7 @@ pub fn create_exact(runtime: &RuntimeHandle, path: Arc<str>) -> Result<Reply<Arc
         let path = validate_folder_path(&path)
             .filter(|path| !path.is_empty())
             .ok_or_else(|| failure("A folder name is required"))?;
-        ensure(&services.executor, &path).await?;
+        ensure(&services.executor, &path.as_str().into()).await?;
         filesystem(&services.vault)
             .create_folder(&path)
             .map_err(failure)?;
@@ -726,8 +824,11 @@ pub(super) fn create_root(
                 }
                 Err(error) => return Err(failure(error)),
             };
-            if let Err(error) =
-                transaction(&services.executor, vec![insert_folder(&path, Some(1))]).await
+            if let Err(error) = transaction(
+                &services.executor,
+                vec![insert_folder(&path, None, Some(1))],
+            )
+            .await
             {
                 if created {
                     crate::log_err!(std::fs::remove_dir(dir));
@@ -744,7 +845,6 @@ async fn refuse_recording(
     executor: &DbExecutor,
     path: &str,
     capture: Option<&CaptureService>,
-    message: &str,
 ) -> Result<()> {
     let Some(capture) = capture else {
         return Ok(());
@@ -761,27 +861,33 @@ async fn refuse_recording(
             && capture.is_active(&SessionId(row["id"].as_str().unwrap_or("").into()))
     });
     if recording {
-        return Err(failure(message));
+        return Err(failure(RECORDING));
     }
     Ok(())
 }
 
+async fn unrecorded(
+    executor: &DbExecutor,
+    folder: &Target,
+    capture: Option<&CaptureService>,
+) -> Result<Value> {
+    refuse_recording(executor, &folder.path, capture).await?;
+    let row = ensure(executor, folder).await?;
+    if let Some(path) = row["path"].as_str().filter(|path| *path != &*folder.path) {
+        refuse_recording(executor, path, capture).await?;
+    }
+    Ok(row)
+}
+
 pub fn rename(
     runtime: &RuntimeHandle,
-    old: Arc<str>,
+    old: Target,
     new: Arc<str>,
     capture: Option<CaptureService>,
 ) -> Result<Reply<Arc<str>>> {
     runtime.submit(move |services| async move {
         let new = named(&new)?;
-        refuse_recording(
-            &services.executor,
-            &old,
-            capture.as_ref(),
-            "Stop the recording and wait for it to finish saving before renaming this folder.",
-        )
-        .await?;
-        let base = ensure(&services.executor, &old).await?;
+        let base = unrecorded(&services.executor, &old, capture.as_ref()).await?;
         rename_row(&services.executor, &services.vault, base, &new).await?;
         Ok(new.into())
     })
@@ -789,18 +895,11 @@ pub fn rename(
 
 pub fn delete(
     runtime: &RuntimeHandle,
-    path: Arc<str>,
+    folder: Target,
     capture: Option<CaptureService>,
 ) -> Result<Reply<()>> {
     runtime.submit(move |services| async move {
-        refuse_recording(
-            &services.executor,
-            &path,
-            capture.as_ref(),
-            "Stop the recording and wait for it to finish saving before deleting this folder.",
-        )
-        .await?;
-        let base = ensure(&services.executor, &path).await?;
+        let base = unrecorded(&services.executor, &folder, capture.as_ref()).await?;
         remove(&services.executor, &services.vault, base).await?;
         Ok(())
     })
@@ -811,14 +910,14 @@ pub enum Update {
     Icon(super::resource_list::Glyph),
 }
 
-pub fn update(runtime: &RuntimeHandle, path: Arc<str>, update: Update) -> Result<Reply<()>> {
+pub fn update(runtime: &RuntimeHandle, folder: Target, update: Update) -> Result<Reply<()>> {
     runtime.submit(move |services| async move {
-        ensure(&services.executor, &path).await?;
+        let row = ensure(&services.executor, &folder).await?;
         let (column, value) = match update {
             Update::Instructions(text) => ("instructions", text.to_string()),
             Update::Icon(icon) => ("icon_json", icon.to_json()),
         };
-        transaction(&services.executor, vec![statement(format!("UPDATE folders SET {column}=?,updated_at={NOW} WHERE path=? AND deleted_at IS NULL"),vec![json!(value),json!(path)],Some(1))]).await
+        transaction(&services.executor, vec![statement(format!("UPDATE folders SET {column}=?,updated_at={NOW} WHERE id=? AND deleted_at IS NULL"),vec![json!(value),row["id"].clone()],Some(1))]).await
     })
 }
 
@@ -840,22 +939,37 @@ pub fn save_instructions(
     })
 }
 
+pub struct StoredContext {
+    pub id: Option<Arc<str>>,
+    pub text: Arc<str>,
+}
+
+async fn stored_context(executor: &DbExecutor, path: &str) -> Result<StoredContext> {
+    let rows = executor
+        .execute(
+            "SELECT id,instructions FROM folders WHERE path=? AND deleted_at IS NULL LIMIT 1"
+                .into(),
+            vec![json!(path)],
+        )
+        .await
+        .map_err(failure)?;
+    let column = |name: &str| rows.first().and_then(|row| row[name].as_str());
+    Ok(StoredContext {
+        id: column("id").map(Arc::from),
+        text: column("instructions").unwrap_or_default().into(),
+    })
+}
+
+pub fn context(runtime: &RuntimeHandle, path: Arc<str>) -> Result<Reply<StoredContext>> {
+    runtime.read(CancellationToken::new(), move |services| async move {
+        stored_context(&services.executor, &path).await
+    })
+}
+
+#[cfg(test)]
 pub fn instructions(runtime: &RuntimeHandle, path: Arc<str>) -> Result<Reply<Arc<str>>> {
     runtime.read(CancellationToken::new(), move |services| async move {
-        let rows = services
-            .executor
-            .execute(
-                "SELECT instructions FROM folders WHERE path=? AND deleted_at IS NULL LIMIT 1"
-                    .into(),
-                vec![json!(path)],
-            )
-            .await
-            .map_err(failure)?;
-        Ok(rows
-            .first()
-            .and_then(|row| row["instructions"].as_str())
-            .unwrap_or_default()
-            .into())
+        Ok(stored_context(&services.executor, &path).await?.text)
     })
 }
 

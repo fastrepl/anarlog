@@ -2,9 +2,10 @@ use std::{pin::pin, time::Duration};
 
 use desktop_runtime::ServiceError;
 use futures::future::{Either, select};
-use gpui::{App, Context};
+use gpui::{App, Context, Subscription};
 
 use super::{ApplicationView, toasts};
+use crate::i18n::{self, LocaleState, LocalizedText};
 use crate::product::cloud::{
     CloudServices, RefreshErrorKind, auth::SecureAuthProvider, classify_refresh_error,
 };
@@ -141,10 +142,15 @@ pub(crate) fn should_publish_account(
     }
 }
 
-fn show_session_expired(cloud: CloudServices, cx: &mut App) {
-    let message =
-        crate::i18n::t_resolved("Your session has expired. Sign in again to reconnect.", cx);
-    let sign_in = crate::i18n::t_resolved("Sign in again", cx);
+fn session_expired_text(cx: &App) -> (LocalizedText, LocalizedText) {
+    (
+        i18n::t_resolved("Your session has expired. Sign in again to reconnect.", cx),
+        i18n::t_resolved("Sign in again", cx),
+    )
+}
+
+fn show_session_expired(cloud: CloudServices, cx: &mut App) -> Subscription {
+    let (message, sign_in) = session_expired_text(cx);
     toasts::show(
         toasts::Toast::error(message.text)
             .locale(message.locale)
@@ -173,6 +179,11 @@ fn show_session_expired(cloud: CloudServices, cx: &mut App) {
             }),
         cx,
     );
+    cx.observe_global::<LocaleState>(|cx| {
+        let (message, sign_in) = session_expired_text(cx);
+        toasts::relabel(SESSION_EXPIRED_TOAST, message, cx);
+        toasts::relabel_action(SESSION_EXPIRED_TOAST, sign_in, cx);
+    })
 }
 
 pub(super) fn watch(cloud: CloudServices, cx: &mut Context<ApplicationView>) {
@@ -182,7 +193,7 @@ pub(super) fn watch(cloud: CloudServices, cx: &mut Context<ApplicationView>) {
         let mut state = AccountRefreshState::new();
         let mut run_now = true;
         let mut was_signed_in = identities.borrow().account_id.is_some();
-        let mut expired_generation = None;
+        let mut expired: Option<(u64, Subscription)> = None;
         loop {
             let paused = this
                 .update(cx, |this, _| this.writers_paused || this.closing)
@@ -190,8 +201,11 @@ pub(super) fn watch(cloud: CloudServices, cx: &mut Context<ApplicationView>) {
             let identity_updated = identities.has_changed().unwrap_or(false);
             let identity = identities.borrow_and_update().clone();
             let _ = *refresh_signals.borrow_and_update();
-            if expired_generation.is_some_and(|generation| generation != identity.generation) {
-                expired_generation = None;
+            if expired
+                .as_ref()
+                .is_some_and(|(generation, _)| *generation != identity.generation)
+            {
+                expired = None;
                 cx.update(|cx| toasts::dismiss(SESSION_EXPIRED_TOAST, cx));
             }
             if identity_updated {
@@ -230,7 +244,7 @@ pub(super) fn watch(cloud: CloudServices, cx: &mut Context<ApplicationView>) {
                     match result {
                         Ok(()) => {
                             state.record_success();
-                            if expired_generation.take().is_some() {
+                            if expired.take().is_some() {
                                 cx.update(|cx| toasts::dismiss(SESSION_EXPIRED_TOAST, cx));
                             }
                         }
@@ -251,9 +265,9 @@ pub(super) fn watch(cloud: CloudServices, cx: &mut Context<ApplicationView>) {
                             let outcome = state.record_failure(&error);
                             if outcome.surface_error.is_some() {
                                 if classify_refresh_error(&error) == RefreshErrorKind::AuthExpired {
-                                    expired_generation = Some(identity.generation);
                                     let cloud = cloud.clone();
-                                    cx.update(|cx| show_session_expired(cloud, cx));
+                                    let relabel = cx.update(|cx| show_session_expired(cloud, cx));
+                                    expired = Some((identity.generation, relabel));
                                 } else {
                                     let _ = this.update(cx, |this, cx| {
                                         this.status(
@@ -797,6 +811,16 @@ mod tests {
             cx.read(&offers_sign_in),
             "the expired session stays on screen"
         );
+        for locale in ["ko", "fr"] {
+            cx.update(|cx| cx.set_global(LocaleState::new(locale)));
+            cx.read(|cx| {
+                let (message, sign_in) = session_expired_text(cx);
+                assert_eq!(
+                    toasts::wording(SESSION_EXPIRED_TOAST, cx),
+                    Some([message.text, sign_in.text].map(|text| (text.into(), locale)))
+                );
+            });
+        }
 
         let started = cx
             .update(|cx| {

@@ -3573,6 +3573,14 @@ msgstr "Nije pronađena nijedna ikona"
 msgid "No imports yet."
 msgstr "Još nema uvoza."
 
+#: src/product/local/imports_view.rs
+msgid "{file} is too large to open as a note, so it wasn't imported. Split it into smaller files, then import again."
+msgstr "Datoteka {file} prevelika je da bi se otvorila kao bilješka, pa nije uvezena. Podijelite je na manje datoteke i ponovite uvoz."
+
+#: src/i18n.rs
+msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
+msgstr "Datoteka {file} prevelika je da bi se otvorila kao bilješka, pa ništa nije uvezeno. Podijelite je na manje datoteke i ponovite uvoz."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Odgovarajući kontakt nije pronađen: {providers}."
@@ -9332,6 +9340,10 @@ msgstr "Ova bilješka nema mapu na ovom uređaju."
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Ono što ste upisali još nije spremljeno. Kopirajte to prije nego što zatvorite Anarlog."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Ono što ste upisali još nije spremljeno. Kopirajte to i zalijepite na drugo mjesto prije nego što zatvorite Anarlog."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Nešto nije u redu. Zatvorite i ponovno otvorite ove pojedinosti, pa pokušajte ponovno."
@@ -9437,6 +9449,10 @@ msgstr "Zanemariti {app}?"
 
 msgid "Images must be 8 MB or smaller."
 msgstr "Slike smiju imati najviše 8 MB."
+
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Datoteke smiju imati najviše 32 MB."
 
 msgid "Integration refreshed."
 msgstr "Integracija je osvježena."
