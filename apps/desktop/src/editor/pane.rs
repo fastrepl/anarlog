@@ -5133,17 +5133,13 @@ impl EditorPane {
                             this.mark_remotely_deleted(observed_seq, cx);
                         }
                     }
-                    Err(error) => {
+                    Err(_) => {
+                        tracing::warn!("the conflicting version was not read");
                         this.enter(SyncState::SaveConflict {
                             generation,
                             remote: ConflictRemote::LoadFailed,
                         });
-                        this.warn_as(
-                            format!(
-                                "Draft retained. Cannot load the conflicting revision: {error}"
-                            ),
-                            "Draft retained. Cannot load the conflicting revision.",
-                        );
+                        this.warn("Draft retained. Cannot load the conflicting revision.");
                     }
                 }
                 cx.notify();
