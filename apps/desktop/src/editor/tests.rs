@@ -2112,6 +2112,14 @@ fn shortcuts_typed_near_a_link_keep_the_link_text() {
     editor.undo().unwrap();
     assert_eq!(block(&editor), before);
 
+    let mut editor = paragraph(json!([plain("`"), linked("a`")]));
+    let end = editor.document.edge_caret(true);
+    type_at(&mut editor, end, "`");
+    assert_eq!(
+        block(&editor)["content"],
+        json!([plain("`"), linked("a`"), plain("`")])
+    );
+
     let mut editor = paragraph(json!([linked("a_b"), plain(" "), linked("c _d e")]));
     type_at(&mut editor, 6, "_");
     assert_eq!(block(&editor)["content"][0], linked("a_b"));

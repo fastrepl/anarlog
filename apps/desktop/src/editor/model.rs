@@ -995,7 +995,12 @@ impl EditorModel {
                 let delim_units = delim.encode_utf16().count();
                 let content_units = content.encode_utf16().count();
                 let in_doc_units = delim_units + content_units + (delim_units - 1);
-                if range.start >= in_doc_units {
+                let code_with_backtick = mark == "code"
+                    && tail
+                        .encode_utf16()
+                        .skip(tail.encode_utf16().count() - content_units)
+                        .any(|unit| unit == u16::from(b'`'));
+                if range.start >= in_doc_units && !code_with_backtick {
                     let open_start = range.start - in_doc_units;
                     let close_in_doc = delim_units - 1;
                     let range_end = range.end;
