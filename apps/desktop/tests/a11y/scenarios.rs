@@ -9402,6 +9402,56 @@ fn tab_does_not_reach_the_transcript_behind_its_menu() {
 }
 
 #[test]
+fn tab_does_not_reach_the_previous_note_while_another_opens() {
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-critique".into())));
+    app.open(Route::Session(SessionId("s-sync".into())));
+    let text = || {
+        let tree = app.tree();
+        let text = tree.root().items(Role::MultilineTextInput)[0];
+        text.value().unwrap_or_default().to_owned()
+    };
+    let previous = text();
+    app.press(app.tree().find(Role::Button, "More").id);
+    app.keys(&["escape"]);
+    let (held, holding) = futures::channel::oneshot::channel();
+    let (release, released) = futures::channel::oneshot::channel::<()>();
+    let reads = app
+        .runtime
+        .submit(move |services| async move {
+            let pool = services.db.pool();
+            let mut connections = Vec::new();
+            for _ in 0..pool.options().get_max_connections() {
+                connections.push(pool.acquire().await.map_err(|error| {
+                    desktop_runtime::ServiceError::Failed(error.to_string().into())
+                })?);
+            }
+            held.send(()).unwrap();
+            released.await.unwrap();
+            Ok(())
+        })
+        .unwrap();
+    futures::executor::block_on(holding).unwrap();
+    app.keys(&["secondary-["]);
+    assert!(app.tree().try_find(Role::Button, "More").is_none());
+    for key in ["tab", "shift-tab"] {
+        app.key_press(key);
+        app.keys(&["z"]);
+        assert_eq!(app.tree().focused().role(), Role::Window);
+        assert_eq!(text(), previous);
+    }
+    release.send(()).unwrap();
+    futures::executor::block_on(reads.receive()).unwrap();
+    app.until("the next note", |tree| {
+        tree.root()
+            .items(Role::MultilineTextInput)
+            .first()
+            .is_some_and(|text| text.value().is_some_and(|text| text.contains("Decision")))
+            .then_some(())
+    });
+}
+
+#[test]
 fn retry_save_behind_an_open_chat_saves_the_note_and_nothing_else_there_takes_clicks() {
     use gpui::{
         AppContext as _, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, PlatformInput, Point,

@@ -3426,7 +3426,11 @@ impl NoteView {
     }
 
     fn text_focus(&self, window: &Window, cx: &gpui::App) -> Option<(FindTarget, FocusHandle)> {
-        if !self.searchable(cx) || self.tab_menu.is_some() || self.is_choosing_home() {
+        if self.load_phase.is_opening()
+            || !self.searchable(cx)
+            || self.tab_menu.is_some()
+            || self.is_choosing_home()
+        {
             return None;
         }
         let tab = current_tab(
