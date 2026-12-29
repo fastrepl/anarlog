@@ -9954,6 +9954,93 @@ fn every_quit_refused_by_unsaved_text_is_announced_once() {
 }
 
 #[test]
+fn a_failed_transcript_or_template_save_says_what_to_do_until_it_saves() {
+    use desktop_gpui::{
+        i18n,
+        product::account::{self, Account, Claims, User},
+    };
+
+    const TYPED: &str = "What you typed isn't saved yet. Copy it before you close Anarlog.";
+    const FULL: &str = "Your disk is full. Free up some space, then try again.";
+    const REFUSE: &str = "CREATE TRIGGER fail_transcript BEFORE UPDATE OF words_json ON transcripts
+         BEGIN SELECT RAISE(ABORT, 'no such column'); END;
+         CREATE TRIGGER fail_template BEFORE UPDATE ON templates
+         BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END;";
+    const ALLOW: &str = "DROP TRIGGER fail_transcript; DROP TRIGGER fail_template;";
+
+    for (locale, other) in [("en", "ko"), ("ko", "en")] {
+        let app = Harness::start();
+        app.app.update(|cx| {
+            i18n::set_locale(locale, cx);
+            account::set(
+                Account {
+                    user: Some(User {
+                        id: "user-pro".into(),
+                        email: None,
+                        created_at: None,
+                    }),
+                    claims: Some(Claims {
+                        entitlements: vec!["hyprnote_pro".into()],
+                        ..Claims::default()
+                    }),
+                    ..Account::default()
+                },
+                cx,
+            );
+        });
+        let typed = i18n::t_for(locale, TYPED);
+
+        app.open(Route::Session(SessionId("s-critique".into())));
+        for _ in 0..2 {
+            let label = i18n::t_for(locale, "Transcript");
+            app.press(app.tree().find(Role::Tab, &label).id);
+        }
+        let field = app.tree().root().items(Role::MultilineTextInput)[0].id;
+        for (refused, saved) in [("One", "Two"), ("Three", "Four")] {
+            run_sql(&app, REFUSE);
+            app.set_value(field, refused);
+            for shown in [locale, other, locale] {
+                app.app.update(|cx| i18n::set_locale(shown, cx));
+                let typed = i18n::t_for(shown, TYPED);
+                app.until(&typed, |tree| {
+                    tree.try_find(Role::Status, &typed)
+                        .map(|status| assert_eq!(status.effective_language(), Some(shown)))
+                });
+            }
+            run_sql(&app, ALLOW);
+            app.set_value(field, saved);
+            app.until("the transcript message to go", |tree| {
+                tree.try_find(Role::Status, &typed).is_none().then_some(())
+            });
+        }
+
+        app.open(Route::Templates);
+        app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+        let title = app
+            .tree()
+            .find(
+                Role::TextInput,
+                &i18n::t_for(locale, "Enter template title"),
+            )
+            .id;
+        let reason = format!("{} {typed}", i18n::t_for(locale, FULL));
+        let (alert, _) = i18n::tf_resolved_for(
+            locale,
+            "Could not save the template: {error}",
+            &[("error", &reason)],
+        );
+        run_sql(&app, REFUSE);
+        app.set_value(title, "Kept draft");
+        app.until(&alert, |tree| {
+            tree.try_find(Role::Alert, &alert).map(|_| ())
+        });
+        run_sql(&app, ALLOW);
+        app.set_value(title, "Saved draft");
+        assert!(app.tree().try_find(Role::Alert, &alert).is_none());
+    }
+}
+
+#[test]
 fn each_refused_quit_announces_only_its_own_reason() {
     use desktop_gpui::{application::toasts, i18n, workspace::WorkspaceAction};
     use futures::future::{Either, select};
