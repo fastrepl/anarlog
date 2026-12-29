@@ -6056,6 +6056,10 @@ msgstr "D'Notiz konnt net verréckelt ginn: {error}"
 msgid "Could not open event: {error}"
 msgstr "D'Evenement konnt net opgemaach ginn: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "D'Notiz vum Evenement konnt net an den Dossier geluecht ginn: {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "D'Zil konnt net opgemaach ginn. Den aktuellen Tab ass onverännert."
 
@@ -6122,6 +6126,10 @@ msgstr "Är Disk ass voll. Maacht Plaz fräi a probéiert et dann nach eng Kéie
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog kann säin Datendossier net benotzen. Kuckt d'Rechter vum Dossier no a probéiert et dann nach eng Kéier."
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog kann dëst Evenement net liesen. Erstellt amplaz dovun eng nei Notiz."
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."

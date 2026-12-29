@@ -6435,6 +6435,10 @@ msgstr "Δεν ήταν δυνατή η μετακίνηση της σημείω
 msgid "Could not open event: {error}"
 msgstr "Δεν ήταν δυνατό το άνοιγμα του συμβάντος: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Δεν ήταν δυνατή η μετακίνηση της σημείωσης του συμβάντος στον φάκελο: {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Δεν ήταν δυνατό το άνοιγμα του προορισμού. Η τρέχουσα καρτέλα δεν άλλαξε."
 
@@ -6501,6 +6505,10 @@ msgstr "Ο δίσκος σας είναι γεμάτος. Ελευθερώστε
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Το Anarlog δεν μπορεί να χρησιμοποιήσει τον φάκελο δεδομένων του. Ελέγξτε τα δικαιώματα του φακέλου και δοκιμάστε ξανά."
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Το Anarlog δεν μπορεί να διαβάσει αυτό το συμβάν. Δημιουργήστε αντί γι' αυτό μια νέα σημείωση."
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."

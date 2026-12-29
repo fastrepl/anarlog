@@ -7537,6 +7537,10 @@ msgstr "Язманы күчереп булмады: {error}"
 msgid "Could not open event: {error}"
 msgstr "Вакыйганы ачып булмады: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Вакыйга язмасын папкага салып булмады: {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Кирәкле урынны ачып булмады. Хәзерге таб үзгәрмәде."
 
@@ -7599,6 +7603,10 @@ msgstr "Дискыгыз тулган. Бераз урын бушатыгыз д
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog үзенең мәгълүмат папкасын куллана алмый. Папканың рөхсәтләрен тикшерегез дә кабатлап карагыз."
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog бу вакыйганы укый алмый. Аның урынына яңа язма булдырыгыз."
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."

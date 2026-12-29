@@ -7463,6 +7463,10 @@ msgstr "Shënimi nuk u zhvendos dot: {error}"
 msgid "Could not open event: {error}"
 msgstr "Ngjarja nuk u hap dot: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Shënimi i ngjarjes nuk u vendos dot në dosje: {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Destinacioni nuk u hap dot. Skeda aktuale nuk ndryshoi."
 
@@ -7629,6 +7633,10 @@ msgstr "Disku yt është plot. Liro pak hapësirë, pastaj provo përsëri."
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog nuk mund ta përdorë dosjen e tij të të dhënave. Kontrollo lejet e dosjes, pastaj provo përsëri."
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog nuk mund ta lexojë këtë ngjarje. Krijo një shënim të ri në vend të saj."
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."

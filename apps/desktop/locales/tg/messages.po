@@ -10859,6 +10859,10 @@ msgstr "Ёддошт кӯчонида нашуд: {error}"
 msgid "Could not open event: {error}"
 msgstr "Рӯйдод кушода нашуд: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Ёддошти рӯйдод ба ҷузвдон гузошта нашуд: {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Ҷойи таъинот кушода нашуд. Варақаи ҷорӣ бетағйир монд."
 
@@ -10921,6 +10925,10 @@ msgstr "Диски шумо пур аст. Каме ҷой холӣ кунед �
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog ҷузвдони маълумоти худро истифода бурда наметавонад. Иҷозатҳои ҷузвдонро санҷед ва аз нав кӯшиш кунед."
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog ин рӯйдодро хонда наметавонад. Ба ҷойи он ёддошти нав созед."
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."

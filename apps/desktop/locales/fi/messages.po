@@ -7365,6 +7365,10 @@ msgstr "Muistiinpanoa ei voitu siirtää: {error}"
 msgid "Could not open event: {error}"
 msgstr "Tapahtumaa ei voitu avata: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Tapahtuman muistiinpanoa ei voitu lisätä kansioon: {error}"
+
 #: src/workspace/shell.rs
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Kohdetta ei voitu avata. Nykyinen välilehti pysyi ennallaan."
@@ -7526,6 +7530,10 @@ msgstr "Levysi on täynnä. Vapauta tilaa ja yritä uudelleen."
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog ei voi käyttää tietokansiotaan. Tarkista kansion käyttöoikeudet ja yritä uudelleen."
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog ei voi lukea tätä tapahtumaa. Luo sen sijaan uusi muistiinpano."
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."

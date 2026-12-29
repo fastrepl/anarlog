@@ -8473,6 +8473,10 @@ msgstr "No s'ha pogut moure la nota: {error}"
 msgid "Could not open event: {error}"
 msgstr "No s'ha pogut obrir l'esdeveniment: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "No s'ha pogut posar la nota de l'esdeveniment a la carpeta: {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "No s'ha pogut obrir la destinació. La pestanya actual no ha canviat."
 
@@ -8640,6 +8644,10 @@ msgstr "El disc és ple. Allibera espai i torna-ho a provar."
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "L'Anarlog no pot fer servir la seva carpeta de dades. Comprova els permisos de la carpeta i torna-ho a provar."
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "L'Anarlog no pot llegir aquest esdeveniment. En lloc d'això, crea una nota nova."
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."

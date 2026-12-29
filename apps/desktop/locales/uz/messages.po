@@ -7367,6 +7367,10 @@ msgstr "Qaydni ko'chirib bo'lmadi: {error}"
 msgid "Could not open event: {error}"
 msgstr "Tadbirni ochib bo'lmadi: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Tadbir qaydini jildga joylab bo'lmadi: {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Kerakli joyni ochib bo'lmadi. Joriy varaq o'zgarmadi."
 
@@ -7513,6 +7517,10 @@ msgstr "Diskingiz to'lgan. Biroz joy bo'shatib, qayta urinib ko'ring."
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog o'z ma'lumotlar jildidan foydalana olmayapti. Jild ruxsatlarini tekshirib, qayta urinib ko'ring."
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog bu tadbirni o'qiy olmaydi. Buning o'rniga yangi qayd yarating."
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."

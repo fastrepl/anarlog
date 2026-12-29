@@ -9781,6 +9781,10 @@ msgstr "Дискіңіз толы. Біраз орын босатып, қайт�
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog өзінің деректер қалтасын пайдалана алмайды. Қалтаның рұқсаттарын тексеріп, қайталап көріңіз."
 
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog бұл оқиғаны оқи алмайды. Оның орнына жаңа жазба жасаңыз."
+
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
 msgstr "Anarlog қолданбасының бұл нұсқасы оны оқи алмайды. Anarlog қолданбасын жаңарту көмектесуі мүмкін."
@@ -10062,6 +10066,10 @@ msgstr "{title} алмасу буферіне көшірілді"
 
 msgid "Could not open event: {error}"
 msgstr "Оқиғаны ашу мүмкін болмады: {error}"
+
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Оқиға жазбасын қалтаға салу мүмкін болмады: {error}"
 
 msgid "Could not update default template: {error}"
 msgstr "Әдепкі үлгіні жаңарту мүмкін болмады: {error}"

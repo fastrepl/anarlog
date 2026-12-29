@@ -6435,6 +6435,10 @@ msgstr "Бележката не можа да бъде преместена: {er
 msgid "Could not open event: {error}"
 msgstr "Събитието не можа да бъде отворено: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Бележката към събитието не можа да бъде поставена в папката: {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Местоназначението не можа да бъде отворено. Текущият раздел не е променен."
 
@@ -6501,6 +6505,10 @@ msgstr "Дискът ви е пълен. Освободете място и оп
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog не може да използва папката си с данни. Проверете разрешенията на папката и опитайте отново."
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog не може да прочете това събитие. Вместо това създайте нова бележка."
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."

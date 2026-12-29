@@ -7455,6 +7455,10 @@ msgstr "Չհաջողվեց տեղափոխել նշումը՝ {error}"
 msgid "Could not open event: {error}"
 msgstr "Չհաջողվեց բացել իրադարձությունը՝ {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Չհաջողվեց իրադարձության նշումը տեղադրել պանակում՝ {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Չհաջողվեց բացել նպատակակետը։ Ընթացիկ ներդիրը չի փոխվել։"
 
@@ -7621,6 +7625,10 @@ msgstr "Ձեր սկավառակը լցված է։ Տեղ ազատեք և նոր�
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog-ը չի կարողանում օգտագործել իր տվյալների պանակը։ Ստուգեք պանակի թույլտվությունները և նորից փորձեք։"
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog-ը չի կարող կարդալ այս իրադարձությունը։ Փոխարենը ստեղծեք նոր նշում։"
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."

@@ -9724,6 +9724,10 @@ msgstr "Яҙманы күсереп булманы: {error}"
 msgid "Could not open event: {error}"
 msgstr "Ваҡиғаны асып булманы: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Ваҡиға яҙмаһын папкаға һалып булманы: {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Кәрәкле урынды асып булманы. Хәҙерге бит үҙгәрмәне."
 
@@ -9786,6 +9790,10 @@ msgstr "Дискығыҙ тулған. Бер аҙ урын бушатығыҙ �
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog үҙенең мәғлүмәт папкаһын ҡуллана алмай. Папканың рөхсәттәрен тикшерегеҙ ҙә тағы бер тапҡыр тырышып ҡарағыҙ."
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog был ваҡиғаны уҡый алмай. Уның урынына яңы яҙма булдырығыҙ."
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."

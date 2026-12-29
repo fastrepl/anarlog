@@ -9199,6 +9199,10 @@ msgstr "Nem sikerült áthelyezni a jegyzetet: {error}"
 msgid "Could not open event: {error}"
 msgstr "Nem sikerült megnyitni az eseményt: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Nem sikerült mappába helyezni az esemény jegyzetét: {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Nem sikerült megnyitni a célt. A jelenlegi lap nem változott."
 
@@ -9261,6 +9265,10 @@ msgstr "A lemez megtelt. Szabadítson fel helyet, majd próbálja újra."
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Az Anarlog nem tudja használni az adatmappáját. Ellenőrizze a mappa engedélyeit, majd próbálja újra."
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Az Anarlog nem tudja beolvasni ezt az eseményt. Hozzon létre helyette új jegyzetet."
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."

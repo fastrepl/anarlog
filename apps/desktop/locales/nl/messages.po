@@ -9194,6 +9194,10 @@ msgstr "Kan de notitie niet verplaatsen: {error}"
 msgid "Could not open event: {error}"
 msgstr "Kan afspraak niet openen: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Kan de afspraaknotitie niet in een map plaatsen: {error}"
+
 #: src/workspace/shell.rs
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Kan de bestemming niet openen. Het huidige tabblad is ongewijzigd."
@@ -9271,6 +9275,10 @@ msgstr "Je schijf is vol. Maak ruimte vrij en probeer het dan opnieuw."
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog kan zijn gegevensmap niet gebruiken. Controleer de machtigingen van de map en probeer het dan opnieuw."
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog kan deze afspraak niet lezen. Maak in plaats daarvan een nieuwe notitie."
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."

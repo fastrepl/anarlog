@@ -9189,6 +9189,10 @@ msgstr "Nije moguće premjestiti bilješku: {error}"
 msgid "Could not open event: {error}"
 msgstr "Nije moguće otvoriti događaj: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Nije moguće smjestiti bilješku događaja u folder: {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Nije moguće otvoriti odredište. Trenutna kartica nije promijenjena."
 
@@ -9255,6 +9259,10 @@ msgstr "Vaš disk je pun. Oslobodite malo prostora, pa pokušajte ponovo."
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog ne može koristiti svoj folder s podacima. Provjerite dozvole foldera, pa pokušajte ponovo."
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog ne može pročitati ovaj događaj. Umjesto toga kreirajte novu bilješku."
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."

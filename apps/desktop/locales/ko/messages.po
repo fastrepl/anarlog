@@ -7417,6 +7417,10 @@ msgstr "노트를 이동하지 못했어요: {error}"
 msgid "Could not open event: {error}"
 msgstr "일정을 열지 못했어요: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "일정 노트를 폴더에 정리하지 못했어요: {error}"
+
 #: src/workspace/shell.rs
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "이동할 위치를 열지 못했어요. 현재 탭은 그대로예요."
@@ -7587,6 +7591,10 @@ msgstr "디스크가 가득 찼어요. 공간을 확보한 후 다시 시도하�
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog가 데이터 폴더를 사용할 수 없어요. 폴더 권한을 확인한 후 다시 시도하세요."
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog가 이 일정을 읽을 수 없어요. 대신 새 노트를 만드세요."
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."

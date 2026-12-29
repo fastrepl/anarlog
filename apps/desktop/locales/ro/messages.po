@@ -9195,6 +9195,10 @@ msgstr "Nota nu a putut fi mutată: {error}"
 msgid "Could not open event: {error}"
 msgstr "Evenimentul nu a putut fi deschis: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Nota evenimentului nu a putut fi pusă în dosar: {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Destinația nu a putut fi deschisă. Fila curentă a rămas neschimbată."
 
@@ -9261,6 +9265,10 @@ msgstr "Discul este plin. Eliberați spațiu, apoi încercați din nou."
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog nu își poate folosi dosarul cu date. Verificați permisiunile dosarului, apoi încercați din nou."
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog nu poate citi acest eveniment. Creați în schimb o notă nouă."
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."

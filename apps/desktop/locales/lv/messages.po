@@ -9227,6 +9227,10 @@ msgstr "Neizdevās pārvietot piezīmi: {error}"
 msgid "Could not open event: {error}"
 msgstr "Neizdevās atvērt notikumu: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Neizdevās ievietot mapē notikuma piezīmi: {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Neizdevās atvērt galamērķi. Pašreizējā cilne nav mainīta."
 
@@ -9293,6 +9297,10 @@ msgstr "Disks ir pilns. Atbrīvojiet vietu un mēģiniet vēlreiz."
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog nevar izmantot savu datu mapi. Pārbaudiet mapes atļaujas un mēģiniet vēlreiz."
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog nevar nolasīt šo notikumu. Tā vietā izveidojiet jaunu piezīmi."
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."

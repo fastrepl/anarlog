@@ -6048,6 +6048,10 @@ msgstr "Nota moveri non potuit: {error}"
 msgid "Could not open event: {error}"
 msgstr "Eventus aperiri non potuit: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Nota eventus in scrinium poni non potuit: {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Locus destinatus aperiri non potuit. Scheda praesens mutata non est."
 
@@ -6114,6 +6118,10 @@ msgstr "Discus tuus plenus est. Spatium libera, deinde iterum conare."
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog scrinio datorum suo uti non potest. Permissiones scrinii inspice, deinde iterum conare."
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog hunc eventum legere non potest. Novam notam potius crea."
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."

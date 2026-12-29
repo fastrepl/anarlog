@@ -8420,6 +8420,10 @@ msgstr "Kunne ikke flytte notatet: {error}"
 msgid "Could not open event: {error}"
 msgstr "Kunne ikke åpne hendelsen: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Kunne ikke legge hendelsesnotatet i mappen: {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Kunne ikke åpne målet. Den gjeldende fanen er uendret."
 
@@ -8587,6 +8591,10 @@ msgstr "Disken din er full. Frigjør plass, og prøv igjen."
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog kan ikke bruke datamappen sin. Sjekk mappens tillatelser, og prøv igjen."
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog kan ikke lese denne hendelsen. Opprett et nytt notat i stedet."
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."

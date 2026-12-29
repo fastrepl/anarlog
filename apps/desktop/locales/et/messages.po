@@ -7365,6 +7365,10 @@ msgstr "Märget ei saanud teisaldada: {error}"
 msgid "Could not open event: {error}"
 msgstr "Sündmust ei saanud avada: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Sündmuse märget ei saanud kausta lisada: {error}"
+
 #: src/workspace/shell.rs
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Sihtkohta ei saanud avada. Praegune vahekaart jäi samaks."
@@ -7526,6 +7530,10 @@ msgstr "Teie ketas on täis. Vabastage ruumi ja proovige uuesti."
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog ei saa oma andmekausta kasutada. Kontrollige kausta õigusi ja proovige uuesti."
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog ei saa seda sündmust lugeda. Looge selle asemel uus märge."
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
