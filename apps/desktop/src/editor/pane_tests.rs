@@ -5916,7 +5916,7 @@ fn a_refusal_outlives_an_earlier_save_and_a_language_change(cx: &mut TestAppCont
             editor, None, "", None, window, cx,
         );
         assert_eq!(editor.message, refusal);
-        crate::i18n::set_locale("ko", cx);
+        cx.set_global(crate::i18n::LocaleState::new("ko"));
         editor.handle_save_event(
             super::persistence::SaveEvent::Saved {
                 revision: editor.model.as_ref().unwrap().revision,
