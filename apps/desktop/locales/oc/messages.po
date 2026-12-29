@@ -3573,6 +3573,14 @@ msgstr "Cap d'icòna pas trobada"
 msgid "No imports yet."
 msgstr "Cap d'importacion pel moment."
 
+#: src/product/local/imports_view.rs
+msgid "{file} is too large to open as a note, so it wasn't imported. Split it into smaller files, then import again."
+msgstr "Lo fichièr {file} es tròp grand per lo dobrir coma nòta, alara es pas estat importat. Devesissètz-lo en fichièrs mai pichons, puèi tornatz importar."
+
+#: src/i18n.rs
+msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
+msgstr "Lo fichièr {file} es tròp grand per lo dobrir coma nòta, alara res es pas estat importat. Devesissètz-lo en fichièrs mai pichons, puèi tornatz importar."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Cap de contacte correspondent pas trobat dins {providers}."

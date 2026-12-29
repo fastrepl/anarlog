@@ -3581,6 +3581,14 @@ msgstr "Piktogramų nerasta"
 msgid "No imports yet."
 msgstr "Dar nieko neimportuota."
 
+#: src/product/local/imports_view.rs
+msgid "{file} is too large to open as a note, so it wasn't imported. Split it into smaller files, then import again."
+msgstr "Failas {file} yra per didelis, kad jį būtų galima atidaryti kaip užrašą, todėl jis nebuvo importuotas. Padalykite jį į mažesnius failus ir importuokite dar kartą."
+
+#: src/i18n.rs
+msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
+msgstr "Failas {file} yra per didelis, kad jį būtų galima atidaryti kaip užrašą, todėl niekas nebuvo importuota. Padalykite jį į mažesnius failus ir importuokite dar kartą."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Atitinkančio kontakto nerasta: {providers}."

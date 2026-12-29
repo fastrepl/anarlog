@@ -3351,6 +3351,14 @@ msgstr "Nullae icones inventae sunt"
 msgid "No imports yet."
 msgstr "Nullae importationes adhuc."
 
+#: src/product/local/imports_view.rs
+msgid "{file} is too large to open as a note, so it wasn't imported. Split it into smaller files, then import again."
+msgstr "Fasciculus {file} maior est quam ut tamquam nota aperiri possit; ideo importatus non est. Divide eum in fasciculos minores, deinde iterum importa."
+
+#: src/i18n.rs
+msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
+msgstr "Fasciculus {file} maior est quam ut tamquam nota aperiri possit; ideo nihil importatum est. Divide eum in fasciculos minores, deinde iterum importa."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Nullus contactus congruens inventus est in {providers}."

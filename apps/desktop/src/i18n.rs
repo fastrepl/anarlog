@@ -505,6 +505,7 @@ pub const PATH_VARIABLE_READ_FAILED: &str = "Could not read PATH: {error}";
 pub const PATH_VARIABLE_UPDATE_FAILED: &str = "Could not update the user PATH: {error}";
 pub const USER_ENVIRONMENT_OPEN_FAILED: &str = "Could not open the user environment: {error}";
 
+pub const IMPORT_STOPPED_BY_LARGE_NOTE: &str = "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again.";
 pub const WEBHOOK_LIMIT_REACHED: &str = "at most {max} webhook endpoints can be configured";
 pub const WEBHOOK_NOT_FOUND: &str = "webhook '{id}' not found";
 pub const INTEGRATION_SIGN_IN_TIMED_OUT: &str = "{name} sign-in timed out. Try again.";
@@ -574,6 +575,7 @@ const MESSAGE_TEMPLATES: &[&str] = &[
     PATH_VARIABLE_READ_FAILED,
     PATH_VARIABLE_UPDATE_FAILED,
     USER_ENVIRONMENT_OPEN_FAILED,
+    IMPORT_STOPPED_BY_LARGE_NOTE,
     WEBHOOK_LIMIT_REACHED,
     WEBHOOK_NOT_FOUND,
     INTEGRATION_SIGN_IN_TIMED_OUT,
