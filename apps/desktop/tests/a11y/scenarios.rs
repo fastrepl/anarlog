@@ -12082,6 +12082,36 @@ fn the_tray_switch_keeps_focus_when_an_update_row_comes_or_goes() {
 }
 
 #[test]
+fn advanced_settings_open_from_the_keyboard() {
+    let app = Harness::start();
+    for (page, before) in [
+        ("app", "Full width"),
+        (
+            "notifications",
+            "Play a sound when a summary or sync finishes",
+        ),
+        ("meetings", "Summarize meetings automatically"),
+    ] {
+        app.open(Route::Settings(page.into()));
+        app.focus(app.tree().find(Role::Switch, before).id);
+        let on_advanced = || app.tree().focus == app.tree().find(Role::Button, "Advanced").id;
+        assert!(
+            (0..3).any(|_| {
+                app.keys(&["tab"]);
+                on_advanced()
+            }),
+            "{page}"
+        );
+        app.key_press("enter");
+        assert_eq!(app.tree().focused().expanded(), Some(true), "{page}");
+        app.keys(&["tab"]);
+        assert!(!on_advanced(), "{page}");
+        app.keys(&["shift-tab"]);
+        assert!(on_advanced(), "{page}");
+    }
+}
+
+#[test]
 fn localized_root_sets_accesskit_language_and_rtl_direction() {
     use desktop_gpui::{i18n, ui::a11y::Accessible};
     use gpui::{

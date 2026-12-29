@@ -587,6 +587,8 @@ impl PreferencesView {
                 cx.notify();
             }),
         )
+        .tab_index(0)
+        .focus_visible(|style| style.text_color(colors.foreground).underline())
         .a11y_language(label.locale)
         .into_any_element()
     }
