@@ -5355,6 +5355,71 @@ fn the_event_in_a_note_opens_meeting_info_without_a_participant() {
 }
 
 #[test]
+fn a_press_on_the_event_under_the_format_bar_opens_meeting_info_and_leaves_the_text_plain() {
+    let app = Harness::start();
+    run_sql(
+        &app,
+        "INSERT INTO session_documents (id, session_id, kind, body_format, body)
+         VALUES ('hiring-summary', 's-hiring', 'summary', 'markdown', 'Strong hire');",
+    );
+    app.open(Route::Session(SessionId("s-hiring".into())));
+    let italic = || {
+        !folder_rows(
+            &app,
+            "SELECT id FROM session_documents WHERE id = 'hiring-summary' AND body LIKE '%italic%'",
+        )
+        .is_empty()
+    };
+    let marked = || {
+        app.tree()
+            .find(Role::Toolbar, "Format selection")
+            .items(Role::Button)
+            .iter()
+            .filter(|mark| mark.toggled() == Some(gpui::Toggled::True))
+            .map(|mark| mark.label().to_owned())
+            .collect::<Vec<_>>()
+    };
+    app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
+    app.keys(&["secondary-a", "left"]);
+    let event = (0..10)
+        .find_map(|_| {
+            app.keys(&["shift-right"]);
+            let tree = app.tree();
+            let event = tree.find(Role::Button, "Hiring debrief");
+            let at = center(event.raw().bounds().unwrap());
+            let at = gpui::accesskit::Point::new(f32::from(at.x).into(), f32::from(at.y).into());
+            tree.find(Role::Toolbar, "Format selection")
+                .items(Role::Button)
+                .iter()
+                .any(|mark| {
+                    let mark = mark.raw().bounds().unwrap();
+                    mark.contains(at) && mark.x0 + 2. < at.x && at.x < mark.x1 - 2.
+                })
+                .then_some(event.id)
+        })
+        .expect("the event behind a formatting button");
+
+    app.press(event);
+    app.tree().find(Role::Group, "Meeting info");
+    assert_eq!(marked(), Vec::<String>::new());
+    assert!(!italic());
+    app.keys(&["escape"]);
+
+    app.press(app.tree().find(Role::Button, "More").id);
+    app.press(app.tree().find(Role::Button, "Hiring debrief").id);
+    let tree = app.tree();
+    tree.find(Role::Menu, "More");
+    assert!(tree.try_find(Role::Group, "Meeting info").is_none());
+    app.keys(&["escape"]);
+
+    let mark = app.tree().find(Role::Button, "Italic").raw().bounds();
+    app.click(center(mark.unwrap()));
+    assert!(app.tree().try_find(Role::Group, "Meeting info").is_none());
+    assert_eq!(marked(), ["Italic"]);
+    app.until("the italic text stored", |_| italic().then_some(()));
+}
+
+#[test]
 fn a_failed_participant_removal_keeps_the_person_and_shows_the_error_in_meeting_info() {
     let app = Harness::start();
     let sql = |statement: &'static str| {
