@@ -476,8 +476,15 @@ impl SpellMenu {
     }
 }
 
+#[derive(Clone)]
+pub(super) struct MenuTarget {
+    root: super::document::NodeRef,
+    revision: u64,
+    selection: Selection,
+}
+
 pub(super) struct TextMenu {
-    pub(super) root: super::document::NodeRef,
+    pub(super) target: MenuTarget,
     pub(super) selected: Option<usize>,
     pub(super) scroll: gpui::ScrollHandle,
     position: Point<Pixels>,
@@ -1333,7 +1340,6 @@ impl EditorPane {
                 self.preferred_x = None;
             }
         }
-        self.dragging = false;
         self.selected_image = None;
         self.focus.focus(window, cx);
         Caret::reset_entity(&self.caret, cx);
@@ -1366,13 +1372,19 @@ impl EditorPane {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(root) = self.model.as_ref().map(|model| model.document.root.clone()) else {
+        let Some(target) = self.model.as_ref().map(|model| MenuTarget {
+            root: model.document.root.clone(),
+            revision: model.revision,
+            selection: model.selection,
+        }) else {
             return;
         };
+        self.dragging = false;
+        self.drag_scroll = None;
         self.slash = None;
         self.dismiss_mention();
         let items = self.text_menu_items(misspelling.as_ref(), cx);
-        let native_root = root.clone();
+        let native_target = target.clone();
         let native_misspelling = misspelling.clone();
         if native_context_menu(
             position,
@@ -1381,14 +1393,14 @@ impl EditorPane {
             cx,
             move |this, index, window, cx| {
                 this.spell_menu = native_misspelling;
-                this.choose_from_text_menu(&native_root, index, window, cx)
+                this.choose_from_text_menu(&native_target, index, window, cx)
             },
         ) {
             self.close_text_menu();
         } else {
             self.spell_menu = misspelling;
             self.text_menu = Some(TextMenu {
-                root,
+                target,
                 selected: preselect
                     .then(|| items.iter().position(|item| !item.disabled))
                     .flatten(),
@@ -1409,16 +1421,24 @@ impl EditorPane {
         misspelling: Option<&SpellMenu>,
         cx: &App,
     ) -> Vec<MenuItem> {
+        let editable = self.can_mutate_document();
         let mut items = Vec::new();
         if let Some(menu) = misspelling {
-            items.extend(menu.suggestions.iter().cloned().map(MenuItem::new));
+            items.extend(
+                menu.suggestions
+                    .iter()
+                    .map(|word| MenuItem::new(word.clone()).disabled(!editable)),
+            );
             if items.is_empty() {
                 items.push(MenuItem::new("No suggestions").disabled(true));
             }
-            items.push(MenuItem::new("Ignore Spelling").after_separator());
-            items.push(MenuItem::new("Add to Dictionary"));
+            items.push(
+                MenuItem::new("Ignore Spelling")
+                    .after_separator()
+                    .disabled(!editable),
+            );
+            items.push(MenuItem::new("Add to Dictionary").disabled(!editable));
         }
-        let editable = self.can_mutate_document();
         let selected = self
             .model
             .as_ref()
@@ -1441,7 +1461,7 @@ impl EditorPane {
 
     pub(super) fn choose_from_text_menu(
         &mut self,
-        root: &super::document::NodeRef,
+        target: &MenuTarget,
         index: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1450,14 +1470,19 @@ impl EditorPane {
         cx.notify();
         let misspelling = self.spell_menu.take();
         let items = self.text_menu_items(misspelling.as_ref(), cx);
-        if items.get(index).is_none_or(|item| item.disabled) || !self.menu_is_current(root, cx) {
+        let unchanged = self.focus.is_rendered(window)
+            && self.menu_is_current(&target.root, cx)
+            && self.model.as_ref().is_some_and(|model| {
+                model.revision == target.revision && model.selection == target.selection
+            });
+        if items.get(index).is_none_or(|item| item.disabled) || !unchanged {
             return;
         }
         let spelling_rows = misspelling.as_ref().map_or(0, SpellMenu::row_count);
         if let Some(menu) = misspelling
             && index < spelling_rows
         {
-            self.choose_native_spelling(menu, root, index, window, cx);
+            self.choose_native_spelling(menu, &target.root, index, window, cx);
             return;
         }
         let (_, key) = TEXT_ACTIONS[index - spelling_rows];
@@ -7029,7 +7054,7 @@ impl Render for EditorPane {
                     }))
             });
         let text_menu = self.text_menu.as_ref().map(|menu| {
-            let root = menu.root.clone();
+            let target = menu.target.clone();
             drawn_menu(
                 div()
                     .id("note-text-menu")
@@ -7048,7 +7073,7 @@ impl Render for EditorPane {
                 menu.selected,
                 colors,
                 cx.listener(move |this, index: &usize, window, cx| {
-                    this.choose_from_text_menu(&root, *index, window, cx)
+                    this.choose_from_text_menu(&target, *index, window, cx)
                 }),
                 |_, _, _| {},
             )

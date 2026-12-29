@@ -65,8 +65,8 @@ impl EditorPane {
                 }
                 "enter" => {
                     if let Some(index) = menu.selected {
-                        let root = menu.root.clone();
-                        self.choose_from_text_menu(&root, index, window, cx);
+                        let target = menu.target.clone();
+                        self.choose_from_text_menu(&target, index, window, cx);
                     }
                 }
                 _ => {}

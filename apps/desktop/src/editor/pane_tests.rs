@@ -902,6 +902,41 @@ fn right_click_menu_copies_but_never_edits_a_read_only_note(cx: &mut TestAppCont
     assert_eq!(texts(&editor, cx), ["Guarded note"]);
 }
 
+#[gpui::test]
+fn right_click_menu_refuses_a_choice_after_the_selection_or_view_changes(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("alpha beta gamma")]);
+    let editor = fixture.editor.clone();
+    let menu = |cx: &mut VisualTestContext| {
+        select_text(&editor, "alpha", cx);
+        right_click(&editor, "alpha", cx);
+        editor.read_with(cx, |e, _| e.text_menu.as_ref().unwrap().target.clone())
+    };
+    let cut = |target: &super::pane::MenuTarget, cx: &mut VisualTestContext| {
+        editor.update_in(cx, |e, window, cx| {
+            e.choose_from_text_menu(target, 0, window, cx)
+        });
+        cx.run_until_parked();
+        texts(&editor, cx)
+    };
+
+    let target = menu(cx);
+    select_text(&editor, "gamma", cx);
+    assert_eq!(cut(&target, cx), ["alpha beta gamma"]);
+
+    let target = menu(cx);
+    let show = |away, cx: &mut VisualTestContext| {
+        fixture.harness.update(cx, |harness, cx| {
+            harness.away = away;
+            cx.notify();
+        });
+        frame(cx);
+    };
+    show(true, cx);
+    assert_eq!(cut(&target, cx), ["alpha beta gamma"]);
+    show(false, cx);
+    assert_eq!(cut(&target, cx), [" beta gamma"]);
+}
+
 struct TitleAndEditorHarness {
     title: Entity<crate::ui::input::TextInput>,
     editor: Entity<EditorPane>,
