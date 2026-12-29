@@ -11841,6 +11841,65 @@ fn general_selectors_keep_focus_when_the_language_loads_late() {
 }
 
 #[test]
+fn settings_switches_keep_focus_when_the_language_loads_late() {
+    use desktop_gpui::{i18n, platform::device_auth, product::settings};
+
+    struct Available;
+
+    impl device_auth::DeviceAuth for Available {
+        fn available(&self) -> bool {
+            true
+        }
+
+        fn authenticate(&self, _: &str) -> futures::channel::oneshot::Receiver<bool> {
+            futures::channel::oneshot::channel().1
+        }
+    }
+
+    let app = Harness::start();
+    app.app
+        .update(|cx| cx.set_global(device_auth::Installed(std::sync::Arc::new(Available))));
+    pin_language(&app, "ko");
+    for (page, names) in [
+        (
+            "app",
+            &[
+                "Start Anarlog at login",
+                "Download updates automatically",
+                "Restart automatically to install updates",
+                if cfg!(target_os = "macos") {
+                    "Show in menu bar"
+                } else {
+                    "Show in system tray"
+                },
+                "Use 24-hour time",
+                "Full width",
+            ][..],
+        ),
+        ("notifications", &["Allow notifications", "Summary ready"]),
+        ("privacy", &["Require unlocking to open Anarlog"]),
+    ] {
+        app.open(Route::Settings(page.into()));
+        for name in names {
+            app.app.update(|cx| {
+                i18n::set_locale("en", cx);
+            });
+            app.settle();
+            let switch = app.tree().find(Role::Switch, name).id;
+            app.focus(switch);
+            assert_eq!(app.tree().focus, switch, "{name}");
+            app.app
+                .update(|cx| settings::apply_stored_preferences(&app.runtime, cx));
+            let korean = app.until("the Korean switch", |tree| {
+                tree.try_find(Role::Switch, i18n::t_static("ko", name))
+                    .map(|node| node.id)
+            });
+            assert_eq!(app.tree().focus, korean, "{name}");
+        }
+    }
+}
+
+#[test]
 fn localized_root_sets_accesskit_language_and_rtl_direction() {
     use desktop_gpui::{i18n, ui::a11y::Accessible};
     use gpui::{
