@@ -5032,7 +5032,8 @@ impl EditorPane {
             .document
             .resolve(selection.head)
             .is_ok_and(|resolved| resolved.node.kind() == "codeBlock");
-        let links = rich && metadata.is_none() && model.label_selected();
+        let snapshot = (rich && metadata.is_none() && !model.read_only && !model.composing())
+            .then(|| model.document.clone());
         let destination = self.init.document.id.0.clone();
         let job = cx.background_executor().spawn(async move {
             if code {
@@ -5040,7 +5041,10 @@ impl EditorPane {
                 if text.len() > 1024 * 1024 { return Err("Paste exceeds the 1 MiB transaction limit".into()); }
                 return Ok(Prepared::Code(text));
             }
-            let address = links.then(|| clipboard::web_address(&text)).flatten();
+            let address = snapshot.and_then(|document| {
+                let address = clipboard::web_address(&text)?;
+                clipboard::label_selected(&document, selection.range()).then_some(address)
+            });
             let slice = || {
                 if let Some(metadata) = metadata { return clipboard::parse_slice(&metadata, &destination); }
                 if rich

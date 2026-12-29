@@ -482,6 +482,7 @@ fn pasting_an_address_over_a_label_links_it_and_keeps_the_label(cx: &mut TestApp
             {"type": "text", "text": "code", "marks": [{"type": "code"}]}
         ]}),
         paragraph("next"),
+        paragraph("last"),
     ];
     let (fixture, cx) = fixture(cx, content);
     let editor = fixture.editor.clone();
@@ -521,6 +522,14 @@ fn pasting_an_address_over_a_label_links_it_and_keeps_the_label(cx: &mut TestApp
         (label, address, "secondary-shift-v"),
         (to(20), address, "secondary-v"),
         (to(24), address, "secondary-v"),
+        (
+            super::model::Selection {
+                anchor: 22,
+                head: 30,
+            },
+            address,
+            "secondary-v",
+        ),
         (label, "https://a.invalid https://b.invalid", "secondary-v"),
         (label, "https://a.invalid,https://b.invalid", "secondary-v"),
         (label, "https://a.invalid@b.invalid", "secondary-v"),
@@ -578,11 +587,16 @@ fn pasting_an_address_over_another_address_leaves_no_old_address_behind(cx: &mut
                 [if replaced { address } else { label }],
                 "{label}"
             );
-            assert_eq!(
-                pasted.to_string().contains("\"link\""),
-                !replaced,
-                "{label}"
-            );
+            let marks = &pasted["content"][0]["content"][0]["marks"];
+            if replaced {
+                assert!(marks.is_null(), "{label}");
+            } else {
+                assert_eq!(
+                    marks,
+                    &json!([{"type": "link", "attrs": {"href": address, "target": null}}]),
+                    "{label}"
+                );
+            }
             cx.simulate_keystrokes("secondary-z");
             assert_eq!(body(&editor, cx), before);
             cx.simulate_keystrokes("secondary-shift-z");

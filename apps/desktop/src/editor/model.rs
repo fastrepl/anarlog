@@ -1525,32 +1525,6 @@ impl EditorModel {
         Ok(())
     }
 
-    pub fn label_selected(&self) -> bool {
-        if self.read_only || self.composing() || self.selection.is_empty() {
-            return false;
-        }
-        let Ok(mut selected) = super::transform::copy_range(&self.document, self.selection.range())
-        else {
-            return false;
-        };
-        let label = loop {
-            let Some(node) = selected.get(0).filter(|_| selected.len() == 1) else {
-                return false;
-            };
-            if node.is_textblock() {
-                break node.clone();
-            }
-            selected = node.children.clone();
-        };
-        let mut plain = label.kind() != "codeBlock";
-        label.children.visit(&mut |node| {
-            plain &= (node.text.is_some() || node.kind() == "hardBreak")
-                && node.marks().iter().all(|mark| mark["type"] != "code");
-        });
-        let text = inline_text(&label.children);
-        plain && !text.trim().is_empty() && !super::clipboard::is_address(&text)
-    }
-
     pub fn set_link(&mut self, href: &str) -> EditResult<()> {
         self.ensure_editable()?;
         if !href.is_empty() && !super::clipboard::openable_link(href) {
