@@ -412,7 +412,7 @@ impl PreferencesView {
         &self,
         colors: &Theme,
         cx: &Context<Self>,
-    ) -> Vec<(AnyElement, Option<controls::Handler>)> {
+    ) -> Vec<(AnyElement, Option<controls::RowToggle>)> {
         let open = i18n::t_resolved("Open", cx);
         let quit = i18n::t_resolved("Quit", cx);
         [
@@ -435,6 +435,7 @@ impl PreferencesView {
                 .a11y_language(open.locale),
                 colors,
             )
+            .id(SharedString::from(format!("setting:help:{label}")))
         })
         .into_iter()
         .chain([setting_row(
@@ -452,7 +453,8 @@ impl PreferencesView {
             )
             .a11y_language(quit.locale),
             colors,
-        )])
+        )
+        .id("setting:quit")])
         .map(|row| (row.into_any_element(), None))
         .collect()
     }
@@ -1709,7 +1711,7 @@ impl PreferencesView {
                 cx,
             ));
         }
-        let gated = |(row, toggle): (AnyElement, Option<controls::Handler>),
+        let gated = |(row, toggle): (AnyElement, Option<controls::RowToggle>),
                      cx: &mut Context<Self>| {
             (
                 plan_gate(pro, div().w_full().child(row), cx)
