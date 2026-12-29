@@ -1,9 +1,9 @@
-use std::sync::Arc;
+use std::{cell::LazyCell, collections::HashMap, ops::Range, sync::Arc};
 
 use super::{
     document::{Document, NodeRef},
     model::Mapping,
-    sequence::Measured,
+    sequence::{Measured, Sequence},
 };
 
 pub const ANCHOR_BLOCK_SEPARATOR: &str = "\n";
@@ -42,6 +42,7 @@ pub enum EditorCommentEvent {
         comment_ids: Vec<Arc<str>>,
         position: usize,
     },
+    TextInserted(Range<usize>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,6 +76,10 @@ pub struct DocumentTextProjection {
 
 impl DocumentTextProjection {
     pub fn build(document: &Document) -> Self {
+        Self::of(&document.root.children)
+    }
+
+    fn of(blocks: &Sequence<NodeRef>) -> Self {
         fn is_inline_leaf(node: &NodeRef) -> bool {
             matches!(
                 node.kind(),
@@ -166,8 +171,7 @@ impl DocumentTextProjection {
         let mut segments = Vec::new();
         let mut first = true;
         let mut pos = 0usize;
-        for index in 0..document.root.children.len() {
-            let child = document.root.children.get(index).expect("child");
+        blocks.visit(&mut |child| {
             visit(
                 child,
                 pos,
@@ -177,7 +181,7 @@ impl DocumentTextProjection {
                 &mut segments,
             );
             pos += child.units();
-        }
+        });
         Self { text, segments }
     }
 
@@ -232,6 +236,51 @@ impl DocumentTextProjection {
             }
         }
         self.segments.first().map(|segment| segment.pos_start)
+    }
+
+    fn units(&self) -> usize {
+        self.segments.last().map_or(0, |segment| segment.utf16_end)
+    }
+
+    fn unit_at(&self, pos: usize) -> usize {
+        let index = self
+            .segments
+            .partition_point(|segment| segment.pos_start < pos && segment.pos_end <= pos);
+        self.segments.get(index).map_or(self.units(), |segment| {
+            if segment.kind == ProjectionSegmentKind::Text {
+                segment.utf16_start + pos.saturating_sub(segment.pos_start)
+            } else {
+                segment.utf16_start
+            }
+        })
+    }
+
+    fn pos_at_unit(&self, unit: usize) -> Option<usize> {
+        let index = self
+            .segments
+            .partition_point(|segment| segment.utf16_end <= unit);
+        let Some(segment) = self.segments.get(index) else {
+            return self.segments.last().map(|segment| segment.pos_end);
+        };
+        Some(if segment.kind == ProjectionSegmentKind::Text {
+            segment.pos_start + unit - segment.utf16_start
+        } else {
+            segment.pos_start
+        })
+    }
+
+    fn end_pos_at_unit(&self, unit: usize) -> Option<usize> {
+        let index = self
+            .segments
+            .partition_point(|segment| segment.utf16_start < unit);
+        let Some(segment) = index.checked_sub(1).map(|index| &self.segments[index]) else {
+            return self.segments.first().map(|segment| segment.pos_start);
+        };
+        Some(if segment.kind == ProjectionSegmentKind::Text {
+            segment.pos_start + unit - segment.utf16_start
+        } else {
+            segment.pos_end
+        })
     }
 
     pub fn is_separator_at_byte(&self, byte_index: usize) -> bool {
@@ -523,6 +572,138 @@ pub fn remap_anchors_through_mapping(
         .collect();
     remapped.sort_by_key(|anchor| (anchor.from, anchor.to));
     remapped
+}
+
+pub fn remap_anchors_through_change(
+    anchors: &[ResolvedCommentAnchor],
+    old: &NodeRef,
+    new: &NodeRef,
+    caret: usize,
+) -> (Vec<ResolvedCommentAnchor>, Range<usize>) {
+    let (old, new) = (&old.children, &new.children);
+    let before = old.shared(new, false);
+    let after = old.shared(new, true).min(old.len().min(new.len()) - before);
+    let start = old.prefix(before);
+    let old_end = old.prefix(old.len() - after);
+    let new_end = new.prefix(new.len() - after);
+    let changed = |blocks: &Sequence<NodeRef>| {
+        let changed = blocks.split(before).1;
+        let len = changed.len() - after;
+        DocumentTextProjection::of(&changed.split(len).0)
+    };
+    let (old_text, new_text) = (changed(old), changed(new));
+    let (was, now) = (old_text.text.as_str(), new_text.text.as_str());
+    let caret = new_text.byte_index_at(caret.clamp(start, new_end) - start);
+    let mut suffix = shared_bytes(was.chars().rev(), now[caret..].chars().rev());
+    let prefix = shared_bytes(
+        was[..was.len() - suffix].chars(),
+        now[..now.len() - suffix].chars(),
+    );
+    suffix += shared_bytes(
+        was[prefix..was.len() - suffix].chars().rev(),
+        now[prefix..now.len() - suffix].chars().rev(),
+    );
+    let [prefix, suffix] =
+        [&was[..prefix], &was[was.len() - suffix..]].map(|shared| shared.encode_utf16().count());
+    let mapping = Mapping {
+        old: prefix..old_text.units() - suffix,
+        inserted: new_text.units() - suffix - prefix,
+    };
+    let map = |position: usize, is_end: bool| {
+        if position < start {
+            return Some(position);
+        }
+        if position >= old_end {
+            return Some(position - old_end + new_end);
+        }
+        let unit = mapping.map(old_text.unit_at(position - start), !is_end);
+        let position = if is_end {
+            new_text.end_pos_at_unit(unit)
+        } else {
+            new_text.pos_at_unit(unit)
+        };
+        position.map(|position| start + position)
+    };
+    let mut remapped: Vec<_> = anchors
+        .iter()
+        .filter_map(|anchor| {
+            let (from, to) = (map(anchor.from, false)?, map(anchor.to, true)?);
+            (from < to).then(|| ResolvedCommentAnchor {
+                comment_id: anchor.comment_id.clone(),
+                from,
+                to,
+            })
+        })
+        .collect();
+    remapped.sort_by_key(|anchor| (anchor.from, anchor.to));
+    let inserted = prefix..prefix + mapping.inserted;
+    let inserted = if inserted.is_empty() {
+        start..start
+    } else {
+        start + new_text.pos_at_unit(inserted.start).unwrap_or(0)
+            ..start + new_text.end_pos_at_unit(inserted.end).unwrap_or(0)
+    };
+    (remapped, inserted)
+}
+
+pub fn restore_comment_anchors<'a>(
+    document: &Document,
+    current_revision: Option<u64>,
+    items: impl IntoIterator<Item = (Arc<str>, &'a CommentAnchor, Option<u64>)>,
+    anchors: &[ResolvedCommentAnchor],
+    inserted: Range<usize>,
+) -> Vec<ResolvedCommentAnchor> {
+    let projection = DocumentTextProjection::build(document);
+    let text = projection.text.as_str();
+    let start = projection.byte_index_at(inserted.start);
+    let end = projection.byte_index_at(inserted.end);
+    let units = LazyCell::new(|| text.encode_utf16().collect::<Vec<_>>());
+    let mut restored: HashMap<_, _> = anchors
+        .iter()
+        .map(|anchor| (anchor.comment_id.clone(), anchor.clone()))
+        .collect();
+    for (comment_id, anchor, snapshot_revision) in items {
+        let quote = anchor.quote_exact.as_str();
+        let nearby = text.floor_char_boundary(start.saturating_sub(quote.len()))
+            ..text.ceil_char_boundary(end + quote.len());
+        let intact = |held: &ResolvedCommentAnchor| {
+            let words = projection.unit_at(held.from)..projection.unit_at(held.to);
+            held.to < inserted.start
+                || held.from > inserted.end
+                || units[words].iter().copied().eq(quote.encode_utf16())
+        };
+        if !text[nearby].contains(quote) || restored.get(&comment_id).is_some_and(intact) {
+            continue;
+        }
+        if let Some(range) = resolve_comment_anchor_in_projection(
+            document,
+            &projection,
+            anchor,
+            current_revision,
+            snapshot_revision,
+        ) && range.from < inserted.end
+            && range.to > inserted.start
+        {
+            restored.insert(
+                comment_id.clone(),
+                ResolvedCommentAnchor {
+                    comment_id,
+                    from: range.from,
+                    to: range.to,
+                },
+            );
+        }
+    }
+    let mut restored: Vec<_> = restored.into_values().collect();
+    restored.sort_by_key(|anchor| (anchor.from, anchor.to));
+    restored
+}
+
+fn shared_bytes(left: impl Iterator<Item = char>, right: impl Iterator<Item = char>) -> usize {
+    left.zip(right)
+        .take_while(|(left, right)| left == right)
+        .map(|(shared, _)| shared.len_utf8())
+        .sum()
 }
 
 #[cfg(test)]
