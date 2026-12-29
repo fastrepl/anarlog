@@ -2873,6 +2873,13 @@ fn org_export_keeps_ampersands_in_addresses() {
             r"[[https://example.invalid/a_(b)?c\[d\]=1&e=2][site]]".into(),
         ),
         (
+            json!([text(
+                "site",
+                json!([link("HTTPS://example.invalid/a_(b)?c&d")])
+            )]),
+            "[[HTTPS://example.invalid/a_(b)?c&d][site]]".into(),
+        ),
+        (
             json!([text(href, json!([link(href)]))]),
             format!("<{href}>"),
         ),

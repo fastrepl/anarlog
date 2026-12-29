@@ -363,9 +363,11 @@ fn keep_addresses(node: &mut Value, names: &mut Vec<(String, String)>) {
             && !label.is_empty()
             && !label.contains(']')
             && !address.contains(|ch: char| ch == '\\' || ch.is_control())
-            && ["https://", "http://", "mailto:"]
-                .iter()
-                .any(|scheme| address.starts_with(scheme));
+            && address.split_once(':').is_some_and(|(scheme, _)| {
+                ["https", "http", "mailto"]
+                    .iter()
+                    .any(|kind| scheme.eq_ignore_ascii_case(kind))
+            });
         *target = json!(if becomes_link {
             placeholder(names, address.replace('[', r"\[").replace(']', r"\]"))
         } else {
