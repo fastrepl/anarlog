@@ -2848,6 +2848,11 @@ impl EditorPane {
         }
     }
 
+    pub(crate) fn conflicting_version(&self) -> Option<(u64, u64)> {
+        let external = self.conflict_external()?;
+        Some((self.newest_conflict, external.generation))
+    }
+
     pub(crate) fn set_shift_tab_leaves(&mut self, leaves: bool) {
         self.shift_tab_leaves = leaves;
     }

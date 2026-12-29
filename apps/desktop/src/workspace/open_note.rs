@@ -3454,6 +3454,9 @@ impl NoteView {
                         summary.conflict = conflict;
                         cx.notify();
                     }
+                    if this.is_conflict_banner_outdated(cx) {
+                        cx.notify();
+                    }
                 }
             }),
         ];
@@ -4978,6 +4981,9 @@ impl Render for NoteView {
             .relative()
             .flex()
             .flex_col()
+            .capture_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, cx| {
+                this.release_conflict_press(&event.keystroke.key, cx);
+            }))
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 let modifiers = event.keystroke.modifiers;
                 let handled = if this.repeats_conflict_press(event, cx)

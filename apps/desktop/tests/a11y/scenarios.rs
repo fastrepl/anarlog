@@ -9437,7 +9437,7 @@ fn the_keyboard_settles_one_save_conflict_per_press_and_returns_to_the_text() {
         futures::executor::block_on(reply.receive()).unwrap()
     };
     let main: AnyWindowHandle = app.window.into();
-    let act = |window, target_node: NodeId, action| {
+    let send_action = |window, target_node: NodeId, action| {
         let state = app.platform.window(window);
         (state.borrow().callbacks.as_ref().unwrap().action)(ActionRequest {
             action,
@@ -9445,25 +9445,34 @@ fn the_keyboard_settles_one_save_conflict_per_press_and_returns_to_the_text() {
             target_node,
             data: None,
         });
+    };
+    let act = |window, target_node, action| {
+        send_action(window, target_node, action);
         app.settle();
     };
-    let send = |window: AnyWindowHandle, key: &'static str, held: bool| {
+    let key = |window: AnyWindowHandle, key: &'static str, held: bool, down: bool| {
         let keystroke = gpui::Keystroke::parse(key).unwrap();
-        let down = PlatformInput::KeyDown(gpui::KeyDownEvent {
-            keystroke: keystroke.clone(),
-            is_held: held,
-            prefer_character_input: false,
+        let event = if down {
+            PlatformInput::KeyDown(gpui::KeyDownEvent {
+                keystroke,
+                is_held: held,
+                prefer_character_input: false,
+            })
+        } else {
+            PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke })
+        };
+        app.app.update(|cx| {
+            cx.update_window(window, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                window.dispatch_event(event, cx);
+            })
+            .unwrap()
         });
-        for event in [down, PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke })] {
-            app.app.update(|cx| {
-                cx.update_window(window, |_, window, cx| {
-                    window.draw(cx).clear(cx);
-                    window.dispatch_event(event, cx);
-                })
-                .unwrap()
-            });
-            app.platform.dispatcher.run_until_parked();
-        }
+        app.platform.dispatcher.run_until_parked();
+    };
+    let send = |window, name, held| {
+        key(window, name, held, true);
+        key(window, name, held, false);
     };
     let focused = |window| app.window_tree(window).focused().label().to_owned();
     let press = |window, key| {
@@ -9492,7 +9501,11 @@ fn the_keyboard_settles_one_save_conflict_per_press_and_returns_to_the_text() {
         });
     };
 
-    let start = |window| {
+    let idle = || {
+        futures::executor::block_on(app.runtime.flush().unwrap().receive()).unwrap();
+        app.platform.dispatcher.run_until_parked();
+    };
+    let appear = |window| {
         let editor = app
             .window_tree(window)
             .root()
@@ -9519,12 +9532,17 @@ fn the_keyboard_settles_one_save_conflict_per_press_and_returns_to_the_text() {
                  updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', max(updated_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), '+0.001 seconds')
              WHERE id IN ('s-hiring', 's-critique', 's-critique-summary');",
         );
-        act(window, retry, Action::Click);
-        app.until("the conflict", |_| {
-            let tree = app.window_tree(window);
-            let held = tree.try_find(Role::Button, UNSAVED).is_some();
-            (shown(window) && !held).then_some(())
-        });
+        send_action(window, retry, Action::Click);
+        for _ in 0..1000 {
+            idle();
+            if shown(window) {
+                return editor;
+            }
+        }
+        panic!("never saw the conflict");
+    };
+    let start = |window| {
+        let editor = appear(window);
         act(window, editor, Action::Focus);
         type_text(window, "ctrl-end");
         editor
@@ -9627,29 +9645,33 @@ fn the_keyboard_settles_one_save_conflict_per_press_and_returns_to_the_text() {
     press(main, "enter");
     settled(main, "s-critique-summary", &theirs[1]);
 
-    let click = |choice: gpui::accesskit::Rect, click_count| {
+    let mouse = |choice: gpui::accesskit::Rect, click_count, down| {
         let position = gpui::point(
             gpui::px(((choice.x0 + choice.x1) / 2.) as f32),
             gpui::px(((choice.y0 + choice.y1) / 2.) as f32),
         );
-        for event in [
+        let event = if down {
             PlatformInput::MouseDown(gpui::MouseDownEvent {
                 position,
                 click_count,
                 ..Default::default()
-            }),
+            })
+        } else {
             PlatformInput::MouseUp(gpui::MouseUpEvent {
                 position,
                 click_count,
                 ..Default::default()
-            }),
-        ] {
-            app.app.update(|cx| {
-                cx.update_window(main, |_, window, cx| window.dispatch_event(event, cx))
-                    .unwrap()
-            });
-        }
+            })
+        };
+        app.app.update(|cx| {
+            cx.update_window(main, |_, window, cx| window.dispatch_event(event, cx))
+                .unwrap()
+        });
         app.platform.dispatcher.run_until_parked();
+    };
+    let click = |choice, click_count| {
+        mouse(choice, click_count, true);
+        mouse(choice, click_count, false);
     };
     app.press(app.tree().find(Role::Tab, "Summary").id);
     start(main);
@@ -9670,6 +9692,56 @@ fn the_keyboard_settles_one_save_conflict_per_press_and_returns_to_the_text() {
     let theirs = text("s-critique-summary");
     click(bounds, 1);
     settled(main, "s-critique-summary", &theirs);
+
+    app.press(app.tree().find(Role::Tab, "Summary").id);
+    appear(main);
+    let theirs = text("s-critique-summary");
+    click(choice().1, 1);
+    settled(main, "s-critique-summary", &theirs);
+
+    for (chosen_with, typed, added) in [("enter", "space", "x /2"), ("space", "enter", "x/3")] {
+        let mine = text("s-critique-summary").replace("/2", "");
+        start(main);
+        for _ in 0..3 {
+            press(main, "shift-tab");
+        }
+        send(main, chosen_with, false);
+        type_text(main, typed);
+        settled(main, "s-critique-summary", &format!("{mine}{added}"));
+    }
+
+    for with_mouse in [true, false] {
+        start(main);
+        let (before, bounds) = choice();
+        if with_mouse {
+            mouse(bounds, 1, true);
+        } else {
+            press(main, "shift-tab");
+            press(main, "shift-tab");
+            key(main, "enter", false, true);
+        }
+        run_sql(
+            &app,
+            "UPDATE session_documents
+             SET body = json_set(body, '$.content[1].content[0].text', 'Newest'),
+                 updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', updated_at, '+1 second')
+             WHERE id = 's-critique-summary';",
+        );
+        app.until("the newer version", |_| {
+            (choice().0 != before).then_some(())
+        });
+        if with_mouse {
+            mouse(bounds, 1, false);
+        } else {
+            key(main, "enter", false, false);
+        }
+        app.settle();
+        assert!(shown(main), "the press was for the version before");
+        let newest = text("s-critique-summary");
+        assert!(newest.starts_with("Newest"));
+        click(bounds, 1);
+        settled(main, "s-critique-summary", &newest);
+    }
 }
 
 #[test]

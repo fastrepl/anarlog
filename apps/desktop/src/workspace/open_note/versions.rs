@@ -13,8 +13,8 @@ use futures::{
 };
 use gpui::{
     AnyElement, AnyView, BoxShadow, ClickEvent, Context, Entity, FocusHandle, Focusable, Hsla,
-    KeyDownEvent, Keystroke, MouseButton, ScrollHandle, SharedString, Subscription, Window,
-    anchored, deferred, div, point, prelude::*, px, rgb,
+    KeyDownEvent, KeyboardButton, Keystroke, MouseButton, ScrollHandle, SharedString, Subscription,
+    Window, anchored, deferred, div, point, prelude::*, px, rgb,
 };
 use serde_json::{Value, json};
 
@@ -64,6 +64,7 @@ const VERSIONS_SQL: &str = "SELECT id, body, body_format, source, created_at
 
 const PREVIEW_LENGTH: usize = 160;
 const REPEATED_PRESS: Duration = Duration::from_millis(400);
+const HELD_KEY_GAP: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Debug, PartialEq)]
 struct Conflict {
@@ -149,12 +150,18 @@ pub(super) struct Versions {
     next_generation: u64,
     history: Option<History>,
     banner: Option<ConflictBanner>,
-    pressed: Option<Instant>,
+    pressed: Option<ConflictPress>,
     replaced: Option<Instant>,
 }
 
+struct ConflictPress {
+    key: Option<&'static str>,
+    at: Instant,
+    released: Instant,
+}
+
 struct ConflictBanner {
-    conflicts: Vec<u64>,
+    conflicts: Vec<(u64, u64)>,
     stops: [FocusHandle; 3],
     return_focus: Option<FocusHandle>,
 }
@@ -310,6 +317,9 @@ impl NoteView {
             let conflict = editor.read(cx).save_conflict();
             if conflict != this.versions.memo_conflict || editor.read(cx).load_failed() {
                 this.versions.memo_conflict = conflict;
+                cx.notify();
+            }
+            if this.is_conflict_banner_outdated(cx) {
                 cx.notify();
             }
         }));
@@ -730,14 +740,21 @@ impl NoteView {
         cx.notify();
     }
 
-    fn save_conflicts(&self, cx: &gpui::App) -> Vec<u64> {
+    fn save_conflicts(&self, cx: &gpui::App) -> Vec<(u64, u64)> {
         let mut conflicts: Vec<_> = self
             .conflicted_editors(cx)
             .iter()
-            .map(|editor| editor.read(cx).newest_conflict)
+            .filter_map(|editor| editor.read(cx).conflicting_version())
             .collect();
         conflicts.sort_unstable();
         conflicts
+    }
+
+    pub(super) fn is_conflict_banner_outdated(&self, cx: &gpui::App) -> bool {
+        self.versions
+            .banner
+            .as_ref()
+            .is_some_and(|banner| banner.conflicts != self.save_conflicts(cx))
     }
 
     pub(super) fn sync_conflict_banner(
@@ -756,8 +773,14 @@ impl NoteView {
                 editor.set_shift_tab_leaves(!conflicts.is_empty())
             });
         }
-        let shown = self.versions.banner.as_ref();
-        if shown.map_or(conflicts.is_empty(), |banner| banner.conflicts == conflicts) {
+        let ids =
+            |conflicts: &[(u64, u64)]| conflicts.iter().map(|(id, _)| *id).collect::<Vec<_>>();
+        if let Some(banner) = &mut self.versions.banner {
+            if ids(&banner.conflicts) == ids(&conflicts) {
+                banner.conflicts = conflicts;
+                return;
+            }
+        } else if conflicts.is_empty() {
             return;
         }
         let banner = (!conflicts.is_empty()).then(|| ConflictBanner {
@@ -766,7 +789,11 @@ impl NoteView {
             return_focus: None,
         });
         let now = cx.background_executor().now();
-        self.versions.replaced = Some(now);
+        if self.versions.banner.is_some()
+            || self.versions.viewing.is_none() && self.versions.kept().next().is_some()
+        {
+            self.versions.replaced = Some(now);
+        }
         let Some(settled) = std::mem::replace(&mut self.versions.banner, banner) else {
             return;
         };
@@ -781,7 +808,13 @@ impl NoteView {
         if settled.stops.iter().any(|stop| stop.is_focused(window))
             && let Some(text) = text
         {
-            self.versions.pressed = Some(now);
+            if window.last_input_was_keyboard() {
+                self.versions.pressed = Some(ConflictPress {
+                    key: self.versions.pressed.as_ref().and_then(|press| press.key),
+                    at: now,
+                    released: now,
+                });
+            }
             text.focus(window, cx);
         }
     }
@@ -880,20 +913,40 @@ impl NoteView {
         event: &KeyDownEvent,
         cx: &mut Context<Self>,
     ) -> bool {
+        let key = match event.keystroke.key.as_str() {
+            "enter" => "enter",
+            "space" => "space",
+            _ => {
+                self.versions.pressed = None;
+                return false;
+            }
+        };
         let now = cx.background_executor().now();
-        self.versions.pressed = self.versions.pressed.filter(|pressed| {
-            matches!(event.keystroke.key.as_str(), "enter" | "space")
-                && (event.is_held || now.duration_since(*pressed) < REPEATED_PRESS)
+        let modified = event.keystroke.modifiers.modified();
+        self.versions.pressed.take_if(|press| {
+            let held = event.is_held || now.duration_since(press.released) < HELD_KEY_GAP;
+            let again = !modified && now.duration_since(press.at) < REPEATED_PRESS;
+            press.key.is_some_and(|pressed| pressed != key) || !held && !again
         });
-        if let Some(pressed) = &mut self.versions.pressed {
-            *pressed = now;
+        let Some(press) = &mut self.versions.pressed else {
+            return false;
+        };
+        press.key = Some(key);
+        press.released = now;
+        true
+    }
+
+    pub(super) fn release_conflict_press(&mut self, key: &str, cx: &mut Context<Self>) {
+        if let Some(press) = &mut self.versions.pressed
+            && press.key == Some(key)
+        {
+            press.released = cx.background_executor().now();
         }
-        self.versions.pressed.is_some()
     }
 
     fn settle_shown_conflicts(
         &mut self,
-        shown: &[u64],
+        shown: &[(u64, u64)],
         event: &ClickEvent,
         settle: fn(&mut Self, &mut Context<Self>),
         cx: &mut Context<Self>,
@@ -901,9 +954,20 @@ impl NoteView {
         if self.save_conflicts(cx) != shown {
             return;
         }
-        if event.is_keyboard() {
-            self.versions.pressed = Some(cx.background_executor().now());
-        }
+        self.versions.pressed = match event {
+            ClickEvent::Keyboard(press) => {
+                let now = cx.background_executor().now();
+                Some(ConflictPress {
+                    key: match press.button {
+                        KeyboardButton::Enter => Some("enter"),
+                        KeyboardButton::Space => Some("space"),
+                    },
+                    at: now,
+                    released: now,
+                })
+            }
+            _ => None,
+        };
         settle(self, cx);
     }
 
@@ -949,7 +1013,15 @@ impl NoteView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let newest = banner.conflicts.last().copied().unwrap_or_default();
+        let newest = banner.conflicts.last().map_or(0, |(conflict, _)| *conflict);
+        let versions = banner
+            .conflicts
+            .iter()
+            .map(|(_, version)| version)
+            .sum::<u64>();
+        let id = |stop: &FocusHandle| -> gpui::ElementId {
+            (gpui::ElementId::from(stop), versions.to_string()).into()
+        };
         let [keep, use_other, history] = &banner.stops;
         let stop = |button: Button, focus: &FocusHandle| {
             button.track_focus(focus).when(
@@ -1027,13 +1099,13 @@ impl NoteView {
                             .gap_2()
                             .on_key_down(cx.listener(Self::conflict_banner_key))
                             .child(settle(
-                                stop(button(keep, keep_label, true, busy, colors), keep),
+                                stop(button(id(keep), keep_label, true, busy, colors), keep),
                                 Self::keep_this_version,
                                 cx,
                             ))
                             .child(settle(
                                 stop(
-                                    button(use_other, use_other_label, true, busy, colors),
+                                    button(id(use_other), use_other_label, true, busy, colors),
                                     use_other,
                                 ),
                                 Self::use_other_version,
@@ -1041,7 +1113,7 @@ impl NoteView {
                             ))
                             .child(
                                 stop(
-                                    button(history, history_label, false, false, colors),
+                                    button(id(history), history_label, false, false, colors),
                                     history,
                                 )
                                 .on_click(
@@ -2314,7 +2386,7 @@ mod tests {
         });
         for choice in [NoteView::use_other_version, NoteView::keep_this_version] {
             window.update_view(|note, _, cx| {
-                note.settle_shown_conflicts(&[1], &ClickEvent::default(), choice, cx);
+                note.settle_shown_conflicts(&[(1, 1)], &ClickEvent::default(), choice, cx);
                 assert!(!note.versions.is_busy());
             });
         }
