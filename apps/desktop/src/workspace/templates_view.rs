@@ -941,6 +941,7 @@ impl TemplatesView {
         let save = self.saves;
         form.saving = changes.clone();
         form.latest_save = save;
+        cx.notify();
         let id = form.id.clone();
         let reply = templates::save(&self.runtime, id.clone(), changes.clone());
         cx.spawn(async move |this, cx| {
@@ -1055,6 +1056,7 @@ impl TemplatesView {
         self.close_menu();
         if let Some(form) = self.form.take() {
             crate::application::toasts::dismiss(&save_failed(&form.id), cx);
+            self.selected = Some(Selection::Mine(form.id));
         }
         self.focus.focus(window, cx);
         self.sync_form(cx);
@@ -3046,6 +3048,58 @@ mod tests {
         sql("DROP TRIGGER refuse");
         save(&second, "Second again", cx);
         assert_eq!(alerts(cx), [false, false]);
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_template_redraws_when_its_save_starts(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        block_on(
+            templates::create(&runtime, "New Template")
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let rows = runtime
+            .submit(|services| async move {
+                services
+                    .executor
+                    .execute(templates::LIBRARY_SQL.into(), vec![])
+                    .await
+                    .map_err(super::super::mutations::failure)
+            })
+            .unwrap();
+        let library = templates::decode_library(&block_on(rows.receive()).unwrap());
+        let view = cx.new(|cx| TemplatesView::new(runtime.clone(), cx));
+        view.update(cx, |view, cx| {
+            view.apply(library, cx);
+            view.edit(
+                Changes {
+                    title: Some("Draft".into()),
+                    ..Changes::default()
+                },
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        let redrawn = std::rc::Rc::new(std::cell::Cell::new(false));
+        let seen = redrawn.clone();
+        cx.update(|cx| {
+            cx.observe(&view, move |view, cx| {
+                let saving = |form: &Form| !form.saving.is_empty();
+                seen.set(seen.get() || view.read(cx).form.as_ref().is_some_and(saving));
+            })
+            .detach();
+        });
+        cx.executor().advance_clock(SAVE_DELAY);
+        cx.run_until_parked();
+        assert!(redrawn.get());
         block_on(runtime.shutdown()).unwrap();
     }
 

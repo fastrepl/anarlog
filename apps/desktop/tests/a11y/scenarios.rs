@@ -13286,8 +13286,14 @@ fn deleting_another_template_keeps_the_unsaved_one_open_after_it_saves() {
     app.until("the deletion", |tree| {
         tree.try_find(Role::Button, "1:1").is_none().then_some(())
     });
+    app.press(app.tree().find(Role::Button, "Discard").id);
+    let title = app.tree().find(Role::TextInput, TITLE).id;
+    assert_eq!(
+        app.tree().find(Role::TextInput, TITLE).value(),
+        Some("Interview debrief")
+    );
     run_sql(&app, "DROP TRIGGER fail_template;");
-    app.set_value(app.tree().find(Role::TextInput, TITLE).id, "Saved");
+    app.set_value(title, "Saved");
     app.until("the saved title in the list", |tree| {
         tree.try_find(Role::Button, "Saved").map(|_| ())
     });
