@@ -9,45 +9,210 @@ pub fn parse(html: &str) -> EditResult<(Document, bool)> {
         return Err("HTML clipboard exceeds 1 MiB".into());
     }
     let dom = parse_document(RcDom::default(), Default::default()).one(html);
-    let mut budget = 50_000;
-    let content = convert(&dom.document, &[], 0, &mut budget)?;
-    let content = blocks(content);
+    let mut state = State {
+        budget: 50_000,
+        omitted: 0,
+    };
+    let content = blocks(convert(&dom.document, &[], false, 0, &mut state)?)?;
+    if state.omitted > 0 && !has_content(&content) {
+        return Err("HTML has no supported content; paste as plain text".into());
+    }
     Document::parse(json!({"type":"doc","content":content}).to_string().into())
         .map(|document| (document, true))
 }
 
-fn blocks(content: Vec<Value>) -> Vec<Value> {
+struct State {
+    budget: usize,
+    omitted: usize,
+}
+
+impl State {
+    fn enter(&mut self, depth: usize) -> EditResult<()> {
+        if depth > 64 || self.budget == 0 {
+            return Err("HTML clipboard exceeds structural limits".into());
+        }
+        self.budget -= 1;
+        Ok(())
+    }
+}
+
+fn unsupported(tag: &str) -> String {
+    format!("HTML contains {tag}; paste as plain text to omit it")
+}
+
+fn has_content(nodes: &[Value]) -> bool {
+    nodes.iter().any(|node| match node["type"].as_str() {
+        Some("text") => node["text"]
+            .as_str()
+            .is_some_and(|text| !text.trim().is_empty()),
+        Some("image" | "fileAttachment" | "mention-@") => true,
+        _ => node["content"]
+            .as_array()
+            .is_some_and(|content| has_content(content)),
+    })
+}
+
+fn without_icons(mut nodes: Vec<Value>) -> EditResult<Vec<Value>> {
+    let count = nodes.len();
+    nodes.retain(|node| node["type"] != "svg");
+    if nodes.len() < count && !has_content(&nodes) {
+        return Err(unsupported("svg"));
+    }
+    Ok(nodes)
+}
+
+fn plain_drawing(
+    handle: &Handle,
+    hidden: bool,
+    depth: usize,
+    state: &mut State,
+) -> EditResult<bool> {
+    state.enter(depth)?;
+    match &handle.data {
+        NodeData::Text { contents } => return Ok(contents.borrow().trim().is_empty()),
+        NodeData::Element { name, attrs, .. } => {
+            if matches!(name.local.as_ref(), "title" | "desc") {
+                return Ok(handle.children.borrow().iter().all(|child| {
+                    matches!(&child.data, NodeData::Text { contents }
+                        if hidden || contents.borrow().trim().is_empty())
+                }));
+            }
+            let shape = matches!(
+                name.local.as_ref(),
+                "svg"
+                    | "g"
+                    | "path"
+                    | "circle"
+                    | "ellipse"
+                    | "line"
+                    | "polyline"
+                    | "polygon"
+                    | "rect"
+                    | "defs"
+                    | "symbol"
+                    | "use"
+                    | "clipPath"
+                    | "mask"
+                    | "linearGradient"
+                    | "radialGradient"
+                    | "stop"
+            );
+            let plain = attrs
+                .borrow()
+                .iter()
+                .all(|attr| match attr.name.local.as_ref() {
+                    "href" => attr.value.starts_with('#'),
+                    "aria-label" | "aria-labelledby" => hidden,
+                    "role" => hidden || !attr.value.eq_ignore_ascii_case("img"),
+                    name => !name.starts_with("on"),
+                });
+            if !shape || !plain {
+                return Ok(false);
+            }
+        }
+        _ => {}
+    }
+    for child in handle.children.borrow().iter() {
+        if !plain_drawing(child, hidden, depth + 1, state)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn mail_link(href: &str) -> bool {
+    href.split_once(':').is_some_and(|(scheme, address)| {
+        scheme.eq_ignore_ascii_case("mailto")
+            && !address.trim().is_empty()
+            && !address.chars().any(char::is_control)
+    })
+}
+
+fn style_marks(tag: &str, style: &str, linked: bool, marks: &mut Vec<Value>) {
+    let mut bold = matches!(tag, "b" | "strong").then_some(true);
+    let mut italic = matches!(tag, "i" | "em").then_some(true);
+    let mut strike = matches!(tag, "s" | "del" | "strike");
+    let mut underline = tag == "u";
+    for (name, value) in style.split(';').filter_map(|entry| entry.split_once(':')) {
+        let value = value.to_ascii_lowercase();
+        let value = value.trim().trim_end_matches("!important").trim_end();
+        match name.trim().to_ascii_lowercase().as_str() {
+            "font-weight" => match value {
+                "bold" | "bolder" => bold = Some(true),
+                "normal" | "lighter" => bold = Some(false),
+                _ => {
+                    if let Ok(weight) = value.parse::<u16>() {
+                        bold = Some(weight >= 600);
+                    }
+                }
+            },
+            "font-style" => match value.split_ascii_whitespace().next() {
+                Some("italic" | "oblique") => italic = Some(true),
+                Some("normal") => italic = Some(false),
+                _ => {}
+            },
+            "text-decoration" | "text-decoration-line" => {
+                let has = |line| value.split_ascii_whitespace().any(|part| part == line);
+                if has("none") || has("underline") || has("line-through") {
+                    underline = has("underline") && (underline || !linked);
+                    strike = has("line-through");
+                }
+            }
+            _ => {}
+        }
+    }
+    if matches!(tag, "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "th") {
+        bold = bold.filter(|bold| !bold);
+    }
+    for (mark, on) in [
+        ("bold", bold),
+        ("italic", italic),
+        ("strike", strike.then_some(true)),
+        ("underline", underline.then_some(true)),
+        ("highlight", (tag == "mark").then_some(true)),
+        ("code", (tag == "code").then_some(true)),
+    ] {
+        match on {
+            Some(true) if marks.iter().all(|kept| kept["type"] != mark) => {
+                marks.push(json!({"type":mark}));
+            }
+            Some(false) => marks.retain(|kept| kept["type"] != mark),
+            _ => {}
+        }
+    }
+}
+
+fn blocks(content: Vec<Value>) -> EditResult<Vec<Value>> {
     let mut result = Vec::new();
     let mut inline = Vec::new();
     for child in content {
         if matches!(
             child["type"].as_str(),
-            Some("text" | "hardBreak" | "mention-@" | "appLink")
+            Some("text" | "hardBreak" | "mention-@" | "appLink" | "svg")
         ) {
             inline.push(child);
         } else {
             if !inline.is_empty() {
-                result.push(json!({"type":"paragraph","content":std::mem::take(&mut inline)}));
+                let inline = without_icons(std::mem::take(&mut inline))?;
+                result.push(json!({"type":"paragraph","content":inline}));
             }
             result.push(child);
         }
     }
     if !inline.is_empty() || result.is_empty() {
-        result.push(json!({"type":"paragraph","content":inline}));
+        result.push(json!({"type":"paragraph","content":without_icons(inline)?}));
     }
-    result
+    Ok(result)
 }
 
 fn convert(
     handle: &Handle,
     marks: &[Value],
+    linked: bool,
     depth: usize,
-    budget: &mut usize,
+    state: &mut State,
 ) -> EditResult<Vec<Value>> {
-    if depth > 64 || *budget == 0 {
-        return Err("HTML clipboard exceeds structural limits".into());
-    }
-    *budget -= 1;
+    state.enter(depth)?;
     if let NodeData::Text { contents } = &handle.data {
         let text = contents.borrow().to_string();
         return Ok(if text.is_empty() {
@@ -80,38 +245,40 @@ fn convert(
     ) {
         return Ok(vec![]);
     }
-    if matches!(
-        tag,
-        "iframe" | "object" | "embed" | "svg" | "video" | "audio"
-    ) {
-        return Err(format!(
-            "HTML contains {tag}; paste as plain text to omit it"
-        ));
+    if tag == "svg" {
+        let hidden = attr("aria-hidden") == Some("true")
+            || matches!(attr("role"), Some("presentation" | "none"));
+        if !plain_drawing(handle, hidden, depth, state)? {
+            return Err(unsupported(tag));
+        }
+        state.omitted += 1;
+        return Ok(if hidden {
+            vec![]
+        } else {
+            vec![json!({"type":"svg"})]
+        });
     }
+    if matches!(tag, "iframe" | "object" | "embed" | "video" | "audio") {
+        return Err(unsupported(tag));
+    }
+    let linked = linked || tag == "a";
     let mut marks = marks.to_vec();
-    let mark = match tag {
-        "b" | "strong" => Some("bold"),
-        "i" | "em" => Some("italic"),
-        "s" | "del" | "strike" => Some("strike"),
-        "u" => Some("underline"),
-        "mark" => Some("highlight"),
-        "code" => Some("code"),
-        _ => None,
-    };
-    if let Some(mark) = mark {
-        marks.push(json!({"type":mark}));
-    }
+    style_marks(tag, attr("style").unwrap_or_default(), linked, &mut marks);
     if tag == "a"
         && let Some(href) = attr("href")
     {
-        if !super::clipboard::openable_link(href) {
+        if super::clipboard::openable_link(href) {
+            marks.push(json!({"type":"link","attrs":{"href":href,"target":attr("target")}}));
+        } else if mail_link(href) {
+            state.omitted += 1;
+        } else {
             return Err("HTML link uses an unsupported scheme".into());
         }
-        marks.push(json!({"type":"link","attrs":{"href":href,"target":attr("target")}}));
     }
+    let omitted = state.omitted;
     let mut children = Vec::new();
     for child in handle.children.borrow().iter() {
-        children.extend(convert(child, &marks, depth + 1, budget)?);
+        children.extend(convert(child, &marks, linked, depth + 1, state)?);
     }
     let kind = match tag {
         "p" => "paragraph",
@@ -132,7 +299,7 @@ fn convert(
         "img" => "image",
         "span" if attr("data-mention") == Some("true") => "mention-@",
         "div" if attr("data-type") == Some("file-attachment") => "fileAttachment",
-        "div" | "section" | "article" => return Ok(blocks(children)),
+        "div" | "section" | "article" => return blocks(children),
         _ => return Ok(children),
     };
     let mut node_attrs = Map::new();
@@ -268,8 +435,15 @@ fn convert(
         kind,
         "tableCell" | "tableHeader" | "listItem" | "taskItem" | "blockquote"
     ) {
-        children = blocks(children);
+        children = blocks(children)?;
     }
+    if matches!(kind, "tableCell" | "tableHeader")
+        && state.omitted > omitted
+        && !has_content(&children)
+    {
+        return Err("HTML has a table cell with no supported content; paste as plain text".into());
+    }
+    children = without_icons(children)?;
     if matches!(
         kind,
         "table" | "tableRow" | "bulletList" | "orderedList" | "taskList"

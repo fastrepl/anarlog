@@ -724,6 +724,123 @@ fn html_clipboard_entities_nested_lists_grid_and_unsafe_schemes() {
 }
 
 #[test]
+fn pasted_icons_and_mail_links_leave_the_text_around_them() {
+    let runs = |html: &str| {
+        super::html::parse(html).map(|(document, _)| marked_runs(&document.root.value()))
+    };
+    let mut editor = model("one two");
+    let original = editor.document.root.value();
+    editor.select(Selection { anchor: 5, head: 8 });
+    let (fragment, open) = super::html::parse(
+        "<p>안녕 <svg viewBox='0 0 9 9'><path d='M1 1h7'/></svg><a href='https://example.com'>site \
+         <svg aria-hidden='true' role='img'><title>opens</title><use href='#icon'/></svg></a>, \
+         <a href='mailto:avery@example.com' style='text-decoration:underline'>Avery <b>🎉</b></a></p>",
+    )
+    .unwrap();
+    editor.insert_slice(fragment, open).unwrap();
+    let pasted = editor.document.root.value();
+    assert_eq!(
+        marked_runs(&pasted),
+        ["one ", "안녕 ", "site <link>", ", ", "Avery ", "🎉<bold>"]
+    );
+    editor.undo().unwrap();
+    assert_eq!(editor.document.root.value(), original);
+    editor.redo().unwrap();
+    assert_eq!(editor.document.root.value(), pasted);
+    assert_eq!(
+        runs("<div><svg aria-hidden='true'><path/></svg></div><p>card</p>").unwrap(),
+        ["card"]
+    );
+
+    for refused in [
+        "<svg aria-hidden='true'><path/></svg>",
+        "<a href='mailto:avery@example.com'></a>",
+        "<p>a</p><svg><path/></svg><p>b</p>",
+        "<table><tr><td>a</td><td><svg aria-hidden='true'><path/></svg></td></tr></table>",
+        "<p>a <svg aria-label='Verified'><path/></svg></p>",
+        "<p>a <svg><title>Verified</title><path/></svg></p>",
+        "<p>a <svg aria-hidden='true'><text>42</text></svg></p>",
+        "<p>a <svg aria-hidden='true'><script>1</script></svg></p>",
+        "<p>a <svg aria-hidden='true'><title><iframe></iframe></title></svg></p>",
+        "<p>a <svg aria-hidden='true' onload='1'><path/></svg></p>",
+        "<p>a <svg aria-hidden='true'><use xlink:href='https://example.com/i.svg#a'/></svg></p>",
+        "<p>a <svg aria-hidden='true'><image href='https://example.com/a.png'/></svg></p>",
+        "<p>a <svg><path>never closed",
+        "<p>a <video></video></p>",
+        "<p><a href='mailto:'>a</a></p>",
+        "<p><a href=''>a</a></p>",
+        "<p><a href='tel:+15550100'>a</a></p>",
+        "<p><a href='JavaScript:alert(1)'>a</a></p>",
+    ] {
+        assert!(runs(refused).is_err(), "{refused}");
+    }
+    let nested = format!("<p>a <svg>{}</svg></p>", "<g>".repeat(5_000));
+    assert!(runs(&nested).is_err());
+}
+
+#[test]
+fn pasted_styles_set_and_reset_marks() {
+    for (html, expected) in [
+        (
+            "<b style='font-weight:normal'><p><span style='font-weight:400'>a</span>\
+             <span style='font-weight:700'>b</span><b>c</b>d</p></b>",
+            vec!["a", "b<bold>", "c<bold>", "d"],
+        ),
+        (
+            "<strong>a<span style='FONT-WEIGHT: 400 !important'>b</span>\
+             <span style='font-weight:bold'>c</span></strong>",
+            vec!["a<bold>", "b", "c<bold>"],
+        ),
+        (
+            "<b style='mso-bidi-font-weight:normal;font-weight:huge'>a</b>",
+            vec!["a<bold>"],
+        ),
+        (
+            "<span style='font-style:italic'>a<i style='font-style:normal'>b</i></span>",
+            vec!["a<italic>", "b"],
+        ),
+        (
+            "<span style='text-decoration:underline line-through'>a\
+             <span style='text-decoration:none'>b</span></span><u style='text-decoration:none'>c</u>",
+            vec!["a<strike,underline>", "b<strike,underline>", "c"],
+        ),
+        (
+            "<a href='https://example.com'><span style='text-decoration:underline'>a</span></a>",
+            vec!["a<link>"],
+        ),
+        (
+            "<h2 style='font-weight:600'>a <i>b</i></h2>",
+            vec!["a ", "b<italic>"],
+        ),
+    ] {
+        let (document, _) = super::html::parse(html).unwrap();
+        assert_eq!(marked_runs(&document.root.value()), expected, "{html}");
+    }
+}
+
+fn marked_runs(node: &Value) -> Vec<String> {
+    if let Some(text) = node["text"].as_str() {
+        let marks: Vec<_> = node["marks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|mark| mark["type"].as_str())
+            .collect();
+        return vec![if marks.is_empty() {
+            text.to_owned()
+        } else {
+            format!("{text}<{}>", marks.join(","))
+        }];
+    }
+    node["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(marked_runs)
+        .collect()
+}
+
+#[test]
 fn grid_edit_preserves_structure_and_tab_adds_undoable_row() {
     let p = |text| json!({"type":"paragraph","content":[{"type":"text","text":text}]});
     let cell = |text| json!({"type":"tableCell","attrs":{"future":true},"content":[p(text)]});
