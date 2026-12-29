@@ -3053,7 +3053,6 @@ mod tests {
 
     #[gpui::test]
     fn a_template_redraws_when_its_save_starts(cx: &mut gpui::TestAppContext) {
-        cx.executor().allow_parking();
         let directory = tempfile::tempdir().unwrap();
         let (runtime, ready) = RuntimeHandle::start(Profile {
             database: directory.path().join("library.sqlite"),
@@ -3087,7 +3086,6 @@ mod tests {
                 cx,
             );
         });
-        cx.run_until_parked();
         let redrawn = std::rc::Rc::new(std::cell::Cell::new(false));
         let seen = redrawn.clone();
         cx.update(|cx| {
@@ -3097,8 +3095,7 @@ mod tests {
             })
             .detach();
         });
-        cx.executor().advance_clock(SAVE_DELAY);
-        cx.run_until_parked();
+        view.update(cx, |view, cx| view.flush(cx).detach());
         assert!(redrawn.get());
         block_on(runtime.shutdown()).unwrap();
     }
