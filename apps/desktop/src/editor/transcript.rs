@@ -497,6 +497,17 @@ impl TranscriptView {
                 .any(|state| matches!(state, SplitState::Saving { .. }))
     }
 
+    pub(crate) fn quit_error(
+        &self,
+        error: desktop_runtime::ServiceError,
+        cx: &App,
+    ) -> desktop_runtime::ServiceError {
+        let unsaved_text = self.editors.values().any(|editor| {
+            editor.unsaved(cx) && !editor.input.read(cx).buffer.text.trim().is_empty()
+        });
+        crate::i18n::quit_save_error(error, unsaved_text, cx)
+    }
+
     pub fn reveal_conflicted_draft(&mut self, cx: &mut Context<Self>) -> bool {
         self.sync_editors(cx);
         if !self.has_blocking_drafts(cx) {

@@ -1107,6 +1107,10 @@ impl WorkspaceView {
             .update(cx, |templates, cx| templates.flush(cx))
     }
 
+    pub(crate) fn pending_quit_error(&self, error: ServiceError, cx: &App) -> ServiceError {
+        self.templates.read(cx).quit_error(error, cx)
+    }
+
     pub fn can_close(&mut self, cx: &mut Context<Self>) -> bool {
         self.may_leave(Leave::Close, cx)
     }

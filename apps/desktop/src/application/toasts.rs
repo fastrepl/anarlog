@@ -154,11 +154,6 @@ impl Toast {
         self
     }
 
-    pub(super) fn announce_again(mut self) -> Self {
-        self.alert = Some(Self::next());
-        self
-    }
-
     pub fn locale(mut self, locale: &'static str) -> Self {
         self.locale = crate::i18n::resolve_display_locale(locale);
         self
@@ -629,6 +624,13 @@ pub fn localized_error(message: impl Into<Localized>, cx: &mut App) {
     show(Toast::error(text.clone()).id(text).locale(locale), cx);
 }
 
+pub(super) fn quit_refused(message: impl Into<Localized>, cx: &mut App) {
+    let (text, locale) = message.into().parts();
+    let mut toast = Toast::error(text.clone()).id(text).locale(locale);
+    toast.alert = Some(Toast::next());
+    show(toast, cx);
+}
+
 pub fn localized_success(message: impl Into<Localized>, cx: &mut App) {
     let (text, locale) = message.into().parts();
     show(Toast::success(text.clone()).id(text).locale(locale), cx);
@@ -641,6 +643,10 @@ pub fn localized_info(message: impl Into<Localized>, cx: &mut App) {
 
 impl Toasts {
     fn insert(&mut self, toast: Toast, now: Instant) {
+        if toast.alert.is_some() {
+            self.items
+                .retain(|item| item.toast.alert.is_none() || item.toast.id == toast.id);
+        }
         let mut item = Item {
             remaining: toast.duration,
             deadline: None,
@@ -1116,6 +1122,21 @@ pub(crate) fn is_showing(id: &str, cx: &App) -> bool {
 #[cfg(test)]
 pub(crate) fn message(id: &str, cx: &App) -> Option<String> {
     cx.try_global::<ToastStore>()?.0.read(cx).message(id)
+}
+
+#[cfg(test)]
+pub(crate) fn wording(id: &str, cx: &App) -> Option<[(SharedString, &'static str); 2]> {
+    let store = cx.try_global::<ToastStore>()?.0.read(cx);
+    let toast = &store
+        .items
+        .iter()
+        .find(|item| item.toast.id.as_ref() == id && item.leaving.is_none())?
+        .toast;
+    let action = toast.action.as_ref()?;
+    Some([
+        (toast.message.clone(), toast.locale),
+        (action.label.clone(), action.locale?),
+    ])
 }
 
 #[cfg(test)]
