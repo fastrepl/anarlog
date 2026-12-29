@@ -2011,7 +2011,10 @@ impl EditorModel {
         let mut document = self.document.clone();
         let mut strip = |checkpoint: &mut Checkpoint| {
             let children = &checkpoint.root.children;
-            if let Some(heading) = children.get(0).filter(|block| block.id == id) {
+            if let Some(heading) = children
+                .get(0)
+                .filter(|block| block.id == id && super::title::is_title(block, added))
+            {
                 let units = heading.units();
                 let children = if children.len() == 1 {
                     Sequence::one(Node::fresh("paragraph", Sequence::default()))

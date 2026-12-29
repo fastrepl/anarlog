@@ -823,7 +823,26 @@ fn removing_an_added_title_keeps_the_edit_cursor_composition_and_undo() {
     shortened.replace(4..11, "").unwrap();
     assert_eq!(shortened.remove_added_title("Old", "New"), Some(5));
     shortened.undo().unwrap();
-    assert_eq!(shortened.selection.head, caret_at(&shortened, &[1], 9));
+    assert_eq!(
+        shortened.document.root.value(),
+        json!({"type":"doc","content":[heading("Old longer"), heading("New"), body("Body edit")]})
+    );
+    assert_eq!(shortened.selection.head, caret_at(&shortened, &[2], 9));
+    shortened.undo().unwrap();
+    shortened.undo().unwrap();
+    assert_eq!(
+        shortened.document.root.value(),
+        json!({"type":"doc","content":[heading("New"), body("Body")]})
+    );
+
+    let mut joined = fixture(shown.clone());
+    joined.replace(4..end(&joined, 2) - 2, "").unwrap();
+    let deleted = joined.document.root.value();
+    assert!(deleted.to_string().contains("dy"), "{deleted}");
+    joined.undo().unwrap();
+    assert_eq!(joined.remove_added_title("Old", "New"), Some(5));
+    joined.redo().unwrap();
+    assert_eq!(joined.document.root.value(), deleted);
 
     let mut emptied = fixture(shown.clone());
     let range = 4..emptied.document.units() - 1;

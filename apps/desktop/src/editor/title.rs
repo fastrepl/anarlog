@@ -72,14 +72,14 @@ pub(super) fn starts_with_added_title(
     added: &str,
     title: &str,
 ) -> bool {
-    let is_title = |index: usize, text: &str| {
-        blocks.get(index).is_some_and(|block| {
-            block.kind() == "heading"
-                && block.attr("level").and_then(Value::as_u64) == Some(1)
-                && inline_text(&block.children).trim() == text
-        })
-    };
-    is_title(0, added) && is_title(1, title)
+    blocks.get(0).is_some_and(|block| is_title(block, added))
+        && blocks.get(1).is_some_and(|block| is_title(block, title))
+}
+
+pub(super) fn is_title(block: &NodeRef, title: &str) -> bool {
+    block.kind() == "heading"
+        && block.attr("level").and_then(Value::as_u64) == Some(1)
+        && inline_text(&block.children).trim() == title
 }
 
 pub(super) fn is_pristine(blocks: &Sequence<NodeRef>) -> bool {
