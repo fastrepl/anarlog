@@ -646,7 +646,11 @@ pub fn message_resolved_for(locale: &str, message: &str) -> (String, &'static st
     {
         return (text.to_owned(), resolved);
     }
-    if let Some(reason) = message.strip_prefix("Unsupported: ") {
+    let names_imported_file = [IMPORT_STOPPED_BY_LARGE_NOTE, IMPORT_STOPPED_BY_NESTED_NOTE]
+        .iter()
+        .filter_map(|template| template.strip_prefix("{file}"))
+        .any(|advice| message.ends_with(advice));
+    if !names_imported_file && let Some(reason) = message.strip_prefix("Unsupported: ") {
         return service_error_for(
             locale,
             &desktop_runtime::ServiceError::Unsupported(reason.into()),
@@ -1698,6 +1702,18 @@ mod tests {
             message_resolved_for("ko", &unsupported.to_string()),
             service_error_for("ko", &unsupported)
         );
+    }
+
+    #[test]
+    fn a_refused_import_is_translated_when_its_file_name_starts_like_another_error() {
+        let file = "Unsupported: notes.md";
+        for template in [IMPORT_STOPPED_BY_LARGE_NOTE, IMPORT_STOPPED_BY_NESTED_NOTE] {
+            let args = [("file", file)];
+            assert_eq!(
+                message_resolved_for("ko", &source_message(template, &args)),
+                (t_for("ko", template).replace("{file}", file), "ko")
+            );
+        }
     }
 
     #[test]
