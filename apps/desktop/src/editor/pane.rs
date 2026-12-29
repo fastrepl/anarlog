@@ -279,6 +279,7 @@ pub struct EditorPane {
     pub(crate) newest_conflict: u64,
     pub(super) list: ListState,
     list_count: usize,
+    edited_root: Option<super::document::NodeRef>,
     pub(super) projection: HashMap<u64, Arc<ProjectedBlock>>,
     pub(super) projecting: HashSet<u64>,
     pub(super) layouts: HashMap<u64, VisibleLayout>,
@@ -592,6 +593,7 @@ impl EditorPane {
             newest_conflict: 0,
             list,
             list_count,
+            edited_root: None,
             projection: HashMap::new(),
             projecting: HashSet::new(),
             layouts: HashMap::new(),
@@ -989,6 +991,7 @@ impl EditorPane {
             newest_conflict: 0,
             list: ListState::new(0, ListAlignment::Top, px(400.)),
             list_count: 0,
+            edited_root: None,
             projection: HashMap::new(),
             projecting: HashSet::new(),
             layouts: HashMap::new(),
@@ -1793,11 +1796,7 @@ impl EditorPane {
                     )]),
                 )
             });
-        let index = surface::block_index(&model.document, resize.start);
         self.edited(before, result, cx);
-        if let Some(index) = index.filter(|index| *index < self.list_count) {
-            self.splice_list_block(index, cx);
-        }
     }
 
     pub fn find(&mut self, query: &str, options: FindOptions, cx: &mut Context<Self>) {
@@ -1845,10 +1844,6 @@ impl EditorPane {
         } else {
             vec![current.clone()]
         };
-        let blocks: std::collections::BTreeSet<_> = ranges
-            .iter()
-            .filter_map(|range| surface::block_index(&model.document, range.start))
-            .collect();
         let before = model.revision;
         let result = model.transaction(|model| {
             ranges
@@ -1857,11 +1852,6 @@ impl EditorPane {
                 .try_for_each(|range| model.replace(range.clone(), replacement))
         });
         self.edited(before, result, cx);
-        for index in blocks {
-            if index < self.list_count {
-                self.splice_list_block(index, cx);
-            }
-        }
         self.refresh_find();
         let resume = current.start + replacement.encode_utf16().count();
         if let Some(find) = &mut self.find {
@@ -3230,11 +3220,21 @@ impl EditorPane {
             }
             let count = model.document.root.children.render_blocks();
             let caret_block = surface::block_index(&model.document, model.selection.head);
+            let root = model.document.root.clone();
+            let changed = self
+                .edited_root
+                .as_ref()
+                .map_or(0..count, |old| surface::changed_blocks(old, &root));
+            self.edited_root = Some(root);
             if count != self.list_count {
                 self.list_count = count;
                 self.reset_list(cx);
-            } else if let Some(index) = caret_block {
-                self.splice_list_block(index, cx);
+            } else {
+                if let Some(index) = caret_block {
+                    self.splice_list_block(index, cx);
+                }
+                self.list
+                    .remeasure_items(changed.start..(changed.end + 1).min(count));
             }
             self.reveal_caret();
         }
@@ -4668,7 +4668,7 @@ impl EditorPane {
         let aspect_ratio = natural.map(|size| size.width.0 as f32 / size.height.0 as f32);
         let a11y_label = image_accessible_label(node);
         let drag_label: SharedString = a11y_label.clone().into();
-        let inset = if place == RowPlace::Cell { 0. } else { 12. };
+        let inset = place.inset();
         let indent = style.indent() as f32;
         let entity = cx.entity();
         let container_entity = entity.clone();
@@ -5970,6 +5970,23 @@ impl EditorPane {
         self.projection.insert(id, projected);
     }
 
+    fn block_layout(
+        &self,
+        model: &EditorModel,
+        index: usize,
+    ) -> Option<(super::document::NodeRef, usize, BlockStyle)> {
+        let (node, start, mut style) = surface::block_layout(&model.document, index)?;
+        if index == 1
+            && self.title.is_some()
+            && model.document.root.children.get(0).is_some_and(|first| {
+                first.kind() == "heading" && surface::heading_level(first) == 1
+            })
+        {
+            style.space = 0;
+        }
+        Some((node, start, style))
+    }
+
     fn render_block(
         &mut self,
         index: usize,
@@ -5985,7 +6002,7 @@ impl EditorPane {
             return self.load_failed_reason(too_large, window, cx);
         }
         let Some((node, start, style, selection)) = self.model.as_ref().and_then(|model| {
-            let (node, start, style) = surface::block_layout(&model.document, index)?;
+            let (node, start, style) = self.block_layout(model, index)?;
             Some((node, start, style, model.selection))
         }) else {
             return div().into_any_element();
@@ -6030,7 +6047,7 @@ impl EditorPane {
                         let still_matches = this
                             .model
                             .as_ref()
-                            .and_then(|model| surface::block_layout(&model.document, index))
+                            .and_then(|model| this.block_layout(model, index))
                             .is_some_and(|(current_node, _, current_style)| {
                                 current_node.id == id
                                     && Arc::ptr_eq(&current_node, &expected_source)
@@ -6087,14 +6104,13 @@ impl EditorPane {
                     .map(|cell| cell.row + cell.rowspan as i16 - 1)
                     .max()
                     .unwrap_or(0);
-                div()
+                let table = div()
                     .id(("editor-table", table_id))
                     .role(gpui::Role::Table)
                     .aria_column_count(usize::from(grid.columns))
                     .grid()
                     .grid_cols(grid.columns)
                     .w_full()
-                    .my_4()
                     .overflow_hidden()
                     .rounded(crate::ui::theme::radius::LG)
                     .border_1()
@@ -6119,8 +6135,8 @@ impl EditorPane {
                             .when(!last_col, |view| view.border_r_1())
                             .when(!last_row, |view| view.border_b_1())
                             .border_color(colors.border)
-                            .py_2()
-                            .px_3()
+                            .py(px(2.))
+                            .px_2()
                             .when(cell.header, |view| {
                                 view.bg(colors.muted)
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -6131,7 +6147,9 @@ impl EditorPane {
                                         &span.node,
                                         start + row.start + span.position,
                                         &row.style,
-                                        RowPlace::Cell,
+                                        RowPlace::Cell {
+                                            header: cell.header,
+                                        },
                                         window,
                                         cx,
                                     )
@@ -6142,7 +6160,9 @@ impl EditorPane {
                                         row.clone(),
                                         start,
                                         current,
-                                        RowPlace::Cell,
+                                        RowPlace::Cell {
+                                            header: cell.header,
+                                        },
                                         placeholder(row),
                                         None,
                                         marked.clone(),
@@ -6151,7 +6171,12 @@ impl EditorPane {
                                     )
                                 }
                             }))
-                    }))
+                    }));
+                div()
+                    .w_full()
+                    .py_4()
+                    .px(px(RowPlace::Body.inset()))
+                    .child(table)
                     .into_any_element()
             }
             Some(block) => div()
