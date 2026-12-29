@@ -847,6 +847,10 @@ fn pasted_styles_set_and_reset_marks() {
             vec!["a<underline>"],
         ),
         (
+            "<u style='--underline-color:red;text-decoration:none solid var(--underline-color)'>a</u>",
+            vec!["a"],
+        ),
+        (
             "<h2 style='font-weight:600'>a <i>b</i></h2>",
             vec!["a ", "b<italic>"],
         ),

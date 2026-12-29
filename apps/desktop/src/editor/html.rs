@@ -175,9 +175,9 @@ fn style_marks(tag: &str, style: &str, marks: &mut Vec<Value>) {
                 _ => {}
             },
             "text-decoration" | "text-decoration-line"
-                if ["none", "underline", "line-through"]
-                    .iter()
-                    .any(|line| value.contains(line)) =>
+                if value
+                    .split_ascii_whitespace()
+                    .any(|word| matches!(word, "none" | "underline" | "line-through")) =>
             {
                 decoration = value;
             }
@@ -187,8 +187,9 @@ fn style_marks(tag: &str, style: &str, marks: &mut Vec<Value>) {
     if matches!(tag, "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "th") {
         bold = bold.filter(|bold| !bold);
     }
-    let strike = matches!(tag, "s" | "del" | "strike") && decoration.contains("line-through");
-    let underline = tag == "u" && decoration.contains("underline");
+    let decorated = |line| decoration.split_ascii_whitespace().any(|word| word == line);
+    let strike = matches!(tag, "s" | "del" | "strike") && decorated("line-through");
+    let underline = tag == "u" && decorated("underline");
     for (mark, on) in [
         ("bold", bold),
         ("italic", italic),
