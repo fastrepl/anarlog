@@ -3701,6 +3701,56 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_language_change_keeps_a_pressed_restart_counting(cx: &mut gpui::TestAppContext) {
+        use crate::{
+            application::toasts::{is_showing, message, trigger_action},
+            i18n::{LocaleState, tf_for},
+        };
+
+        let _quit_guard = QUIT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let (_profile, runtime, window, app) = open_update_app(&[], cx);
+        let main_window: gpui::AnyWindowHandle = window.into();
+        let ready = "desktop-update:9.9.9:ready";
+        let failed = format!(
+            "Failed to install update: {}",
+            NativeInstaller::current().unwrap_err()
+        );
+
+        cx.update(|cx| app.update(cx, |app, cx| app.show_ready_update("9.9.9", cx)));
+        wait_until(cx, |cx| cx.read(|cx| is_showing(ready, cx)));
+        assert!(cx.update(|cx| {
+            cx.update_window(main_window, |_, window, cx| {
+                trigger_action(ready, window, cx)
+            })
+            .unwrap()
+        }));
+        cx.update(|cx| {
+            cx.set_global(LocaleState::new("ko"));
+            cx.refresh_windows();
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            cx.read(|cx| message(ready, cx)),
+            Some(tf_for(
+                "ko",
+                "Anarlog {0} is ready to install",
+                &[("0", "9.9.9")]
+            ))
+        );
+        assert!(cx.read(|cx| !is_showing(&failed, cx)));
+        wait_until(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_millis(100));
+            cx.read(|cx| is_showing(&failed, cx))
+        });
+
+        let _ =
+            cx.update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
+        let _ = futures::executor::block_on(runtime.shutdown());
+    }
+
+    #[gpui::test]
     fn settings_requested_before_native_ready_opens_section_unless_dismissed(
         cx: &mut gpui::TestAppContext,
     ) {
