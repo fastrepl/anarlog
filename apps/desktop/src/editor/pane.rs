@@ -1947,7 +1947,7 @@ impl EditorPane {
         )
     }
 
-    pub(super) fn is_remotely_deleted(&self) -> bool {
+    pub(crate) fn is_remotely_deleted(&self) -> bool {
         matches!(
             self.lifecycle,
             DocumentLifecycle::Loading {
@@ -2964,6 +2964,10 @@ impl EditorPane {
         matches!(self.lifecycle, DocumentLifecycle::LoadFailed)
     }
 
+    pub(crate) fn never_loaded(&self) -> bool {
+        self.load_failed() && self.model.is_none()
+    }
+
     fn publish_pending_composition(&mut self, cx: &mut Context<Self>) {
         if !self.pending_composition_publish || self.read_only || self.is_remotely_deleted() {
             return;
@@ -3069,6 +3073,11 @@ impl EditorPane {
             }
         }
         cx.notify();
+    }
+
+    fn press_retry_save(&mut self, cx: &mut Context<Self>) {
+        self.announce_retry = true;
+        self.retry_save(cx);
     }
 
     pub(super) fn record_share_source_edit(&self, cx: &mut Context<Self>) {
@@ -7493,17 +7502,23 @@ impl Render for EditorPane {
             )
             .when(self.shows_retry_save(), |container| {
                 container.child(crate::chat::note_width(
-                    div()
-                        .id("retry-editor-save")
-                        .a11y_button("Unsaved · Retry save")
-                        .text_sm()
-                        .px_2()
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.announce_retry = true;
-                            this.retry_save(cx)
-                        }))
-                        .child("Unsaved · Retry save"),
+                    div().flex().child(
+                        div()
+                            .id("retry-editor-save")
+                            .relative()
+                            .a11y_button("Unsaved · Retry save")
+                            .a11y_run_when_uncovered(cx, |this, _, cx| this.press_retry_save(cx))
+                            .text_sm()
+                            .px_2()
+                            .cursor_pointer()
+                            .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                                window.prevent_default();
+                                cx.stop_propagation();
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| this.press_retry_save(cx)))
+                            .child("Unsaved · Retry save")
+                            .child(crate::application::toasts::keep_clickable_behind_chat()),
+                    ),
                     self.full_width,
                 ))
             })
@@ -7512,9 +7527,14 @@ impl Render for EditorPane {
                     div()
                         .id("merge-editor-remote")
                         .a11y_button("Merge nonoverlapping remote changes")
+                        .a11y_run_when_uncovered(cx, |this, _, cx| this.merge_external(cx))
                         .text_sm()
                         .px_2()
                         .cursor_pointer()
+                        .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        })
                         .on_click(cx.listener(|this, _, _, cx| this.merge_external(cx)))
                         .child("Merge nonoverlapping remote changes"),
                     self.full_width,

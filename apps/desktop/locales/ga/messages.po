@@ -3589,6 +3589,14 @@ msgstr "Tá an comhad {file} rómhór le hoscailt mar nóta, agus mar sin níor 
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "Tá an comhad {file} rómhór le hoscailt mar nóta, agus mar sin níor iompórtáladh aon rud. Roinn ina chomhaid níos lú é, ansin iompórtáil arís."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "Tá liostaí nó athfhriotail sa chomhad {file} atá neadaithe ródhomhain le go n-osclófaí mar nóta é, agus mar sin níor iompórtáladh é. Úsáid níos lú leibhéal neadaithe, ansin iompórtáil arís."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "Tá liostaí nó athfhriotail sa chomhad {file} atá neadaithe ródhomhain le go n-osclófaí mar nóta é, agus mar sin níor iompórtáladh aon rud. Úsáid níos lú leibhéal neadaithe, ansin iompórtáil arís."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Níor aimsíodh teagmhálaí comhoiriúnach in {providers}."
@@ -9242,6 +9250,10 @@ msgid "Could not open event: {error}"
 msgstr "Níorbh fhéidir an t-imeacht a oscailt: {error}"
 
 #: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Níorbh fhéidir nóta an imeachta a chur i bhfillteán: {error}"
+
+#: src/workspace/calendar.rs
 #: src/workspace/open_note/meeting_info.rs
 msgid "Default template"
 msgstr "Teimpléad réamhshocraithe"
@@ -9586,6 +9598,10 @@ msgstr "Tá do dhiosca lán. Saor roinnt spáis, ansin triail arís."
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Ní féidir le Anarlog a fhillteán sonraí a úsáid. Seiceáil ceadanna an fhillteáin, ansin triail arís."
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Ní féidir le Anarlog an t-imeacht seo a léamh. Cruthaigh nóta nua ina ionad."
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."

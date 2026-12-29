@@ -3589,6 +3589,14 @@ msgstr "Datoteka {file} je prevelika, da bi jo odprli kot zapisek, zato ni bila 
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "Datoteka {file} je prevelika, da bi jo odprli kot zapisek, zato ni bilo uvoženo nič. Razdelite jo na manjše datoteke in ponovite uvoz."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "Datoteka {file} vsebuje pregloboko ugnezdene sezname ali citate, da bi jo odprli kot zapisek, zato ni bila uvožena. Zmanjšajte število ugnezdenih ravni in ponovite uvoz."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "Datoteka {file} vsebuje pregloboko ugnezdene sezname ali citate, da bi jo odprli kot zapisek, zato ni bilo uvoženo nič. Zmanjšajte število ugnezdenih ravni in ponovite uvoz."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Ujemajočega se stika ni bilo mogoče najti ({providers})."
@@ -9189,6 +9197,10 @@ msgstr "Zapiska ni bilo mogoče premakniti: {error}"
 msgid "Could not open event: {error}"
 msgstr "Dogodka ni bilo mogoče odpreti: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Zapiska dogodka ni bilo mogoče uvrstiti v mapo: {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Cilja ni bilo mogoče odpreti. Trenutni zavihek je nespremenjen."
 
@@ -9255,6 +9267,10 @@ msgstr "Vaš disk je poln. Sprostite nekaj prostora in poskusite znova."
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog ne more uporabljati svoje mape s podatki. Preverite dovoljenja mape in poskusite znova."
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog ne more prebrati tega dogodka. Namesto tega ustvarite nov zapisek."
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."

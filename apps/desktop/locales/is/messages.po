@@ -3589,6 +3589,14 @@ msgstr "Skráin {file} er of stór til að opna sem glósu, svo hún var ekki fl
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "Skráin {file} er of stór til að opna sem glósu, svo ekkert var flutt inn. Skiptu henni í minni skrár og flyttu svo inn aftur."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "Í skránni {file} eru of mörg þrep af listum eða tilvitnunum hvert innan í öðru til að opna hana sem glósu, svo hún var ekki flutt inn. Notaðu færri þrep og flyttu svo inn aftur."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "Í skránni {file} eru of mörg þrep af listum eða tilvitnunum hvert innan í öðru til að opna hana sem glósu, svo ekkert var flutt inn. Notaðu færri þrep og flyttu svo inn aftur."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Enginn samsvarandi tengiliður fannst í {providers}."
@@ -7407,6 +7415,10 @@ msgstr "Ekki tókst að færa glósuna: {error}"
 msgid "Could not open event: {error}"
 msgstr "Ekki tókst að opna viðburð: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Ekki tókst að setja viðburðarglósuna í möppu: {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Ekki tókst að opna áfangastaðinn. Núverandi flipi er óbreyttur."
 
@@ -7573,6 +7585,10 @@ msgstr "Diskurinn þinn er fullur. Losaðu um pláss og reyndu svo aftur."
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog getur ekki notað gagnamöppuna sína. Athugaðu heimildir möppunnar og reyndu svo aftur."
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog getur ekki lesið þennan viðburð. Búðu til nýja glósu í staðinn."
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."

@@ -7,12 +7,14 @@ use std::{
 use anlg_db_execute::TransactionStatement;
 use desktop_runtime::{
     CancellationToken, Result, RuntimeHandle, ServiceError, Services, SessionId,
+    has_note_body_content,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::failure;
+use crate::editor::document::{self, Refusal};
 
 const SPEAKER_ONLY_IMPORTED_HUMANS_KEY: &str = "speaker_only_imported_humans";
 const WELCOME: &str = "Welcome to Anarlog 👋\n\nThis note is a quick way to see how Anarlog works.\n\nClick **Join & record** in the top-right corner. It will open a private, prerecorded demo meeting, so you don't have to worry about your camera or microphone. Anarlog will save the audio. To create a transcript and notes, choose a provider in **Settings → Voice**; if one is not ready, Anarlog will show you a setup shortcut.\n\nWhen the video ends, Anarlog will stop listening. If transcription and intelligence are configured, it will start creating your summary automatically.";
@@ -214,10 +216,13 @@ pub async fn import_files(
                         .file_stem()
                         .and_then(|v| v.to_str())
                         .unwrap_or("Imported meeting");
-                    let parsed = parse_cancellable(&extension, title, &content, &cancel)?;
-                    if markdown_too_large(&extension, &parsed) {
+                    let parsed = parse_file(&extension, title, &content, &cancel)?;
+                    if let Some(refusal) = markdown_refusal(&extension, &parsed) {
                         return Err(failure(crate::i18n::source_message(
-                            crate::i18n::IMPORT_STOPPED_BY_LARGE_NOTE,
+                            match refusal {
+                                Refusal::TooLarge => crate::i18n::IMPORT_STOPPED_BY_LARGE_NOTE,
+                                Refusal::TooNested => crate::i18n::IMPORT_STOPPED_BY_NESTED_NOTE,
+                            },
                             &[("file", &file_name(&path))],
                         )));
                     }
@@ -809,13 +814,15 @@ async fn insert_row(
     ))
 }
 
-pub fn markdown_too_large(extension: &str, meetings: &[CanonicalMeeting]) -> bool {
-    matches!(extension, "md" | "markdown")
-        && meetings
-            .iter()
-            .flat_map(|meeting| &meeting.documents)
-            .filter_map(|document| document["body"].as_str())
-            .any(crate::editor::document::too_large)
+pub fn markdown_refusal(extension: &str, meetings: &[CanonicalMeeting]) -> Option<Refusal> {
+    if !matches!(extension, "md" | "markdown") {
+        return None;
+    }
+    meetings
+        .iter()
+        .flat_map(|meeting| &meeting.documents)
+        .filter_map(|document| document["body"].as_str())
+        .find_map(document::refusal)
 }
 
 pub fn file_name(path: &Path) -> String {
@@ -827,6 +834,35 @@ pub fn file_name(path: &Path) -> String {
 
 pub fn parse(extension: &str, title: &str, content: &str) -> Result<Vec<CanonicalMeeting>> {
     parse_cancellable(extension, title, content, &CancellationToken::new())
+}
+
+pub fn parse_file(
+    extension: &str,
+    title: &str,
+    content: &str,
+    cancel: &CancellationToken,
+) -> Result<Vec<CanonicalMeeting>> {
+    if !matches!(extension, "md" | "markdown") {
+        return parse_cancellable(extension, title, content, cancel);
+    }
+    let mut body = anlg_tiptap::md_to_tiptap_json(content).map_err(failure)?;
+    if has_note_body_content(&body.to_string(), "prosemirror_json") {
+        finish_checked_tasks(&mut body);
+    }
+    Ok(vec![from_body(title, body)])
+}
+
+fn finish_checked_tasks(node: &mut Value) {
+    if node["type"] == "taskItem"
+        && node["attrs"]["checked"] == true
+        && node["attrs"].get("status").is_none()
+    {
+        node["attrs"]["status"] = json!("done");
+    }
+    let children = node.get_mut("content").and_then(Value::as_array_mut);
+    for child in children.into_iter().flatten() {
+        finish_checked_tasks(child);
+    }
 }
 
 fn parse_cancellable(
@@ -954,12 +990,16 @@ fn parse_cancellable(
 }
 
 fn from_markdown(title: &str, content: &str) -> Result<CanonicalMeeting> {
+    let body = anlg_tiptap::md_to_tiptap_json(content).map_err(failure)?;
+    Ok(from_body(title, body))
+}
+
+fn from_body(title: &str, mut body: Value) -> CanonicalMeeting {
     let id = Uuid::new_v4().to_string();
-    let mut body = anlg_tiptap::md_to_tiptap_json(content).map_err(failure)?;
     if body["content"].as_array().is_some_and(Vec::is_empty) {
         body["content"] = json!([{"type": "paragraph"}]);
     }
-    Ok(CanonicalMeeting {
+    CanonicalMeeting {
         version: 1,
         session: json!({"id":id,"title":title,"kind":"meeting"}),
         documents: vec![
@@ -969,7 +1009,7 @@ fn from_markdown(title: &str, content: &str) -> Result<CanonicalMeeting> {
         participants: vec![],
         humans: vec![],
         self_human_id: None,
-    })
+    }
 }
 
 fn iso_date(value: &Value) -> Option<String> {

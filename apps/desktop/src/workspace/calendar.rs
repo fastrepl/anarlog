@@ -1125,6 +1125,12 @@ pub(super) fn commit_scheduled_brief_for_event(
     })
 }
 
+pub(crate) const UNREADABLE_EVENT: &str = "The event could not be read: ";
+
+fn unreadable_event(error: impl std::fmt::Display) -> ServiceError {
+    failure(format!("{UNREADABLE_EVENT}{error}"))
+}
+
 pub fn open_event(
     runtime: &RuntimeHandle,
     event_id: Arc<str>,
@@ -1147,10 +1153,15 @@ pub fn open_event_in(
                 vec![json!(event_id)],
             )
             .await
-            .map_err(failure)?;
+            .map_err(|error| match error {
+                anlg_db_execute::Error::Sqlx(sqlx::Error::ColumnDecode { .. }) => {
+                    unreadable_event(error)
+                }
+                error => failure(error),
+            })?;
         let event = rows.first().ok_or(ServiceError::Conflict)?;
-        let participants: Value = serde_json::from_str(event["participants_json"].as_str().unwrap_or("[]")).map_err(failure)?;
-        let participants = participants.as_array().ok_or_else(|| failure("Invalid event participants"))?;
+        let participants: Value = serde_json::from_str(event["participants_json"].as_str().unwrap_or("[]")).map_err(unreadable_event)?;
+        let participants = participants.as_array().ok_or_else(|| unreadable_event("Invalid event participants"))?;
         let id = uuid::Uuid::new_v4().to_string();
         let tracking = event["tracking_id_event"].as_str().unwrap_or("");
         let provider = event["provider"].as_str().unwrap_or("");
@@ -1869,7 +1880,12 @@ impl CalendarView {
             let _ = this.update(cx, |this, cx| {
                 this.filing = false;
                 if let Err(error) = result {
-                    this.message = format!("Could not file the event note: {error}");
+                    let (error, _) = crate::i18n::action_error(&error, cx);
+                    this.message = crate::i18n::tf(
+                        "Could not file the event note: {error}",
+                        &[("error", &error)],
+                        cx,
+                    );
                 }
                 cx.notify();
             });
@@ -3420,6 +3436,59 @@ pub(in crate::workspace) mod tests {
             "SELECT hex(title) AS title FROM sessions WHERE id='damaged'",
         );
         assert_eq!(stored[0]["title"], "506C616E6E696E6720FF");
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn an_unreadable_event_is_not_reported_as_worth_retrying(cx: &mut gpui::TestAppContext) {
+        let (_directory, runtime) = library(cx);
+        let sql = |sql: &str| {
+            futures::executor::block_on(runtime.read_rows(sql.into(), vec![]).unwrap().receive())
+                .unwrap()
+        };
+        sql("INSERT INTO folders(id,path) VALUES ('folder','Clients')");
+        let sync = cx.new(|_| CalendarSync::new());
+        let view = cx.new(|cx| CalendarView::new(runtime.clone(), sync, cx));
+        let item = item("event", "2026-01-02T10:00:00Z", false, false);
+        let retry = "Something went wrong. Try again.";
+        let unreadable = "Anarlog can't read this event. Create a new note instead.";
+        for (damage, advice) in [
+            ("title=CAST(x'ff' AS TEXT)", unreadable),
+            ("participants_json='{'", unreadable),
+            ("participants_json='{}'", unreadable),
+            ("title='Planning'", retry),
+        ] {
+            sql(
+                "INSERT OR REPLACE INTO events(id,title,started_at,ended_at) VALUES
+                 ('event','Planning','2026-01-02T10:00:00Z','2026-01-02T11:00:00Z')",
+            );
+            sql(&format!("UPDATE events SET {damage}"));
+            if advice == retry {
+                sql("CREATE TRIGGER refuse BEFORE INSERT ON sessions
+                     BEGIN SELECT RAISE(ABORT,'no such column'); END");
+            }
+            for (file, action) in [
+                (false, "Could not open event: "),
+                (true, "Could not file the event note: "),
+            ] {
+                view.update(cx, |view, cx| {
+                    view.message.clear();
+                    if file {
+                        view.file_item(&item, "Clients".into(), false, cx);
+                    } else {
+                        view.open_item(&item, cx);
+                    }
+                });
+                crate::test_support::wait_until(cx.executor(), "the refusal", || {
+                    view.read_with(cx, |view, _| !view.message.is_empty())
+                });
+                assert_eq!(
+                    view.read_with(cx, |view, _| view.message.clone()),
+                    format!("{action}{advice}"),
+                    "{damage}"
+                );
+            }
+        }
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
