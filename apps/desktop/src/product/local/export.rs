@@ -1,4 +1,4 @@
-use std::{collections::HashMap, io::Write, path::Path};
+use std::{collections::HashMap, io::Write, path::Path, sync::LazyLock};
 
 use desktop_runtime::Result;
 use serde_json::{Value, json};
@@ -257,7 +257,193 @@ fn plain_text(node: &Value) -> Option<String> {
     })
 }
 
+static LINE: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"\S(?:[^\r\n]*\S)?").expect("constant expression"));
+static ADDRESS: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"https?://").expect("constant expression"));
+static TARGET: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"[\\()<>]|&#?\w+;").expect("constant expression"));
+
+fn ends_format_with_punctuation(node: &Value, edge: fn(&str) -> Option<char>) -> bool {
+    let text = node["text"].as_str().unwrap_or_default();
+    let has = |kinds: [&str; 2]| {
+        node["marks"].as_array().is_some_and(|marks| {
+            marks
+                .iter()
+                .any(|mark| kinds.iter().any(|kind| mark["type"] == *kind))
+        })
+    };
+    has(["bold", "italic"])
+        && edge(text).is_some_and(|ch| {
+            !ch.is_whitespace()
+                && (!ch.is_alphanumeric() || has(["link", "code"]) || ADDRESS.is_match(text))
+        })
+}
+
+fn typed_text(
+    mut node: Value,
+    after_punctuation: bool,
+    next: Option<&Value>,
+    format: Format,
+    names: &mut Vec<(String, String)>,
+) -> Vec<Value> {
+    let plain = node["marks"].as_array().is_none_or(Vec::is_empty);
+    let text = node["text"].as_str().unwrap_or_default().to_owned();
+    let mut linked = false;
+    if let Some(marks) = node["marks"].as_array_mut() {
+        marks.sort_by_key(|mark| mark["type"] == "code");
+        let code = marks.last().is_some_and(|mark| mark["type"] == "code");
+        let own_address = !code
+            && ADDRESS
+                .find(&text)
+                .is_some_and(|scheme| scheme.start() == 0 && scheme.end() < text.len())
+            && !text.contains(|ch: char| ch.is_whitespace() || "<>".contains(ch));
+        let mut literal = None;
+        marks.retain_mut(|mark| {
+            if mark["type"] != "link" {
+                return true;
+            }
+            if own_address && mark["attrs"]["href"] == *text && mark["attrs"]["title"].is_null() {
+                literal = Some(literal_address(&text));
+                return false;
+            }
+            linked = true;
+            escape_attributes(mark, names);
+            true
+        });
+        if let Some(literal) = literal {
+            node["text"] = json!(placeholder(names, literal));
+            return vec![node];
+        }
+        if code {
+            return vec![node];
+        }
+    }
+    let mut nodes = Vec::new();
+    let mut end = 0;
+    for line in LINE.find_iter(&text) {
+        nodes.push(json!({"type": "text", "text": &text[end..line.start()]}));
+        let mut literal = if linked || format == Format::Pdf {
+            escape_markdown(line.as_str())
+        } else {
+            escape_around_addresses(line.as_str(), plain && next.is_none())
+        };
+        let encoded = |ch: char| format!("&#{};", ch as u32);
+        if plain
+            && after_punctuation
+            && line.start() == 0
+            && let Some(ch) = literal.chars().next().filter(|ch| ch.is_alphanumeric())
+        {
+            literal.replace_range(..ch.len_utf8(), &encoded(ch));
+        }
+        if next.is_none() && line.end() == text.len() && literal.ends_with(r"\!") {
+            literal.replace_range(literal.len() - 2.., "!");
+        }
+        if plain
+            && next
+                .is_some_and(|next| ends_format_with_punctuation(next, |text| text.chars().next()))
+            && line.end() == text.len()
+            && let Some(ch) = literal
+                .chars()
+                .next_back()
+                .filter(|ch| ch.is_alphanumeric())
+        {
+            literal.truncate(literal.len() - ch.len_utf8());
+            literal.push_str(&encoded(ch));
+        }
+        node["text"] = json!(placeholder(names, literal));
+        nodes.push(node.clone());
+        end = line.end();
+    }
+    nodes.push(json!({"type": "text", "text": &text[end..]}));
+    nodes.retain(|node| node["text"] != "");
+    nodes
+}
+
+fn escape_attributes(node: &mut Value, names: &mut Vec<(String, String)>) {
+    let Some(attributes) = node["attrs"].as_object_mut() else {
+        return;
+    };
+    for (name, value) in attributes {
+        let Some(text) = value.as_str().filter(|text| !text.is_empty()) else {
+            continue;
+        };
+        let literal = match name.as_str() {
+            "href" | "src" => literal_target(text),
+            "alt" | "title" => escape_markdown(text)
+                .replace("\\&", "&amp;")
+                .replace('"', "\\\""),
+            _ => continue,
+        };
+        *value = json!(placeholder(names, literal));
+    }
+}
+
+fn literal_target(url: &str) -> String {
+    let target = TARGET.replace_all(url, |found: &regex::Captures<'_>| {
+        found[0].strip_prefix('&').map_or_else(
+            || format!("\\{}", &found[0]),
+            |entity| format!("&amp;{entity}"),
+        )
+    });
+    if url.contains(char::is_whitespace) {
+        format!("<{target}>")
+    } else {
+        target.into_owned()
+    }
+}
+
+fn literal_address(url: &str) -> String {
+    if url.contains(';') {
+        format!("[{}]({})", escape_markdown(url), literal_target(url))
+    } else {
+        format!("<{url}>")
+    }
+}
+
+fn address_length(text: &str) -> usize {
+    let mut open = Vec::new();
+    let mut length = 0;
+    for (index, ch) in text.char_indices() {
+        match ch {
+            '(' | '[' => open.push(ch),
+            ')' if open.pop() != Some('(') => break,
+            ']' if open.pop() != Some('[') => break,
+            '<' | '>' | '"' => break,
+            _ if ch.is_whitespace() => break,
+            _ => {}
+        }
+        let ends_sentence = "([!,.:;?'*~`".contains(ch);
+        if ch.is_alphanumeric() || (ch.is_ascii() && !ends_sentence) {
+            length = index + ch.len_utf8();
+        }
+    }
+    length
+}
+
+fn escape_around_addresses(text: &str, alone: bool) -> String {
+    let mut escaped = escape_markdown(text);
+    if alone && escaped == text {
+        return escaped;
+    }
+    escaped.clear();
+    let mut from = 0;
+    let mut end = 0;
+    while let Some(scheme) = ADDRESS.find_at(text, from) {
+        from = scheme.end() + address_length(&text[scheme.end()..]);
+        if from > scheme.end() {
+            escaped.push_str(&escape_markdown(&text[end..scheme.start()]));
+            escaped.push_str(&literal_address(&text[scheme.start()..from]));
+            end = from;
+        }
+    }
+    escaped.push_str(&escape_markdown(&text[end..]));
+    escaped
+}
+
 fn replace_embeds_with_names(node: &mut Value, format: Format, names: &mut Vec<(String, String)>) {
+    let markup = !matches!(format, Format::Text | Format::Org) && node["type"] != "codeBlock";
+    let in_line = node["type"] == "paragraph" || node["type"] == "heading";
     if node["type"] == "fileAttachment" {
         let name = node["attrs"]["name"]
             .as_str()
@@ -297,8 +483,20 @@ fn replace_embeds_with_names(node: &mut Value, format: Format, names: &mut Vec<(
         {
             children.pop();
         }
+        while markup
+            && children
+                .last()
+                .is_some_and(|child| child["type"] == "hardBreak")
+        {
+            children.pop();
+        }
         let mut nodes = std::mem::take(children).into_iter().peekable();
+        let mut ends_with_punctuation = false;
         while let Some(mut child) = nodes.next() {
+            let after_punctuation = std::mem::replace(
+                &mut ends_with_punctuation,
+                ends_format_with_punctuation(&child, |text| text.chars().next_back()),
+            );
             if format == Format::Text
                 && let Some(mut text) = plain_text(&child)
             {
@@ -314,8 +512,22 @@ fn replace_embeds_with_names(node: &mut Value, format: Format, names: &mut Vec<(
                 children.push(json!({"type": "text", "text": text}));
             } else if let Some(text) = mention_text(&child, format, names) {
                 children.extend(text);
+            } else if markup && child["type"] == "text" {
+                children.extend(typed_text(
+                    child,
+                    after_punctuation,
+                    nodes.peek(),
+                    format,
+                    names,
+                ));
             } else {
                 replace_embeds_with_names(&mut child, format, names);
+                if markup && child["type"] == "image" {
+                    escape_attributes(&mut child, names);
+                    if !in_line {
+                        child = json!({"type": "paragraph", "content": [child]});
+                    }
+                }
                 children.push(child);
             }
         }
@@ -387,8 +599,17 @@ fn escape_markdown(text: &str) -> String {
                     .chars()
                     .next()
                     .is_none_or(char::is_whitespace));
-        let starts_image = ch == '!' && index + 1 == text.len();
-        if starts_block || starts_image || "\\`*_[]<&~".contains(ch) {
+        let ends_text = "!#".contains(ch) && index + 1 == text.len();
+        let rest = &text[index + ch.len_utf8()..];
+        let harmless = match ch {
+            '_' => {
+                text[..index].ends_with(char::is_alphanumeric)
+                    && rest.starts_with(char::is_alphanumeric)
+            }
+            '&' => rest.starts_with(char::is_whitespace),
+            _ => false,
+        };
+        if starts_block || ends_text || ("\\`*_[]<&~".contains(ch) && !harmless) {
             escaped.push('\\');
         }
         escaped.push(ch);

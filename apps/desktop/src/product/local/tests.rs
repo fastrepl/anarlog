@@ -2923,6 +2923,103 @@ fn exports_keep_a_link_after_a_mention_ending_in_an_exclamation_mark() {
 }
 
 #[test]
+fn markdown_and_pdf_exports_show_text_links_and_images_as_written() {
+    let text = |text: &str| json!({"type":"text","text":text});
+    let marked = |text: &str, mark: Value| json!({"type":"text","text":text,"marks":[mark]});
+    let link = |text: &str, href: &str| marked(text, json!({"type":"link","attrs":{"href":href}}));
+    let bold = |text: &str| marked(text, json!({"type":"bold"}));
+    let paragraph = |nodes: &[Value]| json!({"type":"paragraph","content":nodes});
+    let image = json!({"type":"image","attrs":{
+        "src":"https://example.invalid/a(b_c.png","alt":"R&D [x] _y_","title":"a \"b\" &amp;"
+    }});
+    let url = "https://example.invalid/a_b_c?d=1&e_f=2#g_h";
+    let blocks = [
+        json!({"type":"heading","attrs":{"level":2},"content":[text("R&D #")]}),
+        paragraph(&[text("Read this!"), link("site", url), text(" end")]),
+        paragraph(&[
+            link("a_b [c] *d* <e>", "https://example.invalid/a(b"),
+            text(" and "),
+            link("f", r"https://example.invalid/a b\)&copy;"),
+        ]),
+        paragraph(&[
+            link(url, url),
+            text("!"),
+            image.clone(),
+            text(" "),
+            link(
+                "https://example.invalid/회의_1",
+                "https://example.invalid/회의_1",
+            ),
+        ]),
+        paragraph(&[text(
+            r"C:\_t\[x] \\host <c> *a* _b_ [d](e) ![f](g) ~5 ~~h~~ R&D &amp; `q` a_b_c 1\",
+        )]),
+        paragraph(&[text("---")]),
+        paragraph(&[marked(r"~a \[x] <c>\", json!({"type":"code"})), text("(b)")]),
+        paragraph(&[
+            text("a"),
+            bold("(b)"),
+            text("c "),
+            bold("회의(안)"),
+            text("은"),
+        ]),
+        image,
+        json!({"type":"bulletList","content":[
+            {"type":"listItem","content":[paragraph(&[text("- a_b & <c>")])]}
+        ]}),
+    ];
+    let typed = [
+        ("See ", "https://example.invalid/a_b?c=1&d=2", "! ~5"),
+        ("(", "https://example.invalid/*a*/_b_(c)#d_e", "), R&D"),
+        ("<", "https://example.invalid/회의_1", ">"),
+        ("[a](", "https://example.invalid/a_b_", ")는"),
+        ("R*D ", "https://example.invalid/a_b?c=", " end"),
+    ];
+    let mut body = blocks.to_vec();
+    body.extend(
+        typed.map(|(before, url, after)| paragraph(&[text(&format!("{before}{url}{after}"))])),
+    );
+    let line_break = json!({"type":"hardBreak"});
+    body.push(paragraph(&[text(url), line_break.clone(), text("next")]));
+    body.push(paragraph(&[text("last"), line_break.clone()]));
+    let mut meeting = data::parse("md", "Typed", "").unwrap().remove(0);
+    meeting.documents[0]["body_format"] = json!("prosemirror_json");
+    meeting.documents[0]["body"] = json!(json!({"type":"doc","content":body}).to_string());
+
+    for format in [Format::Markdown, Format::Pdf] {
+        let options = ExportOptions {
+            format,
+            memo: true,
+            ..Default::default()
+        };
+        let input = export::content(&meeting, &options, &mut Vec::new()).unwrap();
+        let output = input.memo_md.unwrap();
+        let rendered = anlg_tiptap::md_to_tiptap_json(&output).unwrap();
+        let rendered = rendered["content"].as_array().unwrap();
+        for (block, stored) in rendered.iter().zip(&blocks) {
+            let mut stored = stored.clone();
+            if stored["type"] == "image" {
+                stored = paragraph(&[stored]);
+            }
+            assert_eq!(*block, stored, "{format:?}: {output}");
+        }
+        if format == Format::Markdown {
+            let mut lines = typed
+                .map(|(before, url, after)| paragraph(&[text(before), link(url, url), text(after)]))
+                .to_vec();
+            lines.push(paragraph(&[
+                link(url, url),
+                line_break.clone(),
+                text("next"),
+            ]));
+            assert_eq!(rendered[blocks.len()..][..lines.len()], lines, "{output}");
+        }
+        let last = paragraph(&[text("last")]);
+        assert_eq!(*rendered.last().unwrap(), last, "{format:?}: {output}");
+    }
+}
+
+#[test]
 fn storage_move_checks_containment_tampering_and_rolls_back_pointer() {
     let root = tempfile::tempdir().unwrap();
     let source = root.path().join("source");
