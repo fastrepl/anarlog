@@ -154,11 +154,6 @@ impl Toast {
         self
     }
 
-    pub(super) fn announce_again(mut self) -> Self {
-        self.alert = Some(Self::next());
-        self
-    }
-
     pub fn locale(mut self, locale: &'static str) -> Self {
         self.locale = crate::i18n::resolve_display_locale(locale);
         self
@@ -629,6 +624,13 @@ pub fn localized_error(message: impl Into<Localized>, cx: &mut App) {
     show(Toast::error(text.clone()).id(text).locale(locale), cx);
 }
 
+pub(super) fn quit_refused(message: impl Into<Localized>, cx: &mut App) {
+    let (text, locale) = message.into().parts();
+    let mut toast = Toast::error(text.clone()).id(text).locale(locale);
+    toast.alert = Some(Toast::next());
+    show(toast, cx);
+}
+
 pub fn localized_success(message: impl Into<Localized>, cx: &mut App) {
     let (text, locale) = message.into().parts();
     show(Toast::success(text.clone()).id(text).locale(locale), cx);
@@ -641,6 +643,10 @@ pub fn localized_info(message: impl Into<Localized>, cx: &mut App) {
 
 impl Toasts {
     fn insert(&mut self, toast: Toast, now: Instant) {
+        if toast.alert.is_some() {
+            self.items
+                .retain(|item| item.toast.alert.is_none() || item.toast.id == toast.id);
+        }
         let mut item = Item {
             remaining: toast.duration,
             deadline: None,
