@@ -930,10 +930,10 @@ impl EditorPane {
                         }
                     }
                     Err(error) => {
-                        tracing::debug!(%error, "note text could not be loaded");
-                        this.lifecycle.advance(DocumentLifecycle::LoadFailed {
-                            too_large: error == super::document::TOO_LARGE,
-                        });
+                        let too_large = error == super::document::TOO_LARGE;
+                        tracing::debug!(too_large, "note text could not be loaded");
+                        this.lifecycle
+                            .advance(DocumentLifecycle::LoadFailed { too_large });
                         this.list_count = 1;
                         this.reset_list(cx);
                     }
