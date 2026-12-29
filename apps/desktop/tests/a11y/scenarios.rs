@@ -8453,6 +8453,46 @@ fn tab_back_to_the_note_text_keeps_an_unfinished_composition() {
     assert_eq!(text().1, format!("{before}\u{d55c}\u{ae00}"));
 }
 
+#[test]
+fn a_tab_released_outside_the_note_does_not_swallow_the_next_one() {
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-sync".into())));
+    let text = || {
+        let tree = app.tree();
+        let text = tree.root().items(Role::MultilineTextInput)[0];
+        (text.id, text.outline())
+    };
+    app.focus(text().0);
+    app.keys(&["secondary-a", "right"]);
+    let unedited = text().1;
+    app.press(app.tree().find(Role::Button, "More").id);
+    app.keys(&["escape"]);
+    app.key_down("tab", &[false, true]);
+    assert_eq!(app.tree().focused().id, text().0);
+    assert_eq!(text().1, unedited);
+    app.press(app.tree().find(Role::Button, "Ask anything").id);
+    assert_ne!(app.tree().focused().id, text().0);
+    app.key_up("tab");
+    app.focus(text().0);
+    app.key_press("tab");
+    assert_ne!(text().1, unedited);
+}
+
+#[test]
+fn shift_tab_returns_to_the_note_text_with_the_sidebar_open() {
+    let app = Harness::start();
+    show_sidebar(&app);
+    app.open(Route::Session(SessionId("s-sync".into())));
+    app.press(app.tree().find(Role::Button, "More").id);
+    app.keys(&["escape"]);
+    app.key_press("shift-tab");
+    let tree = app.tree();
+    assert_eq!(
+        tree.focused().id,
+        tree.root().items(Role::MultilineTextInput)[0].id
+    );
+}
+
 fn hold_runtime(app: &Harness) -> impl FnOnce() {
     let (release, held) = futures::channel::oneshot::channel::<()>();
     let hold = app

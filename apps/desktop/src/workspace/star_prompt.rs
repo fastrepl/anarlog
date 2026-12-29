@@ -192,13 +192,15 @@ impl WorkspaceView {
             }
             return true;
         };
-        if stops.len() == 1 {
-            return self.tab_to_note_text(window, cx);
+        let edge = if back { 0 } else { stops.len() - 1 };
+        if index == edge && self.tab_to_note_text(window, cx) {
+            return true;
         }
-        if sidebar && !back && index == stops.len() - 1 {
-            if !self.tab_to_note_text(window, cx) {
-                window.focus_next(cx);
-            }
+        if stops.len() == 1 {
+            return false;
+        }
+        if sidebar && !back && index == edge {
+            window.focus_next(cx);
         } else {
             let step = if back { stops.len() - 1 } else { 1 };
             stops[(index + step) % stops.len()].focus(window, cx);

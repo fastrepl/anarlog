@@ -240,7 +240,7 @@ pub struct NoteView {
     metadata_bounds: Rc<Cell<gpui::Bounds<Pixels>>>,
     export: Option<(Entity<ExportModal>, Subscription)>,
     tab_menu: Option<(Point<Pixels>, TabMenu)>,
-    tab_held: bool,
+    tab_held: Option<Subscription>,
     pending_edits: Entity<super::edit_review::PendingEdits>,
     versions: versions::Versions,
     standalone: bool,
@@ -921,7 +921,7 @@ impl NoteView {
             metadata_bounds: Rc::default(),
             export: None,
             tab_menu: None,
-            tab_held: false,
+            tab_held: None,
             pending_edits,
             versions: Default::default(),
             standalone: false,
@@ -3155,12 +3155,12 @@ impl NoteView {
             return false;
         };
         if let FindTarget::Editor(editor) = target {
-            let _ = editor.update(cx, |editor, cx| {
+            crate::log_err!(editor.update(cx, |editor, cx| {
                 gpui::EntityInputHandler::unmark_text(editor, window, cx)
-            });
+            }));
         }
         focus.focus(window, cx);
-        self.tab_held = true;
+        self.tab_held = Some(cx.on_blur(&focus, window, |this, _, _| this.tab_held = None));
         true
     }
 
@@ -4813,12 +4813,14 @@ impl Render for NoteView {
             .flex_col()
             .capture_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, _| {
                 if event.keystroke.key == "tab" {
-                    this.tab_held = false;
+                    this.tab_held = None;
                 }
             }))
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                this.tab_held &= event.keystroke.key == "tab";
-                let handled = if this.tab_held
+                if event.keystroke.key != "tab" {
+                    this.tab_held = None;
+                }
+                let handled = if this.tab_held.is_some()
                     || event.keystroke.key == "escape" && this.dismiss_live_transcript(cx)
                 {
                     true
