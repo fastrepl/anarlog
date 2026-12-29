@@ -4961,6 +4961,7 @@ impl Render for NoteView {
         let kept_version = (ready && current == NoteTab::Memos)
             .then(|| self.kept_version_view(colors, cx))
             .flatten();
+        self.sync_conflict_banner(ready, window, cx);
         let target = (ready && kept_version.is_none())
             .then(|| self.find_target(&current))
             .flatten();
@@ -4979,7 +4980,8 @@ impl Render for NoteView {
             .flex_col()
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 let modifiers = event.keystroke.modifiers;
-                let handled = if event.keystroke.key == "escape" && this.dismiss_live_transcript(cx)
+                let handled = if this.repeats_conflict_press(event, cx)
+                    || event.keystroke.key == "escape" && this.dismiss_live_transcript(cx)
                 {
                     true
                 } else if event.keystroke.key == "tab"
@@ -5010,6 +5012,8 @@ impl Render for NoteView {
                     && this.has_unsaved_title(cx)
                 {
                     this.restore_title(cx);
+                    cx.stop_propagation();
+                } else if this.enter_conflict_banner(&event.keystroke, window, cx) {
                     cx.stop_propagation();
                 }
             }))
@@ -5113,7 +5117,7 @@ impl Render for NoteView {
             )
             .children(
                 ready
-                    .then(|| self.conflict_banner(colors, cx))
+                    .then(|| self.conflict_banner(colors, window, cx))
                     .flatten()
                     .map(|banner| note_width(banner, full_width)),
             )

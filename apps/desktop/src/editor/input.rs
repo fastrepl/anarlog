@@ -309,7 +309,9 @@ impl EditorPane {
                 cx.stop_propagation();
                 return;
             }
-            cx.stop_propagation();
+            if !self.shift_tab_leaves {
+                cx.stop_propagation();
+            }
             return;
         }
 

@@ -1,19 +1,24 @@
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use desktop_runtime::{
-    CancellationToken, RenameSession, Reply, Result, RuntimeHandle, ServiceError, SessionId,
+    CancellationToken, DocumentId, RenameSession, Reply, Result, RuntimeHandle, ServiceError,
+    SessionId,
 };
 use futures::{
     FutureExt,
     future::{Either, select},
 };
 use gpui::{
-    AnyElement, AnyView, Context, Entity, FocusHandle, Hsla, MouseButton, ScrollHandle,
-    SharedString, Subscription, Window, anchored, deferred, div, point, prelude::*, px, rgb,
+    AnyElement, AnyView, BoxShadow, ClickEvent, Context, Entity, FocusHandle, Focusable, Hsla,
+    KeyDownEvent, Keystroke, MouseButton, ScrollHandle, SharedString, Subscription, Window,
+    anchored, deferred, div, point, prelude::*, px, rgb,
 };
 use serde_json::{Value, json};
 
-use super::{NoteEvent, NoteView, icon, is_dark};
+use super::{NoteEvent, NoteTab, NoteView, SessionMode, current_tab, icon, is_dark};
 use crate::ui::a11y::Accessible;
 use crate::ui::components::{Button, ButtonVariant};
 use crate::{
@@ -58,6 +63,7 @@ const VERSIONS_SQL: &str = "SELECT id, body, body_format, source, created_at
   ORDER BY created_at DESC, id DESC LIMIT 50";
 
 const PREVIEW_LENGTH: usize = 160;
+const REPEATED_PRESS: Duration = Duration::from_millis(400);
 
 #[derive(Clone, Debug, PartialEq)]
 struct Conflict {
@@ -142,6 +148,15 @@ pub(super) struct Versions {
     operation: VersionOperation,
     next_generation: u64,
     history: Option<History>,
+    banner: Option<ConflictBanner>,
+    pressed: Option<Instant>,
+    replaced: Option<Instant>,
+}
+
+struct ConflictBanner {
+    conflicts: Vec<u64>,
+    stops: [FocusHandle; 3],
+    return_focus: Option<FocusHandle>,
 }
 
 impl Versions {
@@ -715,35 +730,244 @@ impl NoteView {
         cx.notify();
     }
 
-    pub(super) fn conflict_banner(
-        &self,
-        colors: Theme,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let newest = self
+    fn save_conflicts(&self, cx: &gpui::App) -> Vec<u64> {
+        let mut conflicts: Vec<_> = self
             .conflicted_editors(cx)
             .iter()
             .map(|editor| editor.read(cx).newest_conflict)
-            .max();
-        if let Some(newest) = newest {
-            return Some(self.save_conflict_banner(newest, colors, cx));
+            .collect();
+        conflicts.sort_unstable();
+        conflicts
+    }
+
+    pub(super) fn sync_conflict_banner(
+        &mut self,
+        ready: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let conflicts = if ready {
+            self.save_conflicts(cx)
+        } else {
+            Vec::new()
+        };
+        for editor in self.editors() {
+            editor.update(cx, |editor, _| {
+                editor.set_shift_tab_leaves(!conflicts.is_empty())
+            });
         }
-        if self.versions.viewing.is_some() {
+        let shown = self.versions.banner.as_ref();
+        if shown.map_or(conflicts.is_empty(), |banner| banner.conflicts == conflicts) {
+            return;
+        }
+        let banner = (!conflicts.is_empty()).then(|| ConflictBanner {
+            conflicts,
+            stops: std::array::from_fn(|_| cx.focus_handle()),
+            return_focus: None,
+        });
+        let now = cx.background_executor().now();
+        self.versions.replaced = Some(now);
+        let Some(settled) = std::mem::replace(&mut self.versions.banner, banner) else {
+            return;
+        };
+        let text = self.focus_behind_banner(settled.return_focus, window, cx);
+        if let Some(history) = &mut self.versions.history
+            && let Some(focus) = &mut history.return_focus
+            && settled.stops.contains(focus)
+            && let Some(text) = &text
+        {
+            *focus = text.clone();
+        }
+        if settled.stops.iter().any(|stop| stop.is_focused(window))
+            && let Some(text) = text
+        {
+            self.versions.pressed = Some(now);
+            text.focus(window, cx);
+        }
+    }
+
+    fn focus_behind_banner(
+        &self,
+        origin: Option<FocusHandle>,
+        window: &Window,
+        cx: &gpui::App,
+    ) -> Option<FocusHandle> {
+        if let Some(origin) = origin.filter(|focus| focus.is_rendered(window)) {
+            return Some(origin);
+        }
+        let active = self.mode == SessionMode::Active;
+        match current_tab(self.view.as_ref(), active, &self.tabs()) {
+            NoteTab::Summary(id) => {
+                let summary = self.summary_editors.get(&DocumentId(id))?;
+                Some(summary.editor.focus_handle(cx))
+            }
+            NoteTab::Memos => Some(self.memo()?.focus_handle(cx)),
+            NoteTab::Transcript => Some(self.transcript.as_ref()?.focus_handle(cx)),
+        }
+    }
+
+    pub(super) fn enter_conflict_banner(
+        &mut self,
+        stroke: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if stroke.key != "tab" || stroke.modifiers != gpui::Modifiers::shift() {
+            return false;
+        }
+        let title = self.title.read(cx);
+        let behind = self
+            .editors()
+            .iter()
+            .map(|editor| editor.focus_handle(cx))
+            .chain(
+                self.transcript
+                    .as_ref()
+                    .map(|transcript| transcript.focus_handle(cx)),
+            )
+            .chain(
+                title
+                    .buffer
+                    .marked
+                    .is_none()
+                    .then(|| title.focus_handle(cx)),
+            )
+            .find(|focus| focus.is_focused(window));
+        let (Some(behind), Some(banner)) = (behind, &mut self.versions.banner) else {
+            return false;
+        };
+        banner.return_focus = Some(behind);
+        banner.stops[2].focus(window, cx);
+        true
+    }
+
+    fn conflict_banner_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let stroke = &event.keystroke;
+        let shift = stroke.modifiers == gpui::Modifiers::shift();
+        if stroke.modifiers.modified() && !shift {
+            return;
+        }
+        let Some(banner) = &mut self.versions.banner else {
+            return;
+        };
+        let Some(index) = banner.stops.iter().position(|stop| stop.is_focused(window)) else {
+            return;
+        };
+        let next = match stroke.key.as_str() {
+            "tab" if shift => Some(index.saturating_sub(1)),
+            "tab" => Some(index + 1),
+            "escape" => None,
+            _ => return,
+        };
+        cx.stop_propagation();
+        if let Some(stop) = next.and_then(|index| banner.stops.get(index)) {
+            stop.focus(window, cx);
+            return;
+        }
+        let origin = banner.return_focus.take();
+        if let Some(text) = self.focus_behind_banner(origin, window, cx) {
+            text.focus(window, cx);
+        }
+    }
+
+    pub(super) fn repeats_conflict_press(
+        &mut self,
+        event: &KeyDownEvent,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let now = cx.background_executor().now();
+        self.versions.pressed = self.versions.pressed.filter(|pressed| {
+            matches!(event.keystroke.key.as_str(), "enter" | "space")
+                && (event.is_held || now.duration_since(*pressed) < REPEATED_PRESS)
+        });
+        if let Some(pressed) = &mut self.versions.pressed {
+            *pressed = now;
+        }
+        self.versions.pressed.is_some()
+    }
+
+    fn settle_shown_conflicts(
+        &mut self,
+        shown: &[u64],
+        event: &ClickEvent,
+        settle: fn(&mut Self, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) {
+        if self.save_conflicts(cx) != shown {
+            return;
+        }
+        if event.is_keyboard() {
+            self.versions.pressed = Some(cx.background_executor().now());
+        }
+        settle(self, cx);
+    }
+
+    pub(super) fn conflict_banner(
+        &self,
+        colors: Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let banner = if let Some(banner) = &self.versions.banner {
+            self.save_conflict_banner(banner, colors, window, cx)
+        } else if self.versions.viewing.is_some() {
             return None;
-        }
-        let first = self
-            .versions
-            .kept()
-            .min_by_key(|conflict| (conflict.arrived_ms, &conflict.id))?;
-        Some(self.kept_version_notice(first.id.clone(), colors, cx))
+        } else {
+            let first = self
+                .versions
+                .kept()
+                .min_by_key(|conflict| (conflict.arrived_ms, &conflict.id))?;
+            self.kept_version_notice(first.id.clone(), colors, cx)
+        };
+        Some(
+            div()
+                .flex_shrink_0()
+                .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+                    let now = cx.background_executor().now();
+                    if this
+                        .versions
+                        .replaced
+                        .is_some_and(|replaced| now.duration_since(replaced) < REPEATED_PRESS)
+                    {
+                        cx.stop_propagation();
+                    }
+                }))
+                .child(banner)
+                .into_any_element(),
+        )
     }
 
     fn save_conflict_banner(
         &self,
-        newest: u64,
+        banner: &ConflictBanner,
         colors: Theme,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let newest = banner.conflicts.last().copied().unwrap_or_default();
+        let [keep, use_other, history] = &banner.stops;
+        let stop = |button: Button, focus: &FocusHandle| {
+            button.track_focus(focus).when(
+                focus.is_focused(window) && window.last_input_was_keyboard(),
+                |button| {
+                    button.shadow(vec![
+                        BoxShadow::new(px(0.), px(0.), colors.ring).spread_radius(px(2.)),
+                    ])
+                },
+            )
+        };
+        let settle =
+            |button: Button, action: fn(&mut Self, &mut Context<Self>), cx: &mut Context<Self>| {
+                let shown = banner.conflicts.clone();
+                button.on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                    this.settle_shown_conflicts(&shown, event, action, cx)
+                }))
+            };
         let dark = is_dark(colors);
         let amber: Hsla = rgb(0xf59e0b).into();
         let busy = self.versions.is_busy();
@@ -801,22 +1025,30 @@ impl NoteView {
                             .flex_wrap()
                             .justify_end()
                             .gap_2()
-                            .child(
-                                button("conflict-keep", keep_label, true, busy, colors).on_click(
-                                    cx.listener(|this, _, _, cx| this.keep_this_version(cx)),
+                            .on_key_down(cx.listener(Self::conflict_banner_key))
+                            .child(settle(
+                                stop(button(keep, keep_label, true, busy, colors), keep),
+                                Self::keep_this_version,
+                                cx,
+                            ))
+                            .child(settle(
+                                stop(
+                                    button(use_other, use_other_label, true, busy, colors),
+                                    use_other,
                                 ),
-                            )
+                                Self::use_other_version,
+                                cx,
+                            ))
                             .child(
-                                button("conflict-use-other", use_other_label, true, busy, colors)
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.use_other_version(cx)),
-                                    ),
-                            )
-                            .child(
-                                button("conflict-history", history_label, false, false, colors)
-                                    .on_click(cx.listener(|this, _, window, cx| {
+                                stop(
+                                    button(history, history_label, false, false, colors),
+                                    history,
+                                )
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| {
                                         this.open_history(window, cx)
-                                    })),
+                                    }),
+                                ),
                             ),
                     ),
             )
@@ -2042,6 +2274,50 @@ mod tests {
             assert_eq!(note.session_id(), Some(&first_id));
         });
         drop(note);
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[test]
+    fn a_choice_for_an_ended_save_conflict_restores_no_older_version() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("versions.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let open = block_on(runtime.create_note("Plan".into()).unwrap().receive()).unwrap();
+        let id = open.summary.id.clone();
+        let kept = runtime
+            .submit(move |services| async move {
+                services
+                    .executor
+                    .execute(
+                        "INSERT INTO e2ee_field_conflicts (id, table_name, row_id, field_name, value_json)
+                         VALUES ('title', 'sessions', ?, 'title', '\"Older title\"')"
+                            .into(),
+                        vec![json!(id)],
+                    )
+                    .await
+                    .map_err(|error| ServiceError::Failed(error.to_string().into()))
+            })
+            .unwrap();
+        block_on(kept.receive()).unwrap();
+        let view_runtime = runtime.clone();
+        let window = crate::ui::a11y::TestA11yWindow::open(
+            gpui::size(px(800.), px(600.)),
+            |cx| cx.set_global(crate::i18n::LocaleState::new("en")),
+            move |window, cx| NoteView::new(view_runtime, window, cx),
+        );
+        window.update_view(|note, _, cx| note.show(open, cx));
+        crate::test_support::block_until("the kept version", || {
+            window.update_view(|note, _, _| note.versions.kept().count() == 1)
+        });
+        for choice in [NoteView::use_other_version, NoteView::keep_this_version] {
+            window.update_view(|note, _, cx| {
+                note.settle_shown_conflicts(&[1], &ClickEvent::default(), choice, cx);
+                assert!(!note.versions.is_busy());
+            });
+        }
         block_on(runtime.shutdown()).unwrap();
     }
 }

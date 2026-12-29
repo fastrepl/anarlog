@@ -295,6 +295,7 @@ pub struct EditorPane {
     drag_scroll: Option<gpui::Task<()>>,
     bottom_inset: Pixels,
     full_width: bool,
+    pub(super) shift_tab_leaves: bool,
     pub(super) wrap_end: bool,
     pub(super) preferred_x: Option<Pixels>,
     ime_caret: Option<(gpui::Bounds<Pixels>, f32)>,
@@ -612,6 +613,7 @@ impl EditorPane {
             drag_scroll: None,
             bottom_inset: px(0.),
             full_width: true,
+            shift_tab_leaves: false,
             wrap_end: false,
             preferred_x: None,
             ime_caret: None,
@@ -1000,6 +1002,7 @@ impl EditorPane {
             drag_scroll: None,
             bottom_inset: px(0.),
             full_width: true,
+            shift_tab_leaves: false,
             wrap_end: false,
             preferred_x: None,
             ime_caret: None,
@@ -2843,6 +2846,10 @@ impl EditorPane {
             self.bottom_inset = inset;
             cx.notify();
         }
+    }
+
+    pub(crate) fn set_shift_tab_leaves(&mut self, leaves: bool) {
+        self.shift_tab_leaves = leaves;
     }
 
     pub fn set_full_width(&mut self, full_width: bool, cx: &mut Context<Self>) {
