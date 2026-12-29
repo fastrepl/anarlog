@@ -17,6 +17,7 @@ pub(crate) use summary::{SummaryEvent, SummaryJobs};
 use std::{
     cell::Cell,
     collections::{HashMap, HashSet},
+    ops::Range,
     path::PathBuf,
     rc::Rc,
     sync::Arc,
@@ -84,6 +85,7 @@ use crate::{
     ui::{
         components::floating,
         input::{InputEvent, TextInput},
+        text::TextBuffer,
         theme::{Theme, radius, theme},
     },
 };
@@ -125,15 +127,27 @@ pub(super) enum RenameState {
         generation: u64,
         pending_rerun: bool,
         waiters: Vec<futures::channel::oneshot::Sender<desktop_runtime::Result<()>>>,
+        failed: Option<TitleFailure>,
     },
-    Failed {
-        source: Option<DocumentId>,
-    },
+    Failed(TitleFailure),
     Reloading {
         generation: u64,
         cancel: CancellationToken,
-        failed: Option<Option<DocumentId>>,
+        draft: TitleDraft,
+        waiters: Vec<futures::channel::oneshot::Sender<desktop_runtime::Result<()>>>,
+        failed: Option<TitleFailure>,
     },
+}
+
+pub(super) struct TitleDraft {
+    text: String,
+    marked: Option<Range<usize>>,
+}
+
+#[derive(Clone)]
+pub(super) struct TitleFailure {
+    source: Option<DocumentId>,
+    unavailable: bool,
 }
 
 impl RenameState {
@@ -145,19 +159,36 @@ impl RenameState {
         matches!(self, Self::Reloading { .. })
     }
 
-    fn failed_source(&self) -> Option<&Option<DocumentId>> {
+    fn failure(&self) -> Option<&TitleFailure> {
         match self {
-            Self::Failed { source }
+            Self::Failed(failure)
             | Self::Reloading {
-                failed: Some(source),
+                failed: Some(failure),
                 ..
-            } => Some(source),
+            } => Some(failure),
             _ => None,
         }
     }
 
+    fn replaces(&self, title: &TextBuffer) -> bool {
+        matches!(self, Self::Reloading { draft, .. }
+            if title.text == draft.text
+                && (title.marked.is_none() || title.marked == draft.marked))
+    }
+
+    fn retried(&self) -> Option<&TitleFailure> {
+        match self {
+            Self::Saving { failed, .. } => failed.as_ref(),
+            _ => self.failure(),
+        }
+    }
+
     fn is_failed(&self) -> bool {
-        self.failed_source().is_some()
+        self.failure().is_some()
+    }
+
+    fn is_unavailable(&self) -> bool {
+        self.failure().is_some_and(|failure| failure.unavailable)
     }
 
     fn matches(&self, generation: u64) -> bool {
@@ -181,6 +212,7 @@ pub struct NoteView {
     rename_state: RenameState,
     rename_generation: u64,
     unstored: bool,
+    title_actions: [FocusHandle; 3],
     first_title: Option<Arc<str>>,
     newer_session: Option<(Arc<OpenSession>, Arc<OpenSession>)>,
     named_refresh: Option<Arc<str>>,
@@ -540,6 +572,7 @@ impl MenuItem {
 
 const DETAILS_FAILED: &str =
     "Couldn't load the latest note details. Reopen this note to try again.";
+const NOTE_UNAVAILABLE: &str = "This note is unavailable.";
 const NOTE_MENU_WIDTH: f32 = 224.;
 const SUBMENU_GAP: f32 = 4.;
 
@@ -737,7 +770,12 @@ impl NoteView {
             cx.notify();
         });
         let blur = cx.on_blur(&title.focus_handle(cx), window, |this, window, cx| {
-            if !trial::interrupted(&this.title, window, cx) {
+            if !trial::interrupted(&this.title, window, cx)
+                && !this
+                    .shown_title_actions()
+                    .iter()
+                    .any(|action| action.is_focused(window))
+            {
                 this.leave_title(cx);
             }
         });
@@ -861,6 +899,7 @@ impl NoteView {
             rename_state: RenameState::Idle,
             rename_generation: 0,
             unstored: false,
+            title_actions: std::array::from_fn(|_| cx.focus_handle()),
             first_title: None,
             newer_session: None,
             named_refresh: None,
@@ -1340,7 +1379,7 @@ impl NoteView {
             return None;
         }
         self.rename(cx);
-        self.title_flush()
+        self.title_flush(cx)
     }
 
     pub(super) fn save_heading_title(&mut self, cx: &mut Context<Self>) -> Option<Flush> {
@@ -1348,8 +1387,15 @@ impl NoteView {
         self.save_title(cx)
     }
 
-    fn title_flush(&mut self) -> Option<Flush> {
-        let RenameState::Saving { waiters, .. } = &mut self.rename_state else {
+    fn title_flush(&mut self, cx: &gpui::App) -> Option<Flush> {
+        if self.rename_state.is_reloading()
+            && !self.rename_state.replaces(&self.title.read(cx).buffer)
+        {
+            return None;
+        }
+        let (RenameState::Saving { waiters, .. } | RenameState::Reloading { waiters, .. }) =
+            &mut self.rename_state
+        else {
             return None;
         };
         let (tx, rx) = futures::channel::oneshot::channel();
@@ -1540,7 +1586,9 @@ impl NoteView {
     }
 
     fn reset_title_lifecycle(&mut self, waiter_result: impl Fn() -> desktop_runtime::Result<()>) {
-        if let RenameState::Saving { waiters, .. } = self.set_rename_state(RenameState::Idle) {
+        if let RenameState::Saving { waiters, .. } | RenameState::Reloading { waiters, .. } =
+            self.set_rename_state(RenameState::Idle)
+        {
             resolve_rename_waiters(waiters, waiter_result);
         }
         self.newer_session = None;
@@ -1618,7 +1666,7 @@ impl NoteView {
         }
         if self.rename_state.is_failed() {
             self.first_title = None;
-            self.reload_title(cx);
+            self.reload_title(false, cx);
             return;
         }
         if let Some((base, newer)) = self.newer_session.take()
@@ -1630,13 +1678,10 @@ impl NoteView {
             self.current = Some(newer.clone());
             cx.emit(NoteEvent::TitleUpdated(newer));
         }
-        if let Some(session) = &self.current {
-            self.title.update(cx, |title, cx| {
-                title.set_text(session.summary.title.to_string(), cx)
-            });
+        if self.current.is_some() {
+            self.show_saved_title(cx);
             self.message.clear();
             self.set_rename_state(RenameState::Idle);
-            self.reopen_retitled_summaries(cx);
             cx.notify();
         }
     }
@@ -1648,6 +1693,50 @@ impl NoteView {
         }
     }
 
+    fn shown_title_actions(&self) -> &[FocusHandle] {
+        match self.rename_state.retried() {
+            Some(failure) if failure.unavailable => &self.title_actions,
+            Some(_) => &self.title_actions[..2],
+            None => &[],
+        }
+    }
+
+    fn step_title_actions(
+        &mut self,
+        back: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let title = self.title.focus_handle(cx);
+        let actions = self.shown_title_actions();
+        let next = match actions.iter().position(|action| action.is_focused(window)) {
+            Some(0) if back => Some(&title),
+            Some(index) if back => actions.get(index - 1),
+            Some(index) => actions.get(index + 1),
+            None if back
+                || !title.is_focused(window)
+                || self.title.read(cx).buffer.marked.is_some() =>
+            {
+                return false;
+            }
+            None if actions.is_empty() => return false,
+            None => actions.first(),
+        };
+        if let Some(next) = next {
+            next.focus(window, cx);
+        } else {
+            if let Some(transcript) = &self.transcript
+                && self.is_transcript_tab_selected()
+            {
+                transcript.focus_handle(cx).focus(window, cx);
+            } else if !crate::ui::input::focus_editor_at_start(window, cx) {
+                title.focus(window, cx);
+            }
+            self.leave_title(cx);
+        }
+        true
+    }
+
     fn reopen_retitled_summaries(&mut self, cx: &mut Context<Self>) {
         let title = self.title.read(cx).buffer.text.trim().to_owned();
         self.summary_editors.retain(|_, summary| {
@@ -1655,12 +1744,31 @@ impl NoteView {
         });
     }
 
-    fn reload_title(&mut self, cx: &mut Context<Self>) {
+    fn show_saved_title(&mut self, cx: &mut Context<Self>) {
+        if let Some(session) = &self.current {
+            self.title.update(cx, |title, cx| {
+                title.set_text(session.summary.title.to_string(), cx)
+            });
+            self.reopen_retitled_summaries(cx);
+        }
+    }
+
+    fn drop_title_draft(&mut self, cx: &mut Context<Self>) {
+        if matches!(&self.rename_state, RenameState::Failed(failure) if failure.unavailable) {
+            self.reload_title(true, cx);
+        }
+    }
+
+    fn reload_title(&mut self, drop_draft: bool, cx: &mut Context<Self>) {
         let Some(session) = &self.current else {
             return;
         };
         let session_id = session.summary.id.clone();
-        let draft = self.title.read(cx).buffer.text.clone();
+        let title = &self.title.read(cx).buffer;
+        let draft = TitleDraft {
+            text: title.text.clone(),
+            marked: title.marked.clone(),
+        };
         self.rename_generation = self.rename_generation.wrapping_add(1);
         let generation = self.rename_generation;
         let cancel = CancellationToken::new();
@@ -1670,7 +1778,9 @@ impl NoteView {
         self.set_rename_state(RenameState::Reloading {
             generation,
             cancel,
-            failed: self.rename_state.failed_source().cloned(),
+            draft,
+            waiters: Vec::new(),
+            failed: self.rename_state.failure().cloned(),
         });
         self.report(("Loading saved title…".into(), crate::i18n::SOURCE_LOCALE));
         cx.notify();
@@ -1684,32 +1794,66 @@ impl NoteView {
                 {
                     return;
                 }
-                let next = match (&result, this.rename_state.failed_source()) {
-                    (Err(_), Some(source)) => RenameState::Failed {
-                        source: source.clone(),
-                    },
+                let unchanged = this.rename_state.replaces(&this.title.read(cx).buffer);
+                let unavailable = !this.unstored
+                    && matches!(result, Err(desktop_runtime::ServiceError::Conflict));
+                let failure = this.rename_state.failure().cloned();
+                let keep_draft = drop_draft && result.is_ok() && failure.is_some();
+                let drop_draft = drop_draft && unavailable && unchanged && failure.is_some();
+                let next = match failure {
+                    Some(_) if drop_draft => {
+                        this.show_saved_title(cx);
+                        RenameState::Idle
+                    }
+                    Some(failure) if keep_draft || result.is_err() => {
+                        RenameState::Failed(TitleFailure {
+                            unavailable,
+                            ..failure
+                        })
+                    }
                     _ => RenameState::Idle,
                 };
-                this.set_rename_state(next);
+                let RenameState::Reloading { waiters, .. } = this.set_rename_state(next) else {
+                    return;
+                };
+                let reason = match &result {
+                    Err(error) => error.to_string(),
+                    Ok(_) if keep_draft => desktop_runtime::ServiceError::Conflict.to_string(),
+                    Ok(_) => desktop_runtime::ServiceError::Busy.to_string(),
+                };
                 match result {
+                    Ok(_) if keep_draft => {
+                        this.report(title_not_saved(
+                            &desktop_runtime::ServiceError::Conflict,
+                            cx,
+                        ));
+                        cx.emit(NoteEvent::RenameFailed);
+                    }
                     Ok(session) => {
-                        if this.title.read(cx).buffer.text == draft {
-                            this.title.update(cx, |title, cx| {
-                                title.set_text(session.summary.title.to_string(), cx)
-                            });
-                            this.reopen_retitled_summaries(cx);
-                        }
                         let session = Arc::new(session);
                         this.current = Some(session.clone());
+                        if unchanged {
+                            this.show_saved_title(cx);
+                        }
                         this.newer_session = None;
                         this.message.clear();
                         cx.emit(NoteEvent::TitleUpdated(session));
                     }
                     Err(error) => {
                         this.report(this.title_not_loaded(&error, cx));
-                        cx.emit(NoteEvent::RenameFailed);
+                        cx.emit(match &this.current {
+                            Some(session) if drop_draft => NoteEvent::TitleUpdated(session.clone()),
+                            _ => NoteEvent::RenameFailed,
+                        });
                     }
                 }
+                let unsaved = this.has_unsaved_title(cx);
+                resolve_rename_waiters(waiters, || match unsaved {
+                    true => Err(desktop_runtime::ServiceError::Failed(
+                        reason.as_str().into(),
+                    )),
+                    false => Ok(()),
+                });
                 this.settle_named_refresh(cx);
                 cx.notify();
             });
@@ -1733,8 +1877,11 @@ impl NoteView {
         error: &desktop_runtime::ServiceError,
         cx: &gpui::App,
     ) -> (String, &'static str) {
+        if self.rename_state.is_unavailable() {
+            return title_unavailable(cx);
+        }
         if matches!(error, desktop_runtime::ServiceError::Conflict) {
-            return crate::i18n::tf_resolved("This note is unavailable.", &[], cx);
+            return crate::i18n::tf_resolved(NOTE_UNAVAILABLE, &[], cx);
         }
         if !self.rename_state.is_failed() {
             return crate::i18n::tf_resolved(DETAILS_FAILED, &[], cx);
@@ -1862,6 +2009,12 @@ impl NoteView {
         self.load_brief(cx);
         self.load_active_share(cx);
         cx.notify();
+    }
+
+    pub(super) fn set_stored(&mut self, id: &SessionId) {
+        if self.session_id() == Some(id) {
+            self.unstored = false;
+        }
     }
 
     pub(super) fn set_starting(&mut self, starting: bool, cx: &mut Context<Self>) {
@@ -2141,7 +2294,7 @@ impl NoteView {
             return flushes;
         }
         self.rename(cx);
-        flushes.extend(self.title_flush());
+        flushes.extend(self.title_flush(cx));
         flushes.extend(self.editors().into_iter().filter_map(|editor| {
             editor.update(cx, |editor, _| editor.is_dirty().then(|| editor.flush()))
         }));
@@ -2195,7 +2348,7 @@ impl NoteView {
             return Vec::new();
         }
         self.apply_saved_summary_headings(true, cx);
-        self.title_flush().into_iter().collect()
+        self.title_flush(cx).into_iter().collect()
     }
 
     pub(super) fn hold_title(&mut self, cx: &mut Context<Self>) {
@@ -2256,8 +2409,14 @@ impl NoteView {
     }
 
     pub(crate) fn rename(&mut self, cx: &mut Context<Self>) {
-        let source = match self.rename_state.failed_source() {
-            Some(source) => source.clone(),
+        if !self.rename_state.replaces(&self.title.read(cx).buffer) {
+            self.retry_title(cx);
+        }
+    }
+
+    fn retry_title(&mut self, cx: &mut Context<Self>) {
+        let source = match self.rename_state.failure() {
+            Some(failure) => failure.source.clone(),
             None => self
                 .shown_summary()
                 .map(DocumentId)
@@ -2284,17 +2443,11 @@ impl NoteView {
         self.first_title = (self.unstored && title != session.summary.title).then(|| title.clone());
         if title == session.summary.title {
             if self.rename_state.is_failed() {
-                let next = match &self.rename_state {
-                    RenameState::Reloading {
-                        generation, cancel, ..
-                    } => RenameState::Reloading {
-                        generation: *generation,
-                        cancel: cancel.clone(),
-                        failed: None,
-                    },
-                    _ => RenameState::Idle,
-                };
-                self.set_rename_state(next);
+                if let RenameState::Reloading { failed, .. } = &mut self.rename_state {
+                    *failed = None;
+                } else {
+                    self.set_rename_state(RenameState::Idle);
+                }
                 self.message.clear();
                 cx.notify();
             }
@@ -2313,12 +2466,23 @@ impl NoteView {
         );
         self.rename_generation = self.rename_generation.wrapping_add(1);
         let generation = self.rename_generation;
+        let failed = self.rename_state.failure().cloned();
+        let unavailable = self.rename_state.is_unavailable();
+        if failed.is_some() {
+            self.report(crate::i18n::tf_resolved("Saving...", &[], cx));
+        } else {
+            self.message.clear();
+        }
+        let waiters = match &mut self.rename_state {
+            RenameState::Reloading { waiters, .. } => std::mem::take(waiters),
+            _ => Vec::new(),
+        };
         self.set_rename_state(RenameState::Saving {
             generation,
             pending_rerun: false,
-            waiters: Vec::new(),
+            waiters,
+            failed,
         });
-        self.message.clear();
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = match reply {
@@ -2332,7 +2496,11 @@ impl NoteView {
                 }
                 let next = match &result {
                     Ok(_) => RenameState::Idle,
-                    Err(_) => RenameState::Failed { source },
+                    Err(error) => RenameState::Failed(TitleFailure {
+                        source,
+                        unavailable: unavailable
+                            && matches!(error, desktop_runtime::ServiceError::Conflict),
+                    }),
                 };
                 let RenameState::Saving {
                     pending_rerun,
@@ -2364,7 +2532,11 @@ impl NoteView {
                         }
                     }
                     Err(error) => {
-                        this.report(title_not_saved(&error, cx));
+                        this.report(if this.rename_state.is_unavailable() {
+                            title_unavailable(cx)
+                        } else {
+                            title_not_saved(&error, cx)
+                        });
                         cx.emit(NoteEvent::RenameFailed);
                         let reason: Arc<str> = error.to_string().into();
                         resolve_rename_waiters(waiters, || {
@@ -3488,7 +3660,6 @@ impl NoteView {
         self.select_tab(NoteTab::Memos, cx);
     }
 
-    #[cfg(test)]
     pub(crate) fn is_transcript_tab_selected(&self) -> bool {
         let tabs = self.tabs();
         current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs)
@@ -4636,6 +4807,13 @@ fn loading_skeleton(colors: Theme) -> impl IntoElement {
         )
 }
 
+fn title_unavailable(cx: &gpui::App) -> (String, &'static str) {
+    crate::i18n::unsaved_text_error(
+        &desktop_runtime::ServiceError::Failed(NOTE_UNAVAILABLE.into()),
+        cx,
+    )
+}
+
 fn title_not_saved(
     error: &desktop_runtime::ServiceError,
     cx: &gpui::App,
@@ -4670,6 +4848,13 @@ impl Drop for NoteView {
 
 impl Render for NoteView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.title_actions[self.shown_title_actions().len()..]
+            .iter()
+            .any(|action| action.is_focused(window))
+        {
+            self.title
+                .update(cx, |title, cx| title.focus_at_end(window, cx));
+        }
         let summary = self.current.as_ref().map(|session| &session.summary);
         if let Some(gate) = super::note_lock::gate(summary, window, cx) {
             return match &self.title_bar {
@@ -4793,9 +4978,17 @@ impl Render for NoteView {
             .flex()
             .flex_col()
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                let modifiers = event.keystroke.modifiers;
                 let handled = if event.keystroke.key == "escape" && this.dismiss_live_transcript(cx)
                 {
                     true
+                } else if event.keystroke.key == "tab"
+                    && !modifiers.control
+                    && !modifiers.alt
+                    && !modifiers.platform
+                    && !modifiers.function
+                {
+                    this.step_title_actions(modifiers.shift, window, cx)
                 } else if event.keystroke.key == "escape" {
                     let find = this.find.clone();
                     let close = this.searchable() && find.read(cx).visible();
@@ -4845,6 +5038,8 @@ impl Render for NoteView {
             })
             .when(!self.message.is_empty(), |view| {
                 let rename_error = self.rename_state.is_failed();
+                let actions = self.shown_title_actions();
+                let saving = self.rename_state.is_saving();
                 view.child(note_width(
                     div()
                         .id("note-message")
@@ -4858,37 +5053,42 @@ impl Render for NoteView {
                         .text_sm()
                         .text_color(colors.muted_foreground)
                         .child(self.message.clone())
-                        .when(rename_error, |view| {
+                        .when(!actions.is_empty(), |view| {
                             let retry = crate::i18n::t_resolved("Retry", cx);
                             let restore = crate::i18n::t_resolved("Restore", cx);
+                            let drop = crate::i18n::t_resolved("Don't save", cx);
+                            let action =
+                                |id: &'static str, label: crate::i18n::LocalizedText, focus| {
+                                    div()
+                                        .id(id)
+                                        .track_focus(focus)
+                                        .flex_none()
+                                        .rounded(radius::SM)
+                                        .focus_visible(|style| style.bg(colors.accent))
+                                        .a11y_button(label.text)
+                                        .a11y_disabled_language(saving, label.locale)
+                                        .when(saving, |button| button.opacity(0.5))
+                                        .when(!saving, |button| button.cursor_pointer())
+                                        .child(label.text)
+                                };
+                            let [retry_focus, restore_focus, drop_focus] = &self.title_actions;
                             view.child(
                                 div()
                                     .flex()
                                     .gap_3()
+                                    .child(action("retry-title", retry, retry_focus).on_click(
+                                        cx.listener(|this, _, _, cx| this.retry_title(cx)),
+                                    ))
                                     .child(
-                                        div()
-                                            .id("retry-title")
-                                            .a11y_button(retry.text)
-                                            .a11y_language(retry.locale)
-                                            .cursor_pointer()
-                                            .child(retry.text)
-                                            .on_click(
-                                                cx.listener(|this, _, _, cx| this.rename(cx)),
-                                            ),
+                                        action("restore-title", restore, restore_focus).on_click(
+                                            cx.listener(|this, _, _, cx| this.restore_title(cx)),
+                                        ),
                                     )
-                                    .child(
-                                        div()
-                                            .id("restore-title")
-                                            .a11y_button(restore.text)
-                                            .a11y_language(restore.locale)
-                                            .cursor_pointer()
-                                            .child(restore.text)
-                                            .on_click(
-                                                cx.listener(|this, _, _, cx| {
-                                                    this.restore_title(cx)
-                                                }),
-                                            ),
-                                    ),
+                                    .when(actions.contains(drop_focus), |row| {
+                                        row.child(action("drop-title", drop, drop_focus).on_click(
+                                            cx.listener(|this, _, _, cx| this.drop_title_draft(cx)),
+                                        ))
+                                    }),
                             )
                         }),
                     full_width,
@@ -8272,6 +8472,64 @@ mod tests {
         let kept_first = summary_editor(&note, "first", cx);
         assert_eq!(kept_first.entity_id(), dirty_first_id);
         assert!(kept_first.read_with(cx, |editor, _| editor.is_dirty()));
+    }
+
+    #[gpui::test]
+    fn tab_from_the_title_choices_reaches_the_shown_transcript(cx: &mut gpui::TestAppContext) {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, _workspace, _, cx) =
+            crate::workspace::shell::tests::shortcut_workspace(cx, directory.path());
+        let open =
+            futures::executor::block_on(runtime.create_note("Planning".into()).unwrap().receive())
+                .unwrap();
+        execute(
+            &runtime,
+            "INSERT INTO transcripts (id, session_id, words_json) VALUES ('t', ?, ?)",
+            vec![
+                json!(open.summary.id),
+                json!(r#"[{"id":"w","text":"Hello","start_ms":0,"end_ms":500,"channel":0}]"#),
+            ],
+        );
+        execute(
+            &runtime,
+            "CREATE TRIGGER refuse_title BEFORE UPDATE OF title ON sessions
+             BEGIN SELECT RAISE(ABORT, 'synthetic'); END",
+            vec![],
+        );
+        let (note_window, cx) = cx.add_window_view(|window, cx| {
+            crate::note_window::NoteWindow::new(
+                runtime.clone(),
+                open,
+                directory.path().to_path_buf(),
+                gpui::WeakEntity::new_invalid(),
+                window,
+                cx,
+            )
+        });
+        let note = note_window.read_with(cx, |view, _| view.note());
+        settle(cx, |cx| {
+            note_window.read_with(cx, |view, cx| view.is_editor_loaded(cx))
+                && note.read_with(cx, |note, _| note.details.has_transcript)
+        });
+        note.update(cx, |note, cx| {
+            note.select_tab(NoteTab::Transcript, cx);
+            note.edit_title_draft("Mine".into(), cx);
+            note.rename(cx);
+        });
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                note.rename_state.is_failed() && note.transcript.is_some()
+            })
+        });
+        note.update_in(cx, |note, window, cx| {
+            note.title.focus_handle(cx).focus(window, cx)
+        });
+        cx.simulate_keystrokes("tab tab tab");
+        note.update_in(cx, |note, window, cx| {
+            let transcript = note.transcript.as_ref().unwrap().focus_handle(cx);
+            assert!(transcript.is_focused(window));
+        });
+        futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
     #[gpui::test]

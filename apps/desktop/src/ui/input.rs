@@ -143,6 +143,10 @@ fn dispatch_title_to_editor(
     }
 }
 
+pub fn focus_editor_at_start(window: &mut Window, cx: &mut App) -> bool {
+    dispatch_title_to_editor(window, TitleToEditorAction::FocusStart, cx)
+}
+
 pub fn focus_title_at_end(window: &mut Window, cx: &mut App) -> bool {
     let title = cx
         .try_global::<TitleEditorBridge>()

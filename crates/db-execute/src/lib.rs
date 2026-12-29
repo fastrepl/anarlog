@@ -62,6 +62,17 @@ impl DbExecutor {
             .map_err(Into::into)
     }
 
+    pub async fn execute_for_display(
+        &self,
+        sql: String,
+        params: Vec<serde_json::Value>,
+        text_column: &str,
+    ) -> Result<Vec<serde_json::Value>> {
+        query::run_display_query(self.db.as_ref(), &sql, &params, text_column)
+            .await
+            .map_err(Into::into)
+    }
+
     pub async fn execute_proxy(
         &self,
         sql: String,
