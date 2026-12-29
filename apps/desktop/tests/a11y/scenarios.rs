@@ -1800,7 +1800,8 @@ fn a_running_notion_page_search_is_not_sent_again() {
     };
 
     let app = Harness::start();
-    let (address, searches) = held_notion_searches();
+    let notion = HeldNotionSearches::start();
+    let address = format!("http://{}", notion.address);
     let client = AutomationClient::new(&address, "synthetic".into(), "Fixture".into()).unwrap();
     app.app.update(|cx| {
         account::set(
@@ -1843,15 +1844,14 @@ fn a_running_notion_page_search_is_not_sent_again() {
             .map(|field| field.id)
     });
     app.focus(field);
-    let sent = || {
-        let searches = searches.lock().unwrap();
-        let queries = searches.iter().map(|(body, _)| body["query"].clone());
-        queries.collect::<Vec<_>>()
+    let arrived = |count| {
+        app.until("the next search", |_| {
+            (notion.queries().len() == count).then_some(())
+        })
     };
-    let answer = |index: usize, status, body| {
-        answer_search(&mut searches.lock().unwrap()[index].1, status, body);
-    };
-    let arrived = |count| app.until("the next search", |_| (sent().len() == count).then_some(()));
+    let found =
+        |title: &str| app.until(title, |tree| tree.try_find(Role::Button, title).map(|_| ()));
+    let pages = |title: &str| serde_json::json!({"pages": [{"id": "page", "title": title}]});
 
     app.set_value(field, "weekly");
     let search = app.tree().find(Role::Button, "Search").raw().bounds();
@@ -1861,74 +1861,111 @@ fn a_running_notion_page_search_is_not_sent_again() {
     app.key_press("enter");
     app.set_value(field, "notes");
     app.key_press("enter");
-    answer(0, 503, serde_json::json!({}));
+    notion.answer(0, 503, serde_json::json!({}));
     arrived(2);
-    assert_eq!(sent(), ["weekly", "notes"]);
+    assert_eq!(notion.queries(), ["weekly", "notes"]);
 
-    answer(1, 200, serde_json::json!({"pages": []}));
+    notion.answer(1, 200, serde_json::json!({"pages": []}));
     app.set_value(field, "weekly");
     app.key_press("enter");
     arrived(3);
-    let pages = serde_json::json!({"pages": [{"id": "page", "title": "Weekly plan"}]});
-    answer(2, 200, pages);
-    app.until("the page found", |tree| {
-        tree.try_find(Role::Button, "Weekly plan").map(|_| ())
-    });
+    notion.answer(2, 200, pages("Weekly plan"));
+    found("Weekly plan");
     app.key_press("enter");
     arrived(4);
-    assert_eq!(sent(), ["weekly", "notes", "weekly", "weekly"]);
+    notion.answer(3, 200, pages("Weekly review"));
+    found("Weekly review");
+    assert_eq!(notion.queries(), ["weekly", "notes", "weekly", "weekly"]);
 }
 
-type HeldSearches = std::sync::Arc<std::sync::Mutex<Vec<(serde_json::Value, std::net::TcpStream)>>>;
+struct HeldNotionSearches {
+    address: std::net::SocketAddr,
+    received: std::sync::Arc<std::sync::Mutex<Vec<(serde_json::Value, std::net::TcpStream)>>>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
 
-fn held_notion_searches() -> (String, HeldSearches) {
-    use std::io::{BufRead as _, Read as _};
+impl HeldNotionSearches {
+    fn start() -> Self {
+        use std::io::{BufRead as _, Read as _};
 
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = format!("http://{}", listener.local_addr().unwrap());
-    let searches = HeldSearches::default();
-    let held = searches.clone();
-    std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            let mut reader = std::io::BufReader::new(stream.unwrap());
-            let mut head = String::new();
-            while !head.ends_with("\r\n\r\n") {
-                assert!(reader.read_line(&mut head).unwrap() > 0);
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let received = std::sync::Arc::<std::sync::Mutex<Vec<_>>>::default();
+        let held = received.clone();
+        let worker = std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut reader = std::io::BufReader::new(stream.unwrap());
+                let mut head = String::new();
+                while !head.ends_with("\r\n\r\n") {
+                    assert!(reader.read_line(&mut head).unwrap() > 0);
+                }
+                let head = head.to_ascii_lowercase();
+                let size = head
+                    .lines()
+                    .find_map(|line| line.strip_prefix("content-length:")?.trim().parse().ok());
+                let mut body = vec![0; size.unwrap_or(0)];
+                reader.read_exact(&mut body).unwrap();
+                let mut stream = reader.into_inner();
+                if head.starts_with("get /stop ") {
+                    return;
+                } else if head.starts_with("get /nango/connections ") {
+                    let connections = serde_json::json!({"connections": [{
+                        "integration_id": "notion",
+                        "connection_id": "notion-connection",
+                        "status": "connected"
+                    }]});
+                    Self::write(&mut stream, 200, connections);
+                } else {
+                    assert!(head.starts_with("post /notion/search-pages "), "{head}");
+                    let body = serde_json::from_slice(&body).unwrap();
+                    held.lock().unwrap().push((body, stream));
+                }
             }
-            let head = head.to_ascii_lowercase();
-            let size = head
-                .lines()
-                .find_map(|line| line.strip_prefix("content-length:")?.trim().parse().ok());
-            let mut body = vec![0; size.unwrap_or(0)];
-            reader.read_exact(&mut body).unwrap();
-            let mut stream = reader.into_inner();
-            if head.starts_with("get /nango/connections ") {
-                let connections = serde_json::json!({"connections": [{
-                    "integration_id": "notion",
-                    "connection_id": "notion-connection",
-                    "status": "connected"
-                }]});
-                answer_search(&mut stream, 200, connections);
-            } else {
-                assert!(head.starts_with("post /notion/search-pages "), "{head}");
-                let body = serde_json::from_slice(&body).unwrap();
-                held.lock().unwrap().push((body, stream));
-            }
+        });
+        Self {
+            address,
+            received,
+            worker: Some(worker),
         }
-    });
-    (address, searches)
+    }
+
+    fn queries(&self) -> Vec<serde_json::Value> {
+        let received = self.received.lock().unwrap();
+        received
+            .iter()
+            .map(|(body, _)| body["query"].clone())
+            .collect()
+    }
+
+    fn answer(&self, index: usize, status: u16, body: serde_json::Value) {
+        Self::write(&mut self.received.lock().unwrap()[index].1, status, body);
+    }
+
+    fn write(stream: &mut std::net::TcpStream, status: u16, body: serde_json::Value) {
+        use std::io::Write as _;
+
+        let body = body.to_string();
+        write!(
+            stream,
+            "HTTP/1.1 {status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+    }
 }
 
-fn answer_search(stream: &mut std::net::TcpStream, status: u16, body: serde_json::Value) {
-    use std::io::Write as _;
+impl Drop for HeldNotionSearches {
+    fn drop(&mut self) {
+        use std::io::Write as _;
 
-    let body = body.to_string();
-    write!(
-        stream,
-        "HTTP/1.1 {status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    )
-    .unwrap();
+        if let Ok(mut stream) = std::net::TcpStream::connect(self.address) {
+            let _ = stream.write_all(b"GET /stop HTTP/1.1\r\n\r\n");
+        }
+        let stopped = self.worker.take().unwrap().join();
+        if !std::thread::panicking() {
+            stopped.unwrap();
+        }
+    }
 }
 
 #[test]
