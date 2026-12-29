@@ -13843,3 +13843,40 @@ fn the_question_about_names_keeps_the_keyboard_when_a_summary_opens_behind_it() 
     app.key_press("tab");
     assert_eq!(app.tree().focused().label(), "Keep original");
 }
+
+#[test]
+fn the_question_about_names_takes_the_keyboard_back_from_an_unreadable_summary() {
+    let app = Harness::start();
+    let session = open_a_note_that_will_ask_about_names(&app);
+    run_sql(
+        &app,
+        r#"INSERT INTO session_documents (id, session_id, kind, title, body_format, body, sort_order)
+         VALUES ('names-summary', 's-names', 'summary', 'Summary', 'prosemirror_json',
+           'not a document', 0);"#,
+    );
+    let tab = |name: &str| {
+        app.until(name, |tree| {
+            tree.all()
+                .into_iter()
+                .find(|node| node.label().starts_with(name) && node.clickable())
+                .map(|node| node.id)
+        })
+    };
+    let summary = tab("Summary");
+    app.press(tab("Memos"));
+    app.focus(app.tree().find(Role::TextInput, "Session title").id);
+    app.compose(Some("\u{d558}"));
+    retranscribe_until_it_asks_about_names(&app, &session);
+
+    app.press(summary);
+    app.until("the question", |tree| {
+        tree.try_find(Role::Button, "Keep original").map(|_| ())
+    });
+    let unreadable = app.until("the unreadable summary", |tree| {
+        tree.try_find(Role::Region, "This text couldn't be opened.")
+            .map(|region| region.id)
+    });
+    app.focus(unreadable);
+    app.key_press("tab");
+    assert_eq!(app.tree().focused().label(), "Keep original");
+}

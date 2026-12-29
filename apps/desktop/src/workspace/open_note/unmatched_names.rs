@@ -3,7 +3,7 @@ use gpui::{
     px,
 };
 
-use super::{FindTarget, NoteView, SessionMode, Theme, Uploads, current_tab};
+use super::{NoteView, SessionMode, Theme, Uploads, current_tab};
 use crate::{
     i18n,
     ui::{
@@ -35,11 +35,15 @@ impl NoteView {
         self.names_escape
     }
 
-    fn text_has_focus(&self, window: &Window, cx: &gpui::App) -> bool {
+    pub(super) fn keep_names_question_focused(&self, window: &mut Window, cx: &mut gpui::App) {
         let tabs = self.tabs();
         let tab = current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs);
-        matches!(self.find_target(&tab, cx), Some((FindTarget::Editor(editor), _))
-            if editor.upgrade().is_some_and(|editor| editor.focus_handle(cx).is_focused(window)))
+        if let Some(dialog) = &self.unmatched_names
+            && let Some(editor) = self.shown_editor(&tab)
+            && editor.focus_handle(cx).is_focused(window)
+        {
+            dialog.focus.focus(window, cx);
+        }
     }
 
     pub(super) fn sync_unmatched_names(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -59,7 +63,7 @@ impl NoteView {
             self.unmatched_names = Some(dialog);
         } else if asking
             && let Some(dialog) = &self.unmatched_names
-            && (!dialog.focus.is_rendered(window) || self.text_has_focus(window, cx))
+            && !dialog.focus.is_rendered(window)
         {
             dialog.focus.focus(window, cx);
         } else if !asking

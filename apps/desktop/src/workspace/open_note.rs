@@ -5076,6 +5076,7 @@ impl Render for NoteView {
                     .into_any_element()
             }),
         };
+        self.keep_names_question_focused(window, cx);
         for summary in self.summary_editors.values() {
             summary.editor.update(cx, |editor, cx| {
                 editor.set_title_date(title_date.clone(), cx)
