@@ -3367,6 +3367,14 @@ msgstr "De Fichier {file} ass ze grouss, fir en als Notiz opzemaachen, dofir gou
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "De Fichier {file} ass ze grouss, fir en als Notiz opzemaachen, dofir gouf näischt importéiert. Deelt en a méi kleng Fichieren op an importéiert dann nach eng Kéier."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "De Fichier {file} huet ze déif verschachtelt Lëschten oder Zitater, fir en als Notiz opzemaachen, dofir gouf en net importéiert. Benotzt manner verschachtelt Niveauen an importéiert dann nach eng Kéier."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "De Fichier {file} huet ze déif verschachtelt Lëschten oder Zitater, fir en als Notiz opzemaachen, dofir gouf näischt importéiert. Benotzt manner verschachtelt Niveauen an importéiert dann nach eng Kéier."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Kee passende Kontakt an {providers} fonnt."

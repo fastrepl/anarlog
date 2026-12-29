@@ -3589,6 +3589,14 @@ msgstr "Fails {file} ir pārāk liels, lai to atvērtu kā piezīmi, tāpēc tas
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "Fails {file} ir pārāk liels, lai to atvērtu kā piezīmi, tāpēc nekas netika importēts. Sadaliet to mazākos failos un importējiet vēlreiz."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "Failā {file} ir pārāk dziļi ligzdoti saraksti vai citāti, lai to atvērtu kā piezīmi, tāpēc tas netika importēts. Samaziniet ligzdošanas līmeņu skaitu un importējiet vēlreiz."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "Failā {file} ir pārāk dziļi ligzdoti saraksti vai citāti, lai to atvērtu kā piezīmi, tāpēc nekas netika importēts. Samaziniet ligzdošanas līmeņu skaitu un importējiet vēlreiz."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Atbilstoša kontaktpersona nav atrasta: {providers}."

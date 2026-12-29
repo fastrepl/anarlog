@@ -3601,6 +3601,14 @@ msgstr "Die Datei {file} ist zu groß, um sie als Notiz zu öffnen. Deshalb wurd
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "Die Datei {file} ist zu groß, um sie als Notiz zu öffnen. Deshalb wurde nichts importiert. Teilen Sie sie in kleinere Dateien auf und starten Sie den Import erneut."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "Die Datei {file} enthält zu tief verschachtelte Listen oder Zitate und lässt sich nicht als Notiz öffnen. Deshalb wurde sie nicht importiert. Verringern Sie die Verschachtelungstiefe und starten Sie den Import erneut."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "Die Datei {file} enthält zu tief verschachtelte Listen oder Zitate und lässt sich nicht als Notiz öffnen. Deshalb wurde nichts importiert. Verringern Sie die Verschachtelungstiefe und starten Sie den Import erneut."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Kein passender Kontakt in {providers} gefunden."

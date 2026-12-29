@@ -3589,6 +3589,14 @@ msgstr "Tá an comhad {file} rómhór le hoscailt mar nóta, agus mar sin níor 
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "Tá an comhad {file} rómhór le hoscailt mar nóta, agus mar sin níor iompórtáladh aon rud. Roinn ina chomhaid níos lú é, ansin iompórtáil arís."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "Tá liostaí nó athfhriotail sa chomhad {file} atá neadaithe ródhomhain le go n-osclófaí mar nóta é, agus mar sin níor iompórtáladh é. Úsáid níos lú leibhéal neadaithe, ansin iompórtáil arís."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "Tá liostaí nó athfhriotail sa chomhad {file} atá neadaithe ródhomhain le go n-osclófaí mar nóta é, agus mar sin níor iompórtáladh aon rud. Úsáid níos lú leibhéal neadaithe, ansin iompórtáil arís."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Níor aimsíodh teagmhálaí comhoiriúnach in {providers}."

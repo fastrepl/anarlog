@@ -3581,6 +3581,14 @@ msgstr "Файл {file} завялікі, каб адкрыць яго як на
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "Файл {file} завялікі, каб адкрыць яго як нататку, таму нічога не імпартавана. Падзяліце яго на меншыя файлы і паўтарыце імпарт."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "У файле {file} спісы або цытаты ўкладзены занадта глыбока, каб адкрыць яго як нататку, таму ён не імпартаваны. Зменшыце колькасць узроўняў укладзенасці і паўтарыце імпарт."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "У файле {file} спісы або цытаты ўкладзены занадта глыбока, каб адкрыць яго як нататку, таму нічога не імпартавана. Зменшыце колькасць узроўняў укладзенасці і паўтарыце імпарт."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "У {providers} не знойдзена адпаведнага кантакту."

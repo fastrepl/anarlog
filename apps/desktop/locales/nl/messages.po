@@ -3609,6 +3609,14 @@ msgstr "Het bestand {file} is te groot om als notitie te openen, dus het is niet
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "Het bestand {file} is te groot om als notitie te openen, dus er is niets geïmporteerd. Splits het op in kleinere bestanden en importeer opnieuw."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "Het bestand {file} bevat lijsten of citaten die te diep genest zijn om het als notitie te openen, dus het is niet geïmporteerd. Gebruik minder geneste niveaus en importeer opnieuw."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "Het bestand {file} bevat lijsten of citaten die te diep genest zijn om het als notitie te openen, dus er is niets geïmporteerd. Gebruik minder geneste niveaus en importeer opnieuw."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Geen overeenkomend contact gevonden in {providers}."
