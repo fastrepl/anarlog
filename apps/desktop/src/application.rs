@@ -2477,7 +2477,7 @@ impl ApplicationView {
             {
                 self.save_pins(routes, cx);
             }
-            self.status(
+            toasts::quit_refused(
                 crate::i18n::t_resolved(
                     "Pinned tabs are still saving; retry quit after the save completes.",
                     cx,
@@ -2494,7 +2494,7 @@ impl ApplicationView {
             if release_writer_pause_on_abort && self.writers_paused {
                 self.resume_writers(cx);
             }
-            self.status(
+            toasts::quit_refused(
                 crate::i18n::t_resolved("Save or restore product edits before quitting.", cx),
                 cx,
             );
@@ -2798,13 +2798,8 @@ impl ApplicationView {
                     toasts::dismiss("quit", cx);
                     crate::native_events::answer_quit_events(false);
                     let (error, _) = crate::i18n::service_error(&error, cx);
-                    let (message, locale) =
-                        crate::i18n::tf_resolved("Quit paused: {error}", &[("error", &error)], cx);
-                    toasts::show(
-                        toasts::Toast::error(message.clone())
-                            .id(message)
-                            .locale(locale)
-                            .announce_again(),
+                    toasts::quit_refused(
+                        crate::i18n::tf_resolved("Quit paused: {error}", &[("error", &error)], cx),
                         cx,
                     );
                 }
