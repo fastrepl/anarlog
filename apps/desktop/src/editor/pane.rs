@@ -1335,8 +1335,6 @@ impl EditorPane {
         }
         self.dragging = false;
         self.selected_image = None;
-        self.slash = None;
-        self.dismiss_mention();
         self.focus.focus(window, cx);
         Caret::reset_entity(&self.caret, cx);
         let preselect = misspelling.is_some();
@@ -1371,6 +1369,8 @@ impl EditorPane {
         let Some(root) = self.model.as_ref().map(|model| model.document.root.clone()) else {
             return;
         };
+        self.slash = None;
+        self.dismiss_mention();
         let items = self.text_menu_items(misspelling.as_ref(), cx);
         let native_root = root.clone();
         let native_misspelling = misspelling.clone();
