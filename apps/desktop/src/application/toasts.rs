@@ -568,6 +568,14 @@ pub(crate) fn relabel_action(id: &str, label: crate::i18n::LocalizedText, cx: &m
     );
 }
 
+pub(super) fn reword(toast: Toast, cx: &mut App) {
+    if !is_showing(&toast.id, cx) {
+        return show(toast, cx);
+    }
+    let id = toast.id.clone();
+    edit(&id, |shown| *shown = toast, cx);
+}
+
 fn edit(id: &str, change: impl FnOnce(&mut Toast), cx: &mut App) {
     let Some(store) = cx.try_global::<ToastStore>().map(|store| store.0.clone()) else {
         return;
