@@ -395,9 +395,7 @@ impl TranscriptView {
                             picker.people = Some(people);
                         }
                     }
-                    Err(error) => {
-                        this.unavailable = Some(format!("People unavailable: {error}"));
-                    }
+                    Err(error) => this.report_failure(error),
                 }
                 cx.notify();
             });
@@ -506,6 +504,12 @@ impl TranscriptView {
                             }
                             Err(error) => {
                                 this.report_failure(error.clone());
+                                if let Some(editor) = this.editors.get_mut(&segment_id)
+                                    && editor.unsaved(cx)
+                                {
+                                    editor.problem =
+                                        Some(super::EditProblem::NotSaved(error.clone()));
+                                }
                                 if matches!(error, desktop_runtime::ServiceError::Conflict) {
                                     if this
                                         .picker

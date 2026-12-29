@@ -843,7 +843,6 @@ impl TranscriptView {
                     {
                         editor.queued_saves.retain(|(rev, _)| *rev > save_revision);
                         editor.original = text;
-                        editor.problem = None;
                         editor.source_revision = committed.revision;
                         editor.source_words = committed.words.clone();
                         editor.cue_texts = committed.alignment_baseline.clone();
@@ -4772,6 +4771,47 @@ mod tests {
     }
 
     #[gpui::test]
+    fn an_older_save_keeps_the_warning_for_newer_unsaved_text(cx: &mut gpui::TestAppContext) {
+        let (_directory, runtime, view, cx, id) = editing(cx);
+        let save = |text: &str, cx: &mut gpui::VisualTestContext| {
+            view.update(cx, |view, cx| {
+                let input = view.editors[&id].input.clone();
+                input.update(cx, |input, cx| input.set_text(text.into(), cx));
+                view.commit(&id, cx);
+            });
+        };
+        let settled = |cx: &mut gpui::VisualTestContext| {
+            settle(cx, &|cx| {
+                view.read_with(cx, |view, _| !view.editors[&id].is_saving())
+            });
+            view.read_with(cx, |view, cx| view.unsaved_problems(cx).len())
+        };
+        let (release, held) = futures::channel::oneshot::channel::<()>();
+        let (started, running) = futures::channel::oneshot::channel();
+        let blocker = runtime
+            .submit(move |_| async move {
+                let _ = started.send(());
+                let _ = held.await;
+                Ok(())
+            })
+            .unwrap();
+        futures::executor::block_on(running).unwrap();
+        save("One", cx);
+        let queued: Vec<_> =
+            std::iter::from_fn(|| runtime.submit(|_| async { Ok(()) }).ok()).collect();
+        save("Two", cx);
+        release.send(()).unwrap();
+        futures::executor::block_on(blocker.receive()).unwrap();
+        drop(queued);
+        assert_eq!(settled(cx), 1);
+        assert!(stored_words(&runtime).contains("One"));
+        save("Two", cx);
+        assert_eq!(settled(cx), 0);
+        assert!(stored_words(&runtime).contains("Two"));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
     fn a_failed_transcript_edit_is_kept_and_saved_on_the_next_blur(cx: &mut gpui::TestAppContext) {
         let (_directory, runtime, view, cx, id) = editing(cx);
         sql(&runtime, "UPDATE sessions SET locked = 1 WHERE id = 's'");
@@ -5986,6 +6026,7 @@ mod tests {
                 .expect("failed split must retain the unsaved editor draft");
             assert!(editor.unsaved(cx));
             assert_eq!(editor.input.read(cx).buffer.text, "Retry wor");
+            assert_eq!(view.unsaved_problems(cx).len(), 1);
         });
         sql(&runtime, "UPDATE sessions SET locked = 0 WHERE id = 's'");
         view.update(cx, |view, cx| view.commit(&id, cx));
