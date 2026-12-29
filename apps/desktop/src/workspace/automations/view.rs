@@ -1,7 +1,7 @@
 use std::{collections::HashMap, rc::Rc, sync::Arc};
 
 use chrono::{DateTime, Utc};
-use desktop_runtime::{CancellationToken, Reply, RuntimeHandle};
+use desktop_runtime::{CancellationToken, Reply, RuntimeHandle, ServiceError};
 use futures::future::Either;
 use gpui::{
     AnyElement, BoxShadow, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, Focusable,
@@ -9,6 +9,7 @@ use gpui::{
     Stateful, Subscription, Transformation, Window, anchored, container_query, deferred, div, img,
     percentage, prelude::*, px, rgb, svg,
 };
+use tokio::sync::Semaphore;
 
 use super::{
     BRIEF_LEAD_OPTIONS, CRM_PROVIDERS, MarkdownOptions, SELECTABLE_CRM_PROVIDERS, STARTERS,
@@ -97,7 +98,7 @@ pub struct AutomationsView {
     connections: Option<Load<Vec<Connection>>>,
     opening: bool,
     targets: HashMap<TargetList, Load<Vec<Choice>>>,
-    notion_turn: Arc<tokio::sync::Mutex<()>>,
+    notion_turn: Arc<Semaphore>,
     notion_queries: HashMap<Arc<str>, (Entity<TextInput>, Subscription)>,
     filenames: HashMap<Arc<str>, (Entity<TextInput>, Subscription)>,
     sharing: Option<(Entity<ResourceShareDialog>, Subscription)>,
@@ -175,7 +176,7 @@ impl AutomationsView {
             connections: None,
             opening: false,
             targets: HashMap::new(),
-            notion_turn: Arc::default(),
+            notion_turn: Arc::new(Semaphore::new(1)),
             notion_queries: HashMap::new(),
             filenames: HashMap::new(),
             sharing: None,
@@ -337,6 +338,8 @@ impl AutomationsView {
         self.client = client;
         self.connections = None;
         self.targets.clear();
+        self.notion_turn.close();
+        self.notion_turn = Arc::new(Semaphore::new(1));
         cx.notify();
     }
 
@@ -807,10 +810,11 @@ impl AutomationsView {
         self.targets.insert(kind.clone(), Load::Loading);
         let request = kind.clone();
         let work = move |_| async move { client.targets(request).await };
-        let reply = if matches!(kind, TargetList::Notion(..)) {
-            let (runtime, turn) = (self.runtime.clone(), self.notion_turn.clone());
+        let turn = matches!(kind, TargetList::Notion(..)).then(|| self.notion_turn.clone());
+        let reply = if let Some(turn) = turn.clone() {
+            let runtime = self.runtime.clone();
             Either::Left(async move {
-                let _turn = turn.lock().await;
+                let _turn = turn.acquire().await.map_err(|_| ServiceError::Cancelled)?;
                 runtime.abandonable_service(work)?.receive().await
             })
         } else {
@@ -819,6 +823,9 @@ impl AutomationsView {
         };
         cx.spawn(async move |this, cx| {
             let result = reply.await;
+            if turn.is_some_and(|turn| turn.is_closed()) {
+                return;
+            }
             let _ = this.update(cx, |this, cx| {
                 this.targets.insert(
                     kind,

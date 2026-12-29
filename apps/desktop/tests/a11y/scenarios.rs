@@ -1822,7 +1822,7 @@ fn a_running_notion_page_search_is_not_sent_again() {
         app.window
             .update(cx, |root, _, cx| {
                 root.workspace().clone().update(cx, |workspace, cx| {
-                    workspace.set_automation_client(Some(client), cx)
+                    workspace.set_automation_client(Some(client.clone()), cx)
                 })
             })
             .unwrap()
@@ -1889,6 +1889,31 @@ fn a_running_notion_page_search_is_not_sent_again() {
 
     app.key_press("enter");
     arrived(5);
+    app.set_value(field, "notes");
+    app.key_press("enter");
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |root, _, cx| {
+                root.workspace().clone().update(cx, |workspace, cx| {
+                    workspace.set_automation_client(Some(client), cx)
+                })
+            })
+            .unwrap()
+    });
+    let field = app.until("the page search after signing in again", |tree| {
+        tree.try_find(Role::TextInput, "Search pages shared with Anarlog…")
+            .map(|field| field.id)
+    });
+    app.focus(field);
+    app.set_value(field, "weekly");
+    app.key_press("enter");
+    arrived(6);
+    notion.answer(4, 200, pages("Weekly plan"));
+    app.settle();
+    assert_eq!(notion.queries()[4..], ["weekly", "weekly"]);
+    let tree = app.tree();
+    assert!(tree.find(Role::Button, "Search").disabled());
+    assert!(tree.try_find(Role::Button, "Weekly plan").is_none());
     let runtime = app.runtime.clone();
     finishes(Box::pin(async move { runtime.shutdown().await }));
 }
