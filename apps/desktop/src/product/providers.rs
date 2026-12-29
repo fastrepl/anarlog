@@ -5131,6 +5131,63 @@ impl ProviderView {
         } else {
             (control, address_button, None)
         };
+        let info_width = if inline {
+            0.
+        } else if id == litellm::PROVIDER && !connected {
+            200.
+        } else {
+            84.
+        };
+        let summary = div()
+            .flex_1()
+            .flex_basis(px(info_width))
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(provider_icon(info, connected, colors, cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_x_2()
+                            .gap_y_1()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .text_sm()
+                                    .line_height(px(20.))
+                                    .font_weight(crate::ui::theme::MEDIUM)
+                                    .child(info.name),
+                            )
+                            .when_some(info.badge, |view, badge| {
+                                view.child(row_tag(badge, colors))
+                            }),
+                    )
+                    .when_some(detail, |view, detail| {
+                        let locale = if detail == key_saved.text {
+                            key_saved.locale
+                        } else {
+                            crate::i18n::SOURCE_LOCALE
+                        };
+                        view.child(controls::description(detail, colors).a11y_language(locale))
+                    })
+                    .when(managed, |view| {
+                        view.child(controls::lock_note(
+                            SharedString::from(format!("lock:provider-{id}")),
+                            crate::i18n::t_resolved("Set by your IT administrator", cx),
+                            colors,
+                        ))
+                    }),
+            );
         div()
             .id(SharedString::from(format!("provider-card-{id}")))
             .debug_selector(move || format!("provider-card-{id}"))
@@ -5143,53 +5200,10 @@ impl ProviderView {
                     .px_4()
                     .py_3()
                     .flex()
+                    .when(!inline, |row| row.flex_wrap())
                     .items_center()
                     .gap_3()
-                    .child(provider_icon(info, connected, colors, cx))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_wrap()
-                                    .items_center()
-                                    .gap_x_2()
-                                    .gap_y_1()
-                                    .child(
-                                        div()
-                                            .min_w_0()
-                                            .text_sm()
-                                            .line_height(px(20.))
-                                            .font_weight(crate::ui::theme::MEDIUM)
-                                            .child(info.name),
-                                    )
-                                    .when_some(info.badge, |view, badge| {
-                                        view.child(row_tag(badge, colors))
-                                    }),
-                            )
-                            .when_some(detail, |view, detail| {
-                                let locale = if detail == key_saved.text {
-                                    key_saved.locale
-                                } else {
-                                    crate::i18n::SOURCE_LOCALE
-                                };
-                                view.child(
-                                    controls::description(detail, colors).a11y_language(locale),
-                                )
-                            })
-                            .when(managed, |view| {
-                                view.child(controls::lock_note(
-                                    SharedString::from(format!("lock:provider-{id}")),
-                                    crate::i18n::t_resolved("Set by your IT administrator", cx),
-                                    colors,
-                                ))
-                            }),
-                    )
+                    .child(summary)
                     .children(control)
                     .children(address_button),
             )
@@ -7127,8 +7141,8 @@ impl Render for ProviderView {
                                 )
                                 .id("provider-search")
                                 .debug_selector(|| "provider-search".into())
-                                .flex_shrink_0()
-                                .w(px(224.)),
+                                .w(px(224.))
+                                .max_w_full(),
                             ),
                     )
                     .when(!self.status.is_empty(), |view| {
@@ -9343,6 +9357,36 @@ mod tests {
                 "{window_width}: {disconnect:?} {more:?}"
             );
         }
+        drop(view);
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn provider_search_and_set_up_buttons_fit_at_high_zoom(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        cx.update(|cx| {
+            crate::ui::theme::UiFonts::init(cx);
+            crate::i18n::set_locale("uk", cx);
+        });
+        let services = fixture.services.clone();
+        let (view, cx) = cx.add_window_view(|_, cx| ProviderView::new(services, cx));
+        view.update(cx, |view, cx| view.select_kind(ProviderKind::Stt, cx));
+        let width = px(427.) - super::super::navigation_width() - px(40.);
+        cx.simulate_resize(gpui::size(width, px(12000.)));
+        draw_until(cx, "provider-action-custom");
+        redraw(cx);
+        let search = cx.debug_bounds("provider-search").unwrap();
+        let card = cx.debug_bounds("provider-card-custom").unwrap();
+        let action = cx.debug_bounds("provider-action-custom").unwrap();
+        assert!(search.right() <= width, "{search:?}");
+        assert!(action.right() < card.right(), "{action:?} {card:?}");
+        view.update(cx, |view, cx| view.select_kind(ProviderKind::Llm, cx));
+        let width = px(500.) - super::super::navigation_width() - px(40.);
+        cx.simulate_resize(gpui::size(width, px(12000.)));
+        draw_until(cx, "provider-action-litellm");
+        redraw(cx);
+        let card = cx.debug_bounds("provider-card-litellm").unwrap();
+        assert!(card.size.height < px(400.), "{card:?}");
         drop(view);
         fixture.shutdown();
     }
