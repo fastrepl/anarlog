@@ -264,31 +264,76 @@ static WEB_ADDRESS: LazyLock<regex::Regex> =
 static TARGET: LazyLock<regex::Regex> =
     LazyLock::new(|| regex::Regex::new(r"[\\()<>[:cntrl:]]|&#?\w+;").expect("constant expression"));
 
-fn ends_format_with_punctuation(node: &Value, edge: fn(&str) -> Option<char>) -> bool {
-    let text = node["text"].as_str().unwrap_or_default();
-    let has = |kinds: [&str; 2]| {
-        node["marks"].as_array().is_some_and(|marks| {
-            marks
-                .iter()
-                .any(|mark| kinds.iter().any(|kind| mark["type"] == *kind))
-        })
-    };
-    has(["bold", "italic"])
-        && edge(text).is_some_and(|ch| {
-            !ch.is_whitespace()
-                && (!ch.is_alphanumeric() || has(["link", "code"]) || WEB_ADDRESS.is_match(text))
-        })
+#[derive(Clone, Copy, PartialEq)]
+enum FormatEdge {
+    None,
+    Word,
+    Symbol,
+    Punctuation,
+}
+
+impl FormatEdge {
+    fn of(node: &Value, at_end: bool, format: Format) -> Self {
+        let text = node["text"].as_str().unwrap_or_default();
+        let has = |kinds: [&str; 2]| {
+            node["marks"].as_array().is_some_and(|marks| {
+                marks
+                    .iter()
+                    .any(|mark| kinds.iter().any(|kind| mark["type"] == *kind))
+            })
+        };
+        let edge = |text: &str| {
+            let mut chars = text.chars();
+            if at_end {
+                chars.next_back()
+            } else {
+                chars.next()
+            }
+        };
+        let is_address = || {
+            let mut words = text.split_whitespace();
+            let word = if at_end {
+                words.next_back()
+            } else {
+                words.next()
+            };
+            format == Format::Markdown
+                && word
+                    .is_some_and(|word| edge(&escape_around_addresses(word, false)) != edge(word))
+        };
+        match edge(text) {
+            Some(ch) if has(["bold", "italic"]) && !ch.is_whitespace() => {
+                if ch.is_ascii_punctuation() || has(["link", "code"]) || is_address() {
+                    Self::Punctuation
+                } else if ch.is_alphanumeric() {
+                    Self::Word
+                } else {
+                    Self::Symbol
+                }
+            }
+            _ => Self::None,
+        }
+    }
+
+    fn is_unclear_beside(self, other: Self) -> bool {
+        matches!(other, Self::Punctuation | Self::Symbol)
+            || (self == Self::Symbol && other != Self::None)
+    }
 }
 
 fn typed_text(
     mut node: Value,
-    after_punctuation: bool,
+    before: FormatEdge,
     next: Option<&Value>,
     format: Format,
     names: &mut Vec<(String, String)>,
 ) -> Vec<Value> {
     let plain = node["marks"].as_array().is_none_or(Vec::is_empty);
+    let after = next.map_or(FormatEdge::None, |next| FormatEdge::of(next, false, format));
+    let encodes_first = FormatEdge::of(&node, false, format).is_unclear_beside(before);
+    let encodes_last = FormatEdge::of(&node, true, format).is_unclear_beside(after);
     let text = node["text"].as_str().unwrap_or_default().to_owned();
+    let first_name = names.len();
     let mut links = Vec::new();
     if let Some(marks) = node["marks"].as_array_mut() {
         marks.sort_by_key(|mark| mark["type"] == "code");
@@ -334,49 +379,33 @@ fn typed_text(
         Some((last, joined)) if *last == marks => joined.push_str(text),
         _ => parts.push((marks, text.to_owned())),
     };
+    let mut reopening = None;
     let mut end = 0;
     for line in LINE.find_iter(&text) {
         let space = &text[end..line.start()];
-        let is_blank_line = space.matches('\n').count() > 1;
-        push(
-            match end {
-                0 => edge(space),
-                _ if is_blank_line => &[],
-                _ => &marks,
-            },
-            space,
-        );
+        let is_blank_line = space.replace("\r\n", "\n").matches(['\r', '\n']).count() > 1;
+        if end == 0 {
+            push(edge(space), space);
+        } else if is_blank_line && !marks.is_empty() {
+            let (close, open) =
+                reopening.get_or_insert_with(|| reopen_format(&marks, first_name, names));
+            push(&marks, &format!("{close}{space}{open}"));
+        } else {
+            push(&marks, space);
+        }
         let mut literal = if !links.is_empty() || format == Format::Pdf {
             escape_markdown(line.as_str())
         } else {
-            escape_around_addresses(line.as_str(), plain && next.is_none() && !after_punctuation)
+            escape_around_addresses(line.as_str(), plain && next.is_none() && !encodes_first)
         };
-        if plain
-            && after_punctuation
-            && line.start() == 0
-            && let Some(ch) = literal.chars().next().filter(|ch| ch.is_alphanumeric())
-        {
-            literal.replace_range(..ch.len_utf8(), "");
-            let escape = if literal.starts_with('_') { "\\" } else { "" };
-            literal.insert_str(0, &(encoded(ch) + escape));
+        if links.is_empty() && encodes_first && line.start() == 0 {
+            encode_first(&mut literal);
         }
         if next.is_none() && line.end() == text.len() && literal.ends_with(r"\!") {
             literal.replace_range(literal.len() - 2.., "!");
         }
-        if plain
-            && next
-                .is_some_and(|next| ends_format_with_punctuation(next, |text| text.chars().next()))
-            && line.end() == text.len()
-            && let Some(ch) = literal
-                .chars()
-                .next_back()
-                .filter(|ch| ch.is_alphanumeric())
-        {
-            literal.truncate(literal.len() - ch.len_utf8());
-            if literal.ends_with('_') && !literal.ends_with(r"\_") {
-                literal.insert(literal.len() - 1, '\\');
-            }
-            literal.push_str(&encoded(ch));
+        if links.is_empty() && encodes_last && line.end() == text.len() {
+            encode_last(&mut literal);
         }
         push(&marks, &placeholder(names, literal));
         end = line.end();
@@ -388,8 +417,50 @@ fn typed_text(
         .collect()
 }
 
+fn reopen_format(
+    marks: &[Value],
+    first_name: usize,
+    names: &mut Vec<(String, String)>,
+) -> (String, String) {
+    let text = placeholder(names, String::new());
+    let node = json!({"type": "doc", "content": [{"type": "paragraph", "content": [
+        {"type": "text", "text": text, "marks": marks}
+    ]}]});
+    let markdown = anlg_tiptap::tiptap_json_to_md(&node).unwrap_or_default();
+    let (open, close) = markdown.trim_end().split_once(&text).unwrap_or_default();
+    let [open, close] =
+        [open, close].map(|part| insert_names(part.to_owned(), &names[first_name..]));
+    (placeholder(names, close), placeholder(names, open))
+}
+
 fn encoded(ch: char) -> String {
     format!("&#{};", ch as u32)
+}
+
+fn encode_first(literal: &mut String) {
+    if let Some(ch) = literal
+        .chars()
+        .next()
+        .filter(|ch| !ch.is_whitespace() && !ch.is_ascii_punctuation())
+    {
+        literal.replace_range(..ch.len_utf8(), "");
+        let escape = if literal.starts_with('_') { "\\" } else { "" };
+        literal.insert_str(0, &(encoded(ch) + escape));
+    }
+}
+
+fn encode_last(literal: &mut String) {
+    if let Some(ch) = literal
+        .chars()
+        .next_back()
+        .filter(|ch| !ch.is_whitespace() && !ch.is_ascii_punctuation())
+    {
+        literal.truncate(literal.len() - ch.len_utf8());
+        if literal.ends_with('_') && !literal.ends_with(r"\_") {
+            literal.insert(literal.len() - 1, '\\');
+        }
+        literal.push_str(&encoded(ch));
+    }
 }
 
 fn escape_attributes(node: &mut Value, names: &mut Vec<(String, String)>) {
@@ -547,15 +618,12 @@ fn replace_embeds_with_names(node: &mut Value, format: Format, names: &mut Vec<(
             children.pop();
         }
         let mut nodes = std::mem::take(children).into_iter().peekable();
-        let mut ends_with_punctuation = false;
+        let mut edge = FormatEdge::None;
         while let Some(mut child) = nodes.next() {
             if format == Format::Org {
                 keep_addresses(&mut child, names);
             }
-            let after_punctuation = std::mem::replace(
-                &mut ends_with_punctuation,
-                ends_format_with_punctuation(&child, |text| text.chars().next_back()),
-            );
+            let before = std::mem::replace(&mut edge, FormatEdge::of(&child, true, format));
             if format == Format::Text
                 && let Some(mut text) = plain_text(&child)
             {
@@ -569,16 +637,10 @@ fn replace_embeds_with_names(node: &mut Value, format: Format, names: &mut Vec<(
                     .collect::<Vec<_>>()
                     .join("\n");
                 children.push(json!({"type": "text", "text": text}));
-            } else if let Some(text) = mention_text(&child, format, names) {
+            } else if let Some(text) = mention_text(&child, before, nodes.peek(), format, names) {
                 children.extend(text);
             } else if markup && child["type"] == "text" {
-                children.extend(typed_text(
-                    child,
-                    after_punctuation,
-                    nodes.peek(),
-                    format,
-                    names,
-                ));
+                children.extend(typed_text(child, before, nodes.peek(), format, names));
             } else {
                 replace_embeds_with_names(&mut child, format, names);
                 if markup && child["type"] == "image" {
@@ -646,6 +708,8 @@ fn keep_addresses(node: &mut Value, names: &mut Vec<(String, String)>) {
 
 fn mention_text(
     node: &Value,
+    previous: FormatEdge,
+    next: Option<&Value>,
     format: Format,
     names: &mut Vec<(String, String)>,
 ) -> Option<Vec<Value>> {
@@ -689,7 +753,17 @@ fn mention_text(
     } else if marks.iter().any(|mark| mark["type"] == "code") {
         json!({"type": "text", "text": name, "marks": marks})
     } else {
-        literal(escape_markdown(name), marks)
+        let mut name = escape_markdown(name);
+        if marks.is_empty() {
+            let after = next.map_or(FormatEdge::None, |next| FormatEdge::of(next, false, format));
+            if leading == 0 && FormatEdge::None.is_unclear_beside(previous) {
+                encode_first(&mut name);
+            }
+            if trailing == 0 && FormatEdge::None.is_unclear_beside(after) {
+                encode_last(&mut name);
+            }
+        }
+        literal(name, marks)
     });
     if trailing > 0 {
         nodes.push(literal(space.repeat(trailing), Vec::new()));

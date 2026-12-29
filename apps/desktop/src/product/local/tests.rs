@@ -2998,6 +2998,7 @@ fn markdown_and_pdf_exports_show_text_links_and_images_as_written() {
     let marked = |text: &str, mark: Value| json!({"type":"text","text":text,"marks":[mark]});
     let link = |text: &str, href: &str| marked(text, json!({"type":"link","attrs":{"href":href}}));
     let bold = |text: &str| marked(text, json!({"type":"bold"}));
+    let italic = |text: &str| marked(text, json!({"type":"italic"}));
     let paragraph = |nodes: &[Value]| json!({"type":"paragraph","content":nodes});
     let image = json!({"type":"image","attrs":{
         "src":"https://example.invalid/a(b_c.png","alt":r"R&D \& [x] _y_","title":"a \"b\" &amp;"
@@ -3035,6 +3036,7 @@ fn markdown_and_pdf_exports_show_text_links_and_images_as_written() {
             text("은"),
         ]),
         paragraph(&[bold("(x)"), text("a_b_c"), bold("(y)")]),
+        paragraph(&[bold("a_b"), italic("(c)"), bold("d_e"), text("f")]),
         image,
         json!({"type":"bulletList","content":[
             {"type":"listItem","content":[paragraph(&[text("- a_b & <c>")])]}
@@ -3058,6 +3060,9 @@ fn markdown_and_pdf_exports_show_text_links_and_images_as_written() {
         text("next"),
     ]));
     body.push(paragraph(&[text("last"), line_break.clone()]));
+    let mention = json!({"type":"mention-@","attrs":{"id":"h","type":"human","label":"Ada_B"}});
+    body.push(paragraph(&[mention, bold(url), italic("next")]));
+    body.push(paragraph(&[bold("a\r\rb")]));
     let mut meeting = data::parse("md", "Typed", "").unwrap().remove(0);
     meeting.documents[0]["body_format"] = json!("prosemirror_json");
     meeting.documents[0]["body"] = json!(json!({"type":"doc","content":body}).to_string());
@@ -3098,10 +3103,43 @@ fn markdown_and_pdf_exports_show_text_links_and_images_as_written() {
             ]));
         }
         expected.push(paragraph(&[text("last")]));
+        expected.push(paragraph(&[text("Ada_B"), bold(url), italic("next")]));
+        expected.extend([paragraph(&[bold("a")]), paragraph(&[bold("b")])]);
         let expected = json!(expected).to_string().replace("://", slashes);
         let expected: Value = serde_json::from_str(&expected).unwrap();
         let rendered = anlg_tiptap::md_to_tiptap_json(&output.replace("://", slashes)).unwrap();
         assert_eq!(rendered["content"], expected, "{format:?}: {output}");
+    }
+}
+
+#[test]
+fn exports_with_many_blank_lines_in_formatted_text_do_not_stall() {
+    let text = "a\n\n".repeat(2_000) + "a";
+    let marks = [
+        json!({"type":"bold"}),
+        json!({"type":"link","attrs":{"href":"https://example.invalid/a_b"}}),
+    ];
+    let mut meeting = data::parse("md", "Pasted", "").unwrap().remove(0);
+    meeting.documents[0]["body_format"] = json!("prosemirror_json");
+    meeting.documents[0]["body"] = json!(
+        json!({"type":"doc","content":[
+            {"type":"paragraph","content":[{"type":"text","text":text,"marks":marks}]}
+        ]})
+        .to_string()
+    );
+
+    for format in [Format::Markdown, Format::Pdf] {
+        let options = ExportOptions {
+            format,
+            memo: true,
+            summary: false,
+            ..Default::default()
+        };
+        let started = std::time::Instant::now();
+        let input = export::content(&meeting, &options, &mut Vec::new()).unwrap();
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        let expected = vec!["**[a](https://example.invalid/a_b)**"; 2_001].join("\n\n");
+        assert_eq!(input.memo_md.unwrap().trim_end(), expected);
     }
 }
 
