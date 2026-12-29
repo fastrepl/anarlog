@@ -1725,7 +1725,11 @@ impl NoteView {
         if let Some(next) = next {
             next.focus(window, cx);
         } else {
-            if !crate::ui::input::focus_editor_at_start(window, cx) {
+            if let Some(transcript) = &self.transcript
+                && self.is_transcript_tab_selected()
+            {
+                transcript.focus_handle(cx).focus(window, cx);
+            } else if !crate::ui::input::focus_editor_at_start(window, cx) {
                 title.focus(window, cx);
             }
             self.leave_title(cx);
@@ -3645,7 +3649,6 @@ impl NoteView {
         self.select_tab(NoteTab::Memos, cx);
     }
 
-    #[cfg(test)]
     pub(crate) fn is_transcript_tab_selected(&self) -> bool {
         let tabs = self.tabs();
         current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs)
@@ -8458,6 +8461,69 @@ mod tests {
         let kept_first = summary_editor(&note, "first", cx);
         assert_eq!(kept_first.entity_id(), dirty_first_id);
         assert!(kept_first.read_with(cx, |editor, _| editor.is_dirty()));
+    }
+
+    #[gpui::test]
+    fn tab_from_the_title_choices_reaches_the_shown_transcript(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let open =
+            futures::executor::block_on(runtime.create_note("Planning".into()).unwrap().receive())
+                .unwrap();
+        execute(
+            &runtime,
+            "INSERT INTO transcripts (id, session_id, words_json) VALUES ('t', ?, ?)",
+            vec![
+                json!(open.summary.id),
+                json!(r#"[{"id":"w","text":"Hello","start_ms":0,"end_ms":500,"channel":0}]"#),
+            ],
+        );
+        execute(
+            &runtime,
+            "CREATE TRIGGER refuse_title BEFORE UPDATE OF title ON sessions
+             BEGIN SELECT RAISE(ABORT, 'synthetic'); END",
+            vec![],
+        );
+        let (note_window, cx) = cx.add_window_view(|window, cx| {
+            crate::note_window::NoteWindow::new(
+                runtime.clone(),
+                open,
+                directory.path().to_path_buf(),
+                gpui::WeakEntity::new_invalid(),
+                window,
+                cx,
+            )
+        });
+        let note = note_window.read_with(cx, |view, _| view.note());
+        settle(cx, |cx| {
+            note_window.read_with(cx, |view, cx| view.is_editor_loaded(cx))
+                && note.read_with(cx, |note, _| note.details.has_transcript)
+        });
+        note.update(cx, |note, cx| {
+            note.select_tab(NoteTab::Transcript, cx);
+            note.edit_title_draft("Mine".into(), cx);
+            note.rename(cx);
+        });
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                note.rename_state.is_failed() && note.transcript.is_some()
+            })
+        });
+        note.update_in(cx, |note, window, cx| {
+            note.title.focus_handle(cx).focus(window, cx)
+        });
+        cx.simulate_keystrokes("tab tab tab");
+        note.update_in(cx, |note, window, cx| {
+            let transcript = note.transcript.as_ref().unwrap().focus_handle(cx);
+            assert!(transcript.is_focused(window));
+        });
+        futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
     #[gpui::test]
