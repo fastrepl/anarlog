@@ -2651,6 +2651,76 @@ fn exports_show_attached_file_names_literally_without_their_location() {
 }
 
 #[test]
+fn text_export_keeps_typed_characters_exactly() {
+    let root = tempfile::tempdir().unwrap();
+    let typed = "  R&D &amp; &#x20; \u{FDD0} C:\\_t\\[x] a_b_c 2 * 3 * 4 \\& <b> `q` end\\ ";
+    let href = "https://example.invalid/a_b_c(d)?x=1&y=2";
+    let code = "# R&D &amp;\n- a_b_c  \\_x\n1. *y*";
+    let text = |text: &str| json!({"type":"text","text":text});
+    let marked = |text: &str, mark: Value| json!({"type":"text","text":text,"marks":[mark]});
+    let paragraph = |nodes: Value| json!({"type":"paragraph","content":nodes});
+    let link = json!({"type":"link","attrs":{"href":href}});
+    let mail = json!({"type":"link","attrs":{"href":"mailto:a_b_c@example.invalid"}});
+    let heading = json!({"type":"heading","attrs":{"level":1},"content":[
+        text("R&D"), {"type":"hardBreak","marks":[{"type":"strike"}]}, text("Q&A")
+    ]});
+    let body = json!({"type":"doc","content":[
+        paragraph(json!([text(typed)])),
+        paragraph(json!([text("a_b"), {"type":"hardBreak"}, text("  c_d")])),
+        heading,
+        {"type":"blockquote","content":[heading]},
+        paragraph(json!([marked(typed, json!({"type":"code"}))])),
+        paragraph(json!([text("See!"), marked(typed, link.clone()), text(" now")])),
+        paragraph(json!([marked(href, link.clone()), text(" "), marked("a_b_c@example.invalid", mail)])),
+        paragraph(json!([marked("a_b", link.clone()), marked("*c*", link)])),
+        {"type":"bulletList","content":[
+            {"type":"listItem","content":[paragraph(json!([marked(typed, json!({"type":"bold"}))]))]}
+        ]},
+        {"type":"codeBlock","content":[text(code)]},
+        paragraph(json!([
+            text("Ask "),
+            {"type":"mention-@","attrs":{"id":"private-id","type":"human","label":"R&D_a_b!"}},
+            marked("c_d", json!({"type":"link","attrs":{"href":href}}))
+        ])),
+        {"type":"fileAttachment","attrs":{"name":"a_b_c.pdf","src":"private-link"}},
+        paragraph(json!([text(typed)]))
+    ]});
+    let mut meeting = data::parse("md", "Typed", "").unwrap().remove(0);
+    meeting.documents[0]["body_format"] = json!("prosemirror_json");
+    meeting.documents[0]["body"] = json!(body.to_string());
+    let mut summary = meeting.documents[0].clone();
+    summary["id"] = json!("summary");
+    summary["kind"] = json!("summary");
+    meeting.documents.push(summary);
+
+    let path = root.path().join("typed.txt");
+    let options = ExportOptions {
+        format: Format::Text,
+        memo: true,
+        ..Default::default()
+    };
+    export::export(&meeting, &options, &path).unwrap();
+    let output = fs::read_to_string(path).unwrap();
+    let (_, output) = output.split_once("Memo\n----\n").unwrap();
+    let section = [
+        typed,
+        "a_b\n  c_d",
+        "R&D\nQ&A",
+        "> R&D\n> Q&A",
+        typed,
+        &format!("See!{typed} ({href}) now"),
+        &format!("{href} a_b_c@example.invalid"),
+        &format!("a_b ({href})*c* ({href})\n• {typed}"),
+        &format!("``\n{code}\n``"),
+        &format!("Ask R&D_a_b!c_d ({href})"),
+        "a_b_c.pdf",
+        typed,
+    ]
+    .join("\n\n");
+    assert_eq!(output, format!("{section}\n\nSummary\n-------\n{section}"));
+}
+
+#[test]
 fn exports_show_mentions_by_their_saved_label_only() {
     fn plain(node: &Value) -> String {
         let own = node["text"].as_str().unwrap_or_default().to_owned();
