@@ -4772,7 +4772,7 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         let (_directory, runtime, view, cx, id) = editing(cx);
-        cx.update(|_, cx| crate::i18n::set_locale("ko", cx));
+        cx.update(|_, cx| cx.set_global(crate::i18n::LocaleState::new("ko")));
         let warning = [
             "Something was changed or deleted in the meantime. Check it, then try again.",
             crate::i18n::UNSAVED_TEXT,
