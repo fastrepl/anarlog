@@ -4,7 +4,7 @@ use gpui::{
 
 use super::*;
 use crate::{
-    editor::{clipboard::openable_link, transform::selected_blocks},
+    editor::transform::selected_blocks,
     ui::{
         components::tooltip,
         theme::{Theme, radius},
@@ -44,7 +44,7 @@ pub(super) struct FormatToolbar {
 struct Hold {
     selection: Range<usize>,
     anchor: Bounds<Pixels>,
-    block: Option<(u64, Point<Pixels>)>,
+    block: (u64, Point<Pixels>),
     marks: Vec<&'static str>,
 }
 
@@ -55,10 +55,10 @@ impl EditorPane {
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
         let selection = self.model.as_ref().map(|model| model.selection.range());
+        let linking = self.link_input.is_some();
         self.toolbar
             .hold
-            .take_if(|hold| Some(&hold.selection) != selection.as_ref());
-        let linking = self.link_input.is_some();
+            .take_if(|hold| linking || Some(&hold.selection) != selection.as_ref());
         let bar = if linking {
             self.link_bar(window, cx)
         } else {
@@ -185,10 +185,12 @@ impl EditorPane {
                                         } else {
                                             cx.set_global(AllMarksShown);
                                         }
-                                        if let Some(hold) = &mut this.toolbar.hold {
-                                            hold.marks.clear();
+                                        if let (Some(hold), Some(model)) =
+                                            (&mut this.toolbar.hold, &this.model)
+                                        {
+                                            hold.marks.retain(|kind| model.mark_active(kind));
                                         }
-                                        cx.notify();
+                                        cx.refresh_windows();
                                     },
                                 )
                                 .aria_expanded(expanded),
@@ -317,11 +319,22 @@ impl EditorPane {
             return;
         };
         let selection = model.selection.range();
+        let Some(block) = self
+            .layouts
+            .values()
+            .filter(|layout| {
+                let row = layout.block_start + layout.row.start;
+                let row_end = layout.block_start + layout.row.position(layout.row.text.len());
+                row < selection.end && selection.start < row_end
+            })
+            .min_by_key(|layout| layout.block_start + layout.row.start)
+            .map(|layout| (layout.row.id, layout.layout.bounds().origin))
+        else {
+            return;
+        };
         self.toolbar.hold = Some(Hold {
             anchor,
-            block: self
-                .layout_for(selection.start)
-                .map(|layout| (layout.row.id, layout.layout.bounds().origin)),
+            block,
             marks: self
                 .shown_folded_marks(cx.has_global::<AllMarksShown>())
                 .into_iter()
@@ -336,26 +349,25 @@ impl EditorPane {
         viewport: Bounds<Pixels>,
         linking: bool,
     ) -> Option<Bounds<Pixels>> {
-        let anchor = match &self.toolbar.hold {
-            Some(hold) => {
-                let moved = hold
-                    .block
-                    .and_then(|(id, origin)| {
-                        Some(self.layouts.get(&id)?.layout.bounds().origin - origin)
-                    })
-                    .unwrap_or_default();
-                Some(hold.anchor + moved)
-            }
-            None => {
-                let selected = self.selection_bounds();
-                self.toolbar.anchor = selected.or(self.toolbar.anchor.filter(|_| linking));
-                self.toolbar.anchor
-            }
-        };
+        let held = self.toolbar.hold.as_ref().and_then(|hold| {
+            let (id, origin) = hold.block;
+            let moved = self.layouts.get(&id)?.layout.bounds().origin - origin;
+            Some(hold.anchor + moved)
+        });
+        let anchor = held.or_else(|| {
+            let selected = self.selection_bounds();
+            self.toolbar.anchor = selected.or(self.toolbar.anchor.filter(|_| linking));
+            self.toolbar.anchor
+        });
         if linking {
             return Some(anchor.unwrap_or(Bounds::new(viewport.origin, Size::default())));
         }
-        anchor.filter(|anchor| anchor.bottom() > viewport.top() && anchor.top() < viewport.bottom())
+        let visible = anchor
+            .filter(|anchor| anchor.bottom() > viewport.top() && anchor.top() < viewport.bottom());
+        if held.is_none() || visible.is_none() {
+            self.toolbar.hold = None;
+        }
+        visible
     }
 
     fn selection_bounds(&self) -> Option<Bounds<Pixels>> {
@@ -423,13 +435,16 @@ fn toolbar_origin(
 }
 
 pub(super) fn web_address(typed: &str) -> String {
-    let host = typed.split(['/', '?', '#']).next().unwrap_or_default();
     let secure = format!("https://{typed}");
-    if host.contains('.') && !host.contains([':', '@']) && openable_link(&secure) {
-        secure
-    } else {
-        typed.to_owned()
-    }
+    let is_site = !typed.contains(|c: char| c.is_whitespace() || c == '\\')
+        && url::Url::parse(&secure).is_ok_and(|url| {
+            url.username().is_empty()
+                && url.password().is_none()
+                && url.domain().is_some_and(|domain| {
+                    domain.contains('.') && domain.split('.').all(|label| !label.is_empty())
+                })
+        });
+    if is_site { secure } else { typed.to_owned() }
 }
 
 fn bar_frame(id: &'static str, colors: Theme) -> Stateful<gpui::Div> {
@@ -522,4 +537,32 @@ fn pressable(
                 cx.stop_propagation();
             }),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::web_address;
+
+    #[test]
+    fn a_typed_link_gets_https_only_when_it_names_a_site() {
+        for site in ["example.com", "example.com:8080/a?b=c.d", "예시.example/x"] {
+            assert_eq!(web_address(site), format!("https://{site}"));
+        }
+        for other in [
+            "",
+            "notes",
+            ".",
+            "../secret",
+            "foo.",
+            "see example.com",
+            "a\\b.com",
+            "me@example.com",
+            "mailto:me@example.com",
+            "javascript:alert(1.5)",
+            "http://example.com",
+            "https://example.com",
+        ] {
+            assert_eq!(web_address(other), other);
+        }
+    }
 }

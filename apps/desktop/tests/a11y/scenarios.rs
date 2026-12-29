@@ -5760,6 +5760,40 @@ fn a_mark_that_rewraps_the_selection_leaves_its_button_under_the_pointer() {
 }
 
 #[test]
+fn a_format_bar_scrolled_away_under_the_pointer_stays_away() {
+    let app = Harness::start();
+    open_two_paragraphs(&app);
+    let long = (0..80)
+        .map(|_| r#"{"type":"paragraph","content":[{"type":"text","text":"Background detail"}]}"#)
+        .collect::<Vec<_>>()
+        .join(",");
+    app.open(Route::Home);
+    run_sql(
+        &app,
+        format!(
+            r#"UPDATE session_documents SET body = '{{"type":"doc","content":[{long}]}}' WHERE id = 'hiring-summary'"#
+        )
+        .leak(),
+    );
+    app.open(Route::Session(SessionId("s-hiring".into())));
+    app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
+    app.keys(&["secondary-home", "shift-down"]);
+    let bold = center(format_button(&app, "Bold").unwrap());
+    app.pointer([gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+        position: bold,
+        ..Default::default()
+    })]);
+    for _ in 0..12 {
+        app.pointer([gpui::PlatformInput::Scroll(gpui::ScrollEvent {
+            position: bold,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-150.))),
+            ..Default::default()
+        })]);
+    }
+    assert_eq!(format_button(&app, "Bold"), None);
+}
+
+#[test]
 fn the_link_button_adds_https_to_a_typed_address_and_reopens_the_link_to_remove_it() {
     let app = Harness::start();
     open_two_paragraphs(&app);
