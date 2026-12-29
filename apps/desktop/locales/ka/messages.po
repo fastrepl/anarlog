@@ -7611,8 +7611,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "რაღაც შეცდომა მოხდა. დააკოპირეთ შეუნახავი ტექსტი, შემდეგ გადატვირთეთ Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "ეს ჩანიშვნა აღარ ახლდება. დააკოპირეთ შეუნახავი ტექსტი, შემდეგ გადატვირთეთ Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "ეს ჩანიშვნა აღარ ახლდება. დააკოპირეთ მთელი ტექსტი სხვა აპში, სანამ ჩანიშვნიდან გახვალთ."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."

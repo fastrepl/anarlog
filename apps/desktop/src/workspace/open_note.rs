@@ -245,6 +245,8 @@ pub struct NoteView {
     details_task: Option<Task<()>>,
     details_pending: bool,
     details_failed: bool,
+    keep_open: bool,
+    reopen_task: Option<Task<()>>,
     share: Option<(SessionId, Entity<SharePopover>, Subscription)>,
     share_comments: Option<(SessionId, String, Entity<CommentsController>, Subscription)>,
     published_share_summary_id: Option<DocumentId>,
@@ -577,6 +579,7 @@ const DETAILS_FAILED: &str =
     "Couldn't load the latest note details. Reopen this note to try again.";
 const DETAILS_INCOMPLETE: &str = "Some details of this note can't be shown.";
 const NOTE_UNAVAILABLE: &str = "This note is unavailable.";
+const REOPEN_DELAY: Duration = Duration::from_secs(5);
 const NOTE_MENU_WIDTH: f32 = 224.;
 const SUBMENU_GAP: f32 = 4.;
 
@@ -942,6 +945,8 @@ impl NoteView {
             details_task: None,
             details_pending: false,
             details_failed: false,
+            keep_open: false,
+            reopen_task: None,
             share: None,
             share_comments: None,
             published_share_summary_id: None,
@@ -1646,6 +1651,8 @@ impl NoteView {
         self.details_task = None;
         self.details_pending = false;
         self.details_failed = false;
+        self.keep_open = false;
+        self.reopen_task = None;
         self.view = None;
         self.removing_summary = None;
         self.tab_slide = None;
@@ -3641,6 +3648,38 @@ impl NoteView {
             .is_some_and(|transcript| transcript.read(cx).has_blocking_drafts(cx))
     }
 
+    fn update_keep_open(&mut self, cx: &mut Context<Self>) {
+        let warned = self.details_failed
+            || self
+                .meeting_info
+                .as_ref()
+                .is_some_and(|(info, _)| info.read(cx).details_failed());
+        let unsaved = warned
+            && (self.has_unsaved_title(cx)
+                || self.has_unsaved_transcript(cx)
+                || self
+                    .editors()
+                    .iter()
+                    .any(|editor| editor.read(cx).may_hold_only_copy()));
+        if unsaved || !warned {
+            self.keep_open = unsaved;
+            self.reopen_task = None;
+        } else if self.keep_open && self.reopen_task.is_none() {
+            self.reopen_task = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(REOPEN_DELAY).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.keep_open = false;
+                    this.reopen_task = None;
+                    cx.notify();
+                });
+            }));
+        }
+        if let Some((info, _)) = &self.meeting_info {
+            let keep_open = self.keep_open || self.shows_unopened_text(cx);
+            info.update(cx, |info, _| info.keep_open = keep_open);
+        }
+    }
+
     pub fn summary_busy(&self, session: &str, cx: &gpui::App) -> bool {
         self.current
             .as_ref()
@@ -5011,6 +5050,7 @@ impl Render for NoteView {
         }
         self.details.lock_row =
             summary.and_then(|summary| super::note_lock::menu_row(&summary.id, cx));
+        self.update_keep_open(cx);
         let colors = theme(window);
         let full_width = self.full_width;
         let loading = self.load_phase.is_opening();
@@ -5243,7 +5283,7 @@ impl Render for NoteView {
                 self.details_failed && self.message.is_empty() && !loading,
                 |view| {
                     let failed = crate::i18n::t_resolved(
-                        if self.shows_unopened_text(cx) {
+                        if self.keep_open || self.shows_unopened_text(cx) {
                             DETAILS_INCOMPLETE
                         } else {
                             DETAILS_FAILED

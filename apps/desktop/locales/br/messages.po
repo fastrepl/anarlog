@@ -9471,8 +9471,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Ur gudenn a zo bet. Eilit an destenn n'eo ket gwaredet, ha goude-se adlañsit Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Ne vez ket hizivaet an notenn-mañ ken. Eilit an destenn n'eo ket gwaredet, ha goude-se adlañsit Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Ne vez ket hizivaet an notenn-mañ ken. Eilit he zestenn a-bezh en un arload all a-raok kuitaat anezhi."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."

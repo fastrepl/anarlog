@@ -8857,8 +8857,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "出了点问题。请复制未保存的文本，然后重启 Anarlog。"
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "此笔记已停止更新。请复制未保存的文本，然后重启 Anarlog。"
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "此笔记已停止更新。离开笔记前，请将全部文本复制到其他应用。"
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."

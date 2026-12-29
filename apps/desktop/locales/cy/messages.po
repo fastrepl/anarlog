@@ -9576,8 +9576,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Aeth rhywbeth o'i le. Copïwch unrhyw destun sydd heb ei gadw, yna ailgychwynnwch Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Nid yw'r nodyn hwn yn cael ei ddiweddaru mwyach. Copïwch unrhyw destun sydd heb ei gadw, yna ailgychwynnwch Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Nid yw'r nodyn hwn yn cael ei ddiweddaru mwyach. Copïwch ei holl destun i ap arall cyn ei adael."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."

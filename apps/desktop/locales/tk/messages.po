@@ -10100,8 +10100,8 @@ msgid "Anarlog needs an update"
 msgstr "Anarlogy täzelemek gerek"
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Bu belligiň täzelenmegi togtady. Ýatda saklanmadyk teksti göçürip alyň, soňra Anarlogy täzeden işe giriziň."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Bu belligiň täzelenmegi togtady. Bellikden çykmazdan öň ähli tekstini başga programma göçürip alyň."
 
 #: src/application/startup.rs
 msgid "Another Anarlog process is preparing your data, possibly finishing an update. The app will open automatically when it is ready."

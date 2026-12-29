@@ -64,7 +64,7 @@ const REMOTELY_DELETED_MESSAGE: &str =
 const EXTERNAL_AVAILABLE_MESSAGE: &str = "A remote revision is available. Your draft and composition are retained; resolve before saving.";
 const WATCH_STOPPED_PREFIX: &str = "Document watch stopped:";
 const WATCH_STOPPED_MESSAGE: &str =
-    "This note stopped updating. Copy any unsaved text, then restart Anarlog.";
+    "This note stopped updating. Copy all its text to another app before you leave.";
 pub(crate) const FLUSH_NOT_READY: &str =
     "Finish composition and loading before flushing the editor";
 static SAVE_CONFLICTS: AtomicU64 = AtomicU64::new(1);
@@ -5430,6 +5430,16 @@ impl EditorPane {
         self.message.starts_with(WATCH_STOPPED_PREFIX)
     }
 
+    pub(crate) fn may_hold_only_copy(&self) -> bool {
+        self.is_dirty()
+            || self.model.is_some()
+                && (self.is_watch_stopped_message() || self.is_remotely_deleted())
+    }
+
+    fn shows_message(&self) -> bool {
+        !self.message.is_empty() && (self.model.is_some() || !self.is_watch_stopped_message())
+    }
+
     fn set_external_available_message(&mut self) {
         if !self.is_watch_stopped_message() {
             self.warn(EXTERNAL_AVAILABLE_MESSAGE);
@@ -7302,7 +7312,7 @@ impl Render for EditorPane {
                     this.drag_scroll = None;
                 }),
             )
-            .when(!self.message.is_empty(), |container| {
+            .when(self.shows_message(), |container| {
                 let warning = self
                     .save_warning
                     .as_ref()

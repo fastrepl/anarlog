@@ -6605,8 +6605,8 @@ msgid "Anarlog needs an update"
 msgstr "Anarlog-ийг шинэчлэх шаардлагатай"
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Энэ тэмдэглэл шинэчлэгдэхээ больсон. Хадгалаагүй бичвэрээ хуулж аваад, дараа нь Anarlog-ийг дахин эхлүүлнэ үү."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Энэ тэмдэглэл шинэчлэгдэхээ больсон. Тэмдэглэлээс гарахаасаа өмнө бүх бичвэрийг нь өөр апп руу хуулж авна уу."
 
 #: src/product/onboarding/view/sections.rs
 msgid "Anarlog needs microphone and system audio to transcribe your meetings, plus {pane} to read meeting controls and visible chat."

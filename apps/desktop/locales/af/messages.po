@@ -9776,8 +9776,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Iets het verkeerd geloop. Kopieer enige ongestoorde teks en herbegin dan Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Hierdie nota word nie meer bygewerk nie. Kopieer enige ongestoorde teks en herbegin dan Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Hierdie nota word nie meer bygewerk nie. Kopieer al die teks na 'n ander toepassing voordat jy die nota verlaat."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
