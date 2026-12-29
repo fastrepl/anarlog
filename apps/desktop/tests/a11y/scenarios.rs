@@ -3730,6 +3730,56 @@ fn a_click_on_a_stacked_toast_does_not_open_the_note_beneath() {
 }
 
 #[test]
+fn a_notice_behind_a_newer_one_is_not_announced_again() {
+    use desktop_gpui::application::toasts::{self, Toast};
+
+    let app = Harness::start();
+    app.until("the startup notice", |tree| {
+        tree.try_find(Role::Status, "Transcription provider needed")
+            .map(|_| ())
+    });
+    let show = |names: &[&'static str]| {
+        app.app.update(|cx| {
+            toasts::dismiss("missing-stt", cx);
+            for name in names {
+                toasts::show(Toast::error(*name).id(*name).sticky(), cx);
+            }
+        })
+    };
+    let hide = |name: &str| {
+        app.app.update(|cx| toasts::dismiss(name, cx));
+        app.until("the dismissed notice", |tree| {
+            tree.try_find(Role::Alert, name).is_none().then_some(())
+        });
+    };
+    let shown = |name: &str| app.until(name, |tree| Some(tree.try_find(Role::Alert, name)?.id));
+
+    show(&["Older"]);
+    let older = shown("Older");
+    let focus = app.tree().focus;
+    show(&["Newer"]);
+    shown("Newer");
+    assert_eq!(shown("Older"), older, "behind the newer notice");
+    let newer = app.tree().find(Role::Alert, "Newer").raw().bounds();
+    app.hover(center(newer.unwrap()));
+    assert_eq!(shown("Older"), older, "beside the newer notice");
+    hide("Newer");
+    assert_eq!(shown("Older"), older, "in front again");
+    assert_eq!(app.tree().focus, focus);
+    hide("Older");
+
+    app.hover(gpui::point(gpui::px(1.), gpui::px(1.)));
+    show(&["Never in front", "In front"]);
+    let behind = shown("Never in front");
+    hide("In front");
+    assert_ne!(
+        shown("Never in front"),
+        behind,
+        "its buttons are offered for the first time"
+    );
+}
+
+#[test]
 fn toasts_rest_near_the_bottom_edge_without_getting_in_the_way_of_chat() {
     use desktop_gpui::{
         application::toasts::{self, Toast},
