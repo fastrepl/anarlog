@@ -11475,3 +11475,31 @@ msgstr "Konuşma tanıma, “Yapay zekâ” bölümündeki OpenRouter anahtarın
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "BT yöneticiniz Google Antigravity'yi kapattı."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace the original transcript?"
+msgstr "Özgün transkript yenisiyle değiştirilsin mi?"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but it isn't clear where these people speak:"
+msgstr "Yeni transkript hazır, ancak bu kişilerin nerede konuştuğu belli değil:"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but some names you added can't be matched to it."
+msgstr "Yeni transkript hazır, ancak eklediğiniz bazı adlar bu transkriptle eşleştirilemiyor."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "If you replace the original, you'll need to add these names again. The other names you added stay."
+msgstr "Özgün transkripti yenisiyle değiştirirseniz bu adları yeniden eklemeniz gerekir. Eklediğiniz diğer adlar kalır."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Keep original"
+msgstr "Özgünü koru"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace original"
+msgstr "Yenisiyle değiştir"
+
+#: src/meeting/upload.rs
+msgid "The transcript changed, so nothing was replaced."
+msgstr "Transkript değişti, bu nedenle yerine yenisi konmadı."
