@@ -10115,6 +10115,14 @@ msgstr "Линк за Anarlog није важећи или није подржа
 msgid "Invalid deep link"
 msgstr "Линк за Anarlog није важећи"
 
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Ваше закачене картице нису могле да се учитају. Сачувани списак не може да се прочита, па је остављен непромењен."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Ваше закачене картице нису могле да се учитају. Поново покрените Anarlog да бисте покушали поново."
+
 #: src/application.rs
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the read limit; stored data retained."

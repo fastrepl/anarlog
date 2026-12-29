@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{cmp::Ordering, sync::Arc};
 
 pub trait Measured: Clone {
     fn units(&self) -> usize;
@@ -292,6 +292,46 @@ impl<T: Measured> Sequence<T> {
         let (left, rest) = self.split(range.start);
         let (_, right) = rest.split(range.end - range.start);
         left.concat(replacement).concat(&right)
+    }
+
+    pub fn shared(&self, other: &Self, from_end: bool) -> usize {
+        let expand = |tree: &Tree<T>, rest: &mut Vec<Self>| {
+            if let Tree::Branch { left, right, .. } = tree {
+                let (next, last) = if from_end {
+                    (right, left)
+                } else {
+                    (left, right)
+                };
+                rest.extend([last.clone(), next.clone()]);
+            }
+        };
+        let (mut ours, mut theirs) = (vec![self.clone()], vec![other.clone()]);
+        let mut count = 0;
+        while let (Some(a), Some(b)) = (ours.pop(), theirs.pop()) {
+            let (Some(x), Some(y)) = (&a.0, &b.0) else {
+                break;
+            };
+            if Arc::ptr_eq(x, y) {
+                count += a.len();
+                continue;
+            }
+            match a.len().cmp(&b.len()) {
+                Ordering::Equal if a.len() == 1 => break,
+                Ordering::Equal => {
+                    expand(x, &mut ours);
+                    expand(y, &mut theirs);
+                }
+                Ordering::Greater => {
+                    expand(x, &mut ours);
+                    theirs.push(b);
+                }
+                Ordering::Less => {
+                    expand(y, &mut theirs);
+                    ours.push(a);
+                }
+            }
+        }
+        count
     }
 
     pub fn visit(&self, f: &mut impl FnMut(&T)) {

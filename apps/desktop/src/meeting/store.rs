@@ -21,7 +21,6 @@ pub struct SessionTranscript {
     pub transcripts: Vec<Transcript>,
     pub self_identity: super::speaker::SelfIdentity,
     pub speaker_context: Option<anlg_transcript::SpeakerContext>,
-    pub sole_remote: Option<RenderTranscriptHuman>,
 }
 
 #[derive(Clone)]
@@ -134,20 +133,6 @@ impl TranscriptStore {
             let self_identity = super::speaker::load_self_identity(&services).await?;
             let speaker_context =
                 super::speaker::load_session_speaker_context(&services, &session.0).await?;
-            let participants = services.executor.execute(
-                "SELECT p.human_id, h.name, p.display_name FROM session_participants p LEFT JOIN humans h ON h.id = p.human_id AND h.deleted_at IS NULL WHERE p.session_id = ? AND p.deleted_at IS NULL AND p.source <> 'excluded' AND (p.human_id = '' OR p.human_id IS NOT (SELECT s.owner_user_id FROM sessions s WHERE s.id = p.session_id)) ORDER BY p.created_at, p.id".into(),
-                vec![json!(session)],
-            ).await.map_err(failure)?;
-            let participants: Vec<RenderTranscriptHuman> = participants
-                .iter()
-                .map(|row| {
-                    super::speaker::render_participant(
-                        row["human_id"].as_str().unwrap_or_default(),
-                        row["name"].as_str(),
-                        row["display_name"].as_str(),
-                    )
-                })
-                .collect();
             let humans = services.executor.execute(
                 "SELECT DISTINCT h.id AS human_id, h.name FROM humans h WHERE h.deleted_at IS NULL AND (EXISTS (SELECT 1 FROM session_participants p WHERE p.session_id = ? AND p.human_id = h.id AND p.deleted_at IS NULL) OR EXISTS (SELECT 1 FROM transcripts t WHERE t.session_id = ? AND t.deleted_at IS NULL AND json_valid(t.metadata_json) AND json_extract(t.metadata_json, '$.self_human_id') = h.id) OR EXISTS (SELECT 1 FROM transcripts t, json_each(t.speaker_hints_json) j WHERE t.session_id = ? AND t.deleted_at IS NULL AND json_valid(j.value) AND json_valid(json_extract(j.value, '$.value')) AND json_extract(json_extract(j.value, '$.value'), '$.human_id') = h.id))".into(),
                 vec![json!(session), json!(session), json!(session)],
@@ -169,10 +154,9 @@ impl TranscriptStore {
                     })
                 })
                 .collect::<Result<Vec<_>>>()?;
-            let (segments, sole_remote) = super::speaker::render_session_transcript(
+            let segments = super::speaker::render_session_transcript_segments(
                 entries,
                 speaker_context.clone(),
-                &participants,
                 self_identity.human_id.clone(),
                 humans,
             );
@@ -181,7 +165,6 @@ impl TranscriptStore {
                 transcripts,
                 self_identity,
                 speaker_context,
-                sole_remote,
             })
         })
     }
@@ -526,7 +509,6 @@ impl TranscriptStore {
                 Some(super::speaker::render_session_transcript_segments(
                     entries,
                     speaker_context.clone(),
-                    &[],
                     self_identity.human_id.clone(),
                     humans,
                 ))
@@ -597,7 +579,6 @@ impl TranscriptStore {
                             default_direct_mic_self: *default_direct_mic_self,
                         }],
                         speaker_context.clone(),
-                        &[],
                         self_identity.human_id.clone(),
                         self_identity.render_human().into_iter().collect(),
                     );
@@ -4137,7 +4118,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn summary_and_chat_transcript_names_remote_voices_after_the_only_other_participant() {
+    async fn summary_and_chat_transcript_numbers_remote_voices_beside_the_only_other_participant() {
         use crate::workspace::contacts::ops::{self, Write};
 
         let directory = tempfile::tempdir().unwrap();
@@ -4192,7 +4173,7 @@ mod tests {
                 .collect::<Vec<_>>()
         };
 
-        assert_eq!(labels().await, ["Jane Doe", "Ana Lima"]);
+        assert_eq!(labels().await, ["Jane Doe", "Speaker 1"]);
 
         sql("INSERT INTO session_participants (id, session_id, human_id, display_name, source) VALUES ('p-guest', 's', '', 'Cy Park', 'auto')").await;
         assert_eq!(labels().await, ["Jane Doe", "Speaker 1"]);

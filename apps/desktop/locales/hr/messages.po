@@ -10115,6 +10115,14 @@ msgstr "Poveznica za Anarlog nije valjana ili nije podržana"
 msgid "Invalid deep link"
 msgstr "Poveznica za Anarlog nije valjana"
 
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Vaše prikvačene kartice nisu se mogle učitati. Spremljeni popis ne može se pročitati pa je ostavljen nepromijenjen."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Vaše prikvačene kartice nisu se mogle učitati. Ponovno pokrenite Anarlog da biste pokušali ponovno."
+
 #: src/application.rs
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the read limit; stored data retained."

@@ -7861,6 +7861,14 @@ msgstr "Uma nota que você deixou não foi salva; abra-a de novo para tentar out
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "As abas fixadas excedem o limite de 64 KiB."
 
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Não foi possível carregar suas abas fixadas. A lista salva não pode ser lida, por isso foi mantida sem alterações."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Não foi possível carregar suas abas fixadas. Reinicie o Anarlog para tentar de novo."
+
 #: src/application.rs
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the read limit; stored data retained."
