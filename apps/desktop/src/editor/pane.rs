@@ -4593,7 +4593,7 @@ impl EditorPane {
         let aspect_ratio = natural.map(|size| size.width.0 as f32 / size.height.0 as f32);
         let a11y_label = image_accessible_label(node);
         let drag_label: SharedString = a11y_label.clone().into();
-        let inset = if place == RowPlace::Cell { 0. } else { 12. };
+        let inset = place.inset();
         let indent = style.indent() as f32;
         let entity = cx.entity();
         let container_entity = entity.clone();
@@ -5877,6 +5877,18 @@ impl EditorPane {
         self.projection.insert(id, projected);
     }
 
+    fn block_layout(
+        &self,
+        model: &EditorModel,
+        index: usize,
+    ) -> Option<(super::document::NodeRef, usize, BlockStyle)> {
+        let (node, start, mut style) = surface::block_layout(&model.document, index)?;
+        if index == 1 && self.title.is_some() {
+            style.space = 0;
+        }
+        Some((node, start, style))
+    }
+
     fn render_block(
         &mut self,
         index: usize,
@@ -5889,7 +5901,7 @@ impl EditorPane {
             return footer.clone().into_any_element();
         }
         let Some((node, start, style, selection)) = self.model.as_ref().and_then(|model| {
-            let (node, start, style) = surface::block_layout(&model.document, index)?;
+            let (node, start, style) = self.block_layout(model, index)?;
             Some((node, start, style, model.selection))
         }) else {
             return div().into_any_element();
@@ -5934,7 +5946,7 @@ impl EditorPane {
                         let still_matches = this
                             .model
                             .as_ref()
-                            .and_then(|model| surface::block_layout(&model.document, index))
+                            .and_then(|model| this.block_layout(model, index))
                             .is_some_and(|(current_node, _, current_style)| {
                                 current_node.id == id
                                     && Arc::ptr_eq(&current_node, &expected_source)
@@ -5991,14 +6003,13 @@ impl EditorPane {
                     .map(|cell| cell.row + cell.rowspan as i16 - 1)
                     .max()
                     .unwrap_or(0);
-                div()
+                let table = div()
                     .id(("editor-table", table_id))
                     .role(gpui::Role::Table)
                     .aria_column_count(usize::from(grid.columns))
                     .grid()
                     .grid_cols(grid.columns)
                     .w_full()
-                    .my_4()
                     .overflow_hidden()
                     .rounded(crate::ui::theme::radius::LG)
                     .border_1()
@@ -6023,8 +6034,8 @@ impl EditorPane {
                             .when(!last_col, |view| view.border_r_1())
                             .when(!last_row, |view| view.border_b_1())
                             .border_color(colors.border)
-                            .py_2()
-                            .px_3()
+                            .py(px(2.))
+                            .px_2()
                             .when(cell.header, |view| {
                                 view.bg(colors.muted)
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -6035,7 +6046,9 @@ impl EditorPane {
                                         &span.node,
                                         start + row.start + span.position,
                                         &row.style,
-                                        RowPlace::Cell,
+                                        RowPlace::Cell {
+                                            header: cell.header,
+                                        },
                                         window,
                                         cx,
                                     )
@@ -6046,7 +6059,9 @@ impl EditorPane {
                                         row.clone(),
                                         start,
                                         current,
-                                        RowPlace::Cell,
+                                        RowPlace::Cell {
+                                            header: cell.header,
+                                        },
                                         placeholder(row),
                                         None,
                                         marked.clone(),
@@ -6055,7 +6070,12 @@ impl EditorPane {
                                     )
                                 }
                             }))
-                    }))
+                    }));
+                div()
+                    .w_full()
+                    .py_4()
+                    .px(px(RowPlace::Body.inset()))
+                    .child(table)
                     .into_any_element()
             }
             Some(block) => div()

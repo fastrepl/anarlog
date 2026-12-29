@@ -4593,6 +4593,90 @@ fn a_note_has_room_above_its_title_only_near_the_top(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn section_and_list_spacing_keeps_clicks_on_their_text(cx: &mut TestAppContext) {
+    let heading = |level: u8, text: &str| {
+        json!({"type": "heading", "attrs": {"level": level},
+            "content": [{"type": "text", "text": text}]})
+    };
+    let item = |content: Vec<Value>| json!({"type": "listItem", "content": content});
+    let content = vec![
+        paragraph("Intro"),
+        heading(1, "Goals"),
+        paragraph("Body"),
+        json!({"type": "bulletList", "content": [
+            item(vec![paragraph("One")]),
+            item(vec![paragraph("Two"), json!({"type": "orderedList", "content": [
+                item(vec![paragraph("Inner")])]})])]}),
+        paragraph("Between"),
+        json!({"type": "paragraph"}),
+        heading(2, "Scope"),
+        json!({"type": "blockquote", "content": [paragraph("Said"), paragraph("Again")]}),
+    ];
+    let (fixture, cx) = fixture(cx, content);
+    let editor = fixture.editor.clone();
+    cx.simulate_resize(gpui::size(px(600.), px(900.)));
+    frame(cx);
+    let saved = body(&editor, cx);
+    let rows = |cx: &mut VisualTestContext| {
+        editor.read_with(cx, |editor, _| {
+            let mut rows: Vec<_> = editor
+                .layouts
+                .values()
+                .map(|layout| {
+                    let bounds = layout.layout.bounds();
+                    (layout.position(bounds.origin), bounds)
+                })
+                .collect();
+            rows.sort_by_key(|(position, _)| *position);
+            rows
+        })
+    };
+    let assert_gaps = |cx: &mut VisualTestContext, expected: &[f32]| {
+        let gaps: Vec<f32> = rows(cx)
+            .windows(2)
+            .map(|pair| f32::from(pair[1].1.top() - pair[0].1.bottom()))
+            .collect();
+        assert!(
+            gaps.len() == expected.len()
+                && gaps
+                    .iter()
+                    .zip(expected)
+                    .all(|(gap, expected)| (gap - expected).abs() < 1.),
+            "{gaps:?} instead of {expected:?}"
+        );
+    };
+    assert_gaps(cx, &[29., 5., 12., 4., 4., 12., 4., 4.5, 4.5, 8.]);
+
+    let head = |cx: &mut VisualTestContext| {
+        editor.read_with(cx, |editor, _| {
+            editor.model.as_ref().unwrap().selection.head
+        })
+    };
+    let laid_out = rows(cx);
+    for (position, bounds) in &laid_out {
+        for y in [bounds.top() + px(1.), bounds.bottom() - px(1.)] {
+            cx.simulate_click(point(bounds.left() + px(1.), y), Modifiers::none());
+            frame(cx);
+            assert_eq!(head(cx), *position);
+        }
+    }
+    let (goals, bounds) = laid_out[1];
+    cx.simulate_click(
+        point(bounds.left() + px(1.), bounds.top() - px(8.)),
+        Modifiers::none(),
+    );
+    frame(cx);
+    assert_eq!(head(cx), goals);
+    assert_eq!(body(&editor, cx), saved);
+
+    let (_, blank) = laid_out[7];
+    cx.simulate_click(blank.center(), Modifiers::none());
+    cx.simulate_input("Filled");
+    frame(cx);
+    assert_gaps(cx, &[29., 5., 12., 4., 4., 12., 4., 24.5, 4.5, 8.]);
+}
+
+#[gpui::test]
 fn typing_projects_edited_and_new_blocks_synchronously_without_stale_frame_or_scroll_jump(
     cx: &mut TestAppContext,
 ) {
