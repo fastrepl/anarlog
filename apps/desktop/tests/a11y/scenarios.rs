@@ -13379,6 +13379,42 @@ fn copy_and_discard_act_only_on_the_template_draft_they_were_shown_for() {
 }
 
 #[test]
+fn clicking_discard_again_does_not_press_what_moves_under_it() {
+    let app = Harness::start();
+    open_templates_with_pro(&app);
+    app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+    resize(&app, 1000., 606.);
+    run_sql(
+        &app,
+        "CREATE TRIGGER fail_template BEFORE UPDATE ON templates
+         BEGIN SELECT RAISE(ABORT, 'no such column'); END;",
+    );
+    app.set_value(
+        app.tree().find(Role::TextInput, "Enter template title").id,
+        "Draft",
+    );
+    app.until("the failed save", |tree| {
+        tree.try_find(Role::Button, "Discard").map(|_| ())
+    });
+    app.scroll(-4000.);
+    let sections = || app.tree().root().items(Role::MultilineTextInput).len();
+    let before = sections();
+    let discard = app.tree().find(Role::Button, "Discard").raw().bounds();
+    let discard = center(discard.unwrap());
+    app.click(discard);
+    app.click(discard);
+    assert!(app.tree().try_find(Role::Button, "Discard").is_none());
+    assert_eq!(sections(), before);
+    app.scroll(60.);
+    app.press(app.tree().find(Role::Button, "Add Section").id);
+    app.scroll(-4000.);
+    app.tree().find(
+        Role::MultilineTextInput,
+        &format!("Section {} content", before + 1),
+    );
+}
+
+#[test]
 fn copying_a_failed_template_takes_unfinished_text_and_ignores_an_empty_one() {
     const TITLE: &str = "Enter template title";
 

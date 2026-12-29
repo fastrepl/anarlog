@@ -197,6 +197,7 @@ pub struct TemplatesView {
     return_focus: Option<FocusHandle>,
     context: Option<(Point<Pixels>, Arc<str>)>,
     form: Option<Form>,
+    noticed: bool,
     saves: u64,
     picker: Option<(Entity<IconPicker>, Subscription)>,
     signed_in: bool,
@@ -308,6 +309,7 @@ impl TemplatesView {
             return_focus: None,
             context: None,
             form: None,
+            noticed: false,
             saves: 0,
             picker: None,
             signed_in: false,
@@ -359,6 +361,7 @@ impl TemplatesView {
     pub fn suspend(&mut self, cx: &mut Context<Self>) {
         self.cancel.cancel();
         self.close_menu();
+        self.noticed = false;
         self.flush(cx).detach();
     }
 
@@ -954,6 +957,7 @@ impl TemplatesView {
                         form.saving = Changes::default();
                         form.failed = result.as_ref().err().cloned();
                         if result.is_err() {
+                            this.noticed = true;
                             let newer = std::mem::replace(&mut form.pending, changes);
                             form.pending.merge(newer);
                         }
@@ -1021,6 +1025,7 @@ impl TemplatesView {
             }
         }
         self.selected = Some(selection);
+        self.noticed = false;
         self.created = None;
         self.sync_form(cx);
         cx.notify();
@@ -2479,6 +2484,7 @@ impl TemplatesView {
                         div()
                             .id("add-section")
                             .a11y_button("Add Section")
+                            .a11y_press(cx, move |this, _, cx| this.insert_section(total, cx))
                             .track_focus(&self.add_section)
                             .focus_visible(|style| style.border_color(colors.ring))
                             .relative()
@@ -2866,6 +2872,8 @@ impl Render for TemplatesView {
                 self.focus.focus(window, cx);
             }
         }
+        let failed = self.form.as_ref().is_some_and(|form| form.failed.is_some());
+        let keep_space = self.noticed && !failed;
         let content = match (&self.form, self.current()) {
             (Some(form), _) if form.leaving && form.unsaved() => {
                 Self::render_saving(form, colors, cx)
@@ -2884,6 +2892,9 @@ impl Render for TemplatesView {
             .flex()
             .flex_col()
             .child(div().flex_1().min_h_0().child(content))
+            .when(keep_space, |view| {
+                view.child(div().flex_shrink_0().h(px(48.)))
+            })
             .map(|view| {
                 let line = div().text_xs().text_color(colors.alert_foreground);
                 match super::library_not_opened(&self.runtime, cx) {
