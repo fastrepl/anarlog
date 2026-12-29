@@ -1221,9 +1221,11 @@ async fn file_event_note(
 ) -> Result<SessionId> {
     let filed = session.is_some();
     let folder = if create && !filed {
-        anlg_fs_sync_core::normalize_folder_path(&folder)
-            .map_err(failure)?
-            .into()
+        let path = anlg_fs_sync_core::normalize_folder_path(&folder).map_err(failure)?;
+        if path.trim().is_empty() {
+            return Err(failure("A folder name is required"));
+        }
+        path.into()
     } else {
         folder
     };
@@ -4188,6 +4190,42 @@ pub(in crate::workspace) mod tests {
         );
         assert_eq!(sql("SELECT path FROM folders").len(), 2);
         assert!(on_disk.join("New").is_dir());
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn filing_an_event_refuses_a_blank_new_folder_and_keeps_other_names_exact(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use futures::executor::block_on;
+
+        let (directory, runtime) = library(cx);
+        let sql =
+            |sql: &str| block_on(runtime.read_rows(sql.into(), vec![]).unwrap().receive()).unwrap();
+        sql("INSERT INTO events(id,title,started_at,ended_at) VALUES
+             ('event','Planning','2026-01-02T10:00:00Z','2026-01-02T11:00:00Z')");
+        let file = |folder: &'static str| {
+            block_on(file_event_note(
+                &runtime,
+                None,
+                "event".into(),
+                None,
+                folder.into(),
+                true,
+            ))
+        };
+        for blank in ["", "  ", "\u{3000}", "  /"] {
+            assert!(file(blank).is_err(), "{blank:?}");
+            assert!(sql("SELECT path FROM folders UNION ALL SELECT id FROM sessions").is_empty());
+            assert!(!directory.path().join("vault/sessions").exists());
+        }
+
+        file("Legacy ").unwrap();
+        assert_eq!(
+            sql("SELECT folder_path FROM sessions")[0]["folder_path"],
+            "Legacy "
+        );
+        assert_eq!(sql("SELECT path FROM folders")[0]["path"], "Legacy ");
         block_on(runtime.shutdown()).unwrap();
     }
 
