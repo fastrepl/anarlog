@@ -47,6 +47,13 @@ fn locked_setting_row(
         .a11y_language(title.locale)
 }
 
+fn language_options() -> Vec<SelectOption> {
+    locale::LANGUAGES
+        .iter()
+        .map(|(code, name)| SelectOption::new(*code, *name))
+        .collect()
+}
+
 fn tildify_path(path: &str) -> String {
     tildify_path_in(path, std::env::home_dir().as_deref())
 }
@@ -78,10 +85,6 @@ impl PreferencesView {
             .find(|(code, _)| *code == main_base)
             .map(|(code, _)| (*code).to_owned())
             .unwrap_or(main);
-        let languages = locale::LANGUAGES
-            .iter()
-            .map(|(code, name)| SelectOption::new(*code, *name))
-            .collect();
         let timezone = Some(self.text("timezone"))
             .filter(|zone| !zone.is_empty())
             .unwrap_or_else(locale::system_timezone);
@@ -173,22 +176,22 @@ impl PreferencesView {
                     true,
                     self.dropdown_select(
                         "ai_language",
-                        languages,
+                        language_options(),
                         &main_value,
                         i18n::t_resolved("Select language", cx),
                         self.writable("ai_language"),
                         true,
                         controls::CONTROL_WIDTH,
-                        |this, value, cx| {
-                            i18n::set_locale(&value, cx);
-                            this.set("ai_language", json!(value), cx)
-                        },
+                        |this, value, cx| this.choose_language(&value, cx),
                         window,
                         cx,
                     ),
                     &colors,
                 )
                 .id("setting:language")
+                .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    this.language_key(event, window, cx)
+                }))
                 .into_any_element(),
                 None,
             ),
@@ -452,6 +455,48 @@ impl PreferencesView {
         )])
         .map(|row| (row.into_any_element(), None))
         .collect()
+    }
+
+    fn choose_language(&mut self, code: &str, cx: &mut Context<Self>) {
+        i18n::set_locale(code, cx);
+        self.set("ai_language", json!(code), cx);
+    }
+
+    fn language_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let search = &self.menu_search.read(cx).buffer;
+        if self.menu != Some("ai_language")
+            || !self.writable("ai_language")
+            || event.keystroke.modifiers.modified()
+            || search.marked.is_some()
+        {
+            return;
+        }
+        let options = language_options()
+            .into_iter()
+            .filter(|option| option.matches(&search.text))
+            .collect::<Vec<_>>();
+        let current = options
+            .iter()
+            .position(|option| Some(&option.value) == self.language_highlight.as_ref());
+        let step = match event.keystroke.key.as_str() {
+            "down" => 1,
+            "up" => -1,
+            "enter" => {
+                let Some(index) = current else {
+                    return;
+                };
+                self.close_languages("enter", window, cx);
+                self.choose_language(&options[index].value, cx);
+                return;
+            }
+            _ => return,
+        };
+        if let Some(next) = super::providers::stepped(current, step, options.len()) {
+            self.language_highlight = Some(options[next].value.clone());
+            self.language_scroll.scroll_to_item(next);
+        }
+        cx.stop_propagation();
+        cx.notify();
     }
 
     fn spoken_languages(&self, colors: &Theme, window: &Window, cx: &mut Context<Self>) -> Div {
