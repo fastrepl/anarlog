@@ -1852,6 +1852,12 @@ fn a_running_notion_page_search_is_not_sent_again() {
     let found =
         |title: &str| app.until(title, |tree| tree.try_find(Role::Button, title).map(|_| ()));
     let pages = |title: &str| serde_json::json!({"pages": [{"id": "page", "title": title}]});
+    let finishes = |work: futures::future::BoxFuture<'static, desktop_runtime::Result<()>>| {
+        let (sender, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || sender.send(futures::executor::block_on(work).is_ok()));
+        let finished = finished.recv_timeout(std::time::Duration::from_secs(4));
+        assert_eq!(finished, Ok(true), "a running search holds nothing up");
+    };
 
     app.set_value(field, "weekly");
     let search = app.tree().find(Role::Button, "Search").raw().bounds();
@@ -1861,6 +1867,10 @@ fn a_running_notion_page_search_is_not_sent_again() {
     app.key_press("enter");
     app.set_value(field, "notes");
     app.key_press("enter");
+    let note = app.runtime.create_note("Saved during a search".into());
+    finishes(Box::pin(async { note?.receive().await.map(drop) }));
+    app.settle();
+    assert_eq!(notion.queries(), ["weekly"]);
     notion.answer(0, 503, serde_json::json!({}));
     arrived(2);
     assert_eq!(notion.queries(), ["weekly", "notes"]);
@@ -1876,6 +1886,11 @@ fn a_running_notion_page_search_is_not_sent_again() {
     notion.answer(3, 200, pages("Weekly review"));
     found("Weekly review");
     assert_eq!(notion.queries(), ["weekly", "notes", "weekly", "weekly"]);
+
+    app.key_press("enter");
+    arrived(5);
+    let runtime = app.runtime.clone();
+    finishes(Box::pin(async move { runtime.shutdown().await }));
 }
 
 struct HeldNotionSearches {

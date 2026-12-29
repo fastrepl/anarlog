@@ -2,6 +2,7 @@ use std::{collections::HashMap, rc::Rc, sync::Arc};
 
 use chrono::{DateTime, Utc};
 use desktop_runtime::{CancellationToken, Reply, RuntimeHandle};
+use futures::future::Either;
 use gpui::{
     AnyElement, BoxShadow, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, Focusable,
     FontWeight, Hsla, KeyDownEvent, MouseButton, Pixels, Point, Render, ScrollHandle, SharedString,
@@ -96,6 +97,7 @@ pub struct AutomationsView {
     connections: Option<Load<Vec<Connection>>>,
     opening: bool,
     targets: HashMap<TargetList, Load<Vec<Choice>>>,
+    notion_turn: Arc<tokio::sync::Mutex<()>>,
     notion_queries: HashMap<Arc<str>, (Entity<TextInput>, Subscription)>,
     filenames: HashMap<Arc<str>, (Entity<TextInput>, Subscription)>,
     sharing: Option<(Entity<ResourceShareDialog>, Subscription)>,
@@ -173,6 +175,7 @@ impl AutomationsView {
             connections: None,
             opening: false,
             targets: HashMap::new(),
+            notion_turn: Arc::default(),
             notion_queries: HashMap::new(),
             filenames: HashMap::new(),
             sharing: None,
@@ -803,11 +806,19 @@ impl AutomationsView {
         }
         self.targets.insert(kind.clone(), Load::Loading);
         let request = kind.clone();
-        let reply = self
-            .runtime
-            .submit(move |_| async move { client.targets(request).await });
+        let work = move |_| async move { client.targets(request).await };
+        let reply = if matches!(kind, TargetList::Notion(..)) {
+            let (runtime, turn) = (self.runtime.clone(), self.notion_turn.clone());
+            Either::Left(async move {
+                let _turn = turn.lock().await;
+                runtime.abandonable_service(work)?.receive().await
+            })
+        } else {
+            let reply = self.runtime.submit(work);
+            Either::Right(async move { reply?.receive().await })
+        };
         cx.spawn(async move |this, cx| {
-            let result = async { reply?.receive().await }.await;
+            let result = reply.await;
             let _ = this.update(cx, |this, cx| {
                 this.targets.insert(
                     kind,
