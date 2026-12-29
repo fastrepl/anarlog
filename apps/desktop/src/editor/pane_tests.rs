@@ -5738,6 +5738,39 @@ fn a_note_too_large_to_follow_says_its_updates_stopped(cx: &mut TestAppContext) 
     assert_eq!(texts(&editor, cx), ["First"]);
 }
 
+#[gpui::test]
+fn text_that_never_loads_keeps_its_stored_values_out_of_the_log(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![]);
+    let log = fixture.directory.path().join("app.log");
+    let _subscriber = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::DEBUG)
+            .with_writer(Arc::new(std::fs::File::create(&log).unwrap()))
+            .finish(),
+    );
+    let mut document = fixture
+        .editor
+        .read_with(cx, |editor, _| editor.init.document.clone());
+    document.body_format = "synthetic stored value".into();
+    let context = LaneContext {
+        runtime: fixture._runtime.clone(),
+    };
+    let editor = cx.update(|window, cx| {
+        let init = EditorInit {
+            session_id: document.session_id.clone(),
+            document,
+            return_focus: cx.focus_handle(),
+        };
+        cx.new(|cx| EditorPane::new(context, init, window, cx))
+    });
+    settle(cx, |cx| {
+        editor.read_with(cx, |editor, _| editor.load_failed())
+    });
+    let log = std::fs::read_to_string(log).unwrap();
+    assert!(log.contains("note text could not be loaded"), "{log}");
+    assert!(!log.contains("synthetic stored value"), "{log}");
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn note_menu_labels_are_not_cut_off_above_or_below() {

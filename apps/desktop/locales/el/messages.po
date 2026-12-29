@@ -6574,6 +6574,26 @@ msgstr "Η σημείωση φορτώνεται ακόμη."
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Δεν ήταν δυνατή η φόρτωση των πιο πρόσφατων στοιχείων της σημείωσης. Ανοίξτε ξανά αυτή τη σημείωση για να δοκιμάσετε πάλι."
 
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "Αυτό το κείμενο είναι πολύ μεγάλο για να ανοίξει."
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Παραμένει αποθηκευμένο, αλλά δεν είναι δυνατή η εμφάνιση ή η επεξεργασία του εδώ. Αν το εισαγάγατε από αρχείο, κρατήστε αυτό το αρχείο."
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "Δεν ήταν δυνατό το άνοιγμα αυτού του κειμένου."
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Η προσπάθεια ανοίγματος δεν άλλαξε όσα είναι αποθηκευμένα, αλλά δεν είναι δυνατή η εμφάνιση ή η επεξεργασία του κειμένου εδώ. Αν το εισαγάγατε από αρχείο, κρατήστε αυτό το αρχείο."
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "Ορισμένα στοιχεία αυτής της σημείωσης δεν μπορούν να εμφανιστούν."
+
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."
 msgstr "Δεν ήταν δυνατή η ανανέωση της λίστας σημειώσεων. Ενδέχεται να μην είναι ενημερωμένη."

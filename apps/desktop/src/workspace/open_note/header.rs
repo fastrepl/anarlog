@@ -23,10 +23,13 @@ impl NoteView {
         move |block, window, cx| {
             note.update(cx, |this, cx| {
                 let colors = theme(window);
+                let unopened = this.shows_unopened_text(cx);
                 let header = this
-                    .body_header(!summary, colors, cx)
+                    .body_header(!summary || unopened, colors, cx)
                     .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation());
-                if summary {
+                if unopened {
+                    div().child(header).child(block)
+                } else if summary {
                     div().child(block).child(header)
                 } else {
                     div()

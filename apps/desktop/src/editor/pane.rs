@@ -55,6 +55,10 @@ use crate::{
     workspace::resource_list::{MenuItem, drawn_menu, native_context_menu},
 };
 
+const TOO_LARGE_TITLE: &str = "This text is too large to open.";
+const TOO_LARGE_DETAIL: &str = "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file.";
+const NOT_LOADED_TITLE: &str = "This text couldn't be opened.";
+const NOT_LOADED_DETAIL: &str = "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file.";
 const REMOTELY_DELETED_MESSAGE: &str =
     "This document was removed remotely; local content retained.";
 const EXTERNAL_AVAILABLE_MESSAGE: &str = "A remote revision is available. Your draft and composition are retained; resolve before saving.";
@@ -196,7 +200,9 @@ pub(super) enum DocumentLifecycle {
         pending_watch: Option<PendingWatchUpdate>,
         watch_error: Option<String>,
     },
-    LoadFailed,
+    LoadFailed {
+        too_large: bool,
+    },
     Loaded(SyncState),
 }
 
@@ -204,7 +210,7 @@ impl DocumentLifecycle {
     fn advance(&mut self, next: DocumentLifecycle) -> DocumentLifecycle {
         use {DocumentLifecycle::*, SyncState::*};
         let allowed = match (&*self, &next) {
-            (Loading { .. }, LoadFailed | Loaded(Clean | RemotelyDeleted { .. })) => true,
+            (Loading { .. }, LoadFailed { .. } | Loaded(Clean | RemotelyDeleted { .. })) => true,
             (Loaded(from), Loaded(ExternalUpdateDeferred(_))) => {
                 !matches!(from, RemotelyDeleted { .. })
             }
@@ -939,8 +945,12 @@ impl EditorPane {
                         }
                     }
                     Err(error) => {
-                        this.lifecycle.advance(DocumentLifecycle::LoadFailed);
-                        this.message = error;
+                        let too_large = error == super::document::TOO_LARGE;
+                        tracing::debug!(too_large, "note text could not be loaded");
+                        this.lifecycle
+                            .advance(DocumentLifecycle::LoadFailed { too_large });
+                        this.list_count = 1;
+                        this.reset_list(cx);
                     }
                 }
                 cx.notify();
@@ -2254,7 +2264,8 @@ impl EditorPane {
                         self.warn_watch_stopped(&error);
                     }
                 }
-                DocumentLifecycle::Loaded(
+                DocumentLifecycle::LoadFailed { .. }
+                | DocumentLifecycle::Loaded(
                     SyncState::RemotelyDeleted { .. }
                     | SyncState::SaveError { .. }
                     | SyncState::SaveConflict {
@@ -2314,7 +2325,7 @@ impl EditorPane {
                 });
                 *watch_error = None;
             }
-            DocumentLifecycle::LoadFailed => {}
+            DocumentLifecycle::LoadFailed { too_large } => *too_large = false,
             DocumentLifecycle::Loaded(sync) => {
                 let existing = match sync {
                     SyncState::RemotelyDeleted { observed_seq, .. } => *observed_seq,
@@ -3084,7 +3095,47 @@ impl EditorPane {
     }
 
     pub(crate) fn load_failed(&self) -> bool {
-        matches!(self.lifecycle, DocumentLifecycle::LoadFailed)
+        matches!(self.lifecycle, DocumentLifecycle::LoadFailed { .. })
+    }
+
+    fn load_failed_reason(&self, too_large: bool, window: &Window, cx: &App) -> gpui::AnyElement {
+        let colors = theme(window);
+        let (title, detail) = if too_large {
+            (TOO_LARGE_TITLE, TOO_LARGE_DETAIL)
+        } else {
+            (NOT_LOADED_TITLE, NOT_LOADED_DETAIL)
+        };
+        let title = crate::i18n::t_resolved(title, cx);
+        let detail = crate::i18n::t_resolved(detail, cx);
+        div()
+            .id("editor-load-failed")
+            .a11y_group(gpui::Role::Region, title.text)
+            .a11y_language(title.locale)
+            .track_focus(&self.focus)
+            .font_family(crate::ui::theme::system_font(cx))
+            .child(
+                div()
+                    .id("editor-load-failed-reason")
+                    .a11y_status_language(
+                        format!("{} {}", title.text, detail.text),
+                        false,
+                        detail.locale,
+                    )
+                    .px_3()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .text_sm()
+                    .line_height(px(20.))
+                    .child(
+                        div()
+                            .font_weight(crate::ui::theme::MEDIUM)
+                            .text_color(colors.foreground)
+                            .child(title.text),
+                    )
+                    .child(div().text_color(colors.muted_foreground).child(detail.text)),
+            )
+            .into_any_element()
     }
 
     pub(crate) fn never_loaded(&self) -> bool {
@@ -5654,7 +5705,7 @@ impl EditorPane {
                 }
                 return;
             }
-            DocumentLifecycle::LoadFailed => return,
+            DocumentLifecycle::LoadFailed { .. } => return,
             DocumentLifecycle::Loaded(SyncState::RemotelyDeleted {
                 dirty,
                 observed_seq: del_seq,
@@ -5872,7 +5923,7 @@ impl EditorPane {
                 if matches!(
                     this.lifecycle,
                     DocumentLifecycle::Loading { .. }
-                        | DocumentLifecycle::LoadFailed
+                        | DocumentLifecycle::LoadFailed { .. }
                         | DocumentLifecycle::Loaded(
                             SyncState::RemotelyDeleted { .. } | SyncState::SaveConflict { .. }
                         )
@@ -6016,6 +6067,9 @@ impl EditorPane {
                 .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                 .child(footer.clone())
                 .into_any_element();
+        }
+        if let DocumentLifecycle::LoadFailed { too_large } = self.lifecycle {
+            return self.load_failed_reason(too_large, window, cx);
         }
         let Some((node, start, style, selection)) = self.model.as_ref().and_then(|model| {
             let (node, start, style) = surface::block_layout(&model.document, index)?;
@@ -6707,6 +6761,32 @@ impl Render for EditorPane {
                 cx,
             );
         });
+        if self.load_failed() {
+            let entity = cx.entity();
+            let full_width = self.full_width;
+            return div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .bg(theme(window).card)
+                .child(
+                    list(self.list.clone(), move |index, window, cx| {
+                        let block =
+                            entity.update(cx, |this, cx| this.render_block(index, window, cx));
+                        let block = match entity.read(cx).first_block.clone() {
+                            Some(render) if index == 0 => render(block, window, cx),
+                            _ => block,
+                        };
+                        crate::chat::note_width(block, full_width)
+                    })
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .pt_2()
+                    .pb(self.bottom_inset),
+                )
+                .into_any_element();
+        }
         let caret = self.model.as_ref().and_then(|model| {
             self.layouts
                 .values()
@@ -7721,6 +7801,7 @@ impl Render for EditorPane {
                 .top_0()
                 .left_0(),
             )
+            .into_any_element()
     }
 }
 
