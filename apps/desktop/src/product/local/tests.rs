@@ -2651,6 +2651,208 @@ fn exports_show_attached_file_names_literally_without_their_location() {
 }
 
 #[test]
+fn exports_show_mentions_by_their_saved_label_only() {
+    fn plain(node: &Value) -> String {
+        let own = node["text"].as_str().unwrap_or_default().to_owned();
+        let children = node["content"].as_array().into_iter().flatten();
+        own + &children.map(plain).collect::<String>()
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let mention = |label: Value, marks: &[&str]| {
+        let marks: Vec<_> = marks.iter().map(|mark| json!({"type":mark})).collect();
+        json!({"type":"mention-@","marks":marks,"attrs":{
+            "id":"private-id", "type":"human", "label":label, "email":"private@example.com"
+        }})
+    };
+    let text = |text: &str| json!({"type":"text","text":text});
+    let paragraph = |nodes: &[Value]| json!({"type":"paragraph","content":nodes});
+    let mut blocks = Vec::new();
+    let mut shown = Vec::new();
+    for label in [
+        "Maya Chen",
+        "@Sam",
+        "R&D [Core](x) *Labs* _v2_ <b> `a` ~~b~~ \\ #1",
+        "1. Plan",
+        "# Plan",
+        "- Plan",
+        " # Goals",
+        "     2) Goals",
+        "预算 😀",
+    ] {
+        let mut editor = crate::editor::model::EditorModel::new(
+            crate::editor::document::Document::parse(
+                r#"{"type":"doc","content":[{"type":"paragraph"}]}"#.into(),
+            )
+            .unwrap(),
+        );
+        editor.replace(1..1, " about it").unwrap();
+        editor.select(crate::editor::model::Selection::caret(1));
+        let attrs = mention(json!(label), &[])["attrs"]
+            .as_object()
+            .unwrap()
+            .clone();
+        editor.insert_inline_atom("mention-@", attrs).unwrap();
+        let saved: Value =
+            serde_json::from_str(&editor.document.serialize_for_save().unwrap()).unwrap();
+        blocks.push(saved["content"][0].clone());
+        shown.push(format!("{label} about it"));
+    }
+    for label in ["  Ada  ", "   ", "", "a*b_c"] {
+        for marks in [&[][..], &["bold"], &["code"]] {
+            for (before, after) in [("Ask ", " done"), ("x", "y")] {
+                blocks.push(paragraph(&[
+                    text(before),
+                    mention(json!(label), marks),
+                    text(after),
+                ]));
+                shown.push(format!("{before}{label}{after}"));
+            }
+        }
+    }
+    blocks.push(paragraph(&[
+        text("last"),
+        mention(json!(" Maya"), &[]),
+        text(" "),
+    ]));
+    shown.push("last Maya".into());
+    let body = |blocks: &[Value]| json!(json!({"type":"doc","content":blocks}).to_string());
+
+    let mut meeting = data::parse("md", "Mentions", "").unwrap().remove(0);
+    meeting.documents[0]["body_format"] = json!("prosemirror_json");
+    meeting.documents[0]["body"] = body(&blocks);
+    let mut summary = meeting.documents[0].clone();
+    summary["id"] = json!("summary");
+    summary["kind"] = json!("summary");
+    meeting.documents.push(summary);
+    let stored = meeting.documents.clone();
+    let options = |format, memo| ExportOptions {
+        format,
+        memo,
+        ..Default::default()
+    };
+
+    for format in [Format::Text, Format::Markdown, Format::Org, Format::Pdf] {
+        let path = root.path().join(format!("mentions.{}", format.extension()));
+        export::export(&meeting, &options(format, true), &path).unwrap();
+        if matches!(format, Format::Text | Format::Org) {
+            let output = fs::read_to_string(&path).unwrap();
+            assert!(!output.contains("private"), "{output}");
+            let output = if format == Format::Org {
+                assert!(output.contains("Ask   *Ada*   done"), "{output}");
+                assert!(output.contains("Ask   ~Ada~   done"), "{output}");
+                output
+                    .replace("*Ada*", "Ada")
+                    .replace("~Ada~", "Ada")
+                    .replace("*a*b_c*", "a*b_c")
+                    .replace("~a*b_c~", "a*b_c")
+            } else {
+                output
+            };
+            let lines: Vec<_> = output.lines().filter(|line| !line.is_empty()).collect();
+            let memo = lines.iter().position(|line| *line == shown[0]).unwrap();
+            assert_eq!(lines[memo..][..shown.len()], shown, "{format:?}");
+            assert_eq!(lines[lines.len() - shown.len()..], shown, "{format:?}");
+        } else {
+            let input = export::content(&meeting, &options(format, true), &mut Vec::new()).unwrap();
+            for output in [input.memo_md.unwrap(), input.enhanced_md] {
+                assert!(!output.contains("private"), "{output}");
+                let rendered = anlg_tiptap::md_to_tiptap_json(&output).unwrap();
+                let lines: Vec<_> = rendered["content"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|block| plain(block).replace('\u{a0}', " "))
+                    .collect();
+                assert_eq!(lines, shown, "{format:?}: {output}");
+            }
+        }
+    }
+    assert_eq!(meeting.documents, stored);
+
+    for unsupported in [
+        mention(Value::Null, &[]),
+        json!({"type":"mention-#","attrs":{"label":"Tag"}}),
+    ] {
+        meeting.documents[0]["body"] = body(&[paragraph(&[unsupported])]);
+        let path = root.path().join("unsupported.md");
+        assert!(export::export(&meeting, &options(Format::Markdown, true), &path).is_err());
+        assert!(!path.exists());
+        export::export(&meeting, &options(Format::Markdown, false), &path).unwrap();
+        assert!(fs::read_to_string(&path).unwrap().contains("Maya Chen"));
+        fs::remove_file(path).unwrap();
+    }
+}
+
+#[test]
+fn exports_keep_a_link_after_a_mention_ending_in_an_exclamation_mark() {
+    use crate::editor::{
+        document::Document,
+        model::{EditorModel, Selection},
+    };
+
+    let root = tempfile::tempdir().unwrap();
+    let href = "https://example.invalid/a";
+    for (label, gap) in [("Kickoff!", ""), ("Kickoff!", " "), (" Kickoff! ", "")] {
+        let mut editor = EditorModel::new(
+            Document::parse(r#"{"type":"doc","content":[{"type":"paragraph"}]}"#.into()).unwrap(),
+        );
+        editor.replace(1..1, &format!("See {gap}site now")).unwrap();
+        let start = 5 + gap.len();
+        editor.select(Selection {
+            anchor: start,
+            head: start + 4,
+        });
+        editor.set_link(href).unwrap();
+        editor.select(Selection::caret(5));
+        let attrs = json!({"id":"private-id", "type":"organization", "label":label});
+        editor
+            .insert_inline_atom("mention-@", attrs.as_object().unwrap().clone())
+            .unwrap();
+        let mut meeting = data::parse("md", "Links", "").unwrap().remove(0);
+        meeting.documents[0]["body_format"] = json!("prosemirror_json");
+        meeting.documents[0]["body"] =
+            json!(editor.document.serialize_for_save().unwrap().as_ref());
+
+        for format in [Format::Text, Format::Markdown, Format::Org, Format::Pdf] {
+            let options = ExportOptions {
+                format,
+                memo: true,
+                ..Default::default()
+            };
+            let path = root.path().join(format!("link.{}", format.extension()));
+            export::export(&meeting, &options, &path).unwrap();
+            let linked = match format {
+                Format::Text => format!("site ({href})"),
+                Format::Org => format!("[[{href}][site]]"),
+                _ => {
+                    let input = export::content(&meeting, &options, &mut Vec::new()).unwrap();
+                    let output = input.memo_md.unwrap();
+                    let rendered = anlg_tiptap::md_to_tiptap_json(&output).unwrap();
+                    let nodes = rendered["content"][0]["content"].as_array().unwrap();
+                    let shown: String = nodes
+                        .iter()
+                        .map(|node| node["text"].as_str().unwrap_or("not text"))
+                        .collect();
+                    assert_eq!(
+                        shown.replace('\u{a0}', " "),
+                        format!("See {label}{gap}site now"),
+                        "{format:?}: {output}"
+                    );
+                    let site = nodes.iter().find(|node| node["text"] == "site").unwrap();
+                    assert_eq!(site["marks"][0]["type"], "link", "{format:?}: {output}");
+                    assert_eq!(site["marks"][0]["attrs"]["href"], href);
+                    continue;
+                }
+            };
+            let output = fs::read_to_string(path).unwrap();
+            let line = format!("See {label}{gap}{linked} now");
+            assert!(output.lines().any(|shown| shown == line), "{output}");
+        }
+    }
+}
+
+#[test]
 fn storage_move_checks_containment_tampering_and_rolls_back_pointer() {
     let root = tempfile::tempdir().unwrap();
     let source = root.path().join("source");
