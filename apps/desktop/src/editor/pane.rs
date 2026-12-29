@@ -55,6 +55,10 @@ use crate::{
     workspace::resource_list::{MenuItem, native_context_menu},
 };
 
+const TOO_LARGE_TITLE: &str = "This text is too large to open.";
+const TOO_LARGE_DETAIL: &str = "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file.";
+const NOT_LOADED_TITLE: &str = "This text couldn't be opened.";
+const NOT_LOADED_DETAIL: &str = "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file.";
 const REMOTELY_DELETED_MESSAGE: &str =
     "This document was removed remotely; local content retained.";
 const EXTERNAL_AVAILABLE_MESSAGE: &str = "A remote revision is available. Your draft and composition are retained; resolve before saving.";
@@ -196,7 +200,9 @@ pub(super) enum DocumentLifecycle {
         pending_watch: Option<PendingWatchUpdate>,
         watch_error: Option<String>,
     },
-    LoadFailed,
+    LoadFailed {
+        too_large: bool,
+    },
     Loaded(SyncState),
 }
 
@@ -204,7 +210,7 @@ impl DocumentLifecycle {
     fn advance(&mut self, next: DocumentLifecycle) -> DocumentLifecycle {
         use {DocumentLifecycle::*, SyncState::*};
         let allowed = match (&*self, &next) {
-            (Loading { .. }, LoadFailed | Loaded(Clean | RemotelyDeleted { .. })) => true,
+            (Loading { .. }, LoadFailed { .. } | Loaded(Clean | RemotelyDeleted { .. })) => true,
             (Loaded(from), Loaded(ExternalUpdateDeferred(_))) => {
                 !matches!(from, RemotelyDeleted { .. })
             }
@@ -243,6 +249,7 @@ struct DropImportContext {
 
 type FirstBlock = Rc<dyn Fn(gpui::AnyElement, &mut Window, &mut App) -> gpui::AnyElement>;
 
+#[derive(Clone)]
 struct SaveWarning {
     shown: String,
     spoken: SharedString,
@@ -266,11 +273,13 @@ pub struct EditorPane {
     first_store: FirstStore,
     pub(super) message: String,
     save_warning: Option<SaveWarning>,
+    unsaved_warning: Option<SaveWarning>,
     save_warnings: u64,
     announce_retry: bool,
     pub(crate) newest_conflict: u64,
     pub(super) list: ListState,
     list_count: usize,
+    edited_root: Option<super::document::NodeRef>,
     pub(super) projection: HashMap<u64, Arc<ProjectedBlock>>,
     pub(super) projecting: HashSet<u64>,
     pub(super) layouts: HashMap<u64, VisibleLayout>,
@@ -578,11 +587,13 @@ impl EditorPane {
             first_store: FirstStore::Settled,
             message: String::new(),
             save_warning: None,
+            unsaved_warning: None,
             save_warnings: 0,
             announce_retry: false,
             newest_conflict: 0,
             list,
             list_count,
+            edited_root: None,
             projection: HashMap::new(),
             projecting: HashSet::new(),
             layouts: HashMap::new(),
@@ -924,8 +935,12 @@ impl EditorPane {
                         }
                     }
                     Err(error) => {
-                        this.lifecycle.advance(DocumentLifecycle::LoadFailed);
-                        this.message = error;
+                        let too_large = error == super::document::TOO_LARGE;
+                        tracing::debug!(too_large, "note text could not be loaded");
+                        this.lifecycle
+                            .advance(DocumentLifecycle::LoadFailed { too_large });
+                        this.list_count = 1;
+                        this.reset_list(cx);
                     }
                 }
                 cx.notify();
@@ -970,11 +985,13 @@ impl EditorPane {
             first_store,
             message: String::new(),
             save_warning: None,
+            unsaved_warning: None,
             save_warnings: 0,
             announce_retry: false,
             newest_conflict: 0,
             list: ListState::new(0, ListAlignment::Top, px(400.)),
             list_count: 0,
+            edited_root: None,
             projection: HashMap::new(),
             projecting: HashSet::new(),
             layouts: HashMap::new(),
@@ -1779,11 +1796,7 @@ impl EditorPane {
                     )]),
                 )
             });
-        let index = surface::block_index(&model.document, resize.start);
         self.edited(before, result, cx);
-        if let Some(index) = index.filter(|index| *index < self.list_count) {
-            self.splice_list_block(index, cx);
-        }
     }
 
     pub fn find(&mut self, query: &str, options: FindOptions, cx: &mut Context<Self>) {
@@ -1831,10 +1844,6 @@ impl EditorPane {
         } else {
             vec![current.clone()]
         };
-        let blocks: std::collections::BTreeSet<_> = ranges
-            .iter()
-            .filter_map(|range| surface::block_index(&model.document, range.start))
-            .collect();
         let before = model.revision;
         let result = model.transaction(|model| {
             ranges
@@ -1843,11 +1852,6 @@ impl EditorPane {
                 .try_for_each(|range| model.replace(range.clone(), replacement))
         });
         self.edited(before, result, cx);
-        for index in blocks {
-            if index < self.list_count {
-                self.splice_list_block(index, cx);
-            }
-        }
         self.refresh_find();
         let resume = current.start + replacement.encode_utf16().count();
         if let Some(find) = &mut self.find {
@@ -1947,7 +1951,7 @@ impl EditorPane {
         )
     }
 
-    pub(super) fn is_remotely_deleted(&self) -> bool {
+    pub(crate) fn is_remotely_deleted(&self) -> bool {
         matches!(
             self.lifecycle,
             DocumentLifecycle::Loading {
@@ -2109,9 +2113,22 @@ impl EditorPane {
         }
         match result {
             Ok(DocumentWatchEvent::Present(snapshot)) => {
-                if self.first_store == FirstStore::Missing {
-                    self.first_store = FirstStore::Seen;
-                    self.resend_first_draft(cx);
+                let resend = match self.first_store {
+                    FirstStore::Missing => {
+                        self.first_store = FirstStore::Seen;
+                        true
+                    }
+                    FirstStore::Seen => matches!(
+                        self.lifecycle,
+                        DocumentLifecycle::Loaded(SyncState::SaveConflict {
+                            remote: ConflictRemote::Loading | ConflictRemote::LoadFailed,
+                            ..
+                        })
+                    ),
+                    FirstStore::Settled => false,
+                };
+                if resend {
+                    self.resend_first_draft(&snapshot, cx);
                 }
                 self.apply_external_revision(snapshot, window, cx)
             }
@@ -2131,7 +2148,8 @@ impl EditorPane {
                         self.warn_watch_stopped(&error);
                     }
                 }
-                DocumentLifecycle::Loaded(
+                DocumentLifecycle::LoadFailed { .. }
+                | DocumentLifecycle::Loaded(
                     SyncState::RemotelyDeleted { .. }
                     | SyncState::SaveError { .. }
                     | SyncState::SaveConflict {
@@ -2146,21 +2164,25 @@ impl EditorPane {
         }
     }
 
-    fn resend_first_draft(&mut self, cx: &mut Context<Self>) -> bool {
-        match self.lifecycle {
-            DocumentLifecycle::Loaded(SyncState::SaveError { .. }) => {}
+    fn resend_first_draft(&mut self, stored: &DocumentSnapshot, cx: &mut Context<Self>) -> bool {
+        let settled = match self.lifecycle {
+            DocumentLifecycle::Loaded(SyncState::SaveError { .. }) => self.has_failed_save(),
             DocumentLifecycle::Loaded(SyncState::SaveConflict { .. })
-                if self
-                    .journal
-                    .as_ref()
-                    .is_some_and(SaveJournal::reopen_conflict_for_retry) =>
+                if stored.same_revision_content(&self.init.document)
+                    && self
+                        .journal
+                        .as_ref()
+                        .is_some_and(SaveJournal::reopen_conflict_for_retry) =>
             {
                 self.next_external_generation();
                 self.enter(SyncState::SaveError { external: None });
+                true
             }
             _ => return false,
+        };
+        if settled {
+            self.first_store = FirstStore::Settled;
         }
-        self.first_store = FirstStore::Settled;
         self.retry_save(cx);
         true
     }
@@ -2191,7 +2213,7 @@ impl EditorPane {
                 });
                 *watch_error = None;
             }
-            DocumentLifecycle::LoadFailed => {}
+            DocumentLifecycle::LoadFailed { too_large } => *too_large = false,
             DocumentLifecycle::Loaded(sync) => {
                 let existing = match sync {
                     SyncState::RemotelyDeleted { observed_seq, .. } => *observed_seq,
@@ -2961,7 +2983,51 @@ impl EditorPane {
     }
 
     pub(crate) fn load_failed(&self) -> bool {
-        matches!(self.lifecycle, DocumentLifecycle::LoadFailed)
+        matches!(self.lifecycle, DocumentLifecycle::LoadFailed { .. })
+    }
+
+    fn load_failed_reason(&self, too_large: bool, window: &Window, cx: &App) -> gpui::AnyElement {
+        let colors = theme(window);
+        let (title, detail) = if too_large {
+            (TOO_LARGE_TITLE, TOO_LARGE_DETAIL)
+        } else {
+            (NOT_LOADED_TITLE, NOT_LOADED_DETAIL)
+        };
+        let title = crate::i18n::t_resolved(title, cx);
+        let detail = crate::i18n::t_resolved(detail, cx);
+        div()
+            .id("editor-load-failed")
+            .a11y_group(gpui::Role::Region, title.text)
+            .a11y_language(title.locale)
+            .track_focus(&self.focus)
+            .font_family(crate::ui::theme::system_font(cx))
+            .child(
+                div()
+                    .id("editor-load-failed-reason")
+                    .a11y_status_language(
+                        format!("{} {}", title.text, detail.text),
+                        false,
+                        detail.locale,
+                    )
+                    .px_3()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .text_sm()
+                    .line_height(px(20.))
+                    .child(
+                        div()
+                            .font_weight(crate::ui::theme::MEDIUM)
+                            .text_color(colors.foreground)
+                            .child(title.text),
+                    )
+                    .child(div().text_color(colors.muted_foreground).child(detail.text)),
+            )
+            .into_any_element()
+    }
+
+    pub(crate) fn never_loaded(&self) -> bool {
+        self.load_failed() && self.model.is_none()
     }
 
     fn publish_pending_composition(&mut self, cx: &mut Context<Self>) {
@@ -3071,6 +3137,11 @@ impl EditorPane {
         cx.notify();
     }
 
+    fn press_retry_save(&mut self, cx: &mut Context<Self>) {
+        self.announce_retry = true;
+        self.retry_save(cx);
+    }
+
     pub(super) fn record_share_source_edit(&self, cx: &mut Context<Self>) {
         if self.tracks_share_revisions {
             EditorRevisions::record_summary_edit(&self.init.session_id, cx);
@@ -3084,7 +3155,10 @@ impl EditorPane {
                 self.message = error;
             }
         } else if !self.is_remotely_deleted() && !self.is_watch_stopped_message() {
-            self.message.clear();
+            match self.unsaved_warning.clone() {
+                Some(warning) => self.show_warning(warning),
+                None => self.message.clear(),
+            }
         }
         let Some(model) = &mut self.model else {
             return;
@@ -3146,16 +3220,21 @@ impl EditorPane {
             }
             let count = model.document.root.children.render_blocks();
             let caret_block = surface::block_index(&model.document, model.selection.head);
+            let root = model.document.root.clone();
+            let changed = self
+                .edited_root
+                .as_ref()
+                .map_or(0..count, |old| surface::changed_blocks(old, &root));
+            self.edited_root = Some(root);
             if count != self.list_count {
                 self.list_count = count;
                 self.reset_list(cx);
             } else {
-                if !model.selection.range().is_empty() {
-                    self.list.remeasure();
-                }
                 if let Some(index) = caret_block {
                     self.splice_list_block(index, cx);
                 }
+                self.list
+                    .remeasure_items(changed.start..(changed.end + 1).min(count));
             }
             self.reveal_caret();
         }
@@ -4589,7 +4668,7 @@ impl EditorPane {
         let aspect_ratio = natural.map(|size| size.width.0 as f32 / size.height.0 as f32);
         let a11y_label = image_accessible_label(node);
         let drag_label: SharedString = a11y_label.clone().into();
-        let inset = if place == RowPlace::Cell { 0. } else { 12. };
+        let inset = place.inset();
         let indent = style.indent() as f32;
         let entity = cx.entity();
         let container_entity = entity.clone();
@@ -5099,9 +5178,9 @@ impl EditorPane {
                     return;
                 }
                 match result {
-                    Ok(DocumentWatchEvent::Present(_))
+                    Ok(DocumentWatchEvent::Present(snapshot))
                         if this.first_store != FirstStore::Settled
-                            && this.resend_first_draft(cx) => {}
+                            && this.resend_first_draft(&snapshot, cx) => {}
                     Ok(DocumentWatchEvent::Present(snapshot)) => {
                         this.enter(SyncState::SaveConflict {
                             generation,
@@ -5282,6 +5361,15 @@ impl EditorPane {
 
     fn enter(&mut self, next: SyncState) {
         let conflicts = matches!(next, SyncState::SaveConflict { .. });
+        if matches!(
+            next,
+            SyncState::SaveConflict {
+                remote: ConflictRemote::Ready(_),
+                ..
+            }
+        ) {
+            self.first_store = FirstStore::Settled;
+        }
         let previous = self.lifecycle.advance(DocumentLifecycle::Loaded(next));
         if conflicts
             && !matches!(
@@ -5290,6 +5378,13 @@ impl EditorPane {
             )
         {
             self.newest_conflict = SAVE_CONFLICTS.fetch_add(1, Ordering::Relaxed);
+        }
+        if !matches!(
+            self.lifecycle,
+            DocumentLifecycle::Loaded(SyncState::SaveError { .. })
+        ) && let Some(warning) = self.unsaved_warning.take()
+        {
+            self.clear_banner(&warning.shown);
         }
         let retired = match (previous, &self.lifecycle) {
             (
@@ -5341,12 +5436,14 @@ impl EditorPane {
         let (message, locale) = crate::i18n::unsaved_text_error(error, cx);
         let retried = std::mem::take(&mut self.announce_retry);
         let announce = retried || self.first_store != FirstStore::Missing;
-        self.show_warning(SaveWarning {
+        let warning = SaveWarning {
             spoken: message.clone().into(),
             shown: message,
             locale,
             announce,
-        });
+        };
+        self.unsaved_warning = Some(warning.clone());
+        self.show_warning(warning);
     }
 
     fn clear_banner(&mut self, banner: &str) {
@@ -5524,7 +5621,7 @@ impl EditorPane {
                 }
                 return;
             }
-            DocumentLifecycle::LoadFailed => return,
+            DocumentLifecycle::LoadFailed { .. } => return,
             DocumentLifecycle::Loaded(SyncState::RemotelyDeleted {
                 dirty,
                 observed_seq: del_seq,
@@ -5742,7 +5839,7 @@ impl EditorPane {
                 if matches!(
                     this.lifecycle,
                     DocumentLifecycle::Loading { .. }
-                        | DocumentLifecycle::LoadFailed
+                        | DocumentLifecycle::LoadFailed { .. }
                         | DocumentLifecycle::Loaded(
                             SyncState::RemotelyDeleted { .. } | SyncState::SaveConflict { .. }
                         )
@@ -5873,6 +5970,23 @@ impl EditorPane {
         self.projection.insert(id, projected);
     }
 
+    fn block_layout(
+        &self,
+        model: &EditorModel,
+        index: usize,
+    ) -> Option<(super::document::NodeRef, usize, BlockStyle)> {
+        let (node, start, mut style) = surface::block_layout(&model.document, index)?;
+        if index == 1
+            && self.title.is_some()
+            && model.document.root.children.get(0).is_some_and(|first| {
+                first.kind() == "heading" && surface::heading_level(first) == 1
+            })
+        {
+            style.space = 0;
+        }
+        Some((node, start, style))
+    }
+
     fn render_block(
         &mut self,
         index: usize,
@@ -5884,8 +5998,11 @@ impl EditorPane {
         {
             return footer.clone().into_any_element();
         }
+        if let DocumentLifecycle::LoadFailed { too_large } = self.lifecycle {
+            return self.load_failed_reason(too_large, window, cx);
+        }
         let Some((node, start, style, selection)) = self.model.as_ref().and_then(|model| {
-            let (node, start, style) = surface::block_layout(&model.document, index)?;
+            let (node, start, style) = self.block_layout(model, index)?;
             Some((node, start, style, model.selection))
         }) else {
             return div().into_any_element();
@@ -5930,7 +6047,7 @@ impl EditorPane {
                         let still_matches = this
                             .model
                             .as_ref()
-                            .and_then(|model| surface::block_layout(&model.document, index))
+                            .and_then(|model| this.block_layout(model, index))
                             .is_some_and(|(current_node, _, current_style)| {
                                 current_node.id == id
                                     && Arc::ptr_eq(&current_node, &expected_source)
@@ -5987,14 +6104,13 @@ impl EditorPane {
                     .map(|cell| cell.row + cell.rowspan as i16 - 1)
                     .max()
                     .unwrap_or(0);
-                div()
+                let table = div()
                     .id(("editor-table", table_id))
                     .role(gpui::Role::Table)
                     .aria_column_count(usize::from(grid.columns))
                     .grid()
                     .grid_cols(grid.columns)
                     .w_full()
-                    .my_4()
                     .overflow_hidden()
                     .rounded(crate::ui::theme::radius::LG)
                     .border_1()
@@ -6019,8 +6135,8 @@ impl EditorPane {
                             .when(!last_col, |view| view.border_r_1())
                             .when(!last_row, |view| view.border_b_1())
                             .border_color(colors.border)
-                            .py_2()
-                            .px_3()
+                            .py(px(2.))
+                            .px_2()
                             .when(cell.header, |view| {
                                 view.bg(colors.muted)
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -6031,7 +6147,9 @@ impl EditorPane {
                                         &span.node,
                                         start + row.start + span.position,
                                         &row.style,
-                                        RowPlace::Cell,
+                                        RowPlace::Cell {
+                                            header: cell.header,
+                                        },
                                         window,
                                         cx,
                                     )
@@ -6042,7 +6160,9 @@ impl EditorPane {
                                         row.clone(),
                                         start,
                                         current,
-                                        RowPlace::Cell,
+                                        RowPlace::Cell {
+                                            header: cell.header,
+                                        },
                                         placeholder(row),
                                         None,
                                         marked.clone(),
@@ -6051,7 +6171,12 @@ impl EditorPane {
                                     )
                                 }
                             }))
-                    }))
+                    }));
+                div()
+                    .w_full()
+                    .py_4()
+                    .px(px(RowPlace::Body.inset()))
+                    .child(table)
                     .into_any_element()
             }
             Some(block) => div()
@@ -6574,6 +6699,32 @@ impl Render for EditorPane {
                 cx,
             );
         });
+        if self.load_failed() {
+            let entity = cx.entity();
+            let full_width = self.full_width;
+            return div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .bg(theme(window).card)
+                .child(
+                    list(self.list.clone(), move |index, window, cx| {
+                        let block =
+                            entity.update(cx, |this, cx| this.render_block(index, window, cx));
+                        let block = match entity.read(cx).first_block.clone() {
+                            Some(render) if index == 0 => render(block, window, cx),
+                            _ => block,
+                        };
+                        crate::chat::note_width(block, full_width)
+                    })
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .pt_2()
+                    .pb(self.bottom_inset),
+                )
+                .into_any_element();
+        }
         let caret = self.model.as_ref().and_then(|model| {
             self.layouts
                 .values()
@@ -7498,17 +7649,23 @@ impl Render for EditorPane {
             )
             .when(self.shows_retry_save(), |container| {
                 container.child(crate::chat::note_width(
-                    div()
-                        .id("retry-editor-save")
-                        .a11y_button("Unsaved · Retry save")
-                        .text_sm()
-                        .px_2()
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.announce_retry = true;
-                            this.retry_save(cx)
-                        }))
-                        .child("Unsaved · Retry save"),
+                    div().flex().child(
+                        div()
+                            .id("retry-editor-save")
+                            .relative()
+                            .a11y_button("Unsaved · Retry save")
+                            .a11y_run_when_uncovered(cx, |this, _, cx| this.press_retry_save(cx))
+                            .text_sm()
+                            .px_2()
+                            .cursor_pointer()
+                            .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                                window.prevent_default();
+                                cx.stop_propagation();
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| this.press_retry_save(cx)))
+                            .child("Unsaved · Retry save")
+                            .child(crate::application::toasts::keep_clickable_behind_chat()),
+                    ),
                     self.full_width,
                 ))
             })
@@ -7517,9 +7674,14 @@ impl Render for EditorPane {
                     div()
                         .id("merge-editor-remote")
                         .a11y_button("Merge nonoverlapping remote changes")
+                        .a11y_run_when_uncovered(cx, |this, _, cx| this.merge_external(cx))
                         .text_sm()
                         .px_2()
                         .cursor_pointer()
+                        .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        })
                         .on_click(cx.listener(|this, _, _, cx| this.merge_external(cx)))
                         .child("Merge nonoverlapping remote changes"),
                     self.full_width,
@@ -7661,6 +7823,7 @@ impl Render for EditorPane {
                 .top_0()
                 .left_0(),
             )
+            .into_any_element()
     }
 }
 

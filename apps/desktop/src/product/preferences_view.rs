@@ -2,7 +2,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use anlg_camera_watermark_core::{
@@ -12,8 +12,8 @@ use anlg_camera_watermark_core::{
 use desktop_runtime::{CancellationToken, RuntimeHandle, ServiceError};
 use futures::future::{Either, select};
 use gpui::{
-    AnyElement, Context, Entity, EventEmitter, Focusable, KeyDownEvent, Render, SharedString,
-    Subscription, Window, div, prelude::*, px,
+    AnyElement, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, KeyUpEvent,
+    Render, SharedString, Subscription, Window, div, prelude::*, px,
 };
 use serde_json::Value;
 
@@ -25,6 +25,7 @@ use crate::ui::{
 use super::{
     controls,
     settings::{self, Setting, Snapshot},
+    trial::{KEY_REPEAT_DELAY, KEY_REPEAT_GAP},
 };
 use crate::ui::a11y::Accessible;
 
@@ -74,6 +75,16 @@ impl SelectOption {
             locale: label.locale,
         }
     }
+
+    pub(super) fn matches(&self, query: &str) -> bool {
+        format!(
+            "{} {}",
+            self.label,
+            self.detail.as_deref().unwrap_or_default()
+        )
+        .to_lowercase()
+        .contains(query.trim().to_lowercase().as_str())
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,6 +103,10 @@ pub struct PreferencesView {
     confirmed: BTreeMap<String, Setting>,
     pub(super) menu: Option<&'static str>,
     pub(super) menu_search: Entity<TextInput>,
+    pub(super) language_highlight: Option<SharedString>,
+    pub(super) language_scroll: gpui::ScrollHandle,
+    language_opener: Option<FocusHandle>,
+    language_closed_by: Option<(String, Instant, Duration)>,
     pub(super) dictionary_input: Entity<TextInput>,
     pub(super) spoken_input: Entity<TextInput>,
     pub(super) spoken_index: Option<usize>,
@@ -129,7 +144,12 @@ impl PreferencesView {
         cx: &mut Context<Self>,
     ) -> Self {
         let menu_search = cx.new(|cx| TextInput::new(crate::i18n::t("Search...", cx), cx).inline());
-        let subscription = cx.subscribe(&menu_search, |_, _, _: &InputEvent, cx| cx.notify());
+        let subscription = cx.subscribe(&menu_search, |this: &mut Self, _, event, cx| {
+            if matches!(event, InputEvent::Changed) {
+                this.language_highlight = None;
+            }
+            cx.notify();
+        });
         let dictionary_input = cx.new(|cx| {
             TextInput::new(
                 crate::i18n::t("Add names, jargon, or product terms to prefer", cx),
@@ -207,6 +227,10 @@ impl PreferencesView {
             confirmed: BTreeMap::new(),
             menu: None,
             menu_search,
+            language_highlight: None,
+            language_scroll: gpui::ScrollHandle::new(),
+            language_opener: None,
+            language_closed_by: None,
             dictionary_input,
             spoken_input,
             spoken_index: None,
@@ -1201,6 +1225,39 @@ impl PreferencesView {
         }
     }
 
+    pub(super) fn close_languages(
+        &mut self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.menu = None;
+        if let Some(opener) = self.language_opener.take() {
+            opener.focus(window, cx);
+        }
+        self.language_closed_by = Some((
+            key.to_owned(),
+            cx.background_executor().now(),
+            KEY_REPEAT_DELAY,
+        ));
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn still_closing_languages(&mut self, event: &KeyDownEvent, cx: &Context<Self>) -> bool {
+        let now = cx.background_executor().now();
+        if let Some((key, seen, repeats_within)) = &mut self.language_closed_by
+            && *key == event.keystroke.key
+            && (event.is_held || now.duration_since(*seen) < *repeats_within)
+        {
+            *seen = now;
+            *repeats_within = KEY_REPEAT_DELAY;
+            return true;
+        }
+        self.language_closed_by = None;
+        false
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn dropdown_select(
         &self,
@@ -1225,23 +1282,35 @@ impl PreferencesView {
         });
         self.close_disabled_menu(id, enabled, window, cx);
         let open = enabled && self.menu == Some(id);
+        let languages = id == "ai_language";
+        let current = label.clone();
+        let menu_id = SharedString::from(format!("{id}-menu"));
+        let connection =
+            (open && languages).then(|| controls::connection(menu_id.clone(), window, cx));
         let trigger = controls::select_trigger(id, label, placeholder.text, enabled, &colors)
             .aria_label(placeholder.text)
             .aria_expanded(open)
+            .when(connection.is_some(), |view| view.opacity(0.))
             .when(enabled, |view| {
-                let open_menu = move |this: &mut Self, cx: &mut Context<Self>| {
-                    this.menu = Some(id);
-                    if searchable {
-                        let placeholder = crate::i18n::t("Search...", cx);
-                        this.menu_search.update(cx, |search, cx| {
-                            search.set_placeholder(placeholder);
-                            search.set_text(String::new(), cx);
-                        });
-                    }
-                    cx.notify();
-                };
-                view.on_click(cx.listener(move |this, _, _, cx| open_menu(this, cx)))
-                    .a11y_press(cx, move |this, _, cx| open_menu(this, cx))
+                let open_menu =
+                    move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                        if this.menu != Some(id) {
+                            this.language_opener = window.focused(cx);
+                        }
+                        this.menu = Some(id);
+                        this.language_highlight = None;
+                        this.language_scroll = gpui::ScrollHandle::new();
+                        if searchable {
+                            let placeholder = crate::i18n::t("Search...", cx);
+                            this.menu_search.update(cx, |search, cx| {
+                                search.set_placeholder(placeholder);
+                                search.set_text(String::new(), cx);
+                            });
+                        }
+                        cx.notify();
+                    };
+                view.on_click(cx.listener(move |this, _, window, cx| open_menu(this, window, cx)))
+                    .a11y_press(cx, move |this, window, cx| open_menu(this, window, cx))
             });
         let trigger = crate::i18n::locale_scope(
             SharedString::from(format!("locale:{id}-trigger")),
@@ -1249,36 +1318,52 @@ impl PreferencesView {
             trigger,
         );
         let on_select: OnSelect = Rc::new(on_select);
-        let query = self.menu_search.read(cx).buffer.text.to_lowercase();
+        let query = self.menu_search.read(cx).buffer.text.clone();
+        let highlight = self
+            .language_highlight
+            .as_ref()
+            .filter(|_| open && languages);
+        let highlighted_option = options
+            .iter()
+            .find(|option| Some(&option.value) == highlight)
+            .map(|option| (option.label.clone(), option.locale));
         let menu = open.then(|| {
             let visible = options
                 .into_iter()
-                .filter(|option| {
-                    !searchable
-                        || query.trim().is_empty()
-                        || format!(
-                            "{} {}",
-                            option.label,
-                            option.detail.as_deref().unwrap_or_default()
-                        )
-                        .to_lowercase()
-                        .contains(query.trim())
-                })
+                .filter(|option| !searchable || option.matches(&query))
                 .collect::<Vec<_>>();
             let empty = visible.is_empty();
-            controls::menu_panel(&colors)
+            let above = connection.is_some_and(|connection| connection.above);
+            let panel = match connection {
+                Some(connection) => controls::connected_panel(
+                    connection,
+                    current,
+                    placeholder.text,
+                    &colors,
+                    cx.listener(|this, _, _, cx| {
+                        this.menu = None;
+                        cx.stop_propagation();
+                        cx.notify();
+                    }),
+                ),
+                None => controls::menu_panel(&colors).when(searchable, |view| view.w(px(width))),
+            };
+            panel
                 .debug_selector(move || format!("{id}-menu"))
-                .when(searchable, |view| view.w(px(width)))
                 .when(searchable, |view| {
                     view.child(
                         div()
+                            .flex_shrink_0()
                             .h(px(36.))
                             .px_2()
-                            .mb_1()
+                            .when_else(
+                                above,
+                                |view| view.mt_1().border_t_1(),
+                                |view| view.mb_1().border_b_1(),
+                            )
                             .flex()
                             .items_center()
                             .gap_2()
-                            .border_b_1()
                             .border_color(colors.border)
                             .text_sm()
                             .child(controls::icon(
@@ -1295,6 +1380,7 @@ impl PreferencesView {
                 .child(
                     div()
                         .id(SharedString::from(format!("{id}-options")))
+                        .when(languages, |view| view.track_scroll(&self.language_scroll))
                         .max_h(px(250.))
                         .overflow_y_scroll()
                         .flex()
@@ -1317,6 +1403,7 @@ impl PreferencesView {
                             let value = option.value.to_string();
                             let locale = option.locale;
                             let on_select = on_select.clone();
+                            let highlighted = Some(&option.value) == highlight;
                             let item_id = SharedString::from(format!("{id}-{value}"));
                             let locale_id = SharedString::from(format!("locale:{id}-{value}"));
                             let item = if searchable {
@@ -1336,6 +1423,9 @@ impl PreferencesView {
                                     &colors,
                                 )
                             };
+                            let item = item
+                                .when(languages, |item| item.pl_2().pr(px(6.)))
+                                .when(highlighted, |item| item.bg(colors.accent));
                             let item = item.on_click(cx.listener(move |this, _, _, cx| {
                                 this.menu = None;
                                 on_select(this, value.clone(), cx);
@@ -1349,10 +1439,23 @@ impl PreferencesView {
             .relative()
             .w_full()
             .child(trigger)
-            .child(controls::dropdown_focusing(
-                SharedString::from(format!("{id}-menu")),
+            .when_some(highlighted_option, |view, (label, locale)| {
+                view.child(
+                    div()
+                        .id("language-highlight")
+                        .a11y_status_language(label, false, locale),
+                )
+            })
+            .child(controls::placed_dropdown(
+                menu_id,
                 menu,
-                width > controls::CONTROL_WIDTH,
+                match connection {
+                    Some(connection) => controls::Placement::Over {
+                        above: connection.above,
+                    },
+                    None if width > controls::CONTROL_WIDTH => controls::Placement::BelowEnd,
+                    None => controls::Placement::BelowStart,
+                },
                 searchable.then(|| self.menu_search.read(cx).focus_handle(cx)),
                 |this: &mut Self| this.menu = None,
                 window,
@@ -1450,7 +1553,19 @@ impl Render for PreferencesView {
             .flex()
             .flex_col()
             .gap_4()
+            .capture_key_up(cx.listener(|this, event: &KeyUpEvent, _, cx| {
+                if let Some((key, seen, repeats_within)) = &mut this.language_closed_by
+                    && *key == event.keystroke.key
+                {
+                    *seen = cx.background_executor().now();
+                    *repeats_within = KEY_REPEAT_GAP;
+                }
+            }))
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.still_closing_languages(event, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 let stroke = &event.keystroke;
                 if this.shortcut_capture.is_none()
                     && stroke.key == "tab"
@@ -1459,6 +1574,12 @@ impl Render for PreferencesView {
                     && !stroke.modifiers.platform
                     && !stroke.modifiers.function
                 {
+                    if this.menu == Some("ai_language") {
+                        if this.menu_search.read(cx).buffer.marked.is_none() {
+                            this.close_languages("tab", window, cx);
+                        }
+                        return;
+                    }
                     if stroke.modifiers.shift {
                         window.focus_prev(cx);
                     } else {
