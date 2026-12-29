@@ -1611,19 +1611,16 @@ impl NoteView {
 
     fn choose_template(&mut self, template: Option<Arc<str>>, cx: &mut Context<Self>) {
         self.picker = None;
-        if let Some(NoteTabTarget(document)) = self.active_summary_document()
-            && !document
-                .as_ref()
-                .is_some_and(|document| self.summary_unstored(&document.0, cx))
-        {
+        if let Some(NoteTabTarget(document)) = self.active_summary_document(cx) {
             self.generate_summary(document, Some(template.map(|id| id.to_string())), cx);
         }
         cx.notify();
     }
 
-    fn active_summary_document(&self) -> Option<NoteTabTarget> {
+    fn active_summary_document(&self, cx: &gpui::App) -> Option<NoteTabTarget> {
         let tabs = self.tabs();
         match super::current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs) {
+            super::NoteTab::Summary(id) if self.summary_unstored(&id, cx) => None,
             super::NoteTab::Summary(id) => Some(NoteTabTarget(
                 self.details
                     .summaries
@@ -1637,7 +1634,7 @@ impl NoteView {
 
     pub(super) fn regenerate(&mut self, cx: &mut Context<Self>) {
         self.picker = None;
-        if let Some(NoteTabTarget(document)) = self.active_summary_document() {
+        if let Some(NoteTabTarget(document)) = self.active_summary_document(cx) {
             self.generate_summary(document, None, cx);
         }
     }

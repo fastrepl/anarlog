@@ -597,7 +597,12 @@ fn stored_markdown(body: &str, format: &str) -> String {
     }
     serde_json::from_str::<Value>(trimmed)
         .ok()
-        .and_then(|doc| anlg_tiptap::tiptap_json_to_md(&doc).ok())
+        .map(|document| document_markdown(&document))
+        .unwrap_or_default()
+}
+
+fn document_markdown(document: &Value) -> String {
+    anlg_tiptap::tiptap_json_to_md(document)
         .map(|markdown| markdown.trim().to_owned())
         .unwrap_or_default()
 }
@@ -2773,8 +2778,9 @@ impl NoteView {
     fn choose_open_tab_menu(&mut self, label: &str, cx: &mut Context<Self>) {
         if let Some((_, menu, on_draft)) = self.tab_menu.take()
             && self.is_draft_menu(&menu, cx) == on_draft
+            && let Some(session) = self.session_id().cloned()
         {
-            self.choose_tab_menu(menu, label, cx);
+            self.choose_native_tab_menu(&session, menu, label, cx);
         }
         cx.notify();
     }
@@ -2827,10 +2833,9 @@ impl NoteView {
                 );
             }
             (TabMenu::Summary(id), "Copy") => {
-                if self.details.summaries.iter().any(|s| s.id.0 == id) {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                        self.summary_markdown(&id, cx),
-                    ));
+                let markdown = self.summary_markdown(&id, cx);
+                if !markdown.is_empty() {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(markdown));
                     let title = self.summary_title(&id, cx);
                     toasts::localized_success(
                         crate::i18n::tf_resolved(
@@ -2880,14 +2885,20 @@ impl NoteView {
     }
 
     fn summary_markdown(&self, id: &str, cx: &gpui::App) -> String {
-        if let Some(summary) = self.summary_editors.get(&DocumentId(id.into())) {
-            let editor = summary.editor.read(cx);
-            let draft = editor
-                .document_body()
-                .filter(|_| editor.is_dirty())
-                .map(|draft| stored_markdown(&draft, "prosemirror_json"));
+        if let Some(editor) = self
+            .summary_editors
+            .get(&DocumentId(id.into()))
+            .map(|summary| summary.editor.read(cx))
+            .filter(|editor| !editor.load_failed())
+        {
+            if editor.is_dirty() {
+                return editor
+                    .document_value()
+                    .map(|draft| document_markdown(&draft))
+                    .unwrap_or_default();
+            }
             let saved = &editor.init.document;
-            return draft.unwrap_or_else(|| stored_markdown(&saved.body, &saved.body_format));
+            return stored_markdown(&saved.body, &saved.body_format);
         }
         self.details
             .summaries
@@ -7391,6 +7402,102 @@ mod tests {
             assert!(note.summary_markdown("first", cx).contains("Typed here"));
         });
         drop(editor);
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn copying_a_draft_too_large_to_save_takes_the_text_on_screen(cx: &mut gpui::TestAppContext) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first"]);
+        let note = fixture.note.clone();
+        let session = fixture.open.summary.id.clone();
+        let editor = summary_editor(&note, "first", cx);
+        let href = "x".repeat(desktop_runtime::MAX_DOCUMENT_BYTES - 1000);
+        let body = json!({ "type": "doc", "content": [{ "type": "paragraph", "content": [
+            { "type": "text", "text": "Link", "marks": [{ "type": "link", "attrs": { "href": href } }] }
+        ] }] });
+        edit_summary(&editor, body.to_string(), cx);
+        editor.update_in(cx, |editor, window, cx| {
+            let text = "Typed here ".repeat(100);
+            gpui::EntityInputHandler::replace_text_in_range(editor, None, &text, window, cx);
+            assert!(editor.document_body().is_none());
+        });
+        settle(cx, |cx| {
+            editor.read_with(cx, |editor, _| editor.has_failed_save())
+        });
+        drop(editor);
+        for removed in [false, true] {
+            if removed {
+                execute(&fixture.runtime, REMOVE_ELSEWHERE, vec![json!("first")]);
+                settle(cx, |cx| {
+                    note.read_with(cx, |note, _| note.details.unstored.contains("first"))
+                });
+            }
+            note.update(cx, |note, cx| {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string("Before".into()));
+                let menu = TabMenu::Summary("first".into());
+                note.choose_native_tab_menu(&session, menu, "Copy", cx);
+                let copied = cx
+                    .read_from_clipboard()
+                    .and_then(|item| item.text())
+                    .unwrap();
+                assert!(copied.contains("Typed here"));
+                assert!(
+                    note.summary_editors
+                        .contains_key(&DocumentId("first".into()))
+                );
+            });
+        }
+        note.update(cx, |note, cx| {
+            let menu = TabMenu::Summary("first".into());
+            note.choose_native_tab_menu(&session, menu, "Remove", cx);
+            assert!(note.summary_editors.is_empty());
+        });
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_draft_is_not_regenerated_from_a_picker_opened_before(cx: &mut gpui::TestAppContext) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first"]);
+        let note = fixture.note.clone();
+        let session = fixture.open.summary.id.clone();
+        unsaved_summary(&fixture, "first", cx);
+        note.update_in(cx, |note, window, cx| note.open_picker(window, cx));
+        execute(&fixture.runtime, REMOVE_ELSEWHERE, vec![json!("first")]);
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.details.unstored.contains("first"))
+        });
+        note.update(cx, |note, cx| {
+            note.regenerate(cx);
+            assert!(
+                summary::SummaryJobs::global(cx)
+                    .read(cx)
+                    .job(&session)
+                    .is_none()
+            );
+            note.summary_editors.clear();
+        });
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_menu_left_open_on_another_tab_does_not_regenerate_the_shown_summary(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first", "second"]);
+        let session = fixture.open.summary.id.clone();
+        fixture.note.update(cx, |note, cx| {
+            note.select_tab(NoteTab::Summary("second".into()), cx);
+            let menu = TabMenu::Summary("second".into());
+            note.tab_menu = Some((Point::default(), menu, false));
+            note.select_tab(NoteTab::Summary("first".into()), cx);
+            note.choose_open_tab_menu("Regenerate", cx);
+            assert!(
+                summary::SummaryJobs::global(cx)
+                    .read(cx)
+                    .job(&session)
+                    .is_none()
+            );
+        });
         futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
     }
 
