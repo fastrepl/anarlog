@@ -7062,6 +7062,106 @@ mod tests {
         }
     }
 
+    #[gpui::test]
+    fn pins_that_are_not_saved_show_a_plain_reason(cx: &mut gpui::TestAppContext) {
+        use crate::{application::toasts, i18n, workspace::navigation::Route};
+
+        const RETRY: &str = "Something went wrong. Try again.";
+        let denied = if cfg!(windows) {
+            "Access is denied. (os error 5)"
+        } else {
+            "Permission denied (os error 13)"
+        };
+        for locale in ["en", "ko"] {
+            let fixture = open_app_with_detached_note(cx);
+            cx.update(|cx| i18n::set_locale(locale, cx));
+            wait_until(cx, |cx| {
+                cx.read(|cx| fixture.app_entity.read(cx).pins_revision.is_some())
+            });
+            let save = |route: Route, cx: &mut gpui::TestAppContext| {
+                cx.update(|cx| {
+                    fixture
+                        .app_entity
+                        .update(cx, |app, cx| app.save_pins([route].into(), cx))
+                })
+            };
+            let shows = |reason: &str, cx: &mut gpui::TestAppContext| {
+                wait_until(cx, |cx| {
+                    cx.read(|cx| !fixture.app_entity.read(cx).pins_saving)
+                });
+                let shown = i18n::tf_for(
+                    locale,
+                    "Pins not saved: {error}",
+                    &[("error", &i18n::t_for(locale, reason))],
+                );
+                cx.update(|cx| {
+                    assert!(toasts::is_showing(&shown, cx), "{shown}");
+                    toasts::dismiss(&shown, cx);
+                    assert!(fixture.app_entity.read(cx).pins_pending.is_some());
+                });
+            };
+
+            let (started, running) = futures::channel::oneshot::channel::<()>();
+            let (release, held) = futures::channel::oneshot::channel::<()>();
+            let hold = fixture
+                .runtime
+                .submit(move |_| async move {
+                    let _ = started.send(());
+                    let _ = held.await;
+                    Ok(())
+                })
+                .unwrap();
+            futures::executor::block_on(running).unwrap();
+            let queued = std::iter::from_fn(|| fixture.runtime.submit(|_| async { Ok(()) }).ok())
+                .collect::<Vec<_>>();
+            save(Route::Calendar, cx);
+            shows(RETRY, cx);
+            release.send(()).unwrap();
+            for queued in std::iter::once(hold).chain(queued) {
+                futures::executor::block_on(queued.receive()).unwrap();
+            }
+
+            for (raw, reason) in [
+                ("no such column: synthetic".into(), RETRY),
+                (
+                    format!("{denied} at path \"synthetic\""),
+                    "Anarlog can't use its data folder. Check the folder's permissions, then try again.",
+                ),
+                (
+                    "database or disk is full".into(),
+                    "Your disk is full. Free up some space, then try again.",
+                ),
+            ] {
+                run_sql(
+                    &fixture.runtime,
+                    format!(
+                        "CREATE TRIGGER refuse_pins BEFORE INSERT ON app_settings
+                         BEGIN SELECT RAISE(ABORT, '{raw}'); END"
+                    ),
+                );
+                save(Route::Calendar, cx);
+                shows(reason, cx);
+                run_sql(&fixture.runtime, "DROP TRIGGER refuse_pins".into());
+            }
+
+            save(Route::Edit("x".repeat(64 * 1024).into()), cx);
+            shows("Pinned tabs exceed the 64 KiB limit.", cx);
+
+            run_sql(
+                &fixture.runtime,
+                "INSERT INTO app_settings (id, value_json) VALUES ('gpui_pinned_tabs', '[]')"
+                    .into(),
+            );
+            save(Route::Calendar, cx);
+            shows(
+                "The record changed or was removed. Reload before saving.",
+                cx,
+            );
+            close(fixture, cx);
+        }
+        cx.update(|cx| i18n::set_locale("en", cx));
+    }
+
     fn new_note(fixture: &DetachedNoteFixture, title: &str) -> SessionId {
         futures::executor::block_on(fixture.runtime.create_note(title.into()).unwrap().receive())
             .unwrap()
