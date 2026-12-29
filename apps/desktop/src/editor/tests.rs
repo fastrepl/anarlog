@@ -759,6 +759,7 @@ fn pasted_icons_and_mail_links_leave_the_text_around_them() {
         "<svg aria-hidden='true'><path/></svg>",
         "<a href='mailto:avery@example.com'></a>",
         "<p>a</p><svg><path/></svg><p>b</p>",
+        "<p>a<br><svg><path/></svg></p>",
         "<table><tr><td>a</td><td><svg aria-hidden='true'><path/></svg></td></tr></table>",
         "<p>a <svg aria-label='Verified'><path/></svg></p>",
         "<p>a <svg><title>Verified</title><path/></svg></p>",
@@ -828,6 +829,10 @@ fn pasted_styles_set_and_reset_marks() {
         (
             "<span style='font-style:italic'>a<i style='font-style:normal'>b</i></span>",
             vec!["a<italic>", "b"],
+        ),
+        (
+            "<b>a<span style='font-weight:initial'>b</span></b><i>c<span style='font-style:initial'>d</span></i>",
+            vec!["a<bold>", "b", "c<italic>", "d"],
         ),
         (
             "<span style='text-decoration:underline line-through'>a\

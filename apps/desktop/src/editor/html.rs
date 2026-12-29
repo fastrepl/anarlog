@@ -59,11 +59,12 @@ fn has_content(nodes: &[Value]) -> bool {
 }
 
 fn without_icons(mut nodes: Vec<Value>) -> EditResult<Vec<Value>> {
-    let count = nodes.len();
-    nodes.retain(|node| node["type"] != "svg");
-    if nodes.len() < count && !has_content(&nodes) {
+    let alone =
+        |line: &[Value]| line.iter().any(|node| node["type"] == "svg") && !has_content(line);
+    if nodes.split(|node| node["type"] == "hardBreak").any(alone) {
         return Err(unsupported("svg"));
     }
+    nodes.retain(|node| node["type"] != "svg");
     Ok(nodes)
 }
 
@@ -162,7 +163,7 @@ fn style_marks(tag: &str, style: &str, marks: &mut Vec<Value>) {
         match name {
             "font-weight" => match value {
                 "bold" | "bolder" => bold = Some(true),
-                "normal" | "lighter" => bold = Some(false),
+                "normal" | "lighter" | "initial" => bold = Some(false),
                 _ => {
                     if let Ok(weight) = value.parse::<u16>() {
                         bold = Some(weight >= 600);
@@ -171,7 +172,7 @@ fn style_marks(tag: &str, style: &str, marks: &mut Vec<Value>) {
             },
             "font-style" => match value.split_ascii_whitespace().next() {
                 Some("italic" | "oblique") => italic = Some(true),
-                Some("normal") => italic = Some(false),
+                Some("normal" | "initial") => italic = Some(false),
                 _ => {}
             },
             "text-decoration" | "text-decoration-line"
