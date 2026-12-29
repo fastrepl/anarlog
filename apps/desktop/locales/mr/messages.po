@@ -8681,6 +8681,26 @@ msgstr "नोट अजून लोड होत आहे."
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "नोटचे नवीनतम तपशील लोड करता आले नाहीत. पुन्हा प्रयत्न करण्यासाठी ही नोट परत उघडा."
 
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "हा मजकूर उघडण्यासाठी खूप मोठा आहे."
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "तो अजूनही सेव्ह केलेला आहे, पण येथे दाखवता किंवा संपादित करता येत नाही. तुम्ही तो एखाद्या फाइलमधून इम्पोर्ट केला असेल, तर ती फाइल हटवू नका."
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "हा मजकूर उघडता आला नाही."
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "उघडण्याच्या प्रयत्नामुळे सेव्ह केलेले बदलले नाही, पण मजकूर येथे दाखवता किंवा संपादित करता येत नाही. तुम्ही तो एखाद्या फाइलमधून इम्पोर्ट केला असेल, तर ती फाइल हटवू नका."
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "या नोटचे काही तपशील दाखवता येत नाहीत."
+
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."
 msgstr "नोट्सची यादी रिफ्रेश करता आली नाही. ती जुनी असू शकते."
