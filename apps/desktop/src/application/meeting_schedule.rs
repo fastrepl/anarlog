@@ -1274,7 +1274,7 @@ impl ApplicationView {
                                         )
                                     }
                                     capture::Warning::AccessibilityBus => {
-                                        warn(id, warning.message(), cx)
+                                        super::toasts::sticky_warning(id, warning.message(), cx)
                                     }
                                 });
                             }
@@ -1338,7 +1338,7 @@ impl ApplicationView {
                     if !warned {
                         warned = true;
                         let _ = this.update(cx, |_, cx| {
-                            warn(
+                            super::toasts::sticky_warning(
                                 "meeting-screen-capture-warning",
                                 capture::SCREEN_PERMISSION,
                                 cx,
@@ -1439,7 +1439,7 @@ impl ApplicationView {
             },
             move |cx| {
                 let _ = this_failed.update(cx, |_, cx| {
-                    warn(
+                    super::toasts::sticky_warning(
                         "meeting-disclosure-send-failed",
                         capture::DISCLOSURE_FAILED,
                         cx,
@@ -1704,17 +1704,6 @@ fn spawn_post_disclosure(
         }
         on_failed(cx);
     })
-}
-
-fn warn(id: &'static str, message: &'static str, cx: &mut gpui::App) {
-    let message = crate::i18n::t_resolved(message, cx);
-    super::toasts::show(
-        super::toasts::Toast::warning(message.text)
-            .locale(message.locale)
-            .id(id)
-            .sticky(),
-        cx,
-    );
 }
 
 async fn calls(apps: &Arc<dyn MeetingApps>, cx: &gpui::AsyncApp) -> Option<Vec<String>> {

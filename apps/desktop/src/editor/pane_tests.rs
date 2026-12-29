@@ -5603,6 +5603,7 @@ fn a_note_too_large_to_follow_says_its_updates_stopped(cx: &mut TestAppContext) 
 #[test]
 fn note_menu_labels_are_not_cut_off_above_or_below() {
     use super::menu::{MentionCandidate, MentionTarget};
+    use desktop_runtime::RuntimeState;
 
     let directory = tempfile::tempdir().unwrap();
     let (runtime, ready) = RuntimeHandle::start(Profile {
@@ -5659,4 +5660,14 @@ fn note_menu_labels_are_not_cut_off_above_or_below() {
         cx.notify();
     });
     assert_eq!((commands, mentions), (0, 0), "cut off (commands, mentions)");
+    let state = runtime.state();
+    drop((editor, runtime));
+    glyphs
+        .cx
+        .update_window(window, |_, window, _| window.remove_window())
+        .unwrap();
+    let executor = glyphs.cx.background_executor().clone();
+    wait_until(executor, "the runtime close", || {
+        matches!(*state.borrow(), RuntimeState::Closed(_))
+    });
 }

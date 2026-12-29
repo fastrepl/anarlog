@@ -35,7 +35,10 @@ use crate::{
 };
 
 const SAVE_DELAY: Duration = Duration::from_millis(250);
-const SAVE_FAILED: &str = "template-save-failed";
+
+fn save_failed(id: &str) -> gpui::SharedString {
+    format!("template-save-failed-{id}").into()
+}
 
 pub enum TemplatesEvent {
     Back,
@@ -880,8 +883,17 @@ impl TemplatesView {
                     }
                     None => _ = crate::log_err!(result.as_ref()),
                 }
+                let notice = save_failed(&id);
                 if let Err(error) = &result {
-                    let (error, _) = crate::i18n::service_error(error, cx);
+                    let keeps_text = this.form.as_ref().is_some_and(|form| {
+                        form.id == id && form.pending.adds_text(this.template(&id))
+                    });
+                    let (error, _) = match error {
+                        desktop_runtime::ServiceError::Conflict => {
+                            crate::i18n::service_error(error, cx)
+                        }
+                        error => crate::i18n::save_error(error, keeps_text, cx),
+                    };
                     let (message, locale) = crate::i18n::tf_resolved(
                         "Could not save the template: {error}",
                         &[("error", &error)],
@@ -890,9 +902,11 @@ impl TemplatesView {
                     crate::application::toasts::show(
                         crate::application::toasts::Toast::error(message)
                             .locale(locale)
-                            .id(SAVE_FAILED),
+                            .id(notice),
                         cx,
                     );
+                } else {
+                    crate::application::toasts::dismiss(&notice, cx);
                 }
             });
             result
@@ -2739,7 +2753,74 @@ mod tests {
         view.update(cx, |view, cx| view.select(Selection::Mine(second), cx));
         block_on(runtime.flush().unwrap().receive()).unwrap();
         cx.run_until_parked();
-        assert!(cx.update(|cx| crate::application::toasts::is_showing(SAVE_FAILED, cx)));
+        assert!(cx.update(|cx| crate::application::toasts::is_showing(&save_failed(&first), cx)));
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn saving_one_template_keeps_the_alert_of_another(cx: &mut gpui::TestAppContext) {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        cx.update(crate::application::toasts::install);
+        let create = || {
+            block_on(
+                templates::create(&runtime, "New Template")
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+        let (first, second) = (create(), create());
+        let sql = |sql: &'static str| {
+            let reply = runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute(sql.into(), vec![])
+                        .await
+                        .map_err(super::super::mutations::failure)
+                })
+                .unwrap();
+            block_on(reply.receive()).unwrap()
+        };
+        let library = templates::decode_library(&sql(templates::LIBRARY_SQL));
+        let view = cx.new(|cx| TemplatesView::new(runtime.clone(), cx));
+        view.update(cx, |view, cx| view.apply(library, cx));
+        let save = |id: &str, title: &'static str, cx: &mut gpui::TestAppContext| {
+            view.update(cx, |view, cx| {
+                view.select(Selection::Mine(id.into()), cx);
+                view.edit(
+                    Changes {
+                        title: Some(title.into()),
+                        ..Changes::default()
+                    },
+                    cx,
+                );
+                view.flush(cx).detach();
+            });
+            block_on(runtime.flush().unwrap().receive()).unwrap();
+            cx.run_until_parked();
+        };
+        let alerts = |cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| {
+                [&first, &second]
+                    .map(|id| crate::application::toasts::is_showing(&save_failed(id), cx))
+            })
+        };
+        sql("CREATE TRIGGER refuse BEFORE UPDATE ON templates
+             BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END");
+        save(&first, "First", cx);
+        save(&second, "Second", cx);
+        assert_eq!(alerts(cx), [true, true]);
+        sql("DROP TRIGGER refuse");
+        save(&second, "Second again", cx);
+        assert_eq!(alerts(cx), [true, false]);
+        save(&first, "First again", cx);
+        assert_eq!(alerts(cx), [false, false]);
         block_on(runtime.shutdown()).unwrap();
     }
 
