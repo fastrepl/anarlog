@@ -645,7 +645,6 @@ pub fn bubbles_for_locale(
                 .flatten()
                 .filter(|first| assigned.iter().all(|label| *label == Some(*first)));
             let split = shared.is_none() && assigned.iter().any(Option::is_some);
-            let remote = speakers.and_then(|speakers| speakers.remote.as_ref());
             let (speaker, is_self) = if let Some((label, assigned_self)) = shared {
                 if *assigned_self {
                     (self_label.clone(), true)
@@ -656,11 +655,6 @@ pub fn bubbles_for_locale(
                 (format!("Speaker {number}"), false)
             } else if microphone_self {
                 (self_label.clone(), true)
-            } else if segment.key.channel == ChannelProfile::RemoteParty
-                && segment.key.speaker_human_id.is_none()
-                && let Some(remote) = remote
-            {
-                (remote.to_string(), false)
             } else {
                 (format!("Speaker {number}"), false)
             };
@@ -1782,7 +1776,7 @@ mod tests {
                 "You",
                 "Ben Ortiz",
                 "Speaker 3",
-                "Ana Lima",
+                "Speaker 4",
                 "Speaker 2",
                 "Speaker 2",
             ],
@@ -1855,7 +1849,7 @@ mod tests {
                 "Ben Ortiz (You)",
                 "Ben Ortiz (You)",
                 "Speaker 3",
-                "Ana Lima",
+                "Speaker 4",
                 "Speaker 2",
                 "Speaker 2",
             ],
@@ -1986,11 +1980,11 @@ mod tests {
             cx,
             [
                 "Speaker 1",
-                "Ana Lima",
+                "Speaker 2",
                 "Speaker 3",
-                "Ana Lima",
-                "Ana Lima",
-                "Ana Lima",
+                "Speaker 4",
+                "Speaker 2",
+                "Speaker 2",
             ],
         );
         assert_eq!(selves(cx), [false; 6]);
@@ -2043,11 +2037,11 @@ mod tests {
             cx,
             [
                 "Ben Ortiz",
-                "Ana Lima",
+                "Speaker 2",
                 "Speaker 3",
-                "Ana Lima",
-                "Ana Lima",
-                "Ana Lima",
+                "Speaker 4",
+                "Speaker 2",
+                "Speaker 2",
             ],
         );
         assert_eq!(selves(cx), [false; 6]);
