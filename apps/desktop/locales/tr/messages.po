@@ -426,7 +426,7 @@ msgstr "Etkin günler"
 #: src/chat/components/message/normal.tsx
 #: src/templates/template-icon-picker.tsx
 msgid "Activity"
-msgstr "Etkinlik geçmişi"
+msgstr "Etkinlik"
 
 #: src/settings/stats/index.tsx
 msgid "Activity over the past year"
