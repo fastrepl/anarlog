@@ -1822,7 +1822,7 @@ fn a_running_notion_page_search_is_not_sent_again() {
         app.window
             .update(cx, |root, _, cx| {
                 root.workspace().clone().update(cx, |workspace, cx| {
-                    workspace.set_automation_client(Some(client), cx)
+                    workspace.set_automation_client(Some(client.clone()), cx)
                 })
             })
             .unwrap()
@@ -1852,6 +1852,12 @@ fn a_running_notion_page_search_is_not_sent_again() {
     let found =
         |title: &str| app.until(title, |tree| tree.try_find(Role::Button, title).map(|_| ()));
     let pages = |title: &str| serde_json::json!({"pages": [{"id": "page", "title": title}]});
+    let finishes = |work: futures::future::BoxFuture<'static, desktop_runtime::Result<()>>| {
+        let (sender, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || sender.send(futures::executor::block_on(work).is_ok()));
+        let finished = finished.recv_timeout(std::time::Duration::from_secs(4));
+        assert_eq!(finished, Ok(true), "a running search holds nothing up");
+    };
 
     app.set_value(field, "weekly");
     let search = app.tree().find(Role::Button, "Search").raw().bounds();
@@ -1861,6 +1867,10 @@ fn a_running_notion_page_search_is_not_sent_again() {
     app.key_press("enter");
     app.set_value(field, "notes");
     app.key_press("enter");
+    let note = app.runtime.create_note("Saved during a search".into());
+    finishes(Box::pin(async { note?.receive().await.map(drop) }));
+    app.settle();
+    assert_eq!(notion.queries(), ["weekly"]);
     notion.answer(0, 503, serde_json::json!({}));
     arrived(2);
     assert_eq!(notion.queries(), ["weekly", "notes"]);
@@ -1876,6 +1886,57 @@ fn a_running_notion_page_search_is_not_sent_again() {
     notion.answer(3, 200, pages("Weekly review"));
     found("Weekly review");
     assert_eq!(notion.queries(), ["weekly", "notes", "weekly", "weekly"]);
+
+    let sign_in_again = || {
+        app.app.update(|cx| {
+            app.window
+                .update(cx, |root, _, cx| {
+                    root.workspace().clone().update(cx, |workspace, cx| {
+                        workspace.set_automation_client(Some(client.clone()), cx)
+                    })
+                })
+                .unwrap()
+        });
+        let field = app.until("the page search after signing in again", |tree| {
+            tree.try_find(Role::TextInput, "Search pages shared with Anarlog…")
+                .map(|field| field.id)
+        });
+        app.focus(field);
+        app.set_value(field, "weekly");
+        app.key_press("enter");
+    };
+    app.key_press("enter");
+    arrived(5);
+    app.set_value(field, "notes");
+    app.key_press("enter");
+    sign_in_again();
+    assert_eq!(notion.queries().len(), 5);
+    notion.answer(4, 200, pages("Weekly plan"));
+    arrived(6);
+    assert_eq!(notion.queries()[4..], ["weekly", "weekly"]);
+    let tree = app.tree();
+    assert!(tree.find(Role::Button, "Search").disabled());
+    assert!(tree.try_find(Role::Button, "Weekly plan").is_none());
+    notion.answer(5, 200, pages("Weekly review"));
+    found("Weekly review");
+
+    let busy = desktop_runtime::CancellationToken::new();
+    for _ in 0..4 {
+        let busy = busy.clone();
+        let work = move |_| async move {
+            busy.cancelled().await;
+            Ok(())
+        };
+        drop(app.runtime.service(work).unwrap());
+    }
+    app.set_value(field, "notes");
+    app.key_press("enter");
+    sign_in_again();
+    busy.cancel();
+    arrived(7);
+    assert_eq!(notion.queries()[6..], ["weekly"]);
+    let runtime = app.runtime.clone();
+    finishes(Box::pin(async move { runtime.shutdown().await }));
 }
 
 struct HeldNotionSearches {
