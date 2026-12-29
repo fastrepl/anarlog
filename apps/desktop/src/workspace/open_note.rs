@@ -3492,7 +3492,7 @@ impl NoteView {
         let editor = match self.summary_editors.get(&document.id) {
             Some(summary)
                 if summary.editor.read(cx).is_dirty()
-                    || summary.editor.read(cx).init.document.updated_at >= document.updated_at =>
+                    || summary.editor.read(cx).has_moved_past(&document) =>
             {
                 summary.editor.clone()
             }
@@ -8004,6 +8004,59 @@ mod tests {
                 }
             });
             editor.read_with(cx, |editor, _| editor.is_dirty())
+        });
+    }
+
+    #[gpui::test]
+    fn a_summary_saved_over_a_later_dated_version_stays_open(cx: &mut gpui::TestAppContext) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["summary"]);
+        let note = fixture.note.clone();
+        let listed = |cx: &mut gpui::VisualTestContext, text: &str| {
+            note.read_with(cx, |note, _| note.details.summaries[0].body.contains(text))
+        };
+        execute(
+            &fixture.runtime,
+            "UPDATE session_documents
+             SET body = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+1 hour')
+             WHERE id = 'summary'",
+            vec![json!(summary_body("Standup", "Theirs"))],
+        );
+        settle(cx, |cx| {
+            let editor = summary_editor(&note, "summary", cx);
+            listed(cx, "Theirs")
+                && editor.read_with(cx, |editor, _| {
+                    editor
+                        .document_body()
+                        .is_some_and(|body| body.contains("Theirs"))
+                })
+        });
+        let editor = summary_editor(&note, "summary", cx);
+        let theirs = note.read_with(cx, |note, _| note.details.summaries.clone());
+        edit_summary(&editor, summary_body("Standup", "Mine"), cx);
+        settle(cx, |cx| {
+            listed(cx, "Mine") && !editor.read_with(cx, |editor, _| editor.is_dirty())
+        });
+
+        note.update(cx, |note, cx| {
+            note.details.summaries = theirs;
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(summary_editor(&note, "summary", cx), editor);
+
+        execute(
+            &fixture.runtime,
+            "UPDATE session_documents
+             SET body = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+2 hours')
+             WHERE id = 'summary'",
+            vec![json!(summary_body("Standup", "Theirs"))],
+        );
+        settle(cx, |cx| {
+            summary_editor(&note, "summary", cx).read_with(cx, |editor, _| {
+                editor
+                    .document_body()
+                    .is_some_and(|body| body.contains("Theirs"))
+            })
         });
     }
 

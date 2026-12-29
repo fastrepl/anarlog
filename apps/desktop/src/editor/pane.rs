@@ -271,6 +271,7 @@ pub struct EditorPane {
     pub(super) journal: Option<SaveJournal>,
     pub(super) lifecycle: DocumentLifecycle,
     first_store: FirstStore,
+    later_dated_base: Option<DocumentSnapshot>,
     pub(super) message: String,
     save_warning: Option<SaveWarning>,
     unsaved_warning: Option<SaveWarning>,
@@ -585,6 +586,7 @@ impl EditorPane {
             journal: None,
             lifecycle: DocumentLifecycle::Loaded(SyncState::Clean),
             first_store: FirstStore::Settled,
+            later_dated_base: None,
             message: String::new(),
             save_warning: None,
             unsaved_warning: None,
@@ -983,6 +985,7 @@ impl EditorPane {
                 watch_error: None,
             },
             first_store,
+            later_dated_base: None,
             message: String::new(),
             save_warning: None,
             unsaved_warning: None,
@@ -3803,9 +3806,20 @@ impl EditorPane {
         cx.notify();
     }
 
+    pub(crate) fn has_moved_past(&self, document: &DocumentSnapshot) -> bool {
+        self.init.document.updated_at >= document.updated_at
+            || self
+                .later_dated_base
+                .as_ref()
+                .is_some_and(|base| base.same_revision_content(document))
+    }
+
     pub(super) fn adopt_document_snapshot(&mut self, snapshot: DocumentSnapshot) {
         let id_changed = self.init.document.id != snapshot.id;
-        self.init.document = snapshot;
+        let previous = std::mem::replace(&mut self.init.document, snapshot);
+        if previous.updated_at > self.init.document.updated_at {
+            self.later_dated_base = Some(previous);
+        }
         if id_changed {
             self.reset_document_attachment_state();
         }
