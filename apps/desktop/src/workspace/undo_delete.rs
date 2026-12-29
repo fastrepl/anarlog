@@ -454,6 +454,16 @@ impl WorkspaceView {
         .detach();
     }
 
+    pub(crate) fn saving_before_pinned_delete(&self) -> bool {
+        let mut pinned = self.navigation.tabs.iter().filter(|tab| tab.pinned);
+        pinned.any(|tab| {
+            self.deletions.iter().any(|pending| {
+                matches!(pending.phase, DeletionPhase::SavingDrafts { .. })
+                    && matches!(&tab.route, Route::Session(id) if pending.ids.contains(id))
+            })
+        })
+    }
+
     fn save_pinned(&self, cx: &mut Context<Self>) {
         if self.pin_persistence {
             cx.emit(WorkspaceAction::PinnedChanged(

@@ -2472,7 +2472,10 @@ impl ApplicationView {
             quit_drained(cx);
             return;
         }
-        if self.pins_saving || self.pins_pending.is_some() {
+        if self.pins_saving
+            || self.pins_pending.is_some()
+            || self.workspace.read(cx).saving_before_pinned_delete()
+        {
             if release_writer_pause_on_abort && self.writers_paused {
                 self.resume_writers(cx);
             }
