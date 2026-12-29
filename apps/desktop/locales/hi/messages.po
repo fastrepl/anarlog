@@ -8507,6 +8507,10 @@ msgid "Your disk is full. Free up some space, then try again."
 msgstr "आपकी डिस्क भर गई है। कुछ जगह खाली करें, फिर से कोशिश करें।"
 
 #: src/i18n.rs
+msgid "Your disk is full. Free up some space."
+msgstr "आपकी डिस्क भर गई है। कुछ जगह खाली करें।"
+
+#: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog अपने डेटा फ़ोल्डर का इस्तेमाल नहीं कर पा रहा है। फ़ोल्डर की अनुमतियाँ जाँचें, फिर से कोशिश करें।"
 
@@ -9450,6 +9454,10 @@ msgstr "इस बीच इंटेलिजेंस ने एक OpenRouter
 
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "बीच में रुकी रिकॉर्डिंग रिकवर नहीं हो सकी: {error}"
+
+#: src/i18n.rs
+msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
+msgstr "बीच में रुकी रिकॉर्डिंग हैं या नहीं, Anarlog इसकी जाँच पूरी नहीं कर सका। अगली बार खोलने पर यह फिर से जाँच करेगा।"
 
 #. App error shown to the person when this check fails, looked up by its exact text.
 #: src/meeting/foundation.rs
