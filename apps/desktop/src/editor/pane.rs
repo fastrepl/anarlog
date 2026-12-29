@@ -271,6 +271,7 @@ pub struct EditorPane {
     pub(crate) newest_conflict: u64,
     pub(super) list: ListState,
     list_count: usize,
+    edited_root: Option<super::document::NodeRef>,
     pub(super) projection: HashMap<u64, Arc<ProjectedBlock>>,
     pub(super) projecting: HashSet<u64>,
     pub(super) layouts: HashMap<u64, VisibleLayout>,
@@ -583,6 +584,7 @@ impl EditorPane {
             newest_conflict: 0,
             list,
             list_count,
+            edited_root: None,
             projection: HashMap::new(),
             projecting: HashSet::new(),
             layouts: HashMap::new(),
@@ -975,6 +977,7 @@ impl EditorPane {
             newest_conflict: 0,
             list: ListState::new(0, ListAlignment::Top, px(400.)),
             list_count: 0,
+            edited_root: None,
             projection: HashMap::new(),
             projecting: HashSet::new(),
             layouts: HashMap::new(),
@@ -1779,11 +1782,7 @@ impl EditorPane {
                     )]),
                 )
             });
-        let index = surface::block_index(&model.document, resize.start);
         self.edited(before, result, cx);
-        if let Some(index) = index.filter(|index| *index < self.list_count) {
-            self.splice_list_block(index, cx);
-        }
     }
 
     pub fn find(&mut self, query: &str, options: FindOptions, cx: &mut Context<Self>) {
@@ -1831,10 +1830,6 @@ impl EditorPane {
         } else {
             vec![current.clone()]
         };
-        let blocks: std::collections::BTreeSet<_> = ranges
-            .iter()
-            .filter_map(|range| surface::block_index(&model.document, range.start))
-            .collect();
         let before = model.revision;
         let result = model.transaction(|model| {
             ranges
@@ -1843,11 +1838,6 @@ impl EditorPane {
                 .try_for_each(|range| model.replace(range.clone(), replacement))
         });
         self.edited(before, result, cx);
-        for index in blocks {
-            if index < self.list_count {
-                self.splice_list_block(index, cx);
-            }
-        }
         self.refresh_find();
         let resume = current.start + replacement.encode_utf16().count();
         if let Some(find) = &mut self.find {
@@ -3155,11 +3145,21 @@ impl EditorPane {
             }
             let count = model.document.root.children.render_blocks();
             let caret_block = surface::block_index(&model.document, model.selection.head);
+            let root = model.document.root.clone();
+            let changed = self
+                .edited_root
+                .as_ref()
+                .map_or(0..count, |old| surface::changed_blocks(old, &root));
+            self.edited_root = Some(root);
             if count != self.list_count {
                 self.list_count = count;
                 self.reset_list(cx);
-            } else if let Some(index) = caret_block {
-                self.splice_list_block(index, cx);
+            } else {
+                if let Some(index) = caret_block {
+                    self.splice_list_block(index, cx);
+                }
+                self.list
+                    .remeasure_items(changed.start..(changed.end + 1).min(count));
             }
             self.reveal_caret();
         }
@@ -3451,10 +3451,6 @@ impl EditorPane {
     fn splice_list_block(&mut self, index: usize, cx: &mut Context<Self>) {
         let handle = self.block_attachment_focus(index, cx);
         self.list.splice_focusable(index..index + 1, [handle]);
-        let next = index + 1;
-        if next < self.list_count {
-            self.list.remeasure_items(next..next + 1);
-        }
     }
 
     pub(super) fn reveal_focused_attachment_backup(&mut self, window: &Window) {
@@ -5887,7 +5883,12 @@ impl EditorPane {
         index: usize,
     ) -> Option<(super::document::NodeRef, usize, BlockStyle)> {
         let (node, start, mut style) = surface::block_layout(&model.document, index)?;
-        if index == 1 && self.title.is_some() {
+        if index == 1
+            && self.title.is_some()
+            && model.document.root.children.get(0).is_some_and(|first| {
+                first.kind() == "heading" && surface::heading_level(first) == 1
+            })
+        {
             style.space = 0;
         }
         Some((node, start, style))

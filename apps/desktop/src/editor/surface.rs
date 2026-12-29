@@ -114,7 +114,7 @@ fn space_above(parent: &NodeRef, index: usize) -> usize {
     }
 }
 
-fn heading_level(node: &NodeRef) -> u8 {
+pub(super) fn heading_level(node: &NodeRef) -> u8 {
     node.attr("level").and_then(Value::as_u64).unwrap_or(1) as u8
 }
 
@@ -201,6 +201,30 @@ pub fn block_index(document: &Document, position: usize) -> Option<usize> {
         node = node.children.get(child_index)?.clone();
     }
     Some(index)
+}
+
+pub fn changed_blocks(old: &NodeRef, new: &NodeRef) -> Range<usize> {
+    let (mut old, mut new, mut start) = (old, new, 0);
+    while old.projects_children() && new.projects_children() && old.fields == new.fields {
+        let len = new.children.len();
+        let shorter = len.min(old.children.len());
+        let before = old.children.shared(&new.children, false);
+        let after = old
+            .children
+            .shared(&new.children, true)
+            .min(shorter - before);
+        let first = start + new.children.render_prefix(before);
+        if old.children.len() == len
+            && before + after + 1 == len
+            && let (Some(old_child), Some(new_child)) =
+                (old.children.get(before), new.children.get(before))
+        {
+            (old, new, start) = (old_child, new_child, first);
+        } else {
+            return first..start + new.children.render_prefix(len - after);
+        }
+    }
+    start..start + new.render_blocks()
 }
 
 #[derive(Clone)]

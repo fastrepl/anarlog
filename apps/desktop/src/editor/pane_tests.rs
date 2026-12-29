@@ -4720,6 +4720,91 @@ fn filling_a_blank_line_updates_the_height_of_a_heading_below_the_viewport(
 }
 
 #[gpui::test]
+fn replacing_many_lines_and_undoing_keeps_the_height_of_headings_below_the_viewport(
+    cx: &mut TestAppContext,
+) {
+    let content = (0..5)
+        .flat_map(|_| {
+            [
+                paragraph("zap"),
+                json!({"type": "heading", "attrs": {"level": 2},
+                    "content": [{"type": "text", "text": "Scope"}]}),
+            ]
+        })
+        .collect();
+    let (fixture, cx) = fixture(cx, content);
+    let editor = fixture.editor.clone();
+    cx.simulate_resize(gpui::size(px(600.), px(100.)));
+    let extent = |cx: &mut VisualTestContext| {
+        frame(cx);
+        editor.read_with(cx, |editor, _| {
+            f32::from(editor.list.max_offset_for_scrollbar().y)
+        })
+    };
+    let step =
+        |cx: &mut VisualTestContext,
+         action: fn(&mut super::model::EditorModel) -> super::document::EditResult<()>| {
+            editor.update(cx, |editor, cx| {
+                let model = editor.model.as_mut().unwrap();
+                let revision = model.revision;
+                let result = action(model);
+                editor.edited(revision, result, cx);
+            });
+        };
+    let filled = extent(cx);
+    editor.update(cx, |editor, cx| {
+        editor.find("zap", FindOptions::default(), cx);
+        editor.replace_found("", true, cx);
+    });
+    let blank = extent(cx);
+    assert!((filled - blank - 100.).abs() < 1.);
+    step(cx, |model| model.undo());
+    assert!((extent(cx) - filled).abs() < 1.);
+    step(cx, |model| model.redo());
+    assert!((extent(cx) - blank).abs() < 1.);
+}
+
+#[gpui::test]
+fn a_quote_keeps_its_space_when_the_title_line_becomes_a_list(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(
+        cx,
+        vec![
+            json!({"type": "heading", "attrs": {"level": 1},
+                "content": [{"type": "text", "text": "Title"}]}),
+            json!({"type": "blockquote", "content": [paragraph("Said")]}),
+        ],
+    );
+    let editor = fixture.editor.clone();
+    let gap = |cx: &mut VisualTestContext| {
+        frame(cx);
+        editor.read_with(cx, |editor, _| {
+            let mut rows: Vec<_> = editor
+                .layouts
+                .values()
+                .map(|layout| layout.layout.bounds())
+                .collect();
+            rows.sort_by(|a, b| a.top().partial_cmp(&b.top()).unwrap());
+            f32::from(rows[1].top() - rows[0].bottom())
+        })
+    };
+    editor.update(cx, |editor, cx| {
+        editor.title = Some("Title".into());
+        cx.notify();
+    });
+    assert!((gap(cx) - 5.).abs() < 1.);
+    editor.update(cx, |editor, cx| {
+        editor
+            .model
+            .as_mut()
+            .unwrap()
+            .select(super::model::Selection::caret(1));
+        editor.command(super::menu::BlockCommand::Paragraph, cx);
+        editor.command(super::menu::BlockCommand::BulletList, cx);
+    });
+    assert!((gap(cx) - 12.).abs() < 1.);
+}
+
+#[gpui::test]
 fn typing_projects_edited_and_new_blocks_synchronously_without_stale_frame_or_scroll_jump(
     cx: &mut TestAppContext,
 ) {
