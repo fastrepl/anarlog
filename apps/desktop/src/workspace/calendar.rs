@@ -384,7 +384,7 @@ const ITEM_QUERY: &str = concat!(
     ORDER BY start, id LIMIT 1001"
 );
 
-const ITEM_CHANGES: &str = "SELECT EXISTS(SELECT 1 FROM events) AS events,
+pub(crate) const ITEM_CHANGES: &str = "SELECT EXISTS(SELECT 1 FROM events) AS events,
     EXISTS(SELECT 1 FROM calendars) AS calendars, EXISTS(SELECT 1 FROM sessions) AS sessions,
     EXISTS(SELECT 1 FROM app_settings) AS app_settings";
 
