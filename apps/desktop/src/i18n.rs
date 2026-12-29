@@ -646,11 +646,15 @@ pub fn message_resolved_for(locale: &str, message: &str) -> (String, &'static st
     {
         return (text.to_owned(), resolved);
     }
-    let names_imported_file = [IMPORT_STOPPED_BY_LARGE_NOTE, IMPORT_STOPPED_BY_NESTED_NOTE]
-        .iter()
-        .filter_map(|template| template.strip_prefix("{file}"))
-        .any(|advice| message.ends_with(advice));
-    if !names_imported_file && let Some(reason) = message.strip_prefix("Unsupported: ") {
+    for template in [IMPORT_STOPPED_BY_LARGE_NOTE, IMPORT_STOPPED_BY_NESTED_NOTE] {
+        if let Some(file) = template
+            .strip_prefix("{file}")
+            .and_then(|advice| message.strip_suffix(advice))
+        {
+            return tf_resolved_for(locale, template, &[("file", file)]);
+        }
+    }
+    if let Some(reason) = message.strip_prefix("Unsupported: ") {
         return service_error_for(
             locale,
             &desktop_runtime::ServiceError::Unsupported(reason.into()),
@@ -1729,13 +1733,18 @@ mod tests {
 
     #[test]
     fn a_refused_import_is_translated_when_its_file_name_starts_like_another_error() {
-        let file = "Unsupported: notes.md";
-        for template in [IMPORT_STOPPED_BY_LARGE_NOTE, IMPORT_STOPPED_BY_NESTED_NOTE] {
-            let args = [("file", file)];
-            assert_eq!(
-                message_resolved_for("ko", &source_message(template, &args)),
-                (t_for("ko", template).replace("{file}", file), "ko")
-            );
+        for file in [
+            "Unsupported: notes.md",
+            "You signed in with a different ChatGPT account than the one you picked, so nothing changed. Choose Use another account to add it. notes.md",
+            "ChatGPT plan use wasn't allowed for Anarlog, so nothing was connected. Connect again and allow Anarlog to use your ChatGPT plan, or add an API key instead. notes.md",
+        ] {
+            for template in [IMPORT_STOPPED_BY_LARGE_NOTE, IMPORT_STOPPED_BY_NESTED_NOTE] {
+                let args = [("file", file)];
+                assert_eq!(
+                    message_resolved_for("ko", &source_message(template, &args)),
+                    (t_for("ko", template).replace("{file}", file), "ko")
+                );
+            }
         }
     }
 
