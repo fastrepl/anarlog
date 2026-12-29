@@ -19,8 +19,9 @@ use crate::{
     ui::theme::{MEDIUM, Theme, radius, theme},
 };
 
-const SCREEN_SQL: &str = "SELECT id, body FROM (
-        SELECT id, body, created_at, sort_order FROM session_documents
+const SCREEN_SQL: &str = "SELECT id, body,
+        (SELECT folder_path FROM sessions WHERE id = session_id) AS folder FROM (
+        SELECT id, session_id, body, created_at, sort_order FROM session_documents
         WHERE session_id = ? AND kind = 'meeting_screen' AND deleted_at IS NULL
         ORDER BY sort_order DESC, created_at DESC, id DESC LIMIT 1000)
     ORDER BY sort_order, created_at, id";
@@ -28,6 +29,7 @@ const SCREEN_SQL: &str = "SELECT id, body FROM (
 pub struct MeetingRecords {
     chat: Vec<ChatRecord>,
     screens: Vec<ScreenRecord>,
+    folder: Value,
     sources: HashMap<String, Arc<PathBuf>>,
     requested: HashMap<String, DropGuard>,
     attachments: AttachmentService,
@@ -61,6 +63,7 @@ impl MeetingRecords {
         Self {
             chat: Vec::new(),
             screens: Vec::new(),
+            folder: Value::Null,
             sources: HashMap::new(),
             requested: HashMap::new(),
             attachments,
@@ -101,8 +104,12 @@ impl MeetingRecords {
 
     fn replace_screens(&mut self, rows: &[Value], cx: &mut Context<Self>) {
         let screens = records::parse_screens(rows);
-        if screens != self.screens {
+        let folder = rows
+            .first()
+            .map_or(Value::Null, |row| row["folder"].clone());
+        if screens != self.screens || folder != self.folder {
             self.screens = screens;
+            self.folder = folder;
             self.requested.clear();
             cx.notify();
         }
@@ -523,9 +530,18 @@ mod tests {
         let view = Note(records.clone(), gpui::ScrollHandle::new());
         let (_, cx) = cx.add_window_view(|_, _| view);
         for (from, to) in [("", ""), ("", "Work"), ("Work", "Renamed")] {
-            if from != to {
-                std::fs::create_dir_all(vault.join("sessions").join(to)).unwrap();
-                std::fs::rename(folder(from), folder(to)).unwrap();
+            if to == "Work" {
+                let lost = CancellationToken::new().drop_guard();
+                records.update(cx, |records, _| {
+                    records.requested.insert("a.png".into(), lost)
+                });
+                let id = vec![SessionId(session.into())].into();
+                let moved =
+                    crate::workspace::folder_picker::move_notes(&runtime, id, to.into(), true);
+                futures::executor::block_on(moved).unwrap();
+            } else if from != to {
+                std::fs::rename(folder(from).parent().unwrap(), folder(to).parent().unwrap())
+                    .unwrap();
             }
             let expected = folder(to).join("attachments/a.png").canonicalize().unwrap();
             wait_until(cx.executor(), "the picture where it is now", || {
