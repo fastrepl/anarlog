@@ -865,8 +865,22 @@ struct MovePlan {
     target_title: String,
     source_notes: bool,
     next_note: Option<String>,
-    source_note_id: Option<String>,
-    target_note_id: Option<String>,
+    source_note: Option<anlg_db_app::SessionDocumentRow>,
+    target_note: Option<anlg_db_app::SessionDocumentRow>,
+}
+
+impl MovePlan {
+    fn stored_notes(&self) -> [Option<(&str, &str, &str)>; 2] {
+        [&self.source_note, &self.target_note].map(|note| {
+            note.as_ref().map(|note| {
+                (
+                    note.id.as_str(),
+                    note.body.as_str(),
+                    note.body_format.as_str(),
+                )
+            })
+        })
+    }
 }
 
 async fn plan_move(
@@ -897,6 +911,26 @@ async fn plan_move(
     let Some(target_meeting) = load(target).await? else {
         return error("The target meeting could not be loaded.");
     };
+    let load_note = |id: &str| {
+        let id = id.to_owned();
+        async move {
+            runtime
+                .read(CancellationToken::new(), move |services| async move {
+                    anlg_db_app::get_session_note(services.db.pool(), &id)
+                        .await
+                        .map_err(failure)
+                })?
+                .receive()
+                .await
+        }
+    };
+    let source_note = load_note(source).await?;
+    let target_note = load_note(target).await?;
+    let note_markdown = |note: &Option<anlg_db_app::SessionDocumentRow>| {
+        note.clone()
+            .map(|note| anlg_agent_access::Document::from(note).markdown)
+            .unwrap_or_default()
+    };
     let counts = rows(
         runtime,
         "SELECT (SELECT COUNT(*) FROM transcripts WHERE session_id = ?1 AND deleted_at IS NULL) AS source_transcripts, (SELECT COUNT(*) FROM transcripts WHERE session_id = ?2 AND deleted_at IS NULL) AS target_transcripts, (SELECT COUNT(*) FROM action_items WHERE session_id = ?1 AND deleted_at IS NULL) AS action_items, EXISTS (SELECT 1 FROM session_attachments WHERE session_id = ?1 AND id = 'session-audio:' || ?1 AND deleted_at IS NULL) AS source_audio, EXISTS (SELECT 1 FROM session_attachments WHERE session_id = ?2 AND id = 'session-audio:' || ?2 AND deleted_at IS NULL) AS target_audio",
@@ -909,11 +943,7 @@ async fn plan_move(
             .and_then(|row| row[key].as_i64())
             .unwrap_or(0)
     };
-    let source_markdown = source_meeting
-        .note
-        .as_ref()
-        .map(|note| note.markdown.clone())
-        .unwrap_or_default();
+    let source_markdown = note_markdown(&source_note);
     let source_notes = note_has_content(&source_markdown);
     let anything = count("source_audio") > 0
         || count("source_transcripts") > 0
@@ -935,11 +965,7 @@ async fn plan_move(
     if count("source_audio") > 0 {
         return error("Moving a recording file is not supported in this build yet.");
     }
-    let target_markdown = target_meeting
-        .note
-        .as_ref()
-        .map(|note| note.markdown.clone())
-        .unwrap_or_default();
+    let target_markdown = note_markdown(&target_note);
     let merged = source_notes.then(|| {
         if note_has_content(&target_markdown) {
             format!("{}\n\n{}", target_markdown.trim(), source_markdown.trim())
@@ -972,10 +998,12 @@ async fn plan_move(
         target_title: target_meeting.title,
         source_notes,
         next_note,
-        source_note_id: source_meeting.note.map(|note| note.id),
-        target_note_id: target_meeting.note.map(|note| note.id),
+        source_note,
+        target_note,
     }))
 }
+
+const MEETINGS_CHANGED: &str = "The meetings changed while the move waited for review, so nothing was moved. Read them again before asking to move.";
 
 pub async fn move_contents(
     runtime: &RuntimeHandle,
@@ -999,24 +1027,22 @@ pub async fn move_contents(
         Ok(plan) => plan,
         Err(result) => return Ok(result),
     };
-    if (&plan.current, &plan.proposed) != (&reviewed.current, &reviewed.proposed) {
+    if (&plan.current, &plan.proposed) != (&reviewed.current, &reviewed.proposed)
+        || plan.next_note.is_some() && plan.stored_notes() != reviewed.stored_notes()
+    {
         result["status"] = json!("error");
-        result["message"] = json!(
-            "The meetings changed while the move waited for review, so nothing was moved. Read them again before asking to move."
-        );
+        result["message"] = json!(MEETINGS_CHANGED);
         return Ok(result);
     }
-    let empty_note = anlg_tiptap::md_to_tiptap_json("")
-        .map_err(failure)?
-        .to_string();
+    let empty_note = json!({"type": "doc", "content": [{"type": "paragraph"}]}).to_string();
     let (from, to) = (source.clone(), target.clone());
     let MovePlan {
         source_title,
         target_title,
         source_notes,
         next_note,
-        source_note_id,
-        target_note_id,
+        source_note,
+        target_note,
         ..
     } = plan;
     let moved = runtime
@@ -1060,33 +1086,33 @@ pub async fn move_contents(
                 .await
                 .map_err(failure)?;
             if let Some(next) = &next_note {
-                let (Some(target_note), Some(source_note)) = (&target_note_id, &source_note_id)
-                else {
+                let (Some(target_note), Some(source_note)) = (&target_note, &source_note) else {
                     transaction.rollback().await.map_err(failure)?;
                     return Err(failure("The target meeting has no note to merge into."));
                 };
-                let target_rows = anlg_db_app::rewrite_session_note_body(
-                    &mut transaction,
-                    target_note,
-                    &to,
-                    next,
-                    &now,
-                )
-                .await
-                .map_err(failure)?;
-                let source_rows = anlg_db_app::rewrite_session_note_body(
-                    &mut transaction,
-                    source_note,
-                    &from,
-                    &empty_note,
-                    &now,
-                )
-                .await
-                .map_err(failure)?;
-                if target_rows != 1 || source_rows != 1 {
-                    transaction.rollback().await.map_err(failure)?;
-                    return Err(failure("The notes changed while moving."));
+                for (note, next_body) in [(target_note, next), (source_note, &empty_note)] {
+                    let rewritten = anlg_db_app::rewrite_session_note_body(
+                        &mut transaction,
+                        anlg_db_app::SessionDocumentBodyUpdate {
+                            id: &note.id,
+                            session_id: &note.session_id,
+                            current_body: &note.body,
+                            current_body_format: &note.body_format,
+                            next_body,
+                            updated_at: &now,
+                        },
+                    )
+                    .await
+                    .map_err(failure)?;
+                    if rewritten != 1 {
+                        transaction.rollback().await.map_err(failure)?;
+                        return Err(failure(MEETINGS_CHANGED));
+                    }
                 }
+            }
+            if services.has_unsaved_text(&from) || services.has_unsaved_text(&to) {
+                transaction.rollback().await.map_err(failure)?;
+                return Err(failure(MEETINGS_CHANGED));
             }
             transaction.commit().await.map_err(failure)?;
             Ok((transcripts, summaries, action_items))
@@ -1351,6 +1377,52 @@ mod tests {
         assert_eq!(items.len(), 2);
         assert_eq!(items[0].speaker.as_deref(), Some("Ben"));
         assert_eq!(items[1].speaker.as_deref(), Some("Ada"));
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_moved_note_leaves_a_blank_memo_that_still_opens() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("move.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        sql(
+            &runtime,
+            "INSERT INTO sessions (id, title) VALUES ('from', 'From'), ('to', 'To')",
+        )
+        .await;
+        sql(&runtime, r#"INSERT INTO session_documents (id, session_id, kind, body)
+            SELECT value, value, 'note', '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Agenda"}]}]}'
+            FROM json_each('["from","to"]')"#).await;
+        let approvals = Approvals::default();
+        let execute = crate::meeting::tools::executor(runtime.clone(), approvals.clone(), None);
+        let moved = tokio::spawn(execute(
+            MeetingTool::MoveMeetingContents {
+                source_meeting_id: Some("from".into()),
+                target_meeting_id: "to".into(),
+            },
+            ToolContext {
+                call_id: "move".into(),
+                review: Some(std::sync::Arc::new(|_| true)),
+                ..Default::default()
+            },
+            CancellationToken::new(),
+        ));
+        pending(&approvals, "move").await;
+        approvals.resolve("move", true);
+        assert_eq!(moved.await.unwrap().unwrap()["status"], "moved");
+        let left = rows(
+            &runtime,
+            "SELECT body, body_format FROM session_documents WHERE id = 'from'",
+            vec![],
+        )
+        .await
+        .unwrap();
+        let (body, format) = (text(&left[0], "body"), text(&left[0], "body_format"));
+        assert!(!desktop_runtime::has_note_body_content(&body, &format));
+        crate::editor::EditorPane::stored_document(body.into(), &format).unwrap();
         runtime.shutdown().await.unwrap();
     }
 
@@ -1737,6 +1809,89 @@ mod tests {
                 "call-move"
             ]
         );
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_move_refuses_notes_whose_stored_content_changed_during_review() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("move.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        sql(
+            &runtime,
+            "INSERT INTO sessions (id, title) VALUES ('from', 'From'), ('to', 'To')",
+        )
+        .await;
+        sql(&runtime, r#"INSERT INTO session_documents (id, session_id, kind, body)
+            SELECT value, value, 'note', '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Agenda"}]}]}'
+            FROM json_each('["from","to"]')"#).await;
+        sql(&runtime, "INSERT INTO session_documents (id, session_id, kind) VALUES ('summary', 'from', 'summary')").await;
+        sql(
+            &runtime,
+            "INSERT INTO transcripts (id, session_id) VALUES ('transcript', 'from')",
+        )
+        .await;
+        sql(
+            &runtime,
+            "INSERT INTO action_items (id, session_id) VALUES ('task', 'from')",
+        )
+        .await;
+        let approvals = Approvals::default();
+        let execute = crate::meeting::tools::executor(runtime.clone(), approvals.clone(), None);
+        let stored = async || {
+            let mut stored = Vec::new();
+            for table in [
+                "SELECT * FROM session_documents ORDER BY id",
+                "SELECT * FROM session_document_versions ORDER BY id",
+                "SELECT * FROM transcripts",
+                "SELECT * FROM action_items",
+            ] {
+                stored.push(rows(&runtime, table, vec![]).await.unwrap());
+            }
+            stored
+        };
+        for (case, change) in [
+            (
+                "source edited during review",
+                r#"UPDATE session_documents SET body = json_insert(body, '$.content[#]', json('{"type":"table"}')) WHERE id = 'from'"#,
+            ),
+            (
+                "target edited during review",
+                r#"UPDATE session_documents SET body = json_insert(body, '$.content[#]', json('{"type":"table"}')) WHERE id = 'to'"#,
+            ),
+            (
+                "source edited as the move commits",
+                r#"CREATE TRIGGER edited AFTER UPDATE ON transcripts BEGIN UPDATE session_documents SET body = json_insert(body, '$.content[#]', json('{"type":"table"}')) WHERE id = 'from'; END"#,
+            ),
+            (
+                "target edited as the move commits",
+                r#"CREATE TRIGGER edited AFTER UPDATE ON transcripts BEGIN UPDATE session_documents SET body = json_insert(body, '$.content[#]', json('{"type":"table"}')) WHERE id = 'to'; END"#,
+            ),
+        ] {
+            let moved = tokio::spawn(execute(
+                MeetingTool::MoveMeetingContents {
+                    source_meeting_id: Some("from".into()),
+                    target_meeting_id: "to".into(),
+                },
+                ToolContext {
+                    call_id: "move".into(),
+                    review: Some(std::sync::Arc::new(|_| true)),
+                    ..Default::default()
+                },
+                CancellationToken::new(),
+            ));
+            pending(&approvals, "move").await;
+            sql(&runtime, change).await;
+            let before = stored().await;
+            approvals.resolve("move", true);
+            let moved = moved.await.unwrap().unwrap();
+            assert_eq!(moved["status"], "error", "{case}: {moved}");
+            assert_eq!(stored().await, before, "{case}");
+            sql(&runtime, "DROP TRIGGER IF EXISTS edited").await;
+        }
         runtime.shutdown().await.unwrap();
     }
 

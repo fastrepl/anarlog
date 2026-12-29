@@ -3198,7 +3198,11 @@ impl EditorPane {
                     if self.tracks_share_revisions {
                         EditorRevisions::record_summary_edit(&self.init.session_id, cx);
                     }
-                    if !model.composing() {
+                    if model.composing() {
+                        if let Some(journal) = &self.journal {
+                            journal.compose();
+                        }
+                    } else {
                         self.pending_composition_publish = false;
                         if let Some(journal) = &self.journal {
                             journal.publish(model.revision, model.document.clone());
