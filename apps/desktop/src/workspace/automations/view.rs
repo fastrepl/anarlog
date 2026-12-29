@@ -103,6 +103,7 @@ pub struct AutomationsView {
     list_scroll: ScrollHandle,
     details_scroll: ScrollHandle,
     add_step: FocusHandle,
+    more: FocusHandle,
     menu_from_keyboard: bool,
     reveal: Option<FocusHandle>,
     created: Option<Arc<str>>,
@@ -179,6 +180,7 @@ impl AutomationsView {
             list_scroll,
             details_scroll: ScrollHandle::new(),
             add_step: cx.focus_handle().tab_stop(true),
+            more: cx.focus_handle().tab_stop(true),
             menu_from_keyboard: false,
             reveal: None,
             created: None,
@@ -579,6 +581,12 @@ impl AutomationsView {
         let mut workflow = workflow;
         workflow.enabled = enabled;
         self.persist(workflow, cx);
+    }
+
+    fn leave_toggle(&self, event: &gpui::ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pending && event.is_keyboard() {
+            self.more.focus(window, cx);
+        }
     }
 
     fn delete(&mut self, selection: Selection, cx: &mut Context<Self>) {
@@ -1510,7 +1518,7 @@ impl AutomationsView {
                 .a11y_button(more.text)
                 .a11y_language(more.locale)
                 .aria_expanded(open)
-                .tab_index(0)
+                .track_focus(&self.more)
                 .focus_visible(move |style| style.bg(colors.accent)),
             )
             .when(open, |view| {
@@ -1736,7 +1744,7 @@ impl AutomationsView {
             )
             .child(if enabled {
                 button(
-                    "automation-toggle",
+                    "automation-disable",
                     None,
                     crate::i18n::t("Disable", cx),
                     Variant::Outline,
@@ -1745,14 +1753,15 @@ impl AutomationsView {
                 )
                 .tab_index(0)
                 .tab_stop(ready_billing && !self.pending)
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, event, window, cx| {
                     if Self::billing_ready(cx) && !this.pending {
-                        this.set_enabled(toggle.clone(), false, cx)
+                        this.set_enabled(toggle.clone(), false, cx);
+                        this.leave_toggle(event, window, cx);
                     }
                 }))
             } else {
                 button(
-                    "automation-toggle",
+                    "automation-enable",
                     Some(catalog_icons::path("ZapIcon")),
                     crate::i18n::t("Save & enable", cx),
                     Variant::Primary,
@@ -1761,9 +1770,10 @@ impl AutomationsView {
                 )
                 .tab_index(0)
                 .tab_stop(!enable_disabled)
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, event, window, cx| {
                     if !enable_disabled {
-                        this.set_enabled(toggle.clone(), true, cx)
+                        this.set_enabled(toggle.clone(), true, cx);
+                        this.leave_toggle(event, window, cx);
                     }
                 }))
             })
@@ -3518,7 +3528,7 @@ impl AutomationsView {
                     )
                     .child(if enabled {
                         self.button(
-                            "starter-toggle",
+                            "starter-disable",
                             None,
                             crate::i18n::t("Disable", cx),
                             Variant::Outline,
@@ -3526,14 +3536,17 @@ impl AutomationsView {
                             window,
                             cx,
                         )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if Self::billing_ready(cx) && !this.pending {
-                                this.starter(id, StarterCommand::SetEnabled(false), cx);
-                            }
-                        }))
+                        .on_click(cx.listener(
+                            move |this, event, window, cx| {
+                                if Self::billing_ready(cx) && !this.pending {
+                                    this.starter(id, StarterCommand::SetEnabled(false), cx);
+                                    this.leave_toggle(event, window, cx);
+                                }
+                            },
+                        ))
                     } else {
                         self.button(
-                            "starter-toggle",
+                            "starter-enable",
                             Some(catalog_icons::path("ZapIcon")),
                             crate::i18n::t("Save & enable", cx),
                             Variant::Primary,
@@ -3541,14 +3554,17 @@ impl AutomationsView {
                             window,
                             cx,
                         )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if enable_blocked {
-                            } else if !account::is_pro(cx) {
-                                this.notify_pro(cx);
-                            } else {
-                                this.starter(id, StarterCommand::SetEnabled(true), cx);
-                            }
-                        }))
+                        .on_click(cx.listener(
+                            move |this, event, window, cx| {
+                                if enable_blocked {
+                                } else if !account::is_pro(cx) {
+                                    this.notify_pro(cx);
+                                } else {
+                                    this.starter(id, StarterCommand::SetEnabled(true), cx);
+                                    this.leave_toggle(event, window, cx);
+                                }
+                            },
+                        ))
                     }),
             );
         let mut steps = Vec::new();

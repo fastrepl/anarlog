@@ -1743,11 +1743,18 @@ fn automation_edits_from_the_keyboard_keep_focus_in_view() {
 
     for name in ["Post standup recaps", "Export every meeting as Markdown"] {
         open(name);
-        reach("tab", button("Disable"));
-        let toggle = app.tree().focus;
-        assert_eq!(press(&["enter"]), button("Save & enable"), "{name}");
-        assert_eq!(press(&["enter"]), button("Disable"), "{name}");
-        assert_eq!(app.tree().focus, toggle);
+        for (key, from, to) in [
+            ("tab", "Disable", "Save & enable"),
+            ("shift-tab", "Save & enable", "Disable"),
+        ] {
+            reach(key, button(from));
+            assert_eq!(press(&["enter"]), button("More"), "{name}");
+            app.key_press("enter");
+            app.key_press("enter");
+            assert_eq!(app.tree().root().items(Role::Menu).len(), 1);
+            app.key_press("escape");
+            app.tree().find(Role::Button, to);
+        }
     }
 
     open("Archive client calls");
