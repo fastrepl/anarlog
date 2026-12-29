@@ -9356,6 +9356,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Уведзены вамі тэкст яшчэ не захаваны. Скапіруйце яго, перш чым закрыць Anarlog."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Нічога не зменена, бо ўкладзенасць была б занадта глыбокай. Зменшыце колькасць узроўняў і паспрабуйце яшчэ раз."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "Уведзены вамі тэкст яшчэ не захаваны. Скапіруйце яго і ўстаўце ў іншае месца, перш чым закрыць Anarlog."
 
@@ -10113,6 +10117,14 @@ msgstr "Спасылка на праграму недапушчальная аб
 #: src/application.rs
 msgid "Invalid deep link"
 msgstr "Недапушчальная спасылка на праграму"
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Не ўдалося загрузіць замацаваныя ўкладкі. Захаваны спіс немагчыма прачытаць, таму ён застаўся без змен."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Не ўдалося загрузіць замацаваныя ўкладкі. Каб паспрабаваць яшчэ раз, перазапусціце Anarlog."
 
 #: src/application.rs
 #: src/workspace/pins.rs

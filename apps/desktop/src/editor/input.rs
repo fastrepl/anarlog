@@ -37,6 +37,11 @@ impl EditorPane {
         Caret::reset_entity(&self.caret, cx);
         let raw_key = event.keystroke.key.as_str();
         let modifiers = event.keystroke.modifiers;
+        let composing_key = self.compose_key;
+        self.compose_key = raw_key == "multi_key"
+            || composing_key
+                && event.keystroke.key_char.is_none()
+                && (raw_key == "space" || raw_key.chars().count() == 1);
 
         if self.resize.is_some() && raw_key == "escape" {
             self.resize = None;
@@ -221,6 +226,10 @@ impl EditorPane {
             }
             return;
         }
+        if composing_key && raw_key == "escape" {
+            cx.stop_propagation();
+            return;
+        }
         if event.prefer_character_input {
             return;
         }
@@ -374,6 +383,22 @@ impl EditorPane {
                 let result = model.move_list_item(raw_key == "up").map(|_| ());
                 self.edited(before, result, cx);
                 self.reveal_caret();
+            }
+            cx.stop_propagation();
+            return;
+        }
+
+        if raw_key == "enter"
+            && modifiers.secondary(cx)
+            && !modifiers.shift
+            && !modifiers.alt
+            && let Some(model) = &mut self.model
+            && let Some(task) = model.task_at_caret()
+        {
+            if !event.is_held {
+                let before = model.revision;
+                let result = model.toggle_task(task);
+                self.edited(before, result, cx);
             }
             cx.stop_propagation();
             return;
@@ -831,6 +856,9 @@ impl EntityInputHandler for EditorPane {
         let before = model.revision;
         let end = text.encode_utf16().count();
         let result = model.compose(range, text, selected.unwrap_or(end..end));
+        if result.is_ok() && model.revision == before && !model.composing() {
+            return;
+        }
         self.edited(before, result, cx);
         self.typed(Some(before), cx);
     }

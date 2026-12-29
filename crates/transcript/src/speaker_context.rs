@@ -86,6 +86,14 @@ impl SpeakerContext {
         }
     }
 
+    pub fn without_name_guesses(mut self) -> Self {
+        for interval in &mut self.intervals {
+            interval.participants.clear();
+            interval.title.clear();
+        }
+        self
+    }
+
     pub fn is_empty(&self) -> bool {
         self.intervals.is_empty() && self.meetings.is_empty()
     }

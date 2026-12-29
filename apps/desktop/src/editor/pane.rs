@@ -249,6 +249,7 @@ struct DropImportContext {
 
 type FirstBlock = Rc<dyn Fn(gpui::AnyElement, &mut Window, &mut App) -> gpui::AnyElement>;
 
+#[derive(Clone)]
 struct SaveWarning {
     shown: String,
     spoken: SharedString,
@@ -272,11 +273,13 @@ pub struct EditorPane {
     first_store: FirstStore,
     pub(super) message: String,
     save_warning: Option<SaveWarning>,
+    unsaved_warning: Option<SaveWarning>,
     save_warnings: u64,
     announce_retry: bool,
     pub(crate) newest_conflict: u64,
     pub(super) list: ListState,
     list_count: usize,
+    edited_root: Option<super::document::NodeRef>,
     pub(super) projection: HashMap<u64, Arc<ProjectedBlock>>,
     pub(super) projecting: HashSet<u64>,
     pub(super) layouts: HashMap<u64, VisibleLayout>,
@@ -301,11 +304,13 @@ pub struct EditorPane {
     drag_scroll: Option<gpui::Task<()>>,
     bottom_inset: Pixels,
     full_width: bool,
+    pub(super) compose_key: bool,
     pub(super) wrap_end: bool,
     pub(super) preferred_x: Option<Pixels>,
     ime_caret: Option<(gpui::Bounds<Pixels>, f32)>,
     pub(super) viewport: Option<gpui::Bounds<Pixels>>,
     pending_reveal: Option<usize>,
+    rows_changed: bool,
     clipboard_generation: u64,
     pub(super) external_generation: u64,
     in_flight_external_reload: Option<ExternalRevision>,
@@ -542,6 +547,7 @@ impl EditorPane {
             .detach();
         cx.on_blur(&focus, window, |this, _, cx| {
             this.focused = false;
+            this.compose_key = false;
             this.ime_caret = None;
             this.resize = None;
             this.dragging = false;
@@ -584,11 +590,13 @@ impl EditorPane {
             first_store: FirstStore::Settled,
             message: String::new(),
             save_warning: None,
+            unsaved_warning: None,
             save_warnings: 0,
             announce_retry: false,
             newest_conflict: 0,
             list,
             list_count,
+            edited_root: None,
             projection: HashMap::new(),
             projecting: HashSet::new(),
             layouts: HashMap::new(),
@@ -618,11 +626,13 @@ impl EditorPane {
             drag_scroll: None,
             bottom_inset: px(0.),
             full_width: true,
+            compose_key: false,
             wrap_end: false,
             preferred_x: None,
             ime_caret: None,
             viewport: None,
             pending_reveal: None,
+            rows_changed: false,
             clipboard_generation: 0,
             external_generation: 0,
             in_flight_external_reload: None,
@@ -724,6 +734,7 @@ impl EditorPane {
             .detach();
         cx.on_blur(&focus, window, |this, _, cx| {
             this.focused = false;
+            this.compose_key = false;
             this.ime_caret = None;
             this.resize = None;
             this.dragging = false;
@@ -980,11 +991,13 @@ impl EditorPane {
             first_store,
             message: String::new(),
             save_warning: None,
+            unsaved_warning: None,
             save_warnings: 0,
             announce_retry: false,
             newest_conflict: 0,
             list: ListState::new(0, ListAlignment::Top, px(400.)),
             list_count: 0,
+            edited_root: None,
             projection: HashMap::new(),
             projecting: HashSet::new(),
             layouts: HashMap::new(),
@@ -1010,11 +1023,13 @@ impl EditorPane {
             drag_scroll: None,
             bottom_inset: px(0.),
             full_width: true,
+            compose_key: false,
             wrap_end: false,
             preferred_x: None,
             ime_caret: None,
             viewport: None,
             pending_reveal: None,
+            rows_changed: false,
             clipboard_generation: 0,
             external_generation: 0,
             in_flight_external_reload: None,
@@ -1789,11 +1804,7 @@ impl EditorPane {
                     )]),
                 )
             });
-        let index = surface::block_index(&model.document, resize.start);
         self.edited(before, result, cx);
-        if let Some(index) = index.filter(|index| *index < self.list_count) {
-            self.splice_list_block(index, cx);
-        }
     }
 
     pub fn find(&mut self, query: &str, options: FindOptions, cx: &mut Context<Self>) {
@@ -1841,10 +1852,6 @@ impl EditorPane {
         } else {
             vec![current.clone()]
         };
-        let blocks: std::collections::BTreeSet<_> = ranges
-            .iter()
-            .filter_map(|range| surface::block_index(&model.document, range.start))
-            .collect();
         let before = model.revision;
         let result = model.transaction(|model| {
             ranges
@@ -1853,11 +1860,6 @@ impl EditorPane {
                 .try_for_each(|range| model.replace(range.clone(), replacement))
         });
         self.edited(before, result, cx);
-        for index in blocks {
-            if index < self.list_count {
-                self.splice_list_block(index, cx);
-            }
-        }
         self.refresh_find();
         let resume = current.start + replacement.encode_utf16().count();
         if let Some(find) = &mut self.find {
@@ -2119,9 +2121,22 @@ impl EditorPane {
         }
         match result {
             Ok(DocumentWatchEvent::Present(snapshot)) => {
-                if self.first_store == FirstStore::Missing {
-                    self.first_store = FirstStore::Seen;
-                    self.resend_first_draft(cx);
+                let resend = match self.first_store {
+                    FirstStore::Missing => {
+                        self.first_store = FirstStore::Seen;
+                        true
+                    }
+                    FirstStore::Seen => matches!(
+                        self.lifecycle,
+                        DocumentLifecycle::Loaded(SyncState::SaveConflict {
+                            remote: ConflictRemote::Loading | ConflictRemote::LoadFailed,
+                            ..
+                        })
+                    ),
+                    FirstStore::Settled => false,
+                };
+                if resend {
+                    self.resend_first_draft(&snapshot, cx);
                 }
                 self.apply_external_revision(snapshot, window, cx)
             }
@@ -2157,21 +2172,25 @@ impl EditorPane {
         }
     }
 
-    fn resend_first_draft(&mut self, cx: &mut Context<Self>) -> bool {
-        match self.lifecycle {
-            DocumentLifecycle::Loaded(SyncState::SaveError { .. }) => {}
+    fn resend_first_draft(&mut self, stored: &DocumentSnapshot, cx: &mut Context<Self>) -> bool {
+        let settled = match self.lifecycle {
+            DocumentLifecycle::Loaded(SyncState::SaveError { .. }) => self.has_failed_save(),
             DocumentLifecycle::Loaded(SyncState::SaveConflict { .. })
-                if self
-                    .journal
-                    .as_ref()
-                    .is_some_and(SaveJournal::reopen_conflict_for_retry) =>
+                if stored.same_revision_content(&self.init.document)
+                    && self
+                        .journal
+                        .as_ref()
+                        .is_some_and(SaveJournal::reopen_conflict_for_retry) =>
             {
                 self.next_external_generation();
                 self.enter(SyncState::SaveError { external: None });
+                true
             }
             _ => return false,
+        };
+        if settled {
+            self.first_store = FirstStore::Settled;
         }
-        self.first_store = FirstStore::Settled;
         self.retry_save(cx);
         true
     }
@@ -2338,7 +2357,9 @@ impl EditorPane {
                         } else {
                             self.set_external_available_message();
                         }
-                    } else if self.current_external().is_none() && !self.is_watch_stopped_message()
+                    } else if self.current_external().is_none()
+                        && !self.is_watch_stopped_message()
+                        && !self.is_nested_too_deeply_message()
                     {
                         self.message.clear();
                     }
@@ -3141,10 +3162,17 @@ impl EditorPane {
         Caret::reset_entity(&self.caret, cx);
         if let Err(error) = result {
             if !self.is_remotely_deleted() {
-                self.message = error;
+                if error == crate::i18n::NESTED_TOO_DEEPLY {
+                    self.warn_nested_too_deeply(cx);
+                } else {
+                    self.message = error;
+                }
             }
         } else if !self.is_remotely_deleted() && !self.is_watch_stopped_message() {
-            self.message.clear();
+            match self.unsaved_warning.clone() {
+                Some(warning) => self.show_warning(warning),
+                None => self.message.clear(),
+            }
         }
         let Some(model) = &mut self.model else {
             return;
@@ -3181,7 +3209,11 @@ impl EditorPane {
                     if self.tracks_share_revisions {
                         EditorRevisions::record_summary_edit(&self.init.session_id, cx);
                     }
-                    if !model.composing() {
+                    if model.composing() {
+                        if let Some(journal) = &self.journal {
+                            journal.compose();
+                        }
+                    } else {
                         self.pending_composition_publish = false;
                         if let Some(journal) = &self.journal {
                             journal.publish(model.revision, model.document.clone());
@@ -3206,11 +3238,24 @@ impl EditorPane {
             }
             let count = model.document.root.children.render_blocks();
             let caret_block = surface::block_index(&model.document, model.selection.head);
+            let root = model.document.root.clone();
+            let changed = self
+                .edited_root
+                .as_ref()
+                .map_or(0..count, |old| surface::changed_blocks(old, &root));
+            self.edited_root = Some(root);
             if count != self.list_count {
                 self.list_count = count;
+                let top = self.list.logical_scroll_top();
                 self.reset_list(cx);
-            } else if let Some(index) = caret_block {
-                self.splice_list_block(index, cx);
+                self.list.scroll_to(top);
+                self.rows_changed = true;
+            } else {
+                if let Some(index) = caret_block {
+                    self.splice_list_block(index, cx);
+                }
+                self.list
+                    .remeasure_items(changed.start..(changed.end + 1).min(count));
             }
             self.reveal_caret();
         }
@@ -3409,18 +3454,20 @@ impl EditorPane {
             MentionTarget::Session(id) => ("session", id),
             MentionTarget::Organization(id) => ("organization", id),
         };
-        model.select(Selection {
+        let mention = Selection {
             anchor: start,
             head: model.selection.head,
+        };
+        let result = model.edit_at(mention, |model| {
+            model.insert_inline_atom(
+                "mention-@",
+                serde_json::Map::from_iter([
+                    ("id".into(), serde_json::json!(id)),
+                    ("type".into(), serde_json::json!(kind)),
+                    ("label".into(), serde_json::json!(candidate.label)),
+                ]),
+            )
         });
-        let result = model.insert_inline_atom(
-            "mention-@",
-            serde_json::Map::from_iter([
-                ("id".into(), serde_json::json!(id)),
-                ("type".into(), serde_json::json!(kind)),
-                ("label".into(), serde_json::json!(candidate.label)),
-            ]),
-        );
         self.edited(before, result, cx);
     }
 
@@ -4644,7 +4691,7 @@ impl EditorPane {
         let aspect_ratio = natural.map(|size| size.width.0 as f32 / size.height.0 as f32);
         let a11y_label = image_accessible_label(node);
         let drag_label: SharedString = a11y_label.clone().into();
-        let inset = if place == RowPlace::Cell { 0. } else { 12. };
+        let inset = place.inset();
         let indent = style.indent() as f32;
         let entity = cx.entity();
         let container_entity = entity.clone();
@@ -5078,6 +5125,7 @@ impl EditorPane {
         enum Prepared {
             Code(String),
             Slice(Document, bool),
+            Link(String),
         }
         let Some(model) = &self.model else {
             return;
@@ -5091,6 +5139,8 @@ impl EditorPane {
             .document
             .resolve(selection.head)
             .is_ok_and(|resolved| resolved.node.kind() == "codeBlock");
+        let snapshot = (rich && metadata.is_none() && !model.read_only && !model.composing())
+            .then(|| model.document.clone());
         let destination = self.init.document.id.0.clone();
         let job = cx.background_executor().spawn(async move {
             if code {
@@ -5098,6 +5148,10 @@ impl EditorPane {
                 if text.len() > 1024 * 1024 { return Err("Paste exceeds the 1 MiB transaction limit".into()); }
                 return Ok(Prepared::Code(text));
             }
+            let address = snapshot.and_then(|document| {
+                let address = clipboard::web_address(&text)?;
+                clipboard::label_selected(&document, selection.range()).then_some(address)
+            });
             let slice = || {
                 if let Some(metadata) = metadata { return clipboard::parse_slice(&metadata, &destination); }
                 if rich
@@ -5114,7 +5168,10 @@ impl EditorPane {
                 })).collect();
                 Document::parse(serde_json::json!({"type":"doc","content":content}).to_string().into()).map(|document| (document, true))
             };
-            slice().map(|(fragment, open)| Prepared::Slice(fragment, open))
+            slice().map(|(fragment, open)| match address {
+                Some(address) if clipboard::shows_only_address(&fragment, &address) => Prepared::Link(address),
+                _ => Prepared::Slice(fragment, open),
+            })
         });
         cx.spawn(async move |entity, cx| {
             let prepared = job.await;
@@ -5128,6 +5185,7 @@ impl EditorPane {
                 let result = prepared.and_then(|prepared| match prepared {
                     Prepared::Code(text) => model.replace(selection.range(), &text),
                     Prepared::Slice(fragment, open) => model.insert_slice(fragment, open),
+                    Prepared::Link(address) => model.transaction(|model| model.set_link(&address)),
                 });
                 this.edited(revision, result, cx);
                 this.typed(Some(revision), cx);
@@ -5154,9 +5212,9 @@ impl EditorPane {
                     return;
                 }
                 match result {
-                    Ok(DocumentWatchEvent::Present(_))
+                    Ok(DocumentWatchEvent::Present(snapshot))
                         if this.first_store != FirstStore::Settled
-                            && this.resend_first_draft(cx) => {}
+                            && this.resend_first_draft(&snapshot, cx) => {}
                     Ok(DocumentWatchEvent::Present(snapshot)) => {
                         this.enter(SyncState::SaveConflict {
                             generation,
@@ -5337,6 +5395,15 @@ impl EditorPane {
 
     fn enter(&mut self, next: SyncState) {
         let conflicts = matches!(next, SyncState::SaveConflict { .. });
+        if matches!(
+            next,
+            SyncState::SaveConflict {
+                remote: ConflictRemote::Ready(_),
+                ..
+            }
+        ) {
+            self.first_store = FirstStore::Settled;
+        }
         let previous = self.lifecycle.advance(DocumentLifecycle::Loaded(next));
         if conflicts
             && !matches!(
@@ -5345,6 +5412,13 @@ impl EditorPane {
             )
         {
             self.newest_conflict = SAVE_CONFLICTS.fetch_add(1, Ordering::Relaxed);
+        }
+        if !matches!(
+            self.lifecycle,
+            DocumentLifecycle::Loaded(SyncState::SaveError { .. })
+        ) && let Some(warning) = self.unsaved_warning.take()
+        {
+            self.clear_banner(&warning.shown);
         }
         let retired = match (previous, &self.lifecycle) {
             (
@@ -5396,12 +5470,33 @@ impl EditorPane {
         let (message, locale) = crate::i18n::unsaved_text_error(error, cx);
         let retried = std::mem::take(&mut self.announce_retry);
         let announce = retried || self.first_store != FirstStore::Missing;
-        self.show_warning(SaveWarning {
+        let warning = SaveWarning {
             spoken: message.clone().into(),
             shown: message,
             locale,
             announce,
+        };
+        self.unsaved_warning = Some(warning.clone());
+        self.show_warning(warning);
+    }
+
+    fn warn_nested_too_deeply(&mut self, cx: &App) {
+        let refusal = crate::i18n::t_resolved(crate::i18n::NESTED_TOO_DEEPLY, cx);
+        self.message.clear();
+        self.show_warning(SaveWarning {
+            shown: refusal.text.into(),
+            spoken: refusal.text.into(),
+            locale: refusal.locale,
+            announce: true,
         });
+    }
+
+    fn is_nested_too_deeply_message(&self) -> bool {
+        self.save_warning.as_ref().is_some_and(|warning| {
+            warning.shown == self.message
+                && warning.shown
+                    == crate::i18n::t_for(warning.locale, crate::i18n::NESTED_TOO_DEEPLY)
+        })
     }
 
     fn clear_banner(&mut self, banner: &str) {
@@ -5928,6 +6023,23 @@ impl EditorPane {
         self.projection.insert(id, projected);
     }
 
+    fn block_layout(
+        &self,
+        model: &EditorModel,
+        index: usize,
+    ) -> Option<(super::document::NodeRef, usize, BlockStyle)> {
+        let (node, start, mut style) = surface::block_layout(&model.document, index)?;
+        if index == 1
+            && self.title.is_some()
+            && model.document.root.children.get(0).is_some_and(|first| {
+                first.kind() == "heading" && surface::heading_level(first) == 1
+            })
+        {
+            style.space = 0;
+        }
+        Some((node, start, style))
+    }
+
     fn render_block(
         &mut self,
         index: usize,
@@ -5943,7 +6055,7 @@ impl EditorPane {
             return self.load_failed_reason(too_large, window, cx);
         }
         let Some((node, start, style, selection)) = self.model.as_ref().and_then(|model| {
-            let (node, start, style) = surface::block_layout(&model.document, index)?;
+            let (node, start, style) = self.block_layout(model, index)?;
             Some((node, start, style, model.selection))
         }) else {
             return div().into_any_element();
@@ -5988,7 +6100,7 @@ impl EditorPane {
                         let still_matches = this
                             .model
                             .as_ref()
-                            .and_then(|model| surface::block_layout(&model.document, index))
+                            .and_then(|model| this.block_layout(model, index))
                             .is_some_and(|(current_node, _, current_style)| {
                                 current_node.id == id
                                     && Arc::ptr_eq(&current_node, &expected_source)
@@ -6045,14 +6157,13 @@ impl EditorPane {
                     .map(|cell| cell.row + cell.rowspan as i16 - 1)
                     .max()
                     .unwrap_or(0);
-                div()
+                let table = div()
                     .id(("editor-table", table_id))
                     .role(gpui::Role::Table)
                     .aria_column_count(usize::from(grid.columns))
                     .grid()
                     .grid_cols(grid.columns)
                     .w_full()
-                    .my_4()
                     .overflow_hidden()
                     .rounded(crate::ui::theme::radius::LG)
                     .border_1()
@@ -6077,8 +6188,8 @@ impl EditorPane {
                             .when(!last_col, |view| view.border_r_1())
                             .when(!last_row, |view| view.border_b_1())
                             .border_color(colors.border)
-                            .py_2()
-                            .px_3()
+                            .py(px(2.))
+                            .px_2()
                             .when(cell.header, |view| {
                                 view.bg(colors.muted)
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -6089,7 +6200,9 @@ impl EditorPane {
                                         &span.node,
                                         start + row.start + span.position,
                                         &row.style,
-                                        RowPlace::Cell,
+                                        RowPlace::Cell {
+                                            header: cell.header,
+                                        },
                                         window,
                                         cx,
                                     )
@@ -6100,7 +6213,9 @@ impl EditorPane {
                                         row.clone(),
                                         start,
                                         current,
-                                        RowPlace::Cell,
+                                        RowPlace::Cell {
+                                            header: cell.header,
+                                        },
                                         placeholder(row),
                                         None,
                                         marked.clone(),
@@ -6109,7 +6224,12 @@ impl EditorPane {
                                     )
                                 }
                             }))
-                    }))
+                    }));
+                div()
+                    .w_full()
+                    .py_4()
+                    .px(px(RowPlace::Body.inset()))
+                    .child(table)
                     .into_any_element()
             }
             Some(block) => div()
@@ -6308,6 +6428,9 @@ impl EditorPane {
         {
             let head = model.selection.head;
             self.pending_reveal = Some(head);
+            if self.rows_changed {
+                return;
+            }
             let block_rendered =
                 surface::block_layout(&model.document, index).is_some_and(|(node, _, _)| {
                     self.layouts.contains_key(&node.id)
@@ -6332,12 +6455,55 @@ impl EditorPane {
         }
     }
 
+    fn reveal_caret_row(
+        &mut self,
+        viewport: gpui::Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self
+            .model
+            .as_ref()
+            .and_then(|model| surface::block_index(&model.document, model.selection.head))
+        else {
+            return;
+        };
+        if let Some(row) = self.list.bounds_for_item(index) {
+            let line = row.top() + row.size.height.min(window.line_height());
+            let distance =
+                (line - (viewport.bottom() - self.bottom_inset)).min(row.top() - viewport.top());
+            if distance <= px(0.) {
+                if self.projecting.is_empty() {
+                    self.pending_reveal = None;
+                    self.rows_changed = false;
+                }
+                return;
+            }
+            self.list.scroll_by(distance);
+        } else {
+            self.list.scroll_to(ListOffset {
+                item_ix: index,
+                offset_in_item: px(0.),
+            });
+        }
+        let entity = cx.weak_entity();
+        window.on_next_frame(move |_, cx| {
+            let _ = entity.update(cx, |_, cx| cx.notify());
+        });
+    }
+
     fn finish_reveal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_attachment_backup_focused(window) {
             self.pending_reveal = None;
             return;
         }
-        let Some(head) = self.pending_reveal else {
+        let Some(head) = self.pending_reveal.filter(|head| {
+            self.model
+                .as_ref()
+                .is_some_and(|model| model.selection.head == *head)
+        }) else {
+            self.pending_reveal = None;
+            self.rows_changed = false;
             return;
         };
         let Some(viewport) = self.viewport else {
@@ -6348,32 +6514,33 @@ impl EditorPane {
             .values()
             .find_map(|layout| layout.caret_bounds(head, self.wrap_end))
         else {
+            if self.rows_changed {
+                self.reveal_caret_row(viewport, window, cx);
+            }
             return;
+        };
+        let bottom = if self.rows_changed {
+            (viewport.bottom() - self.bottom_inset).max(viewport.top() + caret.size.height)
+        } else {
+            viewport.bottom()
         };
         let distance = if caret.top() < viewport.top() {
             caret.top() - viewport.top()
-        } else if caret.bottom() > viewport.bottom() {
-            caret.bottom() - viewport.bottom()
+        } else if caret.bottom() > bottom {
+            caret.bottom() - bottom
         } else {
             px(0.)
         };
-        if distance == px(0.) {
+        if distance.abs() < px(0.5) {
             if self.projecting.is_empty() {
                 self.pending_reveal = None;
+                self.rows_changed = false;
             }
         } else {
+            self.list.scroll_by(distance);
             let entity = cx.weak_entity();
             window.on_next_frame(move |_, cx| {
-                let _ = entity.update(cx, |this, cx| {
-                    if this
-                        .model
-                        .as_ref()
-                        .is_some_and(|model| model.selection.head == head)
-                    {
-                        this.list.scroll_by(distance);
-                        cx.notify();
-                    }
-                });
+                let _ = entity.update(cx, |_, cx| cx.notify());
             });
         }
     }
