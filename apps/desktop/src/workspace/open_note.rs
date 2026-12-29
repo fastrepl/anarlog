@@ -3290,6 +3290,12 @@ impl NoteView {
             .any(|summary| summary.editor.read(cx).is_dirty())
     }
 
+    pub(crate) fn has_unsaved_transcript(&self, cx: &gpui::App) -> bool {
+        self.transcript
+            .as_ref()
+            .is_some_and(|transcript| transcript.read(cx).has_blocking_drafts(cx))
+    }
+
     pub fn summary_busy(&self, session: &str, cx: &gpui::App) -> bool {
         self.current
             .as_ref()

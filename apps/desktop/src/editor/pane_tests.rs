@@ -4558,6 +4558,41 @@ fn multi_owner_read_only_locks_preserve_sibling_and_remotely_deleted_locks(
 }
 
 #[gpui::test]
+fn a_note_has_room_above_its_title_only_near_the_top(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("Agenda"); 80]);
+    let editor = fixture.editor.clone();
+    editor.update(cx, |editor, _| {
+        editor.set_first_block(|block, _, _| {
+            div()
+                .debug_selector(|| "note-top".into())
+                .child(block)
+                .into_any_element()
+        })
+    });
+    let scrolled = |cx: &mut VisualTestContext, item_ix: usize, y: f32| {
+        editor.update(cx, |editor, cx| {
+            editor.list.scroll_to(gpui::ListOffset {
+                item_ix,
+                offset_in_item: px(y),
+            });
+            cx.notify();
+        });
+        frame(cx);
+        editor.read_with(cx, |editor, _| editor.list.viewport_bounds())
+    };
+    let far = scrolled(cx, 20, 0.);
+    for (y, room) in [(0., 10.), (4., 6.), (12., 0.)] {
+        let list = scrolled(cx, 0, y);
+        assert_eq!(list.top(), far.top() - px(room));
+        assert_eq!(list.bottom(), far.bottom());
+        assert_eq!(
+            cx.debug_bounds("note-top").unwrap().top(),
+            far.top() - px(y)
+        );
+    }
+}
+
+#[gpui::test]
 fn typing_projects_edited_and_new_blocks_synchronously_without_stale_frame_or_scroll_jump(
     cx: &mut TestAppContext,
 ) {
@@ -5535,4 +5570,66 @@ fn a_note_too_large_to_follow_says_its_updates_stopped(cx: &mut TestAppContext) 
         editor.read_with(cx, |editor, _| !editor.message.is_empty())
     });
     assert_eq!(texts(&editor, cx), ["First"]);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn note_menu_labels_are_not_cut_off_above_or_below() {
+    use super::menu::{MentionCandidate, MentionTarget};
+
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("library.sqlite"),
+    })
+    .unwrap();
+    block_on(ready.receive()).unwrap();
+    let note = block_on(runtime.create_note("Menus".into()).unwrap().receive()).unwrap();
+    let mut glyphs = crate::test_support::glyphs::GlyphWindow::new();
+    let (window, editor) = glyphs.open(|window, cx| {
+        let context = LaneContext {
+            runtime: runtime.clone(),
+        };
+        let init = EditorInit {
+            session_id: note.summary.id,
+            document: note.note.unwrap(),
+            return_focus: cx.focus_handle(),
+        };
+        cx.new(|cx| EditorPane::new(context, init, window, cx))
+    });
+    let executor = glyphs.cx.background_executor().clone();
+    wait_until(executor, "the editor load", || {
+        glyphs.draw(window);
+        glyphs.cx.update(|cx| editor.read(cx).model.is_some())
+    });
+    glyphs
+        .cx
+        .update(|cx| editor.update(cx, |editor, cx| editor.replace_text(None, "Agenda ", cx)));
+    let closed = glyphs.draw(window).len();
+    let mut cut_off = |open: &dyn Fn(&mut EditorPane, &mut Context<EditorPane>)| {
+        glyphs
+            .cx
+            .update(|cx| editor.update(cx, |editor, cx| open(editor, cx)));
+        let drawn = glyphs.draw(window);
+        assert!(drawn.len() > closed + 20, "the menu was not drawn");
+        drawn.iter().filter(|glyph| glyph.is_cut_off()).count()
+    };
+    let commands = cut_off(&|editor, cx| {
+        editor.replace_text(None, "/heading", cx);
+        assert_eq!(editor.slash.as_ref().unwrap().items().len(), 3);
+    });
+    let mentions = cut_off(&|editor, cx| {
+        editor.use_external_mention_provider(true);
+        let start = editor.slash.as_ref().unwrap().start;
+        let end = editor.model.as_ref().unwrap().selection.head;
+        editor.replace_text(Some(start..end), "@", cx);
+        assert!(editor.slash.is_none());
+        editor.mention.as_mut().unwrap().results.candidates = ["Gregory Quigley", "སྤྱི་ཚོགས་ཀྱི་གྲོས་ཚོགས"]
+            .map(|label| MentionCandidate {
+                label: label.into(),
+                target: MentionTarget::Human(label.into()),
+            })
+            .into();
+        cx.notify();
+    });
+    assert_eq!((commands, mentions), (0, 0), "cut off (commands, mentions)");
 }

@@ -1107,6 +1107,48 @@ async fn bounded_queue_rejects_overflow_drains_writes_and_flushes_on_shutdown() 
 }
 
 #[tokio::test]
+async fn one_free_place_reaches_one_waiter_instead_of_passing_between_them() {
+    let directory = tempfile::tempdir().unwrap();
+    let runtime = start(&Profile {
+        database: directory.path().join("library.sqlite"),
+    })
+    .await;
+    let hold = || {
+        let (started_tx, started_rx) = oneshot::channel();
+        let (release_tx, release_rx) = oneshot::channel::<()>();
+        runtime
+            .submit(move |_| async move {
+                let _ = started_tx.send(());
+                let _ = release_rx.await;
+                Ok(())
+            })
+            .unwrap();
+        (started_rx, release_tx)
+    };
+    let (started, release) = hold();
+    started.await.unwrap();
+    let (next_started, release_next) = hold();
+    while runtime.flush().is_ok() {}
+    let mut waiters = [
+        Box::pin(runtime.queue_space()),
+        Box::pin(runtime.queue_space()),
+    ];
+    for waiter in &mut waiters {
+        assert!(futures::FutureExt::now_or_never(waiter).is_none());
+    }
+    release.send(()).unwrap();
+    next_started.await.unwrap();
+    let (space, _, others) = futures::future::select_all(waiters).await;
+    space.unwrap();
+    runtime.flush().unwrap();
+    release_next.send(()).unwrap();
+    for waiter in others {
+        waiter.await.unwrap();
+    }
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn cancellation_and_generation_do_not_apply_stale_reads() {
     let directory = tempfile::tempdir().unwrap();
     let runtime = start(&Profile {
@@ -1630,5 +1672,80 @@ async fn library_tracks_has_content_across_notes_transcripts_and_watches_saves()
     assert!(by_id(&updated, "empty-event").has_content);
 
     watch.unsubscribe().await.unwrap();
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_document_try_does_not_wait_for_the_lock_or_change_later_waits() {
+    let directory = tempfile::tempdir().unwrap();
+    let profile = Profile {
+        database: directory.path().join("try.sqlite"),
+    };
+    let runtime = start(&profile).await;
+    let session = runtime
+        .create_note("Try".into())
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let base = session.note.unwrap();
+    let body: Arc<str> = r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"typed"}]}]}"#.into();
+    let attempt = || {
+        runtime
+            .try_save_document(SaveDocument {
+                base: base.clone(),
+                body: body.clone(),
+            })
+            .unwrap()
+            .receive()
+    };
+    let execute = |sql: &'static str| {
+        runtime
+            .submit(move |services| async move {
+                Ok(services.executor.execute(sql.into(), vec![]).await.unwrap())
+            })
+            .unwrap()
+            .receive()
+    };
+    const WAIT: &str = "PRAGMA busy_timeout";
+    let wait = execute(WAIT).await.unwrap();
+    let mut other = sqlx::SqliteConnection::connect_with(
+        &SqliteConnectOptions::new().filename(&profile.database),
+    )
+    .await
+    .unwrap();
+
+    sqlx::raw_sql("BEGIN IMMEDIATE")
+        .execute(&mut other)
+        .await
+        .unwrap();
+    assert!(matches!(attempt().await, Err(ServiceError::NotStarted(_))));
+    let refused = runtime
+        .submit(|services| async move {
+            let attempt = services
+                .executor
+                .try_execute_write("DELETE FROM sessions".into(), vec![]);
+            Ok(tokio::time::timeout(std::time::Duration::from_secs(4), attempt).await)
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert!(refused.expect("the try must not wait").is_err());
+    assert_eq!(execute(WAIT).await.unwrap(), wait);
+    sqlx::raw_sql("ROLLBACK").execute(&mut other).await.unwrap();
+
+    execute(
+        "CREATE TRIGGER broken AFTER UPDATE ON session_documents
+         BEGIN SELECT RAISE(ABORT, 'database is locked'); END",
+    )
+    .await
+    .unwrap();
+    assert!(matches!(attempt().await, Err(ServiceError::Failed(_))));
+    assert_eq!(execute(WAIT).await.unwrap(), wait);
+    execute("DROP TRIGGER broken").await.unwrap();
+
+    assert_eq!(attempt().await.unwrap().body, body);
+    assert_eq!(execute(WAIT).await.unwrap(), wait);
     runtime.shutdown().await.unwrap();
 }

@@ -7812,6 +7812,7 @@ fn a_note_window_announces_every_close_refused_until_the_title_saves() {
     };
 
     const REFUSED: &str = "Close paused; the title was not saved.";
+    const UNSAVED: &str = "Close paused; draft retained: What you typed isn't saved yet. Copy it before you close Anarlog.";
 
     let app = Harness::start();
     app.app.update(|cx| {
@@ -7852,7 +7853,7 @@ fn a_note_window_announces_every_close_refused_until_the_title_saves() {
             .unwrap()
         });
     };
-    let refused = |earlier: Option<NodeId>| {
+    let refused = |warning: &str, earlier: Option<NodeId>| {
         for _ in 0..50 {
             futures::executor::block_on(app.runtime.flush().unwrap().receive()).unwrap();
             app.platform.dispatcher.run_until_parked();
@@ -7861,7 +7862,7 @@ fn a_note_window_announces_every_close_refused_until_the_title_saves() {
                 .root()
                 .items(Role::Alert)
                 .into_iter()
-                .filter(|alert| alert.label() == REFUSED)
+                .filter(|alert| alert.label() == warning)
                 .map(|alert| alert.id)
                 .collect::<Vec<_>>();
             if let [alert] = alerts[..]
@@ -7891,9 +7892,9 @@ fn a_note_window_announces_every_close_refused_until_the_title_saves() {
         Some(ActionData::Value("Mine".into())),
     );
     close();
-    let first = refused(None);
+    let first = refused(REFUSED, None);
     close();
-    refused(Some(first));
+    refused(REFUSED, Some(first));
     let tree = app.window_tree(note);
     let draft = tree.find(Role::TextInput, "Session title");
     assert_eq!(draft.value(), Some("Mine"));
@@ -7908,6 +7909,36 @@ fn a_note_window_announces_every_close_refused_until_the_title_saves() {
             .try_find(Role::Alert, REFUSED)
             .is_none()
     );
+
+    run_sql(
+        &app,
+        "CREATE TRIGGER fail_text BEFORE UPDATE ON session_documents
+         BEGIN SELECT RAISE(ABORT, 'no such column'); END;",
+    );
+    let memo = app.window_tree(note).root().items(Role::MultilineTextInput)[0].id;
+    act(
+        memo,
+        Action::SetValue,
+        Some(ActionData::Value("Kept".into())),
+    );
+    close();
+    let first = refused(UNSAVED, None);
+    close();
+    refused(UNSAVED, Some(first));
+    let tree = app.window_tree(note);
+    assert!(!tree.outline().contains("no such column"));
+    run_sql(&app, "DROP TRIGGER fail_text;");
+    act(
+        tree.find(Role::Button, "Unsaved · Retry save").id,
+        Action::Click,
+        None,
+    );
+    app.until("the saved text", |_| {
+        app.window_tree(note)
+            .try_find(Role::Alert, UNSAVED)
+            .is_none()
+            .then_some(())
+    });
 
     act(
         title,
@@ -8197,6 +8228,86 @@ fn each_version_kept_from_another_device_is_announced_once() {
         app.until("the dismissed notice", |tree| {
             tree.try_find(Role::Status, NOTICE).is_none().then_some(())
         });
+    }
+}
+
+#[test]
+fn every_quit_refused_by_unsaved_text_is_announced_once() {
+    use desktop_gpui::i18n;
+    use gpui::accesskit::{Live, NodeId};
+
+    let unsaved = "What you typed isn't saved yet. Copy it before you close Anarlog.";
+    for locale in ["en", "ko"] {
+        let (reason, _) = i18n::tf_resolved_for(locale, unsaved, &[]);
+        let (paused, _) =
+            i18n::tf_resolved_for(locale, "Quit paused: {error}", &[("error", &reason)]);
+        let app = Harness::start();
+        app.app.update(|cx| i18n::set_locale(locale, cx));
+        app.open(Route::Session(SessionId("s-hiring".into())));
+        run_sql(
+            &app,
+            "CREATE TRIGGER fail_text BEFORE UPDATE ON session_documents
+             BEGIN SELECT RAISE(ABORT, 'no such column'); END;",
+        );
+        app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
+        app.keys(&["h", "i"]);
+        let quit = |app: &Harness| {
+            app.app.update(|cx| {
+                app.window
+                    .update(cx, |root, _, cx| root.request_quit(cx))
+                    .unwrap()
+            })
+        };
+        let refused = |previous: &[NodeId]| {
+            app.until("the refused quit", |tree| {
+                assert!(!tree.outline().contains("no such"), "{}", tree.outline());
+                let alerts = tree.root().items(Role::Alert);
+                let [alert] = alerts[..] else {
+                    return None;
+                };
+                (alert.label() == paused && !previous.contains(&alert.id)).then(|| {
+                    assert_eq!(alert.effective_language(), Some(locale));
+                    assert_eq!(alert.raw().live(), Some(Live::Assertive));
+                    alert.id
+                })
+            })
+        };
+        let focus = app.tree().focus;
+
+        quit(&app);
+        let first = refused(&[]);
+        assert_eq!(refused(&[]), first, "one quit is one alert");
+        quit(&app);
+        quit(&app);
+        let second = refused(&[first]);
+        assert_eq!(refused(&[]), second);
+        let dismiss = i18n::t_for(locale, "Dismiss");
+        app.press(app.tree().find(Role::Button, &dismiss).id);
+        app.until("the dismissed notice", |tree| {
+            tree.root().items(Role::Alert).is_empty().then_some(())
+        });
+        quit(&app);
+        refused(&[first, second]);
+        assert_eq!(app.tree().focus, focus);
+
+        run_sql(&app, "DROP TRIGGER fail_text;");
+        quit(&app);
+        let closed = std::future::poll_fn(|_| {
+            if app.platform.quit.get() {
+                std::task::Poll::Ready(())
+            } else {
+                std::task::Poll::Pending
+            }
+        });
+        let tokio = tokio::runtime::Runtime::new().unwrap();
+        let _entered = tokio.enter();
+        app.app
+            .update(|cx| cx.foreground_executor().clone())
+            .block_test(tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                closed,
+            ))
+            .expect("the app quits once the text saves");
     }
 }
 

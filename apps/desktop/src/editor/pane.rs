@@ -61,6 +61,8 @@ const EXTERNAL_AVAILABLE_MESSAGE: &str = "A remote revision is available. Your d
 const WATCH_STOPPED_PREFIX: &str = "Document watch stopped:";
 const WATCH_STOPPED_MESSAGE: &str =
     "This note stopped updating. Copy any unsaved text, then restart Anarlog.";
+pub(crate) const FLUSH_NOT_READY: &str =
+    "Finish composition and loading before flushing the editor";
 static SAVE_CONFLICTS: AtomicU64 = AtomicU64::new(1);
 const SYNC_PROJECTION_MAX_UNITS: usize = 4_096;
 const ACTIVE_SYNC_PROJECTION_MAX_UNITS: usize = 32_768;
@@ -3031,9 +3033,7 @@ impl EditorPane {
             return journal.flush(model.revision);
         }
         let (sender, receiver) = oneshot::channel();
-        let _ = sender.send(Err(ServiceError::Failed(
-            "Finish composition and loading before flushing the editor".into(),
-        )));
+        let _ = sender.send(Err(ServiceError::Failed(FLUSH_NOT_READY.into())));
         receiver
     }
 
@@ -6621,6 +6621,16 @@ impl Render for EditorPane {
         let handler = entity.clone();
         let viewport_entity = entity.clone();
         let full_width = self.full_width;
+        let top = self.list.logical_scroll_top();
+        let title_room = if self.first_block.is_some()
+            && top.item_ix == 0
+            && !self.shows_retry_save()
+            && !self.shows_merge_external()
+        {
+            (px(10.) - top.offset_in_item).clamp(px(0.), px(10.))
+        } else {
+            px(0.)
+        };
         let menu =
             self.slash.as_ref().and_then(|menu| {
                 let items = menu.items();
@@ -6706,7 +6716,7 @@ impl Render for EditorPane {
                                             .flex_1()
                                             .truncate()
                                             .text_sm()
-                                            .line_height(px(16.))
+                                            .line_height(px(32.))
                                             .child(label),
                                     )
                             },
@@ -6780,7 +6790,7 @@ impl Render for EditorPane {
                                         .min_w_0()
                                         .truncate()
                                         .text_sm()
-                                        .line_height(px(16.))
+                                        .line_height(px(32.))
                                         .child(candidate.label.clone()),
                                 )
                         },
@@ -7526,7 +7536,11 @@ impl Render for EditorPane {
                             };
                             crate::chat::note_width(block, full_width)
                         })
-                        .size_full()
+                        .w_full()
+                        .flex_1()
+                        .min_h_0()
+                        .mt(-title_room)
+                        .pt(title_room)
                         .pb(self.bottom_inset),
                     )
                     .child(
