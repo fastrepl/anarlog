@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use anlg_analytics::{
     AnalyticsClient, AnalyticsClientBuilder, AnalyticsGroup, AnalyticsPayload, PropertiesPayload,
@@ -15,6 +15,7 @@ use crate::product::settings::Snapshot;
 const MAX_CONCURRENT_EVENTS: usize = 32;
 const IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const MAX_DURATION: Duration = Duration::from_secs(24 * 60 * 60);
+const IDENTIFY_RETRY_DELAY: Duration = Duration::from_secs(60);
 const ANALYTICS_STORE_SCOPE: &str = "analytics";
 const LEGACY_ALIAS_STORE_KEY: &str = "LegacyDistinctIdAliased";
 const FIRST_OPENED_STORE_KEY: &str = "AppFirstOpened";
@@ -145,7 +146,6 @@ struct AnalyticsCore {
     client: AnalyticsClient,
     permits: Arc<Semaphore>,
     in_flight: InFlightTracker,
-    legacy_aliased_at_startup: bool,
     store: Option<Arc<StoreJson>>,
     identity: Mutex<Identity>,
     internal_build: bool,
@@ -154,9 +154,12 @@ struct AnalyticsCore {
     first_summary_viewed: AtomicBool,
     session: Mutex<SessionTracker>,
     last_identify: Arc<Mutex<Option<String>>>,
+    last_identify_at: Mutex<Option<Instant>>,
+    identify_retry_delay: Duration,
     last_settings: Arc<Mutex<Option<SentSettings>>>,
     pending_settings: Mutex<Option<Map<String, Value>>>,
     identity_restored: AtomicBool,
+    held: Mutex<Vec<AnalyticsPayload>>,
     build_channel: Option<&'static str>,
     runtime: tokio::runtime::Handle,
     enabled: Arc<dyn Fn() -> bool + Send + Sync>,
@@ -202,6 +205,24 @@ pub(super) fn init(channel: Option<Channel>, shipping_store: Option<Arc<StoreJso
         _runtime: runtime,
         core,
     });
+}
+
+fn is_unmarked_update(store: &StoreJson) -> bool {
+    let read = |key| store.get(ANALYTICS_STORE_SCOPE, key);
+    let is_set = |key| matches!(read(key), Ok(Some(Value::Bool(true))));
+    !is_set(FIRST_OPENED_STORE_KEY)
+        && (is_set(LEGACY_ALIAS_STORE_KEY)
+            || store.path().exists() && matches!(read(DEVICE_ID_STORE_KEY), Ok(None)))
+}
+
+fn record_first_open(store: &StoreJson) {
+    if let Err(error) = store.set(
+        ANALYTICS_STORE_SCOPE,
+        FIRST_OPENED_STORE_KEY,
+        Value::Bool(true),
+    ) {
+        tracing::debug!(%error, "failed to persist app_first_opened marker");
+    }
 }
 
 fn device_id(store: Option<&StoreJson>) -> String {
@@ -263,13 +284,10 @@ impl AnalyticsCore {
     ) -> Self {
         let enabled: Arc<dyn Fn() -> bool + Send + Sync> = Arc::from(enabled);
         let consent = enabled.clone();
-        let legacy_aliased_at_startup = shipping_store.as_ref().is_some_and(|store| {
-            store
-                .get(ANALYTICS_STORE_SCOPE, LEGACY_ALIAS_STORE_KEY)
-                .ok()
-                .flatten()
-                == Some(Value::Bool(true))
-        });
+        let is_unmarked_update = shipping_store.as_deref().is_some_and(is_unmarked_update);
+        if is_unmarked_update && let Some(store) = &shipping_store {
+            record_first_open(store);
+        }
         let first_summary_viewed = shipping_store.as_ref().is_some_and(|store| {
             store
                 .get(ANALYTICS_STORE_SCOPE, FIRST_SUMMARY_VIEWED_STORE_KEY)
@@ -281,7 +299,6 @@ impl AnalyticsCore {
             client: client.with_consent(move || consent()).build(),
             permits: Arc::new(Semaphore::new(MAX_CONCURRENT_EVENTS)),
             in_flight: InFlightTracker::new(),
-            legacy_aliased_at_startup,
             identity: Mutex::new({
                 let device_id = device_id(shipping_store.as_deref());
                 Identity {
@@ -292,14 +309,17 @@ impl AnalyticsCore {
             }),
             store: shipping_store,
             internal_build: false,
-            first_open_recorded: Arc::new(AtomicBool::new(false)),
+            first_open_recorded: Arc::new(AtomicBool::new(is_unmarked_update)),
             first_open_claimed: Arc::new(AtomicBool::new(false)),
             first_summary_viewed: AtomicBool::new(first_summary_viewed),
             session: Mutex::new(SessionTracker::new(SystemTime::now())),
             last_identify: Arc::default(),
+            last_identify_at: Mutex::default(),
+            identify_retry_delay: IDENTIFY_RETRY_DELAY,
             last_settings: Arc::default(),
             pending_settings: Mutex::new(None),
             identity_restored: AtomicBool::new(false),
+            held: Mutex::default(),
             build_channel: None,
             runtime,
             enabled,
@@ -310,6 +330,16 @@ impl AnalyticsCore {
     fn replace_device_id(&self, identity: &mut Identity) {
         identity.device_id = new_device_id(self.store.as_deref());
         identity.link = DeviceLink::Unlinked;
+    }
+
+    fn is_sign_in_unknown(&self) -> bool {
+        let identity = self
+            .identity
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        !self.identity_restored.load(Ordering::Acquire)
+            && identity.account.is_none()
+            && identity.link != DeviceLink::Unlinked
     }
 
     fn sender(&self) -> (String, Option<Account>) {
@@ -440,10 +470,6 @@ impl AnalyticsCore {
             tracing::warn!(event, "dropped an analytics event missing from the schema");
             return false;
         };
-        let Ok(permit) = self.permits.clone().try_acquire_owned() else {
-            return false;
-        };
-        let guard = self.in_flight.acquire();
         let mut builder = AnalyticsPayload::builder(event);
         for (key, value) in props {
             if allowed.contains(key) || super::schema::COMMON.contains(key) {
@@ -452,7 +478,39 @@ impl AnalyticsCore {
                 tracing::warn!(key, "dropped an analytics property missing from the schema");
             }
         }
-        let mut payload = builder.build();
+        let payload = builder.build();
+        {
+            let mut held = self
+                .held
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            if self.is_sign_in_unknown() {
+                let has_room = held.len() < MAX_CONCURRENT_EVENTS;
+                if has_room {
+                    held.push(payload);
+                }
+                return has_room;
+            }
+        }
+        self.send(payload)
+    }
+
+    fn send(&self, mut payload: AnalyticsPayload) -> bool {
+        if !(self.enabled)() {
+            return false;
+        }
+        let Ok(permit) = self.permits.clone().try_acquire_owned() else {
+            return false;
+        };
+        let guard = self.in_flight.acquire();
+        let identify_due = self
+            .last_identify_at
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .is_none_or(|at| at.elapsed() >= self.identify_retry_delay);
+        if identify_due {
+            self.sync_identity();
+        }
         let distinct_id = self.enrich(&mut payload);
         let client = self.client.clone();
         self.runtime.spawn(async move {
@@ -623,6 +681,10 @@ impl AnalyticsCore {
         };
         let guard = self.in_flight.acquire();
         *last = Some(signature.clone());
+        *self
+            .last_identify_at
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(Instant::now());
         let alias = account.alias.filter(|alias| {
             let mut identity = self
                 .identity
@@ -730,7 +792,17 @@ impl AnalyticsCore {
     }
 
     fn restore_identity_finished(&self) -> bool {
-        self.identity_restored.store(true, Ordering::Release);
+        let held = {
+            let mut held = self
+                .held
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            self.identity_restored.store(true, Ordering::Release);
+            std::mem::take(&mut *held)
+        };
+        for payload in held {
+            self.send(payload);
+        }
         self.sync_settings_properties_if_pending()
     }
 
@@ -764,30 +836,22 @@ impl AnalyticsCore {
     }
 
     fn track_first_open_if_needed(&self, shipping_store: Option<&Arc<StoreJson>>) -> bool {
-        if !(self.enabled)() || self.first_open_recorded.load(Ordering::Acquire) {
+        if self.first_open_recorded.load(Ordering::Acquire) {
             return false;
         }
         let Some(store) = shipping_store else {
             return false;
         };
-        if store
-            .get(ANALYTICS_STORE_SCOPE, FIRST_OPENED_STORE_KEY)
-            .ok()
-            .flatten()
-            == Some(Value::Bool(true))
-        {
+        let Ok(recorded) = store.get(ANALYTICS_STORE_SCOPE, FIRST_OPENED_STORE_KEY) else {
+            return false;
+        };
+        if recorded == Some(Value::Bool(true)) {
             self.first_open_recorded.store(true, Ordering::Release);
             return false;
         }
-        if self.legacy_aliased_at_startup {
+        if !(self.enabled)() {
             self.first_open_recorded.store(true, Ordering::Release);
-            if let Err(error) = store.set(
-                ANALYTICS_STORE_SCOPE,
-                FIRST_OPENED_STORE_KEY,
-                Value::Bool(true),
-            ) {
-                tracing::debug!(%error, "failed to persist app_first_opened marker");
-            }
+            record_first_open(store);
             return false;
         }
         if self
@@ -816,17 +880,7 @@ impl AnalyticsCore {
             match client.event(distinct_id, payload).await {
                 Ok(()) => {
                     recorded.store(true, Ordering::Release);
-                    let persisted = tokio::task::spawn_blocking(move || {
-                        store.set(
-                            ANALYTICS_STORE_SCOPE,
-                            FIRST_OPENED_STORE_KEY,
-                            Value::Bool(true),
-                        )
-                    })
-                    .await;
-                    if let Ok(Err(error)) = persisted {
-                        tracing::debug!(%error, "failed to persist app_first_opened marker");
-                    }
+                    let _ = tokio::task::spawn_blocking(move || record_first_open(&store)).await;
                 }
                 Err(error) => {
                     claimed.store(false, Ordering::Release);
@@ -841,6 +895,7 @@ impl AnalyticsCore {
         self.store.is_some()
             && !self.first_summary_viewed.load(Ordering::Acquire)
             && (self.enabled)()
+            && !self.is_sign_in_unknown()
     }
 
     fn track_first_summary_viewed(&self, onboarding_demo: bool) -> bool {
@@ -2067,6 +2122,275 @@ mod tests {
             .find(|(event, _)| event == "app_started")
             .unwrap();
         assert_ne!(app_started.1, linked_to_a);
+    }
+
+    struct Installed {
+        rt: tokio::runtime::Runtime,
+        server: MockServer,
+        enabled: Arc<AtomicBool>,
+        store: Arc<StoreJson>,
+        _dir: tempfile::TempDir,
+    }
+
+    impl Installed {
+        fn new(store_json: Option<&str>) -> Self {
+            let rt = runtime();
+            let server = rt.block_on(MockServer::start());
+            let dir = tempfile::tempdir().unwrap();
+            let store = Arc::new(StoreJson::at(dir.path().join("store.json")));
+            if let Some(content) = store_json {
+                std::fs::write(store.path(), content).unwrap();
+            }
+            let installed = Self {
+                rt,
+                server,
+                enabled: Arc::new(AtomicBool::new(true)),
+                store,
+                _dir: dir,
+            };
+            installed.respond(200);
+            installed
+        }
+
+        fn respond(&self, status: u16) {
+            self.rt.block_on(async {
+                self.server.reset().await;
+                Mock::given(method("POST"))
+                    .and(path("/i/v0/e/"))
+                    .respond_with(ResponseTemplate::new(status))
+                    .mount(&self.server)
+                    .await;
+            });
+        }
+
+        fn launch(&self) -> AnalyticsCore {
+            let enabled = self.enabled.clone();
+            AnalyticsCore::new(
+                AnalyticsClientBuilder::default()
+                    .with_posthog_endpoint("phc_test", self.server.uri()),
+                self.rt.handle().clone(),
+                Some(self.store.clone()),
+                Box::new(move || enabled.load(Ordering::SeqCst)),
+            )
+        }
+
+        fn start(&self, core: &AnalyticsCore, account: Option<&str>) {
+            if let Some(account) = account {
+                core.set_account(Some(account), false);
+            }
+            core.restore_identity_finished();
+            assert!(core.flush(Duration::from_secs(5)));
+            core.track("app_started".into(), &[]);
+            assert!(core.flush(Duration::from_secs(5)));
+            core.track_first_open_if_needed(Some(&self.store));
+            if let Some(account) = account {
+                core.identify(account, false, "free", None, None);
+            }
+            assert!(core.flush(Duration::from_secs(5)));
+        }
+
+        fn sent(&self) -> Vec<(String, String, Option<String>)> {
+            self.rt
+                .block_on(self.server.received_requests())
+                .unwrap()
+                .iter()
+                .map(|request| {
+                    let body: Value = serde_json::from_slice(&request.body).unwrap();
+                    (
+                        body["event"].as_str().unwrap().to_owned(),
+                        body["$distinct_id"].as_str().unwrap().to_owned(),
+                        body["properties"]["$anon_distinct_id"]
+                            .as_str()
+                            .map(str::to_owned),
+                    )
+                })
+                .collect()
+        }
+    }
+
+    fn event(name: &str, id: &str) -> (String, String, Option<String>) {
+        (name.into(), id.into(), None)
+    }
+
+    fn identified(id: &str, install: &str) -> [(String, String, Option<String>); 2] {
+        [
+            ("$identify".into(), id.into(), Some(install.into())),
+            event("$groupidentify", id),
+        ]
+    }
+
+    #[test]
+    fn updating_from_an_earlier_version_keeps_the_person_and_is_not_a_first_open() {
+        for (version, store) in [
+            (
+                "1.4.27",
+                r#"{"desktop":"{\"OnboardingNeeded2\":false}","analytics":"{\"Disabled\":false}"}"#,
+            ),
+            (
+                "1.4.36",
+                r#"{"analytics":"{\"Disabled\":false,\"LegacyDistinctIdAliased\":true}"}"#,
+            ),
+            (
+                "2.0.2",
+                r#"{"desktop":"{\"OnboardingNeeded2\":false}","updater2":"{\"LastSeenVersion\":\"2.0.2\"}"}"#,
+            ),
+            (
+                "2.0.10",
+                r#"{"analytics":"{\"AppFirstOpened\":true,\"LegacyDistinctIdAliased\":true}"}"#,
+            ),
+        ] {
+            let updated = Installed::new(Some(store));
+            let first = updated.launch();
+            let install = first.identity.lock().unwrap().device_id.clone();
+            assert_ne!(install, anlg_host::fingerprint(), "{version}");
+            updated.start(&first, Some("user-1"));
+            updated.start(&updated.launch(), Some("user-1"));
+            let launch = [
+                vec![event("app_started", "user-1")],
+                identified("user-1", &install).to_vec(),
+            ]
+            .concat();
+            assert_eq!(
+                updated.sent(),
+                [launch.clone(), launch].concat(),
+                "{version}, signed in"
+            );
+
+            let updated = Installed::new(Some(store));
+            let first = updated.launch();
+            let install = first.distinct_id();
+            updated.start(&first, None);
+            updated.start(&updated.launch(), None);
+            assert_eq!(
+                updated.sent(),
+                [
+                    event("app_started", &install),
+                    event("app_started", &install)
+                ],
+                "{version}, signed out"
+            );
+        }
+    }
+
+    #[test]
+    fn an_event_before_the_saved_sign_in_is_restored_waits_for_it() {
+        let installed = Installed::new(None);
+        let first = installed.launch();
+        let install = first.distinct_id();
+        installed.start(&first, Some("user-1"));
+
+        let early = |account| {
+            installed.respond(200);
+            let core = installed.launch();
+            assert!(core.track("tab_opened".into(), &[("view", json!("home"))]));
+            assert!(!core.first_summary_viewed_pending());
+            assert!(core.flush(Duration::from_secs(5)));
+            assert_eq!(installed.sent(), []);
+            installed.start(&core, account);
+            (core, installed.sent())
+        };
+        let (_, sent) = early(Some("user-1"));
+        assert_eq!(
+            sent[..2],
+            [
+                event("tab_opened", "user-1"),
+                event("app_started", "user-1")
+            ]
+        );
+        assert_eq!(sent[2..], identified("user-1", &install));
+
+        let (signed_out, sent) = early(None);
+        let fresh = signed_out.distinct_id();
+        assert_ne!(fresh, install);
+        assert_eq!(
+            sent,
+            [event("tab_opened", &fresh), event("app_started", &fresh)]
+        );
+
+        installed.start(&installed.launch(), Some("user-1"));
+        installed.respond(200);
+        let opted_out = installed.launch();
+        assert!(opted_out.track("app_opened".into(), &[]));
+        installed.enabled.store(false, Ordering::SeqCst);
+        installed.start(&opted_out, Some("user-1"));
+        assert_eq!(installed.sent(), []);
+    }
+
+    #[test]
+    fn each_anonymous_stretch_joins_only_the_account_that_signs_in_after_it() {
+        let installed = Installed::new(None);
+        let core = installed.launch();
+        core.restore_identity_finished();
+        let mut expected = Vec::new();
+        let mut installs = Vec::new();
+        for account in ["user-a", "user-a", "user-b"] {
+            let install = core.distinct_id();
+            assert!(core.track("app_opened".into(), &[]));
+            assert!(core.flush(Duration::from_secs(5)));
+            assert!(core.identify(account, false, "free", None, None));
+            assert!(!core.identify(account, false, "free", None, None));
+            assert!(core.flush(Duration::from_secs(5)));
+            assert!(core.track("note_created".into(), &[]));
+            core.clear_identity();
+            assert!(core.flush(Duration::from_secs(5)));
+            expected.push(event("app_opened", &install));
+            expected.extend(identified(account, &install));
+            expected.push(event("note_created", account));
+            assert!(!installs.contains(&install));
+            installs.push(install);
+        }
+        assert_eq!(installed.sent(), expected);
+    }
+
+    #[test]
+    fn an_identify_that_fails_is_sent_again_with_a_later_event() {
+        let installed = Installed::new(None);
+        installed.respond(500);
+        let mut core = installed.launch();
+        core.restore_identity_finished();
+        let install = core.distinct_id();
+        assert!(core.identify("user-1", false, "free", None, None));
+        assert!(core.flush(Duration::from_secs(5)));
+
+        installed.respond(200);
+        assert!(core.track("app_opened".into(), &[]));
+        assert!(core.flush(Duration::from_secs(5)));
+        assert_eq!(installed.sent(), [event("app_opened", "user-1")]);
+
+        installed.respond(200);
+        core.identify_retry_delay = Duration::ZERO;
+        for _ in 0..2 {
+            assert!(core.track("app_opened".into(), &[]));
+            assert!(core.flush(Duration::from_secs(5)));
+        }
+        let mut sent = installed.sent();
+        sent.sort();
+        let mut expected = identified("user-1", &install).to_vec();
+        expected.extend([event("app_opened", "user-1"), event("app_opened", "user-1")]);
+        expected.sort();
+        assert_eq!(sent, expected);
+    }
+
+    #[test]
+    fn a_first_open_that_was_opted_out_or_cannot_be_recorded_is_never_sent() {
+        let opted_out = Installed::new(None);
+        opted_out.enabled.store(false, Ordering::SeqCst);
+        opted_out.start(&opted_out.launch(), None);
+        opted_out.enabled.store(true, Ordering::SeqCst);
+        let opted_in = opted_out.launch();
+        opted_out.start(&opted_in, None);
+        assert_eq!(
+            opted_out.sent(),
+            [event("app_started", &opted_in.distinct_id())]
+        );
+
+        let unreadable = Installed::new(Some("{ torn"));
+        let core = unreadable.launch();
+        unreadable.start(&core, None);
+        assert_eq!(
+            unreadable.sent(),
+            [event("app_started", &core.distinct_id())]
+        );
     }
 
     #[test]

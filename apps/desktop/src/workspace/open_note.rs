@@ -1564,12 +1564,8 @@ impl NoteView {
                 let session = session_id.clone();
                 cx.subscribe(&editor, move |this, _, event: &EditorEvent, cx| {
                     if let EditorEvent::Saved(snapshot) = event {
-                        if session.0.as_ref() != "anarlog-onboarding-demo-v1"
-                            && this.details.is_welcome == Some(false)
-                            && snapshot_has_content(snapshot)
-                            && this.edited_notes.insert(session.clone())
-                        {
-                            crate::telemetry::track("note_edited", &[("has_content", json!(true))]);
+                        if this.counts_edits(&session) {
+                            this.track_edit(&session, snapshot);
                         }
                         this.memo_saved(&session, cx);
                         this.retry_deferred_share_reconciliation(&session, cx);
@@ -1581,6 +1577,50 @@ impl NoteView {
             self.clear_message();
             cx.notify();
         }
+    }
+
+    fn counts_edits(&self, session: &SessionId) -> bool {
+        session.0.as_ref() != "anarlog-onboarding-demo-v1"
+            && self.session_id() == Some(session)
+            && self.details.is_welcome == Some(false)
+    }
+
+    fn track_edit(&mut self, session: &SessionId, snapshot: &DocumentSnapshot) {
+        if crate::telemetry::telemetry_enabled()
+            && snapshot_has_content(snapshot)
+            && self.edited_notes.insert(session.clone())
+        {
+            crate::telemetry::track("note_edited", &[("has_content", json!(true))]);
+        }
+    }
+
+    fn track_edit_saved_after_leaving(&self, cx: &mut Context<Self>) {
+        let Some(session) = self.session_id().cloned() else {
+            return;
+        };
+        let Some(editor) = self
+            .content
+            .clone()
+            .and_then(|content| content.downcast::<EditorPane>().ok())
+            .filter(|editor| editor.read(cx).is_dirty())
+        else {
+            return;
+        };
+        if !crate::telemetry::telemetry_enabled()
+            || !self.counts_edits(&session)
+            || self.edited_notes.contains(&session)
+        {
+            return;
+        }
+        let person = crate::telemetry::person();
+        cx.subscribe(&editor, move |this, _, event: &EditorEvent, _| {
+            if let EditorEvent::Saved(snapshot) = event
+                && crate::telemetry::person() == person
+            {
+                this.track_edit(&session, snapshot);
+            }
+        })
+        .detach();
     }
 
     pub fn cancel_open(&mut self) {
@@ -1986,6 +2026,7 @@ impl NoteView {
         self.reset_title_lifecycle(|| Err(desktop_runtime::ServiceError::Cancelled));
         self.cancel_open();
         self.find.update(cx, |find, cx| find.close(cx));
+        self.track_edit_saved_after_leaving(cx);
         self.content = None;
         self.menu = false;
         self.reset_details();
