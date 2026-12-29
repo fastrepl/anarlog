@@ -9344,6 +9344,26 @@ msgstr "De notitie wordt nog geladen."
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Kan de nieuwste details van de notitie niet laden. Open deze notitie opnieuw om het nog eens te proberen."
 
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "Deze tekst is te groot om te openen."
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "De tekst is nog steeds opgeslagen, maar kan hier niet worden weergegeven of bewerkt. Als je de tekst uit een bestand hebt geïmporteerd, bewaar dat bestand dan."
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "Deze tekst kon niet worden geopend."
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "De poging om de tekst te openen heeft niets veranderd aan wat er is opgeslagen, maar de tekst kan hier niet worden weergegeven of bewerkt. Als je de tekst uit een bestand hebt geïmporteerd, bewaar dat bestand dan."
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "Sommige details van deze notitie kunnen niet worden weergegeven."
+
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."
 msgstr "Kan de notitielijst niet vernieuwen. Mogelijk is die niet actueel."
