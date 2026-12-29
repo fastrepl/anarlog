@@ -9257,6 +9257,361 @@ fn a_note_window_announces_every_close_refused_until_the_title_saves() {
 }
 
 #[test]
+fn tab_returns_to_the_note_text_without_editing_it_in_each_window() {
+    use gpui::{
+        AppContext as _,
+        accesskit::{Action, ActionRequest, NodeId, TreeId},
+    };
+
+    let app = Harness::start();
+    run_sql(
+        &app,
+        r#"INSERT INTO session_documents (id, session_id, kind, body_format, body)
+           VALUES ('s-sync', 's-sync', 'note', 'prosemirror_json',
+             '{"type":"doc","content":[{"type":"bulletList","content":[
+               {"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"First"}]}]},
+               {"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"Second"}]}]}]}]}')
+           ON CONFLICT (id) DO UPDATE SET body_format = excluded.body_format, body = excluded.body"#,
+    );
+    let main: gpui::AnyWindowHandle = app.window.into();
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |root, _, cx| {
+                root.workspace().clone().update(cx, |workspace, cx| {
+                    workspace.open_session(SessionId("s-sync".into()), cx);
+                    cx.emit(desktop_gpui::workspace::WorkspaceAction::OpenNoteWindow(
+                        SessionId("s-sync".into()),
+                    ))
+                })
+            })
+            .unwrap()
+    });
+    app.settle();
+    let separate = app
+        .app
+        .update(|cx| cx.windows().into_iter().find(|window| *window != main))
+        .expect("the note window");
+    app.until("the list in both windows", |_| {
+        [main, separate]
+            .into_iter()
+            .all(|window| {
+                app.window_tree(window)
+                    .root()
+                    .items(Role::MultilineTextInput)
+                    .first()
+                    .is_some_and(|text| text.value().is_some_and(|text| text.contains("Second")))
+            })
+            .then_some(())
+    });
+    for window in [main, separate] {
+        let act = |target_node: NodeId, action: Action| {
+            let state = app.platform.window(window);
+            (state.borrow().callbacks.as_ref().unwrap().action)(ActionRequest {
+                action,
+                target_tree: TreeId::ROOT,
+                target_node,
+                data: None,
+            });
+            app.platform.dispatcher.run_until_parked();
+        };
+        let keys = |keys: &[&str]| {
+            for key in keys {
+                app.app.update(|cx| {
+                    cx.update_window(window, |_, window, cx| {
+                        window.draw(cx).clear(cx);
+                        let stroke =
+                            gpui::Keystroke::parse_with_os(key, cx.platform_info().os).unwrap();
+                        window.dispatch_keystroke(stroke, cx);
+                        window.draw(cx).clear(cx);
+                    })
+                    .unwrap()
+                });
+                app.platform.dispatcher.run_until_parked();
+            }
+        };
+        let copied = || {
+            app.app
+                .update(|cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("Old".into())));
+            keys(&["secondary-a", "secondary-c"]);
+            app.app
+                .update(|cx| cx.read_from_clipboard().and_then(|item| item.text()))
+                .unwrap()
+        };
+        let text = app
+            .window_tree(window)
+            .root()
+            .items(Role::MultilineTextInput)[0]
+            .id;
+        act(text, Action::Focus);
+        let whole = copied();
+        assert_ne!(whole, "Old");
+        let list = || {
+            let tree = app.window_tree(window);
+            tree.root().items(Role::MultilineTextInput)[0].outline()
+        };
+        let unedited = list();
+
+        let more = app.window_tree(window).find(Role::Button, "More").id;
+        act(more, Action::Click);
+        keys(&["escape"]);
+        assert_eq!(copied(), "Old", "nothing outside the text is copied");
+        keys(&["tab"]);
+        assert_eq!(app.window_tree(window).focused().id, text);
+        keys(&["tab"]);
+        assert_eq!(list(), unedited, "a held Tab does not indent the list");
+        assert_eq!(copied(), whole);
+    }
+}
+
+#[test]
+fn tab_back_to_the_note_text_keeps_an_unfinished_composition() {
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-sync".into())));
+    let text = || {
+        let tree = app.tree();
+        let text = tree.root().items(Role::MultilineTextInput)[0];
+        (text.id, text.value().unwrap_or_default().to_owned())
+    };
+    app.focus(text().0);
+    app.keys(&["secondary-a", "right"]);
+    let before = text().1;
+    app.compose(Some("\u{d55c}"));
+    app.press(app.tree().find(Role::Button, "More").id);
+    app.keys(&["escape"]);
+    app.key_press("tab");
+    assert_eq!(app.tree().focused().id, text().0);
+    app.compose(Some("\u{ae00}"));
+    app.compose(None);
+    assert_eq!(text().1, format!("{before}\u{d55c}\u{ae00}"));
+}
+
+#[test]
+fn a_tab_released_outside_the_note_does_not_swallow_the_next_one() {
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-sync".into())));
+    let text = || {
+        let tree = app.tree();
+        let text = tree.root().items(Role::MultilineTextInput)[0];
+        (text.id, text.outline())
+    };
+    app.focus(text().0);
+    app.keys(&["secondary-a", "right"]);
+    let unedited = text().1;
+    app.press(app.tree().find(Role::Button, "More").id);
+    app.keys(&["escape"]);
+    app.key_down("tab", &[false, true]);
+    app.keys(&["right"]);
+    app.key_down("tab", &[true]);
+    assert_eq!(app.tree().focused().id, text().0);
+    assert_eq!(text().1, unedited);
+    app.press(app.tree().find(Role::Button, "Ask anything").id);
+    assert_ne!(app.tree().focused().id, text().0);
+    app.key_up("tab");
+    app.focus(text().0);
+    app.key_press("tab");
+    assert_ne!(text().1, unedited);
+}
+
+#[test]
+fn the_note_text_is_beside_the_window_and_after_the_sidebar_in_the_tab_order() {
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-sync".into())));
+    app.keys(&["secondary-\\"]);
+    app.tree().find(Role::Navigation, "Workspace");
+    app.press(app.tree().find(Role::Button, "More").id);
+    app.keys(&["escape"]);
+    for stop in ["New folder", "Clients"] {
+        app.key_press("tab");
+        assert_eq!(app.tree().focused().label(), stop);
+    }
+    let on_text = || {
+        let tree = app.tree();
+        tree.focused().id == tree.root().items(Role::MultilineTextInput)[0].id
+    };
+    assert!((0..20).any(|_| {
+        app.key_press("tab");
+        on_text()
+    }));
+    app.press(app.tree().find(Role::Button, "More").id);
+    app.keys(&["escape"]);
+    app.key_press("shift-tab");
+    assert!(on_text());
+}
+
+#[test]
+fn tab_does_not_reach_the_transcript_behind_its_menu() {
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-critique".into())));
+    let tab = || {
+        let tree = app.tree();
+        let tab = tree
+            .find(Role::TabList, "Session note views")
+            .find(Role::Tab, "Transcript");
+        (tab.id, center(tab.raw().bounds().unwrap()))
+    };
+    app.press(tab().0);
+    app.until("the transcript", |tree| {
+        tree.try_find(Role::List, "Transcript").map(|_| ())
+    });
+    app.press(tab().0);
+    let window = app.tree().focused().id;
+    assert_eq!(app.tree().focused().role(), Role::Window);
+    app.right_click(tab().1);
+    assert_eq!(app.tree().root().items(Role::Menu).len(), 1);
+    app.key_press("tab");
+    assert_eq!(app.tree().focused().id, window);
+}
+
+fn hold_database(app: &Harness) -> futures::channel::oneshot::Sender<()> {
+    let (held, holding) = futures::channel::oneshot::channel();
+    let (release, released) = futures::channel::oneshot::channel::<()>();
+    app.runtime
+        .submit(move |_| async move {
+            held.send(()).unwrap();
+            let _ = released.await;
+            Ok(())
+        })
+        .unwrap();
+    futures::executor::block_on(holding).unwrap();
+    release
+}
+
+#[test]
+fn tab_does_not_reach_a_note_being_left_while_its_title_saves() {
+    use gpui::{
+        AppContext as _,
+        accesskit::{Action, ActionData, ActionRequest, NodeId, TreeId},
+    };
+
+    for (separate, leave) in [(true, "escape"), (false, "secondary-[")] {
+        let app = Harness::start();
+        app.open(Route::Session(SessionId("s-critique".into())));
+        app.open(Route::Session(SessionId("s-sync".into())));
+        let mut window: gpui::AnyWindowHandle = app.window.into();
+        if separate {
+            app.app.update(|cx| {
+                app.window
+                    .update(cx, |root, _, cx| {
+                        root.workspace().clone().update(cx, |_, cx| {
+                            cx.emit(desktop_gpui::workspace::WorkspaceAction::OpenNoteWindow(
+                                SessionId("s-sync".into()),
+                            ))
+                        })
+                    })
+                    .unwrap()
+            });
+            app.settle();
+            window = app
+                .app
+                .update(|cx| cx.windows().into_iter().find(|other| *other != window))
+                .expect("the note window");
+        }
+        let shows = |value: &str| {
+            let tree = app.window_tree(window);
+            let texts = tree.root().items(Role::MultilineTextInput);
+            let text = texts.first().and_then(|text| text.value());
+            text.is_some_and(|text| text.contains(value))
+        };
+        let act = |target_node: NodeId, action: Action, data: Option<ActionData>| {
+            let state = app.platform.window(window);
+            (state.borrow().callbacks.as_ref().unwrap().action)(ActionRequest {
+                action,
+                target_tree: TreeId::ROOT,
+                target_node,
+                data,
+            });
+            app.platform.dispatcher.run_until_parked();
+        };
+        let key = |key: &str| {
+            app.app.update(|cx| {
+                cx.update_window(window, |_, window, cx| {
+                    window.draw(cx).clear(cx);
+                    let stroke =
+                        gpui::Keystroke::parse_with_os(key, cx.platform_info().os).unwrap();
+                    window.dispatch_keystroke(stroke, cx);
+                })
+                .unwrap()
+            });
+            app.platform.dispatcher.run_until_parked();
+        };
+        app.until("the note", |_| shows("Agenda").then_some(()));
+        let release = hold_database(&app);
+        let tree = app.window_tree(window);
+        act(
+            tree.root().items(Role::TextInput)[0].id,
+            Action::SetValue,
+            Some(ActionData::Value("Renamed".into())),
+        );
+        act(tree.find(Role::Button, "More").id, Action::Click, None);
+        key("escape");
+        key(leave);
+        for tab in ["tab", "shift-tab"] {
+            key(tab);
+            assert_eq!(app.window_tree(window).focused().role(), Role::Window);
+        }
+        release.send(()).unwrap();
+        app.until("the note left", |_| {
+            let left = if separate {
+                !app.app.update(|cx| cx.windows().contains(&window))
+            } else {
+                shows("Decision")
+            };
+            left.then_some(())
+        });
+    }
+}
+
+#[test]
+fn tab_does_not_reach_the_previous_note_while_another_opens() {
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-critique".into())));
+    app.open(Route::Session(SessionId("s-sync".into())));
+    let text = || {
+        let tree = app.tree();
+        let text = tree.root().items(Role::MultilineTextInput)[0];
+        text.value().unwrap_or_default().to_owned()
+    };
+    let previous = text();
+    app.press(app.tree().find(Role::Button, "More").id);
+    app.keys(&["escape"]);
+    let (held, holding) = futures::channel::oneshot::channel();
+    let (release, released) = futures::channel::oneshot::channel::<()>();
+    let reads = app
+        .runtime
+        .submit(move |services| async move {
+            let pool = services.db.pool();
+            let mut connections = Vec::new();
+            for _ in 0..pool.options().get_max_connections() {
+                connections.push(pool.acquire().await.map_err(|error| {
+                    desktop_runtime::ServiceError::Failed(error.to_string().into())
+                })?);
+            }
+            held.send(()).unwrap();
+            released.await.unwrap();
+            Ok(())
+        })
+        .unwrap();
+    futures::executor::block_on(holding).unwrap();
+    app.keys(&["secondary-["]);
+    assert!(app.tree().try_find(Role::Button, "More").is_none());
+    for key in ["tab", "shift-tab"] {
+        app.key_press(key);
+        app.keys(&["z"]);
+        assert_eq!(app.tree().focused().role(), Role::Window);
+        assert_eq!(text(), previous);
+    }
+    release.send(()).unwrap();
+    futures::executor::block_on(reads.receive()).unwrap();
+    app.until("the next note", |tree| {
+        tree.root()
+            .items(Role::MultilineTextInput)
+            .first()
+            .is_some_and(|text| text.value().is_some_and(|text| text.contains("Decision")))
+            .then_some(())
+    });
+}
+
+#[test]
 fn retry_save_behind_an_open_chat_saves_the_note_and_nothing_else_there_takes_clicks() {
     use gpui::{
         AppContext as _, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, PlatformInput, Point,
