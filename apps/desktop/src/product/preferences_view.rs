@@ -1284,9 +1284,15 @@ impl PreferencesView {
             })
             .read(cx)
             .clone();
+        let languages = id == "ai_language";
+        let current = label.clone();
+        let menu_id = SharedString::from(format!("{id}-menu"));
+        let connection =
+            (open && languages).then(|| controls::connection(menu_id.clone(), window, cx));
         let trigger = controls::select_trigger(id, label, placeholder.text, enabled, &colors)
             .aria_label(placeholder.text)
             .aria_expanded(open)
+            .when(connection.is_some(), |view| view.opacity(0.))
             .when(enabled, |view| {
                 let view = view.track_focus(&focus);
                 let open_menu = move |this: &mut Self, cx: &mut Context<Self>| {
@@ -1316,7 +1322,6 @@ impl PreferencesView {
         );
         let on_select: OnSelect = Rc::new(on_select);
         let query = self.menu_search.read(cx).buffer.text.clone();
-        let languages = id == "ai_language";
         let highlight = self
             .language_highlight
             .as_ref()
@@ -1331,19 +1336,37 @@ impl PreferencesView {
                 .filter(|option| !searchable || option.matches(&query))
                 .collect::<Vec<_>>();
             let empty = visible.is_empty();
-            controls::menu_panel(&colors)
+            let above = connection.is_some_and(|connection| connection.above);
+            let panel = match connection {
+                Some(connection) => controls::connected_panel(
+                    connection,
+                    current,
+                    placeholder.text,
+                    &colors,
+                    cx.listener(|this, _, _, cx| {
+                        this.menu = None;
+                        cx.stop_propagation();
+                        cx.notify();
+                    }),
+                ),
+                None => controls::menu_panel(&colors).when(searchable, |view| view.w(px(width))),
+            };
+            panel
                 .debug_selector(move || format!("{id}-menu"))
-                .when(searchable, |view| view.w(px(width)))
                 .when(searchable, |view| {
                     view.child(
                         div()
+                            .flex_shrink_0()
                             .h(px(36.))
                             .px_2()
-                            .mb_1()
+                            .when_else(
+                                above,
+                                |view| view.mt_1().border_t_1(),
+                                |view| view.mb_1().border_b_1(),
+                            )
                             .flex()
                             .items_center()
                             .gap_2()
-                            .border_b_1()
                             .border_color(colors.border)
                             .text_sm()
                             .child(controls::icon(
@@ -1403,7 +1426,9 @@ impl PreferencesView {
                                     &colors,
                                 )
                             };
-                            let item = item.when(highlighted, |item| item.bg(colors.accent));
+                            let item = item
+                                .when(languages, |item| item.pl_2().pr(px(6.)))
+                                .when(highlighted, |item| item.bg(colors.accent));
                             let item = item.on_click(cx.listener(move |this, _, _, cx| {
                                 this.menu = None;
                                 on_select(this, value.clone(), cx);
@@ -1424,10 +1449,16 @@ impl PreferencesView {
                         .a11y_status_language(label, false, locale),
                 )
             })
-            .child(controls::dropdown_focusing(
-                SharedString::from(format!("{id}-menu")),
+            .child(controls::placed_dropdown(
+                menu_id,
                 menu,
-                width > controls::CONTROL_WIDTH,
+                match connection {
+                    Some(connection) => controls::Placement::Over {
+                        above: connection.above,
+                    },
+                    None if width > controls::CONTROL_WIDTH => controls::Placement::BelowEnd,
+                    None => controls::Placement::BelowStart,
+                },
                 searchable.then(|| self.menu_search.read(cx).focus_handle(cx)),
                 |this: &mut Self| this.menu = None,
                 window,
