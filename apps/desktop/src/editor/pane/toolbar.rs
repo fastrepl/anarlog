@@ -39,6 +39,7 @@ impl Global for AllMarksShown {}
 pub(super) struct FormatToolbar {
     anchor: Option<Bounds<Pixels>>,
     hold: Option<Hold>,
+    just_refolded: bool,
 }
 
 struct Hold {
@@ -143,7 +144,14 @@ impl EditorPane {
         Some(
             bar_frame("format-toolbar", colors)
                 .a11y_group(gpui::Role::Toolbar, "Format selection")
-                .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.hold_toolbar(cx)))
+                .capture_any_mouse_down(cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                    if event.click_count == 1 {
+                        this.toolbar.just_refolded = false;
+                    } else if this.toolbar.just_refolded {
+                        cx.stop_propagation();
+                    }
+                    this.hold_toolbar(cx);
+                }))
                 .on_hover(cx.listener(|this, hovered, _, cx| {
                     if *hovered {
                         this.hold_toolbar(cx);
@@ -192,6 +200,7 @@ impl EditorPane {
                                         } else {
                                             cx.set_global(AllMarksShown);
                                         }
+                                        this.toolbar.just_refolded = true;
                                         if let (Some(hold), Some(model)) =
                                             (&mut this.toolbar.hold, &this.model)
                                         {

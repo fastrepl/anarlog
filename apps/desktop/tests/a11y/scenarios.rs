@@ -5986,6 +5986,36 @@ fn a_mark_that_rewraps_the_selection_leaves_its_button_under_the_pointer() {
 }
 
 #[test]
+fn a_double_click_on_show_more_adds_no_mark() {
+    let app = Harness::start();
+    open_two_paragraphs(&app);
+    app.keys(&["secondary-a"]);
+    let position = center(format_button(&app, "Show more").unwrap());
+    for click_count in [1, 2] {
+        app.pointer([
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                position,
+                click_count,
+                ..Default::default()
+            }),
+            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                position,
+                click_count,
+                ..Default::default()
+            }),
+        ]);
+    }
+    assert!(format_button(&app, "Show less").is_some());
+    let marked = app
+        .tree()
+        .find(Role::Toolbar, "Format selection")
+        .items(Role::Button)
+        .iter()
+        .any(|button| button.toggled() == Some(gpui::Toggled::True));
+    assert!(!marked);
+}
+
+#[test]
 fn a_format_bar_scrolled_away_under_the_pointer_stays_away() {
     let app = Harness::start();
     open_two_paragraphs(&app);
