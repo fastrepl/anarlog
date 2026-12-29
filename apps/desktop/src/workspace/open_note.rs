@@ -2364,7 +2364,8 @@ impl NoteView {
                         let updated = Arc::new(session);
                         this.current = Some(updated.clone());
                         this.newer_session = None;
-                        this.typing_title = this.has_unsaved_title(cx);
+                        this.typing_title = this.has_unsaved_title(cx)
+                            || this.title.read(cx).buffer.marked.is_some();
                         cx.emit(NoteEvent::TitleUpdated(updated));
                         this.message.clear();
                         this.retry_deferred_share_reconciliation(&session_id, cx);
@@ -4849,7 +4850,7 @@ impl Render for NoteView {
                 if event.keystroke.key == "escape"
                     && this.title.focus_handle(cx).is_focused(window)
                     && this.title.read(cx).buffer.marked.is_none()
-                    && this.has_unsaved_title(cx)
+                    && (this.has_unsaved_title(cx) || this.newer_session.is_some())
                 {
                     this.restore_title(cx);
                     cx.stop_propagation();
@@ -7537,6 +7538,43 @@ mod tests {
         });
         assert_eq!(shown(cx), "Newest");
         assert!(!note.read_with(cx, |note, cx| note.has_unsaved_title(cx)));
+
+        note.update_in(cx, |note, window, cx| {
+            note.view = Some(NoteTab::Memos);
+            note.title.focus_handle(cx).focus(window, cx);
+            cx.notify();
+        });
+        replace(cx, "Newest and more");
+        replace(cx, "Newest");
+        retitle_elsewhere(&runtime, "Newest", "Escaped");
+        settle(cx, |cx| newer(cx, "Escaped"));
+        cx.simulate_keystrokes("escape");
+        assert_eq!(shown(cx), "Escaped");
+
+        note.update_in(cx, |note, window, cx| {
+            note.edit_title_draft("Composed".into(), cx);
+            note.rename(cx);
+            note.title.update(cx, |title, cx| {
+                title.select_all(cx);
+                gpui::EntityInputHandler::replace_and_mark_text_in_range(
+                    title, None, "Composed", None, window, cx,
+                )
+            });
+        });
+        settle(cx, |cx| {
+            note.read_with(cx, |note, cx| {
+                !note.is_busy() && !note.has_unsaved_title(cx)
+            })
+        });
+        retitle_elsewhere(&runtime, "Composed", "Newest");
+        settle(cx, |cx| newer(cx, "Newest"));
+        note.read_with(cx, |note, cx| {
+            let buffer = &note.title.read(cx).buffer;
+            assert_eq!(buffer.text, "Composed");
+            assert!(buffer.marked.is_some());
+        });
+        note.update(cx, |note, cx| note.restore_title(cx));
+        assert_eq!(shown(cx), "Newest");
 
         note.update(cx, |note, cx| note.edit_title_draft("Local".into(), cx));
         retitle_elsewhere(&runtime, "Newest", "Briefly");

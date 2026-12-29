@@ -5572,6 +5572,57 @@ fn a_note_too_large_to_follow_says_its_updates_stopped(cx: &mut TestAppContext) 
     assert_eq!(texts(&editor, cx), ["First"]);
 }
 
+#[gpui::test]
+fn an_open_menu_still_replaces_its_own_text_after_an_added_title_goes(cx: &mut TestAppContext) {
+    use super::menu::{MentionCandidate, MentionTarget};
+
+    let heading = |text: &str| json!({"type": "heading", "attrs": {"level": 1}, "content": [{"type": "text", "text": text}]});
+    let (fixture, cx) = fixture(cx, vec![heading("Old"), heading("New"), paragraph("Ask ")]);
+    let editor = &fixture.editor;
+    editor.update(cx, |editor, cx| {
+        editor.set_title("Old");
+        editor.init.document.body =
+            json!({"type": "doc", "content": [heading("New"), paragraph("Ask ")]})
+                .to_string()
+                .into();
+        editor.use_external_mention_provider(true);
+        let end = editor.model.as_ref().unwrap().document.units() - 1;
+        editor.replace_text(Some(end..end), "/heading", cx);
+        assert!(editor.follow_title("New", cx));
+        editor.slash_commit(cx);
+    });
+    assert_eq!(texts(editor, cx), ["New", "Ask "]);
+
+    editor.update(cx, |editor, cx| {
+        let model = editor.model.as_mut().unwrap();
+        model.replace_all(
+            Document::parse(
+                json!({"type": "doc", "content": [heading("New"), heading("Next"), paragraph("Ask ")]})
+                    .to_string()
+                    .into(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let end = model.document.units() - 1;
+        editor.init.document.body =
+            json!({"type": "doc", "content": [heading("Next"), paragraph("Ask ")]})
+                .to_string()
+                .into();
+        editor.replace_text(Some(end..end), "@gre", cx);
+        editor.mention.as_mut().unwrap().results.candidates = vec![MentionCandidate {
+            label: "Gregory".into(),
+            target: MentionTarget::Human("gregory".into()),
+        }];
+        assert!(editor.follow_title("Next", cx));
+        editor.commit_mention(cx);
+    });
+    let blocks = body(editor, cx)["content"].clone();
+    assert_eq!(blocks[0], heading("Next"));
+    assert_eq!(blocks[1]["content"][0]["text"], "Ask ");
+    assert_eq!(blocks[1]["content"][1]["type"], "mention-@");
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn note_menu_labels_are_not_cut_off_above_or_below() {

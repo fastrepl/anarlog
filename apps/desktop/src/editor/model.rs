@@ -1995,7 +1995,7 @@ impl EditorModel {
         Ok(())
     }
 
-    pub fn remove_added_title(&mut self, added: &str, title: &str) -> bool {
+    pub fn remove_added_title(&mut self, added: &str, title: &str) -> Option<usize> {
         let children = &self.document.root.children;
         let is_title = |index: usize, text: &str| {
             children.get(index).is_some_and(|block| {
@@ -2005,27 +2005,20 @@ impl EditorModel {
             })
         };
         if !is_title(0, added) || !is_title(1, title) {
-            return false;
+            return None;
         }
-        let (id, units) = children
-            .get(0)
-            .map(|block| (block.id, block.units()))
-            .expect("title");
-        let shift = |position: usize| position.saturating_sub(units).max(1);
+        let heading = children.get(0)?;
+        let (id, units) = (heading.id, heading.units());
+        let shift = |position: usize, units: usize| position.saturating_sub(units).max(1);
         let strip = |checkpoint: &mut Checkpoint| {
-            if checkpoint
-                .root
-                .children
-                .get(0)
-                .is_some_and(|block| block.id == id)
-            {
-                checkpoint.root = checkpoint
-                    .root
-                    .with_children(checkpoint.root.children.split(1).1);
+            let children = &checkpoint.root.children;
+            if let Some(heading) = children.get(0).filter(|block| block.id == id) {
+                let units = heading.units();
                 checkpoint.selection = Selection {
-                    anchor: shift(checkpoint.selection.anchor),
-                    head: shift(checkpoint.selection.head),
+                    anchor: shift(checkpoint.selection.anchor, units),
+                    head: shift(checkpoint.selection.head, units),
                 };
+                checkpoint.root = checkpoint.root.with_children(children.split(1).1);
             }
         };
         let mut current = self.checkpoint();
@@ -2038,14 +2031,15 @@ impl EditorModel {
         }
         if let Some(composition) = &mut self.composition {
             strip(&mut composition.before);
-            composition.range = shift(composition.range.start)..shift(composition.range.end);
+            composition.range =
+                shift(composition.range.start, units)..shift(composition.range.end, units);
         }
         self.last_input_rule = None;
         self.last_mapping = Some(Mapping {
             old: 0..units,
             inserted: 0,
         });
-        true
+        Some(units)
     }
 
     pub fn atom_path(&self, position: usize, id: u64) -> Option<Vec<usize>> {

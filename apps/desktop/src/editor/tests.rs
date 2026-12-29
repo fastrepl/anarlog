@@ -796,9 +796,9 @@ fn removing_an_added_title_keeps_the_edit_cursor_composition_and_undo() {
     });
     editor.replace(at..at, " edit").unwrap();
     editor.compose(None, "日本", 2..2).unwrap();
-    assert!(!editor.remove_added_title("Old", "Newer"));
-    assert!(!editor.remove_added_title("New", "New"));
-    assert!(editor.remove_added_title("Old", "New"));
+    assert_eq!(editor.remove_added_title("Old", "Newer"), None);
+    assert_eq!(editor.remove_added_title("New", "New"), None);
+    assert_eq!(editor.remove_added_title("Old", "New"), Some(5));
     assert!(editor.composing());
     editor.compose(None, "日本語", 3..3).unwrap();
     editor.commit_composition();
@@ -816,9 +816,18 @@ fn removing_an_added_title_keeps_the_edit_cursor_composition_and_undo() {
     );
     assert_eq!(editor.selection.head, end(&editor, 1));
 
+    let mut shortened = fixture(shown.clone());
+    shortened.replace(4..4, " longer").unwrap();
+    let at = end(&shortened, 2);
+    shortened.replace(at..at, " edit").unwrap();
+    shortened.replace(4..11, "").unwrap();
+    assert_eq!(shortened.remove_added_title("Old", "New"), Some(5));
+    shortened.undo().unwrap();
+    assert_eq!(shortened.selection.head, caret_at(&shortened, &[1], 9));
+
     let mut distinct = fixture(shown);
     distinct.replace(4..4, "er").unwrap();
-    assert!(!distinct.remove_added_title("Old", "New"));
+    assert_eq!(distinct.remove_added_title("Old", "New"), None);
 }
 
 #[test]

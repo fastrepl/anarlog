@@ -2416,9 +2416,17 @@ impl EditorPane {
         let Some(mut model) = self.model.take() else {
             return false;
         };
-        if !model.remove_added_title(added.trim(), title) {
+        let Some(removed) = model.remove_added_title(added.trim(), title) else {
             self.model = Some(model);
             return false;
+        };
+        let menus = [
+            self.slash.as_mut().map(|menu| &mut menu.start),
+            self.slash_dismissed.as_mut(),
+            self.mention.as_mut().map(|menu| &mut menu.start),
+        ];
+        for start in menus.into_iter().flatten() {
+            *start = start.saturating_sub(removed);
         }
         let before = model.revision;
         model.revision += u64::from(dirty);
