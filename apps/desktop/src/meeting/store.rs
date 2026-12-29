@@ -2058,41 +2058,60 @@ fn apply_assignment(
         snapshot.hints = updated_hints;
     } else {
         snapshot.hints.retain(|hint| hint["id"] != id);
-        release_renamed_voice(snapshot, assignment)?;
+        release_renamed_voice(snapshot, assignment);
     }
     snapshot.hints.push(json!({"id": id, "word_id": assignment.anchor, "type": "user_speaker_assignment", "value": value.to_string()}));
     Ok(())
 }
 
-fn release_renamed_voice(snapshot: &mut Transcript, assignment: &SpeakerAssignment) -> Result<()> {
+fn release_renamed_voice(snapshot: &mut Transcript, assignment: &SpeakerAssignment) {
     let SpeakerScope::All {
         channel,
         speaker_index,
     } = assignment.scope
     else {
-        return Ok(());
+        return;
     };
-    let named = |hint: &Value| {
-        if hint["type"] != "user_speaker_assignment" {
-            return None;
+    let mut shown: HashMap<String, String> = HashMap::new();
+    for kind in ["automatic_speaker_assignment", "user_speaker_assignment"] {
+        for hint in snapshot.hints.iter().filter(|hint| hint["type"] == kind) {
+            let Ok(mut value) = super::model::hint_value(hint) else {
+                continue;
+            };
+            let Some(human) = value["human_id"].as_str().map(str::to_owned) else {
+                continue;
+            };
+            for id in segment_ids(&mut value).into_iter().flatten() {
+                if let Some(id) = id.as_str() {
+                    shown.insert(id.to_owned(), human.clone());
+                }
+            }
         }
-        let mut value = super::model::hint_value(hint).ok()?;
-        let word_ids = segment_ids(&mut value)?.clone();
-        Some((value["human_id"].as_str()?.to_owned(), word_ids))
+    }
+    let Some(renamed) = shown.get(&assignment.anchor) else {
+        return;
     };
-    let Some((renamed, _)) = snapshot
+    let speakers: HashMap<String, Option<i64>> = snapshot
         .hints
         .iter()
-        .filter_map(named)
-        .rfind(|(_, word_ids)| word_ids.iter().any(|id| id == &assignment.anchor))
-    else {
-        return Ok(());
-    };
-    let input = snapshot.render_input()?;
-    let voice: std::collections::HashSet<&str> = input
+        .filter(|hint| hint["type"] == "provider_speaker_index")
+        .filter_map(|hint| {
+            let value = super::model::hint_value(hint).ok()?;
+            Some((
+                hint["word_id"].as_str()?.to_owned(),
+                value["speaker_index"].as_i64(),
+            ))
+        })
+        .collect();
+    let channel = anlg_transcript::ChannelProfile::from(channel);
+    let released: HashSet<&str> = snapshot
         .words
         .iter()
-        .filter(|word| word.channel == channel && word.speaker_index == Some(speaker_index))
+        .filter(|word| {
+            anlg_transcript::ChannelProfile::from(word.channel) == channel
+                && speakers.get(&word.id).copied().flatten() == Some(i64::from(speaker_index))
+                && shown.get(&word.id) == Some(renamed)
+        })
         .map(|word| word.id.as_str())
         .collect();
     let mut used_ids = snapshot
@@ -2103,16 +2122,12 @@ fn release_renamed_voice(snapshot: &mut Transcript, assignment: &SpeakerAssignme
     snapshot.hints = std::mem::take(&mut snapshot.hints)
         .into_iter()
         .filter_map(|hint| {
-            if named(&hint).is_none_or(|(human, _)| human != renamed) {
-                return Some(hint);
-            }
-            match trim_segment_assignment_hint(hint, &voice, None, &mut used_ids) {
+            match trim_segment_assignment_hint(hint, &released, None, &mut used_ids) {
                 SegmentHintTrim::Retained(hint) | SegmentHintTrim::NotSegment(hint) => Some(hint),
                 SegmentHintTrim::Removed => None,
             }
         })
         .collect();
-    Ok(())
 }
 
 pub(super) async fn journal(
@@ -2266,6 +2281,107 @@ pub fn integer(value: &Value, key: &str) -> Result<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn renaming_a_voice_replaces_exactly_the_name_shown_on_it() {
+        let word = |id: &str, start: i64, channel: i32| json!({"id": id, "text": id, "start_ms": start, "end_ms": start + 400, "channel": channel});
+        let hint = |id: &str, word: &str, kind: &str, value: Value| json!({"id": id, "word_id": word, "type": kind, "value": value.to_string()});
+        let turn = |human: &str, words: &[&str]| json!({"human_id": human, "scope": "segment", "word_ids": words});
+        for (case, stored, picked) in [("hidden", 1, 1), ("damaged", 1, 1), ("many channels", 3, 2)]
+        {
+            let mut hints: Vec<Value> = ["a", "b", "c"]
+                .iter()
+                .map(|id| {
+                    hint(
+                        &format!("n{id}"),
+                        id,
+                        "provider_speaker_index",
+                        json!({"channel": stored, "speaker_index": 0}),
+                    )
+                })
+                .collect();
+            if case == "hidden" {
+                hints.push(hint(
+                    "h0",
+                    "a",
+                    "automatic_speaker_assignment",
+                    turn("dan", &["a"]),
+                ));
+                hints.push(hint(
+                    "h1",
+                    "a",
+                    "user_speaker_assignment",
+                    turn("ana", &["a", "c"]),
+                ));
+            }
+            hints.push(hint(
+                "h2",
+                "a",
+                "user_speaker_assignment",
+                turn("ben", &["a", "b"]),
+            ));
+            if case == "damaged" {
+                hints.push(hint("bad", "c", "user_speaker_assignment", json!({})));
+            }
+            let mut snapshot = Transcript {
+                id: "t".into(),
+                started_at: 0,
+                revision: 0,
+                sequence: 0,
+                words: [
+                    word("a", 0, stored),
+                    word("b", 2000, stored),
+                    word("c", 4000, stored),
+                ]
+                .map(|word| serde_json::from_value(word).unwrap())
+                .into(),
+                hints,
+            };
+            apply_assignment(
+                &mut snapshot,
+                &SpeakerAssignment {
+                    transcript_id: "t".into(),
+                    anchor: "a".into(),
+                    human_id: "cleo".into(),
+                    scope: SpeakerScope::All {
+                        channel: picked,
+                        speaker_index: 0,
+                    },
+                },
+                None,
+                &crate::meeting::speaker::SelfIdentity::default(),
+                false,
+            )
+            .unwrap();
+            assert_eq!(
+                snapshot.hints.iter().any(|hint| hint["id"] == "bad"),
+                case == "damaged"
+            );
+            snapshot.hints.retain(|hint| hint["id"] != "bad");
+            let rendered = crate::meeting::speaker::render_transcript_segments(
+                RenderTranscriptRequest {
+                    transcripts: vec![snapshot.render_input().unwrap()],
+                    speaker_context: None,
+                    preview: None,
+                    participant_human_ids: Vec::new(),
+                    self_human_id: None,
+                    humans: Vec::new(),
+                },
+                false,
+            );
+            let names: Vec<_> = rendered
+                .iter()
+                .flat_map(|segment| {
+                    segment
+                        .words
+                        .iter()
+                        .map(|_| segment.key.speaker_human_id.as_deref())
+                })
+                .collect();
+            let last = if case == "hidden" { "ana" } else { "cleo" };
+            assert_eq!(names, [Some("cleo"), Some("cleo"), Some(last)], "{case}");
+        }
+    }
 
     #[test]
     fn edited_segment_text_maps_tokens_onto_words_in_chronological_cue_order() {
