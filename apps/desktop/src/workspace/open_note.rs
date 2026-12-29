@@ -3460,6 +3460,7 @@ impl NoteView {
             }));
         }
         focus.focus(window, cx);
+        self.removing_summary = None;
         self.tab_held = Some(cx.on_blur(&focus, window, |this, _, _| this.tab_held = None));
         true
     }
@@ -7501,6 +7502,31 @@ mod tests {
 
     const REMOVE_ELSEWHERE: &str =
         "UPDATE session_documents SET deleted_at = '2099-01-01T00:00:00.000Z' WHERE id = ?";
+
+    #[gpui::test]
+    fn tabbing_into_a_summary_keeps_it_when_an_earlier_removal_fails(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first", "second"]);
+        let note = fixture.note.clone();
+        let first = NoteTab::Summary("first".into());
+        execute(&fixture.runtime, REFUSE_REMOVAL, vec![]);
+
+        note.update(cx, |note, cx| {
+            note.select_tab(NoteTab::Summary("second".into()), cx);
+            note.remove_summary("second".into(), cx);
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        note.update_in(cx, |note, window, cx| {
+            window.blur(cx);
+            assert!(note.tab_to_text(window, cx));
+        });
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| !note.message.is_empty())
+        });
+        note.read_with(cx, |note, _| assert_eq!(note.view.as_ref(), Some(&first)));
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
 
     #[gpui::test]
     fn an_unsaved_summary_removed_elsewhere_stays_until_it_is_removed_here(
