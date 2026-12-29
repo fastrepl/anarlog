@@ -366,11 +366,15 @@ impl ImportsView {
                 Ok(files) => imports::run(&runtime, provider.id, files, Mode::Export).await,
                 Err(error) => Err(error),
             };
-            if let Err(error) = &result
-                && !matches!(error, ServiceError::Cancelled)
-            {
-                cx.update(|cx| toasts::localized_error(crate::i18n::service_error(error, cx), cx));
-            }
+            cx.update(|cx| match &result {
+                Ok(result) => {
+                    for file in &result.too_large {
+                        toasts::localized_error(note_too_large(file, cx), cx);
+                    }
+                }
+                Err(ServiceError::Cancelled) => {}
+                Err(error) => toasts::localized_error(i18n::service_error(error, cx), cx),
+            });
             let _ = this.update(cx, |this, cx| {
                 let row = this.row(provider);
                 row.importing = false;
@@ -396,6 +400,14 @@ impl ImportsView {
         self.menu = (self.menu != Some(provider.id)).then_some(provider.id);
         cx.notify();
     }
+}
+
+fn note_too_large(file: &str, cx: &App) -> (String, &'static str) {
+    i18n::tf_resolved(
+        "{file} is too large to open as a note, so it wasn't imported. Split it into smaller files, then import again.",
+        &[("file", file)],
+        cx,
+    )
 }
 
 async fn sync(
@@ -936,7 +948,7 @@ impl ImportsView {
 
     fn content(&self, provider: &Provider, colors: &Theme, cx: &App) -> Div {
         let row = self.rows.get(provider.id);
-        let result = row.and_then(|row| row.result);
+        let result = row.and_then(|row| row.result.as_ref());
         let error = row.and_then(|row| row.error.clone());
         let last = self
             .history
@@ -1008,6 +1020,12 @@ impl ImportsView {
                     }
                     .into(),
                 ))
+                .children(
+                    result
+                        .too_large
+                        .iter()
+                        .map(|file| line(note_too_large(file, cx).0.into())),
+                )
             })
             .children(
                 row.map(|row| row.warnings.clone())
@@ -1265,7 +1283,10 @@ mod tests {
             json!({"connection_id": "c1", "known_meeting_ids": []})
         );
         view.read_with(cx, |view, _| {
-            assert_eq!(view.rows["google-meet"].result.unwrap().imported, 1)
+            assert_eq!(
+                view.rows["google-meet"].result.as_ref().unwrap().imported,
+                1
+            )
         });
         let known =
             futures::executor::block_on(imports::known_ids(&runtime, "google-meet")).unwrap();

@@ -3581,6 +3581,14 @@ msgstr "Nav atrasta neviena ikona"
 msgid "No imports yet."
 msgstr "Vēl nekas nav importēts."
 
+#: src/product/local/imports_view.rs
+msgid "{file} is too large to open as a note, so it wasn't imported. Split it into smaller files, then import again."
+msgstr "Fails {file} ir pārāk liels, lai to atvērtu kā piezīmi, tāpēc tas netika importēts. Sadaliet to mazākos failos un importējiet vēlreiz."
+
+#: src/i18n.rs
+msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
+msgstr "Fails {file} ir pārāk liels, lai to atvērtu kā piezīmi, tāpēc nekas netika importēts. Sadaliet to mazākos failos un importējiet vēlreiz."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Atbilstoša kontaktpersona nav atrasta: {providers}."
