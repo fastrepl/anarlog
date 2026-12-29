@@ -2805,7 +2805,7 @@ msgstr "සම්මුඛ සාකච්ඡාව"
 #: src/session-sharing/access-management.tsx
 #: src/settings/team/index.tsx
 msgid "Invitation pending"
-msgstr "ආරාධනා කර ඇත"
+msgstr "ආරාධනය පොරොත්තුවේ"
 
 #: src/session-sharing/access-management.tsx
 #: src/session-sharing/invitation-management.ts
@@ -4562,7 +4562,7 @@ msgstr "සුරකින්න"
 
 #: src/settings/automations/index.tsx
 msgid "Save & enable"
-msgstr "අරඹන්න"
+msgstr "සුරැක සක්‍රීය කරන්න"
 
 #: src/automations/starters.tsx
 msgid "Save completed meetings as local Markdown files."

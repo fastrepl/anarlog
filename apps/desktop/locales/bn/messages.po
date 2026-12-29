@@ -4554,7 +4554,7 @@ msgstr "সেভ করুন"
 
 #: src/settings/automations/index.tsx
 msgid "Save & enable"
-msgstr "চালু করুন"
+msgstr "সেভ করে চালু করুন"
 
 #: src/automations/starters.tsx
 msgid "Save completed meetings as local Markdown files."

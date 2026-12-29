@@ -4594,7 +4594,7 @@ msgstr "ছেভ কৰক"
 
 #: src/settings/automations/index.tsx
 msgid "Save & enable"
-msgstr "সক্ষম কৰক"
+msgstr "ছেভ কৰি সক্ষম কৰক"
 
 #: src/automations/starters.tsx
 msgid "Save completed meetings as local Markdown files."

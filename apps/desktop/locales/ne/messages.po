@@ -2833,7 +2833,7 @@ msgstr "अन्तर्वार्ता"
 #: src/session-sharing/access-management.tsx
 #: src/settings/team/index.tsx
 msgid "Invitation pending"
-msgstr "निमन्त्रणा पठाइयो"
+msgstr "निमन्त्रणा बाँकी"
 
 #: src/session-sharing/access-management.tsx
 #: src/session-sharing/invitation-management.ts
@@ -4594,7 +4594,7 @@ msgstr "सेभ गर्नुहोस्"
 
 #: src/settings/automations/index.tsx
 msgid "Save & enable"
-msgstr "सक्षम पार्नुहोस्"
+msgstr "सेभ गरी सक्षम पार्नुहोस्"
 
 #: src/automations/starters.tsx
 msgid "Save completed meetings as local Markdown files."

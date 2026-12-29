@@ -5759,7 +5759,7 @@ msgstr "ટીમ લાઇબ્રેરી અનલૉક કરો"
 #: src/contacts/details.tsx
 #: src/contacts/organization-details.tsx
 msgid "Unnamed"
-msgstr "નામ વિનાની વ્યક્તિ"
+msgstr "નામ વિનાનું"
 
 #: src/settings/general/primary-recording-device.tsx
 #: src/settings/sync/index.tsx
