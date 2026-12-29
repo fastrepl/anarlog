@@ -23,7 +23,9 @@ impl NoteView {
         move |block, window, cx| {
             note.update(cx, |this, cx| {
                 let colors = theme(window);
-                let header = this.body_header(!summary, colors, cx);
+                let header = this
+                    .body_header(!summary, colors, cx)
+                    .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation());
                 if summary {
                     div().child(block).child(header)
                 } else {
