@@ -5420,6 +5420,101 @@ fn a_press_on_the_event_under_the_format_bar_opens_meeting_info_and_leaves_the_t
 }
 
 #[test]
+fn a_press_on_retry_or_merge_under_the_format_bar_saves_the_note_and_leaves_the_text_plain() {
+    const RETRY: &str = "Unsaved · Retry save";
+    const MERGE: &str = "Merge nonoverlapping remote changes";
+    for target in [RETRY, MERGE] {
+        let app = Harness::start();
+        run_sql(
+            &app,
+            r#"INSERT INTO session_documents (id, session_id, kind, body_format, body, updated_at)
+               SELECT 'hiring-summary', 's-hiring', 'summary', 'prosemirror_json',
+                 json_set(json_object('type', 'doc', 'content', json_group_array(json_object(
+                   'type', 'paragraph', 'content', json_array(json_object(
+                     'type', 'text', 'text', 'Line ' || value || ' of a long summary'))))),
+                   '$.content[0].type', 'heading', '$.content[0].attrs', json('{"level":1}'),
+                   '$.content[0].content[0].text', 'Hiring debrief'),
+                 '2026-01-01T00:00:01.000Z'
+               FROM json_each('[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30]');
+               CREATE TRIGGER fail_text BEFORE UPDATE ON session_documents WHEN NEW.body LIKE '%Mine%'
+               BEGIN SELECT RAISE(ABORT, 'no such column'); END;"#,
+        );
+        app.open(Route::Session(SessionId("s-hiring".into())));
+        app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
+        app.keys(&["secondary-a", "left", "down", "M", "i", "n", "e"]);
+        app.until("the draft held back", |tree| {
+            tree.try_find(Role::Button, RETRY).map(|_| ())
+        });
+        if target == MERGE {
+            run_sql(
+                &app,
+                "UPDATE session_documents
+                 SET body = json_set(body, '$.content[29].content[0].text', 'Theirs'),
+                     updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+1 second')
+                 WHERE id = 'hiring-summary';",
+            );
+            app.until("the other version", |tree| {
+                tree.try_find(Role::Button, MERGE).map(|_| ())
+            });
+        }
+        let marked = || {
+            app.tree()
+                .find(Role::Toolbar, "Format selection")
+                .items(Role::Button)
+                .iter()
+                .filter(|mark| mark.toggled() == Some(gpui::Toggled::True))
+                .map(|mark| mark.label().to_owned())
+                .collect::<Vec<_>>()
+        };
+        let covered = || {
+            app.keys(&["secondary-a", "left", "shift-end"]);
+            (0..20)
+                .find_map(|_| {
+                    app.wheel(gpui::point(gpui::px(450.), gpui::px(300.)), -6.);
+                    let tree = app.tree();
+                    let button = tree.find(Role::Button, target);
+                    let at = center(button.raw().bounds().unwrap());
+                    let point =
+                        gpui::accesskit::Point::new(f32::from(at.x).into(), f32::from(at.y).into());
+                    tree.find(Role::Toolbar, "Format selection")
+                        .items(Role::Button)
+                        .iter()
+                        .any(|mark| {
+                            let mark = mark.raw().bounds().unwrap();
+                            mark.contains(point) && mark.x0 + 2. < point.x && point.x < mark.x1 - 2.
+                        })
+                        .then_some((button.id, at))
+                })
+                .expect("the button behind a formatting button")
+        };
+
+        app.click(covered().1);
+        assert_eq!(marked(), ["Underline"]);
+        app.keys(&["secondary-u"]);
+        let (button, _) = covered();
+        assert_eq!(marked(), Vec::<String>::new());
+        run_sql(&app, "DROP TRIGGER fail_text;");
+        app.press(button);
+        let saved = serde_json::json!({
+            "mine": 1,
+            "theirs": i32::from(target == MERGE),
+            "marks": 0
+        });
+        app.until("the saved draft", |tree| {
+            let stored = folder_rows(
+                &app,
+                "SELECT body LIKE '%Mine%' AS mine, body LIKE '%Theirs%' AS theirs,
+                   body LIKE '%marks%' AS marks
+                 FROM session_documents WHERE id = 'hiring-summary'",
+            );
+            (stored == [saved.clone()] && tree.try_find(Role::Button, target).is_none())
+                .then_some(())
+        });
+        assert_eq!(marked(), Vec::<String>::new());
+    }
+}
+
+#[test]
 fn a_failed_participant_removal_keeps_the_person_and_shows_the_error_in_meeting_info() {
     let app = Harness::start();
     let sql = |statement: &'static str| {
