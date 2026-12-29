@@ -2114,13 +2114,16 @@ impl EditorPane {
                         self.first_store = FirstStore::Seen;
                         true
                     }
-                    FirstStore::Seen => matches!(
-                        self.lifecycle,
-                        DocumentLifecycle::Loaded(SyncState::SaveConflict {
-                            remote: ConflictRemote::Loading | ConflictRemote::LoadFailed,
-                            ..
-                        })
-                    ),
+                    FirstStore::Seen => {
+                        snapshot.same_revision_content(&self.init.document)
+                            && matches!(
+                                self.lifecycle,
+                                DocumentLifecycle::Loaded(SyncState::SaveConflict {
+                                    remote: ConflictRemote::Loading | ConflictRemote::LoadFailed,
+                                    ..
+                                })
+                            )
+                    }
                     FirstStore::Settled => false,
                 };
                 if resend {

@@ -5325,6 +5325,7 @@ fn a_draft_refused_before_its_note_was_stored_is_sent_again_once_it_is(cx: &mut 
         "typed on",
         "seen twice",
         "changed",
+        "changed later",
         "deleted",
     ] {
         let mut session = OpenSession::unstored(case.into(), "".into());
@@ -5370,15 +5371,16 @@ fn a_draft_refused_before_its_note_was_stored_is_sent_again_once_it_is(cx: &mut 
         if case == "changed" {
             session.note.as_mut().unwrap().body = doc("Written elsewhere").into();
         }
-        let see = |observed_seq, cx: &mut VisualTestContext| {
-            let mut seen = session.note.clone().unwrap();
+        let mut note = session.note.clone().unwrap();
+        let see = |note: &DocumentSnapshot, observed_seq, cx: &mut VisualTestContext| {
+            let mut seen = note.clone();
             seen.observed_seq = Some(observed_seq);
             editor.update_in(cx, |editor, window, cx| {
                 editor.handle_watch_result(Ok(DocumentWatchEvent::Present(seen)), window, cx)
             })
         };
         if case == "still saving" {
-            see(1, cx);
+            see(&note, 1, cx);
             release();
             assert!(matches!(
                 block_on(refused).unwrap(),
@@ -5392,9 +5394,19 @@ fn a_draft_refused_before_its_note_was_stored_is_sent_again_once_it_is(cx: &mut 
                 Err(ServiceError::Conflict)
             ));
             block_on(runtime.store_note(session.clone()).unwrap().receive()).unwrap();
-            see(1, cx);
+            see(&note, 1, cx);
         }
-        if case == "seen twice" {
+        if case == "changed later" {
+            note.body = doc("Written elsewhere").into();
+            run_sql(
+                &fixture,
+                format!(
+                    "UPDATE session_documents SET body = '{}' WHERE id = '{}'",
+                    note.body, base.id.0
+                ),
+            );
+        }
+        if matches!(case, "seen twice" | "changed later") {
             let release = hold();
             settle(cx, |cx| {
                 editor.read_with(cx, |editor, _| {
@@ -5407,7 +5419,10 @@ fn a_draft_refused_before_its_note_was_stored_is_sent_again_once_it_is(cx: &mut 
                     )
                 })
             });
-            see(2, cx);
+            see(&note, 2, cx);
+            editor.read_with(cx, |editor, _| {
+                assert_eq!(editor.save_conflict(), case == "changed later", "{case}")
+            });
             release();
         }
         let mut typed = "Typed early";
@@ -5426,7 +5441,7 @@ fn a_draft_refused_before_its_note_was_stored_is_sent_again_once_it_is(cx: &mut 
         }
         settle(cx, |cx| {
             editor.read_with(cx, |editor, _| match case {
-                "changed" => editor.save_conflict(),
+                "changed" | "changed later" => editor.save_conflict(),
                 "deleted" => editor.is_remotely_deleted(),
                 _ => !editor.is_dirty(),
             })
@@ -5449,8 +5464,8 @@ fn a_draft_refused_before_its_note_was_stored_is_sent_again_once_it_is(cx: &mut 
         .unwrap()
         .unwrap();
         match case {
-            "changed" | "deleted" => {
-                assert_eq!(stored.body, session.note.as_ref().unwrap().body, "{case}")
+            "changed" | "changed later" | "deleted" => {
+                assert_eq!(stored.body, note.body, "{case}")
             }
             _ => assert!(stored.body.contains(typed), "{case}"),
         }
@@ -5458,7 +5473,7 @@ fn a_draft_refused_before_its_note_was_stored_is_sent_again_once_it_is(cx: &mut 
             let saves = editor.saved_snapshot().map_or(0, |(saves, _)| saves);
             assert_eq!(
                 saves,
-                u64::from(!matches!(case, "changed" | "deleted")),
+                u64::from(!matches!(case, "changed" | "changed later" | "deleted")),
                 "{case}"
             );
         });
