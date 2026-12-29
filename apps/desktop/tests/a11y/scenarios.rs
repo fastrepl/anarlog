@@ -1793,6 +1793,182 @@ fn automation_edits_from_the_keyboard_keep_focus_in_view() {
 }
 
 #[test]
+fn a_running_notion_page_search_is_not_sent_again() {
+    use desktop_gpui::{
+        product::account::{self, Account, Claims, User},
+        workspace::automation_runner::AutomationClient,
+    };
+
+    let app = Harness::start();
+    let notion = HeldNotionSearches::start();
+    let address = format!("http://{}", notion.address);
+    let client = AutomationClient::new(&address, "synthetic".into(), "Fixture".into()).unwrap();
+    app.app.update(|cx| {
+        account::set(
+            Account {
+                user: Some(User {
+                    id: "7f1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b".into(),
+                    email: None,
+                    created_at: None,
+                }),
+                claims: Some(Claims {
+                    entitlements: vec!["hyprnote_pro".into()],
+                    ..Claims::default()
+                }),
+                ..Account::default()
+            },
+            cx,
+        );
+        app.window
+            .update(cx, |root, _, cx| {
+                root.workspace().clone().update(cx, |workspace, cx| {
+                    workspace.set_automation_client(Some(client), cx)
+                })
+            })
+            .unwrap()
+    });
+    app.open(Route::Automations);
+    resize(&app, 910., 900.);
+    let archive = {
+        let tree = app.tree();
+        let rows = tree.root().items(Role::Button);
+        let row = rows
+            .iter()
+            .find(|row| row.label().starts_with("Archive client calls"));
+        row.unwrap().id
+    };
+    app.focus(archive);
+    app.key_press("enter");
+    let field = app.until("the page search", |tree| {
+        tree.try_find(Role::TextInput, "Search pages shared with Anarlog…")
+            .map(|field| field.id)
+    });
+    app.focus(field);
+    let arrived = |count| {
+        app.until("the next search", |_| {
+            (notion.queries().len() == count).then_some(())
+        })
+    };
+    let found =
+        |title: &str| app.until(title, |tree| tree.try_find(Role::Button, title).map(|_| ()));
+    let pages = |title: &str| serde_json::json!({"pages": [{"id": "page", "title": title}]});
+
+    app.set_value(field, "weekly");
+    let search = app.tree().find(Role::Button, "Search").raw().bounds();
+    app.click(center(search.unwrap()));
+    arrived(1);
+    app.focus(field);
+    app.key_press("enter");
+    app.set_value(field, "notes");
+    app.key_press("enter");
+    notion.answer(0, 503, serde_json::json!({}));
+    arrived(2);
+    assert_eq!(notion.queries(), ["weekly", "notes"]);
+
+    notion.answer(1, 200, serde_json::json!({"pages": []}));
+    app.set_value(field, "weekly");
+    app.key_press("enter");
+    arrived(3);
+    notion.answer(2, 200, pages("Weekly plan"));
+    found("Weekly plan");
+    app.key_press("enter");
+    arrived(4);
+    notion.answer(3, 200, pages("Weekly review"));
+    found("Weekly review");
+    assert_eq!(notion.queries(), ["weekly", "notes", "weekly", "weekly"]);
+}
+
+struct HeldNotionSearches {
+    address: std::net::SocketAddr,
+    received: std::sync::Arc<std::sync::Mutex<Vec<(serde_json::Value, std::net::TcpStream)>>>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+
+impl HeldNotionSearches {
+    fn start() -> Self {
+        use std::io::{BufRead as _, Read as _};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let received = std::sync::Arc::<std::sync::Mutex<Vec<_>>>::default();
+        let held = received.clone();
+        let worker = std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut reader = std::io::BufReader::new(stream.unwrap());
+                let mut head = String::new();
+                while !head.ends_with("\r\n\r\n") {
+                    assert!(reader.read_line(&mut head).unwrap() > 0);
+                }
+                let head = head.to_ascii_lowercase();
+                let size = head
+                    .lines()
+                    .find_map(|line| line.strip_prefix("content-length:")?.trim().parse().ok());
+                let mut body = vec![0; size.unwrap_or(0)];
+                reader.read_exact(&mut body).unwrap();
+                let mut stream = reader.into_inner();
+                if head.starts_with("get /stop ") {
+                    return;
+                } else if head.starts_with("get /nango/connections ") {
+                    let connections = serde_json::json!({"connections": [{
+                        "integration_id": "notion",
+                        "connection_id": "notion-connection",
+                        "status": "connected"
+                    }]});
+                    Self::write(&mut stream, 200, connections);
+                } else {
+                    assert!(head.starts_with("post /notion/search-pages "), "{head}");
+                    let body = serde_json::from_slice(&body).unwrap();
+                    held.lock().unwrap().push((body, stream));
+                }
+            }
+        });
+        Self {
+            address,
+            received,
+            worker: Some(worker),
+        }
+    }
+
+    fn queries(&self) -> Vec<serde_json::Value> {
+        let received = self.received.lock().unwrap();
+        received
+            .iter()
+            .map(|(body, _)| body["query"].clone())
+            .collect()
+    }
+
+    fn answer(&self, index: usize, status: u16, body: serde_json::Value) {
+        Self::write(&mut self.received.lock().unwrap()[index].1, status, body);
+    }
+
+    fn write(stream: &mut std::net::TcpStream, status: u16, body: serde_json::Value) {
+        use std::io::Write as _;
+
+        let body = body.to_string();
+        write!(
+            stream,
+            "HTTP/1.1 {status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+    }
+}
+
+impl Drop for HeldNotionSearches {
+    fn drop(&mut self) {
+        use std::io::Write as _;
+
+        if let Ok(mut stream) = std::net::TcpStream::connect(self.address) {
+            let _ = stream.write_all(b"GET /stop HTTP/1.1\r\n\r\n");
+        }
+        let stopped = self.worker.take().unwrap().join();
+        if !std::thread::panicking() {
+            stopped.unwrap();
+        }
+    }
+}
+
+#[test]
 fn the_folders_header_creates_a_folder_and_takes_focus_back() {
     let app = Harness::start();
     app.open(Route::Folders);
@@ -3551,6 +3727,56 @@ fn a_click_on_a_stacked_toast_does_not_open_the_note_beneath() {
         .bounds()
         .unwrap();
     assert!(behind.y1 <= front.y0, "the hovered stack fans out");
+}
+
+#[test]
+fn a_notice_behind_a_newer_one_is_not_announced_again() {
+    use desktop_gpui::application::toasts::{self, Toast};
+
+    let app = Harness::start();
+    app.until("the startup notice", |tree| {
+        tree.try_find(Role::Status, "Transcription provider needed")
+            .map(|_| ())
+    });
+    let show = |names: &[&'static str]| {
+        app.app.update(|cx| {
+            toasts::dismiss("missing-stt", cx);
+            for name in names {
+                toasts::show(Toast::error(*name).id(*name).sticky(), cx);
+            }
+        })
+    };
+    let hide = |name: &str| {
+        app.app.update(|cx| toasts::dismiss(name, cx));
+        app.until("the dismissed notice", |tree| {
+            tree.try_find(Role::Alert, name).is_none().then_some(())
+        });
+    };
+    let shown = |name: &str| app.until(name, |tree| Some(tree.try_find(Role::Alert, name)?.id));
+
+    show(&["Older"]);
+    let older = shown("Older");
+    let focus = app.tree().focus;
+    show(&["Newer"]);
+    shown("Newer");
+    assert_eq!(shown("Older"), older, "behind the newer notice");
+    let newer = app.tree().find(Role::Alert, "Newer").raw().bounds();
+    app.hover(center(newer.unwrap()));
+    assert_eq!(shown("Older"), older, "beside the newer notice");
+    hide("Newer");
+    assert_eq!(shown("Older"), older, "in front again");
+    assert_eq!(app.tree().focus, focus);
+    hide("Older");
+
+    app.hover(gpui::point(gpui::px(1.), gpui::px(1.)));
+    show(&["Never in front", "In front"]);
+    let behind = shown("Never in front");
+    hide("In front");
+    assert_ne!(
+        shown("Never in front"),
+        behind,
+        "its buttons are offered for the first time"
+    );
 }
 
 #[test]
@@ -5663,6 +5889,183 @@ fn a_press_on_the_event_under_the_format_bar_opens_meeting_info_and_leaves_the_t
     assert!(app.tree().try_find(Role::Group, "Meeting info").is_none());
     assert_eq!(marked(), ["Italic"]);
     app.until("the italic text stored", |_| italic().then_some(()));
+}
+
+#[test]
+fn a_press_on_retry_or_merge_under_the_format_bar_saves_the_note_and_leaves_the_text_plain() {
+    const RETRY: &str = "Unsaved · Retry save";
+    const MERGE: &str = "Merge nonoverlapping remote changes";
+    for target in [RETRY, MERGE] {
+        let app = Harness::start();
+        run_sql(
+            &app,
+            r#"INSERT INTO session_documents (id, session_id, kind, body_format, body, updated_at)
+               SELECT 'hiring-summary', 's-hiring', 'summary', 'prosemirror_json',
+                 json_set(json_object('type', 'doc', 'content', json_group_array(json_object(
+                   'type', 'paragraph', 'content', json_array(json_object(
+                     'type', 'text', 'text', 'Line ' || value || ' of a long summary'))))),
+                   '$.content[0].type', 'heading', '$.content[0].attrs', json('{"level":1}'),
+                   '$.content[0].content[0].text', 'Hiring debrief'),
+                 '2026-01-01T00:00:01.000Z'
+               FROM json_each('[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30]');
+               CREATE TRIGGER fail_text BEFORE UPDATE ON session_documents WHEN NEW.body LIKE '%Mine%'
+               BEGIN SELECT RAISE(ABORT, 'no such column'); END;"#,
+        );
+        app.open(Route::Session(SessionId("s-hiring".into())));
+        app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
+        app.keys(&["secondary-a", "left", "down", "M", "i", "n", "e"]);
+        app.until("the draft held back", |tree| {
+            tree.try_find(Role::Button, RETRY).map(|_| ())
+        });
+        if target == MERGE {
+            run_sql(
+                &app,
+                "UPDATE session_documents
+                 SET body = json_set(body, '$.content[29].content[0].text', 'Theirs'),
+                     updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                 WHERE id = 'hiring-summary';",
+            );
+            app.until("the other version", |tree| {
+                tree.try_find(Role::Button, MERGE).map(|_| ())
+            });
+        }
+        let marked = || {
+            app.tree()
+                .find(Role::Toolbar, "Format selection")
+                .items(Role::Button)
+                .iter()
+                .filter(|mark| mark.toggled() == Some(gpui::Toggled::True))
+                .map(|mark| mark.label().to_owned())
+                .collect::<Vec<_>>()
+        };
+        let under_a_mark = |vertically: bool| {
+            let tree = app.tree();
+            let button = tree.find(Role::Button, target);
+            let at = center(button.raw().bounds().unwrap());
+            let (x, y) = (f64::from(f32::from(at.x)), f64::from(f32::from(at.y)));
+            tree.find(Role::Toolbar, "Format selection")
+                .items(Role::Button)
+                .iter()
+                .any(|mark| {
+                    let mark = mark.raw().bounds().unwrap();
+                    mark.x0 + 2. < x
+                        && x < mark.x1 - 2.
+                        && (!vertically || (mark.y0 < y && y < mark.y1))
+                })
+                .then_some((button.id, at))
+        };
+        let covered = || {
+            app.keys(&["secondary-a", "left"]);
+            (0..14)
+                .find_map(|_| {
+                    app.keys(&["shift-right"]);
+                    under_a_mark(false)
+                })
+                .expect("the button level with a formatting button");
+            (0..20)
+                .find_map(|_| {
+                    app.wheel(gpui::point(gpui::px(450.), gpui::px(300.)), -6.);
+                    under_a_mark(true)
+                })
+                .expect("the button behind a formatting button")
+        };
+
+        app.click(covered().1);
+        assert_eq!(marked().len(), 1);
+        app.keys(&["secondary-z"]);
+        let (button, _) = covered();
+        assert_eq!(marked(), Vec::<String>::new());
+        run_sql(&app, "DROP TRIGGER fail_text;");
+        app.press(button);
+        let saved = serde_json::json!({
+            "mine": 1,
+            "theirs": i32::from(target == MERGE),
+            "marks": 0
+        });
+        app.until("the saved draft", |tree| {
+            let stored = folder_rows(
+                &app,
+                "SELECT body LIKE '%Mine%' AS mine, body LIKE '%Theirs%' AS theirs,
+                   body LIKE '%marks%' AS marks
+                 FROM session_documents WHERE id = 'hiring-summary'",
+            );
+            (stored == [saved.clone()] && tree.try_find(Role::Button, target).is_none())
+                .then_some(())
+        });
+        assert_eq!(marked(), Vec::<String>::new());
+    }
+}
+
+#[test]
+fn a_click_on_merge_in_a_scrolled_note_keeps_the_selection_for_the_next_typing() {
+    const MERGE: &str = "Merge nonoverlapping remote changes";
+    let app = Harness::start();
+    run_sql(
+        &app,
+        r#"INSERT INTO session_documents (id, session_id, kind, body_format, body, updated_at)
+           SELECT 'hiring-summary', 's-hiring', 'summary', 'prosemirror_json',
+             json_object('type', 'doc', 'content', json_group_array(json_object(
+               'type', 'paragraph', 'content', json_array(json_object(
+                 'type', 'text', 'text', 'Line ' || value || ' of a long summary'))))),
+             '2026-01-01T00:00:01.000Z'
+           FROM json_each('[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40]');
+           CREATE TRIGGER fail_text BEFORE UPDATE ON session_documents WHEN NEW.body LIKE '%Mine%'
+           BEGIN SELECT RAISE(ABORT, 'no such column'); END;"#,
+    );
+    app.open(Route::Session(SessionId("s-hiring".into())));
+    app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
+    app.keys(&["secondary-a", "left"]);
+    app.keys(&["down"; 30]);
+    app.keys(&["M", "i", "n", "e"]);
+    app.until("the draft held back", |tree| {
+        tree.try_find(Role::Button, "Unsaved · Retry save")
+            .map(|_| ())
+    });
+    run_sql(
+        &app,
+        "UPDATE session_documents
+         SET body = json_set(body, '$.content[39].content[0].text', 'Theirs'),
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE id = 'hiring-summary';",
+    );
+    app.until("the other version", |tree| {
+        tree.try_find(Role::Button, MERGE).map(|_| ())
+    });
+    app.keys(&["shift-left"; 4]);
+    let selection = || {
+        app.tree().root().items(Role::MultilineTextInput)[0]
+            .raw()
+            .text_selection()
+            .copied()
+    };
+    let selected = selection();
+    let merge = app.tree().find(Role::Button, MERGE).raw().bounds();
+    let merge = center(merge.unwrap());
+
+    run_sql(&app, "DROP TRIGGER fail_text;");
+    app.drag(merge, merge + gpui::point(gpui::px(0.), gpui::px(200.)));
+    assert_eq!(selection(), selected);
+    app.tree().find(Role::Button, MERGE);
+
+    app.click(merge);
+    app.until("the merged draft", |tree| {
+        tree.try_find(Role::Button, "Unsaved · Retry save")
+            .is_none()
+            .then_some(())
+    });
+    assert_eq!(selection(), selected);
+    app.keys(&["O", "u", "r", "s"]);
+    app.until("the typing where the draft was", |_| {
+        (folder_rows(
+            &app,
+            r#"SELECT id FROM session_documents
+               WHERE id = 'hiring-summary' AND body LIKE '%"OursLine %'
+                 AND body LIKE '%Theirs%' AND body NOT LIKE '%Mine%'"#,
+        )
+        .len()
+            == 1)
+            .then_some(())
+    });
 }
 
 #[test]
@@ -10966,6 +11369,81 @@ fn korean_localization_smoke_updates_settings_ui_menus_and_accesskit_language() 
         tree.find(Role::Switch, "Start Anarlog at login")
             .effective_language(),
         Some("en")
+    );
+}
+
+#[test]
+fn the_display_language_can_be_chosen_with_the_keyboard_alone() {
+    use desktop_gpui::i18n;
+
+    let app = Harness::start();
+    pin_language(&app, "en");
+    app.open(Route::Settings("app".into()));
+    let locale = || app.app.update(|cx| i18n::current_locale(cx));
+    let select = || {
+        app.tree()
+            .find(Role::Group, i18n::t_static(locale(), "Language"))
+            .items(Role::ComboBox)[0]
+            .id
+    };
+    let options = || app.tree().root().items(Role::ListBoxOption).len();
+    let closed_on_selector = || {
+        assert_eq!(options(), 0);
+        assert_eq!(app.tree().focus, select(), "{}", app.tree().outline());
+    };
+    app.focus(select());
+
+    app.key_press("enter");
+    app.keys(&["k", "o", "r"]);
+    app.key_press("enter");
+    assert_eq!(locale(), "en", "nothing is highlighted yet");
+    app.key_press("down");
+    app.tree().find(Role::Status, "Korean");
+    app.compose(Some("\u{314e}"));
+    for key in ["down", "enter", "tab"] {
+        app.key_press(key);
+    }
+    assert_eq!(app.tree().root().items(Role::ListBox).len(), 1);
+    assert_eq!(locale(), "en", "the keys belong to the composition");
+    app.compose(None);
+    app.keys(&["backspace", "down", "x"]);
+    app.key_press("down");
+    app.key_press("enter");
+    app.keys(&["backspace"]);
+    app.key_press("enter");
+    assert_eq!(locale(), "en", "a new search drops the highlight");
+    app.key_press("down");
+    app.key_down("enter", &[false]);
+    assert_eq!(locale(), "ko");
+    app.key_down("enter", &[true, true]);
+    app.key_up("enter");
+    closed_on_selector();
+
+    app.key_press("enter");
+    app.keys(&["f", "r", "e", "n", "c", "h", "down"]);
+    app.key_down("shift-tab", &[false]);
+    app.key_down("shift-tab", &[false, false]);
+    app.key_up("shift-tab");
+    assert_eq!(locale(), "ko");
+    closed_on_selector();
+
+    app.key_press("enter");
+    app.keys(&["down", "down", "up"]);
+    app.key_down("enter", &[false]);
+    app.key_down("enter", &[false, false]);
+    app.key_up("enter");
+    assert_eq!(locale(), "ar", "the first language in the list");
+    closed_on_selector();
+    app.key_press("enter");
+    assert_ne!(options(), 0, "a new press opens the list");
+    app.key_press("down");
+    app.key_press("enter");
+    closed_on_selector();
+    app.key_press("enter");
+    assert_ne!(
+        options(),
+        0,
+        "a quick press is let go before the next frame"
     );
 }
 

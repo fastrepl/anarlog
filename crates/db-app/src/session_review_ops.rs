@@ -1,26 +1,5 @@
 use sqlx::SqliteConnection;
 
-pub async fn resolve_session_note_conflicts(
-    conn: &mut SqliteConnection,
-    session_id: &str,
-) -> Result<u64, sqlx::Error> {
-    let result = sqlx::query(
-        "UPDATE e2ee_field_conflicts
-        SET resolved_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-        WHERE resolved_at IS NULL
-          AND ((table_name = 'session_documents' AND field_name = 'body'
-              AND (row_id = ?1 OR row_id IN (
-                SELECT id FROM session_documents WHERE session_id = ?1 AND kind = 'note'
-              )))
-            OR (table_name = 'sessions' AND field_name = 'title' AND row_id = ?1))",
-    )
-    .bind(session_id)
-    .execute(&mut *conn)
-    .await?;
-
-    Ok(result.rows_affected())
-}
-
 pub async fn resolve_session_conflict(
     conn: &mut SqliteConnection,
     conflict_id: &str,

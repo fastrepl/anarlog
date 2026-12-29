@@ -1652,6 +1652,7 @@ impl ApplicationView {
         let Some(base) = self.pins_revision.clone() else {
             return;
         };
+        let unchanged = self.pins_pending.is_none() && base.holds(&routes);
         let shipping = crate::shipping_store::ShippingStore::get(cx);
         let reply = match pins::save(&self.runtime, shipping, base, routes.clone()) {
             Ok(reply) => reply,
@@ -1671,11 +1672,9 @@ impl ApplicationView {
             let _ = this.update(cx, |this, cx| {
                 this.pins_saving = false;
                 match result {
-                    Ok(revision) => {
-                        this.pins_revision = Some(revision);
-                        if let Some(routes) = this.pins_pending.take() {
-                            this.save_pins(routes, cx);
-                        }
+                    Ok(revision) => this.pins_revision = Some(revision),
+                    Err(_) if unchanged => {
+                        tracing::warn!("unchanged pinned tabs were not saved again");
                     }
                     Err(error) => {
                         this.pins_pending.get_or_insert(routes);
@@ -1688,7 +1687,11 @@ impl ApplicationView {
                             ),
                             cx,
                         );
+                        return;
                     }
+                }
+                if let Some(routes) = this.pins_pending.take() {
+                    this.save_pins(routes, cx);
                 }
             });
         })

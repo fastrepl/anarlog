@@ -3581,6 +3581,14 @@ msgstr "Lo fichièr {file} es tròp grand per lo dobrir coma nòta, alara es pas
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "Lo fichièr {file} es tròp grand per lo dobrir coma nòta, alara res es pas estat importat. Devesissètz-lo en fichièrs mai pichons, puèi tornatz importar."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "Lo fichièr {file} a de listas o de citacions imbricadas tròp prigondament per lo dobrir coma nòta, alara es pas estat importat. Reduissètz los nivèls d'imbricacion, puèi tornatz importar."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "Lo fichièr {file} a de listas o de citacions imbricadas tròp prigondament per lo dobrir coma nòta, alara res es pas estat importat. Reduissètz los nivèls d'imbricacion, puèi tornatz importar."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Cap de contacte correspondent pas trobat dins {providers}."
@@ -7447,6 +7455,10 @@ msgstr "Impossible de desplaçar la nòta : {error}"
 msgid "Could not open event: {error}"
 msgstr "Impossible de dobrir l'eveniment : {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Impossible de classar la nòta de l'eveniment : {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Impossible de dobrir la destinacion. L'onglet actual a pas cambiat."
 
@@ -7613,6 +7625,10 @@ msgstr "Vòstre disc es plen. Liberatz d'espaci, puèi tornatz ensajar."
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog pòt pas utilizar son dossièr de donadas. Verificatz los dreches del dossièr, puèi tornatz ensajar."
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog pòt pas legir aqueste eveniment. Creatz puslèu una nòta novèla."
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."

@@ -371,6 +371,9 @@ impl ImportsView {
                     for file in &result.too_large {
                         toasts::localized_error(note_too_large(file, cx), cx);
                     }
+                    for file in &result.too_nested {
+                        toasts::localized_error(note_too_nested(file, cx), cx);
+                    }
                 }
                 Err(ServiceError::Cancelled) => {}
                 Err(error) => toasts::localized_error(i18n::service_error(error, cx), cx),
@@ -405,6 +408,14 @@ impl ImportsView {
 fn note_too_large(file: &str, cx: &App) -> (String, &'static str) {
     i18n::tf_resolved(
         "{file} is too large to open as a note, so it wasn't imported. Split it into smaller files, then import again.",
+        &[("file", file)],
+        cx,
+    )
+}
+
+fn note_too_nested(file: &str, cx: &App) -> (String, &'static str) {
+    i18n::tf_resolved(
+        "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again.",
         &[("file", file)],
         cx,
     )
@@ -1025,6 +1036,12 @@ impl ImportsView {
                         .too_large
                         .iter()
                         .map(|file| line(note_too_large(file, cx).0.into())),
+                )
+                .children(
+                    result
+                        .too_nested
+                        .iter()
+                        .map(|file| line(note_too_nested(file, cx).0.into())),
                 )
             })
             .children(

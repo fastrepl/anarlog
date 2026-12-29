@@ -15,14 +15,27 @@ const CHUNK_BYTES: usize = 1024;
 pub const MAX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_NODES: usize = 250_000;
 
-pub fn too_large(body: &str) -> bool {
+pub enum Refusal {
+    TooLarge,
+    TooNested,
+}
+
+pub fn refusal(body: &str) -> Option<Refusal> {
     fn nodes(node: &Value) -> usize {
         1 + node["content"]
             .as_array()
             .map_or(0, |children| children.iter().map(nodes).sum())
     }
-    body.len() > MAX_BYTES
-        || serde_json::from_str(body).is_ok_and(|root: Value| nodes(&root) > MAX_NODES)
+    if body.len() > MAX_BYTES {
+        return Some(Refusal::TooLarge);
+    }
+    match serde_json::from_str::<Value>(body) {
+        Ok(root) => (nodes(&root) > MAX_NODES).then_some(Refusal::TooLarge),
+        Err(error) => error
+            .to_string()
+            .starts_with("recursion limit exceeded")
+            .then_some(Refusal::TooNested),
+    }
 }
 
 pub type NodeId = u64;
