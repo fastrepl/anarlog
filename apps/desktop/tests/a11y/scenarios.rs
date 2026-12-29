@@ -12947,6 +12947,495 @@ fn templates_are_edited_from_the_keyboard_only_with_pro() {
 }
 
 #[test]
+fn a_template_that_cannot_be_saved_stays_open_until_it_is_saved_or_discarded() {
+    use desktop_gpui::{
+        i18n,
+        product::account::{self, Account, Claims, User},
+    };
+    use gpui::accesskit::NodeId;
+
+    const UNSAVED: &str =
+        "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog.";
+
+    let app = Harness::start();
+    let set_plan = |pro: bool| {
+        app.app.update(|cx| {
+            account::set(
+                Account {
+                    user: Some(User {
+                        id: "user".into(),
+                        email: None,
+                        created_at: None,
+                    }),
+                    claims: Some(Claims {
+                        entitlements: pro.then(|| "hyprnote_pro".into()).into_iter().collect(),
+                        ..Claims::default()
+                    }),
+                    ..Account::default()
+                },
+                cx,
+            )
+        });
+        app.settle();
+    };
+    let title = |tree: &crate::tree::Tree| {
+        tree.try_find(Role::TextInput, "Enter template title")
+            .and_then(|field| field.value().map(str::to_owned))
+    };
+    let type_title = |text: &str| {
+        let field = app.tree().find(Role::TextInput, "Enter template title").id;
+        app.set_value(field, text);
+    };
+    let unsaved = |text: &str| {
+        app.until("the unsaved template", |tree| {
+            let notice = tree.all().into_iter().any(|node| {
+                node.role() == Role::Status && node.label().ends_with(&*i18n::t_for("en", UNSAVED))
+            });
+            (notice && title(tree).as_deref() == Some(text)).then_some(())
+        })
+    };
+    let refused_quit = |previous: Option<NodeId>| {
+        app.app.update(|cx| {
+            app.window
+                .update(cx, |root, _, cx| root.request_quit(cx))
+                .unwrap()
+        });
+        let alert = app.until("the refused quit", |tree| {
+            tree.root()
+                .items(Role::Alert)
+                .into_iter()
+                .find(|alert| {
+                    alert.label().starts_with("Quit paused: ") && Some(alert.id) != previous
+                })
+                .map(|alert| alert.id)
+        });
+        assert!(!app.platform.quit.get());
+        alert
+    };
+
+    set_plan(true);
+    app.open(Route::Templates);
+    app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+    run_sql(
+        &app,
+        "CREATE TRIGGER fail_template BEFORE UPDATE ON templates
+         BEGIN SELECT RAISE(ABORT, 'no such column'); END;",
+    );
+    type_title("Kept draft");
+    app.press(app.tree().find(Role::Button, "Auto").id);
+    unsaved("Kept draft");
+    run_sql(&app, "DROP TRIGGER fail_template;");
+    app.press(app.tree().find(Role::Button, "Auto").id);
+    app.until("the saved template to close", |tree| {
+        title(tree).is_none().then_some(())
+    });
+
+    app.press(app.tree().find(Role::Button, "Kept draft").id);
+    run_sql(
+        &app,
+        "CREATE TRIGGER fail_template BEFORE UPDATE ON templates
+         BEGIN SELECT RAISE(ABORT, 'no such column'); END;",
+    );
+    type_title("Newer draft");
+    unsaved("Newer draft");
+    run_sql(
+        &app,
+        "CREATE TRIGGER keep_template BEFORE DELETE ON templates
+         BEGIN SELECT RAISE(ABORT, 'no such column'); END;",
+    );
+    app.press(app.tree().find(Role::Button, "Template actions").id);
+    app.press(app.tree().find(Role::MenuItem, "Delete").id);
+    app.until("the refused deletion", |tree| {
+        tree.all()
+            .into_iter()
+            .any(|node| node.label().starts_with("Could not update templates: "))
+            .then_some(())
+    });
+    unsaved("Newer draft");
+    run_sql(&app, "DROP TRIGGER keep_template;");
+    run_sql(&app, "DELETE FROM templates WHERE id = 't-1-sync'");
+    app.until("the template to leave the list", |tree| {
+        tree.try_find(Role::Button, "Kept draft")
+            .is_none()
+            .then_some(())
+    });
+    assert!(app.tree().try_find(Role::Button, "Share").is_none());
+    app.open(Route::Home);
+    let first = refused_quit(None);
+    assert_eq!(current_route(&app), Route::Templates);
+    unsaved("Newer draft");
+    set_plan(false);
+    app.press(app.tree().find(Role::Button, "Copy").id);
+    let copied = app
+        .app
+        .update(|cx| cx.read_from_clipboard())
+        .and_then(|item| item.text())
+        .unwrap();
+    assert!(
+        copied.starts_with(
+            "Newer draft\n\nStatus, decisions and owners for the weekly team sync.\n\n\
+             Engineering, Product\n\nHighlights\n\nSummarize the most important updates"
+        ),
+        "{copied}"
+    );
+    app.focus(app.tree().find(Role::Button, "Discard").id);
+    refused_quit(Some(first));
+    assert_eq!(app.tree().focused().label(), "Discard");
+    unsaved("Newer draft");
+
+    app.app.update(|cx| i18n::set_locale("ko", cx));
+    let notice = i18n::t_for("ko", UNSAVED);
+    app.until("the notice in Korean", |tree| {
+        tree.all()
+            .into_iter()
+            .any(|node| node.role() == Role::Status && node.label().ends_with(&*notice))
+            .then_some(())
+    });
+    app.focus(
+        app.tree()
+            .find(Role::Button, &i18n::t_for("ko", "Discard"))
+            .id,
+    );
+    app.key_press("enter");
+    assert!(!app.tree().outline().contains("Newer draft"));
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |root, _, cx| root.request_quit(cx))
+            .unwrap()
+    });
+    let closed = std::future::poll_fn(|_| {
+        if app.platform.quit.get() {
+            std::task::Poll::Ready(())
+        } else {
+            std::task::Poll::Pending
+        }
+    });
+    let tokio = tokio::runtime::Runtime::new().unwrap();
+    let _entered = tokio.enter();
+    app.app
+        .update(|cx| cx.foreground_executor().clone())
+        .block_test(tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            closed,
+        ))
+        .expect("the quit closes the app");
+}
+
+fn open_templates_with_pro(app: &Harness) {
+    use desktop_gpui::product::account::{self, Account, Claims, User};
+
+    app.app.update(|cx| {
+        account::set(
+            Account {
+                user: Some(User {
+                    id: "user".into(),
+                    email: None,
+                    created_at: None,
+                }),
+                claims: Some(Claims {
+                    entitlements: vec!["hyprnote_pro".into()],
+                    ..Claims::default()
+                }),
+                ..Account::default()
+            },
+            cx,
+        )
+    });
+    app.open(Route::Templates);
+}
+
+fn hold_saves(app: &Harness) -> impl FnOnce() {
+    let (held, holding) = futures::channel::oneshot::channel();
+    let (release, released) = futures::channel::oneshot::channel::<()>();
+    let lock = app
+        .runtime
+        .submit(move |services| async move {
+            let failed = |error: sqlx::Error| {
+                desktop_runtime::ServiceError::Failed(error.to_string().into())
+            };
+            let lock = services
+                .db
+                .pool()
+                .begin_with("BEGIN IMMEDIATE")
+                .await
+                .map_err(failed)?;
+            held.send(()).unwrap();
+            released.await.unwrap();
+            lock.rollback().await.map_err(failed)
+        })
+        .unwrap();
+    futures::executor::block_on(holding).unwrap();
+    move || {
+        release.send(()).unwrap();
+        futures::executor::block_on(lock.receive()).unwrap();
+        let saved = app.runtime.submit(|_| async { Ok(()) }).unwrap();
+        futures::executor::block_on(saved.receive()).unwrap();
+        app.platform.dispatcher.run_until_parked();
+    }
+}
+
+#[test]
+fn switching_templates_offers_no_field_until_the_last_one_is_saved() {
+    use desktop_gpui::i18n;
+
+    let app = Harness::start();
+    app.app.update(|cx| i18n::set_locale("ko", cx));
+    open_templates_with_pro(&app);
+    app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+    let label = i18n::t_for("ko", "Enter template title");
+    let field = app.tree().find(Role::TextInput, &label).id;
+    app.set_value(field, "Draft ");
+    let release = hold_saves(&app);
+    app.focus(field);
+    app.keys(&["end"]);
+    app.compose(Some("초안"));
+
+    let saving = format!("Draft 초안, {}", i18n::t_for("ko", "Saving..."));
+    for next in ["Customer discovery", "Interview debrief"] {
+        app.press(app.tree().find(Role::Button, next).id);
+        let tree = app.tree();
+        let status = tree.find(Role::Status, &saving);
+        assert_eq!(status.effective_language(), Some("ko"));
+        assert_eq!(tree.find(Role::Button, next).selected(), Some(true));
+        assert!(tree.try_find(Role::TextInput, &label).is_none());
+        app.keys(&["x"]);
+    }
+    release();
+    app.until("the picked template", |tree| {
+        (tree.try_find(Role::TextInput, &label)?.value() == Some("Interview debrief")).then_some(())
+    });
+    app.until("the saved title in the list", |tree| {
+        tree.try_find(Role::Button, "Draft 초안").map(|_| ())
+    });
+}
+
+#[test]
+fn a_template_keeps_its_field_when_a_save_finishes_during_a_newer_edit() {
+    const TITLE: &str = "Enter template title";
+
+    for switched in [false, true] {
+        let app = Harness::start();
+        open_templates_with_pro(&app);
+        let title = |value: &str| {
+            let tree = app.tree();
+            let field = tree.find(Role::TextInput, TITLE);
+            assert_eq!(field.value(), Some(value), "switched: {switched}");
+            assert_eq!(tree.focused().id, field.id, "switched: {switched}");
+        };
+        let edit = || {
+            app.focus(app.tree().find(Role::TextInput, TITLE).id);
+            app.keys(&["end"]);
+        };
+        app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+        edit();
+        let release = hold_saves(&app);
+        app.keys(&["a"]);
+        if switched {
+            app.press(app.tree().find(Role::Button, "Customer discovery").id);
+            assert!(app.tree().try_find(Role::TextInput, TITLE).is_none());
+            app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+            edit();
+        }
+        app.keys_without_waiting(&["b"]);
+        release();
+        title("Weekly team syncab");
+        app.app
+            .update(|cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(" pasted".into())));
+        app.keys_without_waiting(&["c", "secondary-v"]);
+        title("Weekly team syncabc pasted");
+
+        let saved = app.until("the saved title in the list", |tree| {
+            tree.try_find(Role::Button, "Weekly team syncabc pasted")
+                .map(|button| button.id)
+        });
+        title("Weekly team syncabc pasted");
+        app.press(app.tree().find(Role::Button, "Customer discovery").id);
+        app.press(saved);
+        assert_eq!(
+            app.tree().find(Role::TextInput, TITLE).value(),
+            Some("Weekly team syncabc pasted")
+        );
+    }
+}
+
+#[test]
+fn deleting_another_template_keeps_the_unsaved_one_open_after_it_saves() {
+    const TITLE: &str = "Enter template title";
+
+    let app = Harness::start();
+    open_templates_with_pro(&app);
+    app.press(app.tree().find(Role::Button, "Interview debrief").id);
+    run_sql(
+        &app,
+        "CREATE TRIGGER fail_template BEFORE UPDATE ON templates
+         BEGIN SELECT RAISE(ABORT, 'no such column'); END;",
+    );
+    app.set_value(app.tree().find(Role::TextInput, TITLE).id, "Draft");
+    app.until("the failed save", |tree| {
+        tree.try_find(Role::Button, "Discard").map(|_| ())
+    });
+    let row = app.tree().find(Role::Button, "1:1").raw().bounds().unwrap();
+    app.right_click(gpui::point(
+        gpui::px(row.x0 as f32 + 20.),
+        gpui::px(row.y0 as f32 + 6.),
+    ));
+    let delete = app.until("the menu", |tree| {
+        tree.try_find(Role::MenuItem, "Delete").map(|item| item.id)
+    });
+    app.press(delete);
+    app.until("the deletion", |tree| {
+        tree.try_find(Role::Button, "1:1").is_none().then_some(())
+    });
+    run_sql(&app, "DROP TRIGGER fail_template;");
+    app.set_value(app.tree().find(Role::TextInput, TITLE).id, "Saved");
+    app.until("the saved title in the list", |tree| {
+        tree.try_find(Role::Button, "Saved").map(|_| ())
+    });
+    assert_eq!(
+        app.tree().find(Role::TextInput, TITLE).value(),
+        Some("Saved")
+    );
+}
+
+#[test]
+fn copy_and_discard_act_only_on_the_template_draft_they_were_shown_for() {
+    const TITLE: &str = "Enter template title";
+    const REFUSE: &str = "CREATE TRIGGER fail_template BEFORE UPDATE ON templates
+         BEGIN SELECT RAISE(ABORT, 'no such column'); END;";
+    const ALLOW: &str = "DROP TRIGGER fail_template;";
+
+    let app = Harness::start();
+    open_templates_with_pro(&app);
+    let title = |value: &str| {
+        assert_eq!(app.tree().find(Role::TextInput, TITLE).value(), Some(value));
+    };
+    let set_title = |value: &str| app.set_value(app.tree().find(Role::TextInput, TITLE).id, value);
+    let shown = || {
+        app.until("the failed save", |tree| {
+            let discard = tree.try_find(Role::Button, "Discard")?;
+            (!discard.disabled()).then(|| [tree.find(Role::Button, "Copy").id, discard.id])
+        })
+    };
+    let ignored = |old: [gpui::accesskit::NodeId; 2], value: &str| {
+        app.app
+            .update(|cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("Mine".into())));
+        for button in old {
+            app.press(button);
+            title(value);
+        }
+        let copied = app.app.update(|cx| cx.read_from_clipboard());
+        assert_eq!(copied.unwrap().text().as_deref(), Some("Mine"));
+        assert!(!app.tree().outline().contains("Draft copied to clipboard"));
+    };
+    let saved = |value: &str| {
+        app.until("the saved title in the list", |tree| {
+            let listed = tree.try_find(Role::Button, value).is_some();
+            (listed && tree.try_find(Role::Button, "Discard").is_none()).then_some(())
+        })
+    };
+
+    app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+    run_sql(&app, REFUSE);
+    set_title("First");
+    let first = shown();
+    app.focus(app.tree().find(Role::TextInput, TITLE).id);
+    app.keys(&["end"]);
+    app.keys_without_waiting(&["a"]);
+    app.press(first[1]);
+    title("Firsta");
+    app.keys_without_waiting(&["b"]);
+    ignored(first, "Firstab");
+    let newer = shown();
+    ignored(first, "Firstab");
+
+    run_sql(&app, ALLOW);
+    let release = hold_saves(&app);
+    set_title("Retried");
+    let waiting = app.tree().find(Role::Button, "Discard").id;
+    assert!(app.tree().find(Role::Button, "Discard").disabled());
+    app.press(waiting);
+    title("Retried");
+    release();
+    saved("Retried");
+
+    app.press(app.tree().find(Role::Button, "Customer discovery").id);
+    run_sql(&app, REFUSE);
+    set_title("Other");
+    let other = shown();
+    ignored(first, "Other");
+    ignored(newer, "Other");
+    app.press(other[0]);
+    let copied = app.app.update(|cx| cx.read_from_clipboard());
+    assert!(copied.unwrap().text().unwrap().starts_with("Other\n\n"));
+    app.press(other[1]);
+    title("Customer discovery");
+    assert!(!app.tree().outline().contains("Could not save the template"));
+}
+
+#[test]
+fn copying_a_failed_template_takes_unfinished_text_and_ignores_an_empty_one() {
+    const TITLE: &str = "Enter template title";
+
+    let app = Harness::start();
+    open_templates_with_pro(&app);
+    let clipboard = || {
+        app.app
+            .update(|cx| cx.read_from_clipboard())
+            .and_then(|item| item.text())
+    };
+    let click = |name: &str| {
+        let bounds = app.tree().find(Role::Button, name).raw().bounds().unwrap();
+        app.click(gpui::point(
+            gpui::px((bounds.x0 + bounds.x1) as f32 / 2.),
+            gpui::px((bounds.y0 + bounds.y1) as f32 / 2.),
+        ));
+    };
+    app.press(app.tree().find(Role::Button, "New template").id);
+    app.until("the new template", |tree| {
+        (tree.try_find(Role::TextInput, TITLE)?.value() == Some("New Template")).then_some(())
+    });
+    run_sql(
+        &app,
+        "CREATE TRIGGER fail_template BEFORE UPDATE ON templates
+         BEGIN SELECT RAISE(ABORT, 'no such column'); END;",
+    );
+    app.app
+        .update(|cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("Mine".into())));
+    app.set_value(app.tree().find(Role::TextInput, TITLE).id, "");
+    app.until("the failed save", |tree| {
+        tree.try_find(Role::Button, "Copy")
+            .filter(|copy| copy.disabled())
+            .map(|_| ())
+    });
+    click("Copy");
+    assert_eq!(clipboard().as_deref(), Some("Mine"));
+    assert!(!app.tree().outline().contains("Draft copied to clipboard"));
+    click("Discard");
+
+    app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+    app.set_value(app.tree().find(Role::TextInput, TITLE).id, "Draft");
+    app.until("the failed save", |tree| {
+        tree.try_find(Role::Button, "Copy").map(|_| ())
+    });
+    app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
+    app.compose(Some("초안"));
+    click("Copy");
+    assert!(clipboard().unwrap().contains("초안"));
+    app.press(app.tree().find(Role::Button, "Add tag").id);
+    app.keys(&["n", "e", "w"]);
+    click("Copy");
+    assert!(
+        clipboard()
+            .unwrap()
+            .contains("\n\nEngineering, Product, new\n\n")
+    );
+    app.press(app.tree().find(Role::Button, "Add tag").id);
+    app.keys(&["x"]);
+    click("Discard");
+    assert!(app.tree().try_find(Role::Button, "Discard").is_none());
+}
+
+#[test]
 fn default_models_are_chosen_with_the_keyboard_unless_managed() {
     let app = Harness::start();
     let sql = |statement: &'static str| {

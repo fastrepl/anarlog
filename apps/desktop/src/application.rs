@@ -2599,6 +2599,7 @@ impl ApplicationView {
         cx.spawn(async move |this, cx| {
             let mut finalized = true;
             let mut draining = false;
+            let mut template_unsaved = false;
             let result: desktop_runtime::Result<()> = async {
                 let mut saved = Vec::new();
                 let summary_cap = cx.background_executor().timer(Duration::from_millis(500));
@@ -2656,7 +2657,9 @@ impl ApplicationView {
                         }
                     });
                 }
+                template_unsaved = saved.iter().all(Result::is_ok);
                 saved.push(pending.await.map_err(|error| cx.update(|cx| workspace.read(cx).pending_quit_error(error, cx))));
+                template_unsaved &= saved.last().is_some_and(Result::is_err);
                 saved.into_iter().collect::<desktop_runtime::Result<()>>()?;
                 if save_title {
                     let titles = this
@@ -2796,6 +2799,11 @@ impl ApplicationView {
                             let _ = window.update(cx, |view, _, cx| {
                                 view.reveal_transcript_conflict(cx);
                             });
+                        }
+                        let templates_open = this.product.is_none()
+                            && this.workspace.read(cx).current_route() == Route::Templates;
+                        if template_unsaved && !templates_open {
+                            this.leave_product_to(Route::Templates, true, cx);
                         }
                     }
                     toasts::dismiss("quit", cx);

@@ -1,10 +1,14 @@
-use std::{sync::Arc, time::Duration};
+use std::{
+    hash::{DefaultHasher, Hash, Hasher},
+    sync::Arc,
+    time::Duration,
+};
 
-use desktop_runtime::{CancellationToken, Reply, RuntimeHandle};
+use desktop_runtime::{CancellationToken, Reply, RuntimeHandle, ServiceError};
 use gpui::{
-    Anchor, AnyElement, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent,
-    MouseButton, Pixels, Point, Render, ScrollHandle, SharedString, Subscription, Task, Window,
-    div, prelude::*, px, rgb,
+    Anchor, AnyElement, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    KeyDownEvent, MouseButton, Pixels, Point, Render, ScrollHandle, SharedString, Subscription,
+    Task, Window, div, prelude::*, px, rgb,
 };
 
 use super::{
@@ -106,11 +110,78 @@ struct Form {
     icon: Glyph,
     pending: Changes,
     saving: Changes,
+    failed: Option<ServiceError>,
+    leaving: bool,
     built: u64,
     latest_save: u64,
     _debounce: Task<()>,
     _subscriptions: [Subscription; 2],
     section_titles: Vec<Subscription>,
+}
+
+fn typed_text(editor: &Entity<EditorPane>, cx: &gpui::App) -> Option<String> {
+    let editor = editor.read(cx);
+    let document = editor.document_value().filter(|_| !editor.is_read_only())?;
+    Some(template_text::text(&document))
+}
+
+impl SectionInputs {
+    fn text(&self, cx: &gpui::App) -> String {
+        self.editor
+            .as_ref()
+            .and_then(|(editor, _)| typed_text(editor, cx))
+            .unwrap_or_else(|| self.description.to_string())
+    }
+}
+
+impl Form {
+    fn unsaved(&self) -> bool {
+        !self.pending.is_empty() || !self.saving.is_empty()
+    }
+
+    fn tags(&self, cx: &gpui::App) -> Vec<Arc<str>> {
+        let typed = self
+            .tag
+            .as_ref()
+            .map_or("", |(tag, _)| tag.read(cx).buffer.text.as_str());
+        let typed = typed
+            .split(',')
+            .map(str::trim)
+            .filter(|tag| !tag.is_empty());
+        self.targets
+            .iter()
+            .cloned()
+            .chain(typed.map(Arc::from))
+            .collect()
+    }
+
+    fn draft(&self, cx: &gpui::App) -> u64 {
+        let input = |input: &Entity<TextInput>| input.read(cx).buffer.text.clone();
+        let sections = self
+            .sections
+            .iter()
+            .map(|section| (input(&section.title), section.text(cx)))
+            .collect::<Vec<_>>();
+        let mut draft = DefaultHasher::new();
+        (&self.id, input(&self.title), input(&self.description)).hash(&mut draft);
+        (self.tags(cx), sections, &self.icon).hash(&mut draft);
+        draft.finish()
+    }
+
+    fn text(&self, cx: &gpui::App) -> String {
+        let input = |input: &Entity<TextInput>| input.read(cx).buffer.text.clone();
+        let tags = self.tags(cx).join(", ");
+        [input(&self.title), input(&self.description), tags]
+            .into_iter()
+            .chain(
+                self.sections
+                    .iter()
+                    .flat_map(|section| [input(&section.title), section.text(cx)]),
+            )
+            .filter(|text| !text.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    }
 }
 
 pub struct TemplatesView {
@@ -603,7 +674,10 @@ impl TemplatesView {
     }
 
     fn current(&self) -> Selection {
-        templates::resolve(&self.library, self.selected.as_ref())
+        match &self.form {
+            Some(form) if form.unsaved() && !form.leaving => Selection::Mine(form.id.clone()),
+            _ => templates::resolve(&self.library, self.selected.as_ref()),
+        }
     }
 
     fn template(&self, id: &str) -> Option<&templates::Template> {
@@ -611,14 +685,18 @@ impl TemplatesView {
     }
 
     fn sync_form(&mut self, cx: &mut Context<Self>) {
+        self.read_editors(cx);
         let id = match self.current() {
             Selection::Mine(id) => Some(id),
             Selection::Auto => None,
         };
-        if self.form.as_ref().map(|form| &form.id) == id.as_ref() {
+        if self
+            .form
+            .as_ref()
+            .is_some_and(|form| form.unsaved() || Some(&form.id) == id.as_ref())
+        {
             return;
         }
-        self.flush(cx).detach();
         self.form = id.and_then(|id| {
             let template = self.template(&id)?.clone();
             Some(self.build_form(template, cx))
@@ -680,7 +758,9 @@ impl TemplatesView {
             icon: template.icon.clone(),
             pending: Changes::default(),
             saving: Changes::default(),
-            built: self.saves,
+            failed: None,
+            leaving: false,
+            built: self.saves + 1,
             latest_save: 0,
             _debounce: Task::ready(()),
             _subscriptions: subscriptions,
@@ -796,13 +876,8 @@ impl TemplatesView {
     }
 
     fn read_editors(&mut self, cx: &mut Context<Self>) {
-        let text = |editor: &Entity<EditorPane>, cx: &gpui::App| {
-            let editor = editor.read(cx);
-            let document = editor.document_value().filter(|_| !editor.is_read_only())?;
-            Some(template_text::text(&document))
-        };
         if let Some(auto) = &mut self.auto
-            && let Some(text) = text(&auto.editor, cx)
+            && let Some(text) = typed_text(&auto.editor, cx)
             && auto.text != text
         {
             auto.text = text;
@@ -811,7 +886,7 @@ impl TemplatesView {
         let mut changed = false;
         for section in self.form.iter_mut().flat_map(|form| &mut form.sections) {
             if let Some((editor, _)) = &section.editor
-                && let Some(text) = text(editor, cx)
+                && let Some(text) = typed_text(editor, cx)
                 && *section.description != text
             {
                 section.description = text.into();
@@ -876,10 +951,18 @@ impl TemplatesView {
                     Some(form) if form.latest_save > save => return,
                     Some(form) => {
                         form.saving = Changes::default();
+                        form.failed = result.as_ref().err().cloned();
                         if result.is_err() {
                             let newer = std::mem::replace(&mut form.pending, changes);
                             form.pending.merge(newer);
                         }
+                        if result.is_err() || !form.leaving {
+                            form.leaving = false;
+                            this.selected = Some(Selection::Mine(id.clone()));
+                        }
+                        form.leaving &= !form.pending.is_empty();
+                        this.sync_form(cx);
+                        cx.notify();
                     }
                     None => _ = crate::log_err!(result.as_ref()),
                 }
@@ -928,9 +1011,52 @@ impl TemplatesView {
     }
 
     pub(super) fn select(&mut self, selection: Selection, cx: &mut Context<Self>) {
+        self.close_menu();
+        self.read_editors(cx);
+        if let Some(form) = &mut self.form {
+            form.leaving = selection != Selection::Mine(form.id.clone());
+            if !form.pending.is_empty() {
+                self.flush(cx).detach();
+            }
+        }
         self.selected = Some(selection);
         self.created = None;
-        self.menu = None;
+        self.sync_form(cx);
+        cx.notify();
+    }
+
+    fn failed_form(&self, draft: u64, cx: &gpui::App) -> Option<&Form> {
+        self.form
+            .as_ref()
+            .filter(|form| form.failed.is_some() && form.draft(cx) == draft)
+    }
+
+    fn copy_unsaved(&mut self, draft: u64, cx: &mut Context<Self>) {
+        let Some(text) = self.failed_form(draft, cx).map(|form| form.text(cx)) else {
+            return;
+        };
+        if text.is_empty() {
+            return;
+        }
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        crate::application::toasts::localized_success(
+            crate::i18n::t_resolved("Draft copied to clipboard", cx),
+            cx,
+        );
+    }
+
+    fn discard_unsaved(&mut self, draft: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if !self
+            .failed_form(draft, cx)
+            .is_some_and(|form| form.saving.is_empty())
+        {
+            return;
+        }
+        self.close_menu();
+        if let Some(form) = self.form.take() {
+            crate::application::toasts::dismiss(&save_failed(&form.id), cx);
+        }
+        self.focus.focus(window, cx);
         self.sync_form(cx);
         cx.notify();
     }
@@ -1044,17 +1170,17 @@ impl TemplatesView {
 
     fn delete(&mut self, id: Arc<str>, cx: &mut Context<Self>) {
         self.flush(cx).detach();
-        if self.form.as_ref().is_some_and(|form| form.id == id) {
-            self.form = None;
-        }
-        let reply = templates::delete(&self.runtime, id);
+        let reply = templates::delete(&self.runtime, id.clone());
         self.run(
             reply,
-            |this, (), cx| {
+            move |this, (), cx| {
                 crate::telemetry::track(
                     "template_deleted",
                     &[("entry_point", serde_json::json!("templates"))],
                 );
+                if this.form.as_ref().is_some_and(|form| form.id == id) {
+                    this.form = None;
+                }
                 this.selected = None;
                 this.sync_form(cx);
             },
@@ -1213,19 +1339,11 @@ impl TemplatesView {
 
     fn submit_tag(&mut self, cx: &mut Context<Self>) {
         let Some(form) = &mut self.form else { return };
-        let Some((tag, _)) = form.tag.take() else {
+        let targets = form.tags(cx);
+        if form.tag.take().is_none() {
             return;
-        };
-        let text = tag.read(cx).buffer.text.clone();
-        let added = text
-            .split(',')
-            .map(str::trim)
-            .filter(|target| !target.is_empty())
-            .map(Arc::from)
-            .collect::<Vec<_>>();
-        if !added.is_empty() {
-            let mut targets = form.targets.clone();
-            targets.extend(added);
+        }
+        if targets != form.targets {
             self.set_targets(targets, cx);
         }
         cx.notify();
@@ -1717,15 +1835,14 @@ impl TemplatesView {
         let Some(form) = &self.form else {
             return self.render_empty(colors, cx);
         };
-        let Some(template) = self.template(&form.id) else {
-            return div().into_any_element();
-        };
+        let template = self.template(&form.id);
+        let warnings = template.map_or(&[][..], |template| &template.warnings);
         let id = form.id.clone();
         let is_default = self.library.default_id == id;
-        let pinned = template.pinned;
+        let pinned = template.is_some_and(|template| template.pinned);
         let rose: gpui::Hsla = rgb(0xf43f5e).into();
         let pro = account::is_pro(cx);
-        let sections_editable = pro && template.warnings.is_empty();
+        let sections_editable = pro && warnings.is_empty();
         let (default_id, favorite_id) = (id.clone(), id);
         let choose_icon = crate::i18n::t_resolved("Choose template icon", cx);
         let favorite = if pinned {
@@ -1806,100 +1923,99 @@ impl TemplatesView {
                             cx,
                         ),
                     )
-                    .child(
-                        div()
-                            .max_w_full()
-                            .ml_auto()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .justify_end()
-                            .child(
-                                list::share_button("template-share", colors, cx)
-                                    .tab_index(0)
-                                    .focus_visible(|style| {
-                                        style.bg(colors.accent).text_color(colors.foreground)
-                                    })
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.share(window, cx);
-                                    })),
-                            )
-                            .child(
-                                Self::header_button(
-                                    "template-default",
-                                    "Set as default",
-                                    is_default,
-                                    colors,
-                                    window,
-                                    cx,
+                    .when(template.is_some(), |header| {
+                        header.child(
+                            div()
+                                .max_w_full()
+                                .ml_auto()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .justify_end()
+                                .child(
+                                    list::share_button("template-share", colors, cx)
+                                        .tab_index(0)
+                                        .focus_visible(|style| {
+                                            style.bg(colors.accent).text_color(colors.foreground)
+                                        })
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.share(window, cx);
+                                        })),
                                 )
-                                .tab_index(0)
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        let next = if is_default {
-                                            "".into()
-                                        } else {
-                                            default_id.clone()
-                                        };
-                                        this.set_default(next, cx)
-                                    },
-                                )),
-                            )
-                            .child(
-                                div()
-                                    .id("template-favorite")
-                                    .a11y_button(favorite.text)
-                                    .a11y_language(favorite.locale)
+                                .child(
+                                    Self::header_button(
+                                        "template-default",
+                                        "Set as default",
+                                        is_default,
+                                        colors,
+                                        window,
+                                        cx,
+                                    )
                                     .tab_index(0)
-                                    .group("template-favorite")
-                                    .size(px(28.))
-                                    .flex_shrink_0()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(radius::FULL)
-                                    .cursor_pointer()
-                                    .hover(|style| style.bg(colors.accent))
-                                    .focus_visible(|style| style.bg(colors.accent))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.toggle_favorite(favorite_id.clone(), cx)
-                                    }))
-                                    .child(
-                                        icon(
-                                            if pinned { "HeartIconBold" } else { "HeartIcon" },
-                                            16.,
-                                            if pinned {
-                                                rose
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
+                                            let next = if is_default {
+                                                "".into()
                                             } else {
-                                                colors.muted_foreground
-                                            },
-                                        )
-                                        .group_hover(
-                                            "template-favorite",
-                                            move |style| {
+                                                default_id.clone()
+                                            };
+                                            this.set_default(next, cx)
+                                        },
+                                    )),
+                                )
+                                .child(
+                                    div()
+                                        .id("template-favorite")
+                                        .a11y_button(favorite.text)
+                                        .a11y_language(favorite.locale)
+                                        .tab_index(0)
+                                        .group("template-favorite")
+                                        .size(px(28.))
+                                        .flex_shrink_0()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded(radius::FULL)
+                                        .cursor_pointer()
+                                        .hover(|style| style.bg(colors.accent))
+                                        .focus_visible(|style| style.bg(colors.accent))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.toggle_favorite(favorite_id.clone(), cx)
+                                        }))
+                                        .child(
+                                            icon(
+                                                if pinned { "HeartIconBold" } else { "HeartIcon" },
+                                                16.,
+                                                if pinned {
+                                                    rose
+                                                } else {
+                                                    colors.muted_foreground
+                                                },
+                                            )
+                                            .group_hover("template-favorite", move |style| {
                                                 style.text_color(if pinned {
                                                     rgb(0xe11d48).into()
                                                 } else {
                                                     colors.foreground
                                                 })
-                                            },
+                                            }),
                                         ),
-                                    ),
-                            )
-                            .child(
-                                self.menu_button(
-                                    "template-actions",
-                                    "MoreHorizontalIcon",
-                                    Menu::Actions,
-                                    colors,
-                                    cx,
                                 )
-                                .tab_index(0)
-                                .when(self.menu == Some(Menu::Actions), |button| {
-                                    button.bg(colors.muted)
-                                }),
-                            ),
-                    ),
+                                .child(
+                                    self.menu_button(
+                                        "template-actions",
+                                        "MoreHorizontalIcon",
+                                        Menu::Actions,
+                                        colors,
+                                        cx,
+                                    )
+                                    .tab_index(0)
+                                    .when(self.menu == Some(Menu::Actions), |button| {
+                                        button.bg(colors.muted)
+                                    }),
+                                ),
+                        )
+                    }),
             )
             .child(
                 div()
@@ -1939,8 +2055,8 @@ impl TemplatesView {
                                         ),
                                 )
                                 .child(self.render_targets(form, colors, cx))
-                                .when(!template.warnings.is_empty(), |view| {
-                                    view.children(template.warnings.iter().map(|warning| {
+                                .when(!warnings.is_empty(), |view| {
+                                    view.children(warnings.iter().map(|warning| {
                                         div()
                                             .mt_2()
                                             .text_xs()
@@ -1958,6 +2074,100 @@ impl TemplatesView {
                             cx,
                         ),
                     ),
+            )
+            .children(
+                form.failed
+                    .as_ref()
+                    .map(|error| Self::render_unsaved(form, error, colors, cx)),
+            )
+            .into_any_element()
+    }
+
+    fn render_saving(form: &Form, colors: Theme, cx: &mut Context<Self>) -> AnyElement {
+        let saving = crate::i18n::t_resolved("Saving...", cx);
+        let title = form.title.read(cx).buffer.text.trim().to_owned();
+        let label = if title.is_empty() {
+            saving.text.to_owned()
+        } else {
+            format!("{title}, {}", saving.text)
+        };
+        div()
+            .id("template-saving")
+            .a11y_status_language(label, false, saving.locale)
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_1()
+            .px_6()
+            .text_sm()
+            .child(
+                div()
+                    .max_w_full()
+                    .truncate()
+                    .font(crate::ui::theme::heading_font())
+                    .child(title),
+            )
+            .child(div().text_color(colors.muted_foreground).child(saving.text))
+            .into_any_element()
+    }
+
+    fn render_unsaved(
+        form: &Form,
+        error: &ServiceError,
+        colors: Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let draft = form.draft(cx);
+        let empty = form.text(cx).is_empty();
+        let saving = !form.saving.is_empty();
+        let (message, locale) = crate::i18n::detached_text_error(error, cx);
+        let copy = crate::i18n::t_resolved("Copy", cx);
+        let discard = crate::i18n::t_resolved("Discard", cx);
+        div()
+            .flex_shrink_0()
+            .flex()
+            .flex_wrap()
+            .gap_2()
+            .px_6()
+            .py_3()
+            .border_t_1()
+            .border_color(colors.border)
+            .child(
+                div()
+                    .id("template-unsaved")
+                    .a11y_status_language(message.clone(), false, locale)
+                    .w_full()
+                    .text_xs()
+                    .text_color(colors.alert_foreground)
+                    .child(wrapped_text(message)),
+            )
+            .child(
+                Button::new(
+                    ("template-unsaved-copy", draft),
+                    ButtonVariant::Outline,
+                    &colors,
+                )
+                .label(copy.text)
+                .a11y_disabled_language(empty, copy.locale)
+                .disabled(empty)
+                .tab_index(0)
+                .on_click(cx.listener(move |this, _, _, cx| this.copy_unsaved(draft, cx))),
+            )
+            .child(
+                Button::new(
+                    ("template-unsaved-discard", draft),
+                    ButtonVariant::OutlineDestructive,
+                    &colors,
+                )
+                .label(discard.text)
+                .a11y_disabled_language(saving, discard.locale)
+                .disabled(saving)
+                .tab_index(0)
+                .on_click(
+                    cx.listener(move |this, _, window, cx| this.discard_unsaved(draft, window, cx)),
+                ),
             )
             .into_any_element()
     }
@@ -2654,9 +2864,12 @@ impl Render for TemplatesView {
                 self.focus.focus(window, cx);
             }
         }
-        let content = match self.current() {
-            Selection::Auto => self.render_auto(window, cx),
-            Selection::Mine(_) => {
+        let content = match (&self.form, self.current()) {
+            (Some(form), _) if form.leaving && form.unsaved() => {
+                Self::render_saving(form, colors, cx)
+            }
+            (_, Selection::Auto) => self.render_auto(window, cx),
+            (_, Selection::Mine(_)) => {
                 self.ensure_section_editors(window, cx);
                 self.render_form(window, cx)
             }
@@ -2811,15 +3024,27 @@ mod tests {
                     .map(|id| crate::application::toasts::is_showing(&save_failed(id), cx))
             })
         };
-        sql("CREATE TRIGGER refuse BEFORE UPDATE ON templates
-             BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END");
+        let open = |id: &str, cx: &mut gpui::TestAppContext| {
+            view.update(cx, |view, cx| view.select(Selection::Mine(id.into()), cx));
+            block_on(runtime.flush().unwrap().receive()).unwrap();
+            cx.run_until_parked();
+            view.read_with(cx, |view, _| view.form.as_ref().unwrap().id.clone())
+        };
+        let refuse = "CREATE TRIGGER refuse BEFORE UPDATE ON templates
+             BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END";
+        sql(refuse);
         save(&first, "First", cx);
+        assert_eq!(open(&second, cx), first);
+        assert_eq!(alerts(cx), [true, false]);
+        sql("DROP TRIGGER refuse");
+        assert_eq!(open(&second, cx), second);
+        assert_eq!(alerts(cx), [false, false]);
+        sql(refuse);
         save(&second, "Second", cx);
-        assert_eq!(alerts(cx), [true, true]);
+        assert_eq!(open(&first, cx), second);
+        assert_eq!(alerts(cx), [false, true]);
         sql("DROP TRIGGER refuse");
         save(&second, "Second again", cx);
-        assert_eq!(alerts(cx), [true, false]);
-        save(&first, "First again", cx);
         assert_eq!(alerts(cx), [false, false]);
         block_on(runtime.shutdown()).unwrap();
     }
