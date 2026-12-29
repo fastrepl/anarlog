@@ -1746,7 +1746,7 @@ mod tests {
     fn a_settings_title_has_room_for_marks_at_every_size(cx: &mut TestAppContext) {
         cx.update(|cx| {
             crate::ui::theme::UiFonts::init(cx);
-            crate::i18n::set_locale("th", cx);
+            cx.set_global(crate::i18n::LocaleState::new("th"));
         });
         let directory = tempfile::tempdir().unwrap();
         cx.set_global(crate::zoom::Zoom::load(directory.path().join("zoom")));
