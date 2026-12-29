@@ -5395,6 +5395,79 @@ fn note_tasks_are_checkboxes_and_slash_commands_a_listbox() {
     );
 }
 
+fn visible_slash_command(app: &Harness) -> (String, gpui::accesskit::Rect) {
+    let tree = app.tree();
+    let list = tree.find(Role::ListBox, "Commands");
+    let area = list.raw().bounds().unwrap();
+    let row = list
+        .items(Role::ListBoxOption)
+        .into_iter()
+        .find(|option| option.selected() == Some(true))
+        .unwrap();
+    let bounds = row.raw().bounds().unwrap();
+    assert!(
+        bounds.y0 >= area.y0 && bounds.y1 <= area.y1,
+        "{} at {bounds:?} is outside {area:?}",
+        row.label()
+    );
+    (row.label().into(), area)
+}
+
+#[test]
+fn slash_commands_keep_the_selected_row_in_view() {
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-sync".into())));
+    let press = |key| {
+        app.keys(&[key]);
+        visible_slash_command(&app).0
+    };
+
+    app.keys(&["end", "enter", "/"]);
+    let (first, area) = visible_slash_command(&app);
+    assert_eq!(first, "Text");
+    let mut down = [""; 10].map(|_| press("down"));
+    assert_eq!(down[8..], ["Divider", "Text"]);
+    let up = [""; 10].map(|_| press("up"));
+    down[..9].reverse();
+    assert_eq!(up[..9], down[..9]);
+    assert_eq!(up[9], "Text");
+
+    let middle = gpui::point(
+        gpui::px((area.x0 + area.x1) as f32 / 2.),
+        gpui::px((area.y0 + area.y1) as f32 / 2.),
+    );
+    app.scroll_at(middle, -1000.);
+    assert_eq!(press("down"), "Heading 1");
+    assert_eq!([press("up"), press("up")], ["Text", "Divider"]);
+    app.keys(&["l", "i"]);
+    assert_eq!(visible_slash_command(&app).0, "Bullet List");
+}
+
+#[test]
+fn slash_commands_stay_inside_the_smallest_window() {
+    let app = Harness::start();
+    let height = 500.;
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |_, window, _| {
+                window.resize(gpui::size(gpui::px(500.), gpui::px(height)))
+            })
+            .unwrap()
+    });
+    app.open(Route::Session(SessionId("s-sync".into())));
+    app.keys(&["secondary-a", "backspace"]);
+    for line in 1..=9 {
+        app.keys(&["/", "up"]);
+        let (command, area) = visible_slash_command(&app);
+        assert_eq!(command, "Divider");
+        assert!(
+            area.y1 <= f64::from(height),
+            "line {line}: the list at {area:?} leaves the window"
+        );
+        app.keys(&["escape", "backspace", "enter"]);
+    }
+}
+
 #[test]
 fn chat_panel_names_its_toolbar_history_and_composer() {
     use desktop_gpui::chat::state::ChatEvent;
