@@ -15,6 +15,16 @@ const CHUNK_BYTES: usize = 1024;
 pub const MAX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_NODES: usize = 250_000;
 
+pub fn too_large(body: &str) -> bool {
+    fn nodes(node: &Value) -> usize {
+        1 + node["content"]
+            .as_array()
+            .map_or(0, |children| children.iter().map(nodes).sum())
+    }
+    body.len() > MAX_BYTES
+        || serde_json::from_str(body).is_ok_and(|root: Value| nodes(&root) > MAX_NODES)
+}
+
 pub type NodeId = u64;
 pub type NodeRef = Arc<Node>;
 pub type EditResult<T> = Result<T, String>;

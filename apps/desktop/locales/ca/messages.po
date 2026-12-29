@@ -3581,6 +3581,14 @@ msgstr "No s'ha trobat cap icona"
 msgid "No imports yet."
 msgstr "Encara no hi ha cap importació."
 
+#: src/product/local/imports_view.rs
+msgid "{file} is too large to open as a note, so it wasn't imported. Split it into smaller files, then import again."
+msgstr "El fitxer {file} és massa gran per obrir-lo com a nota, així que no s'ha importat. Divideix-lo en fitxers més petits i torna a fer la importació."
+
+#: src/i18n.rs
+msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
+msgstr "El fitxer {file} és massa gran per obrir-lo com a nota, així que no s'ha importat res. Divideix-lo en fitxers més petits i torna a fer la importació."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "No s'ha trobat cap contacte coincident a {providers}."

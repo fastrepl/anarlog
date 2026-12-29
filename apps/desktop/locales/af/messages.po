@@ -3573,6 +3573,14 @@ msgstr "Geen ikone gevind nie"
 msgid "No imports yet."
 msgstr "Nog geen invoere nie."
 
+#: src/product/local/imports_view.rs
+msgid "{file} is too large to open as a note, so it wasn't imported. Split it into smaller files, then import again."
+msgstr "Die lêer {file} is te groot om as 'n nota oop te maak, dus is dit nie ingevoer nie. Verdeel dit in kleiner lêers en voer dan weer in."
+
+#: src/i18n.rs
+msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
+msgstr "Die lêer {file} is te groot om as 'n nota oop te maak, dus is niks ingevoer nie. Verdeel dit in kleiner lêers en voer dan weer in."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Geen passende kontak in {providers} gevind nie."

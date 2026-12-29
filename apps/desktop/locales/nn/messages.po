@@ -3581,6 +3581,14 @@ msgstr "Fann ingen ikon"
 msgid "No imports yet."
 msgstr "Ingen importar enno."
 
+#: src/product/local/imports_view.rs
+msgid "{file} is too large to open as a note, so it wasn't imported. Split it into smaller files, then import again."
+msgstr "Fila {file} er for stor til å opnast som eit notat, så ho blei ikkje importert. Del fila opp i mindre filer, og importer på nytt."
+
+#: src/i18n.rs
+msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
+msgstr "Fila {file} er for stor til å opnast som eit notat, så ingenting blei importert. Del fila opp i mindre filer, og importer på nytt."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Fann ingen kontakt som passar, i {providers}."

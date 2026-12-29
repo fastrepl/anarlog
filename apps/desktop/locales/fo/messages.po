@@ -3573,6 +3573,14 @@ msgstr "Ongar ímyndir funnar"
 msgid "No imports yet."
 msgstr "Eingir innflutningar enn."
 
+#: src/product/local/imports_view.rs
+msgid "{file} is too large to open as a note, so it wasn't imported. Split it into smaller files, then import again."
+msgstr "Fílan {file} er ov stór at lata upp sum notat, so hon varð ikki flutt inn. Být hana sundur í smærri fílur, og flyt inn aftur."
+
+#: src/i18n.rs
+msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
+msgstr "Fílan {file} er ov stór at lata upp sum notat, so einki varð flutt inn. Být hana sundur í smærri fílur, og flyt inn aftur."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Eingin samsvarandi kontaktpersónur funnin í {providers}."

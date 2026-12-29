@@ -3573,6 +3573,14 @@ msgstr "Ikoone ei leitud"
 msgid "No imports yet."
 msgstr "Imporditud pole veel midagi."
 
+#: src/product/local/imports_view.rs
+msgid "{file} is too large to open as a note, so it wasn't imported. Split it into smaller files, then import again."
+msgstr "Fail {file} on märkmena avamiseks liiga suur, seega seda ei imporditud. Jagage see väiksemateks failideks ja importige uuesti."
+
+#: src/i18n.rs
+msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
+msgstr "Fail {file} on märkmena avamiseks liiga suur, seega ei imporditud midagi. Jagage see väiksemateks failideks ja importige uuesti."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Sobivat kontakti ei leitud: {providers}."

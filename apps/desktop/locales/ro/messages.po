@@ -3581,6 +3581,14 @@ msgstr "Nu s-a găsit nicio pictogramă"
 msgid "No imports yet."
 msgstr "Niciun import încă."
 
+#: src/product/local/imports_view.rs
+msgid "{file} is too large to open as a note, so it wasn't imported. Split it into smaller files, then import again."
+msgstr "Fișierul {file} este prea mare pentru a fi deschis ca notă, așa că nu a fost importat. Împărțiți-l în fișiere mai mici, apoi importați din nou."
+
+#: src/i18n.rs
+msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
+msgstr "Fișierul {file} este prea mare pentru a fi deschis ca notă, așa că nu s-a importat nimic. Împărțiți-l în fișiere mai mici, apoi importați din nou."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Niciun contact potrivit găsit în {providers}."

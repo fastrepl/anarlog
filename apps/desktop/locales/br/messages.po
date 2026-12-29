@@ -3581,6 +3581,14 @@ msgstr "N'eus bet kavet arlun ebet"
 msgid "No imports yet."
 msgstr "Enporzhiadenn ebet c'hoazh."
 
+#: src/product/local/imports_view.rs
+msgid "{file} is too large to open as a note, so it wasn't imported. Split it into smaller files, then import again."
+msgstr "Re vras eo ar restr {file} evit bezañ digoret evel un notenn, setu n'eo ket bet enporzhiet. Rannit anezhi e restroù bihanoc'h, ha goude-se enporzhiit adarre."
+
+#: src/i18n.rs
+msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
+msgstr "Re vras eo ar restr {file} evit bezañ digoret evel un notenn, setu n'eus bet enporzhiet netra. Rannit anezhi e restroù bihanoc'h, ha goude-se enporzhiit adarre."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "N'eus bet kavet darempred ebet a glot e {providers}."

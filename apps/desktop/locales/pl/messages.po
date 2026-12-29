@@ -6362,6 +6362,14 @@ msgstr "Nie znaleziono ikon"
 msgid "No imports yet."
 msgstr "Brak importów."
 
+#: src/product/local/imports_view.rs
+msgid "{file} is too large to open as a note, so it wasn't imported. Split it into smaller files, then import again."
+msgstr "Plik {file} jest za duży, aby otworzyć go jako notatkę, więc nie został zaimportowany. Podziel go na mniejsze pliki i zaimportuj ponownie."
+
+#: src/i18n.rs
+msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
+msgstr "Plik {file} jest za duży, aby otworzyć go jako notatkę, więc nic nie zostało zaimportowane. Podziel go na mniejsze pliki i zaimportuj ponownie."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Nie znaleziono pasującego kontaktu w: {providers}."
