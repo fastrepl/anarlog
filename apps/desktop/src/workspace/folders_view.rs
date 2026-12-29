@@ -151,7 +151,7 @@ impl Place {
             self.detached = false;
             return true;
         }
-        !self.listed && library.paths.contains(&self.path)
+        !self.listed && (self.detached || library.paths.contains(&self.path))
     }
 
     fn replaced(&self, library: &Library, claims: &folders::Claims, moving: Option<&Move>) -> bool {
@@ -4576,6 +4576,166 @@ mod tests {
             });
             view.read_with(cx, |view, _| kept(view, sub));
         }
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn context_of_a_replaced_folder_outlives_changes_to_the_new_one_elsewhere(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        for (change, renamed) in [
+            (
+                "UPDATE folders SET path = 'Mail' WHERE id = 'replacement'",
+                true,
+            ),
+            (
+                "UPDATE folders SET deleted_at = '2026-01-01T00:00:00Z' WHERE id = 'replacement'",
+                false,
+            ),
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let (runtime, _) = open_clients(cx, &directory);
+            let window = cx.add_empty_window();
+            for sql in [
+                INFERRED,
+                REFUSE_CONTEXT,
+                "CREATE TRIGGER refuse_new BEFORE INSERT ON folders
+                 BEGIN SELECT RAISE(ABORT, 'refused'); END",
+            ] {
+                run_sql(&runtime, sql);
+            }
+            let view = open_unwatched(window, &runtime, "Inbox");
+            let refused = |window: &mut gpui::VisualTestContext, text: &str| {
+                view.update(window, |view, cx| {
+                    save_typed_context(view, text, cx);
+                    view.select("Clients".into(), cx);
+                });
+                block_on(runtime.flush().unwrap().receive()).unwrap();
+                window.run_until_parked();
+            };
+            let listed = |window: &mut gpui::VisualTestContext| {
+                let listed = folders::decode_library(&run_sql(&runtime, folders::LIBRARY_SQL));
+                view.update(window, |view, cx| view.apply_library(listed, cx));
+            };
+            let copy = |window: &mut gpui::VisualTestContext| {
+                window.update(|window, cx| {
+                    view.update(cx, |view, cx| {
+                        let old = view
+                            .problems
+                            .iter()
+                            .find(|problem| view.is_replaced(problem.folder.as_ref().unwrap()))
+                            .expect("the old context can still be copied");
+                        assert_eq!(&*old.folder.as_ref().unwrap().path, "Inbox");
+                        let id = old.id;
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string("other".into()));
+                        view.retry(id, window, cx);
+                        let copied = cx.read_from_clipboard().and_then(|item| item.text());
+                        assert_eq!(copied.as_deref(), Some("Old context"));
+                    })
+                });
+            };
+            refused(window, "Old context");
+            for sql in [
+                "DROP TRIGGER refuse_new",
+                "DELETE FROM folder_attachments",
+                "INSERT INTO folders (id, path) VALUES ('replacement', 'Inbox')",
+            ] {
+                run_sql(&runtime, sql);
+            }
+            listed(window);
+            view.update(window, |view, cx| view.select("Inbox".into(), cx));
+            block_on(runtime.flush().unwrap().receive()).unwrap();
+            window.run_until_parked();
+            refused(window, "New context");
+            copy(window);
+            view.update(window, |view, cx| {
+                view.select("Inbox".into(), cx);
+                assert_eq!(shown_context(view, cx), "New context");
+                view.select("Clients".into(), cx);
+            });
+
+            run_sql(&runtime, change);
+            listed(window);
+            copy(window);
+            view.read_with(window, |view, _| {
+                let new = view.unsaved(&view.place("Mail"));
+                assert_eq!(new.as_deref(), renamed.then_some("New context"));
+                assert_eq!(view.unsaved_context.len(), if renamed { 2 } else { 1 });
+            });
+            run_sql(
+                &runtime,
+                "INSERT INTO folders (id, path, instructions)
+                 VALUES ('third', 'Inbox', 'Third context')",
+            );
+            run_sql(&runtime, "DROP TRIGGER refuse");
+            listed(window);
+            view.update(window, |view, cx| view.select("Inbox".into(), cx));
+            block_on(runtime.flush().unwrap().receive()).unwrap();
+            window.run_until_parked();
+            window.update(|window, cx| {
+                view.update(cx, |view, cx| {
+                    assert_eq!(shown_context(view, cx), "Third context");
+                    let own = view
+                        .problems
+                        .iter()
+                        .find(|problem| !view.is_replaced(problem.folder.as_ref().unwrap()))
+                        .map(|problem| problem.id);
+                    assert_eq!(own.is_some(), renamed);
+                    if let Some(id) = own {
+                        view.retry(id, window, cx);
+                    }
+                    view.suspend(cx);
+                })
+            });
+            block_on(runtime.flush().unwrap().receive()).unwrap();
+            window.run_until_parked();
+            copy(window);
+            let stored = run_sql(
+                &runtime,
+                "SELECT path || '=' || instructions AS saved FROM folders
+                 WHERE instructions != '' AND deleted_at IS NULL ORDER BY path",
+            );
+            let stored = stored
+                .iter()
+                .map(|row| row["saved"].as_str().unwrap())
+                .collect::<Vec<_>>();
+            let mut expected = vec!["Inbox=Third context"];
+            if renamed {
+                expected.push("Mail=New context");
+            }
+            assert_eq!(stored, expected);
+            block_on(runtime.shutdown()).unwrap();
+        }
+    }
+
+    #[gpui::test]
+    fn context_refused_after_the_new_folder_is_gone_can_still_be_copied(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, _) = open_clients(cx, &directory);
+        run_sql(&runtime, INFERRED);
+        let view = open_unwatched(cx, &runtime, "Inbox");
+        run_sql(&runtime, "DELETE FROM folder_attachments");
+        let gone = folders::decode_library(&run_sql(&runtime, folders::LIBRARY_SQL));
+        run_sql(
+            &runtime,
+            "INSERT INTO folders (id, path) VALUES ('replacement', 'Inbox')",
+        );
+        let listed = folders::decode_library(&run_sql(&runtime, folders::LIBRARY_SQL));
+        view.update(cx, |view, cx| {
+            let input = view.editor.as_ref().unwrap().instructions.clone();
+            input.update(cx, |input, cx| input.set_text("Typed context".into(), cx));
+            view.apply_library(listed, cx);
+            view.apply_library(gone, cx);
+        });
+        block_on(runtime.flush().unwrap().receive()).unwrap();
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| {
+            assert_eq!(failures(view), [("Inbox".to_owned(), "Context".to_owned())]);
+            assert_eq!(&*view.unsaved_context[0].1, "Typed context");
+            assert!(view.is_replaced(&view.unsaved_context[0].0));
+        });
         block_on(runtime.shutdown()).unwrap();
     }
 
