@@ -1712,7 +1712,7 @@ impl NoteView {
             if self.newer_session.is_some() && !self.has_unsaved_title(cx) {
                 self.restore_title(cx);
             }
-            self.reopen_retitled_summaries(cx);
+            self.reopen_retitled_summaries(false, cx);
         }
     }
 
@@ -1760,7 +1760,7 @@ impl NoteView {
         true
     }
 
-    fn reopen_retitled_summaries(&mut self, cx: &mut Context<Self>) {
+    fn reopen_retitled_summaries(&mut self, renamed_elsewhere: bool, cx: &mut Context<Self>) {
         let title = self.title.read(cx).buffer.text.trim().to_owned();
         self.summary_editors.retain(|_, summary| {
             if summary
@@ -1769,7 +1769,18 @@ impl NoteView {
             {
                 summary.heading = Some(title.clone());
             }
-            summary.heading.as_deref() == Some(title.as_str()) || summary.editor.read(cx).is_dirty()
+            if summary.heading.as_deref() == Some(title.as_str())
+                || summary.editor.read(cx).is_dirty()
+            {
+                return true;
+            }
+            let awaited = renamed_elsewhere && summary.editor.read(cx).awaits_attachment();
+            if awaited {
+                summary
+                    .editor
+                    .update(cx, |editor, _| editor.set_title(&title));
+            }
+            awaited
         });
     }
 
@@ -1779,7 +1790,7 @@ impl NoteView {
             self.title.update(cx, |title, cx| {
                 title.set_text(session.summary.title.to_string(), cx)
             });
-            self.reopen_retitled_summaries(cx);
+            self.reopen_retitled_summaries(false, cx);
         }
     }
 
@@ -2391,7 +2402,7 @@ impl NoteView {
         {
             EditorRevisions::record_title_edit(&session_id, cx);
             self.title.update(cx, |input, cx| input.set_text(title, cx));
-            self.reopen_retitled_summaries(cx);
+            self.reopen_retitled_summaries(false, cx);
             self.rename_from(Some(source), cx);
         }
     }
@@ -2858,7 +2869,7 @@ impl NoteView {
                             this.title
                                 .update(cx, |title, cx| title.set_text(stored.to_string(), cx));
                         }
-                        this.reopen_retitled_summaries(cx);
+                        this.reopen_retitled_summaries(true, cx);
                     }
                     let session = Arc::new(session);
                     this.current = Some(session.clone());
@@ -8728,6 +8739,97 @@ mod tests {
                 && !edited.read_with(cx, |editor, _| editor.is_dirty())
         });
         assert!(!stored_body(&runtime, "edited").contains("Old"));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_file_still_importing_is_never_misplaced_or_lost_by_a_title_saved_elsewhere(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Old", &["summary"]);
+        let (note, runtime) = (fixture.note.clone(), fixture.runtime.clone());
+        let blocks = |cx: &mut gpui::VisualTestContext| {
+            let body = summary_editor(&note, "summary", cx)
+                .read_with(cx, |editor, _| editor.document_body())
+                .unwrap_or_default();
+            serde_json::from_str::<Value>(&body).unwrap_or_default()["content"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|block| match block["content"][0]["text"].as_str() {
+                    Some(text) => text.to_owned(),
+                    None => block["type"].as_str().unwrap().to_owned(),
+                })
+                .collect::<Vec<_>>()
+        };
+        settle(cx, |cx| blocks(cx) == ["Old", "Body"]);
+        let mut body: Value = serde_json::from_str(&summary_body("New", "One")).unwrap();
+        body["content"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"type": "paragraph", "content": [{"type": "text", "text": "Two"}]}));
+        execute(
+            &runtime,
+            "UPDATE session_documents
+             SET body = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+             WHERE id = 'summary'",
+            vec![json!(body.to_string())],
+        );
+        settle(cx, |cx| blocks(cx) == ["Old", "New", "One", "Two"]);
+        let editor = summary_editor(&note, "summary", cx);
+        let file = fixture._directory.path().join("photo.png");
+        std::fs::write(&file, b"\x89PNG\r\n\x1a\n").unwrap();
+        let vault = fixture._directory.path().join("vault");
+        let hold = || {
+            let (release, held) = futures::channel::oneshot::channel::<()>();
+            let reply = runtime
+                .submit(move |_| async move {
+                    let _ = held.await;
+                    Ok(())
+                })
+                .unwrap();
+            (release, reply)
+        };
+
+        let (release, reply) = hold();
+        editor.update_in(cx, |editor, window, cx| {
+            editor.configure_attachments(vault, cx);
+            editor.drop_file_for_test(file.clone(), Some(10), window, cx);
+            assert!(editor.follow_title("New", cx));
+        });
+        release.send(()).unwrap();
+        futures::executor::block_on(reply.receive()).unwrap();
+        settle(cx, |cx| {
+            editor.read_with(cx, |editor, _| !editor.is_attachment_importing())
+        });
+        assert_eq!(blocks(cx), ["New", "One", "Two"]);
+        editor.read_with(cx, |editor, _| assert!(editor.awaits_attachment()));
+
+        execute(&runtime, "UPDATE sessions SET title = 'Third'", vec![]);
+        settle(cx, |cx| {
+            note.read_with(cx, |note, cx| note.title.read(cx).buffer.text == "Third")
+        });
+        assert_eq!(summary_editor(&note, "summary", cx), editor);
+        editor.update(cx, |editor, cx| editor.insert_pending_attachment(cx));
+        assert_eq!(
+            blocks(cx).iter().filter(|block| *block == "image").count(),
+            1
+        );
+
+        settle(cx, |cx| {
+            stored_body(&runtime, "summary").contains("image")
+                && !editor.read_with(cx, |editor, _| editor.is_dirty())
+        });
+        editor.update_in(cx, |editor, window, cx| {
+            editor.drop_file_for_test(file.clone(), None, window, cx);
+        });
+        settle(cx, |cx| {
+            blocks(cx).iter().filter(|block| *block == "image").count() == 2
+        });
+        assert!(file.exists());
+        settle(cx, |cx| {
+            !editor.read_with(cx, |editor, _| editor.is_dirty())
+        });
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 

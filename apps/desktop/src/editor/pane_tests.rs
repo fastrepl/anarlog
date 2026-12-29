@@ -5691,6 +5691,38 @@ fn an_open_menu_still_replaces_its_own_text_after_an_added_title_goes(cx: &mut T
 }
 
 #[gpui::test]
+fn comments_stay_in_place_when_a_block_changes_after_an_added_title_goes(cx: &mut TestAppContext) {
+    use super::comment_anchors::ResolvedCommentAnchor;
+
+    let heading = |text: &str| json!({"type": "heading", "attrs": {"level": 1}, "content": [{"type": "text", "text": text}]});
+    let (fixture, cx) = fixture(cx, vec![heading("Old"), heading("New"), paragraph("Body")]);
+    let anchor = |from, to| ResolvedCommentAnchor {
+        comment_id: "comment".into(),
+        from,
+        to,
+    };
+    fixture.editor.update(cx, |editor, cx| {
+        editor.set_title("Old");
+        editor.init.document.body =
+            json!({"type": "doc", "content": [heading("New"), paragraph("Body")]})
+                .to_string()
+                .into();
+        let document = &mut editor.model.as_mut().unwrap().document;
+        document.added_title = document.root.children.get(0).cloned();
+        editor.set_comment_anchors(vec![anchor(11, 15)], cx);
+        editor.replace_text(Some(15..15), "!", cx);
+        assert!(editor.follow_title("New", cx));
+        assert_eq!(editor.comment_anchors(), [anchor(6, 10)]);
+        let model = editor.model.as_mut().unwrap();
+        model.select(super::model::Selection::caret(6));
+        let before = model.revision;
+        let result = model.set_block("heading", Some(2));
+        editor.edited(before, result, cx);
+        assert_eq!(editor.comment_anchors(), [anchor(6, 10)]);
+    });
+}
+
+#[gpui::test]
 fn text_that_never_loads_keeps_its_stored_values_out_of_the_log(cx: &mut TestAppContext) {
     let (fixture, cx) = fixture(cx, vec![]);
     let log = fixture.directory.path().join("app.log");

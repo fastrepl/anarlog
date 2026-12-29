@@ -2448,18 +2448,17 @@ impl EditorPane {
         for start in menus.into_iter().flatten() {
             *start = start.saturating_sub(removed);
         }
+        self.drop_cursor = None;
+        if let Some(mapping) = model.last_mapping.take() {
+            self.comment_anchors = remap_anchors_through_mapping(&self.comment_anchors, &mapping);
+        }
         let before = model.revision;
         model.revision += u64::from(dirty);
+        model.document.original = self.init.document.body.clone();
         self.set_title(title);
         self.install_displayed_model_clean(model, cx);
         if dirty {
             self.apply_edit(before, Ok(()), cx);
-        } else if let Some(mapping) = self
-            .model
-            .as_ref()
-            .and_then(|model| model.last_mapping.as_ref())
-        {
-            self.comment_anchors = remap_anchors_through_mapping(&self.comment_anchors, mapping);
         }
         true
     }
@@ -2632,6 +2631,19 @@ impl EditorPane {
     pub(crate) fn append_for_test(&mut self, text: &str, cx: &mut Context<Self>) {
         let end = self.model.as_ref().unwrap().document.units() - 1;
         assert!(self.replace_text(Some(end..end), text, cx));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn drop_file_for_test(
+        &mut self,
+        file: std::path::PathBuf,
+        boundary: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let end = self.model.as_ref().unwrap().document.units();
+        self.drop_cursor = Some(DropTarget::BlockBoundary(boundary.unwrap_or(end)));
+        self.drop_files(&[file], window, cx);
     }
 
     #[cfg(test)]
@@ -3877,7 +3889,7 @@ impl EditorPane {
         }
     }
 
-    pub(super) fn is_attachment_importing(&self) -> bool {
+    pub(crate) fn is_attachment_importing(&self) -> bool {
         self.attachment_import.importing_epoch == Some(self.attachment_epoch)
     }
 
@@ -3886,6 +3898,10 @@ impl EditorPane {
             Some((epoch, previews)) if *epoch == self.attachment_epoch => previews.as_slice(),
             _ => &[],
         }
+    }
+
+    pub(crate) fn awaits_attachment(&self) -> bool {
+        self.is_attachment_importing() || !self.pending_attachment_previews().is_empty()
     }
 
     #[cfg(test)]
@@ -4344,7 +4360,7 @@ impl EditorPane {
             .insert(id, CachedAttachmentPreview { generation, result });
     }
 
-    pub(super) fn insert_pending_attachment(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn insert_pending_attachment(&mut self, cx: &mut Context<Self>) {
         if !self.can_mutate_document() {
             return;
         }
