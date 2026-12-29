@@ -5,10 +5,10 @@ use std::{
 
 use chrono::Utc;
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, Background, BoxShadow, Context, Div, Entity, Hsla,
-    KeyDownEvent, MouseButton, Pixels, Render, SharedString, Stateful, Svg, Transformation, Window,
-    anchored, canvas, deferred, div, linear_color_stop, linear_gradient, percentage, point,
-    prelude::*, px, rgb, rgba, svg,
+    Animation, AnimationExt, AnyElement, App, Background, Bounds, BoxShadow, Context, Div, Entity,
+    HitboxBehavior, Hsla, KeyDownEvent, MouseButton, Pixels, Render, SharedString, Stateful, Svg,
+    Transformation, Window, anchored, canvas, deferred, div, linear_color_stop, linear_gradient,
+    percentage, point, prelude::*, px, rgb, rgba, svg,
 };
 
 use super::{
@@ -449,6 +449,31 @@ pub fn overlay_inset(
     }
 }
 
+fn backdrop() -> impl IntoElement {
+    canvas(
+        |bounds, window, cx| {
+            let gap = crate::application::toasts::take_clickable_behind_chat(window, cx)
+                .map(|gap| gap.intersect(&bounds))
+                .filter(|gap| !gap.is_empty());
+            let sides = match gap {
+                Some(gap) => vec![
+                    Bounds::from_corners(bounds.origin, point(bounds.right(), gap.top())),
+                    Bounds::from_corners(gap.top_right(), point(bounds.right(), gap.bottom())),
+                    Bounds::from_corners(point(bounds.left(), gap.top()), gap.bottom_left()),
+                    Bounds::from_corners(point(bounds.left(), gap.bottom()), bounds.bottom_right()),
+                ],
+                None => vec![bounds],
+            };
+            for side in sides {
+                window.insert_hitbox(side, HitboxBehavior::BlockMouse);
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+}
+
 fn shown_mode(chat: &Entity<ChatView>, window: &Window, cx: &App) -> ChatMode {
     match chat.read(cx).mode {
         ChatMode::RightPanelOpen if reserved_width(chat, window, cx) == 0. => {
@@ -691,25 +716,29 @@ pub fn overlay(
             };
             Some(
                 div()
-                    .id("chat-floating-frame")
                     .absolute()
                     .inset_0()
-                    .occlude()
-                    .flex()
-                    .flex_col()
-                    .justify_end()
-                    .items_center()
-                    .px(px(CTA_MARGIN - PANEL_INSET))
-                    .pt(px(46.))
-                    .pb(px(FLOATING_BOTTOM - PANEL_INSET) + lift)
-                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                        close.update(cx, |chat, cx| {
-                            if chat.draft_empty(cx) {
-                                chat.event(ChatEvent::Close, window, cx);
-                            }
-                        })
-                    })
-                    .child(panel)
+                    .child(backdrop())
+                    .child(
+                        div()
+                            .id("chat-floating-frame")
+                            .size_full()
+                            .flex()
+                            .flex_col()
+                            .justify_end()
+                            .items_center()
+                            .px(px(CTA_MARGIN - PANEL_INSET))
+                            .pt(px(46.))
+                            .pb(px(FLOATING_BOTTOM - PANEL_INSET) + lift)
+                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                close.update(cx, |chat, cx| {
+                                    if chat.draft_empty(cx) {
+                                        chat.event(ChatEvent::Close, window, cx);
+                                    }
+                                })
+                            })
+                            .child(panel),
+                    )
                     .into_any_element(),
             )
         }
