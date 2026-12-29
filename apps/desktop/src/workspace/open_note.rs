@@ -2635,6 +2635,7 @@ impl NoteView {
         shown.marked.is_none()
             && self.entered_title.as_deref() == Some(shown.text.as_str())
             && self.summary_locks.is_empty()
+            && !self.has_unsaved_summary(cx)
             && !self.versions.is_busy()
             && !self.session_id().is_some_and(|id| NoteHolds::held(cx, id))
     }
@@ -7782,6 +7783,59 @@ mod tests {
             assert_eq!(stored_title(runtime), "Old", "{refused}");
             futures::executor::block_on(runtime.shutdown()).unwrap();
         }
+    }
+
+    #[gpui::test]
+    fn a_refused_title_waits_for_unsaved_summary_text(cx: &mut gpui::TestAppContext) {
+        let ids = ["summary", "second"];
+        let (fixture, cx) = summary_fixture(cx, "Old", &ids);
+        let (note, runtime) = (&fixture.note, &fixture.runtime);
+        let show = |tab: NoteTab, cx: &mut gpui::VisualTestContext| {
+            note.update(cx, |note, cx| note.select_tab(tab, cx));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        show(NoteTab::Memos, cx);
+        refuse_title(&fixture, true, cx)();
+        execute(
+            runtime,
+            "CREATE TRIGGER fail_draft BEFORE UPDATE ON session_documents
+             WHEN NEW.body LIKE '%Draft%' BEGIN SELECT RAISE(ABORT, 'refused'); END",
+            vec![],
+        );
+        let editors = ids.map(|id| {
+            show(NoteTab::Summary(id.into()), cx);
+            settle(cx, |cx| {
+                note.read_with(cx, |note, cx| {
+                    note.summary_editors
+                        .get(&DocumentId(id.into()))
+                        .is_some_and(|summary| summary.editor.read(cx).is_loaded())
+                })
+            });
+            let editor = summary_editor(note, id, cx);
+            edit_summary(&editor, summary_body("Entered", "Draft"), cx);
+            settle(cx, |cx| {
+                editor.read_with(cx, |editor, _| editor.has_failed_save())
+            });
+            editor
+        });
+        show(NoteTab::Memos, cx);
+        finish_title_retry(runtime, cx);
+        assert_eq!(stored_title(runtime), "Old");
+        execute(runtime, "DROP TRIGGER fail_draft", vec![]);
+        for (id, editor) in ids.into_iter().zip(editors) {
+            let saved = editor.update(cx, |editor, _| editor.flush());
+            futures::executor::block_on(saved).unwrap().unwrap();
+            assert!(stored_body(runtime, id).contains("Draft"), "{id}");
+        }
+        settle(cx, |cx| {
+            cx.executor().advance_clock(TITLE_RETRY_DELAY);
+            note.read_with(cx, |note, cx| !note.has_unsaved_title(cx))
+        });
+        assert_eq!(stored_title(runtime), "Entered");
+        for id in ids {
+            assert!(stored_body(runtime, id).contains("Draft"), "{id}");
+        }
+        futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
     #[gpui::test]
