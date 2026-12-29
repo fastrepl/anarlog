@@ -11864,3 +11864,31 @@ msgstr "वॉइस, इंटेलिजेंस की OpenRouter कुं
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "आपके IT एडमिन ने Google Antigravity बंद कर दिया है।"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace the original transcript?"
+msgstr "मूल ट्रांसक्रिप्ट को बदलें?"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but it isn't clear where these people speak:"
+msgstr "नया ट्रांसक्रिप्ट तैयार है, लेकिन यह साफ़ नहीं है कि ये लोग कहाँ बोल रहे हैं:"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but some names you added can't be matched to it."
+msgstr "नया ट्रांसक्रिप्ट तैयार है, लेकिन आपके जोड़े गए कुछ नामों का इससे मिलान नहीं हो सका।"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "If you replace the original, you'll need to add these names again. The other names you added stay."
+msgstr "मूल को बदलने पर आपको ये नाम फिर से जोड़ने होंगे। आपके जोड़े गए बाकी नाम बने रहेंगे।"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Keep original"
+msgstr "मूल रखें"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace original"
+msgstr "मूल को बदलें"
+
+#: src/meeting/upload.rs
+msgid "The transcript changed, so nothing was replaced."
+msgstr "ट्रांसक्रिप्ट में बदलाव हुआ, इसलिए कुछ भी बदला नहीं गया।"
