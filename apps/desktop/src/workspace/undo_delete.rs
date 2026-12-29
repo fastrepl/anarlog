@@ -371,17 +371,15 @@ impl WorkspaceView {
             .map(|id| soft_delete(&self.runtime, id.clone(), tombstone.clone()))
             .collect::<Vec<_>>();
         let admitted = replies.iter().any(Result::is_ok);
+        let pinned = self
+            .navigation
+            .tabs
+            .iter()
+            .filter(|tab| tab.pinned)
+            .map(|tab| tab.route.clone())
+            .collect::<Vec<_>>();
         self.forget_sessions(&ids.clone().into(), cx);
-        if self.pin_persistence {
-            cx.emit(WorkspaceAction::PinnedChanged(
-                self.navigation
-                    .tabs
-                    .iter()
-                    .filter(|tab| tab.pinned && tab.route.persistent_pin())
-                    .map(|tab| tab.route.clone())
-                    .collect(),
-            ));
-        }
+        self.save_pinned(cx);
         let left_on = self.current_route();
         self.add_deletion(key.clone(), ids.clone(), tombstone, recovery_holds, cx);
         if admitted && matches!(phase, DeletionPhase::SavingDrafts { confirmed: true }) {
@@ -412,6 +410,26 @@ impl WorkspaceView {
                     this.forget_processing(id, cx);
                 }
                 if !failed.is_empty() {
+                    let lost =
+                        |route: &Route| matches!(route, Route::Session(id) if failed.contains(id));
+                    for (at, route) in pinned.iter().enumerate().rev() {
+                        if !lost(route) {
+                            continue;
+                        }
+                        this.restore_pinned(std::slice::from_ref(route), cx);
+                        let slot = |route: &Route| {
+                            let mut tabs = this.navigation.tabs.iter().filter(|tab| tab.pinned);
+                            tabs.find(|tab| tab.route.same_resource(route))
+                                .map(|tab| tab.slot)
+                        };
+                        let next = pinned[at + 1..].iter().find_map(slot);
+                        if let (Some(slot), Some(next)) = (slot(route), next) {
+                            this.navigation.reorder(slot, next);
+                        }
+                    }
+                    if pinned.iter().any(lost) {
+                        this.save_pinned(cx);
+                    }
                     for id in &failed {
                         this.resume_processing(id.clone(), cx);
                     }
@@ -434,6 +452,19 @@ impl WorkspaceView {
             });
         })
         .detach();
+    }
+
+    fn save_pinned(&self, cx: &mut Context<Self>) {
+        if self.pin_persistence {
+            cx.emit(WorkspaceAction::PinnedChanged(
+                self.navigation
+                    .tabs
+                    .iter()
+                    .filter(|tab| tab.pinned && tab.route.persistent_pin())
+                    .map(|tab| tab.route.clone())
+                    .collect(),
+            ));
+        }
     }
 
     fn abandon_processing(&mut self, ids: &[SessionId], cx: &mut Context<Self>) -> bool {

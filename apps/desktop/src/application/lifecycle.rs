@@ -8162,6 +8162,72 @@ mod tests {
         close(fixture, cx);
     }
 
+    #[gpui::test]
+    fn a_note_whose_delete_failed_keeps_its_pin_and_place(cx: &mut gpui::TestAppContext) {
+        use crate::workspace::{navigation::Route, pins};
+
+        let fixture = open_app_with_detached_note(cx);
+        wait_until(cx, |cx| {
+            cx.read(|cx| fixture.app_entity.read(cx).pins_revision.is_some())
+        });
+        let workspace = cx.read(|cx| fixture.app_entity.read(cx).workspace.clone());
+        let deleted = new_note(&fixture, "Deleted");
+        let pins = [
+            Route::Calendar,
+            Route::Session(deleted.clone()),
+            Route::Session(fixture.session_id.clone()),
+            Route::Contacts,
+        ];
+        workspace.update(cx, |workspace, cx| workspace.restore_pinned(&pins, cx));
+        run_sql(
+            &fixture.runtime,
+            format!(
+                "CREATE TRIGGER refuse_delete BEFORE UPDATE OF deleted_at ON sessions
+                 WHEN NEW.id = '{}' BEGIN SELECT RAISE(ABORT, 'database is locked'); END",
+                fixture.session_id.0
+            ),
+        );
+        let release = hold_queue(&fixture.runtime);
+        workspace.update(cx, |workspace, cx| {
+            workspace.handle_note(
+                &crate::workspace::OpenNote::Delete(Arc::from([
+                    deleted,
+                    fixture.session_id.clone(),
+                ])),
+                cx,
+            )
+        });
+        workspace.update(cx, |workspace, cx| {
+            workspace.close_route(&Route::Calendar, cx);
+            workspace.restore_pinned(&[Route::Folders], cx);
+        });
+        assert!(!quit_outcome(&fixture, cx));
+        release();
+        wait_until(cx, |cx| {
+            cx.read(|cx| {
+                let app = fixture.app_entity.read(cx);
+                !app.pins_saving
+                    && app.workspace.read(cx).current_route()
+                        == Route::Session(fixture.session_id.clone())
+            })
+        });
+        let stored = run_sql(
+            &fixture.runtime,
+            "SELECT value_json FROM app_settings WHERE id = 'gpui_pinned_tabs'".into(),
+        );
+        assert_eq!(
+            stored[0]["value_json"],
+            pins::encode(&[
+                Route::Session(fixture.session_id.clone()),
+                Route::Contacts,
+                Route::Folders
+            ])
+            .unwrap()
+        );
+        assert!(quit_outcome(&fixture, cx));
+        close(fixture, cx);
+    }
+
     const QUIT_PAUSED_BY_PREEDIT: &str =
         "Quit paused: Finish composition and loading before flushing the editor";
 
