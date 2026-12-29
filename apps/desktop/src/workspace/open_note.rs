@@ -4979,6 +4979,17 @@ impl Render for NoteView {
         let kept_visible = kept_version.is_some();
         let body = kept_version.or(body);
         let searchable = target.is_some();
+        if self.find.read(cx).visible()
+            && let Some(unopened) = self
+                .shown_editor(&current)
+                .filter(|editor| editor.read(cx).load_failed())
+        {
+            let focused = self.find.focus_handle(cx).contains_focused(window, cx);
+            self.find.update(cx, |find, cx| find.close(cx));
+            if focused {
+                unopened.focus_handle(cx).focus(window, cx);
+            }
+        }
         self.find.update(cx, |find, cx| {
             let replace = target.as_ref().is_some_and(|(_, replace)| *replace);
             find.set_target(target.map(|(target, _)| target), replace, cx)

@@ -9675,6 +9675,63 @@ fn a_note_that_stops_updating_says_what_to_do_until_a_failed_save_matters_more()
 }
 
 #[test]
+fn a_search_does_not_return_after_the_text_fails_to_load() {
+    let app = Harness::start();
+    run_sql(
+        &app,
+        r#"INSERT INTO sessions (id, title) VALUES ('note', 'note');
+           INSERT INTO session_documents (id, session_id, kind, body_format, body, updated_at) VALUES
+             ('memo', 'note', 'note', 'prosemirror_json',
+              '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"memo words"}]}]}',
+              '2026-01-01T00:00:00.000Z'),
+             ('summary', 'note', 'summary', 'prosemirror_json',
+              '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"first words"}]}]}',
+              '2026-01-01T00:00:00.000Z');"#,
+    );
+    let shows = |text: &'static str| {
+        app.until(text, |tree| tree.outline().contains(text).then_some(()));
+    };
+    let search = || {
+        let tree = app.tree();
+        tree.try_find(Role::TextInput, "Find")
+            .map(|input| input.value().unwrap_or_default().to_owned())
+    };
+    app.open(Route::Session(SessionId("note".into())));
+    shows("first words");
+    app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
+    app.keys(&["secondary-f", "w", "o", "r"]);
+    assert_eq!(search().as_deref(), Some("wor"));
+
+    run_sql(
+        &app,
+        r#"UPDATE session_documents SET updated_at = '2026-01-02T00:00:00.000Z',
+             body = '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"broken words"},{"type":"listItem"}]}]}'
+           WHERE id = 'summary';"#,
+    );
+    shows("This text couldn't be opened.");
+    assert_eq!(search(), None);
+    assert_eq!(
+        app.tree().focused().label(),
+        "This text couldn't be opened."
+    );
+
+    run_sql(
+        &app,
+        r#"UPDATE session_documents SET updated_at = '2026-01-03T00:00:00.000Z',
+             body = '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"later words"}]}]}'
+           WHERE id = 'summary';"#,
+    );
+    shows("later words");
+    assert_eq!(search(), None);
+
+    app.press(app.tree().find(Role::Tab, "Memos").id);
+    shows("memo words");
+    app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
+    app.keys(&["secondary-f"]);
+    assert_eq!(search().as_deref(), Some(""));
+}
+
+#[test]
 fn text_that_never_loads_is_not_shown_as_an_empty_draft() {
     use desktop_gpui::i18n;
     use futures::StreamExt as _;
