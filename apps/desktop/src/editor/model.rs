@@ -1784,17 +1784,18 @@ impl EditorModel {
                 let end = block.start + block.node.children.units();
                 range.end > block.start && (range.start < end || block.start == end)
             });
-            if !blocks.is_empty() {
-                blocks.retain(|block| kind == "paragraph" || !self.leads_list_item(&block.path));
-                if blocks.is_empty() {
-                    return Err("Lists require a paragraph".into());
-                }
-                return self.transaction(|model| {
-                    blocks
-                        .iter()
-                        .try_for_each(|block| model.set_block_at(block, kind, level))
-                });
+            if blocks.is_empty() {
+                return Ok(());
             }
+            blocks.retain(|block| kind == "paragraph" || !self.leads_list_item(&block.path));
+            if blocks.is_empty() {
+                return Err("Lists require a paragraph".into());
+            }
+            return self.transaction(|model| {
+                blocks
+                    .iter()
+                    .try_for_each(|block| model.set_block_at(block, kind, level))
+            });
         }
         let head = self.normalize_endpoint(self.selection.head, false);
         let resolved = self.document.resolve(head)?;
@@ -2346,7 +2347,7 @@ impl EditorModel {
         }
         if resolved.node.kind() != "paragraph" {
             self.transaction(|model| {
-                model.set_block("paragraph", None)?;
+                model.set_block_at(&resolved, "paragraph", None)?;
                 model.wrap_block(kind)
             })
         } else {

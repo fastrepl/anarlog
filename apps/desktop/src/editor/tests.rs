@@ -2794,10 +2794,25 @@ fn heading_and_text_commands_change_every_selected_row_and_undo_together() {
             editor.undo().unwrap();
             assert_eq!(editor.document.root.value(), original);
             editor.redo().unwrap();
+            assert_eq!(editor.document.root.value(), heading);
             editor.set_block("paragraph", None).unwrap();
             assert_eq!(editor.document.root.value(), original);
         }
     }
+}
+
+#[test]
+fn list_shortcut_on_selected_headings_keeps_the_other_heading() {
+    let heading = |text| json!({"type":"heading","attrs":{"level":1},"content":[{"type":"text","text":text}]});
+    let mut editor = fixture(json!({"type":"doc","content":[heading("one"),heading("two")]}));
+    editor.select(Selection {
+        anchor: caret_at(&editor, &[0], 0),
+        head: caret_at(&editor, &[1], 3),
+    });
+    editor.toggle_list("bulletList").unwrap();
+    let value = editor.document.root.value();
+    assert_eq!(value["content"][0], heading("one"));
+    assert_eq!(value["content"][1]["type"], "bulletList");
 }
 
 #[test]
