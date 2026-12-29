@@ -188,6 +188,24 @@ fn replace_moves_to_the_next_match_and_replace_all_is_one_undo(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn undo_takes_back_a_run_of_typing_and_stops_at_a_pause(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("replace")]);
+    let editor = fixture.editor.clone();
+    editor.update_in(cx, |editor, window, cx| editor.focus.focus(window, cx));
+    cx.simulate_keystrokes("secondary-a");
+    cx.simulate_input("alpha beta");
+    cx.executor().advance_clock(Duration::from_millis(500));
+    cx.simulate_input(" gamma");
+    assert_eq!(texts(&editor, cx), ["alpha beta gamma"]);
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(texts(&editor, cx), ["alpha beta"]);
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(texts(&editor, cx), ["replace"]);
+    cx.simulate_keystrokes("secondary-shift-z secondary-shift-z");
+    assert_eq!(texts(&editor, cx), ["alpha beta gamma"]);
+}
+
+#[gpui::test]
 fn a_dragged_timeline_note_drops_into_the_note_as_a_session_mention(cx: &mut TestAppContext) {
     let (fixture, cx) = fixture(cx, vec![paragraph("Agenda")]);
     let editor = fixture.editor.clone();

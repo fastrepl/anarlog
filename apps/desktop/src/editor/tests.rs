@@ -1,4 +1,7 @@
-use std::{sync::Arc, time::Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use desktop_runtime::{CancellationToken, Profile, RuntimeHandle, SaveDocument, ServiceError};
 use futures::{StreamExt, executor::block_on};
@@ -1293,6 +1296,63 @@ fn composition_is_one_undo_and_cancel_restores_selection() {
     editor.compose(None, "語", 1..1).unwrap();
     editor.cancel_composition();
     assert!(editor.document.serialize().unwrap().contains("hello日本"));
+}
+
+#[test]
+fn undoing_typed_text_never_takes_a_neighboring_edit_with_it() {
+    let type_keys = |editor: &mut EditorModel, now: &mut Instant, text: &str| {
+        for key in text.chars() {
+            *now += Duration::from_millis(100);
+            editor
+                .type_text_at(editor.selection.range(), &key.to_string(), *now)
+                .unwrap();
+        }
+    };
+    type Step = fn(&mut EditorModel, &mut Instant);
+    let steps: [(&str, Step); 7] = [
+        ("pause", |_, now| *now += Duration::from_millis(400)),
+        ("caret away and back", |editor, _| {
+            editor.move_grapheme(false, false).unwrap();
+            editor.move_grapheme(true, false).unwrap();
+        }),
+        ("mark at the caret", |editor, _| {
+            editor.toggle_mark("bold").unwrap()
+        }),
+        ("automatic replacement", |editor, now| {
+            for key in ["-", ">"] {
+                editor
+                    .type_text_at(editor.selection.range(), key, *now)
+                    .unwrap();
+            }
+        }),
+        ("paste", |editor, _| {
+            editor.insert_slice(model("pasted").document, true).unwrap()
+        }),
+        ("composition", |editor, _| {
+            editor.compose(None, "ㅎ", 1..1).unwrap();
+            editor.compose(None, "한", 1..1).unwrap();
+            editor.commit_composition();
+        }),
+        ("undo", |editor, _| editor.undo().unwrap()),
+    ];
+    for (name, step) in steps {
+        let mut now = Instant::now();
+        let mut editor = model("start ");
+        editor.move_document_boundary(true, false);
+        type_keys(&mut editor, &mut now, "ab 😀");
+        step(&mut editor, &mut now);
+        let expected = (editor.document.root.value(), editor.selection);
+        type_keys(&mut editor, &mut now, "한c");
+        let typed = editor.document.root.value();
+        editor.undo().unwrap();
+        assert_eq!(
+            (editor.document.root.value(), editor.selection),
+            expected,
+            "{name}"
+        );
+        editor.redo().unwrap();
+        assert_eq!(editor.document.root.value(), typed, "{name}");
+    }
 }
 
 #[test]

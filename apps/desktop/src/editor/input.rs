@@ -707,7 +707,7 @@ impl EditorPane {
         let range = range
             .or_else(|| model.marked_range())
             .unwrap_or_else(|| model.selection.range());
-        let result = model.type_text(range, text);
+        let result = model.type_text_at(range, text, cx.background_executor().now());
         let accepted = result.is_ok();
         if accepted {
             model.commit_composition();
