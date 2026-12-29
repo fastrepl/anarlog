@@ -2813,9 +2813,11 @@ impl NoteView {
                             this.current.clone().map(|base| (base, Arc::new(session)));
                         return;
                     }
-                    if input != *stored && !draft {
-                        this.title
-                            .update(cx, |title, cx| title.set_text(stored.to_string(), cx));
+                    if !draft {
+                        if input != *stored {
+                            this.title
+                                .update(cx, |title, cx| title.set_text(stored.to_string(), cx));
+                        }
                         for summary in this.summary_editors.values_mut() {
                             if summary
                                 .editor
@@ -7664,9 +7666,10 @@ mod tests {
                 vec![json!(body)],
             );
         };
-        for (old, new, edit) in [
-            ("Old", "Newer", "Body one"),
-            ("Newer", "Newest", "Body two"),
+        for (old, new, edit, typed_here) in [
+            ("Old", "Newer", "Body one", false),
+            ("Newer", "Newest", "Body two", false),
+            ("Newest", "Latest", "Body three", true),
         ] {
             settle(cx, |cx| headings(&shown(cx)) == [old]);
             let body = stored_body(&runtime, "summary").replace(old, new);
@@ -7675,6 +7678,9 @@ mod tests {
             let editor = summary_editor(&note, "summary", cx);
             let draft = shown(cx).replace("Body", edit);
             editor.update(cx, |editor, cx| editor.replace_content(&draft, cx));
+            if typed_here {
+                note.update(cx, |note, cx| note.edit_title_draft(new.into(), cx));
+            }
             retitle_elsewhere(&runtime, old, new);
             settle(cx, |cx| {
                 stored_body(&runtime, "summary").contains(edit)
@@ -7686,11 +7692,11 @@ mod tests {
         }
         assert_eq!(
             execute(&runtime, "SELECT title FROM sessions", vec![])[0]["title"],
-            "Newest"
+            "Latest"
         );
 
         let editor = summary_editor(&note, "summary", cx);
-        edit_summary(&editor, shown(cx).replace("Newest", "Ours"), cx);
+        edit_summary(&editor, shown(cx).replace("Latest", "Ours"), cx);
         settle(cx, |cx| {
             note.read_with(cx, |note, _| {
                 note.current.as_ref().unwrap().summary.title.as_ref() == "Ours"
