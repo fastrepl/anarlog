@@ -4835,7 +4835,7 @@ msgstr "Jegyzet címe"
 #: src/templates/auto-form.tsx
 #: src/templates/details.tsx
 msgid "Set as default"
-msgstr "Beállítás alapértelmezettként"
+msgstr "Legyen alapértelmezett"
 
 #: src/product/preferences_view.rs
 msgid "Set by your IT administrator"
