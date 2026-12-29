@@ -395,7 +395,7 @@ impl TranscriptView {
                             picker.people = Some(people);
                         }
                     }
-                    Err(error) => this.error = Some(format!("People unavailable: {error}")),
+                    Err(error) => this.report_failure(error),
                 }
                 cx.notify();
             });
@@ -467,6 +467,7 @@ impl TranscriptView {
                         };
                         match result {
                             Ok((committed_revision, _)) => {
+                                this.error = None;
                                 if this
                                     .picker
                                     .as_ref()
@@ -502,7 +503,13 @@ impl TranscriptView {
                                 }
                             }
                             Err(error) => {
-                                this.error = Some(format!("Speaker not assigned: {error}"));
+                                this.report_failure(error.clone());
+                                if let Some(editor) = this.editors.get_mut(&segment_id)
+                                    && editor.unsaved(cx)
+                                {
+                                    editor.problem =
+                                        Some(super::EditProblem::NotSaved(error.clone()));
+                                }
                                 if matches!(error, desktop_runtime::ServiceError::Conflict) {
                                     if this
                                         .picker
@@ -591,6 +598,7 @@ impl TranscriptView {
                     let _ = this.update(cx, |this, cx| {
                         match result {
                             Ok(()) => {
+                                this.error = None;
                                 if this
                                     .picker
                                     .as_ref()
@@ -608,7 +616,7 @@ impl TranscriptView {
                                 }
                             }
                             Err(error) => {
-                                this.error = Some(format!("Speaker not assigned: {error}"));
+                                this.report_failure(error.clone());
                                 if let Some(picker) = &mut this.picker
                                     && picker.id == picker_id
                                 {

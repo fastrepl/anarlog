@@ -223,6 +223,7 @@ impl PreferencesView {
                     ),
                     &colors,
                 )
+                .id("setting:timezone")
                 .into_any_element(),
                 None,
             ),
@@ -255,6 +256,7 @@ impl PreferencesView {
                     ),
                     &colors,
                 )
+                .id("setting:week_start")
                 .into_any_element(),
                 None,
             ),
@@ -294,7 +296,8 @@ impl PreferencesView {
                 cx,
             ),
             &colors,
-        );
+        )
+        .id("setting:theme");
         let appearance = [
             (theme_row.into_any_element(), None),
             self.grouped_switch_row(

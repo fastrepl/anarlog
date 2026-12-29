@@ -11,9 +11,9 @@ use gpui::{
     BoxShadow, Context, DispatchPhase, ElementId, Entity, FocusHandle, FontWeight, Global,
     HitboxBehavior, HoverListenerMode, Hsla, InteractiveElement, IntoElement, KeyDownEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point, Render,
-    SharedString, Size, StatefulInteractiveElement, Styled, Task, TextRun, WeakEntity, Window,
-    WindowId, canvas, div, ease_out_quint, linear_color_stop, linear_gradient, point,
-    prelude::FluentBuilder, px, relative, rgb, size, svg,
+    SharedString, Size, StatefulInteractiveElement, Styled, Subscription, Task, TextRun,
+    WeakEntity, Window, WindowId, canvas, div, ease_out_quint, linear_color_stop, linear_gradient,
+    point, prelude::FluentBuilder, px, relative, rgb, size, svg,
 };
 
 use crate::ui::a11y::Accessible;
@@ -98,6 +98,7 @@ pub struct Toast {
     pinned: bool,
     on_dismiss: Option<Handler>,
     on_timeout: Option<TimeoutHandler>,
+    _relabel: Option<Rc<Subscription>>,
 }
 
 impl Toast {
@@ -118,6 +119,7 @@ impl Toast {
             pinned: false,
             on_dismiss: None,
             on_timeout: None,
+            _relabel: None,
         }
     }
 
@@ -363,6 +365,7 @@ struct Kept {
     fields: Vec<Bounds<Pixels>>,
     draft: Option<Bounds<Pixels>>,
     side_panel: Option<Bounds<Pixels>>,
+    behind_chat: Option<Bounds<Pixels>>,
 }
 
 impl Global for KeptClear {}
@@ -412,6 +415,19 @@ pub fn keep_draft_clear() -> impl IntoElement {
 
 pub fn keep_beside() -> impl IntoElement {
     keep(|kept, bounds| kept.side_panel = Some(bounds))
+}
+
+pub(crate) fn keep_clickable_behind_chat() -> impl IntoElement {
+    keep(|kept, bounds| kept.behind_chat = Some(bounds))
+}
+
+pub(crate) fn take_clickable_behind_chat(window: &Window, cx: &App) -> Option<Bounds<Pixels>> {
+    cx.try_global::<KeptClear>()?
+        .0
+        .borrow_mut()
+        .get_mut(&window.window_handle().window_id())?
+        .behind_chat
+        .take()
 }
 
 fn keep(record: impl FnOnce(&mut Kept, Bounds<Pixels>) + 'static) -> impl IntoElement {
@@ -542,6 +558,18 @@ pub fn dismiss(id: &str, cx: &mut App) {
     });
 }
 
+pub(crate) fn sticky_warning(id: &'static str, message: &'static str, cx: &mut App) {
+    let text = crate::i18n::t_resolved(message, cx);
+    let mut toast = Toast::warning(text.text)
+        .locale(text.locale)
+        .id(id)
+        .sticky();
+    toast._relabel = Some(Rc::new(cx.observe_global::<crate::i18n::LocaleState>(
+        move |cx| relabel(id, crate::i18n::t_resolved(message, cx), cx),
+    )));
+    show(toast, cx);
+}
+
 pub(crate) fn relabel(id: &str, message: impl Into<Localized>, cx: &mut App) {
     edit(
         id,
@@ -561,6 +589,14 @@ pub(crate) fn relabel_action(id: &str, label: crate::i18n::LocalizedText, cx: &m
         },
         cx,
     );
+}
+
+pub(super) fn reword(toast: Toast, cx: &mut App) {
+    if !is_showing(&toast.id, cx) {
+        return show(toast, cx);
+    }
+    let id = toast.id.clone();
+    edit(&id, |shown| *shown = toast, cx);
 }
 
 fn edit(id: &str, change: impl FnOnce(&mut Toast), cx: &mut App) {
@@ -2486,6 +2522,52 @@ mod tests {
             })
         });
         assert_eq!((acted, showing), (0, true));
+    }
+
+    #[test]
+    fn a_sticky_warning_follows_the_language_until_its_id_is_reused() {
+        use crate::{i18n::t_static, meeting::schedule::capture};
+        use gpui::Role;
+
+        const ID: &str = "warning";
+        let window = crate::ui::a11y::TestA11yWindow::open(
+            size(px(800.), px(600.)),
+            |cx| cx.set_global(crate::i18n::LocaleState::default()),
+            |_, cx| ToastHost {
+                toasts: install(cx),
+            },
+        );
+        let assert_shows = |locale, message| {
+            window.set_locale(locale);
+            let tree = window.draw_tree();
+            let warnings = tree.root().items(Role::Status);
+            assert_eq!(warnings.len(), 1);
+            assert_eq!(warnings[0].label(), t_static(locale, message));
+            assert_eq!(warnings[0].raw().language(), Some(locale));
+            let dismiss = tree.find(Role::Button, t_static(locale, "Dismiss"));
+            assert_eq!(dismiss.effective_language(), Some(locale));
+            assert_eq!(window.update_view(|_, _, cx| time_left(ID, cx)), None);
+        };
+
+        window.update_view(|_, _, cx| sticky_warning(ID, capture::SCREEN_PERMISSION, cx));
+        for locale in ["fr", "hu", "tr", "en"] {
+            assert_shows(locale, capture::SCREEN_PERMISSION);
+        }
+        window.update_view(|_, _, cx| {
+            dismiss(ID, cx);
+            sticky_warning(ID, capture::DISCLOSURE_FAILED, cx);
+        });
+        assert_shows("fr", capture::DISCLOSURE_FAILED);
+
+        window.update_view(|_, _, cx| {
+            dismiss(ID, cx);
+            show(Toast::warning("Another warning").id(ID), cx);
+        });
+        window.set_locale("tr");
+        assert_eq!(
+            window.update_view(|_, _, cx| message(ID, cx)).as_deref(),
+            Some("Another warning")
+        );
     }
 
     #[gpui::test]
