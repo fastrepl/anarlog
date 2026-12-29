@@ -11705,3 +11705,7 @@ msgstr "Il-Vuċi tuża ċ-ċavetta OpenRouter tal-Intelliġenza biss ma' openrou
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "L-amministratur tal-IT tiegħek itfa Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Link"

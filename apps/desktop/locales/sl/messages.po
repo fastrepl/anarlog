@@ -11482,3 +11482,7 @@ msgstr "Glas deli ključ OpenRouter iz razdelka Inteligenca samo z openrouter.ai
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Vaš skrbnik IT je izklopil Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Povezava"

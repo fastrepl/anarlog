@@ -5665,6 +5665,126 @@ fn a_press_on_the_event_under_the_format_bar_opens_meeting_info_and_leaves_the_t
     app.until("the italic text stored", |_| italic().then_some(()));
 }
 
+fn open_two_paragraphs(app: &Harness) {
+    run_sql(
+        app,
+        r#"INSERT INTO session_documents (id, session_id, kind, body_format, body)
+         VALUES ('hiring-summary', 's-hiring', 'summary', 'prosemirror_json',
+         '{"type":"doc","content":[
+            {"type":"paragraph","content":[{"type":"text","text":"Everyone owns one area and reports back on Thursday with open questions for the team to settle before the release day ends, then shares the plan with support."}]},
+            {"type":"paragraph","content":[{"type":"text","text":"Pricing stays flat"}]}
+         ]}');"#,
+    );
+    app.open(Route::Session(SessionId("s-hiring".into())));
+    app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
+}
+
+fn format_button(app: &Harness, label: &str) -> Option<gpui::accesskit::Rect> {
+    app.tree()
+        .try_find(Role::Toolbar, "Format selection")?
+        .try_find(Role::Button, label)?
+        .raw()
+        .bounds()
+}
+
+fn summary_contains(app: &Harness, text: &'static str) -> bool {
+    folder_rows(
+        app,
+        "SELECT body FROM session_documents WHERE id = 'hiring-summary'",
+    )[0]["body"]
+        .as_str()
+        .unwrap()
+        .contains(text)
+}
+
+#[test]
+fn the_format_bar_waits_for_release_and_sits_the_same_for_a_reversed_selection() {
+    let app = Harness::start();
+    open_two_paragraphs(&app);
+    let runs = app.tree().root().items(Role::MultilineTextInput)[0]
+        .items(Role::TextRun)
+        .iter()
+        .map(|run| run.raw().bounds().unwrap())
+        .collect::<Vec<_>>();
+    let (first, last) = (runs[0], runs[runs.len() - 1]);
+    let start = gpui::point(
+        gpui::px(first.x0 as f32 + 1.),
+        gpui::px(first.y0 as f32 + 8.),
+    );
+    let end = gpui::point(gpui::px(last.x1 as f32 - 1.), gpui::px(last.y1 as f32 - 8.));
+    let bars = [(start, end), (end, start)].map(|(from, to)| {
+        app.click(from);
+        app.pointer([
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                position: from,
+                click_count: 1,
+                ..Default::default()
+            }),
+            gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                position: to,
+                pressed_button: Some(gpui::MouseButton::Left),
+                ..Default::default()
+            }),
+        ]);
+        assert_eq!(format_button(&app, "Bold"), None);
+        app.pointer([gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+            position: to,
+            click_count: 1,
+            ..Default::default()
+        })]);
+        format_button(&app, "Bold").expect("the format bar after release")
+    });
+    assert_eq!(bars[0], bars[1]);
+}
+
+#[test]
+fn a_mark_that_rewraps_the_selection_leaves_its_button_under_the_pointer() {
+    let app = Harness::start();
+    open_two_paragraphs(&app);
+    app.keys(&["secondary-a"]);
+    app.click(center(format_button(&app, "Show more").unwrap()));
+    let code = format_button(&app, "Code").unwrap();
+    for on in [true, false, true] {
+        app.click(center(code));
+        assert_eq!(format_button(&app, "Code"), Some(code));
+        app.until("the toggled code", |_| {
+            (summary_contains(&app, r#"{"type":"code"}"#) == on).then_some(())
+        });
+    }
+    let italic = format_button(&app, "Italic").unwrap();
+    app.click(gpui::point(
+        gpui::px(italic.x1 as f32 + 1.),
+        center(italic).y,
+    ));
+    assert_eq!(format_button(&app, "Italic"), Some(italic));
+}
+
+#[test]
+fn the_link_button_adds_https_to_a_typed_address_and_reopens_the_link_to_remove_it() {
+    let app = Harness::start();
+    open_two_paragraphs(&app);
+    app.keys(&["secondary-a", "left", "shift-right"]);
+    app.click(center(format_button(&app, "Link").unwrap()));
+    let tree = app.tree();
+    assert_eq!(tree.focused().label(), "Link URL");
+    app.set_value(tree.focus, "example.com/plan");
+    app.keys(&["enter"]);
+    app.until("the stored link", |_| {
+        summary_contains(&app, r#""href":"https://example.com/plan""#).then_some(())
+    });
+    app.click(center(format_button(&app, "Link").unwrap()));
+    let tree = app.tree();
+    assert_eq!(tree.focused().value(), Some("https://example.com/plan"));
+    let remove = tree
+        .find(Role::Group, "Link")
+        .find(Role::Button, "Remove")
+        .raw();
+    app.click(center(remove.bounds().unwrap()));
+    app.until("the removed link", |_| {
+        (!summary_contains(&app, "example.com")).then_some(())
+    });
+}
+
 #[test]
 fn a_failed_participant_removal_keeps_the_person_and_shows_the_error_in_meeting_info() {
     let app = Harness::start();

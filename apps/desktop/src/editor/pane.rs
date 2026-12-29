@@ -1,4 +1,5 @@
 mod conflict;
+mod toolbar;
 
 use std::{
     cell::{Cell, RefCell},
@@ -306,6 +307,7 @@ pub struct EditorPane {
     pub(super) watch_cancel: CancellationToken,
     watch_resume: Arc<tokio::sync::Notify>,
     pub(super) link_input: Option<LinkEditor>,
+    toolbar: toolbar::FormatToolbar,
     attachment_service: Option<super::AttachmentService>,
     pub(super) attachment_epoch: u64,
     attachment_cancel: CancellationToken,
@@ -623,6 +625,7 @@ impl EditorPane {
             watch_cancel: CancellationToken::new(),
             watch_resume: Arc::default(),
             link_input: None,
+            toolbar: Default::default(),
             attachment_service: None,
             attachment_epoch: 0,
             attachment_cancel: CancellationToken::new(),
@@ -1011,6 +1014,7 @@ impl EditorPane {
             watch_cancel,
             watch_resume,
             link_input: None,
+            toolbar: Default::default(),
             attachment_service: None,
             attachment_epoch: 0,
             attachment_cancel: CancellationToken::new(),
@@ -6206,13 +6210,19 @@ impl EditorPane {
         cx.notify();
     }
 
+    fn finish_drag(&mut self, cx: &mut Context<Self>) {
+        self.drag_scroll = None;
+        if std::mem::take(&mut self.dragging) {
+            cx.notify();
+        }
+    }
+
     fn handle_drag_move(&mut self, event: &gpui::MouseMoveEvent, cx: &mut Context<Self>) {
         if !event
             .pressed_button
             .is_some_and(|button| button == MouseButton::Left)
         {
-            self.dragging = false;
-            self.drag_scroll = None;
+            self.finish_drag(cx);
             return;
         }
         if !self.dragging {
@@ -6380,7 +6390,7 @@ impl EditorPane {
         };
         if let Some(model) = &mut self.model {
             let before = model.revision;
-            let result = model.set_link(&href);
+            let result = model.set_link(&toolbar::web_address(&href));
             if result.is_ok() {
                 self.link_input = None;
                 self.focus.focus(window, cx);
@@ -6588,44 +6598,40 @@ impl Render for EditorPane {
                 .values()
                 .find_map(|layout| layout.bounds_for(position..position))
         };
-        let popup_position = |anchor: Option<gpui::Bounds<Pixels>>,
-                              width: f32,
-                              height: f32,
-                              below: bool,
-                              gap: f32| {
-            if let (Some(anchor), Some(viewport)) = (anchor, self.viewport) {
-                let left = (anchor.left() - viewport.left())
-                    .max(px(8.))
-                    .min((viewport.size.width - px(width + 8.)).max(px(8.)));
-                let under = anchor.bottom() - viewport.top() + px(gap);
-                let above = anchor.top() - viewport.top() - px(height + gap);
-                let top = if below && under + px(height) < viewport.size.height {
-                    under
-                } else if above >= px(8.) {
-                    above
+        let popup_position =
+            |anchor: Option<gpui::Bounds<Pixels>>, width: f32, height: f32, gap: f32| {
+                if let (Some(anchor), Some(viewport)) = (anchor, self.viewport) {
+                    let left = (anchor.left() - viewport.left())
+                        .max(px(8.))
+                        .min((viewport.size.width - px(width + 8.)).max(px(8.)));
+                    let under = anchor.bottom() - viewport.top() + px(gap);
+                    let above = anchor.top() - viewport.top() - px(height + gap);
+                    let top = if under + px(height) < viewport.size.height {
+                        under
+                    } else if above >= px(8.) {
+                        above
+                    } else {
+                        under
+                    };
+                    gpui::point(left, top)
                 } else {
-                    under
-                };
-                gpui::point(left, top)
-            } else {
-                gpui::point(px(12.), px(40.))
-            }
-        };
+                    gpui::point(px(12.), px(40.))
+                }
+            };
         let trigger = self
             .slash
             .as_ref()
             .map(|menu| menu.start)
             .or(self.mention.as_ref().map(|menu| menu.start));
-        let menu_position =
-            popup_position(trigger.and_then(anchor_at).or(caret), 280., 256., true, 4.);
+        let menu_position = popup_position(trigger.and_then(anchor_at).or(caret), 280., 256., 4.);
         let slash_height = self.viewport.map_or(px(256.), |viewport| {
             (viewport.size.height - menu_position.y).clamp(px(64.), px(256.))
         });
-        let toolbar_position = popup_position(caret, 186., 36., false, 8.);
         self.prune_projection();
         self.layouts.clear();
         self.a11y_layouts.borrow_mut().clear();
         self.image_bounds.clear();
+        let format_toolbar = self.format_toolbar(window, cx);
         let colors = theme(window);
         let entity = cx.entity();
         let handler = entity.clone();
@@ -7210,17 +7216,11 @@ impl Render for EditorPane {
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _, _, _| {
-                    this.dragging = false;
-                    this.drag_scroll = None;
-                }),
+                cx.listener(|this, _, _, cx| this.finish_drag(cx)),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(|this, _, _, _| {
-                    this.dragging = false;
-                    this.drag_scroll = None;
-                }),
+                cx.listener(|this, _, _, cx| this.finish_drag(cx)),
             )
             .when(!self.message.is_empty(), |container| {
                 let warning = self
@@ -7276,228 +7276,6 @@ impl Render for EditorPane {
                             .child(label),
                         self.full_width,
                     ))
-                },
-            )
-            .when(
-                {
-                    let has_selection = self
-                        .model
-                        .as_ref()
-                        .is_some_and(|model| !model.selection.is_empty() && !model.composing());
-                    has_selection
-                        && (!self.read_only
-                            || (self.can_comment
-                                && self.capture_selection_comment_anchor().is_some()))
-                },
-                |view| {
-                    let active = |kind: &str| {
-                        self.model
-                            .as_ref()
-                            .is_some_and(|model| model.mark_active(kind))
-                    };
-                    let can_comment_selection =
-                        self.can_comment && self.capture_selection_comment_anchor().is_some();
-                    let read_only =
-                        self.read_only || crate::ui::a11y::is_window_input_blocked(window, cx);
-                    let supports_underline = self.supports_mark("underline");
-                    view.child(gpui::deferred(
-                        div()
-                            .id("format-toolbar")
-                            .a11y_group(gpui::Role::Toolbar, "Format selection")
-                            .absolute()
-                            .left(toolbar_position.x)
-                            .top(toolbar_position.y)
-                            .flex()
-                            .items_center()
-                            .gap(px(2.))
-                            .p_1()
-                            .rounded(crate::ui::theme::radius::FULL)
-                            .border_1()
-                            .border_color(colors.border)
-                            .bg(colors.popover)
-                            .shadow_lg()
-                            .when(!read_only, |bar| {
-                                bar.children(
-                                    [
-                                        ("bold", "editor/TextBoldIcon.svg", "Bold"),
-                                        ("italic", "editor/TextItalicIcon.svg", "Italic"),
-                                        ("underline", "editor/TextUnderlineIcon.svg", "Underline"),
-                                        (
-                                            "strike",
-                                            "editor/TextStrikethroughIcon.svg",
-                                            "Strikethrough",
-                                        ),
-                                        ("code", "editor/CodeIcon.svg", "Code"),
-                                        ("highlight", "editor/HighlighterIcon.svg", "Highlight"),
-                                    ]
-                                    .into_iter()
-                                    .filter(move |(kind, _, _)| {
-                                        supports_underline || *kind != "underline"
-                                    })
-                                    .map(
-                                        |(kind, icon, label)| {
-                                            let on = active(kind);
-                                            div()
-                                                .id(kind)
-                                                .a11y_button(label)
-                                                .aria_toggled(crate::ui::a11y::toggled(on))
-                                                .a11y_press(cx, move |this, _, cx| {
-                                                    if let Some(model) = &mut this.model {
-                                                        let before = model.revision;
-                                                        let result = model.toggle_mark(kind);
-                                                        this.edited(before, result, cx);
-                                                    }
-                                                })
-                                                .group(kind)
-                                                .size(px(28.))
-                                                .rounded(crate::ui::theme::radius::FULL)
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .cursor_pointer()
-                                                .when_else(
-                                                    on,
-                                                    |view| view.bg(colors.primary),
-                                                    |view| {
-                                                        view.hover(|style| style.bg(colors.accent))
-                                                    },
-                                                )
-                                                .on_mouse_down(
-                                                    MouseButton::Left,
-                                                    cx.listener(move |this, _, _, cx| {
-                                                        if let Some(model) = &mut this.model {
-                                                            let before = model.revision;
-                                                            let result = model.toggle_mark(kind);
-                                                            this.edited(before, result, cx);
-                                                        }
-                                                        cx.stop_propagation();
-                                                    }),
-                                                )
-                                                .child(
-                                                    gpui::svg()
-                                                        .path(icon)
-                                                        .size(px(16.))
-                                                        .text_color(if on {
-                                                            colors.primary_foreground
-                                                        } else {
-                                                            colors.muted_foreground
-                                                        })
-                                                        .when(!on, |svg| {
-                                                            svg.group_hover(kind, |style| {
-                                                                style.text_color(
-                                                                    colors.accent_foreground,
-                                                                )
-                                                            })
-                                                        }),
-                                                )
-                                        },
-                                    ),
-                                )
-                            })
-                            .when(can_comment_selection && !read_only, |bar| {
-                                bar.child(div().mx_1().w(px(1.)).h(px(18.)).bg(colors.border))
-                            })
-                            .when(can_comment_selection, |bar| {
-                                bar.child(
-                                    div()
-                                        .id("comment-selection")
-                                        .a11y_button("Comment")
-                                        .a11y_press(cx, |this, _, cx| {
-                                            this.request_comment_on_selection(cx);
-                                        })
-                                        .h(px(28.))
-                                        .px(px(10.))
-                                        .rounded(crate::ui::theme::radius::FULL)
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(4.))
-                                        .cursor_pointer()
-                                        .text_xs()
-                                        .text_color(colors.popover_foreground)
-                                        .hover(|style| style.bg(colors.accent))
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            cx.listener(|this, _, _, cx| {
-                                                this.request_comment_on_selection(cx);
-                                                cx.stop_propagation();
-                                            }),
-                                        )
-                                        .child(
-                                            gpui::svg()
-                                                .path("editor/QuotesIcon.svg")
-                                                .size(px(14.))
-                                                .text_color(colors.muted_foreground),
-                                        )
-                                        .child("Comment"),
-                                )
-                            }),
-                    ))
-                },
-            )
-            .when_some(
-                self.link_input.as_ref().map(|editor| editor.input.clone()),
-                |view, input| {
-                    view.child(
-                        div()
-                            .id("link-editor")
-                            .a11y_group(gpui::Role::Group, "Link")
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .p_2()
-                            .rounded(crate::ui::theme::radius::LG)
-                            .border_1()
-                            .border_color(colors.border)
-                            .bg(colors.popover)
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .on_key_down(cx.listener(
-                                |this, event: &gpui::KeyDownEvent, window, cx| {
-                                    if event.keystroke.key == "escape" {
-                                        this.close_link_editor(window, cx);
-                                        cx.stop_propagation();
-                                    }
-                                },
-                            ))
-                            .child(div().flex_1().min_w_0().child(input))
-                            .child(
-                                div()
-                                    .id("save-link")
-                                    .a11y_button("Apply")
-                                    .a11y_press(cx, |this, window, cx| this.commit_link(window, cx))
-                                    .px_3()
-                                    .py_1()
-                                    .rounded(crate::ui::theme::radius::FULL)
-                                    .text_sm()
-                                    .cursor_pointer()
-                                    .child("Apply")
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(|this, _, window, cx| {
-                                            this.commit_link(window, cx);
-                                            cx.stop_propagation();
-                                        }),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .id("remove-link")
-                                    .a11y_button("Remove")
-                                    .a11y_press(cx, |this, window, cx| this.remove_link(window, cx))
-                                    .px_3()
-                                    .py_1()
-                                    .rounded(crate::ui::theme::radius::FULL)
-                                    .text_sm()
-                                    .cursor_pointer()
-                                    .child("Remove")
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(|this, _, window, cx| {
-                                            this.remove_link(window, cx);
-                                            cx.stop_propagation();
-                                        }),
-                                    ),
-                            ),
-                    )
                 },
             )
             .when(self.shows_retry_save(), |container| {
@@ -7608,9 +7386,8 @@ impl Render for EditorPane {
                                         window.on_mouse_event(
                                             move |_: &gpui::MouseUpEvent, phase, _, cx| {
                                                 if phase == DispatchPhase::Bubble {
-                                                    drag_up.update(cx, |this, _| {
-                                                        this.dragging = false;
-                                                        this.drag_scroll = None;
+                                                    drag_up.update(cx, |this, cx| {
+                                                        this.finish_drag(cx)
                                                     });
                                                 }
                                             },
@@ -7621,7 +7398,8 @@ impl Render for EditorPane {
                         )
                         .absolute()
                         .inset_0(),
-                    ),
+                    )
+                    .children(format_toolbar),
             )
             .children(menu.map(gpui::deferred))
             .children(mentions.map(gpui::deferred))

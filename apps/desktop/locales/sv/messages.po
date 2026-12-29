@@ -11169,3 +11169,7 @@ msgstr "Röst delar bara OpenRouter-nyckeln från Intelligens med openrouter.ai,
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Din IT-administratör har stängt av Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Länk"

@@ -11480,3 +11480,7 @@ msgstr "A Beszéd csak a következőkkel osztja meg az MI-modellek OpenRouter-ku
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Az informatikai rendszergazda kikapcsolta a Google Antigravity szolgáltatást."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Hivatkozás"

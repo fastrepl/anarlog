@@ -11713,3 +11713,7 @@ msgstr "Zëri e përdor çelësin OpenRouter të Inteligjencës vetëm me openro
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Administratori yt i IT-së e ka çaktivizuar Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Lidhje"

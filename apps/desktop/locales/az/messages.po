@@ -11474,3 +11474,7 @@ msgstr "“Nitq” bölməsi “İntellekt”dəki OpenRouter açarından yalnı
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "İT administratorunuz Google Antigravity-ni söndürüb."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Keçid"

@@ -11713,3 +11713,7 @@ msgstr "Дуу хоолой нь Хиймэл оюун хэсгийн OpenRouter
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "IT админ тань Google Antigravity-г унтраасан."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Холбоос"

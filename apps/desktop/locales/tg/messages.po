@@ -11474,3 +11474,7 @@ msgstr "Овоз калиди OpenRouter-и Интеллектро танҳо б
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Маъмури IT-и шумо Google Antigravity-ро хомӯш кардааст."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Пайванд"

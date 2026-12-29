@@ -11765,3 +11765,7 @@ msgstr "Voix ne partage la clé OpenRouter d'Intelligence qu'avec openrouter.ai,
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Votre administrateur informatique a désactivé Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Lien"

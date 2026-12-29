@@ -11472,3 +11472,7 @@ msgstr "Rozpoznávanie reči zdieľa kľúč OpenRouter z Jazykových modelov le
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Správca IT vypol Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Odkaz"

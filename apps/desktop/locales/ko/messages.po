@@ -11540,3 +11540,7 @@ msgstr "음성은 AI 설정의 OpenRouter 키를 openrouter.ai, eu.openrouter.ai
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "IT 관리자가 Google Antigravity를 사용 중지했어요."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "링크"

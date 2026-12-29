@@ -12640,3 +12640,7 @@ msgstr "Das Ergebnis überschreitet 16 MiB"
 #: src/application/startup.rs
 msgid "Email {name}"
 msgstr "E-Mail an {name}"
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Link"

@@ -11474,3 +11474,7 @@ msgstr "Stem deel die OpenRouter-sleutel van Intelligensie slegs met openrouter.
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Jou IT-administrateur het Google Antigravity afgeskakel."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Skakel"

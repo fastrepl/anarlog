@@ -11594,3 +11594,7 @@ msgstr "Ní chomhroinneann Guth an eochair OpenRouter ó Intleacht ach le openro
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Mhúch do riarthóir TF Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Nasc"

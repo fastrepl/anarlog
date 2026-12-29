@@ -11705,3 +11705,7 @@ msgstr "Rødd deilir bara OpenRouter-lykilin úr Vitlíki við openrouter.ai, eu
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "KT-umsitarin hjá tær hevur sligið Google Antigravity frá."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Leinkja"

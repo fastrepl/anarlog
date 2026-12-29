@@ -11705,3 +11705,7 @@ msgstr "Votz parteja la clau OpenRouter d'Intelligéncia sonque amb openrouter.a
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Vòstre administrator informatic a desactivat Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Ligam"

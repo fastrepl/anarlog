@@ -8189,3 +8189,11 @@ msgstr "open this note"
 #: src/application/lock.rs
 msgid "show this note's folder"
 msgstr "show this note's folder"
+
+#: src/editor/pane/toolbar.rs
+msgid "Code"
+msgstr "Code"
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Link"

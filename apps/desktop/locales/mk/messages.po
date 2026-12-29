@@ -11482,3 +11482,7 @@ msgstr "„Глас“ го споделува клучот за OpenRouter од
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Вашиот ИТ-администратор го исклучи Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Врска"

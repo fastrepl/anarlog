@@ -11480,3 +11480,7 @@ msgstr "„Balsas“ naudoja skilties „Intelektas“ „OpenRouter“ raktą t
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Jūsų IT administratorius išjungė „Google Antigravity“."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Nuoroda"

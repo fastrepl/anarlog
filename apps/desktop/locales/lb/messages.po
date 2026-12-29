@@ -11315,3 +11315,7 @@ msgstr "D'Stëmm benotzt den OpenRouter-Schlëssel vun der Intelligenz nëmme ma
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Ären IT-Administrateur huet Google Antigravity ausgeschalt."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Link"

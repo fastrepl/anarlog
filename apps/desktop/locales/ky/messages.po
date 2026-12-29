@@ -11482,3 +11482,7 @@ msgstr "«Үн» бөлүмү «Интеллект» бөлүмүнүн OpenRout
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "IT администраторуңуз Google Antigravity агентин өчүргөн."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Шилтеме"

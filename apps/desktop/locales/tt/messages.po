@@ -11679,3 +11679,7 @@ msgstr "Тавыш бүлеге Интеллектның OpenRouter ачкычы
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "IT-администраторыгыз Google Antigravity агентын сүндергән."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Сылтама"
