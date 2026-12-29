@@ -377,23 +377,33 @@ fn keeps_text(text: &str, stored: &str) -> bool {
     text.trim().is_empty() || text == stored
 }
 
+fn place_section<'a>(
+    section: &'a Section,
+    stored: &[Section],
+    placed: &mut [Option<&'a Section>],
+    tried: &mut [bool],
+) -> bool {
+    for (index, candidate) in stored.iter().enumerate() {
+        if tried[index]
+            || !keeps_text(&section.title, &candidate.title)
+            || !keeps_text(&section.description, &candidate.description)
+        {
+            continue;
+        }
+        tried[index] = true;
+        if placed[index].is_none_or(|other| place_section(other, stored, placed, tried)) {
+            placed[index] = Some(section);
+            return true;
+        }
+    }
+    false
+}
+
 fn sections_add_text(sections: &[Section], stored: &[Section]) -> bool {
-    let mut stored: Vec<_> = stored.iter().collect();
-    let mut take = |matches: &dyn Fn(&Section) -> bool| {
-        let found = stored.iter().position(|stored| matches(stored));
-        found.map(|index| stored.swap_remove(index)).is_some()
-    };
-    let changed: Vec<_> = sections
-        .iter()
-        .filter(|section| !take(&|stored| stored == *section))
-        .collect();
-    changed.into_iter().any(|section| {
+    let mut placed = vec![None; stored.len()];
+    sections.iter().any(|section| {
         let blank = section.title.trim().is_empty() && section.description.trim().is_empty();
-        !blank
-            && !take(&|stored| {
-                keeps_text(&section.title, &stored.title)
-                    && keeps_text(&section.description, &stored.description)
-            })
+        !blank && !place_section(section, stored, &mut placed, &mut vec![false; stored.len()])
     })
 }
 
@@ -677,6 +687,26 @@ mod tests {
         ] {
             assert_eq!(
                 sections_add_text(&sections(changed), &stored),
+                adds_text,
+                "{changed:?}"
+            );
+        }
+
+        let repeated = sections(&[("Actions", "Who does it"), ("Actions", "When it is due")]);
+        for (changed, adds_text) in [
+            (&[("", "Who does it"), ("Actions", "")][..], false),
+            (&[("Actions", ""), ("", "Who does it")], false),
+            (
+                &[("Actions", ""), ("", "Who does it"), ("Actions", "")],
+                true,
+            ),
+            (
+                &[("Actions", ""), ("Actions", ""), ("", "Who does it")],
+                true,
+            ),
+        ] {
+            assert_eq!(
+                sections_add_text(&sections(changed), &repeated),
                 adds_text,
                 "{changed:?}"
             );
