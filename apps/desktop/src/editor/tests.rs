@@ -853,6 +853,30 @@ fn removing_an_added_title_keeps_the_edit_cursor_composition_and_undo() {
     retyped.redo().unwrap();
     assert_eq!(retyped.document.root.value(), shown);
     assert_eq!(retyped.remove_added_title("New"), None);
+
+    let rule = json!({"type":"doc","content":[{"type":"horizontalRule"}]});
+    let rule = Document::parse_titled(rule.to_string().into(), Some("Old")).unwrap();
+    let mut emptied = EditorModel::new(rule);
+    let remove_rule = |editor: &mut EditorModel| {
+        let rule = editor.document.root.children.get(1).unwrap().id;
+        editor.remove_block_atom(5, rule).unwrap();
+    };
+    remove_rule(&mut emptied);
+    emptied
+        .insert_block_atom_at_boundary(5, "horizontalRule", Default::default())
+        .unwrap();
+    remove_rule(&mut emptied);
+    emptied.select(Selection::caret(6));
+    emptied.replace(6..6, "New").unwrap();
+    emptied.set_block("heading", Some(1)).unwrap();
+    assert_eq!(emptied.remove_added_title("New"), Some(5));
+    for _ in 0..4 {
+        emptied.undo().unwrap();
+    }
+    assert_eq!(
+        emptied.document.root.value(),
+        json!({"type":"doc","content":[{"type":"paragraph","content":[]}]})
+    );
 }
 
 #[test]

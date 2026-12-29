@@ -2074,7 +2074,12 @@ impl EditorModel {
                 .get(0)
                 .is_some_and(|block| Arc::ptr_eq(block, &added))
             {
-                checkpoint.root = checkpoint.root.with_children(children.split(1).1);
+                let children = if children.len() == 1 {
+                    Sequence::one(Node::fresh("paragraph", Sequence::default()))
+                } else {
+                    children.split(1).1
+                };
+                checkpoint.root = checkpoint.root.with_children(children);
                 document.root = checkpoint.root.clone();
                 let first = document.first_caret();
                 checkpoint.selection = Selection {

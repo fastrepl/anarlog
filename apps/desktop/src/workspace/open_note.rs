@@ -1763,6 +1763,12 @@ impl NoteView {
     fn reopen_retitled_summaries(&mut self, cx: &mut Context<Self>) {
         let title = self.title.read(cx).buffer.text.trim().to_owned();
         self.summary_editors.retain(|_, summary| {
+            if summary
+                .editor
+                .update(cx, |editor, cx| editor.follow_title(&title, cx))
+            {
+                summary.heading = Some(title.clone());
+            }
             summary.heading.as_deref() == Some(title.as_str()) || summary.editor.read(cx).is_dirty()
         });
     }
@@ -2851,14 +2857,6 @@ impl NoteView {
                         if input != *stored {
                             this.title
                                 .update(cx, |title, cx| title.set_text(stored.to_string(), cx));
-                        }
-                        for summary in this.summary_editors.values_mut() {
-                            if summary
-                                .editor
-                                .update(cx, |editor, cx| editor.follow_title(&stored, cx))
-                            {
-                                summary.heading = Some(stored.trim().to_owned());
-                            }
                         }
                         this.reopen_retitled_summaries(cx);
                     }
@@ -8662,6 +8660,74 @@ mod tests {
                 .read_with(cx, |editor, _| editor.document_body())
                 .unwrap()
         ));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn an_added_title_goes_when_the_title_field_is_left_and_comments_stay_in_place(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::editor::comment_anchors::ResolvedCommentAnchor;
+
+        let (fixture, cx) = summary_fixture(cx, "Old", &["clean", "edited"]);
+        let (note, runtime) = (fixture.note.clone(), fixture.runtime.clone());
+        let shown = |id: &'static str, cx: &mut gpui::VisualTestContext| {
+            summary_editor(&note, id, cx)
+                .read_with(cx, |editor, _| editor.document_body())
+                .unwrap_or_default()
+        };
+        for id in ["clean", "edited"] {
+            note.update(cx, |note, cx| {
+                note.select_tab(NoteTab::Summary(id.into()), cx)
+            });
+            settle(cx, |cx| shown(id, cx).contains("Body"));
+            execute(
+                &runtime,
+                "UPDATE session_documents
+                 SET body = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                 WHERE id = ?",
+                vec![json!(summary_body("New", "Body")), json!(id)],
+            );
+            settle(cx, |cx| {
+                shown(id, cx).contains("Old") && shown(id, cx).contains("New")
+            });
+        }
+        let clean = summary_editor(&note, "clean", cx);
+        let anchor = |from, to| ResolvedCommentAnchor {
+            comment_id: "comment".into(),
+            from,
+            to,
+        };
+        clean.update(cx, |editor, cx| {
+            editor.set_comment_anchors(vec![anchor(11, 15)], cx)
+        });
+        let edited = summary_editor(&note, "edited", cx);
+        execute(
+            &runtime,
+            "CREATE TRIGGER refuse_save BEFORE UPDATE OF body ON session_documents
+             BEGIN SELECT RAISE(ABORT, 'busy'); END",
+            vec![],
+        );
+        edited.update(cx, |editor, cx| editor.append_for_test(" edited", cx));
+        note.update(cx, |note, cx| note.edit_title_draft("Local".into(), cx));
+        retitle_elsewhere(&runtime, "Old", "New");
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.newer_session.is_some())
+        });
+        note.update(cx, |note, cx| note.restore_title(cx));
+        assert!(!shown("edited", cx).contains("Old"));
+        assert!(!shown("clean", cx).contains("Old"));
+        assert_eq!(summary_editor(&note, "clean", cx), clean);
+        clean.read_with(cx, |editor, _| {
+            assert_eq!(editor.comment_anchors(), [anchor(6, 10)])
+        });
+        execute(&runtime, "DROP TRIGGER refuse_save", vec![]);
+        edited.update(cx, |editor, cx| editor.append_for_test("!", cx));
+        settle(cx, |cx| {
+            stored_body(&runtime, "edited").contains("edited!")
+                && !edited.read_with(cx, |editor, _| editor.is_dirty())
+        });
+        assert!(!stored_body(&runtime, "edited").contains("Old"));
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 

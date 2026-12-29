@@ -2443,6 +2443,7 @@ impl EditorPane {
             self.slash.as_mut().map(|menu| &mut menu.start),
             self.slash_dismissed.as_mut(),
             self.mention.as_mut().map(|menu| &mut menu.start),
+            self.selected_image.as_mut().map(|(start, _)| start),
         ];
         for start in menus.into_iter().flatten() {
             *start = start.saturating_sub(removed);
@@ -2453,6 +2454,12 @@ impl EditorPane {
         self.install_displayed_model_clean(model, cx);
         if dirty {
             self.apply_edit(before, Ok(()), cx);
+        } else if let Some(mapping) = self
+            .model
+            .as_ref()
+            .and_then(|model| model.last_mapping.as_ref())
+        {
+            self.comment_anchors = remap_anchors_through_mapping(&self.comment_anchors, mapping);
         }
         true
     }
