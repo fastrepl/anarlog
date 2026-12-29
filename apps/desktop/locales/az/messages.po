@@ -3573,6 +3573,14 @@ msgstr "Nişan tapılmadı"
 msgid "No imports yet."
 msgstr "Hələ idxal yoxdur."
 
+#: src/product/local/imports_view.rs
+msgid "{file} is too large to open as a note, so it wasn't imported. Split it into smaller files, then import again."
+msgstr "{file} faylı qeyd kimi açmaq üçün çox böyükdür, ona görə idxal edilmədi. Onu daha kiçik fayllara bölün, sonra yenidən idxal edin."
+
+#: src/i18n.rs
+msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
+msgstr "{file} faylı qeyd kimi açmaq üçün çox böyükdür, ona görə heç nə idxal edilmədi. Onu daha kiçik fayllara bölün, sonra yenidən idxal edin."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Uyğun kontakt tapılmadı: {providers}."

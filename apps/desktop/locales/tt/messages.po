@@ -3537,6 +3537,14 @@ msgstr "Иконкалар табылмады"
 msgid "No imports yet."
 msgstr "Әлегә импортлар юк."
 
+#: src/product/local/imports_view.rs
+msgid "{file} is too large to open as a note, so it wasn't imported. Split it into smaller files, then import again."
+msgstr "{file} файлы язма итеп ачу өчен артык зур, шуңа күрә ул импортланмады. Аны кечерәк файлларга бүлегез, аннары кабат импортлагыз."
+
+#: src/i18n.rs
+msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
+msgstr "{file} файлы язма итеп ачу өчен артык зур, шуңа күрә бернәрсә дә импортланмады. Аны кечерәк файлларга бүлегез, аннары кабат импортлагыз."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "{providers} эчендә туры килгән контакт табылмады."

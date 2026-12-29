@@ -3581,6 +3581,14 @@ msgstr "Belgilar topilmadi"
 msgid "No imports yet."
 msgstr "Hali importlar yo'q."
 
+#: src/product/local/imports_view.rs
+msgid "{file} is too large to open as a note, so it wasn't imported. Split it into smaller files, then import again."
+msgstr "{file} fayli qayd sifatida ochish uchun juda katta, shuning uchun u import qilinmadi. Uni kichikroq fayllarga bo'ling, keyin qayta import qiling."
+
+#: src/i18n.rs
+msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
+msgstr "{file} fayli qayd sifatida ochish uchun juda katta, shuning uchun hech narsa import qilinmadi. Uni kichikroq fayllarga bo'ling, keyin qayta import qiling."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "{providers}'da mos kontakt topilmadi."

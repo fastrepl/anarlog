@@ -3545,6 +3545,14 @@ msgstr "Nyşanjyk tapylmady"
 msgid "No imports yet."
 msgstr "Entek import ýok."
 
+#: src/product/local/imports_view.rs
+msgid "{file} is too large to open as a note, so it wasn't imported. Split it into smaller files, then import again."
+msgstr "{file} faýly bellik hökmünde açmak üçin gaty uly, şonuň üçin ol import edilmedi. Ony kiçiräk faýllara bölüň, soňra täzeden import ediň."
+
+#: src/i18n.rs
+msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
+msgstr "{file} faýly bellik hökmünde açmak üçin gaty uly, şonuň üçin hiç zat import edilmedi. Ony kiçiräk faýllara bölüň, soňra täzeden import ediň."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "{providers} içinde gabat gelýän kontakt tapylmady."

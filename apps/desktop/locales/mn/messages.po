@@ -3581,6 +3581,14 @@ msgstr "Дүрс олдсонгүй"
 msgid "No imports yet."
 msgstr "Импорт хараахан алга."
 
+#: src/product/local/imports_view.rs
+msgid "{file} is too large to open as a note, so it wasn't imported. Split it into smaller files, then import again."
+msgstr "{file} файл тэмдэглэл болгон нээхэд хэт том тул импортлогдсонгүй. Жижиг файлуудад хувааж, дахин импортлоно уу."
+
+#: src/i18n.rs
+msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
+msgstr "{file} файл тэмдэглэл болгон нээхэд хэт том тул юу ч импортлогдсонгүй. Жижиг файлуудад хувааж, дахин импортлоно уу."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "{providers} дээр тохирох харилцагч олдсонгүй."
