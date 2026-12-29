@@ -1222,7 +1222,7 @@ async fn file_event_note(
     let filed = session.is_some();
     let folder = if create && !filed {
         let path = anlg_fs_sync_core::normalize_folder_path(&folder).map_err(failure)?;
-        if path.split('/').all(|segment| segment.trim().is_empty()) {
+        if path.split('/').next().unwrap_or("").trim().is_empty() {
             return Err(failure("A folder name is required"));
         }
         path.into()
@@ -4203,29 +4203,48 @@ pub(in crate::workspace) mod tests {
         let sql =
             |sql: &str| block_on(runtime.read_rows(sql.into(), vec![]).unwrap().receive()).unwrap();
         sql("INSERT INTO events(id,title,started_at,ended_at) VALUES
-             ('event','Planning','2026-01-02T10:00:00Z','2026-01-02T11:00:00Z')");
-        let file = |folder: &'static str| {
+             ('legacy','Planning','2026-01-02T10:00:00Z','2026-01-02T11:00:00Z'),
+             ('child','Review','2026-01-03T10:00:00Z','2026-01-03T11:00:00Z')");
+        let file = |event: &'static str, folder: &'static str| {
             block_on(file_event_note(
                 &runtime,
                 None,
-                "event".into(),
+                event.into(),
                 None,
                 folder.into(),
                 true,
             ))
         };
-        for blank in ["", "  ", "\u{3000}", "  /", " / ", " \\ "] {
-            assert!(file(blank).is_err(), "{blank:?}");
+        for blank in [
+            "",
+            "  ",
+            "\u{3000}",
+            "  /",
+            " / ",
+            " \\ ",
+            " /Clients",
+            " \\Clients",
+            "\u{3000}/Clients",
+        ] {
+            assert!(file("legacy", blank).is_err(), "{blank:?}");
             assert!(sql("SELECT path FROM folders UNION ALL SELECT id FROM sessions").is_empty());
             assert!(!directory.path().join("vault/sessions").exists());
         }
 
-        file("Legacy ").unwrap();
+        file("legacy", "Legacy ").unwrap();
+        file("child", "Clients/ ").unwrap();
         assert_eq!(
-            sql("SELECT folder_path FROM sessions")[0]["folder_path"],
-            "Legacy "
+            sql(
+                "SELECT group_concat(folder_path, '|') AS paths FROM (SELECT folder_path FROM sessions ORDER BY folder_path)"
+            )[0]["paths"],
+            "Clients/ |Legacy "
         );
-        assert_eq!(sql("SELECT path FROM folders")[0]["path"], "Legacy ");
+        assert_eq!(
+            sql(
+                "SELECT group_concat(path, '|') AS paths FROM (SELECT path FROM folders ORDER BY path)"
+            )[0]["paths"],
+            "Clients|Clients/ |Legacy "
+        );
         block_on(runtime.shutdown()).unwrap();
     }
 
