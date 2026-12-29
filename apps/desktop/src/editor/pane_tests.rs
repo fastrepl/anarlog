@@ -188,6 +188,43 @@ fn replace_moves_to_the_next_match_and_replace_all_is_one_undo(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn undo_takes_back_a_run_of_typing_and_stops_at_a_pause(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("replace")]);
+    let editor = fixture.editor.clone();
+    editor.update_in(cx, |editor, window, cx| editor.focus.focus(window, cx));
+    cx.simulate_keystrokes("secondary-a");
+    cx.simulate_input("alpha beta");
+    cx.executor().advance_clock(Duration::from_millis(500));
+    cx.simulate_input(" gamma");
+    assert_eq!(texts(&editor, cx), ["alpha beta gamma"]);
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(texts(&editor, cx), ["alpha beta"]);
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(texts(&editor, cx), ["replace"]);
+    cx.simulate_keystrokes("secondary-shift-z secondary-shift-z");
+    assert_eq!(texts(&editor, cx), ["alpha beta gamma"]);
+}
+
+#[gpui::test]
+fn undoing_typed_text_leaves_a_dictated_character_beside_it(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![]);
+    let editor = fixture.editor.clone();
+    editor.update_in(cx, |editor, window, cx| editor.focus.focus(window, cx));
+    frame(cx);
+    let focus = editor.read_with(cx, |editor, _| editor.focus.clone());
+    cx.simulate_input("ab");
+    assert!(cx.update(|window, cx| {
+        crate::ui::input::TypeDictation::send(Some("네".into()), &focus, window, cx)
+    }));
+    cx.simulate_input("cd");
+    assert_eq!(texts(&editor, cx), ["ab네cd"]);
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(texts(&editor, cx), ["ab네"]);
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(texts(&editor, cx), ["ab"]);
+}
+
+#[gpui::test]
 fn a_dragged_timeline_note_drops_into_the_note_as_a_session_mention(cx: &mut TestAppContext) {
     let (fixture, cx) = fixture(cx, vec![paragraph("Agenda")]);
     let editor = fixture.editor.clone();
@@ -5597,6 +5634,39 @@ fn a_note_too_large_to_follow_says_its_updates_stopped(cx: &mut TestAppContext) 
         editor.read_with(cx, |editor, _| !editor.message.is_empty())
     });
     assert_eq!(texts(&editor, cx), ["First"]);
+}
+
+#[gpui::test]
+fn text_that_never_loads_keeps_its_stored_values_out_of_the_log(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![]);
+    let log = fixture.directory.path().join("app.log");
+    let _subscriber = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::DEBUG)
+            .with_writer(Arc::new(std::fs::File::create(&log).unwrap()))
+            .finish(),
+    );
+    let mut document = fixture
+        .editor
+        .read_with(cx, |editor, _| editor.init.document.clone());
+    document.body_format = "synthetic stored value".into();
+    let context = LaneContext {
+        runtime: fixture._runtime.clone(),
+    };
+    let editor = cx.update(|window, cx| {
+        let init = EditorInit {
+            session_id: document.session_id.clone(),
+            document,
+            return_focus: cx.focus_handle(),
+        };
+        cx.new(|cx| EditorPane::new(context, init, window, cx))
+    });
+    settle(cx, |cx| {
+        editor.read_with(cx, |editor, _| editor.load_failed())
+    });
+    let log = std::fs::read_to_string(log).unwrap();
+    assert!(log.contains("note text could not be loaded"), "{log}");
+    assert!(!log.contains("synthetic stored value"), "{log}");
 }
 
 #[cfg(target_os = "linux")]

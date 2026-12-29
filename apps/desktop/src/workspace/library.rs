@@ -2333,6 +2333,82 @@ mod tests {
     }
 
     #[gpui::test]
+    fn an_unreadable_event_title_does_not_empty_or_freeze_upcoming(cx: &mut gpui::TestAppContext) {
+        use futures::executor::block_on;
+        use gpui::Entity;
+
+        use crate::{
+            test_support::wait_until,
+            workspace::{WorkspaceView, calendar::open_event, shell::tests::shortcut_workspace},
+        };
+
+        let sql = |runtime: &desktop_runtime::RuntimeHandle, sql: &str| {
+            block_on(runtime.read_rows(sql.into(), vec![]).unwrap().receive()).unwrap()
+        };
+        let shows = |workspace: &Entity<WorkspaceView>,
+                     expected: &[&str],
+                     cx: &mut gpui::VisualTestContext| {
+            wait_until(cx.executor(), "the upcoming titles", || {
+                workspace.read_with(cx, |workspace, cx| {
+                    let library = workspace.library.read(cx);
+                    let days = library.timeline.upcoming.iter().flatten();
+                    days.flat_map(|day| &day.items)
+                        .map(|&item| match library.timeline.items[item].source {
+                            Source::Event(index) => &*library.events.events[index].title,
+                            Source::Session(_) => "a note",
+                        })
+                        .eq(expected.iter().copied())
+                })
+            })
+        };
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, _, window) = shortcut_workspace(cx, directory.path());
+        sql(
+            &runtime,
+            "INSERT INTO events(id,title,meeting_link,started_at,ended_at)
+             SELECT value,value,'https://meet.example/'||value,
+                 strftime('%Y-%m-%dT%H:%M:%SZ','now','+'||(key+1)||' hours'),
+                 strftime('%Y-%m-%dT%H:%M:%SZ','now','+'||(key+2)||' hours')
+             FROM json_each('[\"Standup\",\"Planning\",\"Review\"]')",
+        );
+        shows(&workspace, &["Standup", "Planning", "Review"], window);
+        sql(
+            &runtime,
+            "UPDATE events SET title=CAST(CAST(title AS BLOB) || x'20ff' AS TEXT) WHERE id='Planning'",
+        );
+        shows(
+            &workspace,
+            &["Standup", "Planning \u{fffd}", "Review"],
+            window,
+        );
+        sql(
+            &runtime,
+            "UPDATE events SET title='Standup 회의' WHERE id='Standup'",
+        );
+        sql(&runtime, "DELETE FROM events WHERE id='Review'");
+        shows(&workspace, &["Standup 회의", "Planning \u{fffd}"], window);
+        block_on(runtime.shutdown()).unwrap();
+
+        let (runtime, workspace, _, window) = shortcut_workspace(cx, directory.path());
+        shows(&workspace, &["Standup 회의", "Planning \u{fffd}"], window);
+        sql(
+            &runtime,
+            "UPDATE events SET title='Daily' WHERE id='Standup'",
+        );
+        shows(&workspace, &["Daily", "Planning \u{fffd}"], window);
+        let opened = open_event(&runtime, "Planning".into(), None).unwrap();
+        assert!(block_on(opened.receive()).is_err());
+        let stored = sql(
+            &runtime,
+            "SELECT hex(title) AS title, (SELECT count(*) FROM sessions) AS notes
+             FROM events WHERE id='Planning'",
+        );
+        assert_eq!(stored[0]["title"], "506C616E6E696E6720FF");
+        assert_eq!(stored[0]["notes"], 0);
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
     fn keyboard_walks_upcoming_notes_before_past_notes(cx: &mut gpui::TestAppContext) {
         cx.update(crate::ui::theme::UiFonts::init);
         cx.update(|cx| cx.set_global(crate::i18n::LocaleState::default()));
