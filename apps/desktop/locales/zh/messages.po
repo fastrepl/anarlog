@@ -8889,6 +8889,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "你输入的内容尚未保存。请在关闭 Anarlog 前将其复制。"
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "嵌套层级会过多，因此未做任何更改。请减少层级，然后重试。"
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "你输入的内容尚未保存。请先复制并粘贴到其他地方，再关闭 Anarlog。"
 
@@ -11801,6 +11805,14 @@ msgstr "请粘贴授权码以继续。"
 #: src/workspace/pins.rs:51
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "已固定的标签页超出 64 KiB 限制。"
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "无法加载固定的标签页。已保存的列表无法读取，因此保持原样。"
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "无法加载固定的标签页。请重启 Anarlog 后重试。"
 
 #: src/workspace/pins.rs:25
 msgid "Pinned tabs exceed the read limit; stored data retained."

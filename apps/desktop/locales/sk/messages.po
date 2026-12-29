@@ -7515,6 +7515,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "To, čo ste napísali, ešte nie je uložené. Skôr než Anarlog zatvoríte, skopírujte si to."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Nič sa nezmenilo, pretože vnorenie by bolo príliš hlboké. Použite menej úrovní a skúste to znova."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "To, čo ste napísali, ešte nie je uložené. Skôr než Anarlog zatvoríte, skopírujte si to a vložte inam."
 
@@ -9362,6 +9366,14 @@ msgstr "Pripnuté karty sa ešte ukladajú. Aplikáciu ukončite až po dokonče
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Pripnuté karty prekračujú limit 64 KiB."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Vaše pripnuté karty sa nepodarilo načítať. Uložený zoznam sa nedá prečítať, preto zostal nezmenený."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Vaše pripnuté karty sa nepodarilo načítať. Reštartujte Anarlog a skúste to znova."
 
 #: src/application.rs
 #: src/workspace/pins.rs

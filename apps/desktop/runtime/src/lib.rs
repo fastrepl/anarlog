@@ -2,6 +2,7 @@
 
 mod abandon;
 pub mod deeplink;
+mod drafts;
 mod library;
 mod metrics;
 mod queue;
@@ -34,6 +35,7 @@ pub use anlg_search_core::{
     CreatedAtFilter, HighlightRange, SearchDocument, SearchFilters, SearchHit, SearchOptions,
     SearchRequest, SearchResult, Snippet, escape_literal_query,
 };
+pub use drafts::DraftSource;
 pub use library::has_note_body_content;
 pub use metrics::RuntimeMetrics;
 pub use shutdown::ShutdownPhase;
@@ -171,6 +173,7 @@ pub struct Services {
     library: Arc<tokio::sync::Mutex<library::Cache>>,
     search: Arc<search::SearchService>,
     document_observations: Arc<Mutex<DocumentObservationTracker>>,
+    drafts: drafts::Drafts,
 }
 
 type Work = Box<dyn FnOnce(Services) -> BoxFuture<'static, ()> + Send>;
@@ -354,6 +357,7 @@ pub struct RuntimeHandle {
     startup: state::Receiver<StartupStatus>,
     metrics: Arc<metrics::Metrics>,
     space_turn: Arc<tokio::sync::Mutex<()>>,
+    drafts: drafts::Drafts,
     _owner: Arc<Owner>,
 }
 
@@ -395,9 +399,11 @@ impl RuntimeHandle {
             startup: status,
             metrics: Arc::new(metrics::Metrics::default()),
             space_turn: Arc::default(),
+            drafts: Arc::default(),
             _owner: Arc::new(Owner(shutdown_requested.clone())),
         };
         let worker_metrics = handle.metrics.clone();
+        let drafts = handle.drafts.clone();
         let database = handle.sender.clone();
         std::thread::Builder::new()
             .name("anarlog-runtime".into())
@@ -463,6 +469,7 @@ impl RuntimeHandle {
                                 document_observations: Arc::new(Mutex::new(
                                     DocumentObservationTracker::default(),
                                 )),
+                                drafts,
                                 db,
                                 database,
                                 background_database,

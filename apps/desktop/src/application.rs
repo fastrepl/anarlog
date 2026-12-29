@@ -432,7 +432,7 @@ impl ApplicationView {
                         workspace.set_pin_persistence(true);
                     });
                 }
-                Err(error) => this.status_error(&error, cx),
+                Err(error) => this.status(pins::load_error(&error, cx), cx),
             });
             let _ = this.update(cx, |_, cx| {
                 release_notes::offer_after_update(pins_runtime.clone(), cx)
@@ -5201,6 +5201,36 @@ mod attachment_pause_tests {
             shows(&["Standup"]);
             execute("UPDATE events SET title='Planning 회의' WHERE id='Planning'");
             shows(&["Standup", "Planning 회의"]);
+            block_on(app.runtime.shutdown()).unwrap();
+        }
+
+        #[gpui::test]
+        fn an_unreadable_meeting_link_does_not_silence_other_reminders(cx: &mut TestAppContext) {
+            let _lock = block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+            let (app, _, platform, _) = setup(cx);
+            let execute = |sql: &str| {
+                block_on(app.runtime.read_rows(sql.into(), vec![]).unwrap().receive()).unwrap()
+            };
+            let shows = |expected: &[&str]| {
+                wait_until(cx.executor(), "the reminders", || {
+                    cx.executor().advance_clock(Duration::from_secs(1));
+                    let shown = platform.shown.lock().unwrap();
+                    let titles = shown.iter().map(|shown| &*shown.title);
+                    titles.eq(expected.iter().copied())
+                });
+            };
+            execute(
+                "INSERT INTO events(id,title,meeting_link,started_at)
+                 SELECT value,value,
+                     CAST('https://meet.example/' || iif(value='Planning',x'ff','') AS TEXT),
+                     strftime('%Y-%m-%dT%H:%M:%SZ','now','+4 minutes')
+                 FROM json_each('[\"Planning\",\"Standup\"]')",
+            );
+            shows(&["Standup"]);
+            execute(
+                "UPDATE events SET meeting_link='https://meet.example/Planning' WHERE id='Planning'",
+            );
+            shows(&["Standup", "Planning"]);
             block_on(app.runtime.shutdown()).unwrap();
         }
 

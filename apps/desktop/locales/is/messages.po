@@ -7603,6 +7603,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Það sem þú skrifaðir er ekki vistað enn. Afritaðu það áður en þú lokar Anarlog."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Engu var breytt því þrepin yrðu of mörg. Notaðu færri þrep og reyndu aftur."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "Það sem þú skrifaðir er ekki vistað enn. Afritaðu það og límdu það inn annars staðar áður en þú lokar Anarlog."
 
@@ -9519,6 +9523,14 @@ msgstr "Enn er verið að vista festa flipa; reyndu að hætta aftur þegar vist
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Festir flipar fara yfir 64 KiB mörkin."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Ekki tókst að sækja festu flipana þína. Ekki er hægt að lesa vistaða listann og því var honum ekki breytt."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Ekki tókst að sækja festu flipana þína. Endurræstu Anarlog til að reyna aftur."
 
 #. Reason shown after the translated "Unsupported:" prefix in the window status line when saved pinned tabs are too large to load. "Stored data retained" means the saved pins were left untouched.
 #: src/application.rs

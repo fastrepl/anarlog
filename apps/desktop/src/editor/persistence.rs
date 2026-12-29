@@ -3,7 +3,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use desktop_runtime::{DocumentSnapshot, Reply, RuntimeHandle, SaveDocument, ServiceError};
+use desktop_runtime::{
+    DocumentSnapshot, DraftSource, Reply, RuntimeHandle, SaveDocument, ServiceError,
+};
 use futures::{
     SinkExt,
     channel::{mpsc, oneshot},
@@ -97,6 +99,7 @@ struct State {
     acknowledged: u64,
     save_seq: u64,
     last_saved: Option<(u64, DocumentSnapshot)>,
+    composing: bool,
     stopped: bool,
     waiters: Vec<FlushWaiter>,
 }
@@ -118,6 +121,14 @@ struct Shared {
     wake: Condvar,
 }
 
+impl DraftSource for Shared {
+    fn has_unsaved_text(&self, session_id: &str) -> bool {
+        let state = self.state.lock().expect("editor journal");
+        state.base.session_id.0.as_ref() == session_id
+            && (state.composing || !matches!(state.phase, JournalPhase::Clean))
+    }
+}
+
 pub struct SaveJournal {
     shared: Arc<Shared>,
 }
@@ -134,11 +145,13 @@ impl SaveJournal {
                 acknowledged: 0,
                 save_seq: 0,
                 last_saved: None,
+                composing: false,
                 stopped: false,
                 waiters: Vec::new(),
             }),
             wake: Condvar::new(),
         });
+        runtime.track_drafts(&shared);
         let guard = Arc::downgrade(&shared);
         let registered = runtime.register_owned_flush(&shared, Box::new(move || Box::pin(async move {
             if let Some(shared) = guard.upgrade() {
@@ -166,8 +179,13 @@ impl SaveJournal {
         Ok((Self { shared }, receiver))
     }
 
+    pub fn compose(&self) {
+        self.shared.state.lock().expect("editor journal").composing = true;
+    }
+
     pub fn publish(&self, revision: u64, document: Document) {
         let mut state = self.shared.state.lock().expect("editor journal");
+        state.composing = false;
         let now = Instant::now();
         let draft = Draft { revision, document };
         match &mut state.phase {
