@@ -11000,6 +11000,50 @@ fn the_language_selector_keeps_focus_when_the_language_changes() {
 }
 
 #[test]
+fn general_selectors_keep_focus_when_the_language_loads_late() {
+    use desktop_gpui::{i18n, product::settings};
+
+    let app = Harness::start();
+    pin_language(&app, "ko");
+    app.open(Route::Settings("app".into()));
+    let load = |name: &'static str| {
+        app.app
+            .update(|cx| settings::apply_stored_preferences(&app.runtime, cx));
+        app.until("the Korean row", |tree| {
+            tree.try_find(Role::Group, i18n::t_static("ko", name))
+                .map(|_| ())
+        });
+    };
+    let show_english = || {
+        app.app.update(|cx| {
+            i18n::set_locale("en", cx);
+        });
+        app.settle();
+    };
+    for name in ["Timezone", "Week starts on", "Theme"] {
+        let select = |locale: &str| {
+            app.tree()
+                .find(Role::Group, i18n::t_static(locale, name))
+                .items(Role::ComboBox)[0]
+                .id
+        };
+        show_english();
+        app.focus(select("en"));
+        load(name);
+        assert_eq!(app.tree().focus, select("ko"), "{name}");
+
+        show_english();
+        app.focus(select("en"));
+        app.key_press("enter");
+        load(name);
+        assert_eq!(app.tree().root().items(Role::ListBox).len(), 1, "{name}");
+        app.keys(&["escape"]);
+        assert!(app.tree().root().items(Role::ListBox).is_empty(), "{name}");
+        assert_eq!(app.tree().focus, select("ko"), "{name}");
+    }
+}
+
+#[test]
 fn localized_root_sets_accesskit_language_and_rtl_direction() {
     use desktop_gpui::{i18n, ui::a11y::Accessible};
     use gpui::{
