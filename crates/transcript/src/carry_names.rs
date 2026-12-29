@@ -565,16 +565,21 @@ fn same_audio<'a>(
 }
 
 fn fits_later(previous: &[Speech<'_>], next: &[Speech<'_>], heard: &Timeline) -> bool {
-    let spoken = || previous.iter().filter(|word| word.usable);
+    let spoken = || {
+        previous
+            .iter()
+            .filter(|word| word.usable && !word.text.is_empty())
+    };
     let end = spoken().fold(0.0, |end: f64, word| end.max(word.end));
     let mut later: HashMap<&str, Vec<&Speech<'_>>> = HashMap::new();
     for word in next.iter().filter(|word| word.timed && word.start >= end) {
         later.entry(&word.text).or_default().push(word);
     }
-    let mut here = 0;
-    let mut there: HashMap<i64, (usize, usize)> = HashMap::new();
+    let (mut here, mut total) = (0, 0);
+    let mut there: HashMap<i64, (usize, f64, usize)> = HashMap::new();
     for (index, word) in spoken().enumerate() {
         let length = word.text.chars().count();
+        total += length;
         let again =
             |other: &Speech<'_>| other.text == word.text && compatible(word.channel, other.channel);
         if heard
@@ -589,16 +594,21 @@ fn fits_later(previous: &[Speech<'_>], next: &[Speech<'_>], heard: &Timeline) ->
                 continue;
             }
             let place = (shift / TEXT_WINDOW_MS) as i64;
-            for place in [place, place + 1] {
-                let (last, agreed) = there.entry(place).or_insert((usize::MAX, 0));
-                if *last != index {
-                    *last = index;
+            for place in [place, place.saturating_add(1)] {
+                let (last, until, agreed) =
+                    there
+                        .entry(place)
+                        .or_insert((usize::MAX, f64::NEG_INFINITY, 0));
+                if *last != index && other.start > *until {
+                    (*last, *until) = (index, other.start);
                     *agreed += length;
                 }
             }
         }
     }
-    there.values().any(|(_, agreed)| *agreed >= here)
+    there.values().any(|(_, _, agreed)| {
+        *agreed >= here && *agreed as f64 >= total as f64 * MIN_TEXT_AGREEMENT_RATIO
+    })
 }
 
 fn in_channel_order<'a>(words: &'a [Speech<'_>]) -> Vec<(usize, &'a Speech<'a>)> {
@@ -1785,5 +1795,33 @@ mod tests {
         let (shown, unmatched, _) = carry(&[old], &transcript("n", &next));
         assert_eq!(shown, "- - -");
         assert_eq!(unmatched, ["ana"]);
+    }
+
+    #[test]
+    fn a_part_is_found_later_only_when_enough_different_words_are() {
+        let said = |text, start, end| (text, start, end, REMOTE, Some(0));
+        let ana = || voice("ana", REMOTE, Some(0));
+        let yeah = [said("yeah", 0, 200), said("yeah", 300, 500)];
+        let split = [said("cannot", 0, 500), said("uh", 500, 600)];
+        for (own, next) in [
+            (yeah, vec![yeah[0], yeah[1], said("yeah", 60_000, 60_200)]),
+            (
+                split,
+                vec![
+                    said("can", 0, 250),
+                    said("not", 250, 500),
+                    said("uh", 10_000, 10_100),
+                ],
+            ),
+        ] {
+            let next = transcript("n", &next);
+            let first = named(transcript("o", &own[..1]), &[ana()]);
+            let (shown, unmatched, _) = carry(&[first, transcript("p", &own)], &next);
+            assert_eq!(shown, "- - -");
+            assert_eq!(unmatched, ["ana"]);
+
+            let (shown, unmatched, _) = carry(&[named(transcript("o", &own), &[ana()])], &next);
+            assert_eq!((shown.as_str(), unmatched.len()), ("ana ana -", 0));
+        }
     }
 }
