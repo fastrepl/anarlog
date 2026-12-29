@@ -5002,21 +5002,25 @@ impl ProviderView {
                     .keyed
                     .contains(&format!("ai_provider:llm:{}", litellm::PROVIDER))
             });
+        let removable = inline && connected && !drafted;
         let control: Option<gpui::AnyElement> = if managed || voice_gateway {
             None
-        } else if inline && connected && !drafted {
+        } else if removable {
             let remove = if openrouter_voice_shared {
                 crate::i18n::t_resolved("Disconnect", cx)
             } else {
                 remove_key
             };
             Some(
-                Button::new(
-                    SharedString::from(format!("provider-remove-{id}")),
-                    ButtonVariant::Outline,
-                    colors,
+                controls::wrapping_label(
+                    Button::new(
+                        SharedString::from(format!("provider-remove-{id}")),
+                        ButtonVariant::Outline,
+                        colors,
+                    ),
+                    remove.text,
                 )
-                .label(remove.text)
+                .rounded(radius::WRAPPING_FIELD)
                 .a11y_language(remove.locale)
                 .disabled(saving)
                 .debug_selector(move || format!("provider-remove-{id}"))
@@ -5119,6 +5123,7 @@ impl ProviderView {
                 .pb_3()
                 .flex()
                 .items_end()
+                .when(removable, |view| view.flex_wrap())
                 .gap_3()
                 .children(control)
                 .children(address_button.map(|button| button.my(px(2.))));
@@ -9285,6 +9290,60 @@ mod tests {
             assert!(card.size.height < px(500.), "{width}: {card:?}");
         }
         drop(page);
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn a_long_disconnect_label_leaves_room_for_the_address_button(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        futures::executor::block_on((fixture.services.secret_write)(
+            ProviderKind::Llm,
+            openrouter::PROVIDER.into(),
+            "sk-or-synthetic".into(),
+        ))
+        .unwrap();
+        seed(
+            &fixture,
+            vec![
+                (
+                    "ai_provider:llm:openrouter",
+                    json!({"type": "llm", "base_url": openrouter::DEFAULT_BASE, "api_key": ""}),
+                ),
+                (
+                    "ai_provider:stt:openrouter",
+                    json!({"type": "stt", "base_url": "", "api_key": "", "shared_with_intelligence": true}),
+                ),
+            ],
+        );
+        cx.update(|cx| {
+            crate::ui::theme::UiFonts::init(cx);
+            crate::i18n::set_locale("ru", cx);
+        });
+        let services = fixture.services.clone();
+        let (view, cx) = cx.add_window_view(|_, cx| ProviderView::new(services, cx));
+        view.update(cx, |view, cx| view.select_kind(ProviderKind::Stt, cx));
+        for window_width in [427., 512.] {
+            let width = px(window_width) - super::super::navigation_width();
+            cx.simulate_resize(gpui::size(width, px(6000.)));
+            draw_until(cx, "provider-remove-openrouter");
+            redraw(cx);
+            let card = cx.debug_bounds("provider-card-openrouter").unwrap();
+            let disconnect = cx.debug_bounds("provider-remove-openrouter").unwrap();
+            let more = cx.debug_bounds("provider-address-openrouter").unwrap();
+            assert!(
+                disconnect.right() < card.right(),
+                "{window_width}: {disconnect:?} {card:?}"
+            );
+            assert!(
+                more.right() < card.right(),
+                "{window_width}: {more:?} {card:?}"
+            );
+            assert!(
+                !disconnect.intersects(&more),
+                "{window_width}: {disconnect:?} {more:?}"
+            );
+        }
+        drop(view);
         fixture.shutdown();
     }
 
