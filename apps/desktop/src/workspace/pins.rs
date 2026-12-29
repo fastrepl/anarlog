@@ -67,6 +67,20 @@ pub fn save(
     })
 }
 
+pub fn save_error(error: &ServiceError, cx: &gpui::App) -> (String, &'static str) {
+    match error {
+        ServiceError::Conflict => crate::i18n::service_error(error, cx),
+        ServiceError::Unsupported(reason) => crate::i18n::message_resolved(reason, cx),
+        ServiceError::Failed(message) => {
+            let cause = message
+                .split_once(" at path ")
+                .map_or(message.as_ref(), |(cause, _)| cause);
+            crate::i18n::action_error(&ServiceError::Failed(cause.into()), cx)
+        }
+        _ => crate::i18n::action_error(error, cx),
+    }
+}
+
 pub fn decode(raw: &str) -> Result<Vec<Route>, serde_json::Error> {
     let rows: Vec<Value> = serde_json::from_str(raw)?;
     let mut routes = Vec::new();
