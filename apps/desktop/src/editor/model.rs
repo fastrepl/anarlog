@@ -224,6 +224,22 @@ impl EditorModel {
         self.last_input_rule = None;
     }
 
+    pub fn edit_at(
+        &mut self,
+        selection: Selection,
+        edit: impl FnOnce(&mut Self) -> EditResult<()>,
+    ) -> EditResult<()> {
+        let before = self.selection;
+        let marks = self.stored_marks.clone();
+        let input_rule = self.last_input_rule.clone();
+        self.select(selection);
+        edit(self).inspect_err(|_| {
+            self.selection = before;
+            self.stored_marks = marks;
+            self.last_input_rule = input_rule;
+        })
+    }
+
     pub fn normalize_endpoint(&self, position: usize, prefer_end: bool) -> usize {
         if position == 0 || position >= self.document.units() {
             self.document.normalize_caret(position, prefer_end)
@@ -1312,6 +1328,9 @@ impl EditorModel {
         utf8(text, selected.start)?;
         utf8(text, selected.end)?;
         let new_composition = self.composition.is_none();
+        if new_composition && text.is_empty() && replacement.is_empty() {
+            return Ok(());
+        }
         if new_composition {
             self.composition = Some(Composition {
                 before: self.checkpoint(),
@@ -1988,8 +2007,9 @@ impl EditorModel {
         }
         let start = self.document.first_caret();
         if self.document.resolve(start).is_ok() {
-            self.select(Selection::caret(start));
-            self.replace(start..start, text)?;
+            self.edit_at(Selection::caret(start), |model| {
+                model.replace(start..start, text)
+            })?;
             self.select(Selection::caret(start));
             return Ok(());
         }

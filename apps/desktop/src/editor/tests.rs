@@ -1856,6 +1856,41 @@ fn edits_nested_too_deeply_to_save_are_refused_and_change_nothing() {
 }
 
 #[test]
+fn a_refused_insertion_elsewhere_leaves_the_cursor_where_it_was() {
+    let quoted = |levels: usize, block: Value| {
+        (0..levels).fold(
+            block,
+            |block, _| json!({"type":"blockquote","content":[block]}),
+        )
+    };
+    let demo = json!({"type":"paragraph","content":[{"type":"text","text":"Demo"}]});
+    let mut mention = fixture(json!({"type":"doc","content":[quoted(61, demo.clone())]}));
+    mention.move_document_boundary(true, false);
+    let end = mention.selection;
+    let typed = Selection {
+        anchor: end.head - 4,
+        head: end.head,
+    };
+    mention
+        .edit_at(typed, |model| {
+            model.insert_inline_atom(
+                "mention-@",
+                serde_json::Map::from_iter([("id".into(), json!("demo"))]),
+            )
+        })
+        .unwrap_err();
+    assert_eq!(mention.selection, end);
+
+    let mut title = fixture(json!({"type":"doc","content":[
+        quoted(62, json!({"type":"paragraph"})), demo
+    ]}));
+    title.move_document_boundary(true, false);
+    let end = title.selection;
+    title.insert_text_at_start("Title").unwrap_err();
+    assert_eq!(title.selection, end);
+}
+
+#[test]
 fn a_refused_edit_keeps_the_typing_style_and_the_undoable_shortcut() {
     let quoted = |levels: usize, block: Value| {
         (0..levels).fold(
@@ -1893,6 +1928,9 @@ fn a_refused_edit_keeps_the_typing_style_and_the_undoable_shortcut() {
     shortcut
         .type_text(shortcut.selection.range(), "a")
         .unwrap_err();
+    shortcut.compose(None, "ㅎ", 1..1).unwrap_err();
+    shortcut.compose(None, "", 0..0).unwrap();
+    assert!(!shortcut.composing());
     shortcut.backspace_smart(true).unwrap();
     assert!(
         shortcut

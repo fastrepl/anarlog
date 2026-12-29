@@ -3355,18 +3355,20 @@ impl EditorPane {
             MentionTarget::Session(id) => ("session", id),
             MentionTarget::Organization(id) => ("organization", id),
         };
-        model.select(Selection {
+        let mention = Selection {
             anchor: start,
             head: model.selection.head,
+        };
+        let result = model.edit_at(mention, |model| {
+            model.insert_inline_atom(
+                "mention-@",
+                serde_json::Map::from_iter([
+                    ("id".into(), serde_json::json!(id)),
+                    ("type".into(), serde_json::json!(kind)),
+                    ("label".into(), serde_json::json!(candidate.label)),
+                ]),
+            )
         });
-        let result = model.insert_inline_atom(
-            "mention-@",
-            serde_json::Map::from_iter([
-                ("id".into(), serde_json::json!(id)),
-                ("type".into(), serde_json::json!(kind)),
-                ("label".into(), serde_json::json!(candidate.label)),
-            ]),
-        );
         self.edited(before, result, cx);
     }
 
