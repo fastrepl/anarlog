@@ -4,12 +4,14 @@
 
 Events go to PostHog only while "Share usage data" is on. Nothing here carries transcript, note or audio content, meeting titles, participant names, emails, file paths or raw error text.
 
-Each event is sent when it happens and is never queued or stored on disk, so delivery is best-effort: an event is dropped when its request fails or 32 requests are already in flight. At quit, the app doesn't wait for telemetry, so `app_exit_requested` and events sent while the quit finishes (such as `recording_completed` and `session_completed` after Stop and Quit) may not arrive. Don't count them as exact.
+Each event is sent when it happens and is never stored on disk. The one wait is at launch: when the install id is linked to an account, events from before the saved sign-in is restored are held in memory (up to 32) and sent once it's known whose they are. Delivery is best-effort: an event is dropped when its request fails, 32 requests are already in flight, or the app closes while it's held. At quit, the app doesn't wait for telemetry, so `app_exit_requested` and events sent while the quit finishes (such as `recording_completed` and `session_completed` after Stop and Quit) may not arrive. Don't count them as exact.
 
 ## Identity
 
-- Signed in: events and `$set` use the account's user id (Supabase `auth.users.id`) as `distinct_id` as soon as the local sign-in is known. `$identify` sets the person properties below, and links the install id as `$anon_distinct_id` only when that id isn't linked to another account.
-- Signed out: events use a random install id kept in app data, never derived from the machine. Signing out, including from the CLI while the app is closed, replaces it, so later signed-out events don't join the previous account.
+- Signed in: events and `$set` use the account's user id (Supabase `auth.users.id`) as `distinct_id` as soon as the local sign-in is known. `$identify` sets the person properties below, and links the install id as `$anon_distinct_id` only when that id isn't linked to another account. A failed `$identify` is sent again with the next event.
+- Signed out: events use a random install id kept in app data, never derived from the machine. Signing out, including from the CLI while the app is closed, replaces it, so later signed-out events don't join the previous account. Signing in again links only the id used since that sign-out, to whichever account signs in.
+- Updates and reinstalls that keep the app data keep the install id. Deleting the app data creates a new one, so a person is recognized afterwards only by signing in.
+- 1.x and 2.0.0 to 2.0.10 used a device fingerprint, which the app no longer reads for analytics. People who were signed out across that update start over as a new person; signed-in people continue on their user id.
 - `account` group: keyed by the user id, with `plan`, `created_at` and `trial_end_date`.
 
 ## Properties on every event
@@ -72,7 +74,7 @@ Every failure event (`session_start_failed`, `recording_failed`, `transcription_
 
 | Event | Properties | When |
 | --- | --- | --- |
-| `app_first_opened` | `first_open_marker` | First launch of a new install |
+| `app_first_opened` | `first_open_marker` | First launch of a new install, once. Not sent when an earlier version already ran with this app data, when usage data was off at the first launch (even if it's turned on later), or when `store.json` can't be read. A failed send is retried at the next launch |
 | `app_started` | `app_start_ms` | App launched |
 | `app_opened`, `show_main_window`, `app_exit_requested` | | App lifecycle |
 | `onboarding_step_viewed`, `onboarding_step_completed`, `onboarding_step_skipped` | `step`, `platform` | Onboarding |
