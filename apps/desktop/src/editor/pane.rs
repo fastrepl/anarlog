@@ -6417,10 +6417,16 @@ impl EditorPane {
         else {
             return;
         };
+        let above_chat = viewport.bottom() - self.bottom_inset;
+        let bottom = if above_chat > viewport.top() + caret.size.height {
+            above_chat
+        } else {
+            viewport.bottom()
+        };
         let distance = if caret.top() < viewport.top() {
             caret.top() - viewport.top()
-        } else if caret.bottom() > viewport.bottom() {
-            caret.bottom() - viewport.bottom()
+        } else if caret.bottom() > bottom {
+            caret.bottom() - bottom
         } else {
             px(0.)
         };

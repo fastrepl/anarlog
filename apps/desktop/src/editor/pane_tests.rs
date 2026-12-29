@@ -5469,6 +5469,41 @@ fn scrolling_the_caret_out_of_view_leaves_the_input_method_in_place(cx: &mut Tes
 }
 
 #[gpui::test]
+fn moving_down_a_long_note_keeps_the_caret_above_the_chat_bar(cx: &mut TestAppContext) {
+    let code = json!({"type": "codeBlock", "content": [
+        {"type": "text", "text": "Agenda\n".repeat(59)}]});
+    let inset = px(80.);
+    for content in [vec![paragraph("Agenda"); 60], vec![code]] {
+        let mut cx = cx.clone();
+        let (fixture, cx) = fixture(&mut cx, content);
+        let editor = fixture.editor.clone();
+        editor.update(cx, |editor, cx| editor.set_bottom_inset(inset, cx));
+        caret_to_start(&editor, cx);
+        for line in 1..60 {
+            cx.simulate_keystrokes("down");
+            settle(cx, |cx| caret_reports(cx) == 0);
+            let caret = reported_caret(&editor, cx);
+            let viewport = editor.read_with(cx, |editor, _| editor.viewport.unwrap());
+            assert!(caret.bottom() <= viewport.bottom() - inset, "line {line}");
+        }
+    }
+}
+
+#[gpui::test]
+fn a_pane_too_short_for_the_chat_bar_stops_scrolling_to_the_caret(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("Agenda"); 60]);
+    let editor = fixture.editor.clone();
+    editor.update(cx, |editor, cx| editor.set_bottom_inset(px(80.), cx));
+    cx.simulate_resize(gpui::size(px(500.), px(100.)));
+    caret_to_start(&editor, cx);
+    cx.simulate_keystrokes("down down down down down down");
+    settle(cx, |cx| caret_reports(cx) == 0);
+    let caret = reported_caret(&editor, cx);
+    let viewport = editor.read_with(cx, |editor, _| editor.viewport.unwrap());
+    assert!(caret.top() >= viewport.top() && caret.bottom() <= viewport.bottom());
+}
+
+#[gpui::test]
 fn an_inactive_window_leaves_the_input_method_to_the_active_one(cx: &mut TestAppContext) {
     let (fixture, cx) = fixture(cx, vec![paragraph("Synthetic line"), paragraph("last")]);
     let editor = fixture.editor.clone();
