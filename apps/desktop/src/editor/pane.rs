@@ -2123,9 +2123,22 @@ impl EditorPane {
         }
         match result {
             Ok(DocumentWatchEvent::Present(snapshot)) => {
-                if self.first_store == FirstStore::Missing {
-                    self.first_store = FirstStore::Seen;
-                    self.resend_first_draft(cx);
+                let resend = match self.first_store {
+                    FirstStore::Missing => {
+                        self.first_store = FirstStore::Seen;
+                        true
+                    }
+                    FirstStore::Seen => matches!(
+                        self.lifecycle,
+                        DocumentLifecycle::Loaded(SyncState::SaveConflict {
+                            remote: ConflictRemote::Loading | ConflictRemote::LoadFailed,
+                            ..
+                        })
+                    ),
+                    FirstStore::Settled => false,
+                };
+                if resend {
+                    self.resend_first_draft(&snapshot, cx);
                 }
                 self.apply_external_revision(snapshot, window, cx)
             }
@@ -2161,21 +2174,25 @@ impl EditorPane {
         }
     }
 
-    fn resend_first_draft(&mut self, cx: &mut Context<Self>) -> bool {
-        match self.lifecycle {
-            DocumentLifecycle::Loaded(SyncState::SaveError { .. }) => {}
+    fn resend_first_draft(&mut self, stored: &DocumentSnapshot, cx: &mut Context<Self>) -> bool {
+        let settled = match self.lifecycle {
+            DocumentLifecycle::Loaded(SyncState::SaveError { .. }) => self.has_failed_save(),
             DocumentLifecycle::Loaded(SyncState::SaveConflict { .. })
-                if self
-                    .journal
-                    .as_ref()
-                    .is_some_and(SaveJournal::reopen_conflict_for_retry) =>
+                if stored.same_revision_content(&self.init.document)
+                    && self
+                        .journal
+                        .as_ref()
+                        .is_some_and(SaveJournal::reopen_conflict_for_retry) =>
             {
                 self.next_external_generation();
                 self.enter(SyncState::SaveError { external: None });
+                true
             }
             _ => return false,
+        };
+        if settled {
+            self.first_store = FirstStore::Settled;
         }
-        self.first_store = FirstStore::Settled;
         self.retry_save(cx);
         true
     }
@@ -5161,9 +5178,9 @@ impl EditorPane {
                     return;
                 }
                 match result {
-                    Ok(DocumentWatchEvent::Present(_))
+                    Ok(DocumentWatchEvent::Present(snapshot))
                         if this.first_store != FirstStore::Settled
-                            && this.resend_first_draft(cx) => {}
+                            && this.resend_first_draft(&snapshot, cx) => {}
                     Ok(DocumentWatchEvent::Present(snapshot)) => {
                         this.enter(SyncState::SaveConflict {
                             generation,
@@ -5344,6 +5361,15 @@ impl EditorPane {
 
     fn enter(&mut self, next: SyncState) {
         let conflicts = matches!(next, SyncState::SaveConflict { .. });
+        if matches!(
+            next,
+            SyncState::SaveConflict {
+                remote: ConflictRemote::Ready(_),
+                ..
+            }
+        ) {
+            self.first_store = FirstStore::Settled;
+        }
         let previous = self.lifecycle.advance(DocumentLifecycle::Loaded(next));
         if conflicts
             && !matches!(
