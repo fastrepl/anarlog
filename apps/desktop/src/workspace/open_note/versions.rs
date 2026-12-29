@@ -75,6 +75,12 @@ struct Conflict {
     redundant: bool,
 }
 
+#[derive(Default)]
+struct Resolved {
+    handled: Vec<Conflict>,
+    note: Option<Result<Value>>,
+}
+
 impl Conflict {
     fn is_version(&self, id: &str, title: bool, value: &str) -> bool {
         self.id.as_ref() == id && self.title == title && self.value.as_ref() == value
@@ -435,6 +441,7 @@ impl NoteView {
             return;
         };
         let session_id = session.summary.id.clone();
+        let seen = self.versions.current.clone();
         let reply = resolve_listed(&self.runtime, session_id.clone(), listed);
         self.run_conflict_action(
             move |generation| VersionOperation::ResolvingConflicts {
@@ -442,9 +449,19 @@ impl NoteView {
                 session: session_id,
             },
             async move { reply?.receive().await },
-            |versions, handled| {
+            move |versions, resolved| {
                 versions.viewing = None;
-                versions.forget(&handled);
+                versions.forget(&resolved.handled);
+                let (note, result) = match resolved.note {
+                    None => return Ok(()),
+                    Some(Ok(note)) => (note, Ok(())),
+                    Some(Err(error)) => (Value::Null, Err(error)),
+                };
+                if versions.current == seen {
+                    versions.current = note;
+                    versions.mark_redundant();
+                }
+                result
             },
             cx,
         );
@@ -610,7 +627,7 @@ impl NoteView {
                         }
                         .await
                     }
-                    Err(_) => Ok(Vec::new()),
+                    Err(_) => Ok(Resolved::default()),
                 };
                 let _ = this.update(cx, |this, cx| {
                     if this.session_id() != Some(&shown)
@@ -630,7 +647,9 @@ impl NoteView {
                             this.set_rename_state(super::RenameState::Idle);
                             cx.emit(NoteEvent::TitleUpdated(session));
                             this.versions.settle_viewing(&restored);
-                            resolved.map(|handled| this.versions.forget(&handled)).err()
+                            resolved
+                                .map(|resolved| this.versions.forget(&resolved.handled))
+                                .err()
                         }
                         Err(error) => Some(error),
                     };
@@ -674,9 +693,10 @@ impl NoteView {
                         .receive()
                         .await
                 },
-                move |versions, handled| {
+                move |versions, resolved| {
                     versions.settle_viewing(&restored);
-                    versions.forget(&handled);
+                    versions.forget(&resolved.handled);
+                    Ok(())
                 },
                 cx,
             );
@@ -687,7 +707,7 @@ impl NoteView {
         &mut self,
         build_op: impl FnOnce(u64) -> VersionOperation,
         action: impl Future<Output = Result<T>> + 'static,
-        done: impl FnOnce(&mut Versions, T) + 'static,
+        done: impl FnOnce(&mut Versions, T) -> Result<()> + 'static,
         cx: &mut Context<Self>,
     ) {
         let Some(shown) = self.session_id().cloned() else {
@@ -702,11 +722,8 @@ impl NoteView {
                 if this.session_id() != Some(&shown) || !this.versions.finish(generation, &shown) {
                     return;
                 }
-                match result {
-                    Ok(value) => done(&mut this.versions, value),
-                    Err(error) => {
-                        this.report(conflict_not_resolved(&error, cx));
-                    }
+                if let Err(error) = result.and_then(|value| done(&mut this.versions, value)) {
+                    this.report(conflict_not_resolved(&error, cx));
                 }
                 this.settle_named_refresh(cx);
                 cx.notify();
@@ -925,6 +942,7 @@ impl NoteView {
                     .child(
                         div()
                             .id("kept-version-dismiss")
+                            .debug_selector(|| "kept-version-dismiss".into())
                             .a11y_button(dismiss_label)
                             .a11y_disabled(busy)
                             .size(px(20.))
@@ -1577,7 +1595,7 @@ fn resolve_listed(
     runtime: &RuntimeHandle,
     session: SessionId,
     mut listed: Vec<Conflict>,
-) -> Result<Reply<Vec<Conflict>>> {
+) -> Result<Reply<Resolved>> {
     runtime.submit(move |services| async move {
         let mut transaction = services
             .db
@@ -1587,25 +1605,31 @@ fn resolve_listed(
             .map_err(failure)?;
         let mut open = listed.clone();
         retain_open(&mut transaction, &session, &mut open).await?;
+        let mut note = None;
         if open.iter().any(|conflict| conflict.redundant) {
-            let current: Option<(String, Option<String>)> = crate::log_err!(
-                sqlx::query_as(CURRENT_SQL)
-                    .bind(session.0.as_ref())
-                    .fetch_optional(&mut *transaction)
-                    .await
-            )
-            .flatten();
-            let current = current.map_or(
-                Value::Null,
-                |(title, body)| json!({"title": title, "body": body}),
-            );
+            let current: Result<Option<(String, Option<String>)>> = sqlx::query_as(CURRENT_SQL)
+                .bind(session.0.as_ref())
+                .fetch_optional(&mut *transaction)
+                .await
+                .map_err(failure);
+            let current = current.map(|row| {
+                row.map_or(
+                    Value::Null,
+                    |(title, body)| json!({"title": title, "body": body}),
+                )
+            });
+            let stored = current.as_ref().unwrap_or(&Value::Null);
+            let offered = open.len();
             open.retain(|conflict| {
-                let handled = !conflict.redundant || conflict.is_in(&current);
+                let handled = !conflict.redundant || conflict.is_in(stored);
                 if !handled {
                     listed.retain(|listed| listed.id != conflict.id);
                 }
                 handled
             });
+            if open.len() < offered {
+                note = Some(current);
+            }
         }
         for conflict in &open {
             anlg_db_app::resolve_session_conflict(&mut transaction, &conflict.id)
@@ -1613,7 +1637,10 @@ fn resolve_listed(
                 .map_err(failure)?;
         }
         transaction.commit().await.map_err(failure)?;
-        Ok(listed)
+        Ok(Resolved {
+            handled: listed,
+            note,
+        })
     })
 }
 
@@ -2415,16 +2442,34 @@ mod tests {
         }
     }
 
+    fn offered(note: &Entity<NoteView>, cx: &mut gpui::TestAppContext) -> Vec<String> {
+        let window = cx.windows()[0];
+        cx.update_window(window, |_, window, cx| {
+            let colors = crate::ui::theme::theme(window);
+            note.update(cx, |note, cx| {
+                let kept: Vec<_> = note
+                    .versions
+                    .kept()
+                    .map(|kept| kept.id.to_string())
+                    .collect();
+                assert_eq!(note.conflict_banner(colors, cx).is_some(), !kept.is_empty());
+                kept
+            })
+        })
+        .unwrap()
+    }
+
     #[gpui::test]
-    fn dismiss_leaves_a_hidden_version_open_once_the_note_no_longer_has_it(
+    fn dismiss_offers_a_hidden_version_once_the_note_no_longer_has_it(
         cx: &mut gpui::TestAppContext,
     ) {
-        for (change, open) in [
-            ("", &[] as &[&str]),
-            ("UPDATE sessions SET title = 'Renamed'", &["b"]),
+        for (change, left, message) in [
+            ("", &[] as &[&str], ""),
+            ("UPDATE sessions SET title = 'Renamed'", &["b"], ""),
             (
                 "UPDATE session_documents SET body = CAST(x'ff' AS TEXT)",
                 &["b"],
+                "Could not resolve the conflict: Something went wrong. Try again.",
             ),
         ] {
             let shared = Shared::new(cx);
@@ -2434,18 +2479,73 @@ mod tests {
             listed(&note, &["a", "b"], cx);
             note.update(cx, |note, _| note.versions.cancel.cancel());
             cx.run_until_parked();
-            assert_eq!(
-                note.read_with(cx, |note, _| note.versions.kept().count()),
-                1
-            );
+            assert_eq!(offered(&note, cx), ["a"]);
             if !change.is_empty() {
                 shared.sql(change, vec![]);
             }
             note.update(cx, |note, cx| note.keep_this_version(cx));
             finished(&note, cx);
-            assert_eq!(shared.open_versions(), open, "{change}");
+            assert_eq!(shared.open_versions(), left, "{change}");
+            assert_eq!(offered(&note, cx), left, "{change}");
+            assert_eq!(note.read_with(cx, |note, _| note.message.clone()), message);
+            if !left.is_empty() {
+                note.update(cx, |note, cx| note.keep_this_version(cx));
+                finished(&note, cx);
+                assert!(shared.open_versions().is_empty(), "{change}");
+                assert!(offered(&note, cx).is_empty(), "{change}");
+            }
             block_on(shared.runtime.shutdown()).unwrap();
         }
+    }
+
+    #[gpui::test]
+    fn pressing_dismiss_handles_only_the_versions_it_was_drawn_with(cx: &mut gpui::TestAppContext) {
+        let shared = Shared::new(cx);
+        let ((note, memo), (other, _)) = (shared.window(cx), shared.window(cx));
+        shared.keep("a", false, "First version");
+        listed(&note, &["a"], cx);
+        note.update(cx, |note, _| note.versions.cancel.cancel());
+        cx.run_until_parked();
+        shared.keep("b", true, "Later title");
+        listed(&other, &["a", "b"], cx);
+        let delivered = other.read_with(cx, |note, _| note.versions.conflicts.clone());
+        let window = cx.windows()[0];
+        let mut visual = gpui::VisualTestContext::from_window(window, cx);
+        let position = visual
+            .debug_bounds("kept-version-dismiss")
+            .unwrap()
+            .center();
+        visual.update(|window, cx| {
+            memo.update(cx, |memo, cx| memo.replace_content(&doc("My draft"), cx));
+            note.update(cx, |note, _| note.versions.conflicts = delivered);
+            window.dispatch_event(
+                gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                    position,
+                    button: MouseButton::Left,
+                    click_count: 1,
+                    ..Default::default()
+                }),
+                cx,
+            );
+            window.dispatch_event(
+                gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                    position,
+                    button: MouseButton::Left,
+                    click_count: 1,
+                    ..Default::default()
+                }),
+                cx,
+            );
+            assert!(note.read(cx).is_versions_busy());
+        });
+        finished(&note, cx);
+        assert_eq!(shared.open_versions(), ["b"]);
+        assert_eq!(offered(&note, cx), ["b"]);
+        wait_until(cx.executor(), "the draft save", || {
+            memo.read_with(cx, |memo, _| !memo.is_dirty())
+        });
+        assert_eq!(shared.stored(), ("Plan".into(), "My draft".into()));
+        block_on(shared.runtime.shutdown()).unwrap();
     }
 
     #[gpui::test]
@@ -2460,9 +2560,11 @@ mod tests {
         wait_until(cx.executor(), "the save conflict", || {
             memo.read_with(cx, |memo, _| memo.save_conflict())
         });
+        shared.keep("b", true, "Later title");
+        listed(&note, &["a", "b"], cx);
         note.update(cx, |note, cx| note.dismiss_versions(painted, cx));
         finished(&note, cx);
-        assert!(shared.open_versions().is_empty());
+        assert_eq!(shared.open_versions(), ["b"]);
         assert_eq!(shared.stored().1, "Their text");
         memo.read_with(cx, |memo, _| {
             assert!(memo.save_conflict());
