@@ -273,7 +273,17 @@ fn replace_embeds_with_names(node: &mut Value, format: Format, names: &mut Vec<(
         };
         *node = json!({"type": "paragraph", "content": [text]});
     } else {
-        let heading = node["type"] == "heading";
+        if format == Format::Text
+            && node["type"] == "heading"
+            && node["content"].as_array().is_some_and(|content| {
+                content
+                    .iter()
+                    .filter_map(plain_text)
+                    .any(|text| text.contains('\n'))
+            })
+        {
+            node["type"] = json!("paragraph");
+        }
         let Some(children) = node.get_mut("content").and_then(Value::as_array_mut) else {
             return;
         };
@@ -294,14 +304,11 @@ fn replace_embeds_with_names(node: &mut Value, format: Format, names: &mut Vec<(
                     text.push_str(&next);
                     nodes.next();
                 }
-                let text = if heading {
-                    placeholder(names, text)
-                } else {
-                    text.split('\n')
-                        .map(|line| placeholder(names, line.to_owned()))
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                };
+                let text = text
+                    .split('\n')
+                    .map(|line| placeholder(names, line.to_owned()))
+                    .collect::<Vec<_>>()
+                    .join("\n");
                 children.push(json!({"type": "text", "text": text}));
             } else if let Some(text) = mention_text(&child, format, names) {
                 children.extend(text);

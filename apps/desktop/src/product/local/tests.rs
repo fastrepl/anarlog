@@ -2661,10 +2661,14 @@ fn text_export_keeps_typed_characters_exactly() {
     let paragraph = |nodes: Value| json!({"type":"paragraph","content":nodes});
     let link = json!({"type":"link","attrs":{"href":href}});
     let mail = json!({"type":"link","attrs":{"href":"mailto:a_b_c@example.invalid"}});
+    let heading = json!({"type":"heading","attrs":{"level":1},"content":[
+        text("R&D"), {"type":"hardBreak"}, text("Q&A")
+    ]});
     let body = json!({"type":"doc","content":[
         paragraph(json!([text(typed)])),
         paragraph(json!([text("a_b"), {"type":"hardBreak"}, text("  c_d")])),
-        {"type":"heading","attrs":{"level":1},"content":[text("R&D"), {"type":"hardBreak"}, text("Q&A")]},
+        heading,
+        {"type":"blockquote","content":[heading]},
         paragraph(json!([marked(typed, json!({"type":"code"}))])),
         paragraph(json!([text("See!"), marked(typed, link.clone()), text(" now")])),
         paragraph(json!([marked(href, link.clone()), text(" "), marked("a_b_c@example.invalid", mail)])),
@@ -2698,24 +2702,22 @@ fn text_export_keeps_typed_characters_exactly() {
     export::export(&meeting, &options, &path).unwrap();
     let output = fs::read_to_string(path).unwrap();
     let (_, output) = output.split_once("Memo\n----\n").unwrap();
-    let (memo, summary) = output.split_once("\n\nSummary\n-------\n").unwrap();
-    for section in [memo, summary] {
-        let mut rest = section;
-        for shown in [
-            typed.to_owned(),
-            format!("\n\na_b\n  c_d\n\nR&D\nQ&A\n\n{typed}"),
-            format!("\n\nSee!{typed} ({href}) now"),
-            format!("\n\n{href} a_b_c@example.invalid"),
-            format!("\n\na_b ({href})*c* ({href})"),
-            format!("\n• {typed}\n"),
-            format!("\n{code}\n"),
-            format!("\n\nAsk R&D_a_b!c_d ({href})\n\na_b_c.pdf"),
-        ] {
-            let (_, after) = rest.split_once(&shown).expect(section);
-            rest = after;
-        }
-        assert!(rest.ends_with(&format!("\n\n{typed}")), "{section}");
-    }
+    let section = [
+        typed,
+        "a_b\n  c_d",
+        "R&D\nQ&A",
+        "> R&D\n> Q&A",
+        typed,
+        &format!("See!{typed} ({href}) now"),
+        &format!("{href} a_b_c@example.invalid"),
+        &format!("a_b ({href})*c* ({href})\n• {typed}"),
+        &format!("``\n{code}\n``"),
+        &format!("Ask R&D_a_b!c_d ({href})"),
+        "a_b_c.pdf",
+        typed,
+    ]
+    .join("\n\n");
+    assert_eq!(output, format!("{section}\n\nSummary\n-------\n{section}"));
 }
 
 #[test]
