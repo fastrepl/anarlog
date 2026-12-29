@@ -1657,7 +1657,7 @@ impl ApplicationView {
             Ok(reply) => reply,
             Err(error) => {
                 self.pins_pending = Some(routes);
-                let (error, _) = crate::i18n::service_error(&error, cx);
+                let (error, _) = pins::save_error(&error, cx);
                 self.status(
                     crate::i18n::tf_resolved("Pins not saved: {error}", &[("error", &error)], cx),
                     cx,
@@ -1679,10 +1679,10 @@ impl ApplicationView {
                     }
                     Err(error) => {
                         this.pins_pending.get_or_insert(routes);
-                        let (error, _) = crate::i18n::service_error(&error, cx);
+                        let (error, _) = pins::save_error(&error, cx);
                         this.status(
                             crate::i18n::tf_resolved(
-                                "Pins not saved; in-memory tabs retained: {error}",
+                                "Pins not saved: {error}",
                                 &[("error", &error)],
                                 cx,
                             ),

@@ -1793,6 +1793,182 @@ fn automation_edits_from_the_keyboard_keep_focus_in_view() {
 }
 
 #[test]
+fn a_running_notion_page_search_is_not_sent_again() {
+    use desktop_gpui::{
+        product::account::{self, Account, Claims, User},
+        workspace::automation_runner::AutomationClient,
+    };
+
+    let app = Harness::start();
+    let notion = HeldNotionSearches::start();
+    let address = format!("http://{}", notion.address);
+    let client = AutomationClient::new(&address, "synthetic".into(), "Fixture".into()).unwrap();
+    app.app.update(|cx| {
+        account::set(
+            Account {
+                user: Some(User {
+                    id: "7f1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b".into(),
+                    email: None,
+                    created_at: None,
+                }),
+                claims: Some(Claims {
+                    entitlements: vec!["hyprnote_pro".into()],
+                    ..Claims::default()
+                }),
+                ..Account::default()
+            },
+            cx,
+        );
+        app.window
+            .update(cx, |root, _, cx| {
+                root.workspace().clone().update(cx, |workspace, cx| {
+                    workspace.set_automation_client(Some(client), cx)
+                })
+            })
+            .unwrap()
+    });
+    app.open(Route::Automations);
+    resize(&app, 910., 900.);
+    let archive = {
+        let tree = app.tree();
+        let rows = tree.root().items(Role::Button);
+        let row = rows
+            .iter()
+            .find(|row| row.label().starts_with("Archive client calls"));
+        row.unwrap().id
+    };
+    app.focus(archive);
+    app.key_press("enter");
+    let field = app.until("the page search", |tree| {
+        tree.try_find(Role::TextInput, "Search pages shared with Anarlog…")
+            .map(|field| field.id)
+    });
+    app.focus(field);
+    let arrived = |count| {
+        app.until("the next search", |_| {
+            (notion.queries().len() == count).then_some(())
+        })
+    };
+    let found =
+        |title: &str| app.until(title, |tree| tree.try_find(Role::Button, title).map(|_| ()));
+    let pages = |title: &str| serde_json::json!({"pages": [{"id": "page", "title": title}]});
+
+    app.set_value(field, "weekly");
+    let search = app.tree().find(Role::Button, "Search").raw().bounds();
+    app.click(center(search.unwrap()));
+    arrived(1);
+    app.focus(field);
+    app.key_press("enter");
+    app.set_value(field, "notes");
+    app.key_press("enter");
+    notion.answer(0, 503, serde_json::json!({}));
+    arrived(2);
+    assert_eq!(notion.queries(), ["weekly", "notes"]);
+
+    notion.answer(1, 200, serde_json::json!({"pages": []}));
+    app.set_value(field, "weekly");
+    app.key_press("enter");
+    arrived(3);
+    notion.answer(2, 200, pages("Weekly plan"));
+    found("Weekly plan");
+    app.key_press("enter");
+    arrived(4);
+    notion.answer(3, 200, pages("Weekly review"));
+    found("Weekly review");
+    assert_eq!(notion.queries(), ["weekly", "notes", "weekly", "weekly"]);
+}
+
+struct HeldNotionSearches {
+    address: std::net::SocketAddr,
+    received: std::sync::Arc<std::sync::Mutex<Vec<(serde_json::Value, std::net::TcpStream)>>>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+
+impl HeldNotionSearches {
+    fn start() -> Self {
+        use std::io::{BufRead as _, Read as _};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let received = std::sync::Arc::<std::sync::Mutex<Vec<_>>>::default();
+        let held = received.clone();
+        let worker = std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut reader = std::io::BufReader::new(stream.unwrap());
+                let mut head = String::new();
+                while !head.ends_with("\r\n\r\n") {
+                    assert!(reader.read_line(&mut head).unwrap() > 0);
+                }
+                let head = head.to_ascii_lowercase();
+                let size = head
+                    .lines()
+                    .find_map(|line| line.strip_prefix("content-length:")?.trim().parse().ok());
+                let mut body = vec![0; size.unwrap_or(0)];
+                reader.read_exact(&mut body).unwrap();
+                let mut stream = reader.into_inner();
+                if head.starts_with("get /stop ") {
+                    return;
+                } else if head.starts_with("get /nango/connections ") {
+                    let connections = serde_json::json!({"connections": [{
+                        "integration_id": "notion",
+                        "connection_id": "notion-connection",
+                        "status": "connected"
+                    }]});
+                    Self::write(&mut stream, 200, connections);
+                } else {
+                    assert!(head.starts_with("post /notion/search-pages "), "{head}");
+                    let body = serde_json::from_slice(&body).unwrap();
+                    held.lock().unwrap().push((body, stream));
+                }
+            }
+        });
+        Self {
+            address,
+            received,
+            worker: Some(worker),
+        }
+    }
+
+    fn queries(&self) -> Vec<serde_json::Value> {
+        let received = self.received.lock().unwrap();
+        received
+            .iter()
+            .map(|(body, _)| body["query"].clone())
+            .collect()
+    }
+
+    fn answer(&self, index: usize, status: u16, body: serde_json::Value) {
+        Self::write(&mut self.received.lock().unwrap()[index].1, status, body);
+    }
+
+    fn write(stream: &mut std::net::TcpStream, status: u16, body: serde_json::Value) {
+        use std::io::Write as _;
+
+        let body = body.to_string();
+        write!(
+            stream,
+            "HTTP/1.1 {status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+    }
+}
+
+impl Drop for HeldNotionSearches {
+    fn drop(&mut self) {
+        use std::io::Write as _;
+
+        if let Ok(mut stream) = std::net::TcpStream::connect(self.address) {
+            let _ = stream.write_all(b"GET /stop HTTP/1.1\r\n\r\n");
+        }
+        let stopped = self.worker.take().unwrap().join();
+        if !std::thread::panicking() {
+            stopped.unwrap();
+        }
+    }
+}
+
+#[test]
 fn the_folders_header_creates_a_folder_and_takes_focus_back() {
     let app = Harness::start();
     app.open(Route::Folders);
@@ -11203,6 +11379,50 @@ fn the_language_selector_keeps_focus_when_the_language_changes() {
     app.press(app.tree().find(Role::ListBoxOption, "French").id);
     assert_eq!(app.app.update(|cx| i18n::current_locale(cx)), "fr");
     assert_eq!(app.tree().focus, select("fr"), "{}", app.tree().outline());
+}
+
+#[test]
+fn general_selectors_keep_focus_when_the_language_loads_late() {
+    use desktop_gpui::{i18n, product::settings};
+
+    let app = Harness::start();
+    pin_language(&app, "ko");
+    app.open(Route::Settings("app".into()));
+    let load = |name: &'static str| {
+        app.app
+            .update(|cx| settings::apply_stored_preferences(&app.runtime, cx));
+        app.until("the Korean row", |tree| {
+            tree.try_find(Role::Group, i18n::t_static("ko", name))
+                .map(|_| ())
+        });
+    };
+    let show_english = || {
+        app.app.update(|cx| {
+            i18n::set_locale("en", cx);
+        });
+        app.settle();
+    };
+    for name in ["Timezone", "Week starts on", "Theme"] {
+        let select = |locale: &str| {
+            app.tree()
+                .find(Role::Group, i18n::t_static(locale, name))
+                .items(Role::ComboBox)[0]
+                .id
+        };
+        show_english();
+        app.focus(select("en"));
+        load(name);
+        assert_eq!(app.tree().focus, select("ko"), "{name}");
+
+        show_english();
+        app.focus(select("en"));
+        app.key_press("enter");
+        load(name);
+        assert_eq!(app.tree().root().items(Role::ListBox).len(), 1, "{name}");
+        app.keys(&["escape"]);
+        assert!(app.tree().root().items(Role::ListBox).is_empty(), "{name}");
+        assert_eq!(app.tree().focus, select("ko"), "{name}");
+    }
 }
 
 #[test]

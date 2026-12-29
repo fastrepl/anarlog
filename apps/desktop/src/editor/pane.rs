@@ -1947,7 +1947,7 @@ impl EditorPane {
         )
     }
 
-    pub(super) fn is_remotely_deleted(&self) -> bool {
+    pub(crate) fn is_remotely_deleted(&self) -> bool {
         matches!(
             self.lifecycle,
             DocumentLifecycle::Loading {
@@ -2962,6 +2962,10 @@ impl EditorPane {
 
     pub(crate) fn load_failed(&self) -> bool {
         matches!(self.lifecycle, DocumentLifecycle::LoadFailed)
+    }
+
+    pub(crate) fn never_loaded(&self) -> bool {
+        self.load_failed() && self.model.is_none()
     }
 
     fn publish_pending_composition(&mut self, cx: &mut Context<Self>) {

@@ -7062,6 +7062,106 @@ mod tests {
         }
     }
 
+    #[gpui::test]
+    fn pins_that_are_not_saved_show_a_plain_reason(cx: &mut gpui::TestAppContext) {
+        use crate::{application::toasts, i18n, workspace::navigation::Route};
+
+        const RETRY: &str = "Something went wrong. Try again.";
+        let denied = if cfg!(windows) {
+            "Access is denied. (os error 5)"
+        } else {
+            "Permission denied (os error 13)"
+        };
+        for locale in ["en", "ko"] {
+            let fixture = open_app_with_detached_note(cx);
+            cx.update(|cx| i18n::set_locale(locale, cx));
+            wait_until(cx, |cx| {
+                cx.read(|cx| fixture.app_entity.read(cx).pins_revision.is_some())
+            });
+            let save = |route: Route, cx: &mut gpui::TestAppContext| {
+                cx.update(|cx| {
+                    fixture
+                        .app_entity
+                        .update(cx, |app, cx| app.save_pins([route].into(), cx))
+                })
+            };
+            let shows = |reason: &str, cx: &mut gpui::TestAppContext| {
+                wait_until(cx, |cx| {
+                    cx.read(|cx| !fixture.app_entity.read(cx).pins_saving)
+                });
+                let shown = i18n::tf_for(
+                    locale,
+                    "Pins not saved: {error}",
+                    &[("error", &i18n::t_for(locale, reason))],
+                );
+                cx.update(|cx| {
+                    assert!(toasts::is_showing(&shown, cx), "{shown}");
+                    toasts::dismiss(&shown, cx);
+                    assert!(fixture.app_entity.read(cx).pins_pending.is_some());
+                });
+            };
+
+            let (started, running) = futures::channel::oneshot::channel::<()>();
+            let (release, held) = futures::channel::oneshot::channel::<()>();
+            let hold = fixture
+                .runtime
+                .submit(move |_| async move {
+                    let _ = started.send(());
+                    let _ = held.await;
+                    Ok(())
+                })
+                .unwrap();
+            futures::executor::block_on(running).unwrap();
+            let queued = std::iter::from_fn(|| fixture.runtime.submit(|_| async { Ok(()) }).ok())
+                .collect::<Vec<_>>();
+            save(Route::Calendar, cx);
+            shows(RETRY, cx);
+            release.send(()).unwrap();
+            for queued in std::iter::once(hold).chain(queued) {
+                futures::executor::block_on(queued.receive()).unwrap();
+            }
+
+            for (raw, reason) in [
+                ("no such column: synthetic".into(), RETRY),
+                (
+                    format!("{denied} at path \"synthetic\""),
+                    "Anarlog can't use its data folder. Check the folder's permissions, then try again.",
+                ),
+                (
+                    "database or disk is full".into(),
+                    "Your disk is full. Free up some space, then try again.",
+                ),
+            ] {
+                run_sql(
+                    &fixture.runtime,
+                    format!(
+                        "CREATE TRIGGER refuse_pins BEFORE INSERT ON app_settings
+                         BEGIN SELECT RAISE(ABORT, '{raw}'); END"
+                    ),
+                );
+                save(Route::Calendar, cx);
+                shows(reason, cx);
+                run_sql(&fixture.runtime, "DROP TRIGGER refuse_pins".into());
+            }
+
+            save(Route::Edit("x".repeat(64 * 1024).into()), cx);
+            shows("Pinned tabs exceed the 64 KiB limit.", cx);
+
+            run_sql(
+                &fixture.runtime,
+                "INSERT INTO app_settings (id, value_json) VALUES ('gpui_pinned_tabs', '[]')"
+                    .into(),
+            );
+            save(Route::Calendar, cx);
+            shows(
+                "The record changed or was removed. Reload before saving.",
+                cx,
+            );
+            close(fixture, cx);
+        }
+        cx.update(|cx| i18n::set_locale("en", cx));
+    }
+
     fn new_note(fixture: &DetachedNoteFixture, title: &str) -> SessionId {
         futures::executor::block_on(fixture.runtime.create_note(title.into()).unwrap().receive())
             .unwrap()
@@ -7638,6 +7738,142 @@ mod tests {
             cx.read(|cx| fixture.app_entity.read(cx).editor.as_ref() == Some(&fixture.main_memo));
         close(fixture, cx);
         assert!(reused);
+    }
+
+    #[gpui::test]
+    fn a_note_that_never_loaded_holds_everything_but_closing_its_window_and_quitting(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let fixture = open_app_with_detached_note(cx);
+        let unreadable = new_note(&fixture, "Unreadable");
+        run_sql(
+            &fixture.runtime,
+            format!(
+                "UPDATE session_documents SET body_format = 'unreadable' WHERE session_id = '{}'",
+                unreadable.0
+            ),
+        );
+        let summary = json!({"type": "doc", "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": "Summary"}]}
+        ]});
+        run_sql(
+            &fixture.runtime,
+            format!(
+                "INSERT INTO session_documents (id, session_id, kind, title, body_format, body, sort_order)
+                 VALUES ('unreadable-summary', '{}', 'summary', '', 'prosemirror_json', '{summary}', 0)",
+                unreadable.0
+            ),
+        );
+        let body = stored_memo(&fixture.runtime, &unreadable);
+        let open = |cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| {
+                fixture.app_entity.update(cx, |app, cx| {
+                    app.workspace.update(cx, |_, cx| {
+                        cx.emit(crate::workspace::WorkspaceAction::OpenNoteWindow(
+                            unreadable.clone(),
+                        ))
+                    })
+                })
+            });
+            let mut opened = None;
+            wait_until(cx, |cx| {
+                let window = cx.read(|cx| {
+                    fixture
+                        .app_entity
+                        .read(cx)
+                        .note_windows
+                        .get(&unreadable)
+                        .copied()
+                });
+                let Some(window) = window else {
+                    return false;
+                };
+                cx.executor().advance_clock(Duration::from_millis(5));
+                cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+                    .unwrap();
+                opened = cx.read(|cx| {
+                    let view = window.read(cx).ok()?;
+                    let summary = view.note().read(cx).summary_editors().first()?.clone();
+                    (view.editor()?.read(cx).never_loaded() && summary.read(cx).is_loaded())
+                        .then_some((window, summary))
+                });
+                opened.is_some()
+            });
+            opened.unwrap()
+        };
+        let close_window = |window: gpui::WindowHandle<crate::note_window::NoteWindow>,
+                            cx: &mut gpui::TestAppContext| {
+            window
+                .update(cx, |view, window, cx| view.close_for_test(window, cx))
+                .unwrap()
+        };
+        let refuse_text = "CREATE TRIGGER refuse_text BEFORE UPDATE ON session_documents
+             BEGIN SELECT RAISE(ABORT, 'no such column'); END";
+        let (window, summary) = open(cx);
+
+        let actions: [fn(&mut ApplicationView, &mut Context<ApplicationView>) -> _; 2] = [
+            ApplicationView::flush_drafts,
+            ApplicationView::pause_writers,
+        ];
+        for action in actions {
+            let result = cx.update(|cx| fixture.app_entity.update(cx, action));
+            let (tx, mut rx) = futures::channel::oneshot::channel();
+            cx.spawn(async move |_| {
+                let _ = tx.send(result.await);
+            })
+            .detach();
+            let mut refused = None;
+            wait_until(cx, |_| {
+                refused = rx.try_recv().unwrap().map(|result| result.is_err());
+                refused.is_some()
+            });
+            assert_eq!(refused, Some(true));
+            cx.update(|cx| {
+                fixture
+                    .app_entity
+                    .update(cx, |app, cx| app.resume_writers(cx))
+            });
+        }
+
+        run_sql(&fixture.runtime, refuse_text.into());
+        assert!(try_edit(window.into(), &summary, "mine ", cx));
+        close_window(window, cx);
+        let warned = |cx: &mut gpui::TestAppContext| {
+            cx.read(|cx| window.read(cx).unwrap().close_warning(cx).is_some())
+        };
+        wait_until(cx, |cx| warned(cx));
+        run_sql(&fixture.runtime, "DROP TRIGGER refuse_text".into());
+        cx.update(|cx| summary.update(cx, |editor, cx| editor.retry_save(cx)));
+        wait_until(cx, |cx| !warned(cx));
+        assert!(!cx.read(|cx| summary.read(cx).is_dirty()));
+        close_window(window, cx);
+        wait_until(cx, |cx| {
+            !cx.update(|cx| cx.windows().contains(&window.into()))
+        });
+
+        open(cx);
+        run_sql(&fixture.runtime, refuse_text.into());
+        assert!(try_edit(
+            fixture.main_window,
+            &fixture.main_memo,
+            " kept",
+            cx
+        ));
+        assert!(!quit_outcome(&fixture, cx));
+        assert!(cx.read(|cx| fixture.main_memo.read(cx).is_dirty()));
+        run_sql(&fixture.runtime, "DROP TRIGGER refuse_text".into());
+        cx.update(|cx| {
+            fixture
+                .main_memo
+                .update(cx, |editor, cx| editor.retry_save(cx))
+        });
+        wait_until(cx, |cx| {
+            !cx.read(|cx| fixture.main_memo.read(cx).is_dirty())
+        });
+        assert_eq!(stored_memo(&fixture.runtime, &unreadable), body);
+        assert!(stored_memo(&fixture.runtime, &fixture.session_id).contains("kept"));
+        assert!(quit_outcome(&fixture, cx));
+        close(fixture, cx);
     }
 
     #[gpui::test]
