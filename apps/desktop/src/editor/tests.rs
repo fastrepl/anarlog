@@ -791,7 +791,13 @@ fn removing_an_added_title_keeps_the_edit_cursor_composition_and_undo() {
     let shown = json!({"type":"doc","content":[heading("Old"), heading("New"), body("Body")]});
     let end = |editor: &EditorModel, block: usize| caret_at(editor, &[block], 4);
 
-    let mut editor = fixture(shown.clone());
+    let titled = || {
+        let mut editor = fixture(shown.clone());
+        editor.document.added_title = editor.document.root.children.get(0).cloned();
+        editor
+    };
+
+    let mut editor = titled();
     let at = end(&editor, 2);
     editor.select(Selection {
         anchor: at,
@@ -799,9 +805,8 @@ fn removing_an_added_title_keeps_the_edit_cursor_composition_and_undo() {
     });
     editor.replace(at..at, " edit").unwrap();
     editor.compose(None, "日本", 2..2).unwrap();
-    assert_eq!(editor.remove_added_title("Old", "Newer"), None);
-    assert_eq!(editor.remove_added_title("New", "New"), None);
-    assert_eq!(editor.remove_added_title("Old", "New"), Some(5));
+    assert_eq!(editor.remove_added_title("Newer"), None);
+    assert_eq!(editor.remove_added_title("New"), Some(5));
     assert!(editor.composing());
     editor.compose(None, "日本語", 3..3).unwrap();
     editor.commit_composition();
@@ -819,53 +824,35 @@ fn removing_an_added_title_keeps_the_edit_cursor_composition_and_undo() {
     );
     assert_eq!(editor.selection.head, end(&editor, 1));
 
-    let mut shortened = fixture(shown.clone());
-    shortened.replace(4..4, " longer").unwrap();
-    let at = end(&shortened, 2);
-    shortened.replace(at..at, " edit").unwrap();
-    shortened.replace(4..11, "").unwrap();
-    assert_eq!(shortened.remove_added_title("Old", "New"), Some(5));
-    shortened.undo().unwrap();
-    assert_eq!(
-        shortened.document.root.value(),
-        json!({"type":"doc","content":[heading("Old longer"), heading("New"), body("Body edit")]})
-    );
-    assert_eq!(shortened.selection.head, caret_at(&shortened, &[2], 9));
-    shortened.undo().unwrap();
-    shortened.undo().unwrap();
-    assert_eq!(
-        shortened.document.root.value(),
-        json!({"type":"doc","content":[heading("New"), body("Body")]})
-    );
+    let mut lengthened = titled();
+    lengthened.replace(4..4, " longer").unwrap();
+    let longer = lengthened.document.root.value();
+    lengthened.undo().unwrap();
+    assert_eq!(lengthened.remove_added_title("New"), Some(5));
+    lengthened.redo().unwrap();
+    assert_eq!(lengthened.document.root.value(), longer);
 
-    let mut joined = fixture(shown.clone());
+    let mut joined = titled();
     joined.replace(4..end(&joined, 2) - 2, "").unwrap();
     let deleted = joined.document.root.value();
     assert!(deleted.to_string().contains("dy"), "{deleted}");
     joined.undo().unwrap();
-    assert_eq!(joined.remove_added_title("Old", "New"), Some(5));
+    assert_eq!(joined.remove_added_title("New"), Some(5));
     joined.redo().unwrap();
     assert_eq!(joined.document.root.value(), deleted);
 
-    let mut emptied = fixture(shown.clone());
-    let range = 4..emptied.document.units() - 1;
-    emptied.replace(range, "").unwrap();
-    emptied.undo().unwrap();
-    assert_eq!(emptied.remove_added_title("Old", "New"), Some(5));
-    emptied.redo().unwrap();
-    let saved = emptied.document.serialize().unwrap();
-    assert!(Document::parse(saved).is_ok());
-    assert!(emptied.document.resolve(emptied.selection.head).is_ok());
-    let caret = emptied.selection.range();
-    emptied.replace(caret, "Typed").unwrap();
-    assert_eq!(
-        emptied.document.root.value(),
-        json!({"type":"doc","content":[body("Typed")]})
-    );
-
-    let mut distinct = fixture(shown);
-    distinct.replace(4..4, "er").unwrap();
-    assert_eq!(distinct.remove_added_title("Old", "New"), None);
+    let mut retyped = titled();
+    retyped.replace(1..4, "").unwrap();
+    retyped.replace(1..1, "Old").unwrap();
+    assert_eq!(retyped.document.root.value(), shown);
+    assert_eq!(retyped.remove_added_title("New"), None);
+    retyped.undo().unwrap();
+    retyped.undo().unwrap();
+    assert_eq!(retyped.remove_added_title("New"), Some(5));
+    retyped.redo().unwrap();
+    retyped.redo().unwrap();
+    assert_eq!(retyped.document.root.value(), shown);
+    assert_eq!(retyped.remove_added_title("New"), None);
 }
 
 #[test]

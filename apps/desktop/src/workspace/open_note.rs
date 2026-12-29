@@ -8509,17 +8509,16 @@ mod tests {
             );
         };
         for (old, new, edit, typed_here) in [
-            ("Old", "Newer", "Body one", false),
-            ("Newer", "Newest", "Body two", false),
-            ("Newest", "Latest", "Body three", true),
+            ("Old", "Newer", " one", false),
+            ("Newer", "Newest", " two", false),
+            ("Newest", "Latest", " three", true),
         ] {
             settle(cx, |cx| headings(&shown(cx)) == [old]);
             let body = stored_body(&runtime, "summary").replace(old, new);
             store(&body);
             settle(cx, |cx| headings(&shown(cx)) == [old, new]);
             let editor = summary_editor(&note, "summary", cx);
-            let draft = shown(cx).replace("Body", edit);
-            editor.update(cx, |editor, cx| editor.replace_content(&draft, cx));
+            editor.update(cx, |editor, cx| editor.append_for_test(edit, cx));
             if typed_here {
                 note.update(cx, |note, cx| note.edit_title_draft(new.into(), cx));
             }
@@ -8589,9 +8588,8 @@ mod tests {
             shown(cx).contains("Old") && shown(cx).contains("New")
         });
         let editor = summary_editor(&note, "summary", cx);
-        let draft = shown(cx).replace("Body", "Body edited");
         editor.update_in(cx, |editor, window, cx| {
-            editor.replace_content(&draft, cx);
+            editor.append_for_test(" edited", cx);
             gpui::EntityInputHandler::replace_and_mark_text_in_range(
                 editor, None, "日本", None, window, cx,
             );
@@ -8622,6 +8620,91 @@ mod tests {
             execute(&runtime, "SELECT title FROM sessions", vec![])[0]["title"],
             "New"
         );
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn an_old_title_typed_above_the_new_one_is_never_removed(cx: &mut gpui::TestAppContext) {
+        let (fixture, cx) = summary_fixture(cx, "Old", &["summary"]);
+        let (note, runtime) = (fixture.note.clone(), fixture.runtime.clone());
+        let shown = |cx: &mut gpui::VisualTestContext| {
+            summary_editor(&note, "summary", cx)
+                .read_with(cx, |editor, _| editor.document_body())
+                .unwrap_or_default()
+        };
+        settle(cx, |cx| shown(cx).contains("Body"));
+        let body = stored_body(&runtime, "summary").replace("Old", "New");
+        execute(
+            &runtime,
+            "UPDATE session_documents
+             SET body = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+             WHERE id = 'summary'",
+            vec![json!(body)],
+        );
+        settle(cx, |cx| {
+            shown(cx).contains("Old") && shown(cx).contains("New")
+        });
+        let editor = summary_editor(&note, "summary", cx);
+        let typed = shown(cx).replace("Body", "Body edited");
+        editor.update(cx, |editor, cx| editor.replace_content(&typed, cx));
+        retitle_elsewhere(&runtime, "Old", "New");
+        settle(cx, |cx| {
+            stored_body(&runtime, "summary").contains("edited")
+                && note.read_with(cx, |note, _| {
+                    !note.is_busy()
+                        && note.current.as_ref().unwrap().summary.title.as_ref() == "New"
+                })
+        });
+        let kept = |body: &str| body.contains("Old") && body.contains("New");
+        assert!(kept(&stored_body(&runtime, "summary")));
+        assert!(kept(
+            &editor
+                .read_with(cx, |editor, _| editor.document_body())
+                .unwrap()
+        ));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_title_saved_elsewhere_does_not_stop_a_failed_removal_from_returning(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Old", &["first", "second"]);
+        let (note, runtime) = (fixture.note.clone(), fixture.runtime.clone());
+        let shown = |cx: &mut gpui::VisualTestContext| {
+            summary_editor(&note, "first", cx)
+                .read_with(cx, |editor, _| editor.document_body())
+                .unwrap_or_default()
+        };
+        settle(cx, |cx| shown(cx).contains("Body"));
+        execute(
+            &runtime,
+            "UPDATE session_documents
+             SET body = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+             WHERE id = 'first'",
+            vec![json!(summary_body("New", "Body"))],
+        );
+        settle(cx, |cx| {
+            shown(cx).contains("Old") && shown(cx).contains("New")
+        });
+        let editor = summary_editor(&note, "first", cx);
+        editor.update(cx, |editor, cx| editor.append_for_test(" edited", cx));
+        execute(&runtime, REFUSE_REMOVAL, vec![]);
+        let second = NoteTab::Summary("second".into());
+        note.update(cx, |note, cx| {
+            note.select_tab(second.clone(), cx);
+            note.remove_summary("second".into(), cx);
+            editor.update(cx, |editor, cx| assert!(editor.follow_title("New", cx)));
+        });
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| !note.message.is_empty())
+        });
+        note.read_with(cx, |note, _| assert_eq!(note.view.as_ref(), Some(&second)));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, cx| !note.has_unsaved_summary(cx))
+        });
+        let body = stored_body(&runtime, "first");
+        assert!(body.contains("edited") && !body.contains("Old"), "{body}");
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 

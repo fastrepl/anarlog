@@ -18,6 +18,10 @@ fn is_title_heading(node: &Value) -> bool {
 }
 
 pub fn ensure_first_line_title(body: &str, title: &str) -> Option<String> {
+    with_first_line_title(body, title).map(|(body, _)| body)
+}
+
+pub(super) fn with_first_line_title(body: &str, title: &str) -> Option<(String, bool)> {
     let title = title.trim();
     let mut document: Value = if body.trim().is_empty() {
         json!({"type": "doc", "content": []})
@@ -30,24 +34,28 @@ pub fn ensure_first_line_title(body: &str, title: &str) -> Option<String> {
             return None;
         }
         blocks.insert(0, json!({"type":"heading","attrs":{"level":1}}));
-        return Some(document.to_string());
+        return Some((document.to_string(), true));
     }
     let heading = json!({
         "type": "heading",
         "attrs": {"level": 1},
         "content": [{"type": "text", "text": title}],
     });
-    match blocks.first() {
+    let added = match blocks.first() {
         Some(first) if is_title_heading(first) && text(first).trim() == title => return None,
         Some(first)
             if (first["type"] == "paragraph" && text(first).trim() == title)
                 || (is_title_heading(first) && text(first).trim().is_empty()) =>
         {
-            blocks[0] = heading
+            blocks[0] = heading;
+            false
         }
-        _ => blocks.insert(0, heading),
-    }
-    Some(document.to_string())
+        _ => {
+            blocks.insert(0, heading);
+            true
+        }
+    };
+    Some((document.to_string(), added))
 }
 
 pub fn first_line_title(body: &str) -> Option<String> {
@@ -65,15 +73,6 @@ pub fn first_line_title(body: &str) -> Option<String> {
     } else {
         Some(String::new())
     }
-}
-
-pub(super) fn starts_with_added_title(
-    blocks: &Sequence<NodeRef>,
-    added: &str,
-    title: &str,
-) -> bool {
-    blocks.get(0).is_some_and(|block| is_title(block, added))
-        && blocks.get(1).is_some_and(|block| is_title(block, title))
 }
 
 pub(super) fn is_title(block: &NodeRef, title: &str) -> bool {

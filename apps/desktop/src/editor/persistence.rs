@@ -208,15 +208,17 @@ impl SaveJournal {
         self.shared.wake.notify_one();
     }
 
-    pub fn remove_added_title(&self, added: &str, title: &str) -> bool {
+    pub fn remove_added_title(&self, title: &str) -> bool {
         let mut state = self.shared.state.lock().expect("editor journal");
         match &mut state.phase {
             JournalPhase::Clean => true,
             JournalPhase::Pending { draft, .. } | JournalPhase::Failed { draft, .. } => {
-                let root = &mut draft.document.root;
-                let removed = super::title::starts_with_added_title(&root.children, added, title);
+                let document = &mut draft.document;
+                let removed = document.has_added_title_above(title);
                 if removed {
-                    *root = root.with_children(root.children.split(1).1);
+                    let rest = document.root.children.split(1).1;
+                    document.root = document.root.with_children(rest);
+                    document.added_title = None;
                 }
                 removed
             }

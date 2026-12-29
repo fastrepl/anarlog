@@ -3,7 +3,7 @@ use std::sync::Arc;
 use desktop_runtime::{DocumentSnapshot, ServiceError};
 use gpui::{Context, Entity, Task, Window};
 
-use super::{EditorPane, SyncState, normalize_stored_prosemirror, with_title};
+use super::{EditorPane, SyncState, normalize_stored_prosemirror};
 use crate::editor::{
     document::Document,
     model::{EditorModel, Selection},
@@ -225,7 +225,7 @@ impl EditorPane {
         let title = self.title.clone();
         cx.background_executor().spawn(async move {
             let body = stored_prosemirror(body, &format)?;
-            Document::parse(with_title(body, title.as_deref()))
+            Document::parse_titled(body, title.as_deref())
         })
     }
 

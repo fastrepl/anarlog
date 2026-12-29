@@ -808,7 +808,7 @@ impl EditorPane {
                     ));
                 }
             };
-            let mut document = Document::parse(with_title(body, display_title.as_deref()))?;
+            let mut document = Document::parse_titled(body, display_title.as_deref())?;
             document.ensure_image_trailing_paragraphs();
             let (journal, events) = SaveJournal::start(runtime, snapshot.clone())
                 .await
@@ -2412,21 +2412,22 @@ impl EditorPane {
 
     pub fn follow_title(&mut self, title: &str, cx: &mut Context<Self>) -> bool {
         let title = title.trim();
-        let Some(added) = self.title.clone().filter(|added| added.trim() != title) else {
-            return false;
-        };
         if title.is_empty()
+            || self
+                .title
+                .as_ref()
+                .is_none_or(|added| added.trim() == title)
             || self.read_only
             || self.save_conflict()
             || super::title::first_line_title(&self.init.document.body).as_deref() != Some(title)
-            || self.model.as_ref().is_none_or(|model| {
-                let blocks = &model.document.root.children;
-                !super::title::starts_with_added_title(blocks, added.trim(), title)
-            })
+            || self
+                .model
+                .as_ref()
+                .is_none_or(|model| !model.document.has_added_title_above(title))
             || self
                 .journal
                 .as_ref()
-                .is_some_and(|journal| !journal.remove_added_title(added.trim(), title))
+                .is_some_and(|journal| !journal.remove_added_title(title))
         {
             return false;
         }
@@ -2434,7 +2435,7 @@ impl EditorPane {
         let Some(mut model) = self.model.take() else {
             return false;
         };
-        let Some(removed) = model.remove_added_title(added.trim(), title) else {
+        let Some(removed) = model.remove_added_title(title) else {
             self.model = Some(model);
             return false;
         };
@@ -2451,7 +2452,7 @@ impl EditorPane {
         self.set_title(title);
         self.install_displayed_model_clean(model, cx);
         if dirty {
-            self.edited(before, Ok(()), cx);
+            self.apply_edit(before, Ok(()), cx);
         }
         true
     }
@@ -2621,6 +2622,12 @@ impl EditorPane {
     }
 
     #[cfg(test)]
+    pub(crate) fn append_for_test(&mut self, text: &str, cx: &mut Context<Self>) {
+        let end = self.model.as_ref().unwrap().document.units() - 1;
+        assert!(self.replace_text(Some(end..end), text, cx));
+    }
+
+    #[cfg(test)]
     pub(crate) fn undo_for_test(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(model) = &mut self.model else {
             return false;
@@ -2748,7 +2755,7 @@ impl EditorPane {
     fn shown_version(&self, body: &str, format: &str) -> Option<super::document::Document> {
         let body = conflict::stored_prosemirror(body.into(), format).ok()?;
         let mut document =
-            super::document::Document::parse(with_title(body, self.title.as_deref())).ok()?;
+            super::document::Document::parse_titled(body, self.title.as_deref()).ok()?;
         document.ensure_image_trailing_paragraphs();
         Some(document)
     }
@@ -3188,6 +3195,15 @@ impl EditorPane {
     }
 
     pub(super) fn edited(&mut self, before: u64, result: EditResult<()>, cx: &mut Context<Self>) {
+        if self.apply_edit(before, result, cx) && self.backend == EditorBackend::LocalJournal {
+            cx.emit(EditorEvent::Dirty {
+                session_id: self.init.session_id.clone(),
+                dirty: true,
+            });
+        }
+    }
+
+    fn apply_edit(&mut self, before: u64, result: EditResult<()>, cx: &mut Context<Self>) -> bool {
         Caret::reset_entity(&self.caret, cx);
         if let Err(error) = result {
             if !self.is_remotely_deleted() {
@@ -3197,9 +3213,10 @@ impl EditorPane {
             self.message.clear();
         }
         let Some(model) = &mut self.model else {
-            return;
+            return false;
         };
-        if model.revision != before {
+        let changed = model.revision != before;
+        if changed {
             self.brief_preview_base_model = None;
             self.spell_menu = None;
             if !self.comment_anchors.is_empty()
@@ -3237,10 +3254,6 @@ impl EditorPane {
                             journal.publish(model.revision, model.document.clone());
                         }
                     }
-                    cx.emit(EditorEvent::Dirty {
-                        session_id: self.init.session_id.clone(),
-                        dirty: true,
-                    });
                 }
                 EditorBackend::External => {
                     if !model.composing() && !self.read_only {
@@ -3265,6 +3278,7 @@ impl EditorPane {
             self.reveal_caret();
         }
         cx.notify();
+        changed
     }
 
     pub fn command(&mut self, command: BlockCommand, cx: &mut Context<Self>) {
@@ -5828,12 +5842,10 @@ impl EditorPane {
         {
             *ext = in_flight;
         }
-        let body = with_title(
-            normalize_stored_prosemirror(snapshot.body.clone()),
-            self.title.as_deref(),
-        );
+        let body = normalize_stored_prosemirror(snapshot.body.clone());
+        let title = self.title.clone();
         let job = cx.background_executor().spawn(async move {
-            let mut document = Document::parse(body)?;
+            let mut document = Document::parse_titled(body, title.as_deref())?;
             document.ensure_image_trailing_paragraphs();
             Ok(document)
         });
@@ -7912,12 +7924,6 @@ pub(super) fn normalize_stored_prosemirror(body: Arc<str>) -> Arc<str> {
     } else {
         body
     }
-}
-
-fn with_title(body: Arc<str>, title: Option<&str>) -> Arc<str> {
-    title
-        .and_then(|title| super::title::ensure_first_line_title(&body, title))
-        .map_or(body, Into::into)
 }
 
 fn interval_distance(value: Pixels, low: Pixels, high: Pixels) -> f32 {

@@ -5645,6 +5645,8 @@ fn an_open_menu_still_replaces_its_own_text_after_an_added_title_goes(cx: &mut T
     let editor = &fixture.editor;
     editor.update(cx, |editor, cx| {
         editor.set_title("Old");
+        let document = &mut editor.model.as_mut().unwrap().document;
+        document.added_title = document.root.children.get(0).cloned();
         editor.init.document.body =
             json!({"type": "doc", "content": [heading("New"), paragraph("Ask ")]})
                 .to_string()
@@ -5668,6 +5670,7 @@ fn an_open_menu_still_replaces_its_own_text_after_an_added_title_goes(cx: &mut T
             .unwrap(),
         )
         .unwrap();
+        model.document.added_title = model.document.root.children.get(0).cloned();
         let end = model.document.units() - 1;
         editor.init.document.body =
             json!({"type": "doc", "content": [heading("Next"), paragraph("Ask ")]})
