@@ -13,6 +13,7 @@ const TEXT_WINDOW_MS: f64 = 500.0;
 const MIN_TEXT_AGREEMENT_RATIO: f64 = 0.5;
 const MIN_HEARD_RATIO: f64 = 0.5;
 const MIC_CHANNEL: i64 = 0;
+const REMOTE_CHANNEL: i64 = 1;
 const MIXED_CHANNEL: i64 = 2;
 
 #[derive(Debug, Default, PartialEq)]
@@ -43,16 +44,21 @@ pub fn carry_manual_names(
         if unreadable {
             lose(&mut unmatched, "");
         }
-        let owners = manual_owners(&assignments, &previous);
-        let aligned = same_audio(&previous, &next, &heard);
-        for (word, owner) in previous.iter().zip(&owners) {
-            if let Some(owner) = owner
-                && !(aligned && word.usable)
+        let mut owners = manual_owners(&assignments, &previous);
+        let anywhere = same_audio(previous.iter(), &next, &heard, |_, _| true);
+        let whole = same_audio(previous.iter(), &next, &heard, compatible);
+        let aligned = [MIC_CHANNEL, REMOTE_CHANNEL, MIXED_CHANNEL].map(|channel| {
+            let said = previous.iter().filter(|word| word.channel == channel);
+            anywhere && (whole || same_audio(said, &next, &heard, compatible))
+        });
+        for (word, owner) in previous.iter().zip(&mut owners) {
+            if !(aligned[word.channel as usize] && word.usable)
+                && let Some(owner) = owner.take()
             {
-                lose(&mut unmatched, &assignments[*owner].human_id);
+                lose(&mut unmatched, &assignments[owner].human_id);
             }
         }
-        if aligned {
+        if aligned.contains(&true) {
             turns.extend(old_turns(&previous, &owners, names.len()));
             old.extend(old_words(previous, &owners, names.len()));
         }
@@ -526,15 +532,22 @@ fn manual_owners(assignments: &[Assignment], words: &[Speech<'_>]) -> Vec<Option
         .collect()
 }
 
-fn same_audio(previous: &[Speech<'_>], next: &[Speech<'_>], heard: &Timeline) -> bool {
+fn same_audio<'a>(
+    previous: impl Iterator<Item = &'a Speech<'a>>,
+    next: &[Speech<'_>],
+    heard: &Timeline,
+    comparable: impl Fn(i64, i64) -> bool,
+) -> bool {
     let mut total = 0;
     let mut agreed = 0;
-    for word in previous.iter().filter(|word| word.usable) {
+    for word in previous.filter(|word| word.usable) {
         let length = word.text.chars().count();
         total += length;
         let nearby: String = heard
             .over(word.start - TEXT_WINDOW_MS, word.end + TEXT_WINDOW_MS)
-            .map(|(index, _)| next[index].text.as_str())
+            .map(|(index, _)| &next[index])
+            .filter(|other| comparable(word.channel, other.channel))
+            .map(|other| other.text.as_str())
             .collect();
         if nearby.contains(&word.text) {
             agreed += length;
@@ -1613,5 +1626,37 @@ mod tests {
         let (shown, unmatched, _) = carry(&[both_named(), second], &transcript("n", &said));
         assert_eq!(shown, "ana ana ben ben - -");
         assert_eq!(unmatched, ["cy"]);
+    }
+
+    #[test]
+    fn a_resumed_part_is_not_placed_by_the_same_word_on_another_channel() {
+        let first = transcript("o", &[("hello", 0, 400, MIC, None)]);
+        let second = named(
+            transcript("p", &[("hello", 0, 400, REMOTE, Some(0))]),
+            &[voice("ana", REMOTE, Some(0))],
+        );
+        let next = [
+            ("hello", 0, 400, MIC, None),
+            ("thanks", 0, 400, REMOTE, Some(1)),
+            ("hello", 60_000, 60_400, REMOTE, Some(0)),
+        ];
+        let (shown, unmatched, _) = carry(&[first, second], &transcript("n", &next));
+        assert_eq!(shown, "- - -");
+        assert_eq!(unmatched, ["ana"]);
+    }
+
+    #[test]
+    fn a_microphone_name_stays_when_everything_is_heard_on_the_microphone() {
+        let said = [
+            ("mine", 0, 600, MIC, None),
+            ("theirs", 1_000, 1_600, REMOTE, Some(0)),
+            ("later", 2_000, 2_600, REMOTE, Some(0)),
+        ];
+        let names = [voice("me", MIC, None), voice("ana", REMOTE, Some(0))];
+        let next = said.map(|(text, start, end, _, _)| (text, start, end, MIC, None));
+        let old = named(transcript("o", &said), &names);
+        let (shown, unmatched, _) = carry(&[old], &transcript("n", &next));
+        assert_eq!(shown, "me - -");
+        assert_eq!(unmatched, ["ana"]);
     }
 }
