@@ -1187,6 +1187,15 @@ msgstr "Endre bilde"
 msgid "Change speaker"
 msgstr "Endre taler"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Taler: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Taler {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Endringer blir på denne enheten til du gjenopptar synkroniseringen."

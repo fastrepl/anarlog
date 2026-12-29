@@ -1187,6 +1187,15 @@ msgstr "Αλλαγή φωτογραφίας"
 msgid "Change speaker"
 msgstr "Αλλαγή ομιλητή"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Ομιλητής: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Ομιλητής {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Οι αλλαγές παραμένουν σε αυτή τη συσκευή μέχρι να συνεχίσετε τον συγχρονισμό."

@@ -1187,6 +1187,15 @@ msgstr "Ndrysho foton"
 msgid "Change speaker"
 msgstr "Ndrysho folësin"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Folësi: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Folësi {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Ndryshimet mbeten në këtë pajisje derisa ta vazhdosh sinkronizimin."

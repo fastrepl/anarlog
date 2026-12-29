@@ -1007,6 +1007,15 @@ msgstr "Cambiar a foto"
 msgid "Change speaker"
 msgstr "Cambiar o falante"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Falante: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Falante {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Os cambios quedan neste dispositivo ata que retomes a sincronización."

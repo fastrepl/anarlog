@@ -1187,6 +1187,15 @@ msgstr "Athraigh an grianghraf"
 msgid "Change speaker"
 msgstr "Athraigh an cainteoir"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Cainteoir: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Cainteoir {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Fanann athruithe ar an ngléas seo go dtí go leanann tú den sioncronú."

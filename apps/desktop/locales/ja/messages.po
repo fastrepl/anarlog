@@ -1193,6 +1193,15 @@ msgstr "写真を変更"
 msgid "Change speaker"
 msgstr "話者を変更"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "話者：{name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "話者{number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "同期を再開するまで、変更はこのデバイスに保存されます。"

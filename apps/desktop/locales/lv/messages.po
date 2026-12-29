@@ -1187,6 +1187,15 @@ msgstr "Mainīt fotoattēlu"
 msgid "Change speaker"
 msgstr "Mainīt runātāju"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Runātājs: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "{number}. runātājs"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Izmaiņas paliek šajā ierīcē, līdz atsāksiet sinhronizāciju."

@@ -1179,6 +1179,15 @@ msgstr "Cambiar la fòto"
 msgid "Change speaker"
 msgstr "Cambiar de locutor"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Locutor : {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Locutor {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Las modificacions demòran sus aqueste aparelh fins que reprengatz la sincronizacion."

@@ -1179,6 +1179,15 @@ msgstr "Newid y llun"
 msgid "Change speaker"
 msgstr "Newid siaradwr"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Siaradwr: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Siaradwr {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Mae newidiadau'n aros ar y ddyfais hon nes i chi ailddechrau cysoni."

@@ -1187,6 +1187,15 @@ msgstr "Fotó módosítása"
 msgid "Change speaker"
 msgstr "Beszélő módosítása"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Beszélő: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "{number}. beszélő"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "A módosítások ezen az eszközön maradnak, amíg nem folytatja a szinkronizálást."

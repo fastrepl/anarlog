@@ -1007,6 +1007,15 @@ msgstr "Foto änneren"
 msgid "Change speaker"
 msgstr "Spriecher änneren"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Spriecher: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Spriecher {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "D'Ännerunge bleiwen op dësem Apparat, bis Dir d'Synchroniséierung weiderféiert."

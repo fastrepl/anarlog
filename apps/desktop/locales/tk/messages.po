@@ -1151,6 +1151,15 @@ msgstr "Suraty üýtgediň"
 msgid "Change speaker"
 msgstr "Gepleýäni üýtgediň"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Gepleýän: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Gepleýän {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Sinhronlaşdyrmany dowam etdirýänçäňiz üýtgeşmeler şu enjamda galýar."

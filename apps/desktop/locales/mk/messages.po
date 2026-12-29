@@ -1187,6 +1187,15 @@ msgstr "Смени фотографија"
 msgid "Change speaker"
 msgstr "Смени говорник"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Говорник: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Говорник {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Промените остануваат на овој уред додека не ја продолжите синхронизацијата."
