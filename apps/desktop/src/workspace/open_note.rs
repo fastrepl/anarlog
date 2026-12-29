@@ -8719,6 +8719,9 @@ mod tests {
         settle(cx, |_| {
             first_line_title(&stored_body(&runtime, "summary")).as_deref() == Some("New Old")
         });
+        settle(cx, |cx| {
+            note.read_with(cx, |note, cx| !note.has_unsaved_summary(cx))
+        });
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
