@@ -1843,6 +1843,7 @@ impl WorkspaceView {
         created: Option<oneshot::Sender<SessionId>>,
         cx: &mut Context<Self>,
     ) {
+        self.note.update(cx, |note, _| note.set_stored(&id));
         crate::telemetry::track(
             "note_created",
             &[("has_event_id", serde_json::json!(false))],
