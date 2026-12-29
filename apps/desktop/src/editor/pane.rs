@@ -7527,6 +7527,10 @@ impl Render for EditorPane {
                         .text_sm()
                         .px_2()
                         .cursor_pointer()
+                        .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        })
                         .on_click(cx.listener(|this, _, _, cx| this.merge_external(cx)))
                         .child("Merge nonoverlapping remote changes"),
                     self.full_width,
