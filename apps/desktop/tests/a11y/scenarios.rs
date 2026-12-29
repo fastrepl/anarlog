@@ -1726,13 +1726,17 @@ fn automation_edits_from_the_keyboard_keep_focus_in_view() {
     assert_eq!(memo, Some(gpui::Toggled::False));
 
     reach("shift-tab", button("Remove Markdown export"));
-    assert_eq!(press(&["enter"]), button("Remove Notion update"));
+    let action = (Role::ComboBox, "Action".to_owned());
+    assert_eq!(press(&["enter"]), action);
+    app.key_press("enter");
+    assert_eq!(app.tree().root().items(Role::ComboBox).len(), 2);
+    app.key_press("escape");
+    assert_eq!(press(&["shift-tab"]), button("Remove Notion update"));
     assert_eq!(press(&["enter"]), button("Add step"));
     for _ in 0..2 {
         assert_eq!(press(&["enter", "up", "enter"]), button("Add step"));
     }
     assert_eq!(app.tree().root().items(Role::ComboBox).len(), 5);
-    let action = (Role::ComboBox, "Action".to_owned());
     reach("shift-tab", action.clone());
     assert_eq!(press(&["enter", "down", "enter"]), action);
     assert_eq!(app.tree().focused().value(), Some("Post a recap to Slack"));

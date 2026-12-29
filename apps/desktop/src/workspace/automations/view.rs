@@ -1866,8 +1866,13 @@ impl AutomationsView {
                 let last = index + 1 == workflow.steps.len();
                 let name = crate::i18n::t(step.kind().short_label(), cx);
                 let label = crate::i18n::tf("Remove {0}", &[("0", name)], cx);
-                let focus =
-                    window.with_id(index, |window| Self::stop("remove-step", true, window, cx));
+                let (focus, action) = window.with_id(index, |window| {
+                    (
+                        Self::stop("remove-step", true, window, cx),
+                        Self::stop("step-type", true, window, cx),
+                    )
+                });
+                let next = if last { self.add_step.clone() } else { action };
                 self.tracked(
                     button_ghost_icon("remove-step", colors).a11y_button(label),
                     &focus,
@@ -1876,9 +1881,7 @@ impl AutomationsView {
                 .on_click(cx.listener(
                     move |this, event: &gpui::ClickEvent, window, cx| {
                         let step = step_id.clone();
-                        if last {
-                            this.add_step.focus(window, cx);
-                        }
+                        next.focus(window, cx);
                         if event.is_keyboard() {
                             this.reveal = window.focused(cx);
                         }
