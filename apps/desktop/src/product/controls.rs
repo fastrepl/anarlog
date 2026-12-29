@@ -432,7 +432,6 @@ pub fn search_field(focused: bool, input: impl IntoElement, colors: &Theme) -> D
                 .line_height(px(20.))
                 .flex()
                 .items_center()
-                .overflow_hidden()
                 .when(!focused, |input| input.opacity(0.7))
                 .child(input),
         )
