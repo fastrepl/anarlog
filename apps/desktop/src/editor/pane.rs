@@ -415,6 +415,7 @@ enum EditorDragMode {
 
 pub(super) struct LinkEditor {
     pub(super) input: Entity<TextInput>,
+    target: Option<(u64, super::model::Selection)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -6419,10 +6420,24 @@ impl EditorPane {
         });
         self.link_input = Some(LinkEditor {
             input,
+            target: self.link_target(),
             _subscriptions: vec![sub_input, sub_blur],
         });
         focus_handle.focus(window, cx);
         cx.notify();
+    }
+
+    fn link_target(&self) -> Option<(u64, super::model::Selection)> {
+        self.model
+            .as_ref()
+            .filter(|_| !self.read_only)
+            .map(|model| (model.revision, model.selection))
+    }
+
+    fn link_field_has_its_text(&self) -> bool {
+        self.link_input
+            .as_ref()
+            .is_some_and(|editor| editor.target == self.link_target())
     }
 
     pub(super) fn close_link_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -6435,6 +6450,9 @@ impl EditorPane {
     }
 
     pub(super) fn commit_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.link_field_has_its_text() {
+            return self.close_link_editor(window, cx);
+        }
         let Some(href) = self
             .link_input
             .as_ref()
@@ -6458,6 +6476,9 @@ impl EditorPane {
     }
 
     pub(super) fn remove_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.link_field_has_its_text() {
+            return self.close_link_editor(window, cx);
+        }
         if let Some(model) = &mut self.model {
             let before = model.revision;
             let result = model.set_link("");

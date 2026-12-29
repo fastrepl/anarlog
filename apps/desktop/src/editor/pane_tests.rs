@@ -1001,6 +1001,80 @@ fn link_input_entity_commits_on_submit_prepopulates_and_dismisses(cx: &mut TestA
 }
 
 #[gpui::test]
+fn a_link_field_never_links_text_it_was_not_opened_for(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("visit anarlog today")]);
+    let editor = fixture.editor.clone();
+    let start = editor.read_with(cx, |e, _| {
+        e.model.as_ref().unwrap().document.edge_caret(false)
+    });
+    let select = |editor: &mut EditorPane, from: usize, to: usize| {
+        editor
+            .model
+            .as_mut()
+            .unwrap()
+            .select(super::model::Selection {
+                anchor: start + from,
+                head: start + to,
+            });
+    };
+    for change in ["selection", "text", "document", "read-only"] {
+        for repaint in [false, true] {
+            editor.update_in(cx, |e, window, cx| {
+                select(e, 6, 13);
+                e.open_link_editor(window, cx);
+            });
+            frame(cx);
+            let input = editor.read_with(cx, |e, _| e.link_input.as_ref().unwrap().input.clone());
+            input.update(cx, |i, cx| i.set_text("https://example.com".into(), cx));
+            let changed = editor.update(cx, |e, cx| {
+                match change {
+                    "selection" => select(e, 14, 19),
+                    "text" => {
+                        let model = e.model.as_mut().unwrap();
+                        let before = model.revision;
+                        let result = model.replace(start..start, "please ");
+                        select(e, 6, 13);
+                        e.edited(before, result, cx);
+                    }
+                    "document" => {
+                        let document = e.model.as_ref().unwrap().document.clone();
+                        e.replace_external_document(document, false, cx);
+                        select(e, 0, 5);
+                    }
+                    _ => {
+                        e.set_read_only_reason(
+                            super::pane::EditorReadOnlyReason::WritersPaused,
+                            true,
+                            cx,
+                        );
+                    }
+                }
+                cx.notify();
+                e.model.as_ref().unwrap().document.serialize().unwrap()
+            });
+            if repaint {
+                frame(cx);
+                assert!(
+                    editor.read_with(cx, |e, _| e.link_input.is_none()),
+                    "{change}"
+                );
+            }
+            cx.simulate_keystrokes("enter");
+            frame(cx);
+            editor.update(cx, |e, cx| {
+                assert!(e.link_input.is_none(), "{change}");
+                e.set_read_only_reason(super::pane::EditorReadOnlyReason::WritersPaused, false, cx);
+                let now = e.model.as_ref().unwrap().document.serialize().unwrap();
+                assert!(
+                    !now.contains("example.com"),
+                    "{change} {repaint}: {now} was {changed}"
+                );
+            });
+        }
+    }
+}
+
+#[gpui::test]
 fn drag_scroll_sign_word_block_drag_and_cmd_a_shift_click(cx: &mut TestAppContext) {
     let viewport = gpui::Bounds::new(point(px(0.), px(100.)), gpui::size(px(400.), px(200.)));
     assert!(super::pane::drag_scroll_delta(px(80.), viewport) < px(0.));
