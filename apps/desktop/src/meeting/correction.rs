@@ -861,9 +861,7 @@ pub async fn move_contents(
         );
         return Ok(result);
     }
-    let empty_note = anlg_tiptap::md_to_tiptap_json("")
-        .map_err(failure)?
-        .to_string();
+    let empty_note = json!({"type": "doc", "content": [{"type": "paragraph"}]}).to_string();
     let (from, to) = (source.clone(), target.clone());
     let MovePlan {
         source_title,
@@ -1206,6 +1204,52 @@ mod tests {
         assert_eq!(items.len(), 2);
         assert_eq!(items[0].speaker.as_deref(), Some("Ben"));
         assert_eq!(items[1].speaker.as_deref(), Some("Ada"));
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_moved_note_leaves_a_blank_memo_that_still_opens() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("move.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        sql(
+            &runtime,
+            "INSERT INTO sessions (id, title) VALUES ('from', 'From'), ('to', 'To')",
+        )
+        .await;
+        sql(&runtime, r#"INSERT INTO session_documents (id, session_id, kind, body)
+            SELECT value, value, 'note', '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Agenda"}]}]}'
+            FROM json_each('["from","to"]')"#).await;
+        let approvals = Approvals::default();
+        let execute = crate::meeting::tools::executor(runtime.clone(), approvals.clone(), None);
+        let moved = tokio::spawn(execute(
+            MeetingTool::MoveMeetingContents {
+                source_meeting_id: Some("from".into()),
+                target_meeting_id: "to".into(),
+            },
+            ToolContext {
+                call_id: "move".into(),
+                review: Some(std::sync::Arc::new(|_| true)),
+                ..Default::default()
+            },
+            CancellationToken::new(),
+        ));
+        pending(&approvals, "move").await;
+        approvals.resolve("move", true);
+        assert_eq!(moved.await.unwrap().unwrap()["status"], "moved");
+        let left = rows(
+            &runtime,
+            "SELECT body, body_format FROM session_documents WHERE id = 'from'",
+            vec![],
+        )
+        .await
+        .unwrap();
+        let (body, format) = (text(&left[0], "body"), text(&left[0], "body_format"));
+        assert!(!desktop_runtime::has_note_body_content(&body, &format));
+        crate::editor::EditorPane::stored_document(body.into(), &format).unwrap();
         runtime.shutdown().await.unwrap();
     }
 
