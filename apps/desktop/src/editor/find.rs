@@ -8,7 +8,7 @@ use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
 use super::{
     EditorPane,
-    document::{Document, NodeRef, inline_text},
+    document::{Document, NodeRef, inline_text, utf8},
     model::Selection,
     transcript::TranscriptView,
 };
@@ -306,6 +306,21 @@ fn carry_offset(old: &str, new: &str, offset: usize, after: Option<bool>) -> usi
     new_at + offset - old_at
 }
 
+fn grapheme_edge(text: &str, offset: usize, forward: bool) -> usize {
+    let Ok(at) = utf8(text, offset) else {
+        return offset;
+    };
+    let mut cursor = GraphemeCursor::new(at, text.len(), true);
+    let edge = match cursor.is_boundary(text, 0) {
+        Ok(false) if forward => cursor.next_boundary(text, 0),
+        Ok(false) => cursor.prev_boundary(text, 0),
+        _ => return offset,
+    };
+    edge.ok()
+        .flatten()
+        .map_or(offset, |edge| text[..edge].encode_utf16().count())
+}
+
 pub fn carry_selection(
     before: &Document,
     after: &Document,
@@ -346,7 +361,9 @@ pub fn carry_selection(
         });
         match closest {
             Some(block) => {
-                Some(new_ranges[block].start + carry_offset(text, &new[block], offset, after))
+                let offset = carry_offset(text, &new[block], offset, after);
+                let edge = grapheme_edge(&new[block], offset, after != Some(false));
+                Some(new_ranges[block].start + edge)
             }
             None => {
                 let next = new_ranges.get(removed_at).map(|range| range.start);
@@ -1094,6 +1111,17 @@ mod tests {
             carried(&["foo [bar] baz"], &["FOO! bar BAZ"]),
             ["FOO! [bar] BAZ"]
         );
+        for (before, after) in [
+            ("!|👩", "\u{0600}👩|?"),
+            ("a [👩 b] c", "x \u{0600}👩[ b] y"),
+            ("a ]b 👩[ c", "x ]b \u{0600}👩[ y"),
+            ("x น| ก", "y นำ| ข"),
+            ("x [กน] ก", "y [ก]นำ ข"),
+            ("x ]กน[ ก", "y ]ก[นำ ข"),
+        ] {
+            let merged = after.replace(['|', '[', ']'], "");
+            assert_eq!(carried(&[before], &[&merged]), [after]);
+        }
         assert_eq!(carried(&["A", "B|", "C"], &["A", "C"]), ["A|", "C"]);
         assert_eq!(carried(&["B|", "C"], &["C"]), ["|C"]);
         assert_eq!(carried(&["[A", "B]", "C"], &["A", "C"]), ["[A]", "C"]);
