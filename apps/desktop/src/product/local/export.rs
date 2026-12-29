@@ -289,7 +289,7 @@ fn typed_text(
 ) -> Vec<Value> {
     let plain = node["marks"].as_array().is_none_or(Vec::is_empty);
     let text = node["text"].as_str().unwrap_or_default().to_owned();
-    let mut linked = false;
+    let mut links = Vec::new();
     if let Some(marks) = node["marks"].as_array_mut() {
         marks.sort_by_key(|mark| mark["type"] == "code");
         let code = marks.last().is_some_and(|mark| mark["type"] == "code");
@@ -307,8 +307,8 @@ fn typed_text(
                 literal = Some(literal_address(&text));
                 return false;
             }
-            linked = true;
             escape_attributes(mark, names);
+            links.push(mark.clone());
             true
         });
         if let Some(literal) = literal {
@@ -318,12 +318,17 @@ fn typed_text(
         if code {
             return vec![node];
         }
+        if !links.is_empty() && marks.len() == links.len() && !text.contains(['\r', '\n']) {
+            node["text"] = json!(placeholder(names, escape_markdown(&text)));
+            return vec![node];
+        }
     }
+    let space = |text: &str| json!({"type": "text", "text": text, "marks": links});
     let mut nodes = Vec::new();
     let mut end = 0;
     for line in LINE.find_iter(&text) {
-        nodes.push(json!({"type": "text", "text": &text[end..line.start()]}));
-        let mut literal = if linked || format == Format::Pdf {
+        nodes.push(space(&text[end..line.start()]));
+        let mut literal = if !links.is_empty() || format == Format::Pdf {
             escape_markdown(line.as_str())
         } else {
             escape_around_addresses(line.as_str(), plain && next.is_none())
@@ -355,7 +360,7 @@ fn typed_text(
         nodes.push(node.clone());
         end = line.end();
     }
-    nodes.push(json!({"type": "text", "text": &text[end..]}));
+    nodes.push(space(&text[end..]));
     nodes.retain(|node| node["text"] != "");
     nodes
 }

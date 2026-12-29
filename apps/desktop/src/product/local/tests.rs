@@ -2954,6 +2954,7 @@ fn markdown_and_pdf_exports_show_text_links_and_images_as_written() {
         paragraph(&[text(
             r"C:\_t\[x] \\host <c> *a* _b_ [d](e) ![f](g) ~5 ~~h~~ R&D &amp; `q` a_b_c 1\",
         )]),
+        paragraph(&[text("a"), link(" ", url), text("b")]),
         paragraph(&[text("---")]),
         paragraph(&[marked(r"~a \[x] <c>\", json!({"type":"code"})), text("(b)")]),
         paragraph(&[
@@ -2976,9 +2977,8 @@ fn markdown_and_pdf_exports_show_text_links_and_images_as_written() {
         ("R*D ", "https://example.invalid/a_b?c=", " end"),
     ];
     let mut body = blocks.to_vec();
-    body.extend(
-        typed.map(|(before, url, after)| paragraph(&[text(&format!("{before}{url}{after}"))])),
-    );
+    let typed_line = |(before, url, after)| paragraph(&[text(&format!("{before}{url}{after}"))]);
+    body.extend(typed.map(typed_line));
     let line_break = json!({"type":"hardBreak"});
     body.push(paragraph(&[text(url), line_break.clone(), text("next")]));
     body.push(paragraph(&[text("last"), line_break.clone()]));
@@ -2994,28 +2994,32 @@ fn markdown_and_pdf_exports_show_text_links_and_images_as_written() {
         };
         let input = export::content(&meeting, &options, &mut Vec::new()).unwrap();
         let output = input.memo_md.unwrap();
-        let rendered = anlg_tiptap::md_to_tiptap_json(&output).unwrap();
-        let rendered = rendered["content"].as_array().unwrap();
-        for (block, stored) in rendered.iter().zip(&blocks) {
-            let mut stored = stored.clone();
-            if stored["type"] == "image" {
-                stored = paragraph(&[stored]);
+        let mut scheme = "https:";
+        let mut expected = blocks.to_vec();
+        for block in &mut expected {
+            if block["type"] == "image" {
+                *block = paragraph(std::slice::from_ref(block));
             }
-            assert_eq!(*block, stored, "{format:?}: {output}");
         }
         if format == Format::Markdown {
-            let mut lines = typed
-                .map(|(before, url, after)| paragraph(&[text(before), link(url, url), text(after)]))
-                .to_vec();
-            lines.push(paragraph(&[
+            expected.extend(typed.map(|(before, url, after)| {
+                paragraph(&[text(before), link(url, url), text(after)])
+            }));
+            expected.push(paragraph(&[
                 link(url, url),
                 line_break.clone(),
                 text("next"),
             ]));
-            assert_eq!(rendered[blocks.len()..][..lines.len()], lines, "{output}");
+        } else {
+            scheme = "unlinked:";
+            expected.extend(typed.map(typed_line));
+            expected.push(paragraph(&[text(url), line_break.clone(), text("next")]));
         }
-        let last = paragraph(&[text("last")]);
-        assert_eq!(*rendered.last().unwrap(), last, "{format:?}: {output}");
+        expected.push(paragraph(&[text("last")]));
+        let expected = json!(expected).to_string().replace("https:", scheme);
+        let expected: Value = serde_json::from_str(&expected).unwrap();
+        let rendered = anlg_tiptap::md_to_tiptap_json(&output.replace("https:", scheme)).unwrap();
+        assert_eq!(rendered["content"], expected, "{format:?}: {output}");
     }
 }
 
