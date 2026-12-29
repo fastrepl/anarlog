@@ -5905,8 +5905,8 @@ fn a_press_on_retry_or_merge_under_the_format_bar_saves_the_note_and_leaves_the_
                 .then_some((button.id, at))
         };
         let covered = || {
-            app.keys(&["secondary-a", "left"]);
-            (0..14)
+            app.keys(&["secondary-a", "left", "down"]);
+            (0..28)
                 .find_map(|_| {
                     app.keys(&["shift-right"]);
                     under_a_mark(false)
@@ -9888,6 +9888,64 @@ fn save_warnings_beside_a_draft_are_read_without_repeating_alerts_or_database_te
         .map(|_| ())
     });
     recovered(&app, not_loaded);
+}
+
+#[test]
+fn a_failed_save_keeps_its_warning_while_typing_until_the_draft_is_saved_or_in_conflict() {
+    const UNSAVED: &str = "What you typed isn't saved yet. Copy it before you close Anarlog.";
+    const CONFLICT: &str = "This note was changed somewhere else while you were editing. Your edits are not saved yet.";
+    const HOLD: &str = "CREATE TRIGGER hold_text BEFORE UPDATE ON session_documents
+         BEGIN SELECT RAISE(ABORT, 'held'); END;";
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-critique".into())));
+    app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
+    let shown = |text: &str| app.tree().try_find(Role::Status, text).map(|item| item.id);
+    let retry = || app.press(app.tree().find(Role::Button, "Unsaved · Retry save").id);
+    let mut seen = Vec::new();
+
+    run_sql(&app, HOLD);
+    app.keys(&["down", "h"]);
+    announced_as_new(&app, UNSAVED, &mut seen);
+    for key in ["i", "backspace", "enter", "secondary-z"] {
+        app.keys(&[key]);
+        assert_eq!(shown(UNSAVED), seen.last().copied(), "{key}");
+    }
+    app.app.update(|cx| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("x".repeat(1024 * 1024 + 1)))
+    });
+    app.keys(&["secondary-v"]);
+    app.until("the refused paste", |_| {
+        shown(UNSAVED).is_none().then_some(())
+    });
+    app.keys(&["j"]);
+    announced_as_new(&app, UNSAVED, &mut seen);
+
+    run_sql(&app, "DROP TRIGGER hold_text;");
+    app.keys(&["k"]);
+    assert_eq!(shown(UNSAVED), seen.last().copied(), "still not saved");
+    retry();
+    app.until("the saved draft", |tree| {
+        (!tree.outline().contains("nsaved")).then_some(())
+    });
+    app.keys(&["l"]);
+    assert_eq!(shown(UNSAVED), None);
+
+    run_sql(&app, HOLD);
+    app.keys(&["m"]);
+    announced_as_new(&app, UNSAVED, &mut seen);
+    run_sql(
+        &app,
+        "DROP TRIGGER hold_text;
+         UPDATE session_documents
+         SET body = json_set(body, '$.content[0].content[0].text', 'Elsewhere'),
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', max(updated_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), '+0.001 seconds')
+         WHERE id = 's-critique-summary';",
+    );
+    retry();
+    app.until("the conflict", |_| shown(CONFLICT));
+    app.keys(&["n"]);
+    assert!(shown(CONFLICT).is_some());
+    assert_eq!(shown(UNSAVED), None);
 }
 
 fn announced_as_new(app: &Harness, text: &str, seen: &mut Vec<gpui::accesskit::NodeId>) {

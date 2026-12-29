@@ -243,6 +243,7 @@ struct DropImportContext {
 
 type FirstBlock = Rc<dyn Fn(gpui::AnyElement, &mut Window, &mut App) -> gpui::AnyElement>;
 
+#[derive(Clone)]
 struct SaveWarning {
     shown: String,
     spoken: SharedString,
@@ -266,6 +267,7 @@ pub struct EditorPane {
     first_store: FirstStore,
     pub(super) message: String,
     save_warning: Option<SaveWarning>,
+    unsaved_warning: Option<SaveWarning>,
     save_warnings: u64,
     announce_retry: bool,
     pub(crate) newest_conflict: u64,
@@ -578,6 +580,7 @@ impl EditorPane {
             first_store: FirstStore::Settled,
             message: String::new(),
             save_warning: None,
+            unsaved_warning: None,
             save_warnings: 0,
             announce_retry: false,
             newest_conflict: 0,
@@ -970,6 +973,7 @@ impl EditorPane {
             first_store,
             message: String::new(),
             save_warning: None,
+            unsaved_warning: None,
             save_warnings: 0,
             announce_retry: false,
             newest_conflict: 0,
@@ -3093,7 +3097,10 @@ impl EditorPane {
                 self.message = error;
             }
         } else if !self.is_remotely_deleted() && !self.is_watch_stopped_message() {
-            self.message.clear();
+            match self.unsaved_warning.clone() {
+                Some(warning) => self.show_warning(warning),
+                None => self.message.clear(),
+            }
         }
         let Some(model) = &mut self.model else {
             return;
@@ -5295,6 +5302,13 @@ impl EditorPane {
         {
             self.newest_conflict = SAVE_CONFLICTS.fetch_add(1, Ordering::Relaxed);
         }
+        if !matches!(
+            self.lifecycle,
+            DocumentLifecycle::Loaded(SyncState::SaveError { .. })
+        ) && let Some(warning) = self.unsaved_warning.take()
+        {
+            self.clear_banner(&warning.shown);
+        }
         let retired = match (previous, &self.lifecycle) {
             (
                 DocumentLifecycle::Loaded(SyncState::RemotelyDeleted { .. }),
@@ -5345,12 +5359,14 @@ impl EditorPane {
         let (message, locale) = crate::i18n::unsaved_text_error(error, cx);
         let retried = std::mem::take(&mut self.announce_retry);
         let announce = retried || self.first_store != FirstStore::Missing;
-        self.show_warning(SaveWarning {
+        let warning = SaveWarning {
             spoken: message.clone().into(),
             shown: message,
             locale,
             announce,
-        });
+        };
+        self.unsaved_warning = Some(warning.clone());
+        self.show_warning(warning);
     }
 
     fn clear_banner(&mut self, banner: &str) {
