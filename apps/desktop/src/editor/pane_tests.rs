@@ -1,7 +1,7 @@
 use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 
 use desktop_runtime::{
-    DocumentSnapshot, OpenSession, Profile, RuntimeHandle, ServiceError, SessionId,
+    DocumentSnapshot, OpenSession, Profile, RuntimeHandle, RuntimeState, ServiceError, SessionId,
 };
 use futures::executor::block_on;
 use gpui::{
@@ -5659,4 +5659,14 @@ fn note_menu_labels_are_not_cut_off_above_or_below() {
         cx.notify();
     });
     assert_eq!((commands, mentions), (0, 0), "cut off (commands, mentions)");
+    let state = runtime.state();
+    drop((editor, runtime));
+    glyphs
+        .cx
+        .update_window(window, |_, window, _| window.remove_window())
+        .unwrap();
+    let executor = glyphs.cx.background_executor().clone();
+    wait_until(executor, "the runtime close", || {
+        matches!(*state.borrow(), RuntimeState::Closed(_))
+    });
 }
