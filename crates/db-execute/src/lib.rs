@@ -89,6 +89,13 @@ impl DbExecutor {
         query::try_run_write(self.db.as_ref(), &sql, &params).await
     }
 
+    pub async fn execute_write_transaction(
+        &self,
+        statements: Vec<TransactionStatement>,
+    ) -> Result<Vec<u64>> {
+        query::run_write_transaction(self.db.as_ref(), statements).await
+    }
+
     pub async fn execute_transaction(
         &self,
         statements: Vec<TransactionStatement>,

@@ -149,7 +149,26 @@ pub async fn run_transaction(
     db: &Db,
     statements: Vec<TransactionStatement>,
 ) -> crate::Result<Vec<u64>> {
-    let mut transaction = db.pool().begin_with("BEGIN IMMEDIATE").await?;
+    let transaction = db.pool().begin_with("BEGIN IMMEDIATE").await?;
+    run_statements(transaction, statements).await
+}
+
+pub async fn run_write_transaction(
+    db: &Db,
+    statements: Vec<TransactionStatement>,
+) -> crate::Result<Vec<u64>> {
+    let transaction = db
+        .pool()
+        .begin_with("BEGIN IMMEDIATE")
+        .await
+        .map_err(begin_error)?;
+    run_statements(transaction, statements).await
+}
+
+async fn run_statements(
+    mut transaction: Transaction<'_, Sqlite>,
+    statements: Vec<TransactionStatement>,
+) -> crate::Result<Vec<u64>> {
     let mut rows_affected = Vec::with_capacity(statements.len());
 
     for (statement_index, statement) in statements.into_iter().enumerate() {

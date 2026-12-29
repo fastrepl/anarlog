@@ -716,7 +716,7 @@ fn failed(message: impl Into<String>) -> ServiceError {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use desktop_runtime::{CancellationToken, Profile};
     use futures::StreamExt;
@@ -1023,7 +1023,7 @@ mod tests {
         .unwrap();
     }
 
-    fn block_queue(runtime: &RuntimeHandle) -> (oneshot::Sender<()>, Reply<()>) {
+    pub(crate) fn block_queue(runtime: &RuntimeHandle) -> (oneshot::Sender<()>, Reply<()>) {
         let (started, running) = oneshot::channel();
         let (release, resume) = oneshot::channel::<()>();
         let blocker = runtime
@@ -1037,7 +1037,7 @@ mod tests {
         (release, blocker)
     }
 
-    fn fill_queue(runtime: &RuntimeHandle) -> Vec<Reply<()>> {
+    pub(crate) fn fill_queue(runtime: &RuntimeHandle) -> Vec<Reply<()>> {
         std::iter::from_fn(|| runtime.flush().ok()).collect()
     }
 
@@ -1315,7 +1315,7 @@ mod tests {
         }
     }
 
-    fn hold(database: std::path::PathBuf, sql: &'static str) -> impl FnOnce() {
+    pub(crate) fn hold(database: std::path::PathBuf, sql: &'static str) -> impl FnOnce() {
         let (release, resume) = oneshot::channel::<()>();
         let (started, running) = oneshot::channel();
         let holder = std::thread::spawn(move || {
