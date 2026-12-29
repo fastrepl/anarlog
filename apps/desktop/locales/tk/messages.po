@@ -11687,3 +11687,31 @@ msgstr "Ses bölümi Intellektiň OpenRouter açaryny diňe openrouter.ai, eu.op
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "IT administratoryňyz Google Antigravity-ni öçürdi."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace the original transcript?"
+msgstr "Asyl transkript çalşyrylsynmy?"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but it isn't clear where these people speak:"
+msgstr "Täze transkript taýýar, ýöne bu adamlaryň nirede gepleýändigi belli däl:"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but some names you added can't be matched to it."
+msgstr "Täze transkript taýýar, ýöne goşan käbir adlaryňyzy oňa laýyk getirip bolmaýar."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "If you replace the original, you'll need to add these names again. The other names you added stay."
+msgstr "Asyl nusgany çalşyrsaňyz, bu adlary täzeden goşmaly bolarsyňyz. Goşan beýleki adlaryňyz galar."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Keep original"
+msgstr "Asyl nusgany saklaň"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace original"
+msgstr "Asyl nusgany çalşyryň"
+
+#: src/meeting/upload.rs
+msgid "The transcript changed, so nothing was replaced."
+msgstr "Transkript üýtgedi, şonuň üçin hiç zat çalşyrylmady."

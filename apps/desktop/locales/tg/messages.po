@@ -11474,3 +11474,31 @@ msgstr "Овоз калиди OpenRouter-и Интеллектро танҳо б
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Маъмури IT-и шумо Google Antigravity-ро хомӯш кардааст."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace the original transcript?"
+msgstr "Стенограммаи аслӣ иваз карда шавад?"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but it isn't clear where these people speak:"
+msgstr "Стенограммаи нав омода аст, аммо маълум нест, ки ин одамон дар куҷо гап мезананд:"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but some names you added can't be matched to it."
+msgstr "Стенограммаи нав омода аст, аммо баъзе номҳои иловакардаи шуморо бо он мувофиқ кардан имконнопазир аст."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "If you replace the original, you'll need to add these names again. The other names you added stay."
+msgstr "Агар нусхаи аслиро иваз кунед, бояд ин номҳоро аз нав илова кунед. Номҳои дигари иловакардаи шумо мемонанд."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Keep original"
+msgstr "Нигоҳ доштани аслӣ"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace original"
+msgstr "Иваз кардани аслӣ"
+
+#: src/meeting/upload.rs
+msgid "The transcript changed, so nothing was replaced."
+msgstr "Стенограмма тағйир ёфт, бинобар ин чизе иваз карда нашуд."

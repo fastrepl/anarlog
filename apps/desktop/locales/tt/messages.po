@@ -11679,3 +11679,31 @@ msgstr "Тавыш бүлеге Интеллектның OpenRouter ачкычы
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "IT-администраторыгыз Google Antigravity агентын сүндергән."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace the original transcript?"
+msgstr "Төп транскриптны алыштырыргамы?"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but it isn't clear where these people speak:"
+msgstr "Яңа транскрипт әзер, ләкин бу кешеләрнең кайда сөйләгәне аңлашылмый:"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but some names you added can't be matched to it."
+msgstr "Яңа транскрипт әзер, ләкин сез өстәгән кайбер исемнәрне аңа туры китереп булмый."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "If you replace the original, you'll need to add these names again. The other names you added stay."
+msgstr "Төп нөсхәне алыштырсагыз, бу исемнәрне яңадан өстәргә кирәк булачак. Сез өстәгән башка исемнәр калачак."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Keep original"
+msgstr "Төп нөсхәне калдыру"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace original"
+msgstr "Төп нөсхәне алыштыру"
+
+#: src/meeting/upload.rs
+msgid "The transcript changed, so nothing was replaced."
+msgstr "Транскрипт үзгәргән, шуңа күрә бернәрсә дә алыштырылмады."

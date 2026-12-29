@@ -11713,3 +11713,31 @@ msgstr "Дуу хоолой нь Хиймэл оюун хэсгийн OpenRouter
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "IT админ тань Google Antigravity-г унтраасан."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace the original transcript?"
+msgstr "Анхны буулгасан бичвэрийг солих уу?"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but it isn't clear where these people speak:"
+msgstr "Шинээр буулгасан бичвэр бэлэн болсон ч эдгээр хүн хаана ярьж байгаа нь тодорхойгүй байна:"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but some names you added can't be matched to it."
+msgstr "Шинээр буулгасан бичвэр бэлэн болсон ч таны нэмсэн зарим нэрийг түүнтэй тааруулах боломжгүй байна."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "If you replace the original, you'll need to add these names again. The other names you added stay."
+msgstr "Эх хувийг сольвол эдгээр нэрийг дахин нэмэх шаардлагатай болно. Таны нэмсэн бусад нэр хэвээр үлдэнэ."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Keep original"
+msgstr "Эх хувийг үлдээх"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace original"
+msgstr "Эх хувийг солих"
+
+#: src/meeting/upload.rs
+msgid "The transcript changed, so nothing was replaced."
+msgstr "Буулгасан бичвэр өөрчлөгдсөн тул юу ч солигдоогүй."
