@@ -5246,7 +5246,6 @@ impl EditorPane {
             return;
         }
         let revision = model.revision;
-        let selection = model.selection;
         let generation = external.generation;
         let remote = external.snapshot;
         let local = model.document.clone();
@@ -5264,19 +5263,20 @@ impl EditorPane {
         let job = cx.background_executor().spawn(async move {
             let base: serde_json::Value = serde_json::from_str(&base).map_err(|error| error.to_string())?;
             let remote: serde_json::Value = serde_json::from_str(&remote_body).map_err(|error| error.to_string())?;
-            let local = local.root.value();
-            for value in [&base, &remote, &local] {
+            let draft = local.root.value();
+            for value in [&base, &remote, &draft] {
                 if value["content"].as_array().is_none_or(|blocks| blocks.len() > 2000) {
                     return Err("Automatic merge is limited to 2000 blocks. Draft and remote revision retained.".into());
                 }
             }
-            let outcome = anlg_tiptap::merge::merge_documents(&base, &local, &remote, anlg_tiptap::merge::MergeSide::Local).ok_or("Cannot merge this document shape")?;
+            let outcome = anlg_tiptap::merge::merge_documents(&base, &draft, &remote, anlg_tiptap::merge::MergeSide::Local).ok_or("Cannot merge this document shape")?;
             if !outcome.conflicts.is_empty() {
                 return Err(format!("{} overlapping block conflicts require manual resolution. Both revisions retained.", outcome.conflicts.len()));
             }
             let mut document = Document::parse(outcome.doc.to_string().into())?;
             document.ensure_image_trailing_paragraphs();
-            Ok(document)
+            let carry_selection = super::find::carry_selection(&local, &document);
+            Ok((document, carry_selection))
         });
         cx.spawn(async move |entity, cx| {
             let result = job.await;
@@ -5300,7 +5300,7 @@ impl EditorPane {
                     return;
                 }
                 match result {
-                    Ok(document) => {
+                    Ok((document, carry_selection)) => {
                         let next = revision + 1;
                         match this.journal.as_ref().map(|journal| {
                             journal.apply_merge(
@@ -5313,18 +5313,22 @@ impl EditorPane {
                         }) {
                             Some(ApplyMergeOutcome::Applied) => {
                                 let was_dirty = this.is_dirty();
+                                let selection = this
+                                    .model
+                                    .as_ref()
+                                    .and_then(|model| carry_selection(model.selection));
                                 let mut model = EditorModel::new(document);
                                 model.revision = next;
                                 model.read_only = this.read_only;
-                                if model.document.resolve(selection.head).is_ok()
-                                    && model.document.resolve(selection.anchor).is_ok()
-                                {
+                                if let Some(selection) = selection {
                                     model.select(selection);
                                 }
                                 this.list_count = model.document.root.children.render_blocks();
                                 this.model = Some(model);
                                 this.brief_preview_base_model = None;
                                 this.reset_list(cx);
+                                this.update_slash();
+                                this.update_mention(cx);
                                 this.adopt_document_snapshot(remote);
                                 this.pending_composition_publish = false;
                                 this.enter(SyncState::Dirty { external: None });

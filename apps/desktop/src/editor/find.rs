@@ -1,13 +1,15 @@
-use std::ops::Range;
+use std::{collections::HashMap, ops::Range};
 
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, Hsla, KeyDownEvent, MouseButton, Subscription,
     WeakEntity, Window, div, prelude::*, px, rgb, rgba, svg,
 };
+use unicode_segmentation::GraphemeCursor;
 
 use super::{
     EditorPane,
     document::{Document, NodeRef, inline_text},
+    model::{Mapping, Selection},
     transcript::TranscriptView,
 };
 use crate::ui::a11y::Accessible;
@@ -180,6 +182,158 @@ pub fn same_text(left: &Document, right: &Document) -> bool {
 }
 
 const MAX_COMPARED_BLOCKS: usize = 40_000;
+
+const MAX_ALIGNED_BLOCKS: usize = 4_000_000;
+
+fn kept_blocks<'a>(old: &'a [String], new: &'a [String]) -> Vec<(usize, usize)> {
+    let mut ids = HashMap::new();
+    let mut identify = |texts: &'a [String]| -> Vec<usize> {
+        texts
+            .iter()
+            .map(|text| {
+                let next = ids.len();
+                *ids.entry(text.as_str()).or_insert(next)
+            })
+            .collect()
+    };
+    let (old, new) = (identify(old), identify(new));
+    let (prefix, suffix) = common_ends(&old, &new);
+    let (old_end, new_end) = (old.len() - suffix, new.len() - suffix);
+    let (old_changed, new_changed) = (&old[prefix..old_end], &new[prefix..new_end]);
+    let between = if old_changed.len().saturating_mul(new_changed.len()) > MAX_ALIGNED_BLOCKS {
+        Vec::new()
+    } else {
+        anlg_tiptap::merge::longest_common_subsequence(old_changed, new_changed)
+    };
+    (0..prefix)
+        .map(|index| (index, index))
+        .chain(
+            between
+                .into_iter()
+                .map(|(old, new)| (prefix + old, prefix + new)),
+        )
+        .chain((0..suffix).map(|index| (old_end + index, new_end + index)))
+        .collect()
+}
+
+fn common_ends<T: PartialEq>(old: &[T], new: &[T]) -> (usize, usize) {
+    let prefix = old
+        .iter()
+        .zip(new)
+        .take_while(|(old, new)| old == new)
+        .count();
+    let suffix = old[prefix..]
+        .iter()
+        .rev()
+        .zip(new[prefix..].iter().rev())
+        .take_while(|(old, new)| old == new)
+        .count();
+    (prefix, suffix)
+}
+
+fn text_change(old: &str, new: &str) -> Mapping {
+    let splits = |text: &str, at: usize| {
+        text.is_char_boundary(at)
+            && GraphemeCursor::new(at, text.len(), true)
+                .is_boundary(text, 0)
+                .unwrap_or(false)
+    };
+    let units = |text: &str| text.encode_utf16().count();
+    let (prefix, suffix) = common_ends(old.as_bytes(), new.as_bytes());
+    let prefix = (0..=prefix)
+        .rev()
+        .find(|at| splits(old, *at) && splits(new, *at))
+        .unwrap_or(0);
+    let suffix = (0..=suffix)
+        .rev()
+        .find(|at| splits(old, old.len() - at) && splits(new, new.len() - at))
+        .unwrap_or(0);
+    let start = units(&old[..prefix]);
+    Mapping {
+        old: start..start + units(&old[prefix..old.len() - suffix]),
+        inserted: units(&new[prefix..new.len() - suffix]),
+    }
+}
+
+pub fn carry_selection(
+    before: &Document,
+    after: &Document,
+) -> impl Fn(Selection) -> Option<Selection> + Send + use<> {
+    let texts = |document: &Document| -> (Vec<Range<usize>>, Vec<String>) {
+        textblocks(document)
+            .into_iter()
+            .map(|(range, block)| (range, inline_text(&block.children)))
+            .unzip()
+    };
+    let (old_ranges, old) = texts(before);
+    let (new_ranges, new) = texts(after);
+    let kept = kept_blocks(&old, &new);
+    let place = move |position: usize, after: Option<bool>| {
+        let index = old_ranges.partition_point(|range| range.end < position);
+        let offset = position.checked_sub(old_ranges.get(index)?.start)?;
+        let (candidates, expected) = match kept.binary_search_by_key(&index, |(old, _)| *old) {
+            Ok(at) => (kept[at].1..kept[at].1 + 1, kept[at].1),
+            Err(at) => {
+                let (old_start, start) = at
+                    .checked_sub(1)
+                    .map_or((0, 0), |at| (kept[at].0 + 1, kept[at].1 + 1));
+                let end = kept.get(at).map_or(new.len(), |(_, new)| *new);
+                (start..end, start + index - old_start)
+            }
+        };
+        let removed_at = candidates.start;
+        let text = &old[index];
+        let closest = candidates.min_by_key(|block| {
+            let candidate = &new[*block];
+            let (prefix, suffix) = common_ends(text.as_bytes(), candidate.as_bytes());
+            let shared = prefix + suffix;
+            (
+                text.len() - shared,
+                candidate.len() - shared,
+                block.abs_diff(expected),
+            )
+        });
+        match closest {
+            Some(block) => {
+                let change = text_change(text, &new[block]);
+                let after = after.unwrap_or(offset > change.old.start);
+                Some(new_ranges[block].start + change.map(offset, after))
+            }
+            None => {
+                let next = new_ranges.get(removed_at).map(|range| range.start);
+                let previous = new_ranges[..removed_at].last().map(|range| range.end);
+                if after == Some(true) {
+                    next.or(previous)
+                } else {
+                    previous.or(next)
+                }
+            }
+        }
+    };
+    move |selection| {
+        let range = selection.range();
+        if !range.is_empty() {
+            let (start, end) = (
+                place(range.start, Some(true))?,
+                place(range.end, Some(false))?,
+            );
+            if start < end {
+                return Some(if selection.anchor < selection.head {
+                    Selection {
+                        anchor: start,
+                        head: end,
+                    }
+                } else {
+                    Selection {
+                        anchor: end,
+                        head: start,
+                    }
+                });
+            }
+        }
+        place(selection.head, None).map(Selection::caret)
+    }
+}
 
 fn block_keys(document: &Document) -> Vec<serde_json::Value> {
     fn visit(node: &NodeRef, path: &mut Vec<serde_json::Value>, keys: &mut Vec<serde_json::Value>) {
@@ -804,6 +958,109 @@ mod tests {
         let old = old.iter().map(String::as_str).collect::<Vec<_>>();
         let new = new.iter().map(String::as_str).collect::<Vec<_>>();
         assert_eq!(changes(&old, &new), ((0..300).collect(), vec![]));
+    }
+
+    #[test]
+    fn a_carried_selection_stays_with_its_text() {
+        let document = |lines: Vec<String>| {
+            let items = lines
+                .iter()
+                .map(|line| {
+                    let text = (!line.is_empty()).then(|| json!({"type": "text", "text": line}));
+                    json!({"type": "listItem", "content": [
+                        {"type": "paragraph", "content": text.as_slice()}
+                    ]})
+                })
+                .collect::<Vec<_>>();
+            let list =
+                json!({"type": "doc", "content": [{"type": "bulletList", "content": items}]});
+            Document::parse(list.to_string().into()).unwrap()
+        };
+        let carried = |before: &[&str], after: &[&str]| {
+            let plain = |line: &str| line.replace(['|', '[', ']'], "");
+            let old = document(before.iter().map(|line| plain(line)).collect());
+            let new = document(after.iter().map(|line| line.to_string()).collect());
+            let at = |mark: char| {
+                textblock_ranges(&old)
+                    .into_iter()
+                    .zip(before)
+                    .find_map(|(range, line)| {
+                        let marked = line.find(mark)?;
+                        Some(range.start + plain(&line[..marked]).encode_utf16().count())
+                    })
+            };
+            let selection = Selection {
+                anchor: at('|').or(at('[')).unwrap(),
+                head: at('|').or(at(']')).unwrap(),
+            };
+            let carried = carry_selection(&old, &new)(selection).unwrap();
+            let marks = if carried.is_empty() {
+                vec![(carried.head, "|")]
+            } else if carried.anchor < carried.head {
+                vec![(carried.head, "]"), (carried.anchor, "[")]
+            } else {
+                vec![(carried.anchor, "["), (carried.head, "]")]
+            };
+            let mut lines: Vec<_> = after.iter().map(|line| line.to_string()).collect();
+            for (range, line) in textblock_ranges(&new).into_iter().zip(&mut lines) {
+                for (position, mark) in &marks {
+                    if (range.start..=range.end).contains(position) {
+                        let byte = crate::editor::document::utf8(line, position - range.start);
+                        line.insert_str(byte.unwrap(), mark);
+                    }
+                }
+            }
+            lines
+        };
+
+        assert_eq!(
+            carried(&["A", "B|", "C"], &["X", "A", "Y", "B", "C!"]),
+            ["X", "A", "Y", "B|", "C!"]
+        );
+        assert_eq!(
+            carried(&["A", "", "B", "|", "C"], &["X", "A", "", "B", "", "C", ""]),
+            ["X", "A", "", "B", "|", "C", ""]
+        );
+        assert_eq!(
+            carried(&["A", "Hello |world"], &["A", "👋 Oh, Hello world"]),
+            ["A", "👋 Oh, Hello |world"]
+        );
+        assert_eq!(carried(&["👩‍👩‍👧|"], &["👩‍👩‍👦 한글"]), ["👩‍👩‍👦 한글|"]);
+        assert_eq!(
+            carried(
+                &["one", "]two", "three["],
+                &["zero", "one", "two", "new", "three"]
+            ),
+            ["zero", "one", "]two", "new", "three["]
+        );
+        assert_eq!(
+            carried(&["the [quick] fox"], &["the slow fox"]),
+            ["the slow| fox"]
+        );
+        assert_eq!(carried(&["A", "B|", "C"], &["A", "C"]), ["A|", "C"]);
+        assert_eq!(carried(&["B|", "C"], &["C"]), ["|C"]);
+        assert_eq!(carried(&["[A", "B]", "C"], &["A", "C"]), ["[A]", "C"]);
+        assert_eq!(carried(&["A", "[B]", "C"], &["A", "C"]), ["A|", "C"]);
+        assert_eq!(
+            carried(&["[A", "B", "C]", "D"], &["A", "C", "D"]),
+            ["[A", "C]", "D"]
+        );
+
+        let lines: Vec<_> = (0..600)
+            .map(|line| if line % 2 == 0 { "" } else { "same" })
+            .collect();
+        let before = [&["first"], &lines[..400], &["|"], &lines[400..], &["last"]].concat();
+        let after = [
+            &["new", "1st"],
+            &lines[..400],
+            &[""],
+            &lines[400..],
+            &["end"],
+        ]
+        .concat();
+        let mut marked = after.clone();
+        marked[402] = "|";
+        assert_eq!(carried(&before, &after), marked);
     }
 
     #[test]
