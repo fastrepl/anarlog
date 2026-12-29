@@ -1222,7 +1222,7 @@ async fn file_event_note(
     let filed = session.is_some();
     let folder = if create && !filed {
         let path = anlg_fs_sync_core::normalize_folder_path(&folder).map_err(failure)?;
-        if path.trim().is_empty() {
+        if path.split('/').all(|segment| segment.trim().is_empty()) {
             return Err(failure("A folder name is required"));
         }
         path.into()
@@ -4214,7 +4214,7 @@ pub(in crate::workspace) mod tests {
                 true,
             ))
         };
-        for blank in ["", "  ", "\u{3000}", "  /"] {
+        for blank in ["", "  ", "\u{3000}", "  /", " / ", " \\ "] {
             assert!(file(blank).is_err(), "{blank:?}");
             assert!(sql("SELECT path FROM folders UNION ALL SELECT id FROM sessions").is_empty());
             assert!(!directory.path().join("vault/sessions").exists());
