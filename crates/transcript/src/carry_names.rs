@@ -12,6 +12,7 @@ const MAX_PAUSE_MS: f64 = 1_000.0;
 const TEXT_WINDOW_MS: f64 = 500.0;
 const MIN_TEXT_AGREEMENT_RATIO: f64 = 0.5;
 const MIN_HEARD_RATIO: f64 = 0.5;
+const MIC_CHANNEL: i64 = 0;
 const MIXED_CHANNEL: i64 = 2;
 
 #[derive(Debug, Default, PartialEq)]
@@ -225,7 +226,6 @@ impl Known {
                 }
                 let length = word.end - word.start;
                 let mut again = false;
-                let mut extra = same[index].is_none();
                 for (at, overlap) in times.over(word.start, word.end) {
                     let old = &words[at];
                     if !compatible(word.channel, old.channel) {
@@ -233,14 +233,17 @@ impl Known {
                     }
                     if substantial(overlap, length, old.end - old.start) {
                         again |= same[index] == Some(at);
-                        extra &= repeated[at];
                     }
                 }
-                let spoken_before = times
-                    .over(word.start, word.end)
-                    .map(|(at, _)| &words[at])
-                    .filter(|old| compatible(word.channel, old.channel))
-                    .map(|old| (old.start, old.end));
+                let spoken_before = |only_unrepeated: bool| {
+                    let old = times
+                        .over(word.start, word.end)
+                        .filter(|(at, _)| !(only_unrepeated && repeated[*at]))
+                        .map(|(at, _)| &words[at])
+                        .filter(|old| compatible(word.channel, old.channel))
+                        .map(|old| (old.start, old.end));
+                    covered(old, word.start, word.end)
+                };
                 let spoken_now = heard
                     .over(word.start, word.end)
                     .filter(|(at, _)| *at != index && same[*at].is_some())
@@ -248,11 +251,9 @@ impl Known {
                     .filter(|other| compatible(word.channel, other.channel))
                     .map(|other| (other.start, other.end));
                 let half = length * MIN_HEARD_RATIO;
+                let extra = same[index].is_none() && spoken_before(true) < half;
                 let talked_over = extra && covered(spoken_now, word.start, word.end) >= half;
-                (
-                    again || covered(spoken_before, word.start, word.end) >= half && !talked_over,
-                    extra,
-                )
+                (again || spoken_before(false) >= half && !talked_over, extra)
             })
             .unzip();
         let gone = words
@@ -832,8 +833,13 @@ fn write_hints(next: &[Speech<'_>], carried: &[Option<Carried<'_>>]) -> Vec<Stor
                 .or_insert(name);
         }
     }
+    let unnamed_microphone = voices.get(&(MIC_CHANNEL, None)) == Some(&None);
     voices.retain(|(channel, speaker), name| {
-        name.is_some() && (speaker.is_some() || !numbered.contains(channel))
+        name.is_some()
+            && match speaker {
+                Some(_) => *channel != MIC_CHANNEL || !unnamed_microphone,
+                None => !numbered.contains(channel),
+            }
     });
 
     let mut hints = Vec::new();
@@ -1323,6 +1329,77 @@ mod tests {
         next.push(("yeah", 100, 550, REMOTE, Some(0)));
         let (shown, unmatched, _) = carry(&[old], &transcript("n", &next));
         assert_eq!((shown.as_str(), unmatched.len()), ("ana ana ana -", 0));
+    }
+
+    #[test]
+    fn touching_a_short_reworded_word_does_not_name_speech_over_a_named_person() {
+        let said = [
+            ("I", 0, 200, REMOTE, Some(0)),
+            ("think", 200, 400, REMOTE, Some(0)),
+            ("so", 400, 600, REMOTE, Some(0)),
+            ("um", 600, 700, REMOTE, Some(0)),
+        ];
+        let mut next = said.to_vec();
+        next[3].0 = "uh";
+        next.push(("yeah", 100, 625, REMOTE, Some(0)));
+        let old = named(transcript("o", &said), &[voice("ana", REMOTE, Some(0))]);
+        let (shown, unmatched, _) = carry(&[old], &transcript("n", &next));
+        assert_eq!((shown.as_str(), unmatched.len()), ("ana ana ana ana -", 0));
+
+        let said = [
+            ("good", 0, 500, REMOTE, Some(0)),
+            ("point", 500, 950, REMOTE, Some(0)),
+            ("um", 950, 1_000, REMOTE, Some(0)),
+            ("yes", 1_100, 1_300, REMOTE, Some(1)),
+            ("thanks", 5_000, 5_500, REMOTE, Some(1)),
+        ];
+        let mut next = said;
+        next[2].0 = "uh";
+        next[3] = ("yep", 700, 965, REMOTE, Some(0));
+        let names = [voice("ana", REMOTE, Some(0)), voice("ben", REMOTE, Some(1))];
+        let old = named(transcript("o", &said), &names);
+        let (shown, _, _) = carry(&[old], &transcript("n", &next));
+        assert_eq!(shown, "ana ana ana - ben");
+    }
+
+    #[test]
+    fn unnumbered_microphone_speech_never_takes_the_name_of_a_numbered_voice() {
+        let old = named(
+            transcript("o", &[("hello", 0, 500, MIC, Some(0))]),
+            &[voice("ana", MIC, Some(0))],
+        );
+        let next = transcript(
+            "n",
+            &[
+                ("hello", 0, 500, MIC, Some(0)),
+                ("missed", 1_000, 1_500, MIC, None),
+            ],
+        );
+        let (_, unmatched, result) = carry(&[old], &next);
+        assert!(unmatched.is_empty());
+        let mut hints = next.speaker_hints.clone();
+        hints.extend(result.hints);
+        let shown = crate::render_input_from_stored(Some(0), &next.words, &hints).unwrap();
+        let words: Vec<_> = shown
+            .words
+            .iter()
+            .map(|word| crate::FinalizedWord {
+                id: word.id.clone(),
+                text: word.text.clone(),
+                start_ms: word.start_ms,
+                end_ms: word.end_ms,
+                channel: word.channel,
+                state: crate::WordState::Final,
+                speaker_index: word.speaker_index,
+            })
+            .collect();
+        let mut options = crate::segment_options_for_assignments(&shown.assignments);
+        options.isolated_mic_ranges = Some(vec![(0, 10_000)]);
+        let names: Vec<_> = crate::build_segments(&words, &[], &shown.assignments, Some(&options))
+            .into_iter()
+            .map(|segment| segment.key.speaker_human_id)
+            .collect();
+        assert_eq!(names, [Some("ana".to_owned()), None]);
     }
 
     #[test]

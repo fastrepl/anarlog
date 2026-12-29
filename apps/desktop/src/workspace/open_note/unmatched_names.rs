@@ -1045,6 +1045,32 @@ mod tests {
     }
 
     #[test]
+    fn keeping_the_original_ends_a_retry_that_could_not_read_it_at_first() {
+        let recording = Recording::new(&[voice("ana", 0), voice("ben", 1)]);
+        recording.hears(without_ben);
+        recording.offer(json!(["saved", "live:part"]), false);
+        recording.sql(
+            "ALTER TABLE transcript_live_deltas RENAME TO moved_deltas",
+            vec![],
+        );
+        recording.retry();
+        block_until("the offer", || {
+            recording.window.draw_tree();
+            recording.offered() && !recording.retrying()
+        });
+        recording.sql(
+            "ALTER TABLE moved_deltas RENAME TO transcript_live_deltas",
+            vec![],
+        );
+        recording.retranscribe();
+        block_until("the question", || recording.asks());
+        recording.press("Keep original");
+        assert!(!recording.offered());
+        assert_eq!(recording.sent(), 1);
+        recording.close();
+    }
+
+    #[test]
     fn a_note_deleted_while_its_answer_is_saved_still_offers_retry_after_undo() {
         use crate::{meeting::resend, workspace::undo_delete};
 

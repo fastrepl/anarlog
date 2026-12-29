@@ -302,20 +302,22 @@ pub(super) fn release(
             .map_err(failure)?
             .rows_affected();
         let mut words = None;
+        let mut still_waiting = Some(UNFINISHED);
         if captures == 0 {
             let current = super::upload::current_words(&services, &id).await;
-            if current.is_ok() {
-                sqlx::query("DELETE FROM app_settings WHERE id = ?")
-                    .bind(setting(&id))
-                    .execute(pool)
-                    .await
-                    .map_err(failure)?;
-            }
+            still_waiting = current.is_err().then_some(SAVED_AUDIO);
             words = Some(current);
-        } else {
+        }
+        if let Some(audio) = still_waiting {
             sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET value_json = excluded.value_json")
                 .bind(setting(&id))
-                .bind(json!([UNFINISHED]).to_string())
+                .bind(json!([audio]).to_string())
+                .execute(pool)
+                .await
+                .map_err(failure)?;
+        } else {
+            sqlx::query("DELETE FROM app_settings WHERE id = ?")
+                .bind(setting(&id))
                 .execute(pool)
                 .await
                 .map_err(failure)?;
