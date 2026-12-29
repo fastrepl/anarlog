@@ -11268,6 +11268,14 @@ msgstr "পিন কৰা টেবসমূহ পঢ়াৰ সীমা�
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "পিন কৰা টেবসমূহ 64 KiBৰ সীমাতকৈ বেছি।"
 
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "আপোনাৰ পিন কৰা টেবসমূহ ল’ড কৰিব পৰা নগ’ল। ছেভ কৰা তালিকাখন পঢ়িব নোৱাৰি, সেয়ে সেইখন সলনি কৰা হোৱা নাই।"
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "আপোনাৰ পিন কৰা টেবসমূহ ল’ড কৰিব পৰা নগ’ল। পুনৰ চেষ্টা কৰিবলৈ Anarlog ৰিষ্টাৰ্ট কৰক।"
+
 #: src/application_services.rs
 msgid "Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY for native cloud sign-in, then restart"
 msgstr "এপ্‌টোৰ ক্লাউড ছাইন ইনৰ বাবে VITE_SUPABASE_URL আৰু VITE_SUPABASE_ANON_KEY ছেট কৰক, তাৰ পিছত ৰিষ্টাৰ্ট কৰক"
