@@ -29,12 +29,6 @@ enum CloseState {
     Flushing,
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum Unsaved {
-    Note,
-    Transcript,
-}
-
 pub struct NoteWindow {
     id: SessionId,
     window: gpui::AnyWindowHandle,
@@ -56,6 +50,12 @@ pub struct NoteWindow {
     title: std::sync::Arc<str>,
     editor_subscriptions: Vec<Subscription>,
     _subscriptions: Vec<Subscription>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Unsaved {
+    Note,
+    Transcript,
 }
 
 fn window_title<'a>(title: &'a str, cx: &gpui::App) -> &'a str {

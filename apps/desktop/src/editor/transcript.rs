@@ -502,7 +502,9 @@ impl TranscriptView {
         error: desktop_runtime::ServiceError,
         cx: &App,
     ) -> desktop_runtime::ServiceError {
-        let unsaved_text = self.editors.values().any(|editor| editor.unsaved(cx));
+        let unsaved_text = self.editors.values().any(|editor| {
+            editor.unsaved(cx) && !editor.input.read(cx).buffer.text.trim().is_empty()
+        });
         crate::i18n::quit_save_error(error, unsaved_text, cx)
     }
 

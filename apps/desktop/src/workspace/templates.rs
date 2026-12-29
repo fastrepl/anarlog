@@ -373,6 +373,16 @@ pub struct Changes {
     pub sections: Option<Vec<Section>>,
 }
 
+fn has_new_text<'a>(
+    typed: impl IntoIterator<Item = &'a str>,
+    stored: impl IntoIterator<Item = &'a str>,
+) -> bool {
+    let stored: Vec<_> = stored.into_iter().collect();
+    typed
+        .into_iter()
+        .any(|text| !text.trim().is_empty() && !stored.contains(&text))
+}
+
 impl Changes {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
@@ -387,28 +397,28 @@ impl Changes {
     }
 
     pub fn adds_text(&self, stored: Option<&Template>) -> bool {
-        let known = |text: &str| {
-            text.trim().is_empty()
-                || stored.is_some_and(|stored| {
-                    [&stored.title, &stored.description]
-                        .into_iter()
-                        .chain(&stored.targets)
-                        .chain(
-                            stored
-                                .sections
-                                .iter()
-                                .flat_map(|section| [&section.title, &section.description]),
-                        )
-                        .any(|stored| stored.as_ref() == text)
-                })
-        };
-        let fields = [&self.title, &self.description];
-        let sections = self.sections.iter().flatten();
-        fields.into_iter().flatten().any(|text| !known(text))
-            || self.targets.iter().flatten().any(|text| !known(text))
-            || sections
-                .flat_map(|section| [&section.title, &section.description])
-                .any(|text| !known(text))
+        let sections = self.sections.as_deref().unwrap_or_default();
+        let stored_sections = stored.map_or(&[][..], |stored| &stored.sections);
+        has_new_text(self.title.as_deref(), stored.map(|stored| &*stored.title))
+            || has_new_text(
+                self.description.as_deref(),
+                stored.map(|stored| &*stored.description),
+            )
+            || has_new_text(
+                self.targets.iter().flatten().map(|target| &**target),
+                stored
+                    .into_iter()
+                    .flat_map(|stored| &stored.targets)
+                    .map(|target| &**target),
+            )
+            || has_new_text(
+                sections.iter().map(|section| &*section.title),
+                stored_sections.iter().map(|section| &*section.title),
+            )
+            || has_new_text(
+                sections.iter().map(|section| &*section.description),
+                stored_sections.iter().map(|section| &*section.description),
+            )
     }
 
     fn columns(self) -> Vec<(&'static str, Value)> {

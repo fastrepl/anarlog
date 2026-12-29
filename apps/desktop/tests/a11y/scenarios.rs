@@ -8203,6 +8203,7 @@ fn each_version_kept_from_another_device_is_announced_once() {
 #[test]
 fn a_quit_refused_by_a_transcript_or_template_keeps_the_draft_and_hides_the_storage_error() {
     use desktop_gpui::{
+        application::toasts,
         i18n,
         product::account::{self, Account, Claims, User},
     };
@@ -8235,7 +8236,8 @@ fn a_quit_refused_by_a_transcript_or_template_keeps_the_draft_and_hides_the_stor
         });
         run_sql(
             &app,
-            "CREATE TRIGGER fail_transcript BEFORE UPDATE OF words_json ON transcripts
+            "UPDATE templates SET description = 'Kept draft' WHERE title = 'Weekly team sync';
+             CREATE TRIGGER fail_transcript BEFORE UPDATE OF words_json ON transcripts
              BEGIN SELECT RAISE(ABORT, 'no such column'); END;
              CREATE TRIGGER fail_template BEFORE UPDATE ON templates
              BEGIN SELECT RAISE(ABORT, 'no such column'); END;",
@@ -8249,17 +8251,43 @@ fn a_quit_refused_by_a_transcript_or_template_keeps_the_draft_and_hides_the_stor
                 .unwrap()
         })
     };
-    let refused = |app: &Harness, locale: &str, reason: &str| {
+    let refused_with = |app: &Harness, locale: &str, reason: &str, quit: &dyn Fn()| {
         let reason = i18n::t_for(locale, reason);
         let (paused, _) =
             i18n::tf_resolved_for(locale, "Quit paused: {error}", &[("error", &reason)]);
-        quit(app);
+        app.app.update(|cx| toasts::dismiss(&paused, cx));
+        app.until("the earlier notice to go", |tree| {
+            tree.try_find(Role::Alert, &paused).is_none().then_some(())
+        });
+        quit();
         app.until(&paused, |tree| {
             tree.try_find(Role::Alert, &paused).map(|alert| {
                 assert_eq!(alert.effective_language(), Some(locale));
             })
         });
         assert!(!app.platform.quit.get());
+    };
+    let refused = |app: &Harness, locale: &str, reason: &str| {
+        refused_with(app, locale, reason, &|| quit(app));
+    };
+    let refused_by_a_full_queue = |app: &Harness, locale: &str, reason: &str| {
+        refused_with(app, locale, reason, &|| {
+            let (release, resume) = futures::channel::oneshot::channel::<()>();
+            let (started, running) = futures::channel::oneshot::channel();
+            let _blocker = app
+                .runtime
+                .submit(move |_| async move {
+                    let _ = started.send(());
+                    let _ = resume.await;
+                    Ok(())
+                })
+                .unwrap();
+            futures::executor::block_on(running).unwrap();
+            let _held: Vec<_> =
+                std::iter::from_fn(|| app.runtime.submit(|_| async { Ok(()) }).ok()).collect();
+            quit(app);
+            release.send(()).unwrap();
+        });
     };
     let recovered = |app: &Harness| {
         run_sql(
@@ -8324,12 +8352,15 @@ fn a_quit_refused_by_a_transcript_or_template_keeps_the_draft_and_hides_the_stor
                 .collect::<Vec<_>>()
         };
         let field = fields()[0].0;
+        act(field, Action::SetValue, Some(ActionData::Value("".into())));
+        refused(&app, locale, NOT_TYPED);
         act(
             field,
             Action::SetValue,
             Some(ActionData::Value(DRAFT.into())),
         );
         refused(&app, locale, TYPED);
+        refused_by_a_full_queue(&app, locale, TYPED);
         assert!(
             fields().contains(&(field, DRAFT.to_owned())),
             "{:?}",
@@ -8363,7 +8394,9 @@ fn a_quit_refused_by_a_transcript_or_template_keeps_the_draft_and_hides_the_stor
                 app.key_press(key);
             }
         }
-        refused(&app, locale, if typed { TYPED } else { NOT_TYPED });
+        let reason = if typed { TYPED } else { NOT_TYPED };
+        refused(&app, locale, reason);
+        refused_by_a_full_queue(&app, locale, reason);
         if typed {
             app.open(Route::Home);
             refused(&app, locale, TYPED);

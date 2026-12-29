@@ -864,13 +864,15 @@ pub fn quit_save_error(
     cx: &App,
 ) -> desktop_runtime::ServiceError {
     use desktop_runtime::ServiceError;
-    match &error {
-        ServiceError::Failed(_) if unsaved_text => {
-            ServiceError::Failed(unsaved_text_error(&error, cx).0.into())
-        }
-        ServiceError::Failed(_) => ServiceError::Failed(action_error(&error, cx).0.into()),
-        _ => error,
+    if matches!(error, ServiceError::Conflict) {
+        return error;
     }
+    let (message, _) = if unsaved_text {
+        unsaved_text_error(&error, cx)
+    } else {
+        action_error(&error, cx)
+    };
+    ServiceError::Failed(message.into())
 }
 
 pub fn message_resolved(message: &str, cx: &App) -> (String, &'static str) {
