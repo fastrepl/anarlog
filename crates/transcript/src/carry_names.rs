@@ -13,6 +13,7 @@ const TEXT_WINDOW_MS: f64 = 500.0;
 const MIN_TEXT_AGREEMENT_RATIO: f64 = 0.5;
 const MIN_HEARD_RATIO: f64 = 0.5;
 const MAX_FRAGMENT_WORDS: usize = 3;
+const MIN_FRAGMENT_MATCHES: usize = 2;
 const MIC_CHANNEL: i64 = 0;
 const REMOTE_CHANNEL: i64 = 1;
 const MIXED_CHANNEL: i64 = 2;
@@ -663,23 +664,17 @@ fn rests_on_one_word(previous: &[Speech<'_>], next: &[Speech<'_>], heard: &Timel
         .iter()
         .filter(|word| word.timed && !word.text.is_empty() && word.start >= end)
         .count();
-    let matches: Vec<Vec<usize>> = fragment
+    let matched: HashSet<&str> = fragment
         .iter()
-        .map(|word| {
+        .filter(|word| {
             heard
                 .over(word.start - TEXT_WINDOW_MS, word.end + TEXT_WINDOW_MS)
-                .map(|(index, _)| index)
-                .filter(|index| {
-                    next[*index].text == word.text && compatible(word.channel, next[*index].channel)
-                })
-                .take(2)
-                .collect()
+                .map(|(index, _)| &next[index])
+                .any(|other| other.text == word.text && compatible(word.channel, other.channel))
         })
+        .map(|word| word.text.as_str())
         .collect();
-    let two = matches.iter().enumerate().any(|(at, left)| {
-        (matches[at + 1..].iter().flatten()).any(|right| left.iter().any(|left| left != right))
-    });
-    after > fragment.len() && !two
+    after > fragment.len() && matched.len() < MIN_FRAGMENT_MATCHES
 }
 
 fn in_channel_order<'a>(words: &'a [Speech<'_>]) -> Vec<(usize, &'a Speech<'a>)> {
@@ -1914,6 +1909,12 @@ mod tests {
                 true,
             ),
             (
+                vec![said("yeah", 0), said("yeah", 350)],
+                vec![said("yeah", 0), said("yeah", 350)],
+                "- -",
+                true,
+            ),
+            (
                 vec![said("hello", 0), said("there", 400)],
                 vec![said("hello", 0), said("there", 400)],
                 "ana ana",
@@ -1979,7 +1980,7 @@ mod tests {
                 .enumerate()
                 .map(|(index, word)| (word.start_ms.unwrap(), word.end_ms.unwrap(), index)),
         );
-        assert!(!rests_on_one_word(
+        assert!(rests_on_one_word(
             &read_speech(&old.words, &old.speaker_hints),
             &read_speech(&next.words, &next.speaker_hints),
             &heard,
@@ -2031,7 +2032,7 @@ mod tests {
     }
 
     #[test]
-    fn a_matching_fragment_keeps_its_names_however_its_words_are_stored() {
+    fn the_same_word_twice_does_not_place_a_fragment() {
         let okay = ("okay", 1_000, 1_300, REMOTE, Some(0));
         let goes_on = ["we", "go", "now", "then"].map(|text| (text, 3_000, 3_300, REMOTE, Some(1)));
         for (old, heard) in [
@@ -2063,7 +2064,7 @@ mod tests {
             let old = named(transcript("o", &old), &[voice("ana", REMOTE, Some(0))]);
             let next = [&heard[..], &goes_on].concat();
             let (_, unmatched, _) = carry(&[old], &transcript("n", &next));
-            assert!(unmatched.is_empty(), "{next:?}");
+            assert_eq!(unmatched, ["ana"], "{next:?}");
         }
     }
 }
