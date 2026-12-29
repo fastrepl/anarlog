@@ -373,6 +373,40 @@ pub struct Changes {
     pub sections: Option<Vec<Section>>,
 }
 
+fn keeps_text(text: &str, stored: &str) -> bool {
+    text.trim().is_empty() || text == stored
+}
+
+fn place_section<'a>(
+    section: &'a Section,
+    stored: &[Section],
+    placed: &mut [Option<&'a Section>],
+    tried: &mut [bool],
+) -> bool {
+    for (index, candidate) in stored.iter().enumerate() {
+        if tried[index]
+            || !keeps_text(&section.title, &candidate.title)
+            || !keeps_text(&section.description, &candidate.description)
+        {
+            continue;
+        }
+        tried[index] = true;
+        if placed[index].is_none_or(|other| place_section(other, stored, placed, tried)) {
+            placed[index] = Some(section);
+            return true;
+        }
+    }
+    false
+}
+
+fn sections_add_text(sections: &[Section], stored: &[Section]) -> bool {
+    let mut placed = vec![None; stored.len()];
+    sections.iter().any(|section| {
+        let blank = section.title.trim().is_empty() && section.description.trim().is_empty();
+        !blank && !place_section(section, stored, &mut placed, &mut vec![false; stored.len()])
+    })
+}
+
 impl Changes {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
@@ -384,6 +418,25 @@ impl Changes {
         self.icon = newer.icon.or(self.icon.take());
         self.targets = newer.targets.or(self.targets.take());
         self.sections = newer.sections.or(self.sections.take());
+    }
+
+    pub fn adds_text(&self, stored: Option<&Template>) -> bool {
+        let title = stored.map_or("", |stored| &stored.title);
+        let description = stored.map_or("", |stored| &stored.description);
+        let targets = stored.map_or(&[][..], |stored| &stored.targets);
+        let sections = stored.map_or(&[][..], |stored| &stored.sections);
+        let typed = |text: &Option<String>, stored: &str| {
+            text.as_deref()
+                .is_some_and(|text| !keeps_text(text, stored))
+        };
+        typed(&self.title, title)
+            || typed(&self.description, description)
+            || self
+                .targets
+                .iter()
+                .flatten()
+                .any(|target| !targets.contains(target))
+            || sections_add_text(self.sections.as_deref().unwrap_or_default(), sections)
     }
 
     fn columns(self) -> Vec<(&'static str, Value)> {
@@ -580,6 +633,84 @@ mod tests {
         assert_eq!(auto_format("## Notes\n", default), "## Notes");
         let legacy = "# General Instructions\nx\n# About Notes\ny\n# Format Requirements\n## Notes\n# Custom Summary Instructions\nBe brief.";
         assert_eq!(auto_format(legacy, default), "## Notes\n\nBe brief.");
+    }
+
+    #[test]
+    fn a_section_change_adds_text_only_when_a_section_gains_words() {
+        let sections = |pairs: &[(&str, &str)]| {
+            pairs
+                .iter()
+                .map(|(title, description)| Section {
+                    title: (*title).into(),
+                    description: (*description).into(),
+                })
+                .collect::<Vec<_>>()
+        };
+        let stored = sections(&[("Decisions", "What was agreed"), ("Actions", "Who does it")]);
+        for (changed, adds_text) in [
+            (
+                &[("Actions", "What was agreed"), ("Actions", "Who does it")][..],
+                true,
+            ),
+            (
+                &[("Decisions", "Who does it"), ("Actions", "Who does it")],
+                true,
+            ),
+            (&[("Actions", "What was agreed")], true),
+            (
+                &[("Actions", "What was agreed"), ("Decisions", "Who does it")],
+                true,
+            ),
+            (
+                &[
+                    ("Decisions", "What was agreed"),
+                    ("Actions", "Who does it"),
+                    ("Actions", ""),
+                ],
+                true,
+            ),
+            (
+                &[("Actions", "Who does it"), ("Decisions", "What was agreed")],
+                false,
+            ),
+            (&[("Actions", "Who does it")], false),
+            (&[], false),
+            (&[("", "What was agreed"), ("Actions", " ")], false),
+            (
+                &[
+                    ("", ""),
+                    ("Decisions", "What was agreed"),
+                    ("Actions", "Who does it"),
+                ],
+                false,
+            ),
+        ] {
+            assert_eq!(
+                sections_add_text(&sections(changed), &stored),
+                adds_text,
+                "{changed:?}"
+            );
+        }
+
+        let repeated = sections(&[("Actions", "Who does it"), ("Actions", "When it is due")]);
+        for (changed, adds_text) in [
+            (&[("", "Who does it"), ("Actions", "")][..], false),
+            (&[("Actions", ""), ("", "Who does it")], false),
+            (
+                &[("Actions", ""), ("", "Who does it"), ("Actions", "")],
+                true,
+            ),
+            (
+                &[("Actions", ""), ("Actions", ""), ("", "Who does it")],
+                true,
+            ),
+        ] {
+            assert_eq!(
+                sections_add_text(&sections(changed), &repeated),
+                adds_text,
+                "{changed:?}"
+            );
+        }
     }
 
     #[test]
