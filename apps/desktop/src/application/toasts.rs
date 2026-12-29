@@ -1119,6 +1119,21 @@ pub(crate) fn message(id: &str, cx: &App) -> Option<String> {
 }
 
 #[cfg(test)]
+pub(crate) fn wording(id: &str, cx: &App) -> Option<[(SharedString, &'static str); 2]> {
+    let store = cx.try_global::<ToastStore>()?.0.read(cx);
+    let toast = &store
+        .items
+        .iter()
+        .find(|item| item.toast.id.as_ref() == id && item.leaving.is_none())?
+        .toast;
+    let action = toast.action.as_ref()?;
+    Some([
+        (toast.message.clone(), toast.locale),
+        (action.label.clone(), action.locale?),
+    ])
+}
+
+#[cfg(test)]
 pub(crate) fn trigger_action(id: &str, window: &mut Window, cx: &mut App) -> bool {
     let Some(store) = cx.try_global::<ToastStore>().map(|store| store.0.clone()) else {
         return false;

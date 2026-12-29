@@ -8592,6 +8592,10 @@ msgstr "Dette notatet har ingen mappe på denne enheten."
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Det du har skrevet, er ikke lagret ennå. Kopier det før du lukker Anarlog."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Det du har skrevet, er ikke lagret ennå. Kopier det og lim det inn et annet sted før du lukker Anarlog."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Noe gikk galt. Lukk disse detaljene, åpne dem på nytt, og prøv igjen."
@@ -9450,6 +9454,10 @@ msgstr "Bildebredden må være et tall"
 
 msgid "Images must be 8 MB or smaller."
 msgstr "Bilder kan være på maks. 8 MB."
+
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Filer kan være på maks. 32 MB."
 
 #. Error message shown in Onboarding > Import step > choose files, error toast; Settings > Imports > Choose files, error toast. App-owned prose that the screen looks up by its exact text.
 #: src/product/local/data.rs

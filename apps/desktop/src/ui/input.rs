@@ -1369,9 +1369,15 @@ impl Render for TextInput {
             .w_full()
             .min_w_0()
             .when(self.fill, |view| view.h_full())
-            .when(!(self.breadcrumb && self.multiline), |view| {
-                view.overflow_hidden()
-            })
+            .when(!self.multiline, |view| view.min_h_0())
+            .when(
+                if self.multiline {
+                    !self.breadcrumb
+                } else {
+                    !self.inline
+                },
+                |view| view.overflow_hidden(),
+            )
             .when(!self.inline, |view| {
                 view.when_else(self.multiline, |view| view.px_2(), |view| view.px_3())
                     .py_1()
@@ -1590,8 +1596,11 @@ impl Render for TextInput {
                                     }
                                 },
                             );
-                            input.update(cx, |this, cx| {
-                                this.paint_single_line(bounds, origin, window, cx)
+                            let mask = input.read(cx).single_line_mask(bounds);
+                            window.with_content_mask(mask, |window| {
+                                input.update(cx, |this, cx| {
+                                    this.paint_single_line(bounds, origin, window, cx)
+                                })
                             });
                         },
                     )
@@ -1728,6 +1737,20 @@ impl TextInput {
         }
         self.layout = Some((line_bounds, line));
         origin
+    }
+
+    fn single_line_mask(&self, bounds: Bounds<Pixels>) -> Option<ContentMask<Pixels>> {
+        let (_, line) = self.layout.as_ref().filter(|_| self.inline)?;
+        let room = bounds.size.height / 2.;
+        let past = |at_edge: bool| if at_edge { room } else { px(0.) };
+        Some(ContentMask {
+            bounds: bounds.extend(gpui::Edges {
+                top: room,
+                right: past(line.width - self.scroll <= bounds.size.width),
+                bottom: room,
+                left: past(self.scroll <= px(0.)),
+            }),
+        })
     }
 
     fn paint_single_line(
@@ -3008,6 +3031,48 @@ mod tests {
                 (mask.top() < title.top(), mask.bottom() > title.bottom()),
                 room,
                 "{text:?} scrolled by {scroll_y}"
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn a_one_line_field_has_room_for_marks_only_past_the_ends_of_its_text(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        let input = cx.new(|cx| TextInput::new("", cx).inline());
+        let (_, cx) = cx.add_window_view(|_, _| Padded(input.clone()));
+        cx.simulate_resize(size(px(300.), px(200.)));
+        cx.update(|window, cx| input.focus_handle(cx).focus(window, cx));
+        let long = "a long name that scrolls ".repeat(8);
+        for (text, cursor, past) in [
+            ("Name", 4, (true, true)),
+            (long.as_str(), 0, (true, false)),
+            (long.as_str(), long.len() / 2, (false, false)),
+            (long.as_str(), long.len(), (false, true)),
+            ("Name", 0, (true, true)),
+        ] {
+            input.update(cx, |input, cx| {
+                input.set_text(text.into(), cx);
+                input.buffer.anchor = if cursor == 0 { text.len() } else { 0 };
+                input.buffer.cursor = cursor;
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let line = input.read_with(cx, |input, _| {
+                let (line, _) = input.layout.as_ref().unwrap();
+                Bounds::new(point(line.left() + input.scroll, line.top()), line.size)
+            });
+            let mask = cx.update(|window, _| {
+                window.painted_quads()[0]
+                    .content_mask
+                    .bounds
+                    .map(|length| px(length.as_f32() / window.scale_factor()))
+            });
+            assert!(mask.top() < line.top() && mask.bottom() > line.bottom());
+            assert_eq!(
+                (mask.left() < line.left(), mask.right() > line.right()),
+                past,
+                "{text:?} at {cursor}"
             );
         }
     }

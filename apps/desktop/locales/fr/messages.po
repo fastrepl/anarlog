@@ -7654,6 +7654,10 @@ msgstr "Cette note n'a pas de dossier sur cet appareil."
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Ce que vous avez saisi n'est pas encore enregistré. Copiez-le avant de fermer Anarlog."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Ce que vous avez saisi n'est pas encore enregistré. Copiez-le et collez-le ailleurs avant de fermer Anarlog."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Une erreur s'est produite. Fermez ces détails, rouvrez-les, puis réessayez."
@@ -7778,6 +7782,10 @@ msgstr "Ignorer {app} ?"
 #: src/chat/composer.rs
 msgid "Images must be 8 MB or smaller."
 msgstr "Les images ne doivent pas dépasser 8 Mo."
+
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Les fichiers ne doivent pas dépasser 32 Mo."
 
 #: src/application.rs
 msgid "Integration refreshed."

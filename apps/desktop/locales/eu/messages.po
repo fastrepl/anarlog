@@ -6119,6 +6119,10 @@ msgstr "Ohar honek ez du karpetarik gailu honetan."
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Idatzi duzuna ez da oraindik gorde. Kopiatu Anarlog itxi aurretik."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Idatzi duzuna ez da oraindik gorde. Kopiatu eta itsatsi beste nonbait Anarlog itxi aurretik."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Zerbait gaizki joan da. Itxi xehetasun hauek, ireki berriro eta saiatu berriz."
@@ -6224,6 +6228,10 @@ msgstr "{app} aplikazioari ez ikusi egin?"
 
 msgid "Images must be 8 MB or smaller."
 msgstr "Irudiek gehienez 8 MB izan behar dituzte."
+
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Fitxategiek gehienez 32 MB izan behar dituzte."
 
 msgid "Integration refreshed."
 msgstr "Integrazioa freskatu da."

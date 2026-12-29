@@ -8387,6 +8387,107 @@ mod tests {
         assert_eq!((drained, title.as_str()), (true, "Renamed Quit drain note"));
     }
 
+    fn save_heading_unseen(
+        fixture: &DetachedNoteFixture,
+        text: &str,
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let editor = &fixture.detached_summary;
+        assert!(try_edit(fixture.detached_window, editor, text, cx));
+        let saved = cx.update(|cx| editor.update(cx, |editor, _| editor.flush()));
+        futures::executor::block_on(saved).unwrap().unwrap();
+    }
+
+    #[gpui::test]
+    async fn closing_a_note_window_waits_for_a_title_that_starts_saving_as_it_locks(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use futures::StreamExt;
+
+        let fixture = open_app_with_detached_note(cx);
+        let view = fixture
+            .detached_window
+            .downcast::<crate::note_window::NoteWindow>()
+            .unwrap();
+        let note = detached_note(&fixture, cx);
+        let close_window = |cx: &mut gpui::TestAppContext| {
+            view.update(cx, |view, window, cx| view.close_for_test(window, cx))
+                .unwrap();
+        };
+        run_sql(
+            &fixture.runtime,
+            "CREATE TRIGGER refuse_title BEFORE UPDATE OF title ON sessions
+             BEGIN SELECT RAISE(ABORT, 'no such column'); END"
+                .into(),
+        );
+        let mut events = cx.events::<crate::workspace::NoteEvent, _>(&note);
+        save_heading_unseen(&fixture, "Renamed ", cx);
+        close_window(cx);
+        while !matches!(
+            events.next().await.unwrap(),
+            crate::workspace::NoteEvent::RenameFailed
+        ) {}
+        assert_eq!(
+            view.update(cx, |view, _, cx| view.close_warning(cx))
+                .unwrap()
+                .as_deref(),
+            Some("Close paused; the title was not saved.")
+        );
+
+        run_sql(&fixture.runtime, "DROP TRIGGER refuse_title".into());
+        save_heading_unseen(&fixture, "again ", cx);
+        let window = view.entity(cx).unwrap();
+        let mut open = cx.notifications(&window);
+        drop(window);
+        close_window(cx);
+        while open.next().await.is_some() {}
+        assert_eq!(
+            stored_title(&fixture.runtime, &fixture.session_id),
+            "Renamed again Quit drain note"
+        );
+        drop(note);
+        close(fixture, cx);
+    }
+
+    #[gpui::test]
+    async fn quitting_while_close_waits_for_a_title_that_started_saving_still_quits(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use futures::StreamExt;
+
+        let fixture = open_app_with_detached_note(cx);
+        let view = fixture
+            .detached_window
+            .downcast::<crate::note_window::NoteWindow>()
+            .unwrap();
+        save_heading_unseen(&fixture, "Renamed ", cx);
+        let release = hold_queue(&fixture.runtime);
+        view.update(cx, |view, window, cx| view.close_for_test(window, cx))
+            .unwrap();
+        let mut changes = cx.notifications(&fixture.app_entity);
+        let mut state = fixture.runtime.state();
+        cx.update(|cx| {
+            fixture
+                .app_entity
+                .update(cx, |app, cx| app.request_quit(cx))
+        });
+        release();
+        let refused = cx.to_async();
+        let refused = async {
+            while refused.read_entity(&fixture.app_entity, |app, _| app.closing || app.drained) {
+                changes.next().await.unwrap();
+            }
+        };
+        let quit =
+            state.wait_for(|state| matches!(state, desktop_runtime::RuntimeState::Closed(Ok(()))));
+        let quit = matches!(
+            futures::future::select(std::pin::pin!(quit), std::pin::pin!(refused)).await,
+            futures::future::Either::Left((Ok(_), _))
+        );
+        assert!(quit);
+        close(fixture, cx);
+    }
+
     #[gpui::test]
     fn a_quit_refused_by_an_unsaved_title_hides_the_storage_error(cx: &mut gpui::TestAppContext) {
         for (detached, locale, not_saved, changed) in [

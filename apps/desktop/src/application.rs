@@ -2503,7 +2503,8 @@ impl ApplicationView {
         enum Unsaved {
             Memo(Entity<crate::editor::EditorPane>),
             Title,
-            Note,
+            Summary,
+            Transcript,
         }
         let flush = self
             .editor
@@ -2522,8 +2523,18 @@ impl ApplicationView {
                 save_title.then(|| note.save_title(cx)).flatten()
             })
             .map(|flush| (flush, Unsaved::Title));
-        let mut summaries = note.update(cx, |note, cx| note.flush_summaries(true, cx));
-        summaries.extend(note.update(cx, |note, cx| note.flush_transcript(true, cx)));
+        let summaries = note.update(cx, |note, cx| note.flush_summaries(true, cx));
+        let transcript = note.update(cx, |note, cx| note.flush_transcript(true, cx));
+        let flushes = flush
+            .into_iter()
+            .chain(title)
+            .chain(summaries.into_iter().map(|flush| (flush, Unsaved::Summary)))
+            .chain(
+                transcript
+                    .into_iter()
+                    .map(|flush| (flush, Unsaved::Transcript)),
+            )
+            .collect::<Vec<_>>();
         let left = self.workspace.update(cx, |workspace, cx| {
             workspace
                 .saving
@@ -2581,6 +2592,7 @@ impl ApplicationView {
         toasts::dismiss("quit", cx);
         self.hide_windows_for_quit(cx);
         let services = self.services.clone();
+        let workspace = self.workspace.clone();
         cx.spawn(async move |this, cx| {
             let mut finalized = true;
             let mut draining = false;
@@ -2611,17 +2623,18 @@ impl ApplicationView {
                         "A chat reply, attachment import or update save did not stop in time; retry quitting.".into(),
                     )));
                 }
-                for (flush, unsaved) in flush.into_iter().chain(title).chain(summaries.into_iter().map(|flush| (flush, Unsaved::Note))).chain(left) {
+                for (flush, unsaved) in flushes.into_iter().chain(left) {
                     let result = flush.await.map_err(|_| ServiceError::Closed).and_then(|result| result);
                     saved.push(result.map_err(|error| cx.update(|cx| match unsaved {
                         Unsaved::Memo(memo) => memo.read(cx).flush_error(error, cx),
                         Unsaved::Title => crate::workspace::NoteView::title_flush_error(error, cx),
-                        Unsaved::Note => note.read(cx).flush_error(error, cx),
+                        Unsaved::Summary => note.read(cx).flush_error(error, cx),
+                        Unsaved::Transcript => note.read(cx).transcript_quit_error(error, cx),
                     })));
                 }
-                let flush_error = |window: gpui::WindowHandle<crate::note_window::NoteWindow>, error: ServiceError, cx: &gpui::AsyncApp| {
+                let flush_error = |window: gpui::WindowHandle<crate::note_window::NoteWindow>, (error, unsaved): (ServiceError, crate::note_window::Unsaved), cx: &gpui::AsyncApp| {
                     window
-                        .read_with(cx, |view, cx| view.flush_error(error.clone(), cx))
+                        .read_with(cx, |view, cx| view.quit_error(error.clone(), unsaved, cx))
                         .unwrap_or(error)
                 };
                 for note in notes {
@@ -2640,7 +2653,7 @@ impl ApplicationView {
                         }
                     });
                 }
-                saved.push(pending.await);
+                saved.push(pending.await.map_err(|error| cx.update(|cx| workspace.read(cx).pending_quit_error(error, cx))));
                 saved.into_iter().collect::<desktop_runtime::Result<()>>()?;
                 if save_title {
                     let titles = this

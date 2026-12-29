@@ -3226,15 +3226,17 @@ impl EditorPane {
             .ok()?;
         let (slash, query) = super::menu::slash_query(&text)?;
         let start = resolved.start + text[..slash].encode_utf16().count();
-        let selected = self
+        let (selected, scroll) = self
             .slash
             .as_ref()
             .filter(|menu| menu.query == query && menu.start == start)
-            .map_or(0, |menu| menu.selected);
+            .map(|menu| (menu.selected, menu.scroll.clone()))
+            .unwrap_or_default();
         Some(SlashMenu {
             start,
             query: query.into(),
             selected,
+            scroll,
         })
     }
 
@@ -6615,6 +6617,9 @@ impl Render for EditorPane {
             .or(self.mention.as_ref().map(|menu| menu.start));
         let menu_position =
             popup_position(trigger.and_then(anchor_at).or(caret), 280., 256., true, 4.);
+        let slash_height = self.viewport.map_or(px(256.), |viewport| {
+            (viewport.size.height - menu_position.y).clamp(px(64.), px(256.))
+        });
         let toolbar_position = popup_position(caret, 186., 36., false, 8.);
         self.prune_projection();
         self.layouts.clear();
@@ -6649,8 +6654,9 @@ impl Render for EditorPane {
                         .left(menu_position.x)
                         .top(menu_position.y)
                         .w(px(224.))
-                        .max_h(px(256.))
+                        .max_h(slash_height)
                         .overflow_y_scroll()
+                        .track_scroll(&menu.scroll)
                         .p_1()
                         .rounded(crate::ui::theme::radius::LG)
                         .border_1()

@@ -59,6 +59,12 @@ pub struct NoteWindow {
     _subscriptions: Vec<Subscription>,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum Unsaved {
+    Note,
+    Transcript,
+}
+
 fn window_title<'a>(title: &'a str, cx: &gpui::App) -> &'a str {
     if crate::application::lock::is_gated(cx) {
         "Anarlog"
@@ -275,15 +281,16 @@ impl NoteWindow {
         lock: Option<EditorReadOnlyReason>,
         cx: &mut Context<Self>,
     ) -> BoxFuture<'static, Result<()>> {
-        self.flush_editors(lock, false, cx)
+        let flushed = self.flush_parts(lock, false, cx);
+        Box::pin(async move { flushed.await.map_err(|(error, _)| error) })
     }
 
-    fn flush_editors(
+    fn flush_parts(
         &mut self,
         lock: Option<EditorReadOnlyReason>,
         leaving: bool,
         cx: &mut Context<Self>,
-    ) -> BoxFuture<'static, Result<()>> {
+    ) -> BoxFuture<'static, std::result::Result<(), (ServiceError, Unsaved)>> {
         let busy_before_lock = self.has_unsaved_title_or_version(cx);
         if let Some(reason) = lock {
             self.lock_read_only(reason, cx);
@@ -293,23 +300,36 @@ impl NoteWindow {
             _ => self.has_unsaved_title_or_version(cx),
         };
         if busy {
-            return Box::pin(async { Err(ServiceError::Busy) });
+            return Box::pin(async { Err((ServiceError::Busy, Unsaved::Note)) });
         }
-        let mut flushes = self
+        let summaries = self
             .note
             .update(cx, |note, cx| note.flush_summaries_with_reason(None, cx));
-        flushes.extend(
-            self.note
-                .update(cx, |note, cx| note.flush_transcript(false, cx)),
-        );
-        if let Some(editor) = &self.editor
-            && !(leaving && editor.read(cx).never_loaded())
-        {
-            flushes.push(editor.update(cx, |editor, _| editor.flush()));
-        }
+        let transcript = self
+            .note
+            .update(cx, |note, cx| note.flush_transcript(false, cx));
+        let memo = self
+            .editor
+            .as_ref()
+            .filter(|editor| !(leaving && editor.read(cx).never_loaded()))
+            .map(|editor| editor.update(cx, |editor, _| editor.flush()));
+        let flushes = summaries
+            .into_iter()
+            .map(|flush| (flush, Unsaved::Note))
+            .chain(
+                transcript
+                    .into_iter()
+                    .map(|flush| (flush, Unsaved::Transcript)),
+            )
+            .chain(memo.map(|flush| (flush, Unsaved::Note)))
+            .collect::<Vec<_>>();
         Box::pin(async move {
-            for flush in flushes {
-                flush.await.map_err(|_| ServiceError::Closed)??;
+            for (flush, unsaved) in flushes {
+                flush
+                    .await
+                    .map_err(|_| ServiceError::Closed)
+                    .and_then(|result| result)
+                    .map_err(|error| (error, unsaved))?;
             }
             Ok(())
         })
@@ -320,13 +340,14 @@ impl NoteWindow {
     }
 
     pub fn pause(&mut self, cx: &mut Context<Self>) -> BoxFuture<'static, Result<()>> {
-        self.pause_editors(false, cx)
+        let paused = self.pause_editors(false, cx);
+        Box::pin(async move { paused.await.map_err(|(error, _)| error) })
     }
 
     pub(crate) fn pause_to_quit(
         &mut self,
         cx: &mut Context<Self>,
-    ) -> BoxFuture<'static, Result<()>> {
+    ) -> BoxFuture<'static, std::result::Result<(), (ServiceError, Unsaved)>> {
         self.pause_editors(true, cx)
     }
 
@@ -334,11 +355,23 @@ impl NoteWindow {
         &mut self,
         leaving: bool,
         cx: &mut Context<Self>,
-    ) -> BoxFuture<'static, Result<()>> {
+    ) -> BoxFuture<'static, std::result::Result<(), (ServiceError, Unsaved)>> {
         self.paused = true;
         self.sync_input_blocked(cx);
         cx.notify();
-        self.flush_editors(Some(EditorReadOnlyReason::WritersPaused), leaving, cx)
+        self.flush_parts(Some(EditorReadOnlyReason::WritersPaused), leaving, cx)
+    }
+
+    pub(crate) fn quit_error(
+        &self,
+        error: ServiceError,
+        unsaved: Unsaved,
+        cx: &gpui::App,
+    ) -> ServiceError {
+        match unsaved {
+            Unsaved::Note => self.flush_error(error, cx),
+            Unsaved::Transcript => self.note.read(cx).transcript_quit_error(error, cx),
+        }
     }
 
     pub(crate) fn flush_error(&self, error: ServiceError, cx: &gpui::App) -> ServiceError {
@@ -519,6 +552,26 @@ impl NoteWindow {
         }
     }
 
+    fn wait_for_unsaved_title(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.note.read(cx).has_unsaved_title(cx) {
+            return false;
+        }
+        if self.paused {
+            self.show_close_warning(
+                CloseHold::PausedTitle,
+                message_resolved(
+                    "Close paused; writers are paused with an unsaved title.",
+                    cx,
+                ),
+                cx,
+            );
+        } else {
+            self.close_state = CloseState::WaitingForTitle;
+            self.note.update(cx, |note, cx| note.rename(cx));
+        }
+        true
+    }
+
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_closing() {
             return;
@@ -534,28 +587,20 @@ impl NoteWindow {
             );
             return;
         }
-        if self.note.read(cx).has_unsaved_title(cx) {
-            if self.paused {
-                self.show_close_warning(
-                    CloseHold::PausedTitle,
-                    message_resolved(
-                        "Close paused; writers are paused with an unsaved title.",
-                        cx,
-                    ),
-                    cx,
-                );
-                return;
-            }
-            self.close_state = CloseState::WaitingForTitle;
-            self.note.update(cx, |note, cx| note.rename(cx));
+        if self.wait_for_unsaved_title(cx) {
+            return;
+        }
+        self.lock_read_only(EditorReadOnlyReason::WindowClosing, cx);
+        if self.wait_for_unsaved_title(cx) {
+            self.unlock_read_only(EditorReadOnlyReason::WindowClosing, cx);
             return;
         }
         self.close_state = CloseState::Flushing;
         self.sync_input_blocked(cx);
         cx.notify();
-        let flush = self.flush_editors(Some(EditorReadOnlyReason::WindowClosing), true, cx);
+        let flush = self.flush_parts(None, true, cx);
         cx.spawn_in(window, async move |this, cx| {
-            let result = flush.await;
+            let result = flush.await.map_err(|(error, _)| error);
             let _ = this.update_in(cx, |this, window, cx| {
                 this.close_state = CloseState::Open;
                 this.unlock_read_only(EditorReadOnlyReason::WindowClosing, cx);
