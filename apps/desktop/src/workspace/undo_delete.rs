@@ -318,6 +318,13 @@ impl WorkspaceView {
         flushes
     }
 
+    pub(crate) fn save_titles(&mut self, cx: &mut Context<Self>) -> Vec<Flush> {
+        self.notes(cx)
+            .into_iter()
+            .filter_map(|note| note.update(cx, |note, cx| note.save_heading_title(cx)))
+            .collect()
+    }
+
     fn flush_summary_renames(&mut self, ids: &[SessionId], cx: &mut Context<Self>) -> Vec<Flush> {
         let mut flushes = Vec::new();
         for note in self.notes(cx) {
@@ -1320,10 +1327,21 @@ mod tests {
         });
         type_into(&editor, cx);
         settle(cx, |_| deleted(&runtime, &session));
-        assert!(
-            !editor.read_with(cx, |editor, _| editor.is_dirty()),
-            "no edit may be left behind the tombstone"
+        let stored = execute(
+            &runtime,
+            "SELECT body FROM session_documents WHERE session_id = ? AND kind = 'note'".into(),
+            vec![json!(session.0)],
         );
+        assert!(
+            stored[0]["body"]
+                .as_str()
+                .unwrap()
+                .contains("Typed just now"),
+            "the edit is stored before the note is deleted"
+        );
+        settle(cx, |cx| {
+            !editor.read_with(cx, |editor, _| editor.is_dirty())
+        });
         workspace.update(cx, |workspace, cx| workspace.undo_deletion(&session.0, cx));
         settle(cx, |_| !deleted(&runtime, &session));
         let restored = block_on(

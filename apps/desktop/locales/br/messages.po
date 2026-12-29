@@ -9446,6 +9446,10 @@ msgstr "Ur gudenn a zo bet. Adlañsit Anarlog evit esaeañ adarre."
 msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Ur gudenn a zo bet. Eilit an destenn n'eo ket gwaredet, ha goude-se adlañsit Anarlog."
 
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Ne vez ket hizivaet an notenn-mañ ken. Eilit an destenn n'eo ket gwaredet, ha goude-se adlañsit Anarlog."
+
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
 msgstr "Un dra bennak a zo bet cheñchet pe dilamet er c'heit-se. Gwiriit ha goude-se esaeit adarre."

@@ -101,6 +101,8 @@ pub struct AutomationsView {
     sharing: Option<(Entity<ResourceShareDialog>, Subscription)>,
     shared_library: Entity<SharedLibrary>,
     list_scroll: ScrollHandle,
+    reveal: Option<FocusHandle>,
+    created: Option<Arc<str>>,
     cancel: CancellationToken,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -108,8 +110,8 @@ pub struct AutomationsView {
 
 impl AutomationsView {
     pub fn new(runtime: RuntimeHandle, cx: &mut Context<Self>) -> Self {
-        let search =
-            cx.new(|cx| list::sidebar_input(crate::i18n::t("Search automations...", cx), cx));
+        let placeholder = crate::i18n::t("Search automations...", cx);
+        let search = cx.new(|cx| list::sidebar_input(placeholder, cx).label(placeholder));
         let subscription = cx.subscribe(&search, |this, _, event, cx| {
             if matches!(event, InputEvent::Changed) {
                 this.context = None;
@@ -120,6 +122,7 @@ impl AutomationsView {
             let search_placeholder = crate::i18n::t("Search automations...", cx);
             this.search.update(cx, |input, cx| {
                 input.set_placeholder(search_placeholder);
+                input.set_label(search_placeholder);
                 cx.notify();
             });
             let notion_placeholder = crate::i18n::t("Search pages shared with Anarlog…", cx);
@@ -163,6 +166,8 @@ impl AutomationsView {
             sharing: None,
             shared_library,
             list_scroll,
+            reveal: None,
+            created: None,
             cancel: CancellationToken::new(),
             focus: cx.focus_handle(),
             _subscriptions: vec![subscription, locale_subscription],
@@ -191,6 +196,7 @@ impl AutomationsView {
         } else {
             window.focus_next(cx);
         }
+        self.reveal = window.focused(cx);
         self.shared_library
             .update(cx, |library, cx| library.reveal_focused(window, cx));
         cx.stop_propagation();
@@ -282,6 +288,7 @@ impl AutomationsView {
     fn select(&mut self, selection: Selection, cx: &mut Context<Self>) {
         if self.current().as_ref() != Some(&selection) {
             self.show_preview = false;
+            self.created = None;
         }
         self.selection = Some(selection.clone());
         self.menu = None;
@@ -364,7 +371,10 @@ impl AutomationsView {
         let reply = super::save(&self.runtime, workflow);
         self.write(
             reply,
-            move |this, _, cx| this.select(Selection::Workflow(id), cx),
+            move |this, _, cx| {
+                this.select(Selection::Workflow(id.clone()), cx);
+                this.created = Some(id);
+            },
             cx,
         );
     }
@@ -861,6 +871,14 @@ impl AutomationsView {
             .cloned()
             .collect::<Vec<_>>();
         let focused = self.search.focus_handle(cx).is_focused(window);
+        let create = crate::i18n::t_resolved("Create", cx);
+        let selected = |item: &Selection| match (&current, item) {
+            (Some(Selection::Chat(group)), Selection::Workflow(id)) => self
+                .settings
+                .workflow(id)
+                .is_some_and(|workflow| workflow.chat_group_id.as_ref() == Some(group)),
+            (current, item) => current.as_ref() == Some(item),
+        };
         let section = |title: &'static str| {
             div()
                 .flex()
@@ -892,21 +910,30 @@ impl AutomationsView {
                 cx.listener(|_, _, _, cx| cx.emit(AutomationsEvent::Back)),
                 [
                     list::ghost_icon_button("automations-new", "PlusIcon", colors)
+                        .a11y_button(create.text)
+                        .a11y_language(create.locale)
+                        .a11y_press_when_uncovered()
+                        .tab_index(0)
+                        .focus_visible(move |style| style.bg(colors.accent))
                         .on_click(cx.listener(|this, _, _, cx| this.create(cx)))
                         .into_any_element(),
                 ],
                 cx,
             ))
-            .child(list::search_field(
-                &self.search,
-                focused,
-                searching,
-                colors,
-                cx.listener(|this, _, _, cx| {
-                    this.search
-                        .update(cx, |input, cx| input.set_text(String::new(), cx));
-                }),
-                cx,
+            .child(crate::i18n::locale_scope(
+                "automations-search-locale",
+                crate::i18n::t_resolved("Search automations...", cx).locale,
+                list::search_field(
+                    &self.search,
+                    focused,
+                    searching,
+                    colors,
+                    cx.listener(|this, _, _, cx| {
+                        this.search
+                            .update(cx, |input, cx| input.set_text(String::new(), cx));
+                    }),
+                    cx,
+                ),
             ))
             .child(
                 div()
@@ -933,12 +960,7 @@ impl AutomationsView {
                                 view.child(
                                     section(crate::i18n::t("Get started", cx)).pb_2().children(
                                         starters.iter().map(|item| {
-                                            self.list_item(
-                                                item,
-                                                current.as_ref() == Some(item),
-                                                colors,
-                                                cx,
-                                            )
+                                            self.list_item(item, selected(item), colors, window, cx)
                                         }),
                                     ),
                                 )
@@ -946,12 +968,7 @@ impl AutomationsView {
                             .when(!mine.is_empty(), |view| {
                                 view.child(section(crate::i18n::t("My automations", cx)).children(
                                     mine.iter().map(|item| {
-                                        self.list_item(
-                                            item,
-                                            current.as_ref() == Some(item),
-                                            colors,
-                                            cx,
-                                        )
+                                        self.list_item(item, selected(item), colors, window, cx)
                                     }),
                                 ))
                             })
@@ -987,6 +1004,7 @@ impl AutomationsView {
         item: &Selection,
         selected: bool,
         colors: Theme,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let violet: Hsla = rgb(0x8b5cf6).into();
@@ -1007,7 +1025,11 @@ impl AutomationsView {
                     return div().into_any_element();
                 };
                 (
-                    format!("workflow-{id}").into(),
+                    match &workflow.chat_group_id {
+                        Some(group) => format!("chat-{group}"),
+                        None => format!("workflow-{id}"),
+                    }
+                    .into(),
                     list::icon("ZapIcon", 16., violet).into_any_element(),
                     workflow.localized_display_title(cx).to_owned().into(),
                     Some(crate::i18n::t_shared(
@@ -1033,11 +1055,58 @@ impl AutomationsView {
             Some(subtitle) => SharedString::from(format!("{title}, {subtitle}")),
             None => title.clone(),
         };
+        let focus = window
+            .use_keyed_state(key.clone(), cx, |_, cx| cx.focus_handle().tab_stop(true))
+            .read(cx)
+            .clone();
+        let created = match item {
+            Selection::Workflow(id) => match self
+                .settings
+                .workflow(id)
+                .and_then(|workflow| workflow.chat_group_id.as_ref())
+            {
+                Some(group) => self.created.as_ref() == Some(group) && focus.is_focused(window),
+                None => self.created.as_ref() == Some(id),
+            },
+            _ => false,
+        };
+        let revealed = created || self.reveal.as_ref() == Some(&focus);
+        let view = cx.weak_entity();
         list::list_row(key, label, selected, subtitle.is_some(), colors)
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.focus.focus(window, cx);
-                this.select(click.clone(), cx);
-            }))
+            .relative()
+            .px(px(7.))
+            .when(subtitle.is_some(), |row| row.py(px(3.)))
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .track_focus(&focus)
+            .focus_visible(move |style| style.border_color(colors.ring))
+            .when(revealed, |row| {
+                row.child(
+                    div()
+                        .absolute()
+                        .inset(px(-5.))
+                        .child(list::scroll_into_view(
+                            self.list_scroll.clone(),
+                            move |cx| {
+                                let _ = view.update(cx, |this, cx| {
+                                    this.reveal = None;
+                                    this.created = None;
+                                    cx.notify();
+                                });
+                            },
+                        )),
+                )
+            })
+            .on_click(
+                cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    this.select(click.clone(), cx);
+                    if !event.is_keyboard() {
+                        this.focus.focus(window, cx);
+                    } else if let Selection::Chat(group) = &click {
+                        this.created = Some(group.clone());
+                    }
+                }),
+            )
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {

@@ -2,6 +2,8 @@
 pub enum Error {
     #[error(transparent)]
     Sqlx(#[from] sqlx::Error),
+    #[error("{0}")]
+    NotStarted(sqlx::Error),
     #[error("invalid query method: {0}")]
     InvalidQueryMethod(String),
     #[error("transaction statement {statement_index} affected {actual} rows; expected {expected}")]

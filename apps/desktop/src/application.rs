@@ -75,6 +75,8 @@ impl anlg_storage::StorageRuntime for ProfileStorage {
 
 const NATIVE_STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
 
+const TITLE_UNSAVED_AT_QUIT: &str =
+    "Save or restore the title and finish pending work before quitting.";
 pub(crate) const STARTUP_FAILED_TOAST: &str = "native-startup-failed";
 const LOCKED_BEFORE_RECORDING: &str =
     "Anarlog locked before recording started. Press Record again.";
@@ -1202,6 +1204,10 @@ impl ApplicationView {
         );
     }
 
+    pub(crate) fn is_quitting(&self) -> bool {
+        self.closing
+    }
+
     pub(super) fn resume_writers(&mut self, cx: &mut Context<Self>) {
         self.writers_paused = false;
         self.activities_frozen = None;
@@ -1836,6 +1842,7 @@ impl ApplicationView {
         if let Some(editor) = &self.editor
             && editor.read(cx).init.session_id == session_id
         {
+            editor.read(cx).resume_watch();
             self.workspace.update(cx, |workspace, cx| {
                 workspace.set_editor_content(&session_id, editor.clone().into(), cx)
             });
@@ -2493,20 +2500,29 @@ impl ApplicationView {
             );
             return;
         }
+        enum Unsaved {
+            Memo(Entity<crate::editor::EditorPane>),
+            Title,
+            Note,
+        }
         let flush = self
             .editor
             .clone()
             .filter(|editor| editor.read(cx).is_dirty())
-            .map(|editor| (editor.update(cx, |editor, _| editor.flush()), Some(editor)));
+            .map(|editor| {
+                (
+                    editor.update(cx, |editor, _| editor.flush()),
+                    Unsaved::Memo(editor),
+                )
+            });
         let save_title = !self.writers_paused;
         let note = self.workspace.read(cx).note().clone();
-        let mut summaries = note
+        let title = note
             .update(cx, |note, cx| {
                 save_title.then(|| note.save_title(cx)).flatten()
             })
-            .into_iter()
-            .collect::<Vec<_>>();
-        summaries.extend(note.update(cx, |note, cx| note.flush_summaries(true, cx)));
+            .map(|flush| (flush, Unsaved::Title));
+        let mut summaries = note.update(cx, |note, cx| note.flush_summaries(true, cx));
         summaries.extend(note.update(cx, |note, cx| note.flush_transcript(true, cx)));
         let left = self.workspace.update(cx, |workspace, cx| {
             workspace
@@ -2515,7 +2531,7 @@ impl ApplicationView {
                 .map(|(editor, _)| {
                     (
                         editor.update(cx, |editor, _| editor.flush()),
-                        Some(editor.clone()),
+                        Unsaved::Memo(editor.clone()),
                     )
                 })
                 .collect::<Vec<_>>()
@@ -2595,11 +2611,12 @@ impl ApplicationView {
                         "A chat reply, attachment import or update save did not stop in time; retry quitting.".into(),
                     )));
                 }
-                for (flush, memo) in flush.into_iter().chain(summaries.into_iter().map(|flush| (flush, None))).chain(left) {
+                for (flush, unsaved) in flush.into_iter().chain(title).chain(summaries.into_iter().map(|flush| (flush, Unsaved::Note))).chain(left) {
                     let result = flush.await.map_err(|_| ServiceError::Closed).and_then(|result| result);
-                    saved.push(result.map_err(|error| cx.update(|cx| match memo {
-                        Some(memo) => memo.read(cx).flush_error(error, cx),
-                        None => note.read(cx).flush_error(error, cx),
+                    saved.push(result.map_err(|error| cx.update(|cx| match unsaved {
+                        Unsaved::Memo(memo) => memo.read(cx).flush_error(error, cx),
+                        Unsaved::Title => crate::workspace::NoteView::title_flush_error(error, cx),
+                        Unsaved::Note => note.read(cx).flush_error(error, cx),
                     })));
                 }
                 let flush_error = |window: gpui::WindowHandle<crate::note_window::NoteWindow>, error: ServiceError, cx: &gpui::AsyncApp| {
@@ -2618,13 +2635,26 @@ impl ApplicationView {
                                     Ok(paused) => paused.await.map_err(|error| flush_error(window, error, cx)),
                                     Err(_) => Err(ServiceError::Closed),
                                 },
-                                Err(error) => Err(error),
+                                Err(error) => Err(cx.update(|cx| crate::workspace::NoteView::title_flush_error(error, cx))),
                             }
                         }
                     });
                 }
                 saved.push(pending.await);
                 saved.into_iter().collect::<desktop_runtime::Result<()>>()?;
+                if save_title {
+                    let titles = this
+                        .update(cx, |this, cx| {
+                            this.workspace
+                                .update(cx, |workspace, cx| workspace.save_titles(cx))
+                        })
+                        .map_err(|_| ServiceError::Closed)?;
+                    for title in titles {
+                        if !matches!(title.await, Ok(Ok(()))) {
+                            return Err(ServiceError::Failed(TITLE_UNSAVED_AT_QUIT.into()));
+                        }
+                    }
+                }
                 if let Some(services) = services {
                     services.playback.send(playback::Command::Pause)?;
                     let update = services.capture.take_update(u64::MAX);
@@ -2672,7 +2702,7 @@ impl ApplicationView {
                         }
                     });
                     if !can_close {
-                        return Err(ServiceError::Failed("Save or restore the title and finish pending work before quitting.".into()));
+                        return Err(ServiceError::Failed(TITLE_UNSAVED_AT_QUIT.into()));
                     }
                     Ok(this.runtime.clone())
                 }).map_err(|_| ServiceError::Closed)??;

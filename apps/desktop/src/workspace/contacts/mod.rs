@@ -1215,9 +1215,9 @@ mod tests {
     fn an_unreadable_title_does_not_empty_or_freeze_related_notes(cx: &mut gpui::TestAppContext) {
         use futures::executor::block_on;
 
-        use crate::workspace::{
-            navigation::Route,
-            shell::tests::{settle, shortcut_workspace},
+        use crate::{
+            test_support::wait_until,
+            workspace::{navigation::Route, shell::tests::shortcut_workspace},
         };
 
         let sql = |runtime: &RuntimeHandle, sql: &str| {
@@ -1229,7 +1229,7 @@ mod tests {
             workspace.update(cx, |workspace, cx| {
                 workspace.open_route(Route::Human("dana".into()), false, cx)
             });
-            settle(cx, |cx| {
+            wait_until(cx.executor(), "the titles", || {
                 cx.update(|window, cx| window.draw(cx).clear(cx));
                 workspace.read_with(cx, |workspace, cx| {
                     let contacts = workspace.contacts.as_ref().unwrap().read(cx);

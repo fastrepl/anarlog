@@ -64,6 +64,7 @@ struct Conflict {
     id: Arc<str>,
     title: bool,
     at_ms: i64,
+    arrived_ms: i64,
     value: Arc<str>,
     body_format: Arc<str>,
     from_here: bool,
@@ -719,16 +720,30 @@ impl NoteView {
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !self.conflicted_editors(cx).is_empty() {
-            return Some(self.save_conflict_banner(colors, cx));
+        let newest = self
+            .conflicted_editors(cx)
+            .iter()
+            .map(|editor| editor.read(cx).newest_conflict)
+            .max();
+        if let Some(newest) = newest {
+            return Some(self.save_conflict_banner(newest, colors, cx));
         }
-        if self.versions.viewing.is_some() || self.versions.kept().next().is_none() {
+        if self.versions.viewing.is_some() {
             return None;
         }
-        Some(self.kept_version_notice(colors, cx))
+        let first = self
+            .versions
+            .kept()
+            .min_by_key(|conflict| (conflict.arrived_ms, &conflict.id))?;
+        Some(self.kept_version_notice(first.id.clone(), colors, cx))
     }
 
-    fn save_conflict_banner(&self, colors: Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn save_conflict_banner(
+        &self,
+        newest: u64,
+        colors: Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let dark = is_dark(colors);
         let amber: Hsla = rgb(0xf59e0b).into();
         let busy = self.versions.is_busy();
@@ -770,7 +785,7 @@ impl NoteView {
                             )
                             .child(
                                 div()
-                                    .id("conflict-message")
+                                    .id(("conflict-message", newest))
                                     .a11y_status(text, false)
                                     .min_w_0()
                                     .text_size(px(13.))
@@ -808,7 +823,12 @@ impl NoteView {
             .into_any_element()
     }
 
-    fn kept_version_notice(&self, colors: Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn kept_version_notice(
+        &self,
+        first: Arc<str>,
+        colors: Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let text = crate::i18n::t("Also edited on another device", cx);
         let view_label = crate::i18n::t("View", cx);
         let dismiss_label = crate::i18n::t("Dismiss", cx);
@@ -836,7 +856,7 @@ impl NoteView {
                     .child(icon("editor/HistoryIcon.svg", 13., colors.muted_foreground))
                     .child(
                         div()
-                            .id("kept-version-message")
+                            .id((gpui::ElementId::from("kept-version-message"), first))
                             .a11y_status(text, false)
                             .child(text),
                     )
@@ -1353,12 +1373,12 @@ fn conflict(row: &Value) -> Option<Conflict> {
         } else {
             "markdown".into()
         };
+    let arrived_ms = timestamp(row["created_at"].as_str().unwrap_or_default());
     Some(Conflict {
         id: row["id"].as_str()?.into(),
         title,
-        at_ms: row["edited_at_ms"]
-            .as_i64()
-            .unwrap_or_else(|| timestamp(row["created_at"].as_str().unwrap_or_default())),
+        at_ms: row["edited_at_ms"].as_i64().unwrap_or(arrived_ms),
+        arrived_ms,
         value,
         body_format,
         from_here: row["from_here"].as_i64() == Some(1),

@@ -1263,6 +1263,8 @@ pub struct CalendarView {
     days: Arc<HashMap<NaiveDate, Vec<CalendarItem>>>,
     cancel: CancellationToken,
     generation: Generation,
+    stale: bool,
+    loading: bool,
     watch_cancel: CancellationToken,
     watch_range: Option<(NaiveDate, NaiveDate)>,
     popover: Option<Popover>,
@@ -1344,6 +1346,8 @@ impl CalendarView {
             days: Arc::default(),
             cancel: CancellationToken::new(),
             generation: Generation::default(),
+            stale: false,
+            loading: false,
             watch_cancel: CancellationToken::new(),
             watch_range: None,
             popover: None,
@@ -1394,6 +1398,7 @@ impl CalendarView {
     pub fn suspend(&mut self) {
         self.cancel.cancel();
         self.generation.advance();
+        self.stale = false;
         self.watch_cancel.cancel();
         self.watch_range = None;
         self.popover = None;
@@ -1420,7 +1425,9 @@ impl CalendarView {
         self.watch_cancel = CancellationToken::new();
         let cancel = self.watch_cancel.clone();
         let runtime = self.runtime.clone();
+        let generation = self.generation;
         let reply = runtime.watch_changes(ITEM_CHANGES.into(), vec![]);
+        let queue_full = matches!(reply, Err(ServiceError::Busy));
         cx.spawn(async move |this, cx| {
             let result = match reply {
                 Ok(reply) => reply.receive().await,
@@ -1438,6 +1445,13 @@ impl CalendarView {
                             cx.notify();
                         }
                     });
+                    if queue_full && runtime.queue_space().await.is_ok() {
+                        let _ = this.update(cx, |this, cx| {
+                            if generation == this.generation {
+                                this.refresh(cx);
+                            }
+                        });
+                    }
                     return;
                 }
             };
@@ -1468,6 +1482,7 @@ impl CalendarView {
                 if cancel.is_cancelled() {
                     break;
                 }
+                let queue_full = matches!(result, Err(ServiceError::Busy));
                 if this
                     .update(cx, |this, cx| match result {
                         Ok(rows) => {
@@ -1487,6 +1502,9 @@ impl CalendarView {
                     || watch.terminal_error().is_some()
                 {
                     break;
+                }
+                if queue_full && runtime.queue_space().await.is_ok() {
+                    continue;
                 }
                 match select(
                     watch.snapshots.changed().boxed(),
@@ -1516,39 +1534,63 @@ impl CalendarView {
             .update(cx, |sync, cx| sync.sync_range(from, to, cx));
         self.cancel.cancel();
         self.cancel = CancellationToken::new();
-        let generation = self.generation.advance();
-        let reply = load_calendar(&self.runtime, from, to, self.cancel.clone());
+        self.generation.advance();
+        self.stale = true;
+        if std::mem::replace(&mut self.loading, true) {
+            return;
+        }
+        let runtime = self.runtime.clone();
         cx.spawn(async move |this, cx| {
-            let result = match reply {
-                Ok(reply) => reply.receive().await,
-                Err(error) => Err(error),
-            };
-            let _ = this.update(cx, |this, cx| {
-                if generation != this.generation {
-                    return;
-                }
-                match result {
-                    Ok(page) => {
-                        this.watch_range(page.from, page.to, cx);
-                        this.message = if page.overflow {
-                            "Only the first 1,000 items in this range are shown.".into()
-                        } else {
-                            String::new()
-                        };
-                        if this.page.as_deref() != Some(&page) {
-                            this.days = Arc::new(by_day(&page.items, &this.clock));
-                            this.page = Some(Arc::new(page));
+            while let Ok(Some((generation, reply))) = this.update(cx, |this, _| this.next_load()) {
+                let queue_full = matches!(reply, Err(ServiceError::Busy));
+                let result = async { reply?.receive().await }.await;
+                let _ = this.update(cx, |this, cx| {
+                    if generation != this.generation {
+                        return;
+                    }
+                    match result {
+                        Ok(page) => {
+                            this.watch_range(page.from, page.to, cx);
+                            this.message = if page.overflow {
+                                "Only the first 1,000 items in this range are shown.".into()
+                            } else {
+                                String::new()
+                            };
+                            if this.page.as_deref() != Some(&page) {
+                                this.days = Arc::new(by_day(&page.items, &this.clock));
+                                this.page = Some(Arc::new(page));
+                            }
+                        }
+                        Err(error) => {
+                            this.message =
+                                format!("Calendar load failed: {error}. Previous dates retained.")
                         }
                     }
-                    Err(error) => {
-                        this.message =
-                            format!("Calendar load failed: {error}. Previous dates retained.")
-                    }
+                    cx.notify();
+                });
+                if queue_full && runtime.queue_space().await.is_ok() {
+                    let _ = this.update(cx, |this, _| {
+                        this.stale |= generation == this.generation;
+                    });
                 }
-                cx.notify();
-            });
+            }
         })
         .detach();
+    }
+
+    fn next_load(&mut self) -> Option<(Generation, Result<Reply<CalendarPage>>)> {
+        self.loading = std::mem::take(&mut self.stale);
+        if !self.loading {
+            return None;
+        }
+        let days = self.visible_days();
+        let reply = load_calendar(
+            &self.runtime,
+            *days.first()?,
+            *days.last()?,
+            self.cancel.clone(),
+        );
+        Some((self.generation, reply))
     }
 
     fn compact_day_width(&self) -> f32 {
@@ -3222,7 +3264,7 @@ impl Render for CalendarView {
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::workspace) mod tests {
     use super::*;
 
     type Range = Option<(DateTime<Utc>, DateTime<Utc>)>;
@@ -3265,8 +3307,9 @@ mod tests {
         }
     }
 
-    #[gpui::test]
-    fn showing_another_month_syncs_its_days_from_the_providers(cx: &mut gpui::TestAppContext) {
+    pub(in crate::workspace) fn library(
+        cx: &mut gpui::TestAppContext,
+    ) -> (tempfile::TempDir, RuntimeHandle) {
         cx.executor().allow_parking();
         let directory = tempfile::tempdir().unwrap();
         let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
@@ -3274,6 +3317,12 @@ mod tests {
         })
         .unwrap();
         futures::executor::block_on(ready.receive()).unwrap();
+        (directory, runtime)
+    }
+
+    #[gpui::test]
+    fn showing_another_month_syncs_its_days_from_the_providers(cx: &mut gpui::TestAppContext) {
+        let (_directory, runtime) = library(cx);
         let accounts = Arc::new(Recorder::default());
         let sync = cx.new(|_| super::super::calendar_accounts::CalendarSync::new());
         sync.update(cx, |sync, cx| sync.set_services(Some(accounts.clone()), cx));
@@ -3298,9 +3347,9 @@ mod tests {
 
     #[gpui::test]
     fn an_unreadable_title_does_not_empty_or_freeze_the_calendar(cx: &mut gpui::TestAppContext) {
-        use crate::workspace::{
-            navigation::Route,
-            shell::tests::{settle, shortcut_workspace},
+        use crate::{
+            test_support::wait_until,
+            workspace::{navigation::Route, shell::tests::shortcut_workspace},
         };
 
         let sql = |runtime: &RuntimeHandle, sql: &str| {
@@ -3310,7 +3359,7 @@ mod tests {
         let shows = |workspace: &Entity<crate::workspace::WorkspaceView>,
                      expected: [&str; 3],
                      cx: &mut gpui::VisualTestContext| {
-            settle(cx, |cx| {
+            wait_until(cx.executor(), "the titles", || {
                 workspace.read_with(cx, |workspace, cx| {
                     let calendar = workspace.calendar.read(cx);
                     calendar.message.is_empty()
@@ -3367,9 +3416,9 @@ mod tests {
 
     #[gpui::test]
     fn an_oversized_calendar_update_keeps_the_earlier_rows(cx: &mut gpui::TestAppContext) {
-        use crate::workspace::{
-            navigation::Route,
-            shell::tests::{settle, shortcut_workspace},
+        use crate::{
+            test_support::wait_until,
+            workspace::{navigation::Route, shell::tests::shortcut_workspace},
         };
 
         let read = |reply: Result<Reply<Vec<Value>>>| {
@@ -3390,7 +3439,7 @@ mod tests {
             workspace.open_route(Route::Calendar, false, cx)
         });
         let shows = |last: usize, cx: &mut gpui::VisualTestContext| {
-            settle(cx, |cx| {
+            wait_until(cx.executor(), "the rows", || {
                 workspace.read_with(cx, |workspace, cx| {
                     let calendar = workspace.calendar.read(cx);
                     calendar.message.is_empty()
@@ -3405,7 +3454,7 @@ mod tests {
                 &runtime,
                 format!("UPDATE events SET description=description||'b' WHERE id='{id}'"),
             );
-            settle(cx, |cx| {
+            wait_until(cx.executor(), "the refusal", || {
                 workspace.read_with(cx, |workspace, cx| {
                     !workspace.calendar.read(cx).message.is_empty()
                 })
@@ -3445,6 +3494,175 @@ mod tests {
         assert!(earlier == kept);
         sql(&runtime, "UPDATE events SET description=''".into());
         shows(0, window);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_busy_library_holds_one_load_and_a_refused_load_recovers_unless_the_page_moved_on(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::test_support::{block_queue, run_queued, wait_until};
+
+        let (_directory, runtime) = library(cx);
+        let block = |title: &str, full: bool| {
+            let sql = format!(
+                "INSERT OR REPLACE INTO events(id,title,started_at,ended_at) VALUES
+                 ('one','{title}',date('now')||'T12:00:00Z',date('now')||'T12:30:00Z')"
+            );
+            block_queue(&runtime, sql, full)
+        };
+        let sync = cx.new(|_| super::super::calendar_accounts::CalendarSync::new());
+        let view = cx.new(|cx| CalendarView::new(runtime.clone(), sync, cx));
+        let shows = |cx: &gpui::TestAppContext, title: &str| {
+            view.read_with(cx, |view, _| {
+                view.message.is_empty()
+                    && view
+                        .page
+                        .as_ref()
+                        .is_some_and(|page| page.items.iter().any(|item| &*item.title == title))
+            })
+        };
+        let refused = |cx: &mut gpui::TestAppContext| {
+            cx.run_until_parked();
+            assert!(view.read_with(cx, |view, _| view.message.contains("queue is full")));
+        };
+
+        let release = block("Visited", false);
+        for _ in 0..desktop_runtime::QUEUE_CAPACITY {
+            view.update(cx, |view, cx| view.activate(cx));
+            cx.run_until_parked();
+            view.update(cx, |view, _| view.suspend());
+        }
+        view.update(cx, |view, cx| view.activate(cx));
+        cx.run_until_parked();
+        assert_eq!(runtime.metrics().queued, 1);
+        release();
+        wait_until(cx.executor(), "the last visit", || shows(cx, "Visited"));
+
+        view.update(cx, |view, _| view.suspend());
+        run_queued(cx.executor(), &runtime);
+        let release = block("Recovered", true);
+        view.update(cx, |view, cx| view.activate(cx));
+        refused(cx);
+        release();
+        wait_until(cx.executor(), "the refused load", || shows(cx, "Recovered"));
+
+        view.update(cx, |view, _| view.suspend());
+        run_queued(cx.executor(), &runtime);
+        let release = block("Loaded", false);
+        view.update(cx, |view, cx| view.activate(cx));
+        cx.run_until_parked();
+        release();
+        futures::executor::block_on(runtime.flush().unwrap().receive()).unwrap();
+        let release = block("Watched", true);
+        refused(cx);
+        release();
+        wait_until(cx.executor(), "the refused watch", || shows(cx, "Watched"));
+
+        let release = block("Left", true);
+        view.update(cx, |view, cx| view.load(cx));
+        refused(cx);
+        view.update(cx, |view, _| view.suspend());
+        release();
+        assert_eq!(run_queued(cx.executor(), &runtime), 0);
+        view.read_with(cx, |view, _| {
+            assert!(view.watch_range.is_none());
+            assert_eq!(&*view.page.as_ref().unwrap().items[0].title, "Watched");
+        });
+
+        let release = block("Another month", true);
+        view.update(cx, |view, cx| view.activate(cx));
+        refused(cx);
+        view.update(cx, |view, cx| view.step(1, cx));
+        release();
+        let next = view.read_with(cx, |view, _| view.visible_days()[0]);
+        let shows_next = |cx: &gpui::TestAppContext| {
+            view.read_with(cx, |view, _| {
+                view.message.is_empty() && view.page.as_ref().is_some_and(|page| page.from == next)
+            })
+        };
+        wait_until(cx.executor(), "the changed month", || shows_next(cx));
+        run_queued(cx.executor(), &runtime);
+        assert!(shows_next(cx));
+
+        let release = block("Later load", true);
+        view.update(cx, |view, cx| view.load(cx));
+        refused(cx);
+        release();
+        view.update(cx, |view, cx| view.step(-1, cx));
+        wait_until(cx.executor(), "the later load", || shows(cx, "Later load"));
+        run_queued(cx.executor(), &runtime);
+        assert!(shows(cx, "Later load"));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_calendar_change_refused_by_a_full_queue_shows_once_there_is_space(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::test_support::{block_queue, run_queued, wait_until};
+
+        let (_directory, runtime) = library(cx);
+        let change = |sql: &str| {
+            let sql = sql.to_owned();
+            let reply = runtime.service(move |services| async move {
+                services
+                    .executor
+                    .execute(sql, vec![])
+                    .await
+                    .map_err(failure)
+            });
+            futures::executor::block_on(reply.unwrap().receive()).unwrap();
+        };
+        let sync = cx.new(|_| super::super::calendar_accounts::CalendarSync::new());
+        let view = cx.new(|cx| CalendarView::new(runtime.clone(), sync, cx));
+        let shows = |cx: &gpui::TestAppContext, title: &str| {
+            view.read_with(cx, |view, _| {
+                view.message.is_empty()
+                    && view.page.as_ref().is_some_and(|page| {
+                        page.items.first().is_some_and(|item| &*item.title == title)
+                    })
+            })
+        };
+        change(
+            "INSERT INTO events(id,title,started_at,ended_at) VALUES
+             ('one','First',date('now')||'T12:00:00Z',date('now')||'T12:30:00Z')",
+        );
+        view.update(cx, |view, cx| view.activate(cx));
+        wait_until(cx.executor(), "the first load", || shows(cx, "First"));
+        run_queued(cx.executor(), &runtime);
+        change("UPDATE events SET title='Second' WHERE id='one'");
+        wait_until(cx.executor(), "a followed change", || shows(cx, "Second"));
+        run_queued(cx.executor(), &runtime);
+
+        let release = block_queue(&runtime, "SELECT 1".into(), true);
+        change("UPDATE events SET title='Third' WHERE id='one'");
+        wait_until(cx.executor(), "the refused change", || {
+            view.read_with(cx, |view, _| view.message.contains("queue is full"))
+        });
+        release();
+        wait_until(cx.executor(), "the refused change to show", || {
+            shows(cx, "Third")
+        });
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_page_without_a_free_watch_loads_once(cx: &mut gpui::TestAppContext) {
+        use crate::test_support::run_queued;
+
+        let (_directory, runtime) = library(cx);
+        let watches = std::iter::from_fn(|| {
+            let reply = runtime.watch_query("SELECT 1".into(), vec![]).unwrap();
+            futures::executor::block_on(reply.receive()).ok()
+        })
+        .collect::<Vec<_>>();
+        let sync = cx.new(|_| super::super::calendar_accounts::CalendarSync::new());
+        let view = cx.new(|cx| CalendarView::new(runtime.clone(), sync, cx));
+        view.update(cx, |view, cx| view.activate(cx));
+        assert_eq!(run_queued(cx.executor(), &runtime), 2);
+        assert!(view.read_with(cx, |view, _| view.message.contains("watch failed")));
+        drop(watches);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 

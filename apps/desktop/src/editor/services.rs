@@ -1,11 +1,22 @@
+use std::{sync::Arc, time::Duration};
+
 use desktop_runtime::{
     CancellationToken, DocumentId, DocumentSnapshot, DocumentWatch, DocumentWatchEvent,
     RuntimeHandle, ServiceError,
 };
-use futures::{SinkExt, channel::mpsc};
-use serde_json::json;
+use futures::{FutureExt, SinkExt, channel::mpsc, future::OptionFuture};
+use gpui::{BackgroundExecutor, Task};
+use tokio::sync::Notify;
 
 use super::menu::{MentionCandidate, MentionTarget};
+use crate::chat::search::readable_mentions;
+
+const WATCH_RETRY_DELAYS: [Duration; 3] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+];
+const WATCH_NOTICE_DELAY: Duration = Duration::from_secs(8);
 
 pub(super) async fn mentions(
     runtime: RuntimeHandle,
@@ -13,18 +24,17 @@ pub(super) async fn mentions(
     cancel: CancellationToken,
 ) -> Result<Vec<MentionCandidate>, String> {
     runtime.read(cancel, move |services| async move {
-        let rows = services.executor.execute(
+        let rows = readable_mentions(
+            &services,
             "SELECT id, label, kind FROM (
               SELECT id, name AS label, 'human' AS kind FROM humans WHERE deleted_at IS NULL
               UNION ALL SELECT id, title AS label, 'session' AS kind FROM sessions WHERE deleted_at IS NULL
               UNION ALL SELECT id, name AS label, 'organization' AS kind FROM organizations WHERE deleted_at IS NULL
-            ) WHERE instr(lower(label), lower(?)) > 0 ORDER BY label COLLATE NOCASE, kind, id LIMIT 5".into(),
-            vec![json!(query)],
-        ).await.map_err(|error| ServiceError::Failed(error.to_string().into()))?;
-        Ok(rows.into_iter().filter_map(|row| {
-            let id = row["id"].as_str()?.to_owned();
-            let label = row["label"].as_str()?.to_owned();
-            let target = match row["kind"].as_str()? {
+            ) WHERE instr(lower(label), lower(?2)) > 0 ORDER BY label COLLATE NOCASE, kind, id LIMIT ?1",
+            Some(&query),
+        ).await?;
+        Ok(rows.into_iter().filter_map(|(id, label, kind)| {
+            let target = match kind.as_str() {
                 "human" => MentionTarget::Human(id),
                 "session" => MentionTarget::Session(id),
                 "organization" => MentionTarget::Organization(id),
@@ -66,52 +76,128 @@ pub(super) async fn watch(
     runtime: RuntimeHandle,
     document: DocumentId,
     cancel: CancellationToken,
+    resume: Arc<Notify>,
+    executor: BackgroundExecutor,
     mut sender: mpsc::Sender<Result<DocumentWatchEvent, String>>,
 ) {
-    let result = async {
-        let watch = runtime.watch_document_by_id(document)?.receive().await?;
-        let mut watch = DocumentWatch(watch);
-        loop {
-            let snapshot = watch
-                .snapshot_and_update()
-                .map_err(|error| error.to_string());
-            tokio::select! {
-                biased;
-                _ = cancel.cancelled() => break,
-                sent = sender.send(snapshot) => if sent.is_err() { break; },
+    let mut delays = WATCH_RETRY_DELAYS.iter();
+    let mut unreported = None;
+    loop {
+        let _ = resume.notified().now_or_never();
+        let mut read = false;
+        let Err(error) = follow(
+            &runtime,
+            &document,
+            &cancel,
+            &mut unreported,
+            &mut read,
+            &mut sender,
+        )
+        .await
+        else {
+            return;
+        };
+        let retryable = matches!(error, ServiceError::Busy | ServiceError::Failed(_));
+        let error = error.to_string();
+        if read {
+            delays = WATCH_RETRY_DELAYS.iter();
+        }
+        if delays.len() == WATCH_RETRY_DELAYS.len() {
+            unreported = Some((executor.timer(WATCH_NOTICE_DELAY), error.clone()));
+        }
+        if let Some(delay) = delays.next().filter(|_| retryable) {
+            let timer = executor.timer(*delay);
+            if report_overdue(timer, &cancel, &mut unreported, &mut sender)
+                .await
+                .is_none()
+            {
+                return;
             }
-            tokio::select! {
-                biased;
-                _ = cancel.cancelled() => break,
-                error = watch.0.errors.recv() => {
-                    if let Some(error) = error {
-                        tokio::select! {
-                            _ = cancel.cancelled() => {},
-                            _ = sender.send(Err(error.to_string())) => {},
-                        }
-                    }
-                    break;
-                },
-                changed = watch.0.snapshots.changed() => {
-                    if changed.is_err() || watch.0.terminal_error().is_some() {
-                        if let Some(error) = watch.0.terminal_error() {
-                            tokio::select! {
-                                _ = cancel.cancelled() => {},
-                                _ = sender.send(Err(error.to_string())) => {},
-                            }
-                        }
-                        break;
-                    }
-                },
+            continue;
+        }
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return,
+            sent = sender.send(Err(error.clone())) => if sent.is_err() || !retryable { return; },
+        }
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return,
+            _ = resume.notified() => unreported = Some((executor.timer(WATCH_NOTICE_DELAY), error)),
+        }
+    }
+}
+
+async fn follow(
+    runtime: &RuntimeHandle,
+    document: &DocumentId,
+    cancel: &CancellationToken,
+    unreported: &mut Option<(Task<()>, String)>,
+    read: &mut bool,
+    sender: &mut mpsc::Sender<Result<DocumentWatchEvent, String>>,
+) -> Result<(), ServiceError> {
+    let opening = async {
+        runtime
+            .watch_document_by_id(document.clone())?
+            .receive()
+            .await
+    };
+    let Some(watch) = report_overdue(opening, cancel, unreported, sender).await else {
+        return Ok(());
+    };
+    let watch = watch?;
+    let mut watch = DocumentWatch(watch);
+    let result = loop {
+        let snapshot = watch.snapshot_and_update();
+        if let Some(error) = watch.0.terminal_error() {
+            break Err(error);
+        }
+        *read |= snapshot.is_ok();
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => break Ok(()),
+            sent = sender.send(snapshot.map_err(|error| error.to_string())) => {
+                if sent.is_err() {
+                    break Ok(());
+                }
             }
         }
-        watch.unsubscribe().await
-    }
-    .await;
-    if let Err(error) = result {
         tokio::select! {
-            _ = cancel.cancelled() => {},
-            _ = sender.send(Err(error.to_string())) => {},
+            biased;
+            _ = cancel.cancelled() => break Ok(()),
+            error = watch.0.errors.recv() => {
+                break error.or_else(|| watch.0.terminal_error()).map_or(Ok(()), Err);
+            }
+            changed = watch.0.snapshots.changed() => if changed.is_err() {
+                break watch.0.terminal_error().map_or(Ok(()), Err);
+            },
+        }
+    };
+    let unsubscribed = watch.unsubscribe().await;
+    result.and(unsubscribed)
+}
+
+async fn report_overdue<T>(
+    work: impl Future<Output = T>,
+    cancel: &CancellationToken,
+    unreported: &mut Option<(Task<()>, String)>,
+    sender: &mut mpsc::Sender<Result<DocumentWatchEvent, String>>,
+) -> Option<T> {
+    tokio::pin!(work);
+    loop {
+        let overdue = OptionFuture::from(unreported.as_mut().map(|(notice, _)| notice));
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return None,
+            done = &mut work => return Some(done),
+            Some(()) = overdue => {}
+        }
+        if let Some((_, error)) = unreported.take() {
+            tokio::select! {
+                biased;
+                _ = cancel.cancelled() => return None,
+                sent = sender.send(Err(error)) => if sent.is_err() { return None; },
+            }
         }
     }
 }

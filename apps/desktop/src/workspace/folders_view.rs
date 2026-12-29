@@ -1741,11 +1741,16 @@ impl FoldersView {
                                 if !rows.is_empty() {
                                     view.children(rows)
                                 } else if search.is_empty() {
-                                    view.child(list::empty_list(
-                                        "Folder01Icon",
-                                        crate::i18n::t("No folders yet", cx),
-                                        colors,
-                                    ))
+                                    view.when(
+                                        super::library_not_opened(&self.runtime, cx).is_none(),
+                                        |view| {
+                                            view.child(list::empty_list(
+                                                "Folder01Icon",
+                                                crate::i18n::t("No folders yet", cx),
+                                                colors,
+                                            ))
+                                        },
+                                    )
                                 } else if self.shared_library.read(cx).has_matches(cx) {
                                     view
                                 } else {
@@ -2372,23 +2377,34 @@ impl Render for FoldersView {
                 .justify_center()
                 .text_sm()
                 .text_color(colors.muted_foreground)
-                .child(
-                    div()
+                .child({
+                    let hint = div()
                         .debug_selector(|| "folders-hint".into())
                         .min_w_0()
-                        .text_center()
-                        .child(wrapped_text(if self.library.paths.is_empty() {
-                            crate::i18n::t(
-                                "No folders yet. Create one to group notes and materials.",
-                                cx,
-                            )
-                        } else {
-                            crate::i18n::t(
-                                "Choose Folder settings from a folder's menu to edit it.",
-                                cx,
-                            )
-                        })),
-                )
+                        .text_center();
+                    match super::library_not_opened(&self.runtime, cx)
+                        .filter(|_| self.library.paths.is_empty())
+                    {
+                        Some((message, locale)) => hint
+                            .id("folders-library-unavailable")
+                            .a11y_status_language(message.clone(), false, locale)
+                            .child(wrapped_text(message))
+                            .into_any_element(),
+                        None => hint
+                            .child(wrapped_text(if self.library.paths.is_empty() {
+                                crate::i18n::t(
+                                    "No folders yet. Create one to group notes and materials.",
+                                    cx,
+                                )
+                            } else {
+                                crate::i18n::t(
+                                    "Choose Folder settings from a folder's menu to edit it.",
+                                    cx,
+                                )
+                            }))
+                            .into_any_element(),
+                    }
+                })
                 .children(crate::platform::windows::title_bar_strip(cx))
                 .into_any_element(),
         };
@@ -2513,7 +2529,7 @@ mod tests {
 
     #[gpui::test]
     fn an_unreadable_title_does_not_empty_or_freeze_an_open_folder(cx: &mut gpui::TestAppContext) {
-        use crate::workspace::shell::tests::{settle, shortcut_workspace};
+        use crate::{test_support::wait_until, workspace::shell::tests::shortcut_workspace};
 
         let sql = |runtime: &RuntimeHandle, sql: &str| {
             block_on(runtime.read_rows(sql.into(), vec![]).unwrap().receive()).unwrap()
@@ -2526,7 +2542,7 @@ mod tests {
                     folders.set_expanded("Clients".into(), true, cx)
                 })
             });
-            settle(cx, |cx| {
+            wait_until(cx.executor(), "the titles", || {
                 workspace.read_with(cx, |workspace, cx| {
                     workspace
                         .folders
@@ -2553,8 +2569,8 @@ mod tests {
                 .receive(),
         )
         .unwrap();
-        settle(window, |cx| {
-            workspace.read_with(cx, |workspace, cx| {
+        wait_until(window.executor(), "the folder", || {
+            workspace.read_with(window, |workspace, cx| {
                 !workspace.folders.read(cx).library.paths.is_empty()
             })
         });
@@ -2570,8 +2586,8 @@ mod tests {
         block_on(runtime.shutdown()).unwrap();
 
         let (runtime, workspace, _, window) = shortcut_workspace(cx, directory.path());
-        settle(window, |cx| {
-            workspace.read_with(cx, |workspace, cx| {
+        wait_until(window.executor(), "the folder", || {
+            workspace.read_with(window, |workspace, cx| {
                 !workspace.folders.read(cx).library.paths.is_empty()
             })
         });

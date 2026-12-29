@@ -79,6 +79,7 @@ use crate::{
             },
             shared_note::{SharedNotesSynced, canonicalize_shared_note_document},
         },
+        trial,
     },
     ui::{
         components::floating,
@@ -733,10 +734,14 @@ impl NoteView {
             }
             cx.notify();
         });
-        let blur = cx.on_blur(&title.focus_handle(cx), window, |this, _, cx| {
-            if this.summary_locks.is_empty() && !this.versions.is_restoring_title() {
-                this.rename(cx);
-                this.reopen_retitled_summaries(cx);
+        let blur = cx.on_blur(&title.focus_handle(cx), window, |this, window, cx| {
+            if !trial::interrupted(&this.title, window, cx) {
+                this.leave_title(cx);
+            }
+        });
+        let deactivated = cx.observe_window_activation(window, |this, window, cx| {
+            if !window.is_window_active() && trial::covers(&this.title, window, cx) {
+                this.leave_title(cx);
             }
         });
         let uploads = Uploads::global(cx);
@@ -744,6 +749,7 @@ impl NoteView {
         let mut subscriptions = vec![
             input,
             blur,
+            deactivated,
             cx.observe_global::<crate::i18n::LocaleState>(|this, cx| {
                 let placeholder = crate::i18n::t("Untitled", cx);
                 this.title.update(cx, |input, cx| {
@@ -1333,6 +1339,11 @@ impl NoteView {
         self.title_flush()
     }
 
+    pub(super) fn save_heading_title(&mut self, cx: &mut Context<Self>) -> Option<Flush> {
+        self.apply_saved_summary_headings(false, cx);
+        self.save_title(cx)
+    }
+
     fn title_flush(&mut self) -> Option<Flush> {
         let RenameState::Saving { waiters, .. } = &mut self.rename_state else {
             return None;
@@ -1595,6 +1606,13 @@ impl NoteView {
             self.set_rename_state(RenameState::Idle);
             self.reopen_retitled_summaries(cx);
             cx.notify();
+        }
+    }
+
+    fn leave_title(&mut self, cx: &mut Context<Self>) {
+        if self.summary_locks.is_empty() && !self.versions.is_restoring_title() {
+            self.rename(cx);
+            self.reopen_retitled_summaries(cx);
         }
     }
 
@@ -3327,6 +3345,21 @@ impl NoteView {
                     .update(cx, |editor, _| editor.is_dirty().then(|| editor.flush()))
             })
             .collect()
+    }
+
+    pub(crate) fn title_flush_error(
+        error: desktop_runtime::ServiceError,
+        cx: &gpui::App,
+    ) -> desktop_runtime::ServiceError {
+        use desktop_runtime::ServiceError;
+        match &error {
+            ServiceError::Failed(reason)
+                if reason.as_ref() != ServiceError::Conflict.to_string() =>
+            {
+                ServiceError::Failed(crate::i18n::unsaved_text_error(&error, cx).0.into())
+            }
+            _ => error,
+        }
     }
 
     pub(crate) fn flush_error(
