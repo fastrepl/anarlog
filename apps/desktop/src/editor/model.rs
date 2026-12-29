@@ -1547,7 +1547,8 @@ impl EditorModel {
             plain &= (node.text.is_some() || node.kind() == "hardBreak")
                 && node.marks().iter().all(|mark| mark["type"] != "code");
         });
-        plain && !inline_text(&label.children).trim().is_empty()
+        let text = inline_text(&label.children);
+        plain && !text.trim().is_empty() && !super::clipboard::is_address(&text)
     }
 
     pub fn set_link(&mut self, href: &str) -> EditResult<()> {

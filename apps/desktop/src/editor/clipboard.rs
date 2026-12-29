@@ -215,6 +215,27 @@ pub fn web_address(text: &str) -> Option<String> {
     (real_host && url.username().is_empty() && url.password().is_none()).then(|| address.to_owned())
 }
 
+pub fn is_address(text: &str) -> bool {
+    const FILE_TYPES: [&str; 15] = [
+        "css", "csv", "doc", "docx", "html", "jpg", "js", "json", "pdf", "png", "ppt", "pptx",
+        "txt", "xls", "xlsx",
+    ];
+    let text = text.trim_matches(|c: char| !c.is_alphanumeric());
+    if text.contains(char::is_whitespace) {
+        return false;
+    }
+    if text.contains("://") {
+        return true;
+    }
+    let host = text.split(['/', ':', '?', '#']).next().unwrap_or_default();
+    let ending = host.rsplit_once('.').map_or("", |(_, ending)| ending);
+    ending.len() >= 2
+        && (ending.bytes().all(|b| b.is_ascii_lowercase())
+            || ending.bytes().all(|b| b.is_ascii_uppercase()))
+        && !FILE_TYPES.contains(&ending.to_ascii_lowercase().as_str())
+        && web_address(&format!("https://{text}")).is_some()
+}
+
 pub fn shows_only_address(fragment: &Document, address: &str) -> bool {
     fn collect(node: &NodeRef, url: &url::Url, shown: &mut String) -> bool {
         if let Some(text) = &node.text {

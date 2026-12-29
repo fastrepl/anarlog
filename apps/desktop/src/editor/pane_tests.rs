@@ -536,6 +536,61 @@ fn pasting_an_address_over_a_label_links_it_and_keeps_the_label(cx: &mut TestApp
     }
 }
 
+#[gpui::test]
+fn pasting_an_address_over_another_address_leaves_no_old_address_behind(cx: &mut TestAppContext) {
+    let address = "https://new.invalid/b";
+    let (fixture, cx) = fixture(cx, vec![]);
+    let editor = fixture.editor.clone();
+    editor.update_in(cx, |editor, window, cx| editor.focus.focus(window, cx));
+    for (label, replaced) in [
+        ("https://old.invalid/a", true),
+        ("old.invalid", true),
+        ("(www.old.invalid/a?b=1),", true),
+        ("\u{c608}\u{c0b0}.OLD.INVALID", true),
+        ("see old.invalid", false),
+        ("report.pdf", false),
+        ("Node.js", false),
+        ("1.\u{c548}\u{ac74}", false),
+        ("e.g.", false),
+        ("v1.2", false),
+    ] {
+        for linked in [false, true] {
+            editor.update(cx, |editor, cx| {
+                let model = editor.model.as_mut().unwrap();
+                let before = model.revision;
+                model.replace_all_plain_text(label).unwrap();
+                model.select(super::model::Selection {
+                    anchor: 1,
+                    head: model.document.edge_caret(true),
+                });
+                if linked {
+                    model.set_link("https://old.invalid/a").unwrap();
+                }
+                editor.edited(before, Ok(()), cx);
+            });
+            let before = body(&editor, cx);
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(address.into()));
+            cx.simulate_keystrokes("secondary-v");
+            cx.run_until_parked();
+            let pasted = body(&editor, cx);
+            assert_eq!(
+                texts(&editor, cx),
+                [if replaced { address } else { label }],
+                "{label}"
+            );
+            assert_eq!(
+                pasted.to_string().contains("\"link\""),
+                !replaced,
+                "{label}"
+            );
+            cx.simulate_keystrokes("secondary-z");
+            assert_eq!(body(&editor, cx), before);
+            cx.simulate_keystrokes("secondary-shift-z");
+            assert_eq!(body(&editor, cx), pasted);
+        }
+    }
+}
+
 #[test]
 fn an_address_copied_as_html_links_only_when_it_shows_that_address() {
     let address = "https://example.invalid";
