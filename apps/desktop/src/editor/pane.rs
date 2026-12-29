@@ -6427,11 +6427,8 @@ impl EditorPane {
                 this.commit_link(window, cx);
             }
         });
-        let field = focus_handle.clone();
-        let sub_blur = cx.on_blur(&focus_handle, window, move |this, window, cx| {
-            if field.is_focused(window) {
-                this.close_link_editor(window, cx);
-            } else if this.link_input.take().is_some() {
+        let sub_blur = cx.on_blur(&focus_handle, window, |this, window, cx| {
+            if this.link_input.take().is_some() {
                 this.focused = this.focus.is_focused(window);
                 this.maybe_load_deferred_external(cx);
                 cx.notify();

@@ -56,14 +56,7 @@ impl EditorPane {
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
         let selection = self.model.as_ref().map(|model| model.selection.range());
-        let linking = self.link_field_has_its_text();
-        if self.link_input.is_some() && !linking {
-            cx.defer_in(window, |this, window, cx| {
-                if !this.link_field_has_its_text() {
-                    this.close_link_editor(window, cx);
-                }
-            });
-        }
+        let linking = self.link_input.is_some();
         self.toolbar
             .hold
             .take_if(|hold| linking || Some(&hold.selection) != selection.as_ref());
