@@ -1600,6 +1600,7 @@ fn automation_editor_controls_are_named_and_reached_in_view_with_tab() {
         let tree = app.tree();
         let focused = tree.focused();
         assert_eq!((focused.role(), focused.label()), (*role, label.as_str()));
+        assert_eq!(focused.effective_language(), Some("de"), "{label}");
         let control = focused.raw().bounds().unwrap();
         let header = tree.find(Role::Button, &text("Share")).raw().bounds();
         let top = if in_header { 0. } else { header.unwrap().y1 };
@@ -1619,6 +1620,16 @@ fn automation_editor_controls_are_named_and_reached_in_view_with_tab() {
     app.key_press("shift-tab");
     assert_eq!(app.tree().focus, last);
     assert_eq!(settings(), before, "moving focus changes nothing");
+
+    app.app.update(|cx| i18n::set_locale("am", cx));
+    app.settle();
+    let trigger = app.tree().root().items(Role::ComboBox)[0].id;
+    app.focus(trigger);
+    let language = app.tree().focused().effective_language().map(str::to_owned);
+    app.key_press("enter");
+    let tree = app.tree();
+    assert_eq!(tree.focused().role(), Role::ListBox);
+    assert_eq!(tree.focused().effective_language(), language.as_deref());
 }
 
 #[test]

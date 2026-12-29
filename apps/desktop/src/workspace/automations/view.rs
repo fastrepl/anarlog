@@ -1598,6 +1598,7 @@ impl AutomationsView {
             div()
                 .id(&self.menu_focus.handle)
                 .a11y_group(gpui::Role::ListBox, label)
+                .a11y_language(crate::i18n::t_resolved("Action", cx).locale)
                 .track_focus(&self.menu_focus.handle)
                 .on_key_down(move |event, window, cx| {
                     let choice = view.update(cx, |this, cx| {
@@ -2500,7 +2501,7 @@ impl AutomationsView {
             Some(connection) if !connection.reconnect => Ok(connection),
             connection => {
                 let label = if connection.is_some() {
-                    format!("Reconnect {name}")
+                    crate::i18n::tf("Reconnect {0}", &[("0", name)], cx)
                 } else {
                     crate::i18n::tf("Connect {0}", &[("0", name)], cx)
                 };
@@ -3817,7 +3818,11 @@ impl Render for AutomationsView {
                     }
                 }),
             )
-            .child(content)
+            .child(crate::i18n::locale_scope(
+                "automation-locale",
+                crate::i18n::t_resolved("Action", cx).locale,
+                content,
+            ))
             .when(current.is_none(), |view| {
                 view.children(crate::platform::windows::title_bar_strip(cx))
             })
