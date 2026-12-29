@@ -138,17 +138,23 @@ fn pins_that_cannot_load_show_a_plain_reason_and_stay_stored(cx: &mut gpui::Test
         shows(load(&runtime, Some(store.clone())), &[UNREADABLE], cx);
         assert_eq!(store.get("desktop", "PinnedTabs").unwrap(), Some(pins));
     }
-    std::fs::write(&path, "{ torn").unwrap();
-    shows(load(&runtime, Some(store)), &[UNREADABLE], cx);
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ torn");
+    for damaged in ["{ torn", r#""(os error 13)""#] {
+        std::fs::write(&path, damaged).unwrap();
+        shows(load(&runtime, Some(store.clone())), &[UNREADABLE], cx);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), damaged);
+    }
     let denied = if cfg!(windows) {
         "store.json: Access is denied. (os error 5)"
     } else {
         "store.json: Permission denied (os error 13)"
     };
     shows(ServiceError::Failed(denied.into()), &[DENIED, RESTART], cx);
-    let interrupted = "store.json: Interrupted (os error 4)";
-    shows(ServiceError::Failed(interrupted.into()), &[RESTART], cx);
+    for passing in [
+        "store.json: Interrupted (os error 4)",
+        "store.json: out of memory",
+    ] {
+        shows(ServiceError::Failed(passing.into()), &[RESTART], cx);
+    }
 
     let stored = "SELECT value_json FROM app_settings WHERE id = 'gpui_pinned_tabs'";
     for pins in ["{synthetic", &too_large] {

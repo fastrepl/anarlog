@@ -82,7 +82,10 @@ pub fn load_error(error: &ServiceError, cx: &gpui::App) -> (String, &'static str
     let unreadable = match error {
         ServiceError::Unsupported(_) => true,
         ServiceError::Failed(message) => {
-            message.starts_with("store.json: ") && !message.contains("(os error ")
+            message.starts_with("store.json: ")
+                && message
+                    .trim_end_matches(|digit: char| digit.is_ascii_digit())
+                    .ends_with(" column ")
         }
         _ => false,
     };
