@@ -918,36 +918,42 @@ const NOT_IGNORED: &str = "NOT (e.tracking_id_event <> '' AND EXISTS(
 
 fn reminder_events(runtime: &RuntimeHandle) -> Result<desktop_runtime::Reply<Vec<ReminderEvent>>> {
     runtime.read(CancellationToken::new(), move |services| async move {
-        let rows = services
-            .executor
-            .execute(
-                format!(
-                    "SELECT e.id, CAST(substr(e.title,1,4096) AS BLOB) AS title, e.started_at, substr(e.meeting_link,1,4096) AS meeting_link
-                     FROM events e
-                     WHERE e.deleted_at IS NULL AND e.started_at <> '' AND e.is_all_day = 0
-                        AND julianday(e.started_at) BETWEEN julianday('now','-1 day') AND julianday('now','+1 day')
-                        AND {NOT_IGNORED}
-                     ORDER BY e.started_at, e.id LIMIT 512"
-                ),
-                vec![],
-            )
-            .await
-            .map_err(failure)?;
-        Ok(rows
-            .iter()
-            .filter_map(|row| {
-                let title = serde_json::from_value(row["title"].clone()).ok()?;
-                let title = String::from_utf8(title)
-                    .inspect_err(|error| tracing::warn!(%error, "event reminder skipped"))
-                    .ok()?;
+        let rows = sqlx::query_as::<_, (String, Vec<u8>, String, Vec<u8>)>(sqlx::AssertSqlSafe(
+            format!(
+                "SELECT CAST(e.id AS TEXT), CAST(substr(e.title,1,4096) AS BLOB),
+                    CAST(e.started_at AS TEXT), CAST(substr(e.meeting_link,1,4096) AS BLOB)
+                 FROM events e
+                 WHERE e.deleted_at IS NULL AND e.started_at <> '' AND e.is_all_day = 0
+                    AND julianday(e.started_at) BETWEEN julianday('now','-1 day') AND julianday('now','+1 day')
+                    AND {NOT_IGNORED}
+                 ORDER BY e.started_at, e.id LIMIT 512"
+            ),
+        ))
+        .fetch_all(services.db.pool())
+        .await
+        .map_err(failure)?;
+        let mut unreadable = false;
+        let events = rows
+            .into_iter()
+            .filter_map(|(id, title, started_at, meeting_link)| {
+                let (Ok(title), Ok(meeting_link)) =
+                    (String::from_utf8(title), String::from_utf8(meeting_link))
+                else {
+                    unreadable = true;
+                    return None;
+                };
                 Some(ReminderEvent {
-                    id: text(row, "id"),
+                    id,
                     title,
-                    start: crate::workspace::calendar::parse_instant(&text(row, "started_at"))?,
-                    meeting_link: text(row, "meeting_link"),
+                    start: crate::workspace::calendar::parse_instant(&started_at)?,
+                    meeting_link,
                 })
             })
-            .collect())
+            .collect();
+        if unreadable {
+            tracing::warn!("event reminders skipped: unreadable title or meeting link");
+        }
+        Ok(events)
     })
 }
 
