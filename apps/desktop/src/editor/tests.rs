@@ -1298,8 +1298,8 @@ fn composition_is_one_undo_and_cancel_restores_selection() {
     assert!(editor.document.serialize().unwrap().contains("hello日本"));
 }
 
-#[test]
-fn undoing_typed_text_never_takes_a_neighboring_edit_with_it() {
+#[gpui::test]
+fn undoing_typed_text_never_takes_a_neighboring_edit_with_it(cx: &mut gpui::TestAppContext) {
     let type_keys = |editor: &mut EditorModel, now: &mut Instant, text: &str| {
         for key in text.chars() {
             *now += Duration::from_millis(100);
@@ -1336,7 +1336,7 @@ fn undoing_typed_text_never_takes_a_neighboring_edit_with_it() {
         ("undo", |editor, _| editor.undo().unwrap()),
     ];
     for (name, step) in steps {
-        let mut now = Instant::now();
+        let mut now = cx.executor().now();
         let mut editor = model("start ");
         editor.move_document_boundary(true, false);
         type_keys(&mut editor, &mut now, "ab 😀");
