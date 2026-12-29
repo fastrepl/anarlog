@@ -38,6 +38,7 @@ pub fn carry_manual_names(
     let mut names = Vec::new();
     let mut turns = Vec::new();
     let mut old = Vec::new();
+    let mut placed_until = f64::NEG_INFINITY;
     for source in sources {
         let previous = read_speech(&source.words, &source.speaker_hints);
         let (assignments, unreadable) = read_assignments(&source.speaker_hints, &previous);
@@ -51,8 +52,13 @@ pub fn carry_manual_names(
             let said = previous.iter().filter(|word| word.channel == channel);
             anywhere && (whole || same_audio(said, &next, &heard, compatible))
         });
+        let spoken = || previous.iter().filter(|word| word.usable);
+        let after_the_others = spoken().all(|word| word.start >= placed_until);
+        if aligned.contains(&true) {
+            placed_until = spoken().fold(placed_until, |until, word| until.max(word.end));
+        }
         for (word, owner) in previous.iter().zip(&mut owners) {
-            if !(aligned[word.channel as usize] && word.usable)
+            if !(after_the_others && aligned[word.channel as usize] && word.usable)
                 && let Some(owner) = owner.take()
             {
                 lose(&mut unmatched, &assignments[owner].human_id);
@@ -1657,6 +1663,23 @@ mod tests {
         let old = named(transcript("o", &said), &names);
         let (shown, unmatched, _) = carry(&[old], &transcript("n", &next));
         assert_eq!(shown, "me - -");
+        assert_eq!(unmatched, ["ana"]);
+    }
+
+    #[test]
+    fn a_resumed_part_that_would_start_inside_the_first_part_gives_nobody_its_names() {
+        let hello = ("hello", 0, 400, REMOTE, Some(1));
+        let resumed = [hello, ("hi", 500, 900, REMOTE, Some(0))];
+        let second = named(transcript("p", &resumed), &[voice("ana", REMOTE, Some(0))]);
+        let next = [
+            hello,
+            ("thanks", 500, 900, REMOTE, Some(0)),
+            ("hello", 60_000, 60_400, REMOTE, Some(1)),
+            ("hi", 60_500, 60_900, REMOTE, Some(0)),
+        ];
+        let first = transcript("o", &[hello]);
+        let (shown, unmatched, _) = carry(&[first, second], &transcript("n", &next));
+        assert_eq!(shown, "- - - -");
         assert_eq!(unmatched, ["ana"]);
     }
 }
