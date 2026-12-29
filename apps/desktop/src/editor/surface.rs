@@ -1,7 +1,7 @@
 use std::{ops::Range, sync::Arc};
 
 use gpui::{
-    Bounds, Context, FontStyle, FontWeight, IntoElement, Pixels, Point, SharedString,
+    Bounds, Context, FontStyle, FontWeight, IntoElement, MouseButton, Pixels, Point, SharedString,
     StrikethroughStyle, StyledText, TextLayout, TextRun, UnderlineStyle, Window, canvas, div, fill,
     point, prelude::*, px, size,
 };
@@ -1201,7 +1201,8 @@ fn block_grip(
     color: gpui::Hsla,
     cx: &Context<EditorPane>,
 ) -> impl IntoElement {
-    let group = SharedString::from(format!("block-{}", drag.id));
+    let id = drag.id;
+    let group = SharedString::from(format!("block-{id}"));
     div()
         .group(group.clone())
         .absolute()
@@ -1211,7 +1212,7 @@ fn block_grip(
         .right_0()
         .child(
             div()
-                .id(("block-grip", drag.id))
+                .id(("block-grip", id))
                 .invisible()
                 .group_hover(group, |style| style.visible())
                 .absolute()
@@ -1229,6 +1230,10 @@ fn block_grip(
                         (0..3).map(|_| div().size(px(2.5)).rounded(radius::FULL).bg(color)),
                     )
                 }))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, window, cx| this.press_block_grip(id, window, cx)),
+                )
                 .on_drag(drag, EditorPane::start_block_drag(cx)),
         )
 }

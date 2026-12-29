@@ -5723,6 +5723,10 @@ fn a_dragged_text_block_lands_where_the_line_is_shown_without_splitting_a_list(
     let (fixture, cx) = fixture(cx, content.clone());
     let editor = fixture.editor.clone();
     let original = body(&editor, cx);
+    editor.update(cx, |editor, _| {
+        let model = editor.model.as_mut().unwrap();
+        model.select(super::model::Selection::caret(3));
+    });
 
     let over = grip(&editor, "b", cx) + point(px(40.), px(6.));
     drag_grip(&editor, "One", over, cx);
@@ -5737,6 +5741,14 @@ fn a_dragged_text_block_lands_where_the_line_is_shown_without_splitting_a_list(
         body(&editor, cx)["content"],
         json!([content[1], list, content[0], content[3]])
     );
+    editor.read_with(cx, |editor, _| {
+        let model = editor.model.as_ref().unwrap();
+        let caret = model.document.resolve(model.selection.head).unwrap();
+        assert_eq!(
+            (inline_text(&caret.node.children).as_str(), caret.offset),
+            ("One", 2)
+        );
+    });
 
     cx.simulate_keystrokes("secondary-z");
     assert_eq!(body(&editor, cx), original);
@@ -5807,6 +5819,37 @@ fn a_summary_title_stays_first_when_blocks_move(cx: &mut TestAppContext) {
     assert_eq!(texts(&editor, cx), ["Title", "Two", "One"]);
     cx.simulate_keystrokes("alt-down");
     assert_eq!(texts(&editor, cx), ["Title", "One", "Two"]);
+}
+
+#[gpui::test]
+fn a_comment_stays_on_its_block_through_a_move_undo_and_redo(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("Alpha"), paragraph("Bravo")]);
+    let editor = fixture.editor.clone();
+    editor.update(cx, |editor, cx| {
+        let anchor = super::comment_anchors::ResolvedCommentAnchor {
+            comment_id: "comment".into(),
+            from: 1,
+            to: 6,
+        };
+        editor.set_comment_anchors(vec![anchor], cx);
+        let model = editor.model.as_mut().unwrap();
+        model.select(super::model::Selection::caret(1));
+    });
+    frame(cx);
+    for (keys, order) in [
+        ("alt-down", ["Bravo", "Alpha"]),
+        ("secondary-z", ["Alpha", "Bravo"]),
+        ("secondary-shift-z", ["Bravo", "Alpha"]),
+    ] {
+        cx.simulate_keystrokes(keys);
+        assert_eq!(texts(&editor, cx), order);
+        editor.read_with(cx, |editor, _| {
+            let anchor = &editor.comment_anchors()[0];
+            let start = editor.document().unwrap().resolve(anchor.from).unwrap();
+            assert_eq!(inline_text(&start.node.children), "Alpha", "{keys}");
+            assert_eq!((start.offset, anchor.to - anchor.from), (0, 5));
+        });
+    }
 }
 
 #[gpui::test]

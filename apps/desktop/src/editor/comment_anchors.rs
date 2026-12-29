@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use super::{
-    document::{Document, NodeRef},
-    model::Mapping,
+    document::{Document, EditResult, NodeRef},
+    model::{EditorModel, Mapping},
     sequence::Measured,
 };
 
@@ -523,6 +523,28 @@ pub fn remap_anchors_through_mapping(
         .collect();
     remapped.sort_by_key(|anchor| (anchor.from, anchor.to));
     remapped
+}
+
+pub fn follow_blocks(
+    model: &mut EditorModel,
+    anchors: &mut [ResolvedCommentAnchor],
+    action: impl FnOnce(&mut EditorModel) -> EditResult<()>,
+) -> EditResult<()> {
+    let before = model.document.clone();
+    let result = action(model);
+    let follow = |position| {
+        let resolved = before.resolve(position).ok()?;
+        Some(model.document.position_at_id(resolved.node.id)? + 1 + resolved.offset)
+    };
+    for anchor in anchors.iter_mut() {
+        if let (Some(from), Some(to)) = (follow(anchor.from), follow(anchor.to))
+            && from < to
+        {
+            (anchor.from, anchor.to) = (from, to);
+        }
+    }
+    anchors.sort_by_key(|anchor| (anchor.from, anchor.to));
+    result
 }
 
 #[cfg(test)]

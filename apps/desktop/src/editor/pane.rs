@@ -26,7 +26,7 @@ use super::{
     clipboard,
     comment_anchors::{
         CommentAnchor, EditorCommentEvent, EditorExternalEvent, ResolvedCommentAnchor,
-        capture_comment_anchor, remap_anchors_through_mapping,
+        capture_comment_anchor, follow_blocks, remap_anchors_through_mapping,
     },
     document::{
         Document, EditResult, MAX_IMAGE_WIDTH, MIN_IMAGE_WIDTH, image_accessible_label,
@@ -1502,6 +1502,30 @@ impl EditorPane {
         }
     }
 
+    pub(super) fn press_block_grip(
+        &mut self,
+        id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let holds_selection = self.model.as_ref().is_some_and(|model| {
+            [model.selection.anchor, model.selection.head]
+                .into_iter()
+                .all(|position| {
+                    model
+                        .document
+                        .resolve(position)
+                        .is_ok_and(|resolved| resolved.node.id == id)
+                })
+        });
+        if holds_selection {
+            self.spell_menu = None;
+            self.focus.focus(window, cx);
+            cx.stop_propagation();
+            cx.notify();
+        }
+    }
+
     fn unobscured(&self) -> Option<gpui::Bounds<Pixels>> {
         let mut viewport = self.viewport?;
         viewport.size.height -= self.bottom_inset;
@@ -1573,40 +1597,11 @@ impl EditorPane {
         let mut top = self.list.logical_scroll_top();
         let top_block =
             surface::block_layout(&model.document, top.item_ix).map(|(node, _, _)| node.id);
-        let endpoint = |position| {
-            let resolved = model.document.resolve(position).ok()?;
-            Some((resolved.node.id, resolved.offset))
-        };
-        let anchors: Vec<_> = self
-            .comment_anchors
-            .iter()
-            .filter_map(|anchor| {
-                Some((
-                    anchor.comment_id.clone(),
-                    endpoint(anchor.from)?,
-                    endpoint(anchor.to)?,
-                ))
-            })
-            .collect();
-        let result = action(model);
+        let result = follow_blocks(model, &mut self.comment_anchors, action);
         if model.revision == before {
             self.edited(before, result, cx);
             return;
         }
-        let position = |(id, offset)| Some(model.document.position_at_id(id)? + 1 + offset);
-        self.comment_anchors = anchors
-            .into_iter()
-            .filter_map(|(comment_id, from, to)| {
-                let (from, to) = (position(from)?, position(to)?);
-                (from < to).then_some(ResolvedCommentAnchor {
-                    comment_id,
-                    from,
-                    to,
-                })
-            })
-            .collect();
-        self.comment_anchors
-            .sort_by_key(|anchor| (anchor.from, anchor.to));
         if let Some((selected, id)) = &mut self.selected_image
             && let Some(position) = model.document.position_at_id(*id)
         {

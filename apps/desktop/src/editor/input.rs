@@ -6,6 +6,7 @@ use gpui::{
 
 use super::{
     EditorPane, clipboard,
+    comment_anchors::follow_blocks,
     model::{EditorModel, Selection},
 };
 use crate::{contracts::EditorEvent, ui::caret::Caret};
@@ -441,9 +442,15 @@ impl EditorPane {
             "5" if modifiers.secondary(cx) && modifiers.alt => model.set_block("heading", Some(5)),
             "6" if modifiers.secondary(cx) && modifiers.alt => model.set_block("heading", Some(6)),
             "c" if modifiers.secondary(cx) && modifiers.alt => model.set_block("codeBlock", None),
-            "z" if modifiers.secondary(cx) && modifiers.shift => model.redo(),
-            "z" if modifiers.secondary(cx) => model.undo(),
-            "y" if modifiers.secondary(cx) => model.redo(),
+            "z" if modifiers.secondary(cx) && modifiers.shift => {
+                follow_blocks(model, &mut self.comment_anchors, EditorModel::redo)
+            }
+            "z" if modifiers.secondary(cx) => {
+                follow_blocks(model, &mut self.comment_anchors, EditorModel::undo)
+            }
+            "y" if modifiers.secondary(cx) => {
+                follow_blocks(model, &mut self.comment_anchors, EditorModel::redo)
+            }
             "a" if modifiers.secondary(cx) => {
                 model.select(Selection {
                     anchor: 0,
