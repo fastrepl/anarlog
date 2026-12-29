@@ -1262,7 +1262,7 @@ pub fn render_row(
             view.child(block_grip(
                 drag,
                 reach,
-                px(font_size * 0.125),
+                px(first_line),
                 px(line_height),
                 colors.muted_foreground,
                 cx,
@@ -1311,7 +1311,7 @@ fn block_grip(
                 }))
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |this, _, window, cx| this.press_block_grip(id, window, cx)),
+                    cx.listener(|this, _, window, cx| this.press_block_grip(window, cx)),
                 )
                 .on_drag(drag, EditorPane::start_block_drag(cx)),
         )

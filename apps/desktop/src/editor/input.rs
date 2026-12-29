@@ -40,6 +40,7 @@ impl EditorPane {
         let modifiers = event.keystroke.modifiers;
 
         if raw_key == "escape" && self.block_drag.take().is_some() {
+            self.drag_scroll = None;
             cx.stop_active_drag(window);
             cx.stop_propagation();
             cx.notify();
@@ -386,7 +387,7 @@ impl EditorPane {
                 self.reveal_caret();
             } else if !modifiers.shift {
                 let first = self.first_movable();
-                self.reorder(|model| model.move_text_block(up, first), cx);
+                self.reorder(None, |model| model.move_text_block(up, first), cx);
             }
             cx.stop_propagation();
             return;

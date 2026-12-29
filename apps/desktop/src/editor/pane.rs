@@ -302,7 +302,7 @@ pub struct EditorPane {
     dragging: bool,
     drag_mode: EditorDragMode,
     drag_position: Option<Point<Pixels>>,
-    drag_scroll: Option<gpui::Task<()>>,
+    pub(super) drag_scroll: Option<gpui::Task<()>>,
     bottom_inset: Pixels,
     full_width: bool,
     pub(super) wrap_end: bool,
@@ -1486,16 +1486,14 @@ impl EditorPane {
     fn block_drag(&self, start: usize, id: u64, label: SharedString) -> Option<BlockDrag> {
         let model = self.model.as_ref()?;
         let path = model.atom_path(start, id)?;
-        (self.can_mutate_document()
-            && !model.composing()
-            && path.len() == 1
-            && path[0] >= self.first_movable())
-        .then(|| BlockDrag {
-            start,
-            id,
-            label,
-            root: model.document.root.clone(),
-        })
+        (self.can_mutate_document() && path.len() == 1 && path[0] >= self.first_movable()).then(
+            || BlockDrag {
+                start,
+                id,
+                label,
+                root: model.document.root.clone(),
+            },
+        )
     }
 
     pub(super) fn start_block_drag(
@@ -1519,28 +1517,22 @@ impl EditorPane {
         }
     }
 
-    pub(super) fn press_block_grip(
-        &mut self,
-        id: u64,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let holds_selection = self.model.as_ref().is_some_and(|model| {
-            [model.selection.anchor, model.selection.head]
-                .into_iter()
-                .all(|position| {
-                    model
-                        .document
-                        .resolve(position)
-                        .is_ok_and(|resolved| resolved.node.id == id)
-                })
-        });
-        if holds_selection {
-            self.spell_menu = None;
-            self.focus.focus(window, cx);
-            cx.stop_propagation();
-            cx.notify();
+    pub(super) fn press_block_grip(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.spell_menu = None;
+        self.selected_image = None;
+        if let Some(model) = &mut self.model
+            && !model.composing()
+            && let (Ok(anchor), Ok(head)) = (
+                model.document.resolve(model.selection.anchor),
+                model.document.resolve(model.selection.head),
+            )
+            && anchor.node.id != head.node.id
+        {
+            model.select(Selection::caret(model.selection.head));
         }
+        self.focus.focus(window, cx);
+        cx.stop_propagation();
+        cx.notify();
     }
 
     fn unobscured(&self) -> Option<gpui::Bounds<Pixels>> {
@@ -1596,14 +1588,21 @@ impl EditorPane {
             return;
         };
         if let Some((target, _)) = target {
-            self.reorder(|model| model.move_block(drag.start, drag.id, target), cx);
+            self.reorder(
+                Some(drag.id),
+                |model| model.move_block(drag.start, drag.id, target),
+                cx,
+            );
+            self.pending_reveal = None;
         }
+        self.drag_scroll = None;
         self.focus.focus(window, cx);
         cx.notify();
     }
 
     pub(super) fn reorder(
         &mut self,
+        moved: Option<u64>,
         action: impl FnOnce(&mut EditorModel) -> EditResult<()>,
         cx: &mut Context<Self>,
     ) {
@@ -1619,11 +1618,6 @@ impl EditorPane {
             self.edited(before, result, cx);
             return;
         }
-        if let Some((selected, id)) = &mut self.selected_image
-            && let Some(position) = model.document.position_at_id(*id)
-        {
-            *selected = position;
-        }
         let old = top.item_ix;
         if old > 0 {
             let same = (old - 1..old + 3).find(|item| {
@@ -1635,7 +1629,10 @@ impl EditorPane {
                 offset_in_item: same.map_or(px(0.), |_| top.offset_in_item),
             };
         }
-        if let Some(item) = surface::block_index(&model.document, model.selection.head) {
+        let shown = moved
+            .and_then(|id| model.document.position_at_id(id))
+            .map_or(model.selection.head, |start| start + 1);
+        if let Some(item) = surface::block_index(&model.document, shown) {
             let slot = (item + old).saturating_sub(top.item_ix);
             match self.list.bounds_for_item(slot) {
                 None => {
@@ -3329,6 +3326,11 @@ impl EditorPane {
         if model.revision != before {
             self.brief_preview_base_model = None;
             self.spell_menu = None;
+            if let Some((start, id)) = &mut self.selected_image
+                && let Some(position) = model.document.position_at_id(*id)
+            {
+                *start = position;
+            }
             if !self.comment_anchors.is_empty()
                 && let Some(mapping) = &model.last_mapping
             {

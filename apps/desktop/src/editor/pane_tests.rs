@@ -6559,6 +6559,102 @@ fn a_block_drag_moves_nothing_once_cancelled_locked_or_out_of_date(cx: &mut Test
 }
 
 #[gpui::test]
+fn pressing_a_grip_leaves_unfinished_text_in_its_line(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(
+        cx,
+        vec![paragraph("One"), paragraph("Two"), paragraph("Three")],
+    );
+    let editor = fixture.editor.clone();
+    let compose = |cx: &mut VisualTestContext| {
+        editor.update_in(cx, |editor, window, cx| {
+            let model = editor.model.as_mut().unwrap();
+            model.select(super::model::Selection::caret(9));
+            gpui::EntityInputHandler::replace_and_mark_text_in_range(
+                editor, None, "한", None, window, cx,
+            );
+        });
+        frame(cx);
+    };
+    for (text, finished, expected) in [
+        ("One", false, ["One", "Twox", "Three"]),
+        ("Two한", false, ["One", "Twox", "Three"]),
+        ("One", true, ["Two한x", "Three", "One"]),
+        ("Two한", true, ["One", "Three", "Two한x"]),
+    ] {
+        compose(cx);
+        let from = grip(&editor, text, cx);
+        let to = grip(&editor, "Three", cx) + point(px(40.), px(20.));
+        cx.simulate_mouse_move(from, None, Modifiers::none());
+        frame(cx);
+        if finished {
+            editor.update_in(cx, |editor, window, cx| {
+                gpui::EntityInputHandler::unmark_text(editor, window, cx)
+            });
+        }
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        frame(cx);
+        for position in [from + point(px(4.), px(0.)), to] {
+            cx.simulate_mouse_move(position, MouseButton::Left, Modifiers::none());
+            frame(cx);
+        }
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        type_x(&editor, cx);
+        assert_eq!(texts(&editor, cx), expected, "{text} {finished}");
+        for _ in 0..3 {
+            if texts(&editor, cx) != ["One", "Two", "Three"] {
+                cx.simulate_keystrokes("secondary-z");
+            }
+        }
+        assert_eq!(texts(&editor, cx), ["One", "Two", "Three"]);
+        frame(cx);
+    }
+}
+
+#[gpui::test]
+fn a_heading_moves_when_dragged_beside_its_text(cx: &mut TestAppContext) {
+    let heading = |level: u8| {
+        json!({
+            "type": "heading",
+            "attrs": {"level": level},
+            "content": [{"type": "text", "text": format!("Heading {level}")}],
+        })
+    };
+    let (fixture, cx) = fixture(
+        cx,
+        vec![paragraph("One"), heading(1), heading(2), heading(3)],
+    );
+    let editor = fixture.editor.clone();
+    let start = ["One", "Heading 1", "Heading 2", "Heading 3"];
+    for text in &start[1..] {
+        let to = grip(&editor, "One", cx) + point(px(40.), px(-10.));
+        drag_grip(&editor, text, to, cx);
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        assert_eq!(texts(&editor, cx)[..2], [*text, "One"]);
+        cx.simulate_keystrokes("secondary-z");
+        assert_eq!(texts(&editor, cx), start);
+        frame(cx);
+    }
+}
+
+#[gpui::test]
+fn a_selected_image_can_be_deleted_after_its_move_is_undone(cx: &mut TestAppContext) {
+    let image = json!({"type": "image", "attrs": {"src": "https://example.com/a.png"}});
+    let (fixture, cx) = fixture(cx, vec![image, paragraph("One"), paragraph("Two")]);
+    let editor = fixture.editor.clone();
+    editor.update_in(cx, |editor, window, cx| {
+        let blocks = &editor.model.as_ref().unwrap().document.root.children;
+        let (id, end) = (blocks.get(0).unwrap().id, blocks.units());
+        editor.selected_image = Some((0, id));
+        editor.reorder(Some(id), |model| model.move_block(0, id, end), cx);
+        assert!(editor.undo_for_test(cx));
+        editor.focus.focus(window, cx);
+    });
+    frame(cx);
+    cx.simulate_keystrokes("delete");
+    assert_eq!(texts(&editor, cx), ["One", "Two"]);
+}
+
+#[gpui::test]
 fn a_summary_title_stays_first_when_blocks_move(cx: &mut TestAppContext) {
     let title = json!({
         "type": "heading",
@@ -6640,7 +6736,7 @@ fn a_comment_that_cannot_follow_its_text_is_hidden_instead_of_marking_other_text
         frame(cx);
     };
 
-    comment_on(7, 11, cx);
+    comment_on(7, 9, cx);
     type_x(&editor, cx);
     assert_eq!(texts(&editor, cx), ["xAlpha beta", "Bravo"]);
     cx.simulate_keystrokes("secondary-z");

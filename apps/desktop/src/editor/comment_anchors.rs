@@ -536,7 +536,7 @@ pub fn follow_blocks(
         let old = before.resolve(position).ok()?;
         let position = model.document.position_at_id(old.node.id)? + 1 + old.offset;
         let new = model.document.resolve(position).ok()?;
-        (new.node.id == old.node.id).then_some(position)
+        Arc::ptr_eq(&new.node, &old.node).then_some(position)
     };
     anchors.retain_mut(|anchor| match (follow(anchor.from), follow(anchor.to)) {
         (Some(from), Some(to)) if from < to => {
