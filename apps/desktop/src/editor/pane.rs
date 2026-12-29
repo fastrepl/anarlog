@@ -3149,8 +3149,13 @@ impl EditorPane {
             if count != self.list_count {
                 self.list_count = count;
                 self.reset_list(cx);
-            } else if let Some(index) = caret_block {
-                self.splice_list_block(index, cx);
+            } else {
+                if !model.selection.range().is_empty() {
+                    self.list.remeasure();
+                }
+                if let Some(index) = caret_block {
+                    self.splice_list_block(index, cx);
+                }
             }
             self.reveal_caret();
         }

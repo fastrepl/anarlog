@@ -4775,6 +4775,53 @@ fn typing_projects_edited_and_new_blocks_synchronously_without_stale_frame_or_sc
 }
 
 #[gpui::test]
+fn scrolling_after_a_heading_over_many_rows_moves_the_note_by_the_scrolled_distance(
+    cx: &mut TestAppContext,
+) {
+    let rows = (0..120).map(|i| paragraph(&format!("Line {i}"))).collect();
+    let (fixture, cx) = fixture(cx, rows);
+    let editor = fixture.editor.clone();
+    let scroll = |cx: &mut VisualTestContext, distance: f32| {
+        editor.update(cx, |editor, cx| {
+            editor.list.scroll_by(px(distance));
+            cx.notify();
+        });
+        frame(cx);
+    };
+    for _ in 0..40 {
+        scroll(cx, 200.);
+    }
+    let row_top = |cx: &mut VisualTestContext, index: usize| {
+        editor.read_with(cx, |editor, _| {
+            editor
+                .list
+                .bounds_for_item(index)
+                .expect("the row is visible")
+                .top()
+        })
+    };
+    for undo in [false, true] {
+        editor.update(cx, |editor, cx| {
+            let model = editor.model.as_mut().unwrap();
+            let before = model.revision;
+            let result = if undo {
+                model.undo()
+            } else {
+                let head = model.document.units() - 1;
+                model.select(super::model::Selection { anchor: 1, head });
+                model.set_block("heading", Some(1))
+            };
+            editor.edited(before, result, cx);
+        });
+        frame(cx);
+        let row = editor.read_with(cx, |editor, _| editor.list.logical_scroll_top().item_ix + 1);
+        let top = row_top(cx, row);
+        scroll(cx, -200.);
+        assert_eq!(row_top(cx, row) - top, px(200.), "undo: {undo}");
+    }
+}
+
+#[gpui::test]
 fn pasted_attachment_backs_up_on_its_own_only_with_pro_and_cloud_sync_on(cx: &mut TestAppContext) {
     const ONE_PX_PNG: &[u8] = &[
         0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
