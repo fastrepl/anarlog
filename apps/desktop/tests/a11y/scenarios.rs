@@ -9322,6 +9322,33 @@ fn announced_as_new(app: &Harness, text: &str, seen: &mut Vec<gpui::accesskit::N
 }
 
 #[test]
+fn text_nested_too_deeply_is_refused_aloud_each_time_and_fits_one_level_out() {
+    let app = Harness::start();
+    app.app
+        .update(|cx| desktop_gpui::i18n::set_locale("ko", cx));
+    app.keys(&["secondary-n"]);
+    app.keys(&[">", "space"].repeat(62));
+    let refusal = desktop_gpui::i18n::t_for(
+        "ko",
+        "Nothing changed because that would be nested too deeply. Use fewer levels, then try again.",
+    );
+    let mut seen = Vec::new();
+    for _ in 0..2 {
+        app.keys(&["a"]);
+        announced_as_new(&app, &refusal, &mut seen);
+        let tree = app.tree();
+        let notice = tree.find(Role::Status, &refusal);
+        assert_eq!(notice.effective_language(), Some("ko"));
+    }
+
+    app.keys(&["backspace", "h", "i"]);
+    let tree = app.tree();
+    assert!(tree.try_find(Role::Status, &refusal).is_none());
+    let editor = &tree.root().items(Role::MultilineTextInput)[0];
+    assert_eq!(editor.value().map(str::trim), Some("hi"));
+}
+
+#[test]
 fn each_save_conflict_in_a_note_is_announced_once() {
     const NOTICE: &str = "This note was changed somewhere else while you were editing. Your edits are not saved yet.";
     const ELSEWHERE: &str = "DROP TRIGGER IF EXISTS hold_text;

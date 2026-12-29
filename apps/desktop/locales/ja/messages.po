@@ -7577,6 +7577,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "入力した内容はまだ保存されていません。Anarlogを閉じる前にコピーしてください。"
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "入れ子が深くなりすぎるため、変更されませんでした。階層を減らしてから、もう一度お試しください。"
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "入力した内容はまだ保存されていません。Anarlogを閉じる前にコピーして、別の場所に貼り付けてください。"
 

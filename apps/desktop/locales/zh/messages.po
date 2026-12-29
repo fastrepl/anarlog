@@ -8873,6 +8873,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "你输入的内容尚未保存。请在关闭 Anarlog 前将其复制。"
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "嵌套层级会过多，因此未做任何更改。请减少层级，然后重试。"
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "你输入的内容尚未保存。请先复制并粘贴到其他地方，再关闭 Anarlog。"
 

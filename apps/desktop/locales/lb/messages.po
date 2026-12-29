@@ -6128,6 +6128,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Dat, wat Dir getippt hutt, ass nach net gespäichert. Kopéiert et, ier Dir Anarlog zoumaacht."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Et gouf näischt geännert, well et ze vill Niveaue wieren. Benotzt manner Niveauen a probéiert dann nach eng Kéier."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "Dat, wat Dir getippt hutt, ass nach net gespäichert. Kopéiert et a setzt et soss anzwousch an, ier Dir Anarlog zoumaacht."
 

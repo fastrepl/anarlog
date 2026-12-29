@@ -2327,7 +2327,9 @@ impl EditorPane {
                         } else {
                             self.set_external_available_message();
                         }
-                    } else if self.current_external().is_none() && !self.is_watch_stopped_message()
+                    } else if self.current_external().is_none()
+                        && !self.is_watch_stopped_message()
+                        && self.message != crate::i18n::t(crate::i18n::NESTED_TOO_DEEPLY, cx)
                     {
                         self.message.clear();
                     }
@@ -3081,7 +3083,11 @@ impl EditorPane {
         Caret::reset_entity(&self.caret, cx);
         if let Err(error) = result {
             if !self.is_remotely_deleted() {
-                self.message = error;
+                if error == crate::i18n::NESTED_TOO_DEEPLY {
+                    self.warn_nested_too_deeply(cx);
+                } else {
+                    self.message = error;
+                }
             }
         } else if !self.is_remotely_deleted() && !self.is_watch_stopped_message() {
             self.message.clear();
@@ -5341,6 +5347,17 @@ impl EditorPane {
             shown: message,
             locale,
             announce,
+        });
+    }
+
+    fn warn_nested_too_deeply(&mut self, cx: &App) {
+        let refusal = crate::i18n::t_resolved(crate::i18n::NESTED_TOO_DEEPLY, cx);
+        self.message.clear();
+        self.show_warning(SaveWarning {
+            shown: refusal.text.into(),
+            spoken: refusal.text.into(),
+            locale: refusal.locale,
+            announce: true,
         });
     }
 

@@ -7635,6 +7635,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Таны бичсэн зүйл хараахан хадгалагдаагүй. Anarlog-ийг хаахаасаа өмнө хуулж авна уу."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Хэт олон давхар түвшин үүсэх байсан тул юу ч өөрчлөгдсөнгүй. Түвшнийг цөөлж, дахин оролдоно уу."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "Таны бичсэн зүйл хараахан хадгалагдаагүй. Anarlog-ийг хаахаасаа өмнө хуулж аваад өөр газар буулгана уу."
 

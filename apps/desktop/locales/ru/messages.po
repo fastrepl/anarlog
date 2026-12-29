@@ -6924,6 +6924,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Введённый текст ещё не сохранён. Скопируйте его, прежде чем закрыть Anarlog."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Ничего не изменено, потому что вложенность была бы слишком глубокой. Уменьшите число уровней и повторите попытку."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "Введённый текст ещё не сохранён. Скопируйте его и вставьте в другое место, прежде чем закрыть Anarlog."
 

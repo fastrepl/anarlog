@@ -7627,6 +7627,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Dak li ktibt għadu ma ġiex issejvjat. Ikkopjah qabel tagħlaq Anarlog."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Ma nbidel xejn għax ikun hemm wisq livelli ġo xulxin. Uża inqas livelli, imbagħad erġa' pprova."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "Dak li ktibt għadu ma ġiex issejvjat. Ikkopjah u waħħlu x'imkien ieħor qabel tagħlaq Anarlog."
 

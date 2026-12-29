@@ -1776,6 +1776,86 @@ fn failed_structural_transaction_restores_text_selection_and_history() {
 }
 
 #[test]
+fn edits_nested_too_deeply_to_save_are_refused_and_change_nothing() {
+    type Edit = fn(&mut EditorModel) -> Result<(), String>;
+    let demo = json!({"type":"paragraph","content":[{"type":"text","text":"Demo"}]});
+    let linked = json!({"type":"paragraph","content":[
+        {"type":"text","text":"Link","marks":[{"type":"link","attrs":{"href":"https://example.com"}}]}
+    ]});
+    let item = json!({"type":"listItem","content":[demo]});
+    let list = json!({"type":"bulletList","content":[item, item]});
+    let empty = json!({"type":"paragraph"});
+    let edits: [(&str, usize, &Value, Option<&Value>, Edit); 9] = [
+        ("indent", 57, &list, None, |editor| {
+            editor.indent_list(false)
+        }),
+        ("list", 59, &demo, None, |editor| {
+            editor.wrap_block("bulletList")
+        }),
+        ("quote", 60, &demo, None, |editor| {
+            editor.wrap_block("blockquote")
+        }),
+        ("bold", 60, &demo, None, |editor| editor.toggle_mark("bold")),
+        ("link", 59, &demo, None, |editor| {
+            editor.set_link("https://example.com")
+        }),
+        ("paste", 57, &demo, None, |editor| {
+            let mut nested = model("");
+            nested.wrap_block("bulletList")?;
+            nested.wrap_block("bulletList")?;
+            nested.type_text(nested.selection.range(), "Demo")?;
+            editor.insert_slice(nested.document, false)
+        }),
+        ("typing", 61, &empty, None, |editor| {
+            editor.type_text(editor.selection.range(), "a")
+        }),
+        ("composition", 61, &empty, None, |editor| {
+            editor.compose(None, "한", 1..1)?;
+            editor.commit_composition();
+            Ok(())
+        }),
+        ("join", 59, &demo, Some(&linked), |editor| {
+            editor.delete(false)
+        }),
+    ];
+    for (name, deepest, block, after, edit) in edits {
+        for refused in [false, true] {
+            let nested = (0..deepest + usize::from(refused)).fold(
+                block.clone(),
+                |block, _| json!({"type":"blockquote","content":[block]}),
+            );
+            let content: Vec<_> = [&demo, &nested].into_iter().chain(after).collect();
+            let mut editor = fixture(json!({"type":"doc","content":content}));
+            editor.replace(1..1, "Redo ").unwrap();
+            editor.undo().unwrap();
+            editor.move_document_boundary(true, false);
+            let end = editor.selection.head;
+            editor.select(match name {
+                "bold" | "link" => Selection {
+                    anchor: end - 4,
+                    head: end,
+                },
+                "join" => Selection::caret(end - 4),
+                _ => Selection::caret(end),
+            });
+            let state = |editor: &EditorModel| {
+                let body = editor.document.serialize_for_save().unwrap();
+                (body, editor.selection, editor.revision)
+            };
+            let before = state(&editor);
+            let result = edit(&mut editor);
+            assert_eq!(result.is_err(), refused, "{name}: {result:?}");
+            Document::parse(state(&editor).0).expect(name);
+            if refused {
+                assert_eq!(state(&editor), before, "{name}");
+                editor.redo().unwrap();
+                assert!(editor.document.serialize().unwrap().contains("Redo Demo"));
+            }
+        }
+    }
+}
+
+#[test]
 fn saved_attachments_match_portable_url_normalization() {
     let value = json!({"type":"doc","content":[
         {"type":"image","attrs":{"attachmentId":"id","src":"asset://localhost/private/file.png","path":"/private/file.png","editorWidth":80,"future":true}},

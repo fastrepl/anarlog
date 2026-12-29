@@ -7587,6 +7587,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Det du har skrive, er ikkje lagra enno. Kopier det før du lèt att Anarlog."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Ingenting blei endra, fordi det ville blitt for mange nivå. Bruk færre nivå, og prøv igjen."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "Det du har skrive, er ikkje lagra enno. Kopier det og lim det inn ein annan stad før du lèt att Anarlog."
 

@@ -6507,6 +6507,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Ό,τι πληκτρολογήσατε δεν έχει αποθηκευτεί ακόμα. Αντιγράψτε το προτού κλείσετε το Anarlog."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Δεν άλλαξε τίποτα, επειδή τα ένθετα επίπεδα θα ήταν πάρα πολλά. Χρησιμοποιήστε λιγότερα επίπεδα και δοκιμάστε ξανά."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "Ό,τι πληκτρολογήσατε δεν έχει αποθηκευτεί ακόμα. Αντιγράψτε το και επικολλήστε το κάπου αλλού προτού κλείσετε το Anarlog."
 

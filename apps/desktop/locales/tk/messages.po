@@ -7613,6 +7613,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Ýazan zadyňyz entek ýatda saklanmady. Anarlogy ýapmazdan öň ony göçürip alyň."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Hiç zat üýtgedilmedi, sebäbi içki derejeler aşa köp bolardy. Derejeleri azaldyň, soňra gaýtadan synanyşyň."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "Ýazan zadyňyz entek ýatda saklanmady. Anarlogy ýapmazdan öň ony göçürip alyň we başga ýere goýuň."
 

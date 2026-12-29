@@ -9794,6 +9794,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Сиз жазган текст азырынча сактала элек. Anarlog колдонмосун жабардан мурун аны көчүрүп алыңыз."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Эч нерсе өзгөртүлгөн жок, анткени ичине салынган деңгээлдер өтө көп болуп калмак. Деңгээлдерди азайтып, кайра аракет кылыңыз."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "Сиз жазган текст азырынча сактала элек. Anarlog колдонмосун жабардан мурун аны көчүрүп, башка жерге чаптаңыз."
 
