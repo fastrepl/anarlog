@@ -1369,7 +1369,9 @@ impl Render for TextInput {
             .w_full()
             .min_w_0()
             .when(self.fill, |view| view.h_full())
-            .overflow_hidden()
+            .when(!(self.breadcrumb && self.multiline), |view| {
+                view.overflow_hidden()
+            })
             .when(!self.inline, |view| {
                 view.when_else(self.multiline, |view| view.px_2(), |view| view.px_3())
                     .py_1()
@@ -2092,7 +2094,18 @@ impl TextInput {
             .as_ref()
             .is_some_and(|caret| caret.read(cx).visible(window));
         let selected = self.buffer.selection();
-        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+        let mut mask = ContentMask { bounds };
+        if self.breadcrumb {
+            let below = self.multiline_content_height() - self.scroll_y - bounds.size.height;
+            let room = |at_edge: bool| if at_edge { line_height } else { px(0.) };
+            mask.bounds = bounds.extend(gpui::Edges {
+                top: room(self.scroll_y < px(1.)),
+                right: line_height,
+                bottom: room(below < px(1.)),
+                left: line_height,
+            });
+        }
+        window.with_content_mask(Some(mask), |window| {
             if focused && !self.buffer.text.is_empty() && !selected.is_empty() {
                 let color = text_selection(window);
                 for (range, origin, line) in &self.rows {
@@ -2944,6 +2957,57 @@ mod tests {
             assert_eq!(
                 input.read_with(cx, |field, _| field.buffer.selection()),
                 expected
+            );
+        }
+    }
+
+    struct Padded(Entity<TextInput>);
+
+    impl Render for Padded {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().p(px(50.)).child(self.0.clone())
+        }
+    }
+
+    #[gpui::test]
+    fn a_note_title_has_room_for_marks_only_past_its_first_and_last_rows(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let input = cx.new(|cx| {
+            TextInput::new("", cx)
+                .inline()
+                .breadcrumb()
+                .multiline()
+                .rows(1, Some(2))
+        });
+        let (_, cx) = cx.add_window_view(|_, _| Padded(input.clone()));
+        cx.update(|window, cx| input.focus_handle(cx).focus(window, cx));
+        for (text, scroll_y, room) in [
+            ("One", 0., (true, true)),
+            ("One\nTwo\nThree\nFour", 0., (true, false)),
+            ("One\nTwo\nThree\nFour", 20., (false, false)),
+            ("One\nTwo\nThree\nFour", 1000., (false, true)),
+        ] {
+            input.update(cx, |input, cx| {
+                input.set_text(text.into(), cx);
+                input.buffer.move_to(0, false);
+                input.buffer.move_to(text.len(), true);
+                input.reveal = false;
+                input.scroll_y = px(scroll_y);
+                cx.notify();
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let title = input.read_with(cx, |input, _| input.viewport_bounds.unwrap());
+            let mask = cx.update(|window, _| {
+                window.painted_quads()[0]
+                    .content_mask
+                    .bounds
+                    .map(|length| px(length.as_f32() / window.scale_factor()))
+            });
+            assert_eq!(
+                (mask.top() < title.top(), mask.bottom() > title.bottom()),
+                room,
+                "{text:?} scrolled by {scroll_y}"
             );
         }
     }

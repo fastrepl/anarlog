@@ -6621,6 +6621,16 @@ impl Render for EditorPane {
         let handler = entity.clone();
         let viewport_entity = entity.clone();
         let full_width = self.full_width;
+        let top = self.list.logical_scroll_top();
+        let title_room = if self.first_block.is_some()
+            && top.item_ix == 0
+            && !self.shows_retry_save()
+            && !self.shows_merge_external()
+        {
+            (px(10.) - top.offset_in_item).clamp(px(0.), px(10.))
+        } else {
+            px(0.)
+        };
         let menu =
             self.slash.as_ref().and_then(|menu| {
                 let items = menu.items();
@@ -7526,7 +7536,11 @@ impl Render for EditorPane {
                             };
                             crate::chat::note_width(block, full_width)
                         })
-                        .size_full()
+                        .w_full()
+                        .flex_1()
+                        .min_h_0()
+                        .mt(-title_room)
+                        .pt(title_room)
                         .pb(self.bottom_inset),
                     )
                     .child(
