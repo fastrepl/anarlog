@@ -1409,12 +1409,12 @@ impl FoldersView {
                                     .map(|choice| &mut choice.folder),
                             );
                         for place in places.filter(|place| {
-                            !place.listed && folders::is_in_folder(&place.path, &path)
+                            !place.listed
+                                && !place.detached
+                                && folders::is_in_folder(&place.path, &path)
                         }) {
                             place.path = format!("{renamed}{}", &place.path[path.len()..]).into();
-                            if !place.detached {
-                                this.claims.insert(place.path.clone(), place.id.clone());
-                            }
+                            this.claims.insert(place.path.clone(), place.id.clone());
                         }
                         this.moving = Some(Move {
                             attempt,
@@ -1491,6 +1491,15 @@ impl FoldersView {
         if self.is_known(&mut folder) {
             self.unsaved_context.retain(|(other, _)| *other != folder);
             self.unsaved_context.push((folder.clone(), text.clone()));
+        }
+        if folder.detached && !folder.listed {
+            self.settle::<()>(
+                Some(folder),
+                Action::SaveContext,
+                Err(ServiceError::Conflict),
+            );
+            cx.notify();
+            return;
         }
         let reply = if folder.listed {
             folders::save_instructions(&self.runtime, folder.id, text.clone())
@@ -4513,7 +4522,7 @@ mod tests {
         let (release, hold) = hold_queue(&runtime);
         window.run_until_parked();
         assert!(view.read_with(window, |view, _| view.moving.is_some()));
-        copy(window, "Mail/Sub");
+        copy(window, "Inbox/Sub");
         release.send(()).unwrap();
         block_on(hold.receive()).unwrap();
         let listed = folders::decode_library(&run_sql(&runtime, folders::LIBRARY_SQL));
@@ -4521,7 +4530,7 @@ mod tests {
             view.apply_library(listed, cx);
             view.select("Mail/Sub".into(), cx);
         });
-        copy(window, "Mail/Sub");
+        copy(window, "Inbox/Sub");
         block_on(runtime.flush().unwrap().receive()).unwrap();
         let saved = run_sql(
             &runtime,
@@ -4737,6 +4746,51 @@ mod tests {
             assert!(view.is_replaced(&view.unsaved_context[0].0));
         });
         block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn context_is_never_saved_when_the_new_folder_is_gone_before_the_list_updates(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        for change in [
+            "UPDATE folders SET path = 'Mail' WHERE id = 'replacement'",
+            "UPDATE folders SET deleted_at = '2026-01-01T00:00:00Z' WHERE id = 'replacement'",
+        ] {
+            for third in ["DELETE FROM folder_attachments", INFERRED] {
+                let directory = tempfile::tempdir().unwrap();
+                let (runtime, _) = open_clients(cx, &directory);
+                run_sql(&runtime, INFERRED);
+                let view = open_unwatched(cx, &runtime, "Inbox");
+                run_sql(&runtime, "DELETE FROM folder_attachments");
+                run_sql(
+                    &runtime,
+                    "INSERT INTO folders (id, path) VALUES ('replacement', 'Inbox')",
+                );
+                let listed = folders::decode_library(&run_sql(&runtime, folders::LIBRARY_SQL));
+                run_sql(&runtime, change);
+                run_sql(&runtime, third);
+                view.update(cx, |view, cx| {
+                    let input = view.editor.as_ref().unwrap().instructions.clone();
+                    input.update(cx, |input, cx| input.set_text("Old context".into(), cx));
+                    view.apply_library(listed, cx);
+                });
+                block_on(runtime.flush().unwrap().receive()).unwrap();
+                cx.run_until_parked();
+                let listed = folders::decode_library(&run_sql(&runtime, folders::LIBRARY_SQL));
+                view.update(cx, |view, cx| view.apply_library(listed, cx));
+                let saved = run_sql(
+                    &runtime,
+                    "SELECT path FROM folders WHERE path = 'Inbox' AND deleted_at IS NULL",
+                );
+                assert!(saved.is_empty());
+                view.read_with(cx, |view, _| {
+                    assert_eq!(failures(view), [("Inbox".to_owned(), "Context".to_owned())]);
+                    assert_eq!(&*view.unsaved_context[0].1, "Old context");
+                    assert!(view.is_replaced(&view.unsaved_context[0].0));
+                });
+                block_on(runtime.shutdown()).unwrap();
+            }
+        }
     }
 
     #[gpui::test]
