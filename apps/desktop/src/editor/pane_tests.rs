@@ -516,6 +516,168 @@ fn a_plain_click_on_a_github_chip_opens_its_task_tab_and_leaves_the_caret(cx: &m
 }
 
 #[gpui::test]
+fn pasting_an_address_over_a_label_links_it_and_keeps_the_label(cx: &mut TestAppContext) {
+    let address = "https://example.invalid/\u{c11c}\u{c6b8}?q=a_b#c";
+    let content = vec![
+        json!({"type": "paragraph", "content": [
+            {"type": "text", "text": "See "},
+            {"type": "text", "text": "\u{d68c}\u{c758} \u{1f600}", "marks": [{"type": "bold"}]},
+            {"type": "text", "text": " notes"},
+            {"type": "text", "text": "code", "marks": [{"type": "code"}]}
+        ]}),
+        paragraph("next"),
+        paragraph("last"),
+    ];
+    let (fixture, cx) = fixture(cx, content);
+    let editor = fixture.editor.clone();
+    editor.update_in(cx, |editor, window, cx| editor.focus.focus(window, cx));
+    let original = body(&editor, cx);
+    let label = super::model::Selection {
+        anchor: 16,
+        head: 5,
+    };
+    let paste = |cx: &mut VisualTestContext, range: super::model::Selection, text: &str, keys| {
+        editor.update(cx, |editor, _| editor.model.as_mut().unwrap().select(range));
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.into()));
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+    };
+
+    paste(cx, label, &format!(" {address}\r\n"), "secondary-v");
+    let link = json!({"type": "link", "attrs": {"href": address, "target": null}});
+    let linked = body(&editor, cx);
+    assert_eq!(
+        linked["content"][0]["content"],
+        json!([
+            {"type": "text", "text": "See "},
+            {"type": "text", "text": "\u{d68c}\u{c758} \u{1f600}", "marks": [{"type": "bold"}, link]},
+            {"type": "text", "text": " notes", "marks": [link]},
+            {"type": "text", "text": "code", "marks": [{"type": "code"}]}
+        ])
+    );
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(body(&editor, cx), original);
+    cx.simulate_keystrokes("secondary-shift-z");
+    assert_eq!(body(&editor, cx), linked);
+    cx.simulate_keystrokes("secondary-z");
+
+    let to = |head| super::model::Selection { anchor: 5, head };
+    for (range, text, keys) in [
+        (label, address, "secondary-shift-v"),
+        (to(20), address, "secondary-v"),
+        (to(24), address, "secondary-v"),
+        (
+            super::model::Selection {
+                anchor: 22,
+                head: 30,
+            },
+            address,
+            "secondary-v",
+        ),
+        (label, "https://a.invalid https://b.invalid", "secondary-v"),
+        (label, "https://a.invalid,https://b.invalid", "secondary-v"),
+        (label, "https://a.invalid@b.invalid", "secondary-v"),
+        (label, "a.invalid", "secondary-v"),
+        (label, "mailto:a@b.invalid", "secondary-v"),
+    ] {
+        paste(cx, range, text, keys);
+        let pasted = body(&editor, cx);
+        assert!(pasted.to_string().contains(text), "{text}");
+        assert!(!pasted.to_string().contains("\"link\""), "{text}");
+        cx.simulate_keystrokes("secondary-z");
+        assert_eq!(body(&editor, cx), original);
+    }
+}
+
+#[gpui::test]
+fn pasting_an_address_over_another_address_leaves_no_old_address_behind(cx: &mut TestAppContext) {
+    let address = "https://new.invalid/b";
+    let (fixture, cx) = fixture(cx, vec![]);
+    let editor = fixture.editor.clone();
+    editor.update_in(cx, |editor, window, cx| editor.focus.focus(window, cx));
+    for (label, replaced) in [
+        ("https://old.invalid/a", true),
+        ("old.invalid", true),
+        ("(www.old.invalid/a?b=1),", true),
+        ("\u{c608}\u{c0b0}.OLD.INVALID", true),
+        ("see old.invalid", false),
+        ("report.pdf", false),
+        ("Node.js", false),
+        ("1.\u{c548}\u{ac74}", false),
+        ("e.g.", false),
+        ("v1.2", false),
+    ] {
+        for linked in [false, true] {
+            editor.update(cx, |editor, cx| {
+                let model = editor.model.as_mut().unwrap();
+                let before = model.revision;
+                model.replace_all_plain_text(label).unwrap();
+                model.select(super::model::Selection {
+                    anchor: 1,
+                    head: model.document.edge_caret(true),
+                });
+                if linked {
+                    model.set_link("https://old.invalid/a").unwrap();
+                }
+                editor.edited(before, Ok(()), cx);
+            });
+            let before = body(&editor, cx);
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(address.into()));
+            cx.simulate_keystrokes("secondary-v");
+            cx.run_until_parked();
+            let pasted = body(&editor, cx);
+            assert_eq!(
+                texts(&editor, cx),
+                [if replaced { address } else { label }],
+                "{label}"
+            );
+            let marks = &pasted["content"][0]["content"][0]["marks"];
+            if replaced {
+                assert!(marks.is_null(), "{label}");
+            } else {
+                assert_eq!(
+                    marks,
+                    &json!([{"type": "link", "attrs": {"href": address, "target": null}}]),
+                    "{label}"
+                );
+            }
+            cx.simulate_keystrokes("secondary-z");
+            assert_eq!(body(&editor, cx), before);
+            cx.simulate_keystrokes("secondary-shift-z");
+            assert_eq!(body(&editor, cx), pasted);
+        }
+    }
+}
+
+#[test]
+fn an_address_copied_as_html_links_only_when_it_shows_that_address() {
+    let address = "https://example.invalid";
+    for (html, same) in [
+        (
+            "<a href='https://example.invalid/'>https://example.invalid</a><br>",
+            true,
+        ),
+        ("<div><b>https://example.invalid</b></div>", true),
+        (
+            "<a href='https://other.invalid'>https://example.invalid</a>",
+            false,
+        ),
+        ("<a href='https://example.invalid'>Example</a>", false),
+        (
+            "<img src='https://example.invalid/a.png'>https://example.invalid",
+            false,
+        ),
+    ] {
+        let (fragment, _) = super::html::parse(html).unwrap();
+        assert_eq!(
+            super::clipboard::shows_only_address(&fragment, address),
+            same,
+            "{html}"
+        );
+    }
+}
+
+#[gpui::test]
 fn a_rich_paste_into_code_keeps_every_copied_block(cx: &mut TestAppContext) {
     let (fixture, cx) = fixture(
         cx,
