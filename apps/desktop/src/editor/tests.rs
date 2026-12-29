@@ -3256,6 +3256,93 @@ fn toggle_list_converts_compatible_bullet_and_ordered_wrappers_in_place() {
 }
 
 #[test]
+fn heading_and_text_commands_change_every_selected_row_and_undo_together() {
+    let paragraph = |text| json!({"type":"paragraph","content":[{"type":"text","text":text}]});
+    let original = json!({"type":"doc","content":[
+        paragraph("above"),
+        {"type":"paragraph","content":[
+            {"type":"text","text":"회의 🚀","marks":[{"type":"bold"}]},
+            {"type":"text","text":"link","marks":[{"type":"link","attrs":{"href":"https://example.com"}}]}
+        ]},
+        {"type":"taskList","content":[{"type":"taskItem","attrs":{"taskItemId":"kept"},"content":[
+            paragraph("task"), paragraph("note")
+        ]}]},
+        {"type":"paragraph"},
+        paragraph("last"),
+        paragraph("below")
+    ]});
+    let mut heading = original.clone();
+    for pointer in [
+        "/content/1",
+        "/content/2/content/0/content/1",
+        "/content/3",
+        "/content/4",
+    ] {
+        let row = heading.pointer_mut(pointer).unwrap();
+        row["type"] = json!("heading");
+        row["attrs"] = json!({"level":2});
+    }
+    let editor = fixture(original.clone());
+    let start = caret_at(&editor, &[1], 3);
+    for end in [caret_at(&editor, &[4], 1), caret_at(&editor, &[5], 0)] {
+        for (anchor, head) in [(start, end), (end, start)] {
+            let mut editor = fixture(original.clone());
+            let selection = Selection { anchor, head };
+            editor.select(selection);
+            editor.set_block("heading", Some(2)).unwrap();
+            assert_eq!(editor.document.root.value(), heading);
+            assert_eq!(editor.selection, selection);
+            editor.undo().unwrap();
+            assert_eq!(editor.document.root.value(), original);
+            editor.redo().unwrap();
+            assert_eq!(editor.document.root.value(), heading);
+            editor.set_block("paragraph", None).unwrap();
+            assert_eq!(editor.document.root.value(), original);
+        }
+    }
+}
+
+#[test]
+fn heading_leaves_an_empty_row_unchanged_at_either_end_of_the_selection() {
+    let row = |text: &str| match text {
+        "" => json!({"type":"paragraph"}),
+        text => json!({"type":"paragraph","content":[{"type":"text","text":text}]}),
+    };
+    for (texts, range, changed) in [
+        (["", "b"], 1..3, None),
+        (["", "b"], 1..4, Some(1)),
+        (["a", ""], 1..4, Some(0)),
+    ] {
+        let original = json!({"type":"doc","content":texts.map(row)});
+        let mut expected = original.clone();
+        if let Some(index) = changed {
+            expected["content"][index]["type"] = json!("heading");
+            expected["content"][index]["attrs"] = json!({"level":2});
+        }
+        for (anchor, head) in [(range.start, range.end), (range.end, range.start)] {
+            let mut editor = fixture(original.clone());
+            editor.select(Selection { anchor, head });
+            editor.set_block("heading", Some(2)).unwrap();
+            assert_eq!(editor.document.root.value(), expected);
+        }
+    }
+}
+
+#[test]
+fn list_shortcut_on_selected_headings_keeps_the_other_heading() {
+    let heading = |text| json!({"type":"heading","attrs":{"level":1},"content":[{"type":"text","text":text}]});
+    let mut editor = fixture(json!({"type":"doc","content":[heading("one"),heading("two")]}));
+    editor.select(Selection {
+        anchor: caret_at(&editor, &[0], 0),
+        head: caret_at(&editor, &[1], 3),
+    });
+    editor.toggle_list("bulletList").unwrap();
+    let value = editor.document.root.value();
+    assert_eq!(value["content"][0], heading("one"));
+    assert_eq!(value["content"][1]["type"], "bulletList");
+}
+
+#[test]
 fn backspace_at_cell_start_does_not_erase_neighboring_image_only_cell() {
     let mut editor = fixture(json!({"type":"doc","content":[
         {"type":"table","content":[
