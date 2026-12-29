@@ -1639,6 +1639,82 @@ fn list_split_indent_and_outdent_keep_identity_and_ordered_start() {
 }
 
 #[test]
+fn outdent_drops_only_a_plain_parent_item_it_left_without_content() {
+    let paragraph = |text| json!({"type":"paragraph","content":[{"type":"text","text":text}]});
+    let item = |content: Vec<Value>| json!({"type":"listItem","content":content});
+    let numbered = |start, content: Vec<Value>| json!({"type":"orderedList","attrs":{"start":start},"content":content});
+    let around = |rows: Vec<Value>| {
+        let mut content = vec![item(vec![paragraph("above")])];
+        content.extend(rows);
+        content.push(item(vec![paragraph("below")]));
+        json!({"type":"doc","content":[numbered(3, content)]})
+    };
+    let next = || numbered(1, vec![item(vec![paragraph("next")])]);
+    let rows = || {
+        numbered(
+            1,
+            vec![item(vec![paragraph("row")]), item(vec![paragraph("next")])],
+        )
+    };
+    let lifted = item(vec![paragraph("row"), next()]);
+    let blank = json!({"type":"paragraph"});
+    let labelled =
+        |content: Vec<Value>| json!({"type":"listItem","attrs":{"label":"kept"},"content":content});
+    for (parent, path, expected) in [
+        (
+            item(vec![rows()]),
+            vec![0, 1, 0, 0, 0],
+            vec![lifted.clone()],
+        ),
+        (
+            item(vec![blank.clone(), rows()]),
+            vec![0, 1, 1, 0, 0],
+            vec![item(vec![blank]), lifted.clone()],
+        ),
+        (
+            labelled(vec![rows()]),
+            vec![0, 1, 0, 0, 0],
+            vec![labelled(vec![]), lifted],
+        ),
+    ] {
+        let original = around(vec![parent]);
+        let row = expected.len();
+        let expected = around(expected);
+        for command in [
+            (|editor| editor.indent_list(true)) as fn(&mut EditorModel) -> Result<(), String>,
+            |editor| editor.toggle_list("orderedList"),
+        ] {
+            let mut editor = fixture(original.clone());
+            editor.select(Selection::caret(caret_at(&editor, &path, 2)));
+            command(&mut editor).unwrap();
+            assert_eq!(editor.document.root.value(), expected);
+            assert_eq!(
+                editor.selection,
+                Selection::caret(caret_at(&editor, &[0, row, 0], 2))
+            );
+            editor.undo().unwrap();
+            assert_eq!(editor.document.root.value(), original);
+        }
+    }
+    let task = |id, content: Vec<Value>| {
+        json!({"type":"taskItem","attrs":{
+            "taskId":id,"taskItemId":id,"status":"done","checked":true
+        },"content":content})
+    };
+    let tasks = |content: Vec<Value>| json!({"type":"taskList","content":content});
+    let child = task("child", vec![paragraph("row")]);
+    let mut editor = fixture(json!({"type":"doc","content":[
+        tasks(vec![task("parent", vec![tasks(vec![child.clone()])])])
+    ]}));
+    editor.select(Selection::caret(caret_at(&editor, &[0, 0, 0, 0, 0], 2)));
+    editor.indent_list(true).unwrap();
+    assert_eq!(
+        editor.document.root.value()["content"],
+        json!([tasks(vec![task("parent", vec![]), child])])
+    );
+}
+
+#[test]
 fn code_block_exit_and_readonly_protection() {
     let mut editor = model("code\n");
     editor.set_block("codeBlock", None).unwrap();
