@@ -26,6 +26,7 @@ pub use attachments::{
     AttachmentBackupStatus, AttachmentCloudBackup, AttachmentPreview, AttachmentPreviewError,
     AttachmentService,
 };
+pub(crate) use pane::FLUSH_NOT_READY;
 pub use pane::{EditorPane, EditorReadOnlyLocks, EditorReadOnlyReason};
 
 #[cfg(test)]

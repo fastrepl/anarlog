@@ -213,6 +213,7 @@ pub struct NoteView {
     rename_generation: u64,
     unstored: bool,
     title_actions: [FocusHandle; 3],
+    first_title: Option<Arc<str>>,
     newer_session: Option<(Arc<OpenSession>, Arc<OpenSession>)>,
     named_refresh: Option<Arc<str>>,
     mode: SessionMode,
@@ -899,6 +900,7 @@ impl NoteView {
             rename_generation: 0,
             unstored: false,
             title_actions: std::array::from_fn(|_| cx.focus_handle()),
+            first_title: None,
             newer_session: None,
             named_refresh: None,
             mode: SessionMode::Inactive,
@@ -1401,6 +1403,31 @@ impl NoteView {
         Some(rx)
     }
 
+    pub(super) fn resend_first_title(&mut self, id: &SessionId, cx: &mut Context<Self>) -> bool {
+        if self.session_id() != Some(id) {
+            return false;
+        }
+        self.unstored = false;
+        let Some(first) = &self.first_title else {
+            return false;
+        };
+        if self.rename_state.is_saving()
+            || self.is_versions_busy()
+            || !self.summary_locks.is_empty()
+            || NoteHolds::held(cx, id)
+        {
+            return true;
+        }
+        let buffer = &self.title.read(cx).buffer;
+        if self.rename_state.is_failed()
+            && buffer.marked.is_none()
+            && buffer.text.as_str() == first.as_ref()
+        {
+            self.rename(cx);
+        }
+        false
+    }
+
     pub fn is_busy(&self) -> bool {
         self.rename_state.is_saving() || self.rename_state.is_reloading() || self.versions.is_busy()
     }
@@ -1567,6 +1594,7 @@ impl NoteView {
         self.newer_session = None;
         self.named_refresh = None;
         self.unstored = false;
+        self.first_title = None;
     }
 
     pub fn remove_sessions(&mut self, ids: &[SessionId], cx: &mut Context<Self>) {
@@ -1637,6 +1665,7 @@ impl NoteView {
             return;
         }
         if self.rename_state.is_failed() {
+            self.first_title = None;
             self.reload_title(false, cx);
             return;
         }
@@ -2395,6 +2424,9 @@ impl NoteView {
     fn rename_from(&mut self, source: Option<DocumentId>, cx: &mut Context<Self>) {
         if let RenameState::Saving { pending_rerun, .. } = &mut self.rename_state {
             *pending_rerun = true;
+            if let Some(first) = &mut self.first_title {
+                *first = self.title.read(cx).buffer.text.as_str().into();
+            }
             return;
         }
         if self.versions.is_busy() {
@@ -2404,6 +2436,7 @@ impl NoteView {
             return;
         };
         let title: Arc<str> = self.title.read(cx).buffer.text.as_str().into();
+        self.first_title = (self.unstored && title != session.summary.title).then(|| title.clone());
         if title == session.summary.title {
             if self.rename_state.is_failed() {
                 if let RenameState::Reloading { failed, .. } = &mut self.rename_state {
@@ -3457,6 +3490,12 @@ impl NoteView {
         self.summary_editors
             .values()
             .any(|summary| summary.editor.read(cx).is_dirty())
+    }
+
+    pub(crate) fn has_unsaved_transcript(&self, cx: &gpui::App) -> bool {
+        self.transcript
+            .as_ref()
+            .is_some_and(|transcript| transcript.read(cx).has_blocking_drafts(cx))
     }
 
     pub fn summary_busy(&self, session: &str, cx: &gpui::App) -> bool {
@@ -8419,6 +8458,109 @@ mod tests {
         let kept_first = summary_editor(&note, "first", cx);
         assert_eq!(kept_first.entity_id(), dirty_first_id);
         assert!(kept_first.read_with(cx, |editor, _| editor.is_dirty()));
+    }
+
+    #[gpui::test]
+    fn a_first_title_is_sent_again_only_as_it_was_entered(cx: &mut gpui::TestAppContext) {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, _, cx) =
+            crate::workspace::shell::tests::shortcut_workspace(cx, directory.path());
+        let note = workspace.read_with(cx, |workspace, _| workspace.note().clone());
+        for (case, stored, field) in [
+            ("unchanged", "Entered", "Entered"),
+            ("entered twice", "Entered twice", "Entered twice"),
+            ("typing", "Untitled note", "Entered and more"),
+            ("composing", "Untitled note", "Entered"),
+            ("restored", "Untitled note", "Entered"),
+            ("held", "Entered", "Entered"),
+            ("paused", "Entered", "Entered"),
+            ("changed elsewhere", "Elsewhere", "Entered"),
+            ("left", "Untitled note", "Untitled note"),
+        ] {
+            let session = OpenSession::unstored("Untitled note".into(), "".into());
+            let id = session.summary.id.clone();
+            let failed = |cx: &mut gpui::VisualTestContext| {
+                note.read_with(cx, |note, _| {
+                    matches!(note.rename_state, RenameState::Failed { .. })
+                })
+            };
+            note.update(cx, |note, cx| {
+                note.show(session.clone(), cx);
+                note.edit_title_draft("Entered".into(), cx);
+                note.rename(cx);
+                if case == "entered twice" {
+                    note.edit_title_draft("Entered twice".into(), cx);
+                    note.rename(cx);
+                }
+            });
+            settle(cx, failed);
+            let mut hold = None;
+            match case {
+                "typing" => note.update(cx, |note, cx| {
+                    note.edit_title_draft("Entered and more".into(), cx)
+                }),
+                "composing" => note.update_in(cx, |note, window, cx| {
+                    note.title.update(cx, |title, cx| {
+                        gpui::EntityInputHandler::replace_and_mark_text_in_range(
+                            title,
+                            Some(0..7),
+                            "Entered",
+                            None,
+                            window,
+                            cx,
+                        )
+                    })
+                }),
+                "restored" => {
+                    note.update(cx, |note, cx| note.restore_title(cx));
+                    settle(cx, failed);
+                }
+                "held" => hold = Some(cx.update(|_, cx| NoteHolds::hold(vec![id.clone()], cx))),
+                "paused" => note.update(cx, |note, cx| {
+                    note.lock_summaries(EditorReadOnlyReason::WritersPaused, cx)
+                }),
+                _ => {}
+            }
+            futures::executor::block_on(runtime.store_note(session).unwrap().receive()).unwrap();
+            match case {
+                "changed elsewhere" => {
+                    execute(
+                        &runtime,
+                        "UPDATE sessions SET title = 'Elsewhere' WHERE id = ?",
+                        vec![json!(id)],
+                    );
+                }
+                "left" => note.update(cx, |note, cx| {
+                    note.show(OpenSession::unstored("Untitled note".into(), "".into()), cx)
+                }),
+                _ => {}
+            }
+            let waits = matches!(case, "held" | "paused");
+            let resend = |cx: &mut gpui::VisualTestContext| {
+                note.update(cx, |note, cx| note.resend_first_title(&id, cx))
+            };
+            assert_eq!(resend(cx), waits, "{case}");
+            if waits {
+                assert!(failed(cx), "{case}");
+                if let Some(hold) = hold {
+                    cx.update(|_, cx| hold.release(cx));
+                }
+                note.update(cx, |note, cx| note.resume_summaries(cx));
+                assert!(!resend(cx), "{case}");
+            }
+            settle(cx, |cx| note.read_with(cx, |note, _| !note.is_busy()));
+            assert!(!resend(cx), "{case}");
+            let row = &execute(
+                &runtime,
+                "SELECT title FROM sessions WHERE id = ?",
+                vec![json!(id)],
+            )[0];
+            assert_eq!(row["title"], json!(stored), "{case}");
+            note.read_with(cx, |note, cx| {
+                assert_eq!(note.title.read(cx).buffer.text, field, "{case}")
+            });
+        }
+        futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
     #[gpui::test]

@@ -7132,10 +7132,18 @@ mod tests {
             .unwrap();
         settle_both(cx, &|cx| {
             note_window_b.read_with(cx, |win, cx| {
-                !win.status().is_empty() && win.note().read(cx).is_transcript_tab_selected()
+                win.close_warning(cx).is_some() && win.note().read(cx).is_transcript_tab_selected()
             }) && view_b.read_with(cx, |v, _| v.edit_mode())
         });
         assert!(cx.update(|cx| cx.windows().contains(&any_b)));
+        assert_eq!(
+            note_window_b
+                .read_with(cx, |win, cx| win.close_warning(cx))
+                .as_deref(),
+            Some(
+                "Close paused; review transcript draft: Something was changed or deleted in the meantime. Check it, then try again."
+            )
+        );
         {
             let mut visual = gpui::VisualTestContext::from_window(any_b, cx);
             visual.update(|window, cx| window.draw(cx).clear(cx));
