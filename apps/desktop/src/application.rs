@@ -2548,7 +2548,7 @@ impl ApplicationView {
                             .flatten();
                         match title {
                             Some(title) => futures::future::Either::Right((handle, title)),
-                            None => futures::future::Either::Left((handle, view.pause(cx))),
+                            None => futures::future::Either::Left((handle, view.pause_to_quit(cx))),
                         }
                     })
                     .ok()
@@ -2631,7 +2631,7 @@ impl ApplicationView {
                         }
                         futures::future::Either::Right((window, title)) => {
                             match title.await.map_err(|_| ServiceError::Closed).and_then(|result| result) {
-                                Ok(()) => match window.update(cx, |view, _, cx| view.pause(cx)) {
+                                Ok(()) => match window.update(cx, |view, _, cx| view.pause_to_quit(cx)) {
                                     Ok(paused) => paused.await.map_err(|error| flush_error(window, error, cx)),
                                     Err(_) => Err(ServiceError::Closed),
                                 },

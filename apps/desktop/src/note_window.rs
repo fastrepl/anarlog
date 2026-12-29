@@ -275,6 +275,15 @@ impl NoteWindow {
         lock: Option<EditorReadOnlyReason>,
         cx: &mut Context<Self>,
     ) -> BoxFuture<'static, Result<()>> {
+        self.flush_editors(lock, false, cx)
+    }
+
+    fn flush_editors(
+        &mut self,
+        lock: Option<EditorReadOnlyReason>,
+        leaving: bool,
+        cx: &mut Context<Self>,
+    ) -> BoxFuture<'static, Result<()>> {
         let busy_before_lock = self.has_unsaved_title_or_version(cx);
         if let Some(reason) = lock {
             self.lock_read_only(reason, cx);
@@ -293,7 +302,9 @@ impl NoteWindow {
             self.note
                 .update(cx, |note, cx| note.flush_transcript(false, cx)),
         );
-        if let Some(editor) = &self.editor {
+        if let Some(editor) = &self.editor
+            && !(leaving && editor.read(cx).never_loaded())
+        {
             flushes.push(editor.update(cx, |editor, _| editor.flush()));
         }
         Box::pin(async move {
@@ -309,10 +320,25 @@ impl NoteWindow {
     }
 
     pub fn pause(&mut self, cx: &mut Context<Self>) -> BoxFuture<'static, Result<()>> {
+        self.pause_editors(false, cx)
+    }
+
+    pub(crate) fn pause_to_quit(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> BoxFuture<'static, Result<()>> {
+        self.pause_editors(true, cx)
+    }
+
+    fn pause_editors(
+        &mut self,
+        leaving: bool,
+        cx: &mut Context<Self>,
+    ) -> BoxFuture<'static, Result<()>> {
         self.paused = true;
         self.sync_input_blocked(cx);
         cx.notify();
-        self.flush_with_lock(Some(EditorReadOnlyReason::WritersPaused), cx)
+        self.flush_editors(Some(EditorReadOnlyReason::WritersPaused), leaving, cx)
     }
 
     pub(crate) fn flush_error(&self, error: ServiceError, cx: &gpui::App) -> ServiceError {
@@ -428,14 +454,9 @@ impl NoteWindow {
         let unsaved = self.has_unsaved_draft(cx);
         let not_ready =
             matches!(error, ServiceError::Failed(message) if message.as_ref() == FLUSH_NOT_READY);
-        let load_failed = self
-            .editor
-            .as_ref()
-            .is_some_and(|editor| editor.read(cx).load_failed());
         let reason = match (unsaved, not_ready) {
             (true, true) => service_error(error, cx),
             (true, false) => action_error_or(error, UNSAVED_TEXT, cx),
-            (false, true) if load_failed => message_resolved("This note is unavailable.", cx),
             (false, true) => message_resolved("The note is still loading.", cx),
             (false, false) => action_error_or(error, "Something went wrong. Try again.", cx),
         };
@@ -482,10 +503,10 @@ impl NoteWindow {
             CloseHold::Version => note.is_versions_busy(),
             CloseHold::Draft => {
                 self.has_unsaved_draft(cx)
-                    || self
-                        .editor
-                        .as_ref()
-                        .is_some_and(|editor| !editor.read(cx).is_loaded())
+                    || self.editor.as_ref().is_some_and(|editor| {
+                        let editor = editor.read(cx);
+                        !editor.is_loaded() && !editor.never_loaded()
+                    })
             }
         };
         if !holds {
@@ -527,7 +548,7 @@ impl NoteWindow {
         self.close_state = CloseState::Flushing;
         self.sync_input_blocked(cx);
         cx.notify();
-        let flush = self.flush_with_lock(Some(EditorReadOnlyReason::WindowClosing), cx);
+        let flush = self.flush_editors(Some(EditorReadOnlyReason::WindowClosing), true, cx);
         cx.spawn_in(window, async move |this, cx| {
             let result = flush.await;
             let _ = this.update_in(cx, |this, window, cx| {
