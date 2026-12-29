@@ -8303,44 +8303,30 @@ mod tests {
     fn labels_the_app_wrote_follow_its_language_and_saved_names_do_not(
         cx: &mut gpui::TestAppContext,
     ) {
-        cx.executor().allow_parking();
-        cx.update(crate::ui::theme::UiFonts::init);
-        cx.update(|cx| cx.set_global(crate::i18n::LocaleState::new("ko")));
-        let directory = tempfile::tempdir().unwrap();
-        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
-            database: directory.path().join("library.sqlite"),
-        })
-        .unwrap();
-        futures::executor::block_on(ready.receive()).unwrap();
-        sql(
-            &runtime,
-            "INSERT INTO sessions (id, title) VALUES ('s', 'Sync')",
-        );
+        let (_directory, runtime, view, cx, _) = editing(cx);
+        view.update(cx, |view, cx| view.set_edit_mode(false, cx));
+        cx.update(|_, cx| cx.set_global(crate::i18n::LocaleState::new("ko")));
         sql(
             &runtime,
             "INSERT INTO humans (id, name) VALUES ('h-one', 'Speaker 1'), ('h-two', '화자 2'), ('h-you', 'You'), ('h-ana', 'Ana Lima')",
         );
         sql(
             &runtime,
-            r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json, speaker_hints_json)
-            VALUES ('t', 's', 0, 6000, '[
+            r#"UPDATE transcripts SET ended_at_ms = 6000, words_json = '[
               {"id":"w1","text":"Mine.","start_ms":0,"end_ms":200,"channel":0},
               {"id":"w2","text":"First.","start_ms":1000,"end_ms":1200,"channel":1},
               {"id":"w3","text":"Second.","start_ms":2000,"end_ms":2200,"channel":1},
               {"id":"w4","text":"One.","start_ms":3000,"end_ms":3200,"channel":1},
               {"id":"w5","text":"Two.","start_ms":4000,"end_ms":4200,"channel":1},
               {"id":"w6","text":"You.","start_ms":5000,"end_ms":5200,"channel":1}
-            ]', '[
+            ]', speaker_hints_json = '[
               {"id":"w2:provider_speaker_index","word_id":"w2","type":"provider_speaker_index","value":"{\"channel\":1,\"speaker_index\":0}"},
               {"id":"w3:provider_speaker_index","word_id":"w3","type":"provider_speaker_index","value":"{\"channel\":1,\"speaker_index\":1}"},
               {"id":"w4:user_speaker_assignment:segment","word_id":"w4","type":"user_speaker_assignment","value":"{\"human_id\":\"h-one\",\"scope\":\"segment\",\"word_ids\":[\"w4\"]}"},
               {"id":"w5:user_speaker_assignment:segment","word_id":"w5","type":"user_speaker_assignment","value":"{\"human_id\":\"h-two\",\"scope\":\"segment\",\"word_ids\":[\"w5\"]}"},
               {"id":"w6:user_speaker_assignment:segment","word_id":"w6","type":"user_speaker_assignment","value":"{\"human_id\":\"h-you\",\"scope\":\"segment\",\"word_ids\":[\"w6\"]}"}
-            ]')"#,
+            ]'"#,
         );
-        let runtime_view = runtime.clone();
-        let (view, cx) = cx
-            .add_window_view(|_, cx| TranscriptView::new(runtime_view, SessionId("s".into()), cx));
         let labels = |view: &TranscriptView, live: Option<&LiveMeeting>, cx: &App| {
             view.merge_rows(live)
                 .iter()
