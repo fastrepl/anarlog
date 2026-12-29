@@ -187,7 +187,7 @@ pub struct NoteView {
     load_generation: Generation,
     rename_state: RenameState,
     rename_generation: u64,
-    entered_title: Arc<str>,
+    entered_title: Option<Arc<str>>,
     newer_session: Option<(Arc<OpenSession>, Arc<OpenSession>)>,
     named_refresh: Option<Arc<str>>,
     mode: SessionMode,
@@ -755,6 +755,7 @@ impl NoteView {
         });
         let uploads = Uploads::global(cx);
         let summary_jobs = summary::SummaryJobs::global(cx);
+        let mut user = account::current(cx).user.map(|user| user.id);
         let mut subscriptions = vec![
             input,
             blur,
@@ -778,7 +779,12 @@ impl NoteView {
                 let view = cx.entity_id();
                 move |_, cx| super::automation_runner::OpenedMeetings::set(view, None, cx)
             }),
-            cx.observe_global::<account::Account>(|this, cx| {
+            cx.observe_global::<account::Account>(move |this, cx| {
+                let current = account::current(cx).user.map(|user| user.id);
+                if current != user {
+                    user = current;
+                    this.entered_title = None;
+                }
                 this.load_active_share(cx);
                 this.sync_opened_meeting(cx);
             }),
@@ -867,7 +873,7 @@ impl NoteView {
             message_locale: crate::i18n::SOURCE_LOCALE,
             rename_state: RenameState::Idle,
             rename_generation: 0,
-            entered_title: "".into(),
+            entered_title: None,
             newer_session: None,
             named_refresh: None,
             mode: SessionMode::Inactive,
@@ -2252,7 +2258,7 @@ impl NoteView {
     }
 
     fn send_title(&mut self, source: Option<DocumentId>, automatic: bool, cx: &mut Context<Self>) {
-        self.entered_title = self.title.read(cx).buffer.text.as_str().into();
+        self.entered_title = Some(self.title.read(cx).buffer.text.as_str().into());
         if let RenameState::Saving { pending_rerun, .. } = &mut self.rename_state {
             *pending_rerun = true;
             return;
@@ -2286,7 +2292,6 @@ impl NoteView {
             self.cancel_open();
         }
         let session_id = session.summary.id.clone();
-        let user = account::current(cx).user.map(|user| user.id);
         let cancel = CancellationToken::new();
         let reply = self.runtime.rename_session_with_editor(
             RenameSession {
@@ -2325,7 +2330,7 @@ impl NoteView {
                     Err(error) => RenameState::Failed {
                         source,
                         _resend: (!restoring && is_not_started(error))
-                            .then(|| this.resend_title_when_writable(user, cx)),
+                            .then(|| this.resend_title_when_writable(cx)),
                     },
                 };
                 let RenameState::Saving {
@@ -2373,11 +2378,7 @@ impl NoteView {
         .detach();
     }
 
-    fn resend_title_when_writable(
-        &self,
-        user: Option<Arc<str>>,
-        cx: &mut Context<Self>,
-    ) -> Task<()> {
+    fn resend_title_when_writable(&self, cx: &mut Context<Self>) -> Task<()> {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(TITLE_RETRY_DELAY).await;
@@ -2400,9 +2401,7 @@ impl NoteView {
                     }
                 }
                 let _ = this.update(cx, |this, cx| {
-                    if this.shows_entered_title(cx)
-                        && account::current(cx).user.map(|user| user.id) == user
-                    {
+                    if this.shows_entered_title(cx) {
                         let source = this.rename_state.failed_source().cloned().flatten();
                         this.send_title(source, true, cx);
                     }
@@ -2414,7 +2413,7 @@ impl NoteView {
     fn shows_entered_title(&self, cx: &gpui::App) -> bool {
         let shown = &self.title.read(cx).buffer;
         shown.marked.is_none()
-            && shown.text == *self.entered_title
+            && self.entered_title.as_deref() == Some(shown.text.as_str())
             && self.summary_locks.is_empty()
             && !self.versions.is_busy()
             && !self.session_id().is_some_and(|id| NoteHolds::held(cx, id))
@@ -7391,7 +7390,7 @@ mod tests {
     fn finish_title_retry(runtime: &RuntimeHandle, cx: &mut gpui::VisualTestContext) {
         cx.run_until_parked();
         cx.executor().advance_clock(TITLE_RETRY_DELAY);
-        loop {
+        for _ in 0..20 {
             let accepted = runtime.metrics().accepted;
             cx.run_until_parked();
             futures::executor::block_on(runtime.flush().unwrap().receive()).unwrap();
@@ -7400,6 +7399,7 @@ mod tests {
                 return;
             }
         }
+        panic!("the library did not run out of work");
     }
 
     #[gpui::test]
@@ -7472,6 +7472,50 @@ mod tests {
                 }
                 futures::executor::block_on(runtime.shutdown()).unwrap();
             }
+        }
+    }
+
+    #[gpui::test]
+    fn a_refused_title_is_not_saved_again_after_a_change_of_account(cx: &mut gpui::TestAppContext) {
+        for refused in [false, true] {
+            let (fixture, cx) = summary_fixture(cx, "Old", &["summary"]);
+            let (note, runtime) = (&fixture.note, &fixture.runtime);
+            let sign_in = |id: &str, cx: &mut gpui::VisualTestContext| {
+                let account = account::Account {
+                    user: Some(account::User {
+                        id: id.into(),
+                        email: None,
+                        created_at: None,
+                    }),
+                    ..Default::default()
+                };
+                cx.update(|_, cx| account::set(account, cx));
+            };
+            sign_in("first", cx);
+            execute(runtime, "PRAGMA busy_timeout = 20", vec![]);
+            let database = fixture._directory.path().join("library.sqlite");
+            let unlock = hold(database, "BEGIN IMMEDIATE");
+            let (release, _blocker) = block_queue(runtime);
+            note.update(cx, |note, cx| {
+                note.edit_title_draft("Entered".into(), cx);
+                note.rename(cx);
+            });
+            if !refused {
+                sign_in("second", cx);
+                sign_in("first", cx);
+            }
+            release.send(()).unwrap();
+            settle(cx, |cx| {
+                note.read_with(cx, |note, _| note.rename_state.is_failed())
+            });
+            if refused {
+                sign_in("second", cx);
+                sign_in("first", cx);
+            }
+            unlock();
+            finish_title_retry(runtime, cx);
+            assert_eq!(stored_title(runtime), "Old", "{refused}");
+            futures::executor::block_on(runtime.shutdown()).unwrap();
         }
     }
 
