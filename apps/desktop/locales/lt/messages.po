@@ -1194,7 +1194,7 @@ msgstr "Kalbėtojas: {name}"
 #: src/editor/transcript.rs
 #: src/meeting/floating.rs
 msgid "Speaker {number}"
-msgstr "{number} kalbėtojas"
+msgstr "Kalbėtojas {number}"
 
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
