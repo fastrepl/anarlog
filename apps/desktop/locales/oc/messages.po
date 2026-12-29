@@ -7643,6 +7643,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Çò qu'avètz picat es pas encara salvat. Copiatz-o abans de tampar Anarlog."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Res es pas estat cambiat perque i auriá tròp de nivèls imbricats. Utilizatz mens de nivèls, puèi tornatz ensajar."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "Çò qu'avètz picat es pas encara salvat. Copiatz-o e pegatz-o endacòm mai abans de tampar Anarlog."
 
@@ -9554,6 +9558,14 @@ msgstr "Los onglets penjats son encara en cors de salvament ; tornatz ensajar d
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Los onglets penjats depassan lo limit de 64 KiB."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Impossible de cargar vòstres onglets penjats. La lista salvada se pòt pas legir, doncas es estada daissada sens cambiament."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Impossible de cargar vòstres onglets penjats. Reaviatz Anarlog per tornar ensajar."
 
 #. Reason shown after the translated "Unsupported:" prefix in the window status line when saved pinned tabs are too large to load. "Stored data retained" means the saved pins were left untouched.
 #: src/application.rs

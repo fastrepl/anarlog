@@ -9283,6 +9283,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "A beírt szöveg még nincs mentve. Másolja ki, mielőtt bezárja az Anarlogot."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Nem történt módosítás, mert túl sok lenne az egymásba ágyazott szint. Használjon kevesebb szintet, majd próbálja újra."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "A beírt szöveg még nincs mentve. Másolja ki, és illessze be máshová, mielőtt bezárja az Anarlogot."
 
@@ -11314,6 +11318,14 @@ msgstr "Az összefoglalók létrehozása még nem áll készen."
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "A kitűzött lapok túllépik a 64 KiB-os korlátot."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Nem sikerült betölteni a kitűzött lapjait. A mentett lista nem olvasható, ezért változatlan maradt."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Nem sikerült betölteni a kitűzött lapjait. Az újrapróbálkozáshoz indítsa újra az Anarlogot."
 
 #: src/application.rs
 #: src/workspace/pins.rs

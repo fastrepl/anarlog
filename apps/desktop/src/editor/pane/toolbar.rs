@@ -118,7 +118,7 @@ impl EditorPane {
         if model.selection.is_empty()
             || model.composing()
             || self.dragging
-            || self.spell_menu.is_some()
+            || self.text_menu.is_some()
         {
             return None;
         }

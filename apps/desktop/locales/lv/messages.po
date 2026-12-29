@@ -9315,6 +9315,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Jūsu ierakstītais vēl nav saglabāts. Nokopējiet to, pirms aizverat Anarlog."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Nekas netika mainīts, jo ligzdoto līmeņu būtu pārāk daudz. Izmantojiet mazāk līmeņu un mēģiniet vēlreiz."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "Jūsu ierakstītais vēl nav saglabāts. Nokopējiet to un ielīmējiet citur, pirms aizverat Anarlog."
 
@@ -10921,6 +10925,14 @@ msgstr "Lai turpinātu, ielīmējiet autorizācijas kodu."
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Piespraustās cilnes pārsniedz 64 KiB ierobežojumu."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Neizdevās ielādēt jūsu piespraustās cilnes. Saglabāto sarakstu nevar nolasīt, tāpēc tas ir atstāts nemainīts."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Neizdevās ielādēt jūsu piespraustās cilnes. Lai mēģinātu vēlreiz, restartējiet Anarlog."
 
 #: src/application.rs
 #: src/workspace/pins.rs

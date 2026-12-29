@@ -6144,6 +6144,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "O que escribiches aínda non se gardou. Cópiao antes de pechar Anarlog."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Non se cambiou nada porque habería demasiados niveis aniñados. Usa menos niveis e téntao de novo."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "O que escribiches aínda non se gardou. Cópiao e pégao noutro lugar antes de pechar Anarlog."
 
@@ -10831,6 +10835,14 @@ msgstr "Pega o código de autorización para continuar."
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "As lapelas fixadas superan o límite de 64 KiB."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Non se puideron cargar as túas lapelas fixadas. A lista gardada non se pode ler, así que se deixou sen cambios."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Non se puideron cargar as túas lapelas fixadas. Reinicia Anarlog para tentalo de novo."
 
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the read limit; stored data retained."

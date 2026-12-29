@@ -9357,6 +9357,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Оно што сте унели још није сачувано. Копирајте то пре него што затворите Anarlog."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Ништа није промењено јер би угнежђеност била предубока. Користите мање нивоа, па покушајте поново."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "Оно што сте унели још није сачувано. Копирајте то и налепите на друго место пре него што затворите Anarlog."
 
@@ -10114,6 +10118,14 @@ msgstr "Линк за Anarlog није важећи или није подржа
 #: src/application.rs
 msgid "Invalid deep link"
 msgstr "Линк за Anarlog није важећи"
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Ваше закачене картице нису могле да се учитају. Сачувани списак не може да се прочита, па је остављен непромењен."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Ваше закачене картице нису могле да се учитају. Поново покрените Anarlog да бисте покушали поново."
 
 #: src/application.rs
 #: src/workspace/pins.rs

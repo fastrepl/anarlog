@@ -7643,6 +7643,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Ձեր մուտքագրածը դեռ պահված չէ։ Պատճենեք այն, նախքան Anarlog-ը փակելը։"
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Ոչինչ չի փոխվել, քանի որ ներդրված մակարդակները չափազանց շատ կլինեին։ Օգտագործեք ավելի քիչ մակարդակներ և նորից փորձեք։"
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "Ձեր մուտքագրածը դեռ պահված չէ։ Պատճենեք այն և տեղադրեք այլ տեղում, նախքան Anarlog-ը փակելը։"
 
@@ -9554,6 +9558,14 @@ msgstr "Ամրացված ներդիրները դեռ պահվում են. պահ
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Ամրացված ներդիրները գերազանցում են 64 ԿիԲ սահմանաչափը։"
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Չհաջողվեց բեռնել ձեր ամրացված ներդիրները։ Պահված ցանկը հնարավոր չէ կարդալ, ուստի այն մնացել է անփոփոխ։"
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Չհաջողվեց բեռնել ձեր ամրացված ներդիրները։ Նորից փորձելու համար վերագործարկեք Anarlog-ը։"
 
 #. Reason shown after the translated "Unsupported:" prefix in the window status line when saved pinned tabs are too large to load. "Stored data retained" means the saved pins were left untouched.
 #: src/application.rs

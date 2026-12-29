@@ -9283,6 +9283,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Ce ați scris nu este salvat încă. Copiați textul înainte de a închide Anarlog."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Nu s-a modificat nimic, deoarece ar fi prea multe niveluri imbricate. Folosiți mai puține niveluri, apoi încercați din nou."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "Ce ați scris nu este salvat încă. Copiați textul și lipiți-l în altă parte înainte de a închide Anarlog."
 
@@ -11314,6 +11318,14 @@ msgstr "Generarea rezumatelor nu este încă pregătită."
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Filele fixate depășesc limita de 64 KiB."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Filele dvs. fixate nu au putut fi încărcate. Lista salvată nu poate fi citită, așa că a rămas neschimbată."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Filele dvs. fixate nu au putut fi încărcate. Reporniți Anarlog pentru a încerca din nou."
 
 #: src/application.rs
 #: src/workspace/pins.rs

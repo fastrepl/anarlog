@@ -9608,6 +9608,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Nid yw'r hyn rydych wedi'i deipio wedi'i gadw eto. Copïwch ef cyn cau Anarlog."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Ni newidiwyd dim, oherwydd byddai gormod o lefelau nythu. Defnyddiwch lai o lefelau, yna rhowch gynnig arall arni."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "Nid yw'r hyn rydych wedi'i deipio wedi'i gadw eto. Copïwch ef a'i ludo yn rhywle arall cyn cau Anarlog."
 
@@ -11075,6 +11079,14 @@ msgstr "Gludwch y cod awdurdodi i barhau."
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Mae'r tabiau wedi'u pinio yn fwy na'r terfyn o 64 KiB."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Doedd dim modd llwytho eich tabiau wedi'u pinio. Does dim modd darllen y rhestr a gadwyd, felly fe'i gadawyd heb ei newid."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Doedd dim modd llwytho eich tabiau wedi'u pinio. Ailgychwynnwch Anarlog i roi cynnig arall arni."
 
 #: src/application.rs
 #: src/workspace/pins.rs

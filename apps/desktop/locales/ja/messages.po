@@ -7593,6 +7593,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "入力した内容はまだ保存されていません。Anarlogを閉じる前にコピーしてください。"
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "入れ子が深くなりすぎるため、変更されませんでした。階層を減らしてから、もう一度お試しください。"
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "入力した内容はまだ保存されていません。Anarlogを閉じる前にコピーして、別の場所に貼り付けてください。"
 
@@ -9469,6 +9473,14 @@ msgstr "ピン留めしたタブを保存中です。保存が完了してから
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "ピン留めしたタブが64 KiBの上限を超えています。"
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "ピン留めしたタブを読み込めませんでした。保存されたリストを読み取れないため、変更せずそのまま残しています。"
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "ピン留めしたタブを読み込めませんでした。もう一度試すには、Anarlogを再起動してください。"
 
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the read limit; stored data retained."

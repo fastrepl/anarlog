@@ -9285,6 +9285,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "To, kar ste vnesli, še ni shranjeno. Kopirajte to, preden zaprete Anarlog."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Nič ni bilo spremenjeno, ker bi bilo gnezdenje pregloboko. Uporabite manj ravni in poskusite znova."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "To, kar ste vnesli, še ni shranjeno. Kopirajte to in prilepite drugam, preden zaprete Anarlog."
 
@@ -10971,6 +10975,14 @@ msgstr "Prilepite pooblastitveno kodo, da nadaljujete."
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Pripeti zavihki presegajo omejitev 64 KiB."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Vaših pripetih zavihkov ni bilo mogoče naložiti. Shranjenega seznama ni mogoče prebrati, zato je ostal nespremenjen."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Vaših pripetih zavihkov ni bilo mogoče naložiti. Znova zaženite Anarlog in poskusite še enkrat."
 
 #: src/application.rs
 #: src/workspace/pins.rs
