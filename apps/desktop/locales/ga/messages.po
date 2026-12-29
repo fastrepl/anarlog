@@ -9616,6 +9616,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Níl an méid a chlóscríobh tú sábháilte fós. Cóipeáil é sula ndúnann tú Anarlog."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Níor athraíodh aon rud, mar bheadh an iomarca leibhéal neadaithe ann. Úsáid níos lú leibhéal, ansin triail arís."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "Níl an méid a chlóscríobh tú sábháilte fós. Cóipeáil é agus greamaigh in áit eile é sula ndúnann tú Anarlog."
 

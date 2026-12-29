@@ -105,8 +105,8 @@ pub struct PreferencesView {
     pub(super) menu_search: Entity<TextInput>,
     pub(super) language_highlight: Option<SharedString>,
     pub(super) language_scroll: gpui::ScrollHandle,
-    language_opener: Option<FocusHandle>,
-    language_closed_by: Option<(String, Instant, Duration)>,
+    pub(super) menu_opener: Option<FocusHandle>,
+    menu_closed_by: Option<(String, Instant, Duration)>,
     pub(super) dictionary_input: Entity<TextInput>,
     pub(super) spoken_input: Entity<TextInput>,
     pub(super) spoken_index: Option<usize>,
@@ -229,8 +229,8 @@ impl PreferencesView {
             menu_search,
             language_highlight: None,
             language_scroll: gpui::ScrollHandle::new(),
-            language_opener: None,
-            language_closed_by: None,
+            menu_opener: None,
+            menu_closed_by: None,
             dictionary_input,
             spoken_input,
             spoken_index: None,
@@ -797,6 +797,7 @@ impl PreferencesView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if !self.camera_section_visible() {
+            self.close_disabled_menu("camera-background", false, window, cx);
             return None;
         }
         let state = self.camera_state.as_ref()?;
@@ -1229,17 +1230,12 @@ impl PreferencesView {
         }
     }
 
-    pub(super) fn close_languages(
-        &mut self,
-        key: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn close_menu(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.menu = None;
-        if let Some(opener) = self.language_opener.take() {
+        if let Some(opener) = self.menu_opener.take() {
             opener.focus(window, cx);
         }
-        self.language_closed_by = Some((
+        self.menu_closed_by = Some((
             key.to_owned(),
             cx.background_executor().now(),
             KEY_REPEAT_DELAY,
@@ -1248,9 +1244,9 @@ impl PreferencesView {
         cx.notify();
     }
 
-    fn still_closing_languages(&mut self, event: &KeyDownEvent, cx: &Context<Self>) -> bool {
+    fn still_closing_menu(&mut self, event: &KeyDownEvent, cx: &Context<Self>) -> bool {
         let now = cx.background_executor().now();
-        if let Some((key, seen, repeats_within)) = &mut self.language_closed_by
+        if let Some((key, seen, repeats_within)) = &mut self.menu_closed_by
             && *key == event.keystroke.key
             && (event.is_held || now.duration_since(*seen) < *repeats_within)
         {
@@ -1258,7 +1254,7 @@ impl PreferencesView {
             *repeats_within = KEY_REPEAT_DELAY;
             return true;
         }
-        self.language_closed_by = None;
+        self.menu_closed_by = None;
         false
     }
 
@@ -1286,6 +1282,12 @@ impl PreferencesView {
         });
         self.close_disabled_menu(id, enabled, window, cx);
         let open = enabled && self.menu == Some(id);
+        let focus = window
+            .use_keyed_state(SharedString::from(format!("{id}-trigger")), cx, |_, cx| {
+                cx.focus_handle().tab_index(0).tab_stop(true)
+            })
+            .read(cx)
+            .clone();
         let languages = id == "ai_language";
         let current = label.clone();
         let menu_id = SharedString::from(format!("{id}-menu"));
@@ -1296,25 +1298,26 @@ impl PreferencesView {
             .aria_expanded(open)
             .when(connection.is_some(), |view| view.opacity(0.))
             .when(enabled, |view| {
-                let open_menu =
-                    move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                        if this.menu != Some(id) {
-                            this.language_opener = window.focused(cx);
-                        }
-                        this.menu = Some(id);
-                        this.language_highlight = None;
-                        this.language_scroll = gpui::ScrollHandle::new();
-                        if searchable {
-                            let placeholder = crate::i18n::t("Search...", cx);
-                            this.menu_search.update(cx, |search, cx| {
-                                search.set_placeholder(placeholder);
-                                search.set_text(String::new(), cx);
-                            });
-                        }
-                        cx.notify();
-                    };
-                view.on_click(cx.listener(move |this, _, window, cx| open_menu(this, window, cx)))
-                    .a11y_press(cx, move |this, window, cx| open_menu(this, window, cx))
+                let view = view.track_focus(&focus);
+                let open_menu = move |this: &mut Self, cx: &mut Context<Self>| {
+                    this.menu = Some(id);
+                    this.menu_opener = Some(focus.clone());
+                    this.language_highlight = None;
+                    this.language_scroll = gpui::ScrollHandle::new();
+                    if searchable {
+                        let placeholder = crate::i18n::t("Search...", cx);
+                        this.menu_search.update(cx, |search, cx| {
+                            search.set_placeholder(placeholder);
+                            search.set_text(String::new(), cx);
+                        });
+                    }
+                    cx.notify();
+                };
+                view.on_click(cx.listener({
+                    let open_menu = open_menu.clone();
+                    move |this, _, _, cx| open_menu(this, cx)
+                }))
+                .a11y_press(cx, move |this, _, cx| open_menu(this, cx))
             });
         let trigger = crate::i18n::locale_scope(
             SharedString::from(format!("locale:{id}-trigger")),
@@ -1558,7 +1561,7 @@ impl Render for PreferencesView {
             .flex_col()
             .gap_4()
             .capture_key_up(cx.listener(|this, event: &KeyUpEvent, _, cx| {
-                if let Some((key, seen, repeats_within)) = &mut this.language_closed_by
+                if let Some((key, seen, repeats_within)) = &mut this.menu_closed_by
                     && *key == event.keystroke.key
                 {
                     *seen = cx.background_executor().now();
@@ -1566,7 +1569,7 @@ impl Render for PreferencesView {
                 }
             }))
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if this.still_closing_languages(event, cx) {
+                if this.still_closing_menu(event, cx) {
                     cx.stop_propagation();
                     return;
                 }
@@ -1578,9 +1581,12 @@ impl Render for PreferencesView {
                     && !stroke.modifiers.platform
                     && !stroke.modifiers.function
                 {
-                    if this.menu == Some("ai_language") {
-                        if this.menu_search.read(cx).buffer.marked.is_none() {
-                            this.close_languages("tab", window, cx);
+                    if this.menu.is_some() {
+                        let search = this.menu_search.read(cx);
+                        if search.buffer.marked.is_none()
+                            || !search.focus_handle(cx).is_focused(window)
+                        {
+                            this.close_menu("tab", window, cx);
                         }
                         return;
                     }

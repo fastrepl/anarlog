@@ -7548,6 +7548,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Teie kirjutatu pole veel salvestatud. Kopeerige see enne Anarlogi sulgemist."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Midagi ei muudetud, sest tasemeid oleks liiga palju. Kasutage vähem tasemeid ja proovige uuesti."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "Teie kirjutatu pole veel salvestatud. Kopeerige see ja kleepige mujale enne Anarlogi sulgemist."
 

@@ -9293,6 +9293,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Wat je hebt getypt, is nog niet opgeslagen. Kopieer het voordat je Anarlog sluit."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Er is niets gewijzigd, omdat er te veel niveaus zouden zijn. Gebruik minder niveaus en probeer het opnieuw."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "Wat je hebt getypt, is nog niet opgeslagen. Kopieer het en plak het ergens anders voordat je Anarlog sluit."
 

@@ -1,5 +1,7 @@
 use sqlx::SqliteConnection;
 
+use crate::SessionDocumentBodyUpdate;
+
 pub struct SessionAudioMove<'a> {
     pub source_session_id: &'a str,
     pub target_session_id: &'a str,
@@ -134,10 +136,7 @@ pub async fn move_session_voiceprint_candidates(
 
 pub async fn rewrite_session_note_body(
     conn: &mut SqliteConnection,
-    document_id: &str,
-    session_id: &str,
-    body: &str,
-    now: &str,
+    update: SessionDocumentBodyUpdate<'_>,
 ) -> Result<u64, sqlx::Error> {
     let result = sqlx::query(
         "UPDATE session_documents
@@ -145,12 +144,16 @@ pub async fn rewrite_session_note_body(
         WHERE id = ?
           AND session_id = ?
           AND kind = 'note'
+          AND body = ?
+          AND body_format = ?
           AND deleted_at IS NULL",
     )
-    .bind(body)
-    .bind(now)
-    .bind(document_id)
-    .bind(session_id)
+    .bind(update.next_body)
+    .bind(update.updated_at)
+    .bind(update.id)
+    .bind(update.session_id)
+    .bind(update.current_body)
+    .bind(update.current_body_format)
     .execute(&mut *conn)
     .await?;
 

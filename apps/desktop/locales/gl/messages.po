@@ -6144,6 +6144,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "O que escribiches aínda non se gardou. Cópiao antes de pechar Anarlog."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Non se cambiou nada porque habería demasiados niveis aniñados. Usa menos niveis e téntao de novo."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "O que escribiches aínda non se gardou. Cópiao e pégao noutro lugar antes de pechar Anarlog."
 
