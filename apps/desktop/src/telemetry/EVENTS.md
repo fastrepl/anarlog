@@ -8,7 +8,7 @@ Each event is sent when it happens and is never stored on disk. The one wait is 
 
 ## Identity
 
-- Signed in: events and `$set` use the account's user id (Supabase `auth.users.id`) as `distinct_id` as soon as the local sign-in is known. `$identify` sets the person properties below, and links the install id as `$anon_distinct_id` only when that id isn't linked to another account. A failed `$identify` is sent again with the next event.
+- Signed in: events and `$set` use the account's user id (Supabase `auth.users.id`) as `distinct_id` as soon as the local sign-in is known. `$identify` sets the person properties below, and links the install id as `$anon_distinct_id` only when that id isn't linked to another account. A failed `$identify` is sent again with a later event, at most once a minute.
 - Signed out: events use a random install id kept in app data, never derived from the machine. Signing out, including from the CLI while the app is closed, replaces it, so later signed-out events don't join the previous account. Signing in again links only the id used since that sign-out, to whichever account signs in.
 - Updates and reinstalls that keep the app data keep the install id. Deleting the app data creates a new one, so a person is recognized afterwards only by signing in.
 - 1.x and 2.0.0 to 2.0.10 used a device fingerprint, which the app no longer reads for analytics. People who were signed out across that update start over as a new person; signed-in people continue on their user id.

@@ -1586,7 +1586,10 @@ impl NoteView {
     }
 
     fn track_edit(&mut self, session: &SessionId, snapshot: &DocumentSnapshot) {
-        if snapshot_has_content(snapshot) && self.edited_notes.insert(session.clone()) {
+        if crate::telemetry::telemetry_enabled()
+            && snapshot_has_content(snapshot)
+            && self.edited_notes.insert(session.clone())
+        {
             crate::telemetry::track("note_edited", &[("has_content", json!(true))]);
         }
     }

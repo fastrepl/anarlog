@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use anlg_analytics::{
     AnalyticsClient, AnalyticsClientBuilder, AnalyticsGroup, AnalyticsPayload, PropertiesPayload,
@@ -15,6 +15,7 @@ use crate::product::settings::Snapshot;
 const MAX_CONCURRENT_EVENTS: usize = 32;
 const IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const MAX_DURATION: Duration = Duration::from_secs(24 * 60 * 60);
+const IDENTIFY_RETRY_DELAY: Duration = Duration::from_secs(60);
 const ANALYTICS_STORE_SCOPE: &str = "analytics";
 const LEGACY_ALIAS_STORE_KEY: &str = "LegacyDistinctIdAliased";
 const FIRST_OPENED_STORE_KEY: &str = "AppFirstOpened";
@@ -153,6 +154,8 @@ struct AnalyticsCore {
     first_summary_viewed: AtomicBool,
     session: Mutex<SessionTracker>,
     last_identify: Arc<Mutex<Option<String>>>,
+    last_identify_at: Mutex<Option<Instant>>,
+    identify_retry_delay: Duration,
     last_settings: Arc<Mutex<Option<SentSettings>>>,
     pending_settings: Mutex<Option<Map<String, Value>>>,
     identity_restored: AtomicBool,
@@ -204,10 +207,12 @@ pub(super) fn init(channel: Option<Channel>, shipping_store: Option<Arc<StoreJso
     });
 }
 
-fn installed_before(store: &StoreJson) -> bool {
+fn is_unmarked_update(store: &StoreJson) -> bool {
     let read = |key| store.get(ANALYTICS_STORE_SCOPE, key);
-    matches!(read(LEGACY_ALIAS_STORE_KEY), Ok(Some(Value::Bool(true))))
-        || store.path().exists() && matches!(read(DEVICE_ID_STORE_KEY), Ok(None))
+    let is_set = |key| matches!(read(key), Ok(Some(Value::Bool(true))));
+    !is_set(FIRST_OPENED_STORE_KEY)
+        && (is_set(LEGACY_ALIAS_STORE_KEY)
+            || store.path().exists() && matches!(read(DEVICE_ID_STORE_KEY), Ok(None)))
 }
 
 fn record_first_open(store: &StoreJson) {
@@ -279,8 +284,8 @@ impl AnalyticsCore {
     ) -> Self {
         let enabled: Arc<dyn Fn() -> bool + Send + Sync> = Arc::from(enabled);
         let consent = enabled.clone();
-        let installed_before = shipping_store.as_deref().is_some_and(installed_before);
-        if installed_before && let Some(store) = &shipping_store {
+        let is_unmarked_update = shipping_store.as_deref().is_some_and(is_unmarked_update);
+        if is_unmarked_update && let Some(store) = &shipping_store {
             record_first_open(store);
         }
         let first_summary_viewed = shipping_store.as_ref().is_some_and(|store| {
@@ -304,11 +309,13 @@ impl AnalyticsCore {
             }),
             store: shipping_store,
             internal_build: false,
-            first_open_recorded: Arc::new(AtomicBool::new(installed_before)),
+            first_open_recorded: Arc::new(AtomicBool::new(is_unmarked_update)),
             first_open_claimed: Arc::new(AtomicBool::new(false)),
             first_summary_viewed: AtomicBool::new(first_summary_viewed),
             session: Mutex::new(SessionTracker::new(SystemTime::now())),
             last_identify: Arc::default(),
+            last_identify_at: Mutex::default(),
+            identify_retry_delay: IDENTIFY_RETRY_DELAY,
             last_settings: Arc::default(),
             pending_settings: Mutex::new(None),
             identity_restored: AtomicBool::new(false),
@@ -492,11 +499,18 @@ impl AnalyticsCore {
         if !(self.enabled)() {
             return false;
         }
-        self.sync_identity();
         let Ok(permit) = self.permits.clone().try_acquire_owned() else {
             return false;
         };
         let guard = self.in_flight.acquire();
+        let identify_due = self
+            .last_identify_at
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .is_none_or(|at| at.elapsed() >= self.identify_retry_delay);
+        if identify_due {
+            self.sync_identity();
+        }
         let distinct_id = self.enrich(&mut payload);
         let client = self.client.clone();
         self.runtime.spawn(async move {
@@ -667,6 +681,10 @@ impl AnalyticsCore {
         };
         let guard = self.in_flight.acquire();
         *last = Some(signature.clone());
+        *self
+            .last_identify_at
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(Instant::now());
         let alias = account.alias.filter(|alias| {
             let mut identity = self
                 .identity
@@ -2325,16 +2343,22 @@ mod tests {
     }
 
     #[test]
-    fn an_identify_that_fails_is_sent_again_with_the_next_event() {
+    fn an_identify_that_fails_is_sent_again_with_a_later_event() {
         let installed = Installed::new(None);
         installed.respond(500);
-        let core = installed.launch();
+        let mut core = installed.launch();
         core.restore_identity_finished();
         let install = core.distinct_id();
         assert!(core.identify("user-1", false, "free", None, None));
         assert!(core.flush(Duration::from_secs(5)));
 
         installed.respond(200);
+        assert!(core.track("app_opened".into(), &[]));
+        assert!(core.flush(Duration::from_secs(5)));
+        assert_eq!(installed.sent(), [event("app_opened", "user-1")]);
+
+        installed.respond(200);
+        core.identify_retry_delay = Duration::ZERO;
         for _ in 0..2 {
             assert!(core.track("app_opened".into(), &[]));
             assert!(core.flush(Duration::from_secs(5)));
