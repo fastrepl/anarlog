@@ -1,4 +1,10 @@
-use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    path::PathBuf,
+    rc::Rc,
+    sync::Arc,
+    time::Duration,
+};
 
 use desktop_runtime::{
     CancellationToken, DocumentSnapshot, DocumentWatchEvent, OpenSession, Profile, RuntimeHandle,
@@ -19,7 +25,7 @@ use super::{
     menu::EditorRequest,
     pane::{ConflictRemote, DocumentLifecycle, SyncState},
 };
-use crate::contracts::{EditorInit, LaneContext};
+use crate::contracts::{EditorEvent, EditorInit, LaneContext};
 use crate::test_support::wait_until;
 
 struct Harness {
@@ -5345,6 +5351,16 @@ fn a_draft_refused_before_its_note_was_stored_is_sent_again_once_it_is(cx: &mut 
             editor.read_with(cx, |editor, _| editor.is_loaded())
         });
         editor.read_with(cx, |editor, _| editor.watch_cancel.cancel());
+        let refusals = Rc::new(Cell::new(0));
+        cx.update(|_, cx| {
+            let refusals = refusals.clone();
+            cx.subscribe(&editor, move |_, event, _| {
+                if matches!(event, EditorEvent::SaveFailed { .. }) {
+                    refusals.set(refusals.get() + 1);
+                }
+            })
+            .detach();
+        });
         let write = |text, cx: &mut VisualTestContext| {
             editor.update(cx, |editor, cx| {
                 let model = editor.model.as_mut().unwrap();
@@ -5396,15 +5412,18 @@ fn a_draft_refused_before_its_note_was_stored_is_sent_again_once_it_is(cx: &mut 
             block_on(runtime.store_note(session.clone()).unwrap().receive()).unwrap();
             see(&note, 1, cx);
         }
-        if case == "changed later" {
-            note.body = doc("Written elsewhere").into();
+        let change = |body: &str| {
             run_sql(
                 &fixture,
                 format!(
-                    "UPDATE session_documents SET body = '{}' WHERE id = '{}'",
-                    note.body, base.id.0
+                    "UPDATE session_documents SET body = '{body}' WHERE id = '{}'",
+                    base.id.0
                 ),
-            );
+            )
+        };
+        if case == "changed later" {
+            note.body = doc("Written elsewhere").into();
+            change(&note.body);
         }
         if matches!(case, "seen twice" | "changed later") {
             let release = hold();
@@ -5446,6 +5465,18 @@ fn a_draft_refused_before_its_note_was_stored_is_sent_again_once_it_is(cx: &mut 
                 _ => !editor.is_dirty(),
             })
         });
+        if matches!(case, "changed" | "changed later") {
+            note.body = doc("Written again").into();
+            change(&note.body);
+            editor.update(cx, |editor, cx| editor.keep_draft(cx));
+            settle(cx, |cx| {
+                editor.read_with(cx, |editor, _| {
+                    editor
+                        .conflict_external()
+                        .is_some_and(|remote| remote.snapshot.body == note.body)
+                })
+            });
+        }
         if case == "deleted" {
             run_sql(
                 &fixture,
@@ -5477,6 +5508,11 @@ fn a_draft_refused_before_its_note_was_stored_is_sent_again_once_it_is(cx: &mut 
                 "{case}"
             );
         });
+        assert_eq!(
+            refusals.get(),
+            2 + i32::from(matches!(case, "changed" | "changed later")),
+            "{case}"
+        );
         assert_eq!(texts(&editor, cx), [typed], "{case}");
     }
 }
