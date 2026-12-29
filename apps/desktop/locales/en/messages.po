@@ -3622,6 +3622,14 @@ msgstr "{file} is too large to open as a note, so it wasn't imported. Split it i
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "No matching contact found in {providers}."

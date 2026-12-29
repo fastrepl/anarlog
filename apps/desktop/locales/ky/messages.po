@@ -3589,6 +3589,14 @@ msgstr "{file} файлы жазма катары ачууга өтө чоң, о
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "{file} файлы жазма катары ачууга өтө чоң, ошондуктан эч нерсе импорттолгон жок. Аны кичирээк файлдарга бөлүп, кайра импорттоңуз."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "{file} файлын жазма катары ачууга болбойт: тизмелер же цитаталар бири-биринин ичине өтө терең жайгашкан, ошондуктан ал импорттолгон жок. Деңгээлдердин санын азайтып, кайра импорттоңуз."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "{file} файлын жазма катары ачууга болбойт: тизмелер же цитаталар бири-биринин ичине өтө терең жайгашкан, ошондуктан эч нерсе импорттолгон жок. Деңгээлдердин санын азайтып, кайра импорттоңуз."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "{providers} ичинде дал келген контакт табылган жок."

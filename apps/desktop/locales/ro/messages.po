@@ -3589,6 +3589,14 @@ msgstr "Fișierul {file} este prea mare pentru a fi deschis ca notă, așa că n
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "Fișierul {file} este prea mare pentru a fi deschis ca notă, așa că nu s-a importat nimic. Împărțiți-l în fișiere mai mici, apoi importați din nou."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "Fișierul {file} conține liste sau citate imbricate prea adânc pentru a fi deschis ca notă, așa că nu a fost importat. Reduceți numărul de niveluri de imbricare, apoi importați din nou."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "Fișierul {file} conține liste sau citate imbricate prea adânc pentru a fi deschis ca notă, așa că nu s-a importat nimic. Reduceți numărul de niveluri de imbricare, apoi importați din nou."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Niciun contact potrivit găsit în {providers}."

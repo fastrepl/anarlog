@@ -3581,6 +3581,14 @@ msgstr "{file} файлы яҙма итеп асыу өсөн артыҡ ҙур,
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "{file} файлы яҙма итеп асыу өсөн артыҡ ҙур, шуға күрә бер нәмә лә импортланманы. Уны бәләкәйерәк файлдарға бүлегеҙ, һуңынан яңынан импортлағыҙ."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "{file} файлында яҙма итеп асыу өсөн бер-береһе эсенә артыҡ тәрән урынлаштырылған исемлектәр йәки өҙөмтәләр бар, шуға күрә ул импортланманы. Эске кимәлдәр һанын кәметегеҙ, һуңынан яңынан импортлағыҙ."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "{file} файлында яҙма итеп асыу өсөн бер-береһе эсенә артыҡ тәрән урынлаштырылған исемлектәр йәки өҙөмтәләр бар, шуға күрә бер нәмә лә импортланманы. Эске кимәлдәр һанын кәметегеҙ, һуңынан яңынан импортлағыҙ."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Тап килгән контакт табылманы: {providers}."

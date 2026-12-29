@@ -3581,6 +3581,14 @@ msgstr "Mae'r ffeil {file} yn rhy fawr i'w hagor fel nodyn, felly ni chafodd ei 
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "Mae'r ffeil {file} yn rhy fawr i'w hagor fel nodyn, felly ni chafodd dim ei fewnforio. Rhannwch hi'n ffeiliau llai, yna mewnforiwch eto."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "Mae rhestrau neu ddyfyniadau'r ffeil {file} wedi'u nythu'n rhy ddwfn iddi gael ei hagor fel nodyn, felly ni chafodd ei mewnforio. Defnyddiwch lai o lefelau nythu, yna mewnforiwch eto."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "Mae rhestrau neu ddyfyniadau'r ffeil {file} wedi'u nythu'n rhy ddwfn iddi gael ei hagor fel nodyn, felly ni chafodd dim ei fewnforio. Defnyddiwch lai o lefelau nythu, yna mewnforiwch eto."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Ni chanfuwyd cyswllt sy'n cyfateb yn {providers}."

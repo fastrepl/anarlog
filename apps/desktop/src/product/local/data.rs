@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::failure;
+use crate::editor::document::{self, Refusal};
 
 const SPEAKER_ONLY_IMPORTED_HUMANS_KEY: &str = "speaker_only_imported_humans";
 const WELCOME: &str = "Welcome to Anarlog 👋\n\nThis note is a quick way to see how Anarlog works.\n\nClick **Join & record** in the top-right corner. It will open a private, prerecorded demo meeting, so you don't have to worry about your camera or microphone. Anarlog will save the audio. To create a transcript and notes, choose a provider in **Settings → Voice**; if one is not ready, Anarlog will show you a setup shortcut.\n\nWhen the video ends, Anarlog will stop listening. If transcription and intelligence are configured, it will start creating your summary automatically.";
@@ -215,9 +216,12 @@ pub async fn import_files(
                         .and_then(|v| v.to_str())
                         .unwrap_or("Imported meeting");
                     let parsed = parse_cancellable(&extension, title, &content, &cancel)?;
-                    if markdown_too_large(&extension, &parsed) {
+                    if let Some(refusal) = markdown_refusal(&extension, &parsed) {
                         return Err(failure(crate::i18n::source_message(
-                            crate::i18n::IMPORT_STOPPED_BY_LARGE_NOTE,
+                            match refusal {
+                                Refusal::TooLarge => crate::i18n::IMPORT_STOPPED_BY_LARGE_NOTE,
+                                Refusal::TooNested => crate::i18n::IMPORT_STOPPED_BY_NESTED_NOTE,
+                            },
                             &[("file", &file_name(&path))],
                         )));
                     }
@@ -809,13 +813,15 @@ async fn insert_row(
     ))
 }
 
-pub fn markdown_too_large(extension: &str, meetings: &[CanonicalMeeting]) -> bool {
-    matches!(extension, "md" | "markdown")
-        && meetings
-            .iter()
-            .flat_map(|meeting| &meeting.documents)
-            .filter_map(|document| document["body"].as_str())
-            .any(crate::editor::document::too_large)
+pub fn markdown_refusal(extension: &str, meetings: &[CanonicalMeeting]) -> Option<Refusal> {
+    if !matches!(extension, "md" | "markdown") {
+        return None;
+    }
+    meetings
+        .iter()
+        .flat_map(|meeting| &meeting.documents)
+        .filter_map(|document| document["body"].as_str())
+        .find_map(document::refusal)
 }
 
 pub fn file_name(path: &Path) -> String {

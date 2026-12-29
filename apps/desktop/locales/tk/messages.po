@@ -3553,6 +3553,14 @@ msgstr "{file} faýly bellik hökmünde açmak üçin gaty uly, şonuň üçin o
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "{file} faýly bellik hökmünde açmak üçin gaty uly, şonuň üçin hiç zat import edilmedi. Ony kiçiräk faýllara bölüň, soňra täzeden import ediň."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "{file} faýlynda bellik hökmünde açmak üçin biri-biriniň içinde gaty köp derejeli sanawlar ýa-da sitatalar bar, şonuň üçin ol import edilmedi. Derejeleriň sanyny azaldyň, soňra täzeden import ediň."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "{file} faýlynda bellik hökmünde açmak üçin biri-biriniň içinde gaty köp derejeli sanawlar ýa-da sitatalar bar, şonuň üçin hiç zat import edilmedi. Derejeleriň sanyny azaldyň, soňra täzeden import ediň."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "{providers} içinde gabat gelýän kontakt tapylmady."

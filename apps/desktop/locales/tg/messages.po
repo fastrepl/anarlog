@@ -3581,6 +3581,14 @@ msgstr "Файли {file} барои кушодан ҳамчун ёддошт х
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "Файли {file} барои кушодан ҳамчун ёддошт хеле калон аст, бинобар ин ҳеҷ чиз ворид нашуд. Онро ба файлҳои хурдтар тақсим кунед ва аз нав ворид кунед."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "Дар файли {file} рӯйхатҳо ё иқтибосҳо барои кушодан ҳамчун ёддошт аз ҳад зиёд дар дохили якдигар ҷойгир шудаанд, бинобар ин он ворид нашуд. Шумораи сатҳҳоро кам кунед ва аз нав ворид кунед."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "Дар файли {file} рӯйхатҳо ё иқтибосҳо барои кушодан ҳамчун ёддошт аз ҳад зиёд дар дохили якдигар ҷойгир шудаанд, бинобар ин ҳеҷ чиз ворид нашуд. Шумораи сатҳҳоро кам кунед ва аз нав ворид кунед."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Дар {providers} тамоси мувофиқ ёфт нашуд."

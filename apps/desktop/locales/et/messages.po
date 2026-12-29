@@ -3581,6 +3581,14 @@ msgstr "Fail {file} on märkmena avamiseks liiga suur, seega seda ei imporditud.
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "Fail {file} on märkmena avamiseks liiga suur, seega ei imporditud midagi. Jagage see väiksemateks failideks ja importige uuesti."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "Failis {file} on loendid või tsitaadid märkmena avamiseks liiga sügavalt pesastatud, seega seda ei imporditud. Vähendage pesastustasemete arvu ja importige uuesti."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "Failis {file} on loendid või tsitaadid märkmena avamiseks liiga sügavalt pesastatud, seega ei imporditud midagi. Vähendage pesastustasemete arvu ja importige uuesti."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Sobivat kontakti ei leitud: {providers}."

@@ -3589,6 +3589,14 @@ msgstr "Το αρχείο {file} είναι πολύ μεγάλο για να α
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "Το αρχείο {file} είναι πολύ μεγάλο για να ανοίξει ως σημείωση, οπότε δεν εισήχθη τίποτα. Χωρίστε το σε μικρότερα αρχεία και κάντε ξανά εισαγωγή."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "Το αρχείο {file} έχει λίστες ή παραθέσεις με υπερβολικά βαθιά ένθεση για να ανοίξει ως σημείωση, οπότε δεν εισήχθη. Μειώστε τα επίπεδα ένθεσης και κάντε ξανά εισαγωγή."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "Το αρχείο {file} έχει λίστες ή παραθέσεις με υπερβολικά βαθιά ένθεση για να ανοίξει ως σημείωση, οπότε δεν εισήχθη τίποτα. Μειώστε τα επίπεδα ένθεσης και κάντε ξανά εισαγωγή."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Δεν βρέθηκε αντίστοιχη επαφή στο {providers}."

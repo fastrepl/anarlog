@@ -3589,6 +3589,14 @@ msgstr "{file} fayli qayd sifatida ochish uchun juda katta, shuning uchun u impo
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "{file} fayli qayd sifatida ochish uchun juda katta, shuning uchun hech narsa import qilinmadi. Uni kichikroq fayllarga bo'ling, keyin qayta import qiling."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "{file} faylida qayd sifatida ochish uchun juda chuqur ichma-ich joylashgan ro'yxatlar yoki iqtiboslar bor, shuning uchun u import qilinmadi. Ichma-ich darajalar sonini kamaytiring, keyin qayta import qiling."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "{file} faylida qayd sifatida ochish uchun juda chuqur ichma-ich joylashgan ro'yxatlar yoki iqtiboslar bor, shuning uchun hech narsa import qilinmadi. Ichma-ich darajalar sonini kamaytiring, keyin qayta import qiling."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "{providers}'da mos kontakt topilmadi."

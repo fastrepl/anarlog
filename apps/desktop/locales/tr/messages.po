@@ -3589,6 +3589,14 @@ msgstr "{file} dosyası not olarak açılamayacak kadar büyük, bu yüzden içe
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "{file} dosyası not olarak açılamayacak kadar büyük, bu yüzden hiçbir şey içe aktarılmadı. Daha küçük dosyalara bölüp yeniden içe aktarın."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "{file} dosyası, not olarak açılamayacak kadar derin iç içe geçmiş listeler veya alıntılar içeriyor, bu yüzden içe aktarılmadı. İç içe düzeyleri azaltıp yeniden içe aktarın."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "{file} dosyası, not olarak açılamayacak kadar derin iç içe geçmiş listeler veya alıntılar içeriyor, bu yüzden hiçbir şey içe aktarılmadı. İç içe düzeyleri azaltıp yeniden içe aktarın."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "{providers} içinde eşleşen kişi bulunamadı."
