@@ -4,7 +4,7 @@ use std::{
     time::Duration,
 };
 
-use desktop_runtime::{CancellationToken, Reply, Result, RuntimeHandle};
+use desktop_runtime::{CancellationToken, Reply, Result, RuntimeHandle, ServiceError};
 use futures::{
     FutureExt,
     future::{Either, select},
@@ -400,10 +400,13 @@ pub struct CalendarSidebar {
     permission_dialog: bool,
     label_dialog: Option<LabelDialog>,
     labels: HashMap<Arc<str>, SharedString>,
+    labels_stale: bool,
+    labels_pending: bool,
     viewer: Option<Arc<str>>,
     signed_in: bool,
     sync: Entity<CalendarSync>,
     watch_cancel: CancellationToken,
+    watch_pending: bool,
     message: String,
     _sync: Subscription,
 }
@@ -429,10 +432,13 @@ impl CalendarSidebar {
             permission_dialog: false,
             label_dialog: None,
             labels: HashMap::new(),
+            labels_stale: false,
+            labels_pending: false,
             viewer: None,
             signed_in: false,
             sync,
             watch_cancel: CancellationToken::new(),
+            watch_pending: false,
             message: String::new(),
             _sync: subscription,
         }
@@ -456,6 +462,7 @@ impl CalendarSidebar {
 
     pub fn suspend(&mut self) {
         self.watch_cancel.cancel();
+        self.labels_stale = false;
         self.menu = None;
         self.label_dialog = None;
     }
@@ -466,18 +473,37 @@ impl CalendarSidebar {
         self.load_labels(cx);
         self.watch_cancel.cancel();
         self.watch_cancel = CancellationToken::new();
-        let cancel = self.watch_cancel.clone();
-        let reply = self.runtime.watch_query(CALENDAR_QUERY.into(), vec![]);
+        if std::mem::replace(&mut self.watch_pending, true) {
+            return;
+        }
+        let runtime = self.runtime.clone();
         cx.spawn(async move |this, cx| {
-            let mut watch = match async { reply?.receive().await }.await {
-                Ok(watch) => watch,
-                Err(error) => {
-                    let _ = this.update(cx, |this, cx| {
-                        this.message = format!("Could not load calendars: {error}");
-                        cx.notify();
-                    });
+            let mut retry = true;
+            let mut watch = loop {
+                let Ok(Some(attempt)) = this.update(cx, |this, _| {
+                    this.watch_pending = retry && !this.watch_cancel.is_cancelled();
+                    this.watch_pending.then(|| this.watch_cancel.clone())
+                }) else {
                     return;
+                };
+                let reply = runtime.watch_query(CALENDAR_QUERY.into(), vec![]);
+                let queue_full = matches!(reply, Err(ServiceError::Busy));
+                match async { reply?.receive().await }.await {
+                    Ok(watch) => break watch,
+                    Err(error) => {
+                        let _ = this.update(cx, |this, cx| {
+                            this.message = format!("Could not load calendars: {error}");
+                            cx.notify();
+                        });
+                    }
                 }
+                retry = queue_full && runtime.queue_space().await.is_ok() || attempt.is_cancelled();
+            };
+            let Ok(cancel) = this.update(cx, |this, _| {
+                this.watch_pending = false;
+                this.watch_cancel.clone()
+            }) else {
+                return;
             };
             loop {
                 if cancel.is_cancelled() {
@@ -518,20 +544,36 @@ impl CalendarSidebar {
     }
 
     fn load_labels(&mut self, cx: &mut Context<Self>) {
-        let Some(viewer) = self.viewer.clone() else {
+        if self.viewer.is_none() {
             return;
-        };
-        let reply = read_labels(&self.runtime, &viewer);
+        }
+        self.labels_stale = true;
+        if std::mem::replace(&mut self.labels_pending, true) {
+            return;
+        }
+        let runtime = self.runtime.clone();
         cx.spawn(async move |this, cx| {
-            let result = async { reply?.receive().await }.await;
-            let _ = this.update(cx, |this, cx| {
-                if this.viewer.as_deref() == Some(&*viewer)
-                    && let Some(labels) = crate::log_err!(result)
-                {
-                    this.labels = labels;
-                    cx.notify();
-                }
-            });
+            while let Ok(Some(viewer)) = this.update(cx, |this, _| {
+                let stale = std::mem::take(&mut this.labels_stale);
+                let viewer = this.viewer.clone().filter(|_| stale);
+                this.labels_pending = viewer.is_some();
+                viewer
+            }) {
+                let reply = read_labels(&runtime, &viewer);
+                let queue_full = matches!(reply, Err(ServiceError::Busy));
+                let result = async { reply?.receive().await }.await;
+                let space = queue_full && runtime.queue_space().await.is_ok();
+                let _ = this.update(cx, |this, cx| {
+                    if space {
+                        this.labels_stale |= !this.watch_cancel.is_cancelled();
+                    } else if this.viewer.as_ref() == Some(&viewer)
+                        && let Some(labels) = crate::log_err!(result)
+                    {
+                        this.labels = labels;
+                        cx.notify();
+                    }
+                });
+            }
         })
         .detach();
     }
@@ -2075,6 +2117,213 @@ mod tests {
         );
         assert!(read(&runtime, "user").is_empty());
         block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_busy_library_holds_one_visit_and_refused_calendars_recover_unless_the_page_closed(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::test_support::{block_queue, run_queued, wait_until};
+
+        let (_directory, runtime) = super::super::calendar::tests::library(cx);
+        let label = store_label(&runtime, "user", "google:work", clean_label("Work"));
+        futures::executor::block_on(label.unwrap().receive()).unwrap();
+        let block = |name: &str, full: bool| {
+            let sql = format!(
+                "INSERT OR REPLACE INTO calendars(id,name,provider) VALUES ('c','{name}','google')"
+            );
+            block_queue(&runtime, sql, full)
+        };
+        let sync = cx.new(|_| CalendarSync::new());
+        let sidebar = cx.new(|cx| CalendarSidebar::new(runtime.clone(), sync, cx));
+        let shows = |cx: &gpui::TestAppContext, name: &str| {
+            sidebar.read_with(cx, |sidebar, _| {
+                sidebar.message.is_empty()
+                    && sidebar.labels.len() == 1
+                    && sidebar.calendars.iter().any(|row| &*row.name == name)
+            })
+        };
+
+        let release = block("Visited", false);
+        sidebar.update(cx, |sidebar, _| sidebar.viewer = Some("user".into()));
+        for _ in 0..desktop_runtime::QUEUE_CAPACITY {
+            sidebar.update(cx, |sidebar, cx| sidebar.activate(cx));
+            cx.run_until_parked();
+            sidebar.update(cx, |sidebar, _| sidebar.suspend());
+        }
+        sidebar.update(cx, |sidebar, cx| sidebar.activate(cx));
+        cx.run_until_parked();
+        assert_eq!(runtime.metrics().queued, 2);
+        release();
+        wait_until(cx.executor(), "the last visit", || shows(cx, "Visited"));
+
+        sidebar.update(cx, |sidebar, _| {
+            sidebar.suspend();
+            sidebar.labels.clear();
+        });
+        run_queued(cx.executor(), &runtime);
+        let release = block("Recovered", true);
+        sidebar.update(cx, |sidebar, cx| sidebar.activate(cx));
+        cx.run_until_parked();
+        assert!(sidebar.read_with(cx, |sidebar, _| sidebar.message.contains("queue is full")));
+        release();
+        wait_until(cx.executor(), "the refused calendars", || {
+            shows(cx, "Recovered")
+        });
+
+        let release = block("Freed at once", true);
+        sidebar.update(cx, |sidebar, cx| {
+            sidebar.labels.clear();
+            sidebar.activate(cx);
+        });
+        release();
+        wait_until(cx.executor(), "the refused labels", || {
+            shows(cx, "Freed at once")
+        });
+
+        let release = block("Closed", true);
+        sidebar.update(cx, |sidebar, cx| {
+            sidebar.labels.clear();
+            sidebar.activate(cx);
+        });
+        cx.run_until_parked();
+        sidebar.update(cx, |sidebar, _| sidebar.suspend());
+        release();
+        assert_eq!(run_queued(cx.executor(), &runtime), 0);
+        sidebar.read_with(cx, |sidebar, _| {
+            assert_eq!(&*sidebar.calendars[0].name, "Freed at once");
+            assert!(sidebar.labels.is_empty());
+        });
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_request_made_before_an_older_result_is_seen_reads_again(cx: &mut gpui::TestAppContext) {
+        use crate::test_support::{block_queue, run_queued};
+
+        let (_directory, runtime) = super::super::calendar::tests::library(cx);
+        let label = store_label(&runtime, "user", "google:work", clean_label("Work"));
+        futures::executor::block_on(label.unwrap().receive()).unwrap();
+        let run = |sql: &str| block_queue(&runtime, sql.into(), false)();
+        run("INSERT INTO calendars(id,name,provider) VALUES ('c','Work','google')");
+        let mut watches = std::iter::from_fn(|| {
+            let reply = runtime.watch_query("SELECT 1".into(), vec![]).unwrap();
+            futures::executor::block_on(reply.receive()).ok()
+        })
+        .collect::<Vec<_>>();
+        let sync = cx.new(|_| CalendarSync::new());
+        let sidebar = cx.new(|cx| CalendarSidebar::new(runtime.clone(), sync, cx));
+        sidebar.update(cx, |sidebar, _| sidebar.viewer = Some("user".into()));
+        run("ALTER TABLE app_settings RENAME TO held");
+        sidebar.update(cx, |sidebar, cx| sidebar.activate(cx));
+        cx.run_until_parked();
+        run("ALTER TABLE held RENAME TO app_settings");
+        futures::executor::block_on(watches.pop().unwrap().unsubscribe()).unwrap();
+        sidebar.update(cx, |sidebar, cx| {
+            sidebar.suspend();
+            sidebar.activate(cx);
+        });
+        assert_eq!(run_queued(cx.executor(), &runtime), 2);
+        sidebar.read_with(cx, |sidebar, _| {
+            assert_eq!(sidebar.message, "");
+            assert_eq!(&*sidebar.calendars[0].name, "Work");
+            assert_eq!(sidebar.labels.len(), 1);
+        });
+        for (text, reopen) in [("Home", true), ("Team", false)] {
+            sidebar.update(cx, |sidebar, cx| sidebar.load_labels(cx));
+            cx.run_until_parked();
+            let label = store_label(&runtime, "user", "google:work", clean_label(text));
+            futures::executor::block_on(label.unwrap().receive()).unwrap();
+            sidebar.update(cx, |sidebar, cx| {
+                if reopen {
+                    sidebar.suspend();
+                    sidebar.activate(cx);
+                } else {
+                    sidebar.set_viewer(None, cx);
+                    sidebar.set_viewer(Some("user".into()), cx);
+                }
+            });
+            run_queued(cx.executor(), &runtime);
+            sidebar.read_with(cx, |sidebar, _| {
+                assert_eq!(sidebar.labels.values().next().unwrap(), text);
+            });
+        }
+        drop(watches);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn changing_accounts_behind_a_full_queue_sends_one_label_read_for_the_last(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::test_support::{block_queue, run_queued};
+
+        let (_directory, runtime) = super::super::calendar::tests::library(cx);
+        for viewer in ["a", "b"] {
+            let label = store_label(&runtime, viewer, "google:work", clean_label(viewer));
+            futures::executor::block_on(label.unwrap().receive()).unwrap();
+        }
+        let sync = cx.new(|_| CalendarSync::new());
+        let sidebar = cx.new(|cx| CalendarSidebar::new(runtime.clone(), sync, cx));
+        let change = |cx: &mut gpui::TestAppContext, viewer: Option<&str>| {
+            sidebar.update(cx, |sidebar, cx| {
+                sidebar.set_viewer(viewer.map(Arc::from), cx)
+            });
+            cx.run_until_parked();
+        };
+        let label = |cx: &gpui::TestAppContext| {
+            sidebar.read_with(cx, |sidebar, _| {
+                sidebar.labels.values().next().map(ToString::to_string)
+            })
+        };
+        sidebar.update(cx, |sidebar, cx| sidebar.activate(cx));
+        for (viewers, reads) in [
+            (&[Some("a"), None][..], 0),
+            (&[Some("a"), Some("b")], 1),
+            (&[Some("a"), Some("b"), Some("a")], 1),
+            (&[Some("a"), None, Some("a")], 1),
+        ] {
+            change(cx, None);
+            run_queued(cx.executor(), &runtime);
+            let release = block_queue(&runtime, "SELECT 1".into(), true);
+            for viewer in viewers {
+                change(cx, *viewer);
+            }
+            release();
+            assert_eq!(run_queued(cx.executor(), &runtime), reads, "{viewers:?}");
+            assert_eq!(label(cx).as_deref(), *viewers.last().unwrap());
+        }
+
+        for (reopen, reads) in [(true, 2), (false, 0)] {
+            change(cx, None);
+            run_queued(cx.executor(), &runtime);
+            let release = block_queue(&runtime, "SELECT 1".into(), true);
+            change(cx, Some("a"));
+            change(cx, Some("b"));
+            sidebar.update(cx, |sidebar, _| sidebar.suspend());
+            cx.run_until_parked();
+            if reopen {
+                sidebar.update(cx, |sidebar, cx| sidebar.activate(cx));
+                cx.run_until_parked();
+            }
+            release();
+            assert_eq!(run_queued(cx.executor(), &runtime), reads, "{reopen}");
+            assert_eq!(label(cx).as_deref(), reopen.then_some("b"));
+        }
+        sidebar.update(cx, |sidebar, cx| sidebar.activate(cx));
+        run_queued(cx.executor(), &runtime);
+        assert_eq!(label(cx).as_deref(), Some("b"));
+
+        change(cx, None);
+        let release = block_queue(&runtime, "SELECT 1".into(), false);
+        for viewer in ["a", "b", "a", "b"] {
+            change(cx, Some(viewer));
+        }
+        assert_eq!(runtime.metrics().queued, 1);
+        release();
+        assert_eq!(run_queued(cx.executor(), &runtime), 1);
+        assert_eq!(label(cx).as_deref(), Some("b"));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
     #[gpui::test]
