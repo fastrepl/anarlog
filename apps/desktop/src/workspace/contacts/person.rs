@@ -177,6 +177,7 @@ impl PersonPage {
             .emails
             .iter()
             .map(|row| &row.committed)
+            .filter(|email| !email.is_empty())
             .eq(human.additional_emails.iter())
         {
             return;
@@ -192,6 +193,8 @@ impl PersonPage {
                 },
             )
             .collect();
+        self.emails
+            .extend(previous.into_iter().filter(|row| row.committed.is_empty()));
     }
 }
 
@@ -285,6 +288,10 @@ impl Contacts {
             .trim()
             .to_owned();
         if page.emails[index].committed == email {
+            if email.is_empty() {
+                page.emails.remove(index);
+                cx.notify();
+            }
             return;
         }
         let previous = if email.is_empty() {
@@ -340,6 +347,20 @@ impl Contacts {
             if let Ok(emails) = edit_additional_emails(&human.email, emails, previous, email) {
                 human.additional_emails = emails.into_iter().map(Into::into).collect();
             }
+        }
+    }
+
+    pub(super) fn keep_refused_email(&mut self, id: &str, previous: &[String], email: &str) {
+        let Some(page) = self.person_page().filter(|page| page.id == id) else {
+            return;
+        };
+        if let Some(row) = page
+            .emails
+            .iter_mut()
+            .find(|row| row.previous == previous && row.committed == email)
+        {
+            row.committed = SharedString::default();
+            row.previous.clear();
         }
     }
 

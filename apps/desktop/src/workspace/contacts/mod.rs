@@ -9,7 +9,7 @@ mod person;
 
 use std::{sync::Arc, time::Duration};
 
-use desktop_runtime::{CancellationToken, QueryWatch, RuntimeHandle, SessionId};
+use desktop_runtime::{CancellationToken, QueryWatch, RuntimeHandle, ServiceError, SessionId};
 use futures::{
     FutureExt,
     future::{Either, pending, select},
@@ -335,8 +335,12 @@ impl Contacts {
             if let Some((id, previous, email)) = email {
                 let _ = this.update(cx, |this, cx| {
                     this.saving_emails -= 1;
-                    if result.is_ok() {
-                        this.show_saved_email(&id, &previous, &email);
+                    match &result {
+                        Ok(()) => this.show_saved_email(&id, &previous, &email),
+                        Err(ServiceError::Conflict) => {
+                            this.keep_refused_email(&id, &previous, &email);
+                        }
+                        Err(_) => {}
                     }
                     cx.notify();
                 });
