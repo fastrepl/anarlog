@@ -4,12 +4,12 @@ use gpui::{
     App, Context, Entity, FocusHandle, Focusable, Hsla, KeyDownEvent, MouseButton, Subscription,
     WeakEntity, Window, div, prelude::*, px, rgb, rgba, svg,
 };
-use unicode_segmentation::GraphemeCursor;
+use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
 use super::{
     EditorPane,
     document::{Document, NodeRef, inline_text},
-    model::{Mapping, Selection},
+    model::Selection,
     transcript::TranscriptView,
 };
 use crate::ui::a11y::Accessible;
@@ -185,6 +185,8 @@ const MAX_COMPARED_BLOCKS: usize = 40_000;
 
 const MAX_ALIGNED_BLOCKS: usize = 4_000_000;
 
+const MAX_COMPARED_WORDS: usize = 1_000;
+
 fn kept_blocks<'a>(old: &'a [String], new: &'a [String]) -> Vec<(usize, usize)> {
     let mut ids = HashMap::new();
     let mut identify = |texts: &'a [String]| -> Vec<usize> {
@@ -231,7 +233,7 @@ fn common_ends<T: PartialEq>(old: &[T], new: &[T]) -> (usize, usize) {
     (prefix, suffix)
 }
 
-fn text_change(old: &str, new: &str) -> Mapping {
+fn text_changes(old: &str, new: &str) -> Vec<(Range<usize>, Range<usize>)> {
     let splits = |text: &str, at: usize| {
         text.is_char_boundary(at)
             && GraphemeCursor::new(at, text.len(), true)
@@ -249,10 +251,59 @@ fn text_change(old: &str, new: &str) -> Mapping {
         .find(|at| splits(old, old.len() - at) && splits(new, new.len() - at))
         .unwrap_or(0);
     let start = units(&old[..prefix]);
-    Mapping {
-        old: start..start + units(&old[prefix..old.len() - suffix]),
-        inserted: units(&new[prefix..new.len() - suffix]),
+    let (old, new) = (
+        &old[prefix..old.len() - suffix],
+        &new[prefix..new.len() - suffix],
+    );
+    let words = |text| -> Vec<&str> {
+        UnicodeSegmentation::split_word_bounds(text)
+            .take(MAX_COMPARED_WORDS + 1)
+            .collect()
+    };
+    let (old_words, new_words) = (words(old), words(new));
+    let kept = if old_words.len().max(new_words.len()) > MAX_COMPARED_WORDS {
+        Vec::new()
+    } else {
+        anlg_tiptap::merge::longest_common_subsequence(&old_words, &new_words)
+    };
+    let starts = |words: &[&str]| -> Vec<usize> {
+        words
+            .iter()
+            .scan(start, |at, word| {
+                *at += units(word);
+                Some(*at - units(word))
+            })
+            .collect()
+    };
+    let (old_starts, new_starts) = (starts(&old_words), starts(&new_words));
+    let (mut old_at, mut new_at) = (start, start);
+    let mut changes = Vec::with_capacity(kept.len() + 1);
+    for (old_word, new_word) in kept {
+        let (old_start, new_start) = (old_starts[old_word], new_starts[new_word]);
+        changes.push((old_at..old_start, new_at..new_start));
+        let kept = units(old_words[old_word]);
+        (old_at, new_at) = (old_start + kept, new_start + kept);
     }
+    changes.push((old_at..start + units(old), new_at..start + units(new)));
+    changes
+}
+
+fn carry_offset(old: &str, new: &str, offset: usize, after: Option<bool>) -> usize {
+    let (mut old_at, mut new_at) = (0, 0);
+    for (old, new) in text_changes(old, new) {
+        if offset < old.start {
+            break;
+        }
+        if offset <= old.end {
+            return if after.unwrap_or(offset > old.start) {
+                new.end
+            } else {
+                new.start
+            };
+        }
+        (old_at, new_at) = (old.end, new.end);
+    }
+    new_at + offset - old_at
 }
 
 pub fn carry_selection(
@@ -295,9 +346,7 @@ pub fn carry_selection(
         });
         match closest {
             Some(block) => {
-                let change = text_change(text, &new[block]);
-                let after = after.unwrap_or(offset > change.old.start);
-                Some(new_ranges[block].start + change.map(offset, after))
+                Some(new_ranges[block].start + carry_offset(text, &new[block], offset, after))
             }
             None => {
                 let next = new_ranges.get(removed_at).map(|range| range.start);
@@ -1036,6 +1085,14 @@ mod tests {
         assert_eq!(
             carried(&["the [quick] fox"], &["the slow fox"]),
             ["the slow| fox"]
+        );
+        assert_eq!(
+            carried(&["foo |bar baz"], &["FOO! bar BAZ"]),
+            ["FOO! |bar BAZ"]
+        );
+        assert_eq!(
+            carried(&["foo [bar] baz"], &["FOO! bar BAZ"]),
+            ["FOO! [bar] BAZ"]
         );
         assert_eq!(carried(&["A", "B|", "C"], &["A", "C"]), ["A|", "C"]);
         assert_eq!(carried(&["B|", "C"], &["C"]), ["|C"]);
