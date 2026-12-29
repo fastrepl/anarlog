@@ -3071,6 +3071,11 @@ impl EditorPane {
         cx.notify();
     }
 
+    fn press_retry_save(&mut self, cx: &mut Context<Self>) {
+        self.announce_retry = true;
+        self.retry_save(cx);
+    }
+
     pub(super) fn record_share_source_edit(&self, cx: &mut Context<Self>) {
         if self.tracks_share_revisions {
             EditorRevisions::record_summary_edit(&self.init.session_id, cx);
@@ -7496,17 +7501,11 @@ impl Render for EditorPane {
                     div()
                         .id("retry-editor-save")
                         .a11y_button("Unsaved · Retry save")
+                        .a11y_run_when_uncovered(cx, |this, _, cx| this.press_retry_save(cx))
                         .text_sm()
                         .px_2()
                         .cursor_pointer()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.announce_retry = true;
-                            this.retry_save(cx)
-                        }))
-                        .a11y_run_when_uncovered(cx, |this, _, cx| {
-                            this.announce_retry = true;
-                            this.retry_save(cx)
-                        })
+                        .on_click(cx.listener(|this, _, _, cx| this.press_retry_save(cx)))
                         .child("Unsaved · Retry save"),
                     self.full_width,
                 ))
@@ -7516,11 +7515,11 @@ impl Render for EditorPane {
                     div()
                         .id("merge-editor-remote")
                         .a11y_button("Merge nonoverlapping remote changes")
+                        .a11y_run_when_uncovered(cx, |this, _, cx| this.merge_external(cx))
                         .text_sm()
                         .px_2()
                         .cursor_pointer()
                         .on_click(cx.listener(|this, _, _, cx| this.merge_external(cx)))
-                        .a11y_run_when_uncovered(cx, |this, _, cx| this.merge_external(cx))
                         .child("Merge nonoverlapping remote changes"),
                     self.full_width,
                 ))
