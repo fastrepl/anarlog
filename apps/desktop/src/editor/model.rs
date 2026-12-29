@@ -3078,6 +3078,17 @@ impl EditorModel {
         Ok(())
     }
 
+    pub fn task_at_caret(&self) -> Option<usize> {
+        let [anchor, head] = [self.selection.anchor, self.selection.head]
+            .map(|position| self.normalize_endpoint(position, false));
+        let resolved = self.document.resolve(head).ok()?;
+        let (_, parent) = resolved.path.split_last()?;
+        (resolved.node.kind() == "paragraph"
+            && self.document.node(parent)?.kind() == "taskItem"
+            && self.document.resolve(anchor).ok()?.path == resolved.path)
+            .then_some(head)
+    }
+
     pub fn toggle_task(&mut self, position: usize) -> EditResult<()> {
         let resolved = self.document.resolve(position)?;
         for depth in (1..resolved.path.len()).rev() {
@@ -3086,16 +3097,14 @@ impl EditorModel {
                 && node.kind() == "taskItem"
             {
                 let checked = node.task_done();
-                return self.update_node_attrs(
-                    path,
-                    Map::from_iter([
-                        ("checked".into(), json!(!checked)),
-                        (
-                            "status".into(),
-                            json!(if checked { "todo" } else { "done" }),
-                        ),
-                    ]),
-                );
+                let attrs = Map::from_iter([
+                    ("checked".into(), json!(!checked)),
+                    (
+                        "status".into(),
+                        json!(if checked { "todo" } else { "done" }),
+                    ),
+                ]);
+                return self.transaction(|model| model.update_node_attrs(path, attrs));
             }
         }
         Err("Selection is not in a task".into())
