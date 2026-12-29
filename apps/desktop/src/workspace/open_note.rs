@@ -3561,7 +3561,8 @@ impl NoteView {
             return Some((state, false));
         }
         let document = document?;
-        let typing_title = self.title.focus_handle(cx).is_focused(window);
+        let title = self.title.focus_handle(cx);
+        let typing_title = title.is_focused(window) && title.is_rendered(window);
         let editor = match self.summary_editors.get(&document.id) {
             Some(summary)
                 if summary.editor.read(cx).is_dirty()
@@ -8592,6 +8593,55 @@ mod tests {
         });
         note.update(cx, |note, cx| note.restore_title(cx));
         settle(cx, |cx| first_line(cx).as_deref() == Some("Theirs"));
+    }
+
+    #[gpui::test]
+    fn pressing_restore_on_summary_reopens_the_summary_under_the_saved_title(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Old", &["summary"]);
+        let (note, runtime) = (fixture.note.clone(), fixture.runtime.clone());
+        cx.update(|window, _| window.activate_window());
+        execute(
+            &runtime,
+            "CREATE TRIGGER refuse_title BEFORE UPDATE OF title ON sessions BEGIN SELECT RAISE(ABORT, 'synthetic'); END",
+            vec![],
+        );
+        let shown = |title: &str, cx: &mut gpui::VisualTestContext| {
+            note.read_with(cx, |note, cx| {
+                note.summary_editors.values().any(|summary| {
+                    let body = summary.editor.read(cx).document_body();
+                    body.and_then(|body| first_line_title(&body)).as_deref() == Some(title)
+                })
+            })
+        };
+        note.update(cx, |note, cx| {
+            note.edit_title_draft("Mine".into(), cx);
+            note.leave_title(cx);
+        });
+        settle(cx, |cx| {
+            shown("Mine", cx) && note.read_with(cx, |note, _| note.rename_state.is_failed())
+        });
+        execute(&runtime, "DROP TRIGGER refuse_title", vec![]);
+        note.update_in(cx, |note, window, cx| {
+            note.title_actions[1].focus(window, cx)
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.simulate_keystrokes("enter");
+        cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse("enter").unwrap(),
+        });
+        settle(cx, |cx| {
+            note.read_with(cx, |note, cx| {
+                !note.is_busy() && note.title.read(cx).buffer.text == "Old"
+            })
+        });
+        settle(cx, |cx| shown("Old", cx));
+        cx.simulate_input("New ");
+        settle(cx, |_| {
+            first_line_title(&stored_body(&runtime, "summary")).as_deref() == Some("New Old")
+        });
+        futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
     #[gpui::test]
