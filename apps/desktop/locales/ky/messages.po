@@ -9806,6 +9806,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Сиз жазган текст азырынча сактала элек. Anarlog колдонмосун жабардан мурун аны көчүрүп алыңыз."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Эч нерсе өзгөртүлгөн жок, анткени ичине салынган деңгээлдер өтө көп болуп калмак. Деңгээлдерди азайтып, кайра аракет кылыңыз."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "Сиз жазган текст азырынча сактала элек. Anarlog колдонмосун жабардан мурун аны көчүрүп, башка жерге чаптаңыз."
 
@@ -11381,6 +11385,14 @@ msgstr "Реалдуу убакыттагы журналдын жазуусу ө
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Кадалган өтмөктөр 64 КиБ чегинен ашат."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Кадалган өтмөктөрүңүздү жүктөө мүмкүн болбоду. Сакталган тизмени окуу мүмкүн эмес, ошондуктан ал өзгөртүлгөн жок."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Кадалган өтмөктөрүңүздү жүктөө мүмкүн болбоду. Кайра аракет кылуу үчүн Anarlog колдонмосун кайра иштетиңиз."
 
 #: src/application.rs
 #: src/workspace/pins.rs

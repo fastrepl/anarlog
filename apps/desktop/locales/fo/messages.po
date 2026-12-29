@@ -7595,6 +7595,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Tað, tú hevur skrivað, er ikki goymt enn. Avrita tað, áðrenn tú letur Anarlog aftur."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Einki varð broytt, tí at ov nógv stig høvdu verið. Nýt færri stig, og royn aftur."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "Tað, tú hevur skrivað, er ikki goymt enn. Avrita tað og set tað inn aðrastaðni, áðrenn tú letur Anarlog aftur."
 
@@ -9511,6 +9515,14 @@ msgstr "Føstu skiljibløðini verða framvegis goymd; royn at gevast aftur, tá
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Føstu skiljibløðini eru størri enn markið á 64 KiB."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Tað bar ikki til at heinta føstu skiljibløðini hjá tær. Goymdi listin kann ikki lesast og er tí óbroyttur."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Tað bar ikki til at heinta føstu skiljibløðini hjá tær. Byrja Anarlog av nýggjum fyri at royna aftur."
 
 #. Reason shown after the translated "Unsupported:" prefix in the window status line when saved pinned tabs are too large to load. "Stored data retained" means the saved pins were left untouched.
 #: src/application.rs

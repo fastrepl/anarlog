@@ -7679,6 +7679,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Lo que escribiste aún no se ha guardado. Cópialo antes de cerrar Anarlog."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "No se cambió nada porque habría demasiados niveles anidados. Usa menos niveles e inténtalo de nuevo."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "Lo que escribiste aún no se ha guardado. Cópialo y pégalo en otro lugar antes de cerrar Anarlog."
 
@@ -10900,6 +10904,14 @@ msgstr "Pega el código de autorización para continuar."
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Las pestañas fijadas superan el límite de 64 KiB."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "No se pudieron cargar tus pestañas fijadas. La lista guardada no se puede leer, así que se ha dejado sin cambios."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "No se pudieron cargar tus pestañas fijadas. Reinicia Anarlog para intentarlo de nuevo."
 
 #: src/application.rs
 #: src/workspace/pins.rs

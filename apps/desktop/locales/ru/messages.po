@@ -6940,6 +6940,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Введённый текст ещё не сохранён. Скопируйте его, прежде чем закрыть Anarlog."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Ничего не изменено, потому что вложенность была бы слишком глубокой. Уменьшите число уровней и повторите попытку."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "Введённый текст ещё не сохранён. Скопируйте его и вставьте в другое место, прежде чем закрыть Anarlog."
 
@@ -9987,6 +9991,14 @@ msgstr "Чтобы продолжить, вставьте код авториз�
 #: src/workspace/pins.rs:51
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Закреплённые вкладки превышают лимит 64 KiB."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Не удалось загрузить закреплённые вкладки. Сохранённый список невозможно прочитать, поэтому он оставлен без изменений."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Не удалось загрузить закреплённые вкладки. Чтобы повторить попытку, перезапустите Anarlog."
 
 #: src/workspace/pins.rs:25
 msgid "Pinned tabs exceed the read limit; stored data retained."

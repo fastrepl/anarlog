@@ -9798,6 +9798,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Сіз терген мәтін әлі сақталған жоқ. Anarlog қолданбасын жаппас бұрын оны көшіріп алыңыз."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Ештеңе өзгертілмеді, себебі кірістіру деңгейлері тым көп болар еді. Деңгейлерді азайтып, қайталап көріңіз."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "Сіз терген мәтін әлі сақталған жоқ. Anarlog қолданбасын жаппас бұрын оны көшіріп, басқа жерге қойыңыз."
 
@@ -11373,6 +11377,14 @@ msgstr "Нақты уақыттағы журнал жазбасы тым үлк�
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Бекітілген қойындылар 64 КиБ шегінен асады."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Бекітілген қойындыларыңызды жүктеу мүмкін болмады. Сақталған тізімді оқу мүмкін емес, сондықтан ол өзгеріссіз қалдырылды."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Бекітілген қойындыларыңызды жүктеу мүмкін болмады. Қайталап көру үшін Anarlog қолданбасын қайта іске қосыңыз."
 
 #: src/application.rs
 #: src/workspace/pins.rs

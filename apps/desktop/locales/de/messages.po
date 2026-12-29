@@ -9285,6 +9285,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Ihre Eingabe ist noch nicht gespeichert. Kopieren Sie sie, bevor Sie Anarlog schließen."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Es wurde nichts geändert, weil die Verschachtelung zu tief wäre. Verwenden Sie weniger Ebenen und versuchen Sie es erneut."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "Ihre Eingabe ist noch nicht gespeichert. Kopieren Sie sie und fügen Sie sie woanders ein, bevor Sie Anarlog schließen."
 
@@ -10662,6 +10666,14 @@ msgstr "Ungültiger oder nicht unterstützter Deep Link"
 #: src/application.rs
 msgid "Invalid deep link"
 msgstr "Ungültiger Deep Link"
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Ihre angehefteten Tabs konnten nicht geladen werden. Die gespeicherte Liste ist nicht lesbar und wurde daher nicht verändert."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Ihre angehefteten Tabs konnten nicht geladen werden. Starten Sie Anarlog neu, um es erneut zu versuchen."
 
 #: src/application.rs
 #: src/workspace/pins.rs

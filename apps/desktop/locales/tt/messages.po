@@ -7621,6 +7621,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Сез язган текст әлегә сакланмаган. Anarlog кушымтасын япканчы аны күчереп алыгыз."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Бернәрсә дә үзгәртелмәде, чөнки эчке дәрәҗәләр артык күп булыр иде. Дәрәҗәләр санын киметегез, аннары кабатлап карагыз."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "Сез язган текст әлегә сакланмаган. Anarlog кушымтасын япканчы аны күчереп, башка урынга куегыз."
 
@@ -11436,6 +11440,14 @@ msgstr "Дөрес булмаган сылтама"
 #: src/workspace/pins.rs src/application.rs
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Беркетелгән таблар 64 КиБ чигеннән арта."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Беркетелгән табларыгызны йөкләп булмады. Сакланган исемлекне укып булмый, шуңа күрә ул үзгәртелмәде."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Беркетелгән табларыгызны йөкләп булмады. Кабатлап карау өчен Anarlog кушымтасын яңадан җибәрегез."
 
 #. Reason shown after the translated "Unsupported:" prefix in the window status line when saved pinned tabs are too large to load. "Stored data retained" means the saved pins were left untouched.
 #: src/workspace/pins.rs src/application.rs

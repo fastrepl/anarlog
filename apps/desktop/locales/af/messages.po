@@ -9808,6 +9808,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Wat jy getik het, is nog nie gestoor nie. Kopieer dit voordat jy Anarlog toemaak."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Niks is verander nie, want dit sou te diep genes wees. Gebruik minder vlakke en probeer dan weer."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "Wat jy getik het, is nog nie gestoor nie. Kopieer dit en plak dit iewers anders voordat jy Anarlog toemaak."
 
@@ -11373,6 +11377,14 @@ msgstr "'n Inskrywing in die regstreekse opnamejoernaal is te groot."
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Vasgespelde oortjies oorskry die limiet van 64 KiB."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Kon nie jou vasgespelde oortjies laai nie. Die gestoorde lys kan nie gelees word nie en is onveranderd gelaat."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Kon nie jou vasgespelde oortjies laai nie. Herbegin Anarlog om weer te probeer."
 
 #: src/application.rs
 #: src/workspace/pins.rs

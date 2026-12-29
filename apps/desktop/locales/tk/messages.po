@@ -7629,6 +7629,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Ýazan zadyňyz entek ýatda saklanmady. Anarlogy ýapmazdan öň ony göçürip alyň."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Hiç zat üýtgedilmedi, sebäbi içki derejeler aşa köp bolardy. Derejeleri azaldyň, soňra gaýtadan synanyşyň."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "Ýazan zadyňyz entek ýatda saklanmady. Anarlogy ýapmazdan öň ony göçürip alyň we başga ýere goýuň."
 
@@ -11444,6 +11448,14 @@ msgstr "Nädogry salgy"
 #: src/workspace/pins.rs src/application.rs
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Berkidilen goýmalar 64 KiB çäginden geçýär."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Berkidilen goýmalaryňyzy ýükläp bolmady. Ýatda saklanan sanawy okap bolmaýar, şonuň üçin ol üýtgedilmedi."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Berkidilen goýmalaryňyzy ýükläp bolmady. Gaýtadan synanyşmak üçin Anarlogy täzeden işe giriziň."
 
 #. Reason shown after the translated "Unsupported:" prefix in the window status line when saved pinned tabs are too large to load. "Stored data retained" means the saved pins were left untouched.
 #: src/workspace/pins.rs src/application.rs
