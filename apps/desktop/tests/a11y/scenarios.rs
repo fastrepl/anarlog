@@ -11448,6 +11448,39 @@ fn the_display_language_can_be_chosen_with_the_keyboard_alone() {
 }
 
 #[test]
+fn the_open_language_list_stays_joined_to_its_selector() {
+    let app = Harness::start();
+    pin_language(&app, "en");
+    app.open(Route::Settings("app".into()));
+    for height in [800., 560.] {
+        resize(&app, 1000., height);
+        let selector = || {
+            app.tree()
+                .find(Role::Group, "Language")
+                .items(Role::ComboBox)[0]
+                .id
+        };
+        app.focus(selector());
+        app.key_press("enter");
+        let tree = app.tree();
+        let list = tree.root().items(Role::ListBox)[0].raw().bounds().unwrap();
+        let control = tree.find(Role::Group, "Language").items(Role::ComboBox)[0]
+            .raw()
+            .bounds()
+            .unwrap();
+        assert_eq!((list.x0, list.x1), (control.x0, control.x1));
+        assert!(list.y0 >= 0. && list.y1 <= f64::from(height), "{list:?}");
+        assert!(
+            list.y0 == control.y0 || list.y1 == control.y1,
+            "{list:?} leaves {control:?}"
+        );
+        app.click(center(control));
+        assert!(app.tree().root().items(Role::ListBox).is_empty());
+        assert_eq!(app.tree().focus, selector());
+    }
+}
+
+#[test]
 fn the_language_selector_keeps_focus_when_the_language_changes() {
     use desktop_gpui::{i18n, product::settings};
 
