@@ -421,6 +421,13 @@ mod tests {
                 "<a_b@x.invalid>",
                 vec![("mailto:a_b@x.invalid", "a_b@x.invalid")],
             ),
+            (
+                "[a <https://x.invalid/1> b https://x.invalid/2](https://y.invalid)",
+                vec![(
+                    "https://y.invalid",
+                    "a https://x.invalid/1 b https://x.invalid/2",
+                )],
+            ),
             ("[a]()", vec![]),
             (&format!("[a]({too_long})"), vec![]),
         ] {

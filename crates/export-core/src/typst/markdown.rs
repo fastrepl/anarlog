@@ -36,7 +36,7 @@ pub fn markdown_to_typst(md: &str) -> String {
     let mut table_column: usize = 0;
     let mut in_table_header = false;
     let mut in_code_block = false;
-    let mut in_link = false;
+    let mut link_depth = 0;
     let mut code_block_close = String::from("\", block: true)");
 
     for event in parser {
@@ -63,17 +63,21 @@ pub fn markdown_to_typst(md: &str) -> String {
                 dest_url,
                 ..
             }) => {
-                in_link = true;
-                let scheme = if link_type == LinkType::Email {
-                    "mailto:"
-                } else {
-                    ""
-                };
-                result.push_str(&open_typst_link(&format!("{scheme}{dest_url}")));
+                if link_depth == 0 {
+                    let scheme = if link_type == LinkType::Email {
+                        "mailto:"
+                    } else {
+                        ""
+                    };
+                    result.push_str(&open_typst_link(&format!("{scheme}{dest_url}")));
+                }
+                link_depth += 1;
             }
             Event::End(TagEnd::Link) => {
-                in_link = false;
-                result.push(']');
+                link_depth -= 1;
+                if link_depth == 0 {
+                    result.push(']');
+                }
             }
             Event::Start(Tag::List(start_num)) => {
                 list_stack.push(start_num);
@@ -188,7 +192,7 @@ pub fn markdown_to_typst(md: &str) -> String {
             Event::Text(text) => {
                 if in_code_block {
                     result.push_str(&escape_typst_literal(&text));
-                } else if in_link {
+                } else if link_depth > 0 {
                     result.push_str(&escape_typst_text(&text));
                 } else {
                     result.push_str(&escape_typst_string(&text));
