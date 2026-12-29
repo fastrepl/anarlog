@@ -431,6 +431,10 @@ mod tests {
                 &format!("- a\n  - b\n    - {}", "7c".repeat(41)),
                 &format!("•a - b - {}", "7c".repeat(41)),
             ),
+            (
+                &format!("- a\n  - `https://x.invalid/{}`", "a".repeat(84)),
+                &format!("•a - https://x.invalid/{}", "a".repeat(84)),
+            ),
         ] {
             assert_eq!(render(markdown_to_typst(markdown)).0, visible);
         }

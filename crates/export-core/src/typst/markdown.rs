@@ -29,6 +29,18 @@ fn alignment_to_typst(alignment: Alignment) -> &'static str {
     }
 }
 
+fn url_can_break(previous: char, next: char) -> bool {
+    if matches!(previous, '(' | '[') {
+        false
+    } else if next.is_ascii_alphabetic() {
+        !previous.is_ascii_alphabetic()
+    } else if next.is_ascii_digit() {
+        !previous.is_ascii_digit()
+    } else {
+        !previous.is_ascii_alphanumeric()
+    }
+}
+
 fn lists_that_fit_when_nested(md: &str, options: Options) -> Vec<bool> {
     let lines = md.lines().count() as u64;
     let mut fits = Vec::new();
@@ -67,15 +79,16 @@ fn lists_that_fit_when_nested(md: &str, options: Options) -> Vec<bool> {
             Event::TaskListMarker(_) => unbroken = 2.0 * FONT_SIZE,
             Event::Text(text) | Event::Code(text) if open_lists > 0 => {
                 unbroken += FONT_SIZE;
-                let mut rest = &*text;
-                while let Some(ch) = rest.chars().next() {
-                    if rest.starts_with("http://") || rest.starts_with("https://") {
-                        rest = &rest[link_prefix(rest).0.len()..];
-                        unbroken = FONT_SIZE;
-                        previous = '/';
-                        continue;
+                let mut url_end = 0;
+                for (at, ch) in text.char_indices() {
+                    if at >= url_end
+                        && let Some(url) = text[at..]
+                            .strip_prefix("http://")
+                            .or_else(|| text[at..].strip_prefix("https://"))
+                        && url.starts_with(|first: char| first.is_ascii_alphabetic())
+                    {
+                        url_end = at + link_prefix(&text[at..]).0.len();
                     }
-                    rest = &rest[ch.len_utf8()..];
                     let width = font_size
                         * match ch {
                             ' ' | '\t' | '\n' => 0.0,
@@ -86,7 +99,8 @@ fn lists_that_fit_when_nested(md: &str, options: Options) -> Vec<bool> {
                         };
                     let can_break = matches!(ch, ' ' | '\t' | '\n')
                         || matches!(ch, '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7a3}')
-                            && !previous.is_ascii_punctuation();
+                            && previous.is_alphanumeric()
+                        || at < url_end && url_can_break(previous, ch);
                     unbroken = if can_break { width } else { unbroken + width };
                     widest = widest.max(unbroken);
                     previous = ch;
