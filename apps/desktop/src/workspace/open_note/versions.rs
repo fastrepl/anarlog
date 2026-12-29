@@ -1563,7 +1563,8 @@ async fn retain_open(
     .map_err(failure)?;
     listed.retain(|conflict| {
         rows.iter().any(|(id, field, value)| {
-            conflict.is_version(id, field == "title", &stored_value(value))
+            conflict.id.as_ref() == id
+                && conflict.is_version(id, field == "title", &stored_value(value))
         })
     });
     Ok(())
