@@ -5696,7 +5696,7 @@ fn a_press_on_retry_or_merge_under_the_format_bar_saves_the_note_and_leaves_the_
                 &app,
                 "UPDATE session_documents
                  SET body = json_set(body, '$.content[29].content[0].text', 'Theirs'),
-                     updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+1 second')
+                     updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
                  WHERE id = 'hiring-summary';",
             );
             app.until("the other version", |tree| {
@@ -5799,7 +5799,7 @@ fn a_click_on_merge_in_a_scrolled_note_keeps_the_selection_for_the_next_typing()
         &app,
         "UPDATE session_documents
          SET body = json_set(body, '$.content[39].content[0].text', 'Theirs'),
-             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+1 second')
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
          WHERE id = 'hiring-summary';",
     );
     app.until("the other version", |tree| {
