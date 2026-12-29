@@ -4753,7 +4753,9 @@ mod tests {
         assert_eq!(warnings(cx), std::slice::from_ref(&full));
         release.send(()).unwrap();
         futures::executor::block_on(blocker.receive()).unwrap();
-        drop(queued);
+        for reply in queued {
+            futures::executor::block_on(reply.receive()).unwrap();
+        }
 
         sql(&runtime, "DROP TRIGGER refuse");
         save(&rows[1], "Two saved", cx);
