@@ -7151,6 +7151,14 @@ msgstr "Закріплені вкладки ще зберігаються; по�
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Закріплені вкладки перевищують обмеження 64 КіБ."
 
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Не вдалося завантажити закріплені вкладки. Збережений список неможливо прочитати, тому його залишено без змін."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Не вдалося завантажити закріплені вкладки. Щоб спробувати ще раз, перезапустіть Anarlog."
+
 #: src/application.rs
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the read limit; stored data retained."

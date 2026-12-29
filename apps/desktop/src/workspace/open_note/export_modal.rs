@@ -1198,7 +1198,7 @@ mod tests {
         })
         .unwrap();
         futures::executor::block_on(ready.receive()).unwrap();
-        cx.update(|cx| crate::i18n::set_locale("en", cx));
+        cx.update(|cx| cx.set_global(crate::i18n::LocaleState::new("en")));
         let modal_runtime = runtime.clone();
         let (_, cx) = cx.add_window_view(|window, cx| {
             ExportModal::new_inner(
@@ -1213,7 +1213,7 @@ mod tests {
             )
         });
         for (locale, rows) in [("en", 1), ("ru", 2)] {
-            cx.update(|_, cx| crate::i18n::set_locale(locale, cx));
+            cx.update(|_, cx| cx.set_global(crate::i18n::LocaleState::new(locale)));
             cx.run_until_parked();
             let modal = cx.debug_bounds("export-modal").unwrap();
             let mut tops = Vec::new();

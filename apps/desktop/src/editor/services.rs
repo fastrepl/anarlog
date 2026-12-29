@@ -11,12 +11,12 @@ use tokio::sync::Notify;
 use super::menu::{MentionCandidate, MentionTarget};
 use crate::chat::search::readable_mentions;
 
-const WATCH_RETRY_DELAYS: [Duration; 3] = [
+pub(crate) const WATCH_RETRY_DELAYS: [Duration; 3] = [
     Duration::from_secs(1),
     Duration::from_secs(2),
     Duration::from_secs(4),
 ];
-const WATCH_NOTICE_DELAY: Duration = Duration::from_secs(8);
+pub(crate) const WATCH_NOTICE_DELAY: Duration = Duration::from_secs(8);
 
 pub(super) async fn mentions(
     runtime: RuntimeHandle,

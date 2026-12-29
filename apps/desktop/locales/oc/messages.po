@@ -9555,6 +9555,14 @@ msgstr "Los onglets penjats son encara en cors de salvament ; tornatz ensajar d
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Los onglets penjats depassan lo limit de 64 KiB."
 
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Impossible de cargar vòstres onglets penjats. La lista salvada se pòt pas legir, doncas es estada daissada sens cambiament."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Impossible de cargar vòstres onglets penjats. Reaviatz Anarlog per tornar ensajar."
+
 #. Reason shown after the translated "Unsupported:" prefix in the window status line when saved pinned tabs are too large to load. "Stored data retained" means the saved pins were left untouched.
 #: src/application.rs
 #: src/workspace/pins.rs

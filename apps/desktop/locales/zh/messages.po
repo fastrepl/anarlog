@@ -11802,6 +11802,14 @@ msgstr "请粘贴授权码以继续。"
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "已固定的标签页超出 64 KiB 限制。"
 
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "无法加载固定的标签页。已保存的列表无法读取，因此保持原样。"
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "无法加载固定的标签页。请重启 Anarlog 后重试。"
+
 #: src/workspace/pins.rs:25
 msgid "Pinned tabs exceed the read limit; stored data retained."
 msgstr "已固定的标签页超出读取限制；已保留存储的数据。"

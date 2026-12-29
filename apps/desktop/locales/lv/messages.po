@@ -10922,6 +10922,14 @@ msgstr "Lai turpinātu, ielīmējiet autorizācijas kodu."
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Piespraustās cilnes pārsniedz 64 KiB ierobežojumu."
 
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Neizdevās ielādēt jūsu piespraustās cilnes. Saglabāto sarakstu nevar nolasīt, tāpēc tas ir atstāts nemainīts."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Neizdevās ielādēt jūsu piespraustās cilnes. Lai mēģinātu vēlreiz, restartējiet Anarlog."
+
 #: src/application.rs
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the read limit; stored data retained."

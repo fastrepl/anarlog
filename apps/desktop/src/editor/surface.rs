@@ -32,10 +32,11 @@ pub struct BlockStyle {
     ordered: usize,
     marker: String,
     guides: Vec<usize>,
-    quotes: Vec<usize>,
+    quotes: Vec<(usize, usize)>,
     parent_is_item: bool,
     done: bool,
     strike: bool,
+    pub(super) space: usize,
 }
 
 impl BlockStyle {
@@ -52,7 +53,7 @@ impl BlockStyle {
             child.lists += 1;
             child.depth += 1;
         } else if node.kind() == "blockquote" {
-            child.quotes.push(self.indent());
+            child.quotes.push((self.indent(), self.space));
             child.depth += 1;
         }
         if node.kind() == "bulletList" {
@@ -78,7 +79,52 @@ impl BlockStyle {
         } else {
             child.strike = false;
         }
+        if index > 0 {
+            child.space = space_above(node, index);
+            for (_, top) in &mut child.quotes {
+                *top = 0;
+            }
+        }
         child
+    }
+}
+
+fn space_above(parent: &NodeRef, index: usize) -> usize {
+    let (Some(above), Some(node)) = (parent.children.get(index - 1), parent.children.get(index))
+    else {
+        return 0;
+    };
+    if above.kind() == "paragraph" && above.children.len() == 0 {
+        return 0;
+    }
+    let is_list = |node: &NodeRef| matches!(node.kind(), "bulletList" | "orderedList" | "taskList");
+    let is_prose =
+        |node: &NodeRef| is_list(node) || matches!(node.kind(), "paragraph" | "blockquote");
+    if node.kind() == "heading" {
+        return heading_scale(heading_level(node)).2;
+    }
+    if !is_prose(above) || !is_prose(node) || matches!(parent.kind(), "listItem" | "taskItem") {
+        return 0;
+    }
+    if is_list(above) != is_list(node) {
+        8
+    } else if parent.kind() == "blockquote" {
+        4
+    } else {
+        0
+    }
+}
+
+pub(super) fn heading_level(node: &NodeRef) -> u8 {
+    node.attr("level").and_then(Value::as_u64).unwrap_or(1) as u8
+}
+
+fn heading_scale(level: u8) -> (f32, f32, usize) {
+    match level {
+        1 => (24., 30., 24),
+        2 => (20., 28., 20),
+        3 => (18., 27., 14),
+        _ => (16., 24., 8),
     }
 }
 
@@ -156,6 +202,30 @@ pub fn block_index(document: &Document, position: usize) -> Option<usize> {
         node = node.children.get(child_index)?.clone();
     }
     Some(index)
+}
+
+pub fn changed_blocks(old: &NodeRef, new: &NodeRef) -> Range<usize> {
+    let (mut old, mut new, mut start) = (old, new, 0);
+    while old.projects_children() && new.projects_children() && old.fields == new.fields {
+        let len = new.children.len();
+        let shorter = len.min(old.children.len());
+        let before = old.children.shared(&new.children, false);
+        let after = old
+            .children
+            .shared(&new.children, true)
+            .min(shorter - before);
+        let first = start + new.children.render_prefix(before);
+        if old.children.len() == len
+            && before + after + 1 == len
+            && let (Some(old_child), Some(new_child)) =
+                (old.children.get(before), new.children.get(before))
+        {
+            (old, new, start) = (old_child, new_child, first);
+        } else {
+            return first..start + new.children.render_prefix(len - after);
+        }
+    }
+    start..start + new.render_blocks()
 }
 
 #[derive(Clone)]
@@ -302,7 +372,7 @@ impl ProjectedBlock {
                     text: text.into(),
                     spans,
                     kind: node.kind().into(),
-                    level: node.attr("level").and_then(Value::as_u64).unwrap_or(1) as u8,
+                    level: heading_level(node),
                     style,
                 }));
             } else if node.is_atom() || !node.known() {
@@ -721,8 +791,18 @@ impl VisibleLayout {
 #[derive(Clone, Copy, PartialEq)]
 pub enum RowPlace {
     Body,
-    Cell,
+    Cell { header: bool },
     Title,
+}
+
+impl RowPlace {
+    pub fn inset(self) -> f32 {
+        if matches!(self, Self::Cell { .. }) {
+            0.
+        } else {
+            12.
+        }
+    }
 }
 
 pub fn render_row(
@@ -758,23 +838,19 @@ pub fn render_row(
         });
     }
     let rule = row.kind == "horizontalRule";
-    let font_size = if rule {
-        1.
-    } else if title {
-        28.
-    } else if row.kind == "heading" {
-        match row.level {
-            1 => 20.,
-            2 => 18.,
-            _ => 16.,
+    let (font_size, line_height) = match row.kind.as_str() {
+        _ if rule => (1., 1.),
+        _ if title => (28., 35.),
+        "heading" => {
+            let (font_size, line_height, _) = heading_scale(row.level);
+            (font_size, line_height)
         }
-    } else if row.kind == "codeBlock" {
-        14.
-    } else {
-        16.
+        "codeBlock" => (14., 20.),
+        _ => (16., 24.),
     };
     let (row, chips) = super::app_link::reserve(row, &base, px(font_size), colors, window, cx);
     let mut runs = Vec::new();
+    let mut fills: Vec<(Range<usize>, gpui::Hsla, Pixels)> = Vec::new();
     for span in &row.spans {
         if !chips.is_empty() && span.node.kind() == "appLink" {
             runs.push(TextRun {
@@ -791,13 +867,19 @@ pub fn render_row(
             len: span.bytes.len(),
             ..base.clone()
         };
+        let mut fill_mark = |color, radius| match fills.last_mut() {
+            Some((range, last, _)) if *last == color && range.end == span.bytes.start => {
+                range.end = span.bytes.end
+            }
+            _ => fills.push((span.bytes.clone(), color, radius)),
+        };
         for mark in &span.marks {
             match mark.get("type").and_then(Value::as_str).unwrap_or("") {
                 "bold" => run.font.weight = FontWeight::SEMIBOLD,
                 "italic" => run.font.style = FontStyle::Italic,
                 "code" => {
                     run.font.family = crate::ui::theme::monospace_font(cx);
-                    run.background_color = Some(colors.muted);
+                    fill_mark(colors.muted, radius::SM);
                 }
                 "link" | "underline" => {
                     run.underline = Some(UnderlineStyle {
@@ -816,7 +898,7 @@ pub fn render_row(
                     })
                 }
                 "highlight" => {
-                    run.background_color = Some(gpui::rgb(0xfef08a).into());
+                    fill_mark(gpui::rgb(0xfef08a).into(), radius::XS);
                     if matches!(
                         window.appearance(),
                         gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
@@ -830,8 +912,11 @@ pub fn render_row(
         if row.kind == "codeBlock" {
             run.font.family = crate::ui::theme::monospace_font(cx);
         }
+        if place == (RowPlace::Cell { header: true }) {
+            run.font.weight = FontWeight::SEMIBOLD;
+        }
         if row.kind == "heading" {
-            run.font.weight = if row.level == 1 {
+            run.font.weight = if title || run.font.weight == FontWeight::SEMIBOLD {
                 FontWeight::BOLD
             } else {
                 FontWeight::SEMIBOLD
@@ -889,22 +974,21 @@ pub fn render_row(
     let find_entity = entity.clone();
     let find_layout = visible.clone();
     let chip_layout = visible.clone();
-    let line_height = if rule {
-        1.
-    } else if title {
-        35.
-    } else if row.kind == "heading" {
-        match row.level {
-            1 => 28.,
-            2 => 26.,
-            _ => 24.,
-        }
-    } else if row.kind == "codeBlock" {
-        20.
-    } else {
-        24.
+    let (above, below) = match row.kind.as_str() {
+        "codeBlock" => (7., 7.),
+        _ if rule => (2., 2.),
+        _ if title => (4., 3.),
+        _ => (font_size * 0.125, font_size * 0.125),
     };
-    let inset = if place == RowPlace::Cell { 0. } else { 12. };
+    let top = row.style.space as f32 + above;
+    let (padding_y, padding_x) = if row.kind == "codeBlock" {
+        (14., 10.5)
+    } else {
+        (0., 0.)
+    };
+    let first_line = top + padding_y;
+    let marker_center = first_line + line_height / 2.;
+    let inset = place.inset();
     let indent = row.style.indent() as f32;
     let marker_left = inset + indent - 24.;
     let marker_color = colors.foreground.opacity(0.65);
@@ -917,6 +1001,7 @@ pub fn render_row(
             canvas(
                 move |_, _, _| (),
                 move |_, (), window, app| {
+                    paint_mark_fills(&find_layout, &fills, px(font_size), window);
                     if current {
                         let editor = find_entity.read(app);
                         if !editor.comment_anchors.is_empty() {
@@ -1001,9 +1086,9 @@ pub fn render_row(
             .relative()
             .w_full()
             .min_w_0()
-            .py(px(14.))
-            .px(px(10.5))
-            .rounded(radius::LG)
+            .py(px(padding_y))
+            .px(px(padding_x))
+            .rounded(radius::XL)
             .bg(colors.muted)
             .child(text_stack)
             .into_any_element(),
@@ -1036,26 +1121,20 @@ pub fn render_row(
         .min_h(px(line_height))
         .text_size(px(font_size))
         .line_height(px(line_height))
-        .map(|view| match row.kind.as_str() {
-            "codeBlock" => view.my_2().pl(px(inset + indent)).pr(px(inset)),
-            "horizontalRule" => view.py(px(2.)).pl(px(inset + indent)).pr(px(inset)).child(
-                gpui::div()
+        .pt(px(top))
+        .pb(px(below))
+        .pl(px(inset + indent))
+        .pr(px(inset))
+        .when(rule, |view| {
+            view.child(
+                div()
                     .absolute()
-                    .top(px(2.))
+                    .top(px(top))
                     .left(px(inset + indent))
                     .right(px(inset))
                     .h(px(1.))
                     .bg(colors.border),
-            ),
-            _ if title => view
-                .pt(px(4.))
-                .pb(px(3.))
-                .pl(px(inset + indent))
-                .pr(px(inset)),
-            _ => view
-                .py(px(font_size * 0.125))
-                .pl(px(inset + indent))
-                .pr(px(inset)),
+            )
         })
         .children(row.style.guides.iter().map(|offset| {
             div()
@@ -1066,11 +1145,11 @@ pub fn render_row(
                 .w(px(1.))
                 .bg(colors.foreground.opacity(0.3))
         }))
-        .children(row.style.quotes.iter().map(|offset| {
+        .children(row.style.quotes.iter().map(|(offset, top)| {
             div()
                 .absolute()
                 .left(px(inset + *offset as f32))
-                .top_0()
+                .top(px(*top as f32))
                 .bottom_0()
                 .w(px(3.))
                 .bg(colors.border)
@@ -1100,7 +1179,7 @@ pub fn render_row(
                         })
                         .absolute()
                         .left(px(marker_left))
-                        .top(px(font_size * 0.375))
+                        .top(px(marker_center - font_size / 2.))
                         .size(px(font_size))
                         .rounded(radius::SM)
                         .flex()
@@ -1146,7 +1225,7 @@ pub fn render_row(
                     gpui::div()
                         .absolute()
                         .left(px(marker_left + font_size * 0.5 - size / 2.))
-                        .top(px(font_size * 0.875 - size / 2.))
+                        .top(px(marker_center - size / 2.))
                         .size(px(size))
                         .when(variant != 2, |view| view.rounded(radius::FULL))
                         .when_else(
@@ -1160,7 +1239,7 @@ pub fn render_row(
                     gpui::div()
                         .absolute()
                         .left(px(marker_left))
-                        .top(px(font_size * 0.125))
+                        .top(px(first_line))
                         .w(px(font_size))
                         .text_center()
                         .text_color(marker_color)
@@ -1172,8 +1251,8 @@ pub fn render_row(
             view.child(
                 div()
                     .absolute()
-                    .top(px(font_size * 0.125))
-                    .left(px(inset + indent))
+                    .top(px(first_line))
+                    .left(px(inset + indent + padding_x))
                     .text_color(colors.muted_foreground.opacity(0.6))
                     .child(placeholder),
             )
@@ -1286,6 +1365,26 @@ pub(crate) fn apply_marked_underline(
         }
     }
     out
+}
+
+fn paint_mark_fills(
+    layout: &VisibleLayout,
+    fills: &[(Range<usize>, gpui::Hsla, Pixels)],
+    font_size: Pixels,
+    window: &mut Window,
+) {
+    for (range, color, corner) in fills {
+        for line in layout.byte_rects(range.clone()) {
+            let height = (font_size * 1.25).min(line.size.height);
+            let bounds = Bounds::new(
+                point(line.left() - *corner / 2., line.center().y - height / 2.),
+                size(line.size.width + *corner, height),
+            );
+            window.paint_quad(
+                fill(bounds, *color).corner_radii(radius::clamped_quad_radii(*corner, bounds.size)),
+            );
+        }
+    }
 }
 
 fn paint_comment_anchors(

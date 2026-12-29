@@ -1822,7 +1822,7 @@ fn a_running_notion_page_search_is_not_sent_again() {
         app.window
             .update(cx, |root, _, cx| {
                 root.workspace().clone().update(cx, |workspace, cx| {
-                    workspace.set_automation_client(Some(client), cx)
+                    workspace.set_automation_client(Some(client.clone()), cx)
                 })
             })
             .unwrap()
@@ -1852,6 +1852,12 @@ fn a_running_notion_page_search_is_not_sent_again() {
     let found =
         |title: &str| app.until(title, |tree| tree.try_find(Role::Button, title).map(|_| ()));
     let pages = |title: &str| serde_json::json!({"pages": [{"id": "page", "title": title}]});
+    let finishes = |work: futures::future::BoxFuture<'static, desktop_runtime::Result<()>>| {
+        let (sender, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || sender.send(futures::executor::block_on(work).is_ok()));
+        let finished = finished.recv_timeout(std::time::Duration::from_secs(4));
+        assert_eq!(finished, Ok(true), "a running search holds nothing up");
+    };
 
     app.set_value(field, "weekly");
     let search = app.tree().find(Role::Button, "Search").raw().bounds();
@@ -1861,6 +1867,10 @@ fn a_running_notion_page_search_is_not_sent_again() {
     app.key_press("enter");
     app.set_value(field, "notes");
     app.key_press("enter");
+    let note = app.runtime.create_note("Saved during a search".into());
+    finishes(Box::pin(async { note?.receive().await.map(drop) }));
+    app.settle();
+    assert_eq!(notion.queries(), ["weekly"]);
     notion.answer(0, 503, serde_json::json!({}));
     arrived(2);
     assert_eq!(notion.queries(), ["weekly", "notes"]);
@@ -1876,6 +1886,57 @@ fn a_running_notion_page_search_is_not_sent_again() {
     notion.answer(3, 200, pages("Weekly review"));
     found("Weekly review");
     assert_eq!(notion.queries(), ["weekly", "notes", "weekly", "weekly"]);
+
+    let sign_in_again = || {
+        app.app.update(|cx| {
+            app.window
+                .update(cx, |root, _, cx| {
+                    root.workspace().clone().update(cx, |workspace, cx| {
+                        workspace.set_automation_client(Some(client.clone()), cx)
+                    })
+                })
+                .unwrap()
+        });
+        let field = app.until("the page search after signing in again", |tree| {
+            tree.try_find(Role::TextInput, "Search pages shared with Anarlog…")
+                .map(|field| field.id)
+        });
+        app.focus(field);
+        app.set_value(field, "weekly");
+        app.key_press("enter");
+    };
+    app.key_press("enter");
+    arrived(5);
+    app.set_value(field, "notes");
+    app.key_press("enter");
+    sign_in_again();
+    assert_eq!(notion.queries().len(), 5);
+    notion.answer(4, 200, pages("Weekly plan"));
+    arrived(6);
+    assert_eq!(notion.queries()[4..], ["weekly", "weekly"]);
+    let tree = app.tree();
+    assert!(tree.find(Role::Button, "Search").disabled());
+    assert!(tree.try_find(Role::Button, "Weekly plan").is_none());
+    notion.answer(5, 200, pages("Weekly review"));
+    found("Weekly review");
+
+    let busy = desktop_runtime::CancellationToken::new();
+    for _ in 0..4 {
+        let busy = busy.clone();
+        let work = move |_| async move {
+            busy.cancelled().await;
+            Ok(())
+        };
+        drop(app.runtime.service(work).unwrap());
+    }
+    app.set_value(field, "notes");
+    app.key_press("enter");
+    sign_in_again();
+    busy.cancel();
+    arrived(7);
+    assert_eq!(notion.queries()[6..], ["weekly"]);
+    let runtime = app.runtime.clone();
+    finishes(Box::pin(async move { runtime.shutdown().await }));
 }
 
 struct HeldNotionSearches {
@@ -5955,8 +6016,8 @@ fn a_press_on_retry_or_merge_under_the_format_bar_saves_the_note_and_leaves_the_
                 .then_some((button.id, at))
         };
         let covered = || {
-            app.keys(&["secondary-a", "left"]);
-            (0..14)
+            app.keys(&["secondary-a", "left", "down"]);
+            (0..28)
                 .find_map(|_| {
                     app.keys(&["shift-right"]);
                     under_a_mark(false)
@@ -9940,6 +10001,64 @@ fn save_warnings_beside_a_draft_are_read_without_repeating_alerts_or_database_te
     recovered(&app, not_loaded);
 }
 
+#[test]
+fn a_failed_save_keeps_its_warning_while_typing_until_the_draft_is_saved_or_in_conflict() {
+    const UNSAVED: &str = "What you typed isn't saved yet. Copy it before you close Anarlog.";
+    const CONFLICT: &str = "This note was changed somewhere else while you were editing. Your edits are not saved yet.";
+    const HOLD: &str = "CREATE TRIGGER hold_text BEFORE UPDATE ON session_documents
+         BEGIN SELECT RAISE(ABORT, 'held'); END;";
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-critique".into())));
+    app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
+    let shown = |text: &str| app.tree().try_find(Role::Status, text).map(|item| item.id);
+    let retry = || app.press(app.tree().find(Role::Button, "Unsaved · Retry save").id);
+    let mut seen = Vec::new();
+
+    run_sql(&app, HOLD);
+    app.keys(&["down", "h"]);
+    announced_as_new(&app, UNSAVED, &mut seen);
+    for key in ["i", "backspace", "enter", "secondary-z"] {
+        app.keys(&[key]);
+        assert_eq!(shown(UNSAVED), seen.last().copied(), "{key}");
+    }
+    app.app.update(|cx| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("x".repeat(1024 * 1024 + 1)))
+    });
+    app.keys(&["secondary-v"]);
+    app.until("the refused paste", |_| {
+        shown(UNSAVED).is_none().then_some(())
+    });
+    app.keys(&["j"]);
+    announced_as_new(&app, UNSAVED, &mut seen);
+
+    run_sql(&app, "DROP TRIGGER hold_text;");
+    app.keys(&["k"]);
+    assert_eq!(shown(UNSAVED), seen.last().copied(), "still not saved");
+    retry();
+    app.until("the saved draft", |tree| {
+        (!tree.outline().contains("nsaved")).then_some(())
+    });
+    app.keys(&["l"]);
+    assert_eq!(shown(UNSAVED), None);
+
+    run_sql(&app, HOLD);
+    app.keys(&["m"]);
+    announced_as_new(&app, UNSAVED, &mut seen);
+    run_sql(
+        &app,
+        "DROP TRIGGER hold_text;
+         UPDATE session_documents
+         SET body = json_set(body, '$.content[0].content[0].text', 'Elsewhere'),
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', max(updated_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), '+0.001 seconds')
+         WHERE id = 's-critique-summary';",
+    );
+    retry();
+    app.until("the conflict", |_| shown(CONFLICT));
+    app.keys(&["n"]);
+    assert!(shown(CONFLICT).is_some());
+    assert_eq!(shown(UNSAVED), None);
+}
+
 fn announced_as_new(app: &Harness, text: &str, seen: &mut Vec<gpui::accesskit::NodeId>) {
     let id = app.until("a notice with an ID not seen before", |tree| {
         let notices = tree.root().items(Role::Status);
@@ -11676,6 +11795,99 @@ fn the_display_language_can_be_chosen_with_the_keyboard_alone() {
 }
 
 #[test]
+fn tab_in_an_open_settings_list_returns_to_its_selector() {
+    let app = Harness::start();
+    run_sql(
+        &app,
+        "INSERT INTO app_settings (id, value_json, updated_at)
+         VALUES ('notification_completion_sound', 'true', 'fixture');",
+    );
+    let select = |name: &str| {
+        let tree = app.tree();
+        let row = tree.find(Role::Group, name);
+        row.items(Role::ComboBox)[0].id
+    };
+    let lists = || app.tree().root().items(Role::ListBox).len();
+    let closed_on = |name: &str| {
+        assert_eq!(lists(), 0, "{name}");
+        assert_eq!(app.tree().focus, select(name), "{}", app.tree().outline());
+    };
+    for (page, names) in [
+        ("app", &["Timezone", "Week starts on", "Theme"][..]),
+        ("notifications", &["Sound"]),
+    ] {
+        app.open(Route::Settings(page.into()));
+        for name in names {
+            app.focus(select(name));
+            for key in ["tab", "shift-tab"] {
+                app.key_press("enter");
+                assert_eq!(lists(), 1, "{name}");
+                app.key_down(key, &[false]);
+                app.key_down(key, &[true, false]);
+                app.key_up(key);
+                closed_on(name);
+            }
+            app.key_press("tab");
+            assert_ne!(app.tree().focus, select(name), "a new press moves on");
+        }
+    }
+
+    app.open(Route::Settings("app".into()));
+    app.focus(app.tree().find(Role::Switch, "Start Anarlog at login").id);
+    app.press(select("Timezone"));
+    app.compose(Some("\u{314e}"));
+    app.key_press("tab");
+    assert_eq!(lists(), 1, "the key belongs to the composition");
+    app.press(select("Theme"));
+    app.key_press("tab");
+    closed_on("Theme");
+
+    app.open(Route::Settings("notifications".into()));
+    app.focus(select("Sound"));
+    app.key_press("enter");
+    run_sql(
+        &app,
+        "UPDATE app_settings SET value_json = 'false' WHERE id = 'notification_completion_sound';",
+    );
+    app.focus(app.tree().find(Role::Switch, "Allow notifications").id);
+    app.key_press("tab");
+    assert_eq!(app.tree().focused().label(), "Summary ready");
+}
+
+#[test]
+fn the_open_language_list_stays_joined_to_its_selector() {
+    let app = Harness::start();
+    pin_language(&app, "en");
+    app.open(Route::Settings("app".into()));
+    for height in [800., 560.] {
+        resize(&app, 1000., height);
+        let selector = || {
+            app.tree()
+                .find(Role::Group, "Language")
+                .items(Role::ComboBox)[0]
+                .id
+        };
+        app.focus(selector());
+        app.key_press("enter");
+        let tree = app.tree();
+        let list = tree.root().items(Role::ListBox)[0].raw().bounds().unwrap();
+        let control = tree.find(Role::Group, "Language").items(Role::ComboBox)[0]
+            .raw()
+            .bounds()
+            .unwrap();
+        assert_eq!((list.x0, list.x1), (control.x0, control.x1));
+        assert!(list.y0 >= 0. && list.y1 <= f64::from(height), "{list:?}");
+        assert!(
+            list.y0 == control.y0 || list.y1 == control.y1,
+            "{list:?} leaves {control:?}"
+        );
+        app.click(center(control));
+        assert!(app.tree().root().items(Role::ListBox).is_empty());
+        assert_eq!(app.tree().focus, selector());
+    }
+}
+
+#[test]
 fn the_language_selector_keeps_focus_when_the_language_changes() {
     use desktop_gpui::{i18n, product::settings};
 
@@ -11746,6 +11958,65 @@ fn general_selectors_keep_focus_when_the_language_loads_late() {
         app.keys(&["escape"]);
         assert!(app.tree().root().items(Role::ListBox).is_empty(), "{name}");
         assert_eq!(app.tree().focus, select("ko"), "{name}");
+    }
+}
+
+#[test]
+fn settings_switches_keep_focus_when_the_language_loads_late() {
+    use desktop_gpui::{i18n, platform::device_auth, product::settings};
+
+    struct Available;
+
+    impl device_auth::DeviceAuth for Available {
+        fn available(&self) -> bool {
+            true
+        }
+
+        fn authenticate(&self, _: &str) -> futures::channel::oneshot::Receiver<bool> {
+            futures::channel::oneshot::channel().1
+        }
+    }
+
+    let app = Harness::start();
+    app.app
+        .update(|cx| cx.set_global(device_auth::Installed(std::sync::Arc::new(Available))));
+    pin_language(&app, "ko");
+    for (page, names) in [
+        (
+            "app",
+            &[
+                "Start Anarlog at login",
+                "Download updates automatically",
+                "Restart automatically to install updates",
+                if cfg!(target_os = "macos") {
+                    "Show in menu bar"
+                } else {
+                    "Show in system tray"
+                },
+                "Use 24-hour time",
+                "Full width",
+            ][..],
+        ),
+        ("notifications", &["Allow notifications", "Summary ready"]),
+        ("privacy", &["Require unlocking to open Anarlog"]),
+    ] {
+        app.open(Route::Settings(page.into()));
+        for name in names {
+            app.app.update(|cx| {
+                i18n::set_locale("en", cx);
+            });
+            app.settle();
+            let switch = app.tree().find(Role::Switch, name).id;
+            app.focus(switch);
+            assert_eq!(app.tree().focus, switch, "{name}");
+            app.app
+                .update(|cx| settings::apply_stored_preferences(&app.runtime, cx));
+            let korean = app.until("the Korean switch", |tree| {
+                tree.try_find(Role::Switch, i18n::t_static("ko", name))
+                    .map(|node| node.id)
+            });
+            assert_eq!(app.tree().focus, korean, "{name}");
+        }
     }
 }
 
