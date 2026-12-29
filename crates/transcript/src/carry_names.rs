@@ -569,20 +569,16 @@ fn same_audio<'a>(
 }
 
 fn fits_later(previous: &[Speech<'_>], next: &[Speech<'_>], heard: &Timeline) -> bool {
-    let spoken = || {
-        previous
-            .iter()
-            .filter(|word| word.usable && !word.text.is_empty())
-    };
-    let end = spoken().fold(0.0, |end: f64, word| end.max(word.end));
+    let spoken = in_time_order(previous);
+    let end = spoken.iter().fold(0.0, |end: f64, word| end.max(word.end));
     let mut later: HashMap<&str, Vec<&Speech<'_>>> = HashMap::new();
     for word in next.iter().filter(|word| word.timed && word.start >= end) {
         later.entry(&word.text).or_default().push(word);
     }
     let (mut here, mut total) = (0, 0);
     let mut matched = HashSet::new();
-    let mut there: HashMap<i64, (usize, f64, usize)> = HashMap::new();
-    for (index, word) in spoken().enumerate() {
+    let mut there: HashMap<i64, (usize, [f64; 3], usize)> = HashMap::new();
+    for (index, word) in spoken.iter().enumerate() {
         let length = word.text.chars().count();
         total += length;
         let again =
@@ -605,7 +601,8 @@ fn fits_later(previous: &[Speech<'_>], next: &[Speech<'_>], heard: &Timeline) ->
                 let (last, until, agreed) =
                     there
                         .entry(place)
-                        .or_insert((usize::MAX, f64::NEG_INFINITY, 0));
+                        .or_insert((usize::MAX, [f64::NEG_INFINITY; 3], 0));
+                let until = &mut until[other.channel as usize];
                 if *last != index && other.start > *until {
                     (*last, *until) = (index, other.start);
                     *agreed += length;
@@ -618,11 +615,17 @@ fn fits_later(previous: &[Speech<'_>], next: &[Speech<'_>], heard: &Timeline) ->
     })
 }
 
-fn rests_on_one_word(previous: &[Speech<'_>], next: &[Speech<'_>], heard: &Timeline) -> bool {
-    let fragment: Vec<_> = previous
+fn in_time_order<'a, 'b>(words: &'b [Speech<'a>]) -> Vec<&'b Speech<'a>> {
+    let mut words: Vec<_> = words
         .iter()
         .filter(|word| word.usable && !word.text.is_empty())
         .collect();
+    words.sort_by(|left, right| left.start.total_cmp(&right.start));
+    words
+}
+
+fn rests_on_one_word(previous: &[Speech<'_>], next: &[Speech<'_>], heard: &Timeline) -> bool {
+    let fragment = in_time_order(previous);
     if fragment.len() > MAX_FRAGMENT_WORDS {
         return false;
     }
@@ -1905,5 +1908,50 @@ mod tests {
         let (shown, unmatched, _) = carry(&[old], &next);
         assert_eq!(shown, "- - - -");
         assert_eq!(unmatched, ["ana"]);
+    }
+
+    #[test]
+    fn a_part_is_looked_for_in_time_order_across_channels() {
+        let mic = |text, start| (text, start, start + 300, MIC, None);
+        let far = |text, start| (text, start, start + 300, REMOTE, Some(0));
+        let own = [
+            mic("hi", 0),
+            mic("thanks", 5_000),
+            far("hello", 1_000),
+            far("everyone", 5_000),
+        ];
+        let later = own.map(|(text, start, end, channel, number)| {
+            (text, start + 60_000, end + 60_000, channel, number)
+        });
+        let old = named(transcript("o", &own), &[voice("ana", REMOTE, Some(0))]);
+        let next = transcript("n", &[own, later].concat());
+        let (shown, unmatched, _) = carry(&[old], &next);
+        assert_eq!(shown, "- - - - - - - -");
+        assert_eq!(unmatched, ["ana"]);
+
+        let mixed = |text, start| (text, start, start + 100, MIXED_CHANNEL, None);
+        let old = named(
+            transcript("o", &[mic("yeah", 800), far("yeah", 0)]),
+            &[voice("ana", REMOTE, Some(0))],
+        );
+        let next = [
+            mixed("yeah", 400),
+            mixed("yeah", 900),
+            mixed("we", 2_000),
+            mixed("go", 2_300),
+            mixed("now", 2_600),
+        ];
+        let next = transcript("n", &next);
+        let heard = Timeline::new(
+            next.words
+                .iter()
+                .enumerate()
+                .map(|(index, word)| (word.start_ms.unwrap(), word.end_ms.unwrap(), index)),
+        );
+        assert!(!rests_on_one_word(
+            &read_speech(&old.words, &old.speaker_hints),
+            &read_speech(&next.words, &next.speaker_hints),
+            &heard,
+        ));
     }
 }
