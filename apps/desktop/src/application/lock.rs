@@ -674,10 +674,12 @@ pub(super) fn recover_interrupted(runtime: RuntimeHandle, sessions: Vec<SessionI
                     deferred = true;
                     tracing::error!(session_id = %session.0, %error, "interrupted capture recovery failed");
                     cx.update(|cx| {
-                        super::toasts::localized_error(
-                            crate::i18n::recording_check_error(&error, cx),
-                            cx,
-                        )
+                        let notice = if crate::meeting::resend::retrying(&session) {
+                            crate::i18n::recording_retry_error(&error, cx)
+                        } else {
+                            crate::i18n::recording_check_error(&error, cx)
+                        };
+                        super::toasts::localized_error(notice, cx)
                     });
                 }
             }

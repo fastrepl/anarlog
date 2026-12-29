@@ -7169,6 +7169,7 @@ mod tests {
         use crate::{
             application::{lock, toasts},
             i18n,
+            meeting::{resend, upload::Uploads},
         };
 
         const CHECK: &str = "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it.";
@@ -7210,6 +7211,28 @@ mod tests {
                 wait_until(cx, |cx| !cx.read(|cx| lock::recovering(&note, cx)));
                 assert_eq!(cx.read(|cx| toasts::is_showing(&shown, cx)), broken);
             }
+            let retry_failed = i18n::tf_for(
+                locale,
+                "Interrupted recording recovery failed: {error}",
+                &[(
+                    "error",
+                    &i18n::t_for(locale, "Something went wrong. Try again."),
+                )],
+            );
+            assert!(!cx.read(|cx| toasts::is_showing(&retry_failed, cx)));
+            resend::sent(&note, "synthetic");
+            resend::hold(&fixture.runtime, &note);
+            cx.update(|cx| {
+                Uploads::global(cx).update(cx, |uploads, cx| {
+                    uploads.retry(&fixture.runtime, note.clone(), cx)
+                });
+                assert!(resend::retrying(&note));
+                lock::resume_deferred_recovery(note.clone(), cx);
+            });
+            wait_until(cx, |cx| {
+                cx.read(|cx| toasts::is_showing(&retry_failed, cx) && !lock::recovering(&note, cx))
+            });
+            resend::forget(&note);
             cx.read(|cx| {
                 assert_eq!(
                     i18n::recording_check_error(&failed("database or disk is full"), cx).0,
