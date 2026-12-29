@@ -18,6 +18,10 @@ impl EditorPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.still_entering_link(event, cx) {
+            cx.stop_propagation();
+            return;
+        }
         let before = self.revision();
         self.apply_key(event, window, cx);
         self.typed(before, cx);

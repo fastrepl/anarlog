@@ -1001,6 +1001,61 @@ fn link_input_entity_commits_on_submit_prepopulates_and_dismisses(cx: &mut TestA
 }
 
 #[gpui::test]
+fn holding_enter_in_the_link_field_adds_the_link_and_no_lines(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("visit anarlog today")]);
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    let editor = fixture.editor.clone();
+    let enter = || gpui::Keystroke::parse("enter").unwrap();
+    let down = |cx: &mut VisualTestContext, is_held: bool| {
+        cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: enter(),
+            is_held,
+            prefer_character_input: false,
+        });
+        frame(cx);
+    };
+    let release = |cx: &mut VisualTestContext| {
+        cx.simulate_event(gpui::KeyUpEvent { keystroke: enter() });
+    };
+    for repeats_are_marked in [true, false] {
+        let hold = |cx: &mut VisualTestContext| {
+            down(cx, false);
+            for _ in 0..3 {
+                cx.executor().advance_clock(Duration::from_millis(33));
+                if !repeats_are_marked {
+                    release(cx);
+                }
+                down(cx, repeats_are_marked);
+            }
+            release(cx);
+            cx.executor().advance_clock(Duration::from_millis(50));
+        };
+        editor.update_in(cx, |e, window, cx| {
+            let model = e.model.as_mut().unwrap();
+            model.replace_all_plain_text("visit anarlog today").unwrap();
+            let start = model.document.edge_caret(false);
+            model.select(super::model::Selection {
+                anchor: start + 6,
+                head: start + 13,
+            });
+            e.open_link_editor(window, cx);
+        });
+        frame(cx);
+        let input = editor.read_with(cx, |e, _| e.link_input.as_ref().unwrap().input.clone());
+        input.update(cx, |i, cx| i.set_text("https://example.com".into(), cx));
+        let blocks =
+            |cx: &mut VisualTestContext| body(&editor, cx)["content"].as_array().unwrap().len();
+        let before = blocks(cx);
+        hold(cx);
+        assert!(body(&editor, cx).to_string().contains("example.com"));
+        assert_eq!(blocks(cx), before);
+        hold(cx);
+        assert_eq!(blocks(cx), before + 4);
+    }
+}
+
+#[gpui::test]
 fn a_link_field_never_links_a_note_that_was_replaced(cx: &mut TestAppContext) {
     let (fixture, cx) = fixture(cx, vec![paragraph("visit anarlog today")]);
     cx.update(|window, _| window.activate_window());

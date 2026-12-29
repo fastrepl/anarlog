@@ -47,6 +47,7 @@ use super::{
 use crate::{
     contracts::{EditorEvent, EditorInit, LaneContext},
     platform::spellcheck::SpellChecker,
+    product::trial::{KEY_REPEAT_DELAY, KEY_REPEAT_GAP},
     ui::{
         a11y::Accessible,
         caret::Caret,
@@ -315,6 +316,7 @@ pub struct EditorPane {
     pub(super) watch_cancel: CancellationToken,
     watch_resume: Arc<tokio::sync::Notify>,
     pub(super) link_input: Option<LinkEditor>,
+    link_entered: Option<(std::time::Instant, std::time::Duration)>,
     toolbar: toolbar::FormatToolbar,
     attachment_service: Option<super::AttachmentService>,
     pub(super) attachment_epoch: u64,
@@ -635,6 +637,7 @@ impl EditorPane {
             watch_cancel: CancellationToken::new(),
             watch_resume: Arc::default(),
             link_input: None,
+            link_entered: None,
             toolbar: Default::default(),
             attachment_service: None,
             attachment_epoch: 0,
@@ -1029,6 +1032,7 @@ impl EditorPane {
             watch_cancel,
             watch_resume,
             link_input: None,
+            link_entered: None,
             toolbar: Default::default(),
             attachment_service: None,
             attachment_epoch: 0,
@@ -6425,6 +6429,10 @@ impl EditorPane {
         let sub_input = cx.subscribe_in(&input, window, |this, _, event, window, cx| {
             if matches!(event, InputEvent::Submitted) {
                 this.commit_link(window, cx);
+                this.link_entered = this
+                    .link_input
+                    .is_none()
+                    .then(|| (cx.background_executor().now(), KEY_REPEAT_DELAY));
             }
         });
         let sub_blur = cx.on_blur(&focus_handle, window, |this, window, cx| {
@@ -6441,6 +6449,22 @@ impl EditorPane {
         });
         focus_handle.focus(window, cx);
         cx.notify();
+    }
+
+    pub(super) fn still_entering_link(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        cx: &Context<Self>,
+    ) -> bool {
+        let now = cx.background_executor().now();
+        self.link_entered = self
+            .link_entered
+            .filter(|(seen, repeats_within)| {
+                event.keystroke.key == "enter"
+                    && (event.is_held || now.duration_since(*seen) < *repeats_within)
+            })
+            .map(|_| (now, KEY_REPEAT_DELAY));
+        self.link_entered.is_some()
     }
 
     fn link_target(&self) -> Option<(super::document::NodeRef, u64, super::model::Selection)> {
@@ -7202,7 +7226,14 @@ impl Render for EditorPane {
                         }
                     })
             })
-            .on_key_down(cx.listener(Self::key));
+            .on_key_down(cx.listener(Self::key))
+            .on_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, cx| {
+                if event.keystroke.key == "enter"
+                    && let Some(entered) = &mut this.link_entered
+                {
+                    *entered = (cx.background_executor().now(), KEY_REPEAT_GAP);
+                }
+            }));
         let editor = if separate_title {
             container().child(document_input)
         } else {
