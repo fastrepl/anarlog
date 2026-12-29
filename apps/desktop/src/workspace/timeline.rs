@@ -12,7 +12,6 @@ use serde_json::Value;
 
 use super::mutations::failure;
 
-const UPCOMING_WINDOW_MS: i64 = 5 * 60 * 1000;
 const UPCOMING_DAYS: u64 = 4;
 
 macro_rules! event_filter {
@@ -50,7 +49,7 @@ macro_rules! has_note {
 const EVENT_QUERY: &str = concat!(
     "SELECT EXISTS(SELECT 1 FROM calendars WHERE enabled = 1 AND deleted_at IS NULL) AS connected,
         e.* FROM (SELECT 1) LEFT JOIN (
-    SELECT e.id, substr(e.title,1,4096) AS title, e.started_at, e.ended_at, e.is_all_day,
+    SELECT e.id, CAST(substr(e.title,1,4096) AS BLOB) AS title, e.started_at, e.ended_at, e.is_all_day,
         e.tracking_id_event AS tracking, e.recurrence_series_id AS series,
         COALESCE(c.color,'') AS color, trim(e.meeting_link) <> '' AS has_link,
         e.participants_json AS participants
@@ -109,7 +108,11 @@ pub fn load_events(
     runtime.read(cancel, move |services| async move {
         let rows = services
             .executor
-            .execute(EVENT_QUERY.into(), vec![Value::from(today.to_string())])
+            .execute_for_display(
+                EVENT_QUERY.into(),
+                vec![Value::from(today.to_string())],
+                "title",
+            )
             .await
             .map_err(failure)?;
         Ok(EventWindow {
@@ -442,7 +445,6 @@ pub struct Timeline {
     pub rows: Vec<Row>,
     pub items: Vec<Item>,
     pub upcoming: Option<Vec<UpcomingDay>>,
-    pub meeting: Option<usize>,
     pub now: Option<DateTime<Utc>>,
 }
 
@@ -477,10 +479,7 @@ impl Timeline {
                 continue;
             };
             let end = item.end.map(|end| end.timestamp_millis() + 1);
-            for deadline in [Some(start - UPCOMING_WINDOW_MS), Some(start), end]
-                .into_iter()
-                .flatten()
-            {
+            for deadline in std::iter::once(start).chain(end) {
                 if deadline > now_ms && deadline < next {
                     next = deadline;
                 }
@@ -635,10 +634,11 @@ pub fn build_for_locale(
             end: event.end,
             precision: Precision::Time,
         };
-        if ahead(&item, event.all_day) && soon(&item, event.all_day) {
-            if event.meeting || !meetings_only {
-                upcoming.push(items.len());
-            }
+        if (event.meeting || !meetings_only)
+            && ahead(&item, event.all_day)
+            && soon(&item, event.all_day)
+        {
+            upcoming.push(items.len());
             items.push(item);
         }
     }
@@ -735,12 +735,10 @@ pub fn build_for_locale(
         rows.extend(bucket.items.into_iter().map(|item| Row::Item { item }));
     }
 
-    let meeting = meeting(&items, now, all_day);
     Timeline {
         rows,
         items,
         upcoming,
-        meeting,
         now: Some(now),
     }
 }
@@ -758,36 +756,6 @@ fn day_start(day: NaiveDate, timezone: Option<Tz>) -> DateTime<Utc> {
             .map(|date| date.with_timezone(&Utc)),
     };
     local.unwrap_or_else(|| midnight.and_utc())
-}
-
-fn meeting(items: &[Item], now: DateTime<Utc>, all_day: impl Fn(&Item) -> bool) -> Option<usize> {
-    let mut active: Option<(usize, DateTime<Utc>)> = None;
-    let mut nearest: Option<(usize, i64)> = None;
-    for (index, item) in items.iter().enumerate() {
-        let Some(start) = item.start else {
-            continue;
-        };
-        if all_day(item) {
-            continue;
-        }
-        if let Some(end) = item.end
-            && end > start
-            && start <= now
-            && now <= end
-        {
-            if active.is_none_or(|(_, current)| end < current) {
-                active = Some((index, end));
-            }
-            continue;
-        }
-        let diff = (start - now).num_milliseconds();
-        if diff > 0 && diff <= UPCOMING_WINDOW_MS && nearest.is_none_or(|(_, best)| diff < best) {
-            nearest = Some((index, diff));
-        }
-    }
-    active
-        .map(|(index, _)| index)
-        .or(nearest.map(|(index, _)| index))
 }
 
 #[cfg(test)]
@@ -908,7 +876,6 @@ mod tests {
                 "Last week"
             ]
         );
-        assert_eq!(timeline.meeting, None);
     }
 
     #[test]
@@ -937,7 +904,6 @@ mod tests {
                 "11-16 Lunch",
             ]
         );
-        assert_eq!(timeline.meeting, Some(0));
     }
 
     #[test]
@@ -1279,21 +1245,17 @@ mod tests {
     }
 
     #[test]
-    fn meetings_within_five_minutes_mark_the_upcoming_meeting() {
+    fn the_timeline_refreshes_when_a_meeting_starts_or_at_the_next_minute() {
         let now = at("2026-11-16T11:55:30Z");
-        let events = window(vec![
-            event("Soon", "2026-11-16T11:59:00Z", "2026-11-16T12:30:00Z"),
-            event("Later", "2026-11-16T12:01:00Z", "2026-11-16T12:30:00Z"),
-        ]);
+        let events = window(vec![event(
+            "Soon",
+            "2026-11-16T11:56:00Z",
+            "2026-11-16T12:30:00Z",
+        )]);
         let timeline = build(&[], &events, now, UTC);
-        assert_eq!(
-            timeline.items[timeline.meeting.unwrap()].start,
-            Some(at("2026-11-16T11:59:00Z"))
-        );
         assert_eq!(timeline.next_refresh(), Duration::from_secs(30));
 
         let quiet = build(&[], &EventWindow::default(), now, UTC);
-        assert_eq!(quiet.meeting, None);
         assert_eq!(quiet.next_refresh(), Duration::from_millis(30_100));
     }
 

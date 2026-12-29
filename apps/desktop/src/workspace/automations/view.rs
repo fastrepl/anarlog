@@ -926,6 +926,9 @@ impl AutomationsView {
                 connection.clone(),
                 (!query.is_empty()).then(|| query.into()),
             );
+            if matches!(self.targets.get(&kind), Some(Load::Loading)) {
+                continue;
+            }
             self.targets.remove(&kind);
             self.request_targets(kind, cx);
         }

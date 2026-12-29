@@ -3367,6 +3367,14 @@ msgstr "O ficheiro {file} é demasiado grande para abrilo como nota, así que no
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "O ficheiro {file} é demasiado grande para abrilo como nota, así que non se importou nada. Divídeo en ficheiros máis pequenos e volve importar."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "O ficheiro {file} ten listas ou citas aniñadas con demasiada profundidade para abrilo como nota, así que non se importou. Reduce os niveis de aniñamento e volve importar."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "O ficheiro {file} ten listas ou citas aniñadas con demasiada profundidade para abrilo como nota, así que non se importou nada. Reduce os niveis de aniñamento e volve importar."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Non se atopou ningún contacto coincidente en {providers}."
@@ -6048,6 +6056,10 @@ msgstr "Non se puido mover a nota: {error}"
 msgid "Could not open event: {error}"
 msgstr "Non se puido abrir o evento: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Non se puido colocar a nota do evento no cartafol: {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Non se puido abrir o destino. A lapela actual non cambiou."
 
@@ -6115,6 +6127,10 @@ msgstr "O teu disco está cheo. Libera espazo e téntao de novo."
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog non pode usar o seu cartafol de datos. Comproba os permisos do cartafol e téntao de novo."
 
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog non pode ler este evento. Crea unha nova nota no seu lugar."
+
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
 msgstr "Esta versión de Anarlog non pode lela. Actualizar Anarlog pode axudar."
@@ -6178,6 +6194,26 @@ msgstr "A nota aínda se está cargando."
 #: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Non se puideron cargar os detalles máis recentes da nota. Abre de novo esta nota para volver tentalo."
+
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "Este texto é demasiado grande para abrilo."
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Segue gardado, pero aquí non se pode mostrar nin editar. Se o importaches dun ficheiro, conserva ese ficheiro."
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "Non se puido abrir este texto."
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "O intento de abrilo non cambiou o que está gardado, pero aquí o texto non se pode mostrar nin editar. Se o importaches dun ficheiro, conserva ese ficheiro."
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "Non se poden mostrar algúns detalles desta nota."
 
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."
