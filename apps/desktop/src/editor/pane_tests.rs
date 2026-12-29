@@ -5250,6 +5250,62 @@ fn scrolling_the_caret_out_of_view_leaves_the_input_method_in_place(cx: &mut Tes
 }
 
 #[gpui::test]
+fn adding_and_removing_lines_in_a_scrolled_note_keeps_the_text_in_place(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("Agenda item"); 80]);
+    let editor = fixture.editor.clone();
+    let inset = px(80.);
+    cx.simulate_resize(gpui::size(px(700.), px(600.)));
+    editor.update(cx, |editor, cx| editor.set_bottom_inset(inset, cx));
+    caret_to_start(&editor, cx);
+    let caret_in = |index: usize, cx: &mut VisualTestContext| {
+        editor.update(cx, |editor, cx| {
+            let model = editor.model.as_mut().unwrap();
+            let start = model.document.root.children.prefix(index);
+            model.select(super::model::Selection::caret(start + 7));
+            cx.notify();
+        });
+        frame(cx);
+        reported_caret(&editor, cx)
+    };
+    let press = |key: &str, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(key);
+        frame(cx);
+        while caret_reports(cx) > 0 {}
+        let top = editor.read_with(cx, |editor, _| editor.list.logical_scroll_top());
+        (top, reported_caret(&editor, cx))
+    };
+    let top = gpui::ListOffset {
+        item_ix: 30,
+        offset_in_item: px(10.),
+    };
+    editor.update(cx, |editor, cx| {
+        editor.list.scroll_to(top);
+        cx.notify();
+    });
+    frame(cx);
+    let line = caret_in(36, cx);
+    let row = caret_in(37, cx).top() - line.top();
+    caret_in(36, cx);
+    for (key, rows) in [
+        ("enter", 1.),
+        ("secondary-z", 0.),
+        ("enter", 1.),
+        ("enter", 2.),
+        ("backspace", 1.),
+    ] {
+        let (now, caret) = press(key, cx);
+        assert_eq!(now, top, "{key}");
+        assert_eq!(caret.top(), line.top() + row * rows, "{key}");
+    }
+
+    let viewport = editor.read_with(cx, |editor, _| editor.viewport.unwrap());
+    let bottom = viewport.bottom() - inset;
+    caret_in(36 + ((bottom - line.bottom()) / row) as usize, cx);
+    let (_, caret) = press("enter", cx);
+    assert!(caret.bottom() <= bottom && caret.bottom() > bottom - row);
+}
+
+#[gpui::test]
 fn an_inactive_window_leaves_the_input_method_to_the_active_one(cx: &mut TestAppContext) {
     let (fixture, cx) = fixture(cx, vec![paragraph("Synthetic line"), paragraph("last")]);
     let editor = fixture.editor.clone();

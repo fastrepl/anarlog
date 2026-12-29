@@ -306,6 +306,7 @@ pub struct EditorPane {
     ime_caret: Option<(gpui::Bounds<Pixels>, f32)>,
     pub(super) viewport: Option<gpui::Bounds<Pixels>>,
     pending_reveal: Option<usize>,
+    rows_changed: bool,
     clipboard_generation: u64,
     pub(super) external_generation: u64,
     in_flight_external_reload: Option<ExternalRevision>,
@@ -623,6 +624,7 @@ impl EditorPane {
             ime_caret: None,
             viewport: None,
             pending_reveal: None,
+            rows_changed: false,
             clipboard_generation: 0,
             external_generation: 0,
             in_flight_external_reload: None,
@@ -1015,6 +1017,7 @@ impl EditorPane {
             ime_caret: None,
             viewport: None,
             pending_reveal: None,
+            rows_changed: false,
             clipboard_generation: 0,
             external_generation: 0,
             in_flight_external_reload: None,
@@ -3208,7 +3211,10 @@ impl EditorPane {
             let caret_block = surface::block_index(&model.document, model.selection.head);
             if count != self.list_count {
                 self.list_count = count;
+                let top = self.list.logical_scroll_top();
                 self.reset_list(cx);
+                self.list.scroll_to(top);
+                self.rows_changed = true;
             } else if let Some(index) = caret_block {
                 self.splice_list_block(index, cx);
             }
@@ -6308,6 +6314,9 @@ impl EditorPane {
         {
             let head = model.selection.head;
             self.pending_reveal = Some(head);
+            if self.rows_changed {
+                return;
+            }
             let block_rendered =
                 surface::block_layout(&model.document, index).is_some_and(|(node, _, _)| {
                     self.layouts.contains_key(&node.id)
@@ -6332,6 +6341,38 @@ impl EditorPane {
         }
     }
 
+    fn reveal_caret_row(
+        &mut self,
+        viewport: gpui::Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self
+            .model
+            .as_ref()
+            .and_then(|model| surface::block_index(&model.document, model.selection.head))
+        else {
+            return;
+        };
+        if let Some(row) = self.list.bounds_for_item(index) {
+            let below = row.bottom() - (viewport.bottom() - self.bottom_inset);
+            let distance = below.min(row.top() - viewport.top());
+            if distance <= px(0.) {
+                return;
+            }
+            self.list.scroll_by(distance);
+        } else {
+            self.list.scroll_to(ListOffset {
+                item_ix: index,
+                offset_in_item: px(0.),
+            });
+        }
+        let entity = cx.weak_entity();
+        window.on_next_frame(move |_, cx| {
+            let _ = entity.update(cx, |_, cx| cx.notify());
+        });
+    }
+
     fn finish_reveal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_attachment_backup_focused(window) {
             self.pending_reveal = None;
@@ -6348,18 +6389,27 @@ impl EditorPane {
             .values()
             .find_map(|layout| layout.caret_bounds(head, self.wrap_end))
         else {
+            if self.rows_changed {
+                self.reveal_caret_row(viewport, window, cx);
+            }
             return;
+        };
+        let bottom = if self.rows_changed {
+            (viewport.bottom() - self.bottom_inset).max(viewport.top() + caret.size.height)
+        } else {
+            viewport.bottom()
         };
         let distance = if caret.top() < viewport.top() {
             caret.top() - viewport.top()
-        } else if caret.bottom() > viewport.bottom() {
-            caret.bottom() - viewport.bottom()
+        } else if caret.bottom() > bottom {
+            caret.bottom() - bottom
         } else {
             px(0.)
         };
         if distance == px(0.) {
             if self.projecting.is_empty() {
                 self.pending_reveal = None;
+                self.rows_changed = false;
             }
         } else {
             let entity = cx.weak_entity();
