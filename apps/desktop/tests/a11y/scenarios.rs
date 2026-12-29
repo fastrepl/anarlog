@@ -9468,6 +9468,36 @@ fn korean_localization_smoke_updates_settings_ui_menus_and_accesskit_language() 
 }
 
 #[test]
+fn the_language_selector_keeps_focus_when_the_language_changes() {
+    use desktop_gpui::{i18n, product::settings};
+
+    let app = Harness::start();
+    pin_language(&app, "ko");
+    app.app.update(|cx| {
+        i18n::set_locale("en", cx);
+    });
+    app.open(Route::Settings("app".into()));
+    let select = |locale: &str| {
+        app.tree()
+            .find(Role::Group, i18n::t_static(locale, "Language"))
+            .items(Role::ComboBox)[0]
+            .id
+    };
+    app.focus(select("en"));
+
+    app.app
+        .update(|cx| settings::apply_stored_preferences(&app.runtime, cx));
+    app.settle();
+    assert_eq!(app.tree().focus, select("ko"), "{}", app.tree().outline());
+
+    app.key_press("enter");
+    app.keys(&["f", "r", "e", "n", "c", "h"]);
+    app.press(app.tree().find(Role::ListBoxOption, "French").id);
+    assert_eq!(app.app.update(|cx| i18n::current_locale(cx)), "fr");
+    assert_eq!(app.tree().focus, select("fr"), "{}", app.tree().outline());
+}
+
+#[test]
 fn localized_root_sets_accesskit_language_and_rtl_direction() {
     use desktop_gpui::{i18n, ui::a11y::Accessible};
     use gpui::{
