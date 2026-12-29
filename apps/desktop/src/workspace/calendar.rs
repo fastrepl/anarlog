@@ -1221,7 +1221,9 @@ async fn file_event_note(
 ) -> Result<SessionId> {
     let filed = session.is_some();
     let folder = if create && !filed {
-        super::folders::named(&folder)?.into()
+        anlg_fs_sync_core::normalize_folder_path(&folder)
+            .map_err(failure)?
+            .into()
     } else {
         folder
     };
