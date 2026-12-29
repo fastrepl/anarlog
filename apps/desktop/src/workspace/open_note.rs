@@ -211,6 +211,7 @@ pub struct NoteView {
     load_generation: Generation,
     rename_state: RenameState,
     rename_generation: u64,
+    unstored: bool,
     title_actions: [FocusHandle; 3],
     newer_session: Option<(Arc<OpenSession>, Arc<OpenSession>)>,
     named_refresh: Option<Arc<str>>,
@@ -896,6 +897,7 @@ impl NoteView {
             message_locale: crate::i18n::SOURCE_LOCALE,
             rename_state: RenameState::Idle,
             rename_generation: 0,
+            unstored: false,
             title_actions: std::array::from_fn(|_| cx.focus_handle()),
             newer_session: None,
             named_refresh: None,
@@ -1564,6 +1566,7 @@ impl NoteView {
         }
         self.newer_session = None;
         self.named_refresh = None;
+        self.unstored = false;
     }
 
     pub fn remove_sessions(&mut self, ids: &[SessionId], cx: &mut Context<Self>) {
@@ -1759,13 +1762,8 @@ impl NoteView {
                     return;
                 }
                 let unchanged = this.rename_state.replaces(&this.title.read(cx).buffer);
-                let awaits_store = this
-                    .current
-                    .as_ref()
-                    .and_then(|session| session.note.as_ref())
-                    .is_some_and(DocumentSnapshot::awaits_first_store);
-                let unavailable =
-                    !awaits_store && matches!(result, Err(desktop_runtime::ServiceError::Conflict));
+                let unavailable = !this.unstored
+                    && matches!(result, Err(desktop_runtime::ServiceError::Conflict));
                 let failure = this.rename_state.failure().cloned();
                 let keep_draft = drop_draft && result.is_ok() && failure.is_some();
                 let drop_draft = drop_draft && unavailable && unchanged && failure.is_some();
@@ -1966,6 +1964,10 @@ impl NoteView {
         let id = session.summary.id.0.clone();
         self.pending_edits
             .update(cx, |banner, cx| banner.set_session(Some(id), cx));
+        self.unstored = session
+            .note
+            .as_ref()
+            .is_some_and(DocumentSnapshot::awaits_first_store);
         self.current = Some(session);
         self.hold_title(cx);
         self.sync_batch(cx);
@@ -1974,6 +1976,12 @@ impl NoteView {
         self.load_brief(cx);
         self.load_active_share(cx);
         cx.notify();
+    }
+
+    pub(super) fn set_stored(&mut self, id: &SessionId) {
+        if self.session_id() == Some(id) {
+            self.unstored = false;
+        }
     }
 
     pub(super) fn set_starting(&mut self, starting: bool, cx: &mut Context<Self>) {

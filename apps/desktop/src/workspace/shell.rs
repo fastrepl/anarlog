@@ -1811,6 +1811,9 @@ impl WorkspaceView {
                 if let Ok(retry) = retry
                     && retry.receive().await.is_ok()
                 {
+                    let _ = this.update(cx, |this, cx| {
+                        this.note.update(cx, |note, _| note.set_stored(&id))
+                    });
                     return;
                 }
             }
@@ -1832,6 +1835,7 @@ impl WorkspaceView {
         created: Option<oneshot::Sender<SessionId>>,
         cx: &mut Context<Self>,
     ) {
+        self.note.update(cx, |note, _| note.set_stored(&id));
         crate::telemetry::track(
             "note_created",
             &[("has_event_id", serde_json::json!(false))],

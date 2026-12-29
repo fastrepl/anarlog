@@ -7971,6 +7971,22 @@ impl DeletedNote {
         futures::executor::block_on(row.receive()).unwrap()
     }
 
+    fn stored_new(&self) -> Option<String> {
+        let title = self
+            .0
+            .runtime
+            .submit(|services| async move {
+                sqlx::query_scalar("SELECT title FROM sessions WHERE id NOT LIKE 's-%'")
+                    .fetch_optional(services.db.pool())
+                    .await
+                    .map_err(|error| {
+                        desktop_runtime::ServiceError::Failed(error.to_string().into())
+                    })
+            })
+            .unwrap();
+        futures::executor::block_on(title.receive()).unwrap()
+    }
+
     fn title(&self) -> String {
         let tree = self.0.tree();
         let title = tree.find(Role::TextInput, "Session title").value();
@@ -8285,6 +8301,50 @@ fn restoring_a_title_never_saves_what_was_typed() {
     release();
     note.quits();
     assert_eq!(note.title(), "Mine");
+}
+
+#[test]
+fn the_title_of_a_new_note_deleted_elsewhere_can_be_dropped() {
+    for late in [false, true] {
+        let note = DeletedNote::start();
+        let app = &note.0;
+        if late {
+            run_sql(
+                app,
+                "CREATE TRIGGER fail_note BEFORE INSERT ON sessions
+                 BEGIN SELECT RAISE(ABORT, 'synthetic'); END;",
+            );
+        }
+        let release = hold_runtime(app);
+        app.keys(&["secondary-n"]);
+        if late {
+            note.type_title("Mine");
+        }
+        release();
+        app.settle();
+        if late {
+            note.quit();
+            app.until("the refused title", |tree| {
+                tree.try_find(Role::Button, "Restore").map(|_| ())
+            });
+            run_sql(app, "DROP TRIGGER fail_note;");
+        }
+        app.until("the stored note", |_| note.stored_new());
+        run_sql(
+            app,
+            "UPDATE sessions SET deleted_at = '2026-12-28T00:00:00.000Z';",
+        );
+        note.type_title("Mine too");
+        app.keys(&["enter"]);
+        app.until("the refused title", |tree| {
+            tree.try_find(Role::Button, "Restore").map(|_| ())
+        });
+        note.press("Restore");
+        note.offered("Mine too");
+        note.press("Don't save");
+        note.released();
+        assert_eq!(Some(note.title()), note.stored_new());
+    }
 }
 
 #[test]
