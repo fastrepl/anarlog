@@ -9269,6 +9269,10 @@ msgstr "Bu notun bu cihazda klasörü yok."
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Yazdıklarınız henüz kaydedilmedi. Anarlog'u kapatmadan önce kopyalayın."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Yazdıklarınız henüz kaydedilmedi. Anarlog'u kapatmadan önce kopyalayıp başka bir yere yapıştırın."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Bir sorun oluştu. Bu ayrıntıları kapatıp yeniden açın, ardından tekrar deneyin."
@@ -9374,6 +9378,10 @@ msgstr "{app} yok sayılsın mı?"
 
 msgid "Images must be 8 MB or smaller."
 msgstr "Görseller en fazla 8 MB olabilir."
+
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Dosyalar en fazla 32 MB olabilir."
 
 msgid "Integration refreshed."
 msgstr "Entegrasyon yenilendi."

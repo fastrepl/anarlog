@@ -9258,6 +9258,10 @@ msgstr "Ennek a jegyzetnek nincs mappája ezen az eszközön."
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "A beírt szöveg még nincs mentve. Másolja ki, mielőtt bezárja az Anarlogot."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "A beírt szöveg még nincs mentve. Másolja ki, és illessze be máshová, mielőtt bezárja az Anarlogot."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Hiba történt. Zárja be, majd nyissa meg újra ezeket a részleteket, és próbálja újra."
@@ -9363,6 +9367,10 @@ msgstr "Figyelmen kívül hagyja ezt: {app}?"
 
 msgid "Images must be 8 MB or smaller."
 msgstr "A képek legfeljebb 8 MB méretűek lehetnek."
+
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "A fájlok legfeljebb 32 MB méretűek lehetnek."
 
 msgid "Integration refreshed."
 msgstr "Integráció frissítve."
