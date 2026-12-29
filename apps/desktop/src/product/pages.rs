@@ -485,7 +485,7 @@ impl PreferencesView {
                 let Some(index) = current else {
                     return;
                 };
-                self.close_languages("enter", window, cx);
+                self.close_menu("enter", window, cx);
                 self.choose_language(&options[index].value, cx);
                 return;
             }
@@ -1282,6 +1282,8 @@ impl PreferencesView {
                 .into_any_element(),
                 None,
             ));
+        } else {
+            self.close_disabled_menu("notification_completion_sound_name", false, window, cx);
         }
         div()
             .flex()
@@ -1511,8 +1513,9 @@ impl PreferencesView {
                     .child(search_apps.text),
             )
             .when(writable, |view| {
-                view.on_click(cx.listener(move |this, _, _, cx| {
+                view.on_click(cx.listener(move |this, _, window, cx| {
                     this.menu = Some(MENU);
+                    this.menu_opener = window.focused(cx);
                     this.menu_search.update(cx, |search, cx| {
                         search.set_placeholder(search_apps.text);
                         search.set_text(String::new(), cx);

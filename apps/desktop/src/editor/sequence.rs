@@ -8,6 +8,9 @@ pub trait Measured: Clone {
     fn is_image(&self) -> bool {
         false
     }
+    fn json_depth(&self) -> u16 {
+        0
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -24,6 +27,7 @@ enum Tree<T> {
         render_blocks: usize,
         height: u32,
         has_image: bool,
+        json_depth: u16,
     },
 }
 
@@ -119,6 +123,14 @@ impl<T: Measured> Sequence<T> {
         }
     }
 
+    pub fn json_depth(&self) -> u16 {
+        match self.0.as_deref() {
+            None => 0,
+            Some(Tree::Leaf(value)) => value.json_depth(),
+            Some(Tree::Branch { json_depth, .. }) => *json_depth,
+        }
+    }
+
     pub fn visit_images(&self, base: usize, f: &mut impl FnMut(usize, &T)) {
         if !self.has_image() {
             return;
@@ -154,6 +166,7 @@ impl<T: Measured> Sequence<T> {
             render_blocks: left.render_blocks() + right.render_blocks(),
             height: 1 + left.height().max(right.height()),
             has_image: left.has_image() || right.has_image(),
+            json_depth: left.json_depth().max(right.json_depth()),
             left,
             right,
         })))

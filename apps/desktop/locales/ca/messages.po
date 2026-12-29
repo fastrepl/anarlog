@@ -8662,6 +8662,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "El que has escrit encara no s'ha desat. Copia-ho abans de tancar l'Anarlog."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "No s'ha canviat res perquè hi hauria massa nivells imbricats. Fes servir menys nivells i torna-ho a provar."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "El que has escrit encara no s'ha desat. Copia-ho i enganxa-ho en un altre lloc abans de tancar l'Anarlog."
 
@@ -10218,6 +10222,14 @@ msgstr "Les pestanyes fixades encara s'estan desant; torna a provar de sortir qu
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Les pestanyes fixades superen el límit de 64 KiB."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "No s'han pogut carregar les pestanyes fixades. La llista desada no es pot llegir, de manera que s'ha deixat sense canvis."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "No s'han pogut carregar les pestanyes fixades. Reinicia l'Anarlog per tornar-ho a provar."
 
 #. Reason shown after the translated "Unsupported:" prefix in the window status line when saved pinned tabs are too large to load. "Stored data retained" means the saved pins were left untouched.
 #: src/application.rs

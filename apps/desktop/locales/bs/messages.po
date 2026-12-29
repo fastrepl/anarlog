@@ -9277,6 +9277,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Ono što ste upisali još nije sačuvano. Kopirajte to prije nego što zatvorite Anarlog."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Ništa nije promijenjeno jer bi ugniježđenost bila preduboka. Koristite manje nivoa, pa pokušajte ponovo."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "Ono što ste upisali još nije sačuvano. Kopirajte to i zalijepite na drugo mjesto prije nego što zatvorite Anarlog."
 
@@ -10963,6 +10967,14 @@ msgstr "Zalijepite kod za autorizaciju da nastavite."
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Zakačene kartice prelaze ograničenje od 64 KiB."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Nije moguće učitati vaše zakačene kartice. Sačuvani spisak se ne može pročitati, pa je ostavljen nepromijenjen."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Nije moguće učitati vaše zakačene kartice. Ponovo pokrenite Anarlog da pokušate ponovo."
 
 #: src/application.rs
 #: src/workspace/pins.rs

@@ -7643,6 +7643,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Dak li ktibt għadu ma ġiex issejvjat. Ikkopjah qabel tagħlaq Anarlog."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Ma nbidel xejn għax ikun hemm wisq livelli ġo xulxin. Uża inqas livelli, imbagħad erġa' pprova."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "Dak li ktibt għadu ma ġiex issejvjat. Ikkopjah u waħħlu x'imkien ieħor qabel tagħlaq Anarlog."
 
@@ -9554,6 +9558,14 @@ msgstr "It-tabs imwaħħla għadhom qed jiġu ssejvjati; erġa' pprova oħroġ w
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "It-tabs imwaħħla jaqbżu l-limitu ta' 64 KiB."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "It-tabs imwaħħla tiegħek ma setgħux jitgħabbew. Il-lista ssejvjata ma tistax tinqara, għalhekk tħalliet kif kienet."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "It-tabs imwaħħla tiegħek ma setgħux jitgħabbew. Erġa' ibda Anarlog biex terġa' tipprova."
 
 #. Reason shown after the translated "Unsupported:" prefix in the window status line when saved pinned tabs are too large to load. "Stored data retained" means the saved pins were left untouched.
 #: src/application.rs

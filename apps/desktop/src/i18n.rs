@@ -875,6 +875,9 @@ pub fn unsaved_text_error(
     with_reason(error, UNSAVED_TEXT, cx)
 }
 
+pub(crate) const NESTED_TOO_DEEPLY: &str =
+    "Nothing changed because that would be nested too deeply. Use fewer levels, then try again.";
+
 const DETACHED_TEXT: &str =
     "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog.";
 
@@ -885,7 +888,7 @@ pub fn detached_text_error(
     with_reason(error, DETACHED_TEXT, cx)
 }
 
-fn with_reason(
+pub(crate) fn with_reason(
     error: &desktop_runtime::ServiceError,
     advice: &'static str,
     cx: &App,

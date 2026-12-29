@@ -194,8 +194,15 @@ impl EditorModel {
         let revision = self.revision;
         let mapping = self.last_mapping.take();
         let marks = self.stored_marks.clone();
+        let input_rule = self.last_input_rule.clone();
         self.batch_cost = Some(0);
-        let result = action(self);
+        let result = action(self).and_then(|()| {
+            if self.document.too_deep_to_save() {
+                Err(crate::i18n::NESTED_TOO_DEEPLY.into())
+            } else {
+                Ok(())
+            }
+        });
         let cost = self.batch_cost.take().expect("active transaction");
         if result.is_err() {
             self.document.root = before.root;
@@ -203,6 +210,7 @@ impl EditorModel {
             self.revision = revision;
             self.last_mapping = mapping;
             self.stored_marks = marks;
+            self.last_input_rule = input_rule;
         } else if revision != self.revision {
             if let Some(composition) = &mut self.composition {
                 composition.bytes += cost;
@@ -242,6 +250,24 @@ impl EditorModel {
         self.last_input_rule = None;
         self.typing = None;
         self.erased_composition = None;
+    }
+
+    pub fn edit_at(
+        &mut self,
+        selection: Selection,
+        edit: impl FnOnce(&mut Self) -> EditResult<()>,
+    ) -> EditResult<()> {
+        let before = self.selection;
+        let marks = self.stored_marks.clone();
+        let input_rule = self.last_input_rule.clone();
+        let typing = self.typing.take();
+        self.select(selection);
+        edit(self).inspect_err(|_| {
+            self.selection = before;
+            self.stored_marks = marks;
+            self.last_input_rule = input_rule;
+            self.typing = typing;
+        })
     }
 
     pub fn normalize_endpoint(&self, position: usize, prefer_end: bool) -> usize {
@@ -298,7 +324,7 @@ impl EditorModel {
     }
 
     pub fn replace(&mut self, range: Range<usize>, text: &str) -> EditResult<()> {
-        self.replace_inner(range, text).map(|_| ())
+        self.transaction(|model| model.replace_inner(range, text).map(|_| ()))
     }
 
     fn replace_inner(&mut self, mut range: Range<usize>, text: &str) -> EditResult<usize> {
@@ -1417,17 +1443,18 @@ impl EditorModel {
             composition.replaced |= replacement.start < composition.range.start
                 || replacement.end > composition.range.end;
         }
-        let start = match self.replace_inner(replacement.clone(), text) {
-            Ok(start) => start,
-            Err(error) => {
-                if new_composition {
-                    self.composition = None;
-                } else {
-                    self.end_erased_composition();
-                }
-                return Err(error);
+        let mut start = 0;
+        if let Err(error) = self.transaction(|model| {
+            start = model.replace_inner(replacement, text)?;
+            Ok(())
+        }) {
+            if new_composition {
+                self.composition = None;
+            } else {
+                self.end_erased_composition();
             }
-        };
+            return Err(error);
+        }
         let end = start + text.encode_utf16().count();
         self.composition
             .as_mut()
@@ -1514,7 +1541,7 @@ impl EditorModel {
         if kind == "underline" && !self.allow_underline {
             return Ok(());
         }
-        self.apply_mark(kind, None)
+        self.transaction(|model| model.apply_mark(kind, None))
     }
 
     pub fn mark_active(&self, kind: &str) -> bool {
@@ -1666,6 +1693,10 @@ impl EditorModel {
     }
 
     pub fn set_link(&mut self, href: &str) -> EditResult<()> {
+        self.transaction(|model| model.set_link_inner(href))
+    }
+
+    fn set_link_inner(&mut self, href: &str) -> EditResult<()> {
         self.ensure_editable()?;
         if !href.is_empty() && !super::clipboard::openable_link(href) {
             return Err("Links must use HTTP or HTTPS".into());
@@ -1915,6 +1946,10 @@ impl EditorModel {
     }
 
     pub fn set_block(&mut self, kind: &str, level: Option<u8>) -> EditResult<()> {
+        self.transaction(|model| model.set_block_inner(kind, level))
+    }
+
+    fn set_block_inner(&mut self, kind: &str, level: Option<u8>) -> EditResult<()> {
         self.ensure_editable()?;
         let head = self.normalize_endpoint(self.selection.head, false);
         let resolved = self.document.resolve(head)?;
@@ -2111,8 +2146,9 @@ impl EditorModel {
         }
         let start = self.document.first_caret();
         if self.document.resolve(start).is_ok() {
-            self.select(Selection::caret(start));
-            self.replace(start..start, text)?;
+            self.edit_at(Selection::caret(start), |model| {
+                model.replace(start..start, text)
+            })?;
             self.select(Selection::caret(start));
             return Ok(());
         }
@@ -2605,6 +2641,10 @@ impl EditorModel {
     }
 
     pub fn wrap_block(&mut self, kind: &str) -> EditResult<()> {
+        self.transaction(|model| model.wrap_block_inner(kind))
+    }
+
+    fn wrap_block_inner(&mut self, kind: &str) -> EditResult<()> {
         self.ensure_editable()?;
         let head = self.normalize_endpoint(
             self.selection.head,
@@ -2657,6 +2697,10 @@ impl EditorModel {
     }
 
     pub fn indent_list(&mut self, outdent: bool) -> EditResult<()> {
+        self.transaction(|model| model.indent_list_inner(outdent))
+    }
+
+    fn indent_list_inner(&mut self, outdent: bool) -> EditResult<()> {
         self.ensure_editable()?;
         let head = self.normalize_endpoint(
             self.selection.head,
@@ -3337,13 +3381,17 @@ impl EditorModel {
         forward: bool,
         extend: impl FnOnce(&mut Self) -> EditResult<()>,
     ) -> EditResult<()> {
+        let before = self.selection;
+        let marks = self.stored_marks.clone();
+        let input_rule = self.last_input_rule.clone();
+        let typing = self.typing.take();
         if self.selection.is_empty() {
             if self.remove_adjacent_block_atom(forward)? {
                 return Ok(());
             }
-            let before = self.selection;
             extend(self)?;
             if self.selection.is_empty() {
+                self.typing = typing;
                 return Ok(());
             }
             let range = self.selection.range();
@@ -3354,7 +3402,12 @@ impl EditorModel {
                 return Ok(());
             }
         }
-        self.replace(self.selection.range(), "")
+        self.replace(self.selection.range(), "").inspect_err(|_| {
+            self.selection = before;
+            self.stored_marks = marks;
+            self.last_input_rule = input_rule;
+            self.typing = typing;
+        })
     }
 
     pub fn backspace_smart(&mut self, allow_undo_input_rule: bool) -> EditResult<()> {

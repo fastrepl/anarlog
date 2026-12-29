@@ -23,6 +23,7 @@ use crate::{
 };
 
 pub const MAX_WATCH_ROWS: usize = 1000;
+const OVERSIZED_SNAPSHOT: &str = "Watch snapshot exceeds row bound";
 const WAITING_REFRESH: Duration = Duration::from_secs(2);
 
 struct SizeBound(usize);
@@ -136,7 +137,7 @@ impl QueryEventSink for Sink {
             *self.terminal_error.lock().map_err(|e| e.to_string())? = Some(error);
             self.snapshots
                 .send_modify(|snapshot| snapshot.sequence += 1);
-            return Err("Watch snapshot exceeds row bound".into());
+            return Err(OVERSIZED_SNAPSHOT.into());
         }
         self.snapshots.send_if_modified(|snapshot| {
             if !self.invalidate_on_refresh
@@ -188,6 +189,18 @@ pub struct QueryWatch {
 }
 
 impl QueryWatch {
+    pub fn opened_oversized(error: &ServiceError) -> bool {
+        matches!(error, ServiceError::Failed(message) if message.ends_with(OVERSIZED_SNAPSHOT))
+    }
+
+    pub fn follows_changes(&self) -> bool {
+        self.slot.is_none()
+            || matches!(
+                self.registration.analysis,
+                DependencyAnalysis::Reactive { .. }
+            )
+    }
+
     pub fn terminal_error(&self) -> Option<ServiceError> {
         self.terminal_error
             .lock()
