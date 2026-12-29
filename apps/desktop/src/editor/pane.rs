@@ -1947,7 +1947,7 @@ impl EditorPane {
         )
     }
 
-    pub(super) fn is_remotely_deleted(&self) -> bool {
+    pub(crate) fn is_remotely_deleted(&self) -> bool {
         matches!(
             self.lifecycle,
             DocumentLifecycle::Loading {
