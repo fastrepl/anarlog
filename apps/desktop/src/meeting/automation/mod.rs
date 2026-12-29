@@ -922,7 +922,7 @@ fn reminder_events(runtime: &RuntimeHandle) -> Result<desktop_runtime::Reply<Vec
             .executor
             .execute(
                 format!(
-                    "SELECT e.id, substr(e.title,1,4096) AS title, e.started_at, substr(e.meeting_link,1,4096) AS meeting_link
+                    "SELECT e.id, CAST(substr(e.title,1,4096) AS BLOB) AS title, e.started_at, substr(e.meeting_link,1,4096) AS meeting_link
                      FROM events e
                      WHERE e.deleted_at IS NULL AND e.started_at <> '' AND e.is_all_day = 0
                         AND julianday(e.started_at) BETWEEN julianday('now','-1 day') AND julianday('now','+1 day')
@@ -936,9 +936,13 @@ fn reminder_events(runtime: &RuntimeHandle) -> Result<desktop_runtime::Reply<Vec
         Ok(rows
             .iter()
             .filter_map(|row| {
+                let title = serde_json::from_value(row["title"].clone()).ok()?;
+                let title = String::from_utf8(title)
+                    .inspect_err(|error| tracing::warn!(%error, "event reminder skipped"))
+                    .ok()?;
                 Some(ReminderEvent {
                     id: text(row, "id"),
-                    title: text(row, "title"),
+                    title,
                     start: crate::workspace::calendar::parse_instant(&text(row, "started_at"))?,
                     meeting_link: text(row, "meeting_link"),
                 })
