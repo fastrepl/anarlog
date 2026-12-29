@@ -8051,7 +8051,7 @@ mod tests {
     fn advice_to_reopen_waits_for_the_last_save_and_for_updates_to_resume(
         cx: &mut gpui::TestAppContext,
     ) {
-        let (fixture, cx) = summary_fixture(cx, "Standup", &["first"]);
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first", "second"]);
         let note = fixture.note.clone();
         let editor = summary_editor(&note, "first", cx);
         settle(cx, |cx| {
@@ -8076,6 +8076,9 @@ mod tests {
         }
         assert!(!held_after(3, cx));
 
+        note.update(cx, |note, cx| {
+            note.select_tab(NoteTab::Summary("second".into()), cx)
+        });
         execute(
             &fixture.runtime,
             "UPDATE session_documents SET updated_at = CAST(x'ff' AS TEXT) WHERE id = 'first'",
@@ -8085,6 +8088,7 @@ mod tests {
             cx.executor().advance_clock(Duration::from_secs(1));
             editor.read_with(cx, |editor, _| editor.is_watch_stopped_message())
         });
+        assert!(note.read_with(cx, |note, _| note.keep_open));
         editor.update(cx, |editor, cx| editor.replace_content("{", cx));
         assert!(!editor.read_with(cx, |editor, _| editor.is_watch_stopped_message()));
         assert!(held_after(3, cx));

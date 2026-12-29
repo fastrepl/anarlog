@@ -2134,29 +2134,32 @@ impl EditorPane {
             Ok(DocumentWatchEvent::Absent { observed_seq }) => {
                 self.mark_remotely_deleted(observed_seq, cx)
             }
-            Err(error) => match &mut self.lifecycle {
-                DocumentLifecycle::Loading {
-                    pending_watch,
-                    watch_error,
-                } => {
-                    if !matches!(pending_watch, Some(PendingWatchUpdate::Deleted { .. })) {
-                        *watch_error = Some(error.clone());
+            Err(error) => {
+                self.watch_stopped = true;
+                match &mut self.lifecycle {
+                    DocumentLifecycle::Loading {
+                        pending_watch,
+                        watch_error,
+                    } => {
+                        if !matches!(pending_watch, Some(PendingWatchUpdate::Deleted { .. })) {
+                            *watch_error = Some(error.clone());
+                            self.warn_watch_stopped(&error);
+                        }
+                    }
+                    DocumentLifecycle::LoadFailed { .. }
+                    | DocumentLifecycle::Loaded(
+                        SyncState::RemotelyDeleted { .. }
+                        | SyncState::SaveError { .. }
+                        | SyncState::SaveConflict {
+                            remote: ConflictRemote::LoadFailed,
+                            ..
+                        },
+                    ) => {}
+                    _ => {
                         self.warn_watch_stopped(&error);
                     }
                 }
-                DocumentLifecycle::LoadFailed { .. }
-                | DocumentLifecycle::Loaded(
-                    SyncState::RemotelyDeleted { .. }
-                    | SyncState::SaveError { .. }
-                    | SyncState::SaveConflict {
-                        remote: ConflictRemote::LoadFailed,
-                        ..
-                    },
-                ) => self.watch_stopped = true,
-                _ => {
-                    self.warn_watch_stopped(&error);
-                }
-            },
+            }
         }
     }
 
@@ -5389,7 +5392,6 @@ impl EditorPane {
     }
 
     fn warn_watch_stopped(&mut self, error: &str) {
-        self.watch_stopped = true;
         self.warn_as(
             format!("{WATCH_STOPPED_PREFIX} {error}"),
             WATCH_STOPPED_MESSAGE,

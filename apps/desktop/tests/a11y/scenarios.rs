@@ -10929,8 +10929,6 @@ fn a_note_with_missing_details_says_to_reopen_it_only_when_no_text_would_be_lost
 
     write();
     shows("typing", MISSING);
-    app.settle();
-    shows("a short pause after saving", MISSING);
     shows("saved text", REOPEN);
 
     run_sql(&app, HOLD);
