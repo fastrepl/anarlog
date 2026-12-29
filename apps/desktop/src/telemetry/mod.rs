@@ -362,6 +362,7 @@ pub fn track(event: impl Into<String>, props: &[(&str, Value)]) {
 #[cfg(test)]
 thread_local! {
     static THREAD_TELEMETRY: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    static THREAD_PERSON: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
     static TRACKED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
@@ -371,8 +372,21 @@ pub(crate) fn set_thread_telemetry(enabled: bool) {
 }
 
 #[cfg(test)]
+pub(crate) fn set_thread_person(person: Option<&str>) {
+    THREAD_PERSON.with(|thread| *thread.borrow_mut() = person.map(str::to_owned));
+}
+
+#[cfg(test)]
 pub(crate) fn take_tracked() -> Vec<String> {
     TRACKED.with(|tracked| std::mem::take(&mut *tracked.borrow_mut()))
+}
+
+pub(crate) fn person() -> Option<String> {
+    #[cfg(test)]
+    if let Some(person) = THREAD_PERSON.with(|person| person.borrow().clone()) {
+        return Some(person);
+    }
+    analytics::distinct_id().flatten()
 }
 
 pub fn set_properties(set: Map<String, Value>, set_once: Map<String, Value>) {

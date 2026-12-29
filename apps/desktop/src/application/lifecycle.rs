@@ -7371,6 +7371,8 @@ mod tests {
 
         let fixture = open_app_with_detached_note(cx);
         let other = new_note(&fixture, "Other note");
+        crate::telemetry::set_thread_telemetry(true);
+        crate::telemetry::take_tracked();
         assert!(try_edit(
             fixture.main_window,
             &fixture.main_memo,
@@ -7399,12 +7401,53 @@ mod tests {
         });
         let stored = stored_memo(&fixture.runtime, &fixture.session_id);
         let clean = !cx.read(|cx| fixture.main_memo.read(cx).is_dirty());
+        let edits = crate::telemetry::take_tracked()
+            .into_iter()
+            .filter(|event| event == "note_edited")
+            .count();
         close(fixture, cx);
+        assert_eq!(edits, 1, "the edit saved after leaving is counted once");
         assert!(
             unsaved,
             "the other note showed while the left memo was still saving"
         );
         assert!(clean && stored.contains("typed before switching"));
+    }
+
+    #[gpui::test]
+    fn an_edit_saved_after_signing_out_or_opting_out_is_not_counted(cx: &mut gpui::TestAppContext) {
+        use crate::workspace::navigation::Route;
+
+        for signs_out in [true, false] {
+            let fixture = open_app_with_detached_note(cx);
+            let other = new_note(&fixture, "Other note");
+            crate::telemetry::set_thread_telemetry(true);
+            crate::telemetry::set_thread_person(Some("user-a"));
+            crate::telemetry::take_tracked();
+            assert!(try_edit(
+                fixture.main_window,
+                &fixture.main_memo,
+                " typed before leaving",
+                cx
+            ));
+            move_to(&fixture, Route::Session(other.clone()), cx);
+            let release = hold_queue(&fixture.runtime);
+            wait_until(cx, |cx| {
+                shown(&fixture, cx) == (Route::Session(other.clone()), Some(other.clone()))
+            });
+            assert!(left(&fixture, &fixture.session_id, cx));
+            if signs_out {
+                crate::telemetry::set_thread_person(Some("signed-out-install"));
+            } else {
+                crate::telemetry::set_thread_telemetry(false);
+            }
+            release();
+            wait_until(cx, |cx| !left(&fixture, &fixture.session_id, cx));
+            let tracked = crate::telemetry::take_tracked();
+            close(fixture, cx);
+            crate::telemetry::set_thread_person(None);
+            assert!(!tracked.contains(&"note_edited".to_owned()), "{signs_out}");
+        }
     }
 
     #[gpui::test]

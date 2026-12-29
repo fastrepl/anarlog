@@ -88,7 +88,7 @@ Every failure event (`session_start_failed`, `recording_failed`, `transcription_
 | `permission_resolved` | `permission`, `entry_point`, `status` | Permission answered |
 | `ai_provider_configured` | `provider`, `type` | Provider connected |
 | `note_created` | `has_event_id` | New note |
-| `note_edited` | `has_content` | Note edited |
+| `note_edited` | `has_content` | An edited memo with text was saved: once per note and window until the app restarts, never for the onboarding demo note. Edits to summaries, titles and transcripts don't count. 1.x sent it each time a note was reopened and edited, before the save, and counted the demo note |
 | `session_started` | `stt_provider`, `stt_model`, `has_calendar_event`, `transcription_mode` (`live`, `batch`, `batch_only_setup_required`), `setup_reason` (record-only starts), `start_latency_ms` | Recording begins |
 | `session_start_failed` | failure properties | Recording couldn't start |
 | `recording_started` | `provider` | Capture is live |
