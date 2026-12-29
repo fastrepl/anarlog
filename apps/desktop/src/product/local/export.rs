@@ -259,10 +259,10 @@ fn plain_text(node: &Value) -> Option<String> {
 
 static LINE: LazyLock<regex::Regex> =
     LazyLock::new(|| regex::Regex::new(r"\S(?:[^\r\n]*\S)?").expect("constant expression"));
-static ADDRESS: LazyLock<regex::Regex> =
-    LazyLock::new(|| regex::Regex::new(r"https?://").expect("constant expression"));
+static WEB_ADDRESS: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"(?i)https?://|www\.").expect("constant expression"));
 static TARGET: LazyLock<regex::Regex> =
-    LazyLock::new(|| regex::Regex::new(r"[\\()<>]|&#?\w+;").expect("constant expression"));
+    LazyLock::new(|| regex::Regex::new(r"[\\()<>[:cntrl:]]|&#?\w+;").expect("constant expression"));
 
 fn ends_format_with_punctuation(node: &Value, edge: fn(&str) -> Option<char>) -> bool {
     let text = node["text"].as_str().unwrap_or_default();
@@ -276,7 +276,7 @@ fn ends_format_with_punctuation(node: &Value, edge: fn(&str) -> Option<char>) ->
     has(["bold", "italic"])
         && edge(text).is_some_and(|ch| {
             !ch.is_whitespace()
-                && (!ch.is_alphanumeric() || has(["link", "code"]) || ADDRESS.is_match(text))
+                && (!ch.is_alphanumeric() || has(["link", "code"]) || WEB_ADDRESS.is_match(text))
         })
 }
 
@@ -294,17 +294,18 @@ fn typed_text(
         marks.sort_by_key(|mark| mark["type"] == "code");
         let code = marks.last().is_some_and(|mark| mark["type"] == "code");
         let own_address = !code
-            && ADDRESS
+            && WEB_ADDRESS
                 .find(&text)
                 .is_some_and(|scheme| scheme.start() == 0 && scheme.end() < text.len())
-            && !text.contains(|ch: char| ch.is_whitespace() || "<>".contains(ch));
+            && !text
+                .contains(|ch: char| ch.is_whitespace() || ch.is_control() || "<>".contains(ch));
         let mut literal = None;
         marks.retain_mut(|mark| {
             if mark["type"] != "link" {
                 return true;
             }
             if own_address && mark["attrs"]["href"] == *text && mark["attrs"]["title"].is_null() {
-                literal = Some(literal_address(&text));
+                literal = Some(literal_address(&text, &text));
                 return false;
             }
             escape_attributes(mark, names);
@@ -323,7 +324,14 @@ fn typed_text(
             return vec![node];
         }
     }
-    let space = |text: &str| json!({"type": "text", "text": text, "marks": links});
+    let space = |text: &str| {
+        let marks: &[Value] = if text.contains(['\r', '\n']) {
+            &[]
+        } else {
+            &links
+        };
+        json!({"type": "text", "text": text, "marks": marks})
+    };
     let mut nodes = Vec::new();
     let mut end = 0;
     for line in LINE.find_iter(&text) {
@@ -331,15 +339,16 @@ fn typed_text(
         let mut literal = if !links.is_empty() || format == Format::Pdf {
             escape_markdown(line.as_str())
         } else {
-            escape_around_addresses(line.as_str(), plain && next.is_none())
+            escape_around_addresses(line.as_str(), plain && next.is_none() && !after_punctuation)
         };
-        let encoded = |ch: char| format!("&#{};", ch as u32);
         if plain
             && after_punctuation
             && line.start() == 0
             && let Some(ch) = literal.chars().next().filter(|ch| ch.is_alphanumeric())
         {
-            literal.replace_range(..ch.len_utf8(), &encoded(ch));
+            literal.replace_range(..ch.len_utf8(), "");
+            let escape = if literal.starts_with('_') { "\\" } else { "" };
+            literal.insert_str(0, &(encoded(ch) + escape));
         }
         if next.is_none() && line.end() == text.len() && literal.ends_with(r"\!") {
             literal.replace_range(literal.len() - 2.., "!");
@@ -354,6 +363,9 @@ fn typed_text(
                 .filter(|ch| ch.is_alphanumeric())
         {
             literal.truncate(literal.len() - ch.len_utf8());
+            if literal.ends_with('_') && !literal.ends_with(r"\_") {
+                literal.insert(literal.len() - 1, '\\');
+            }
             literal.push_str(&encoded(ch));
         }
         node["text"] = json!(placeholder(names, literal));
@@ -363,6 +375,10 @@ fn typed_text(
     nodes.push(space(&text[end..]));
     nodes.retain(|node| node["text"] != "");
     nodes
+}
+
+fn encoded(ch: char) -> String {
+    format!("&#{};", ch as u32)
 }
 
 fn escape_attributes(node: &mut Value, names: &mut Vec<(String, String)>) {
@@ -375,8 +391,12 @@ fn escape_attributes(node: &mut Value, names: &mut Vec<(String, String)>) {
         };
         let literal = match name.as_str() {
             "href" | "src" => literal_target(text),
-            "alt" | "title" => escape_markdown(text)
-                .replace("\\&", "&amp;")
+            "alt" | "title" => text
+                .split('&')
+                .map(escape_markdown)
+                .collect::<Vec<_>>()
+                .join("&amp;")
+                .replace('\n', "&#10;")
                 .replace('"', "\\\""),
             _ => continue,
         };
@@ -386,10 +406,14 @@ fn escape_attributes(node: &mut Value, names: &mut Vec<(String, String)>) {
 
 fn literal_target(url: &str) -> String {
     let target = TARGET.replace_all(url, |found: &regex::Captures<'_>| {
-        found[0].strip_prefix('&').map_or_else(
-            || format!("\\{}", &found[0]),
-            |entity| format!("&amp;{entity}"),
-        )
+        let found = &found[0];
+        if let Some(entity) = found.strip_prefix('&') {
+            format!("&amp;{entity}")
+        } else if found.contains(char::is_control) {
+            found.chars().map(encoded).collect()
+        } else {
+            format!("\\{found}")
+        }
     });
     if url.contains(char::is_whitespace) {
         format!("<{target}>")
@@ -398,11 +422,11 @@ fn literal_target(url: &str) -> String {
     }
 }
 
-fn literal_address(url: &str) -> String {
-    if url.contains(';') {
-        format!("[{}]({})", escape_markdown(url), literal_target(url))
+fn literal_address(text: &str, target: &str) -> String {
+    if text.contains(';') || !text.starts_with(['h', 'H']) {
+        format!("[{}]({})", escape_markdown(text), literal_target(target))
     } else {
-        format!("<{url}>")
+        format!("<{target}>")
     }
 }
 
@@ -415,7 +439,7 @@ fn address_length(text: &str) -> usize {
             ')' if open.pop() != Some('(') => break,
             ']' if open.pop() != Some('[') => break,
             '<' | '>' | '"' => break,
-            _ if ch.is_whitespace() => break,
+            _ if ch.is_whitespace() || ch.is_control() => break,
             _ => {}
         }
         let ends_sentence = "([!,.:;?'*~`".contains(ch);
@@ -427,18 +451,31 @@ fn address_length(text: &str) -> usize {
 }
 
 fn escape_around_addresses(text: &str, alone: bool) -> String {
-    let mut escaped = escape_markdown(text);
-    if alone && escaped == text {
+    let escaped = escape_markdown(text);
+    if (alone && escaped == text) || !WEB_ADDRESS.is_match(text) {
         return escaped;
     }
-    escaped.clear();
+    let mut escaped = String::new();
     let mut from = 0;
     let mut end = 0;
-    while let Some(scheme) = ADDRESS.find_at(text, from) {
-        from = scheme.end() + address_length(&text[scheme.end()..]);
-        if from > scheme.end() {
-            escaped.push_str(&escape_markdown(&text[end..scheme.start()]));
-            escaped.push_str(&literal_address(&text[scheme.start()..from]));
+    while let Some(prefix) = WEB_ADDRESS.find_at(text, from) {
+        from = prefix.end();
+        let has_scheme = prefix.as_str().ends_with('/');
+        let before = text[..prefix.start()].chars().next_back();
+        let starts_address = before.is_none_or(|ch| {
+            if has_scheme {
+                !ch.is_ascii_alphabetic()
+            } else {
+                ch.is_whitespace() || "(*_~".contains(ch)
+            }
+        });
+        let length = address_length(&text[from..]);
+        if starts_address && length > 0 {
+            from += length;
+            let url = &text[prefix.start()..from];
+            let scheme = if has_scheme { "" } else { "http://" };
+            escaped.push_str(&escape_markdown(&text[end..prefix.start()]));
+            escaped.push_str(&literal_address(url, &format!("{scheme}{url}")));
             end = from;
         }
     }
@@ -596,7 +633,7 @@ fn escape_markdown(text: &str) -> String {
     let digits = text.bytes().take_while(u8::is_ascii_digit).count();
     let mut escaped = String::with_capacity(text.len());
     for (index, ch) in text.char_indices() {
-        let starts_block = (index == 0 && "#+-=>(".contains(ch))
+        let starts_block = (index == 0 && "#+-=>(|:".contains(ch))
             || (index > 0
                 && index == digits
                 && ".)".contains(ch)

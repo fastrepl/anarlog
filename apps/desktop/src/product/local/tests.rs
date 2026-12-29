@@ -2930,7 +2930,7 @@ fn markdown_and_pdf_exports_show_text_links_and_images_as_written() {
     let bold = |text: &str| marked(text, json!({"type":"bold"}));
     let paragraph = |nodes: &[Value]| json!({"type":"paragraph","content":nodes});
     let image = json!({"type":"image","attrs":{
-        "src":"https://example.invalid/a(b_c.png","alt":"R&D [x] _y_","title":"a \"b\" &amp;"
+        "src":"https://example.invalid/a(b_c.png","alt":r"R&D \& [x] _y_","title":"a \"b\" &amp;"
     }});
     let url = "https://example.invalid/a_b_c?d=1&e_f=2#g_h";
     let blocks = [
@@ -2939,7 +2939,7 @@ fn markdown_and_pdf_exports_show_text_links_and_images_as_written() {
         paragraph(&[
             link("a_b [c] *d* <e>", "https://example.invalid/a(b"),
             text(" and "),
-            link("f", r"https://example.invalid/a b\)&copy;"),
+            link("f", "https://example.invalid/a b\\)\n&copy;"),
         ]),
         paragraph(&[
             link(url, url),
@@ -2964,6 +2964,7 @@ fn markdown_and_pdf_exports_show_text_links_and_images_as_written() {
             bold("회의(안)"),
             text("은"),
         ]),
+        paragraph(&[bold("(x)"), text("a_b_c"), bold("(y)")]),
         image,
         json!({"type":"bulletList","content":[
             {"type":"listItem","content":[paragraph(&[text("- a_b & <c>")])]}
@@ -2980,7 +2981,12 @@ fn markdown_and_pdf_exports_show_text_links_and_images_as_written() {
     let typed_line = |(before, url, after)| paragraph(&[text(&format!("{before}{url}{after}"))]);
     body.extend(typed.map(typed_line));
     let line_break = json!({"type":"hardBreak"});
-    body.push(paragraph(&[text(url), line_break.clone(), text("next")]));
+    body.push(paragraph(&[
+        bold("(b)"),
+        text(url),
+        line_break.clone(),
+        text("next"),
+    ]));
     body.push(paragraph(&[text("last"), line_break.clone()]));
     let mut meeting = data::parse("md", "Typed", "").unwrap().remove(0);
     meeting.documents[0]["body_format"] = json!("prosemirror_json");
@@ -2994,7 +3000,7 @@ fn markdown_and_pdf_exports_show_text_links_and_images_as_written() {
         };
         let input = export::content(&meeting, &options, &mut Vec::new()).unwrap();
         let output = input.memo_md.unwrap();
-        let mut scheme = "https:";
+        let mut slashes = "://";
         let mut expected = blocks.to_vec();
         for block in &mut expected {
             if block["type"] == "image" {
@@ -3006,19 +3012,25 @@ fn markdown_and_pdf_exports_show_text_links_and_images_as_written() {
                 paragraph(&[text(before), link(url, url), text(after)])
             }));
             expected.push(paragraph(&[
+                bold("(b)"),
                 link(url, url),
                 line_break.clone(),
                 text("next"),
             ]));
         } else {
-            scheme = "unlinked:";
+            slashes = ":";
             expected.extend(typed.map(typed_line));
-            expected.push(paragraph(&[text(url), line_break.clone(), text("next")]));
+            expected.push(paragraph(&[
+                bold("(b)"),
+                text(url),
+                line_break.clone(),
+                text("next"),
+            ]));
         }
         expected.push(paragraph(&[text("last")]));
-        let expected = json!(expected).to_string().replace("https:", scheme);
+        let expected = json!(expected).to_string().replace("://", slashes);
         let expected: Value = serde_json::from_str(&expected).unwrap();
-        let rendered = anlg_tiptap::md_to_tiptap_json(&output.replace("https:", scheme)).unwrap();
+        let rendered = anlg_tiptap::md_to_tiptap_json(&output.replace("://", slashes)).unwrap();
         assert_eq!(rendered["content"], expected, "{format:?}: {output}");
     }
 }
