@@ -5306,7 +5306,27 @@ fn a_draft_refused_before_its_note_was_stored_is_sent_again_once_it_is(cx: &mut 
     let (fixture, cx) = fixture(cx, vec![]);
     let runtime = fixture._runtime.clone();
     let doc = |text| json!({"type": "doc", "content": [paragraph(text)]}).to_string();
-    for case in ["refused", "still saving", "typed on", "changed", "deleted"] {
+    let hold = || {
+        let (release, held) = futures::channel::oneshot::channel::<()>();
+        let hold = runtime
+            .submit(move |_| async move {
+                let _ = held.await;
+                Ok(())
+            })
+            .unwrap();
+        move || {
+            release.send(()).unwrap();
+            block_on(hold.receive()).unwrap();
+        }
+    };
+    for case in [
+        "refused",
+        "still saving",
+        "typed on",
+        "seen twice",
+        "changed",
+        "deleted",
+    ] {
         let mut session = OpenSession::unstored(case.into(), "".into());
         let base = session.note.clone().unwrap();
         let context = LaneContext {
@@ -5323,6 +5343,7 @@ fn a_draft_refused_before_its_note_was_stored_is_sent_again_once_it_is(cx: &mut 
         settle(cx, |cx| {
             editor.read_with(cx, |editor, _| editor.is_loaded())
         });
+        editor.read_with(cx, |editor, _| editor.watch_cancel.cancel());
         let write = |text, cx: &mut VisualTestContext| {
             editor.update(cx, |editor, cx| {
                 let model = editor.model.as_mut().unwrap();
@@ -5341,13 +5362,7 @@ fn a_draft_refused_before_its_note_was_stored_is_sent_again_once_it_is(cx: &mut 
         settle(cx, |cx| {
             editor.read_with(cx, |editor, _| editor.shows_retry_save())
         });
-        let (release, held) = futures::channel::oneshot::channel::<()>();
-        let hold = runtime
-            .submit(move |_| async move {
-                let _ = held.await;
-                Ok(())
-            })
-            .unwrap();
+        let release = hold();
         let refused = editor.update(cx, |editor, _| editor.flush());
         settle(cx, |cx| {
             editor.read_with(cx, |editor, _| editor.journal.as_ref().unwrap().is_saving())
@@ -5355,31 +5370,46 @@ fn a_draft_refused_before_its_note_was_stored_is_sent_again_once_it_is(cx: &mut 
         if case == "changed" {
             session.note.as_mut().unwrap().body = doc("Written elsewhere").into();
         }
-        let mut seen = session.note.clone().unwrap();
-        seen.observed_seq = Some(1);
-        let see = |cx: &mut VisualTestContext| {
+        let see = |observed_seq, cx: &mut VisualTestContext| {
+            let mut seen = session.note.clone().unwrap();
+            seen.observed_seq = Some(observed_seq);
             editor.update_in(cx, |editor, window, cx| {
                 editor.handle_watch_result(Ok(DocumentWatchEvent::Present(seen)), window, cx)
             })
         };
         if case == "still saving" {
-            see(cx);
-            release.send(()).unwrap();
+            see(1, cx);
+            release();
             assert!(matches!(
                 block_on(refused).unwrap(),
                 Err(ServiceError::Conflict)
             ));
             block_on(runtime.store_note(session.clone()).unwrap().receive()).unwrap();
         } else {
-            release.send(()).unwrap();
+            release();
             assert!(matches!(
                 block_on(refused).unwrap(),
                 Err(ServiceError::Conflict)
             ));
             block_on(runtime.store_note(session.clone()).unwrap().receive()).unwrap();
-            see(cx);
+            see(1, cx);
         }
-        block_on(hold.receive()).unwrap();
+        if case == "seen twice" {
+            let release = hold();
+            settle(cx, |cx| {
+                editor.read_with(cx, |editor, _| {
+                    matches!(
+                        editor.lifecycle,
+                        DocumentLifecycle::Loaded(SyncState::SaveConflict {
+                            remote: ConflictRemote::Loading,
+                            ..
+                        })
+                    )
+                })
+            });
+            see(2, cx);
+            release();
+        }
         let mut typed = "Typed early";
         if case == "typed on" {
             typed = "Typed early and later";
@@ -5420,7 +5450,7 @@ fn a_draft_refused_before_its_note_was_stored_is_sent_again_once_it_is(cx: &mut 
         .unwrap();
         match case {
             "changed" | "deleted" => {
-                assert_eq!(stored.body, session.note.unwrap().body, "{case}")
+                assert_eq!(stored.body, session.note.as_ref().unwrap().body, "{case}")
             }
             _ => assert!(stored.body.contains(typed), "{case}"),
         }

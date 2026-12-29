@@ -2109,8 +2109,21 @@ impl EditorPane {
         }
         match result {
             Ok(DocumentWatchEvent::Present(snapshot)) => {
-                if self.first_store == FirstStore::Missing {
-                    self.first_store = FirstStore::Seen;
+                let resend = match self.first_store {
+                    FirstStore::Missing => {
+                        self.first_store = FirstStore::Seen;
+                        true
+                    }
+                    FirstStore::Seen => matches!(
+                        self.lifecycle,
+                        DocumentLifecycle::Loaded(SyncState::SaveConflict {
+                            remote: ConflictRemote::Loading | ConflictRemote::LoadFailed,
+                            ..
+                        })
+                    ),
+                    FirstStore::Settled => false,
+                };
+                if resend {
                     self.resend_first_draft(cx);
                 }
                 self.apply_external_revision(snapshot, window, cx)
