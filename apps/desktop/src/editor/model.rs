@@ -1377,6 +1377,7 @@ impl EditorModel {
         text: &str,
         selected: Range<usize>,
     ) -> EditResult<()> {
+        let replaces = range.as_ref().is_some_and(|range| !range.is_empty());
         let replacement = range
             .or_else(|| self.marked_range())
             .unwrap_or_else(|| self.selection.range());
@@ -1386,7 +1387,7 @@ impl EditorModel {
         utf8(text, selected.start)?;
         utf8(text, selected.end)?;
         let new_composition = self.composition.is_none();
-        if new_composition && text.is_empty() && replacement.is_empty() {
+        if new_composition && text.is_empty() && !replaces {
             return Ok(());
         }
         if new_composition {

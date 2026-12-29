@@ -2002,6 +2002,32 @@ fn a_refused_edit_keeps_the_typing_style_and_the_undoable_shortcut() {
 }
 
 #[test]
+fn clearing_a_refused_composition_keeps_the_selected_text() {
+    let quoted = (0..62).fold(
+        json!({"type":"paragraph"}),
+        |block, _| json!({"type":"blockquote","content":[block]}),
+    );
+    let mut editor = fixture(json!({"type":"doc","content":[
+        quoted,
+        {"type":"paragraph","content":[{"type":"text","text":"Demo"}]}
+    ]}));
+    editor.move_document_boundary(false, false);
+    let start = editor.selection.head;
+    editor.move_document_boundary(true, false);
+    let selected = Selection {
+        anchor: start,
+        head: editor.selection.head,
+    };
+    editor.select(selected);
+    let before = editor.document.serialize().unwrap();
+    editor.compose(None, "ㅎ", 1..1).unwrap_err();
+    editor.compose(None, "", 0..0).unwrap();
+    assert!(!editor.composing());
+    assert_eq!(editor.selection, selected);
+    assert_eq!(editor.document.serialize().unwrap(), before);
+}
+
+#[test]
 fn saved_attachments_match_portable_url_normalization() {
     let value = json!({"type":"doc","content":[
         {"type":"image","attrs":{"attachmentId":"id","src":"asset://localhost/private/file.png","path":"/private/file.png","editorWidth":80,"future":true}},
