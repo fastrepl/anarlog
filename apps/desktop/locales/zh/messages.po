@@ -3408,6 +3408,14 @@ msgstr "{file} 太大，无法作为笔记打开，因此未导入。请将其�
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "{file} 太大，无法作为笔记打开，因此未导入任何内容。请将其拆分为较小的文件，然后重新导入。"
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "{file} 中的列表或引用嵌套过深，无法作为笔记打开，因此未导入。请减少嵌套层级，然后重新导入。"
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "{file} 中的列表或引用嵌套过深，无法作为笔记打开，因此未导入任何内容。请减少嵌套层级，然后重新导入。"
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "在 {providers} 中找不到匹配的联系人。"
@@ -8784,6 +8792,10 @@ msgstr "无法移动笔记：{error}"
 msgid "Could not open event: {error}"
 msgstr "无法打开日程：{error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "无法将日程笔记放入文件夹：{error}"
+
 #: src/workspace/shell.rs
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "无法打开目标位置。当前标签页未更改。"
@@ -8860,6 +8872,10 @@ msgstr "磁盘已满。请释放一些空间，然后重试。"
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog 无法使用其数据文件夹。请检查该文件夹的权限，然后重试。"
 
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog 无法读取此日程。请改为新建笔记。"
+
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
 msgstr "此版本的 Anarlog 无法读取它。更新 Anarlog 也许能解决问题。"
@@ -8927,6 +8943,26 @@ msgstr "笔记仍在加载。"
 #: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "无法加载笔记的最新详细信息。重新打开此笔记重试。"
+
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "此文本太大，无法打开。"
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "内容仍然保存着，但无法在此处显示或编辑。如果是从文件导入的，请保留该文件。"
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "无法打开此文本。"
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "尝试打开它并未更改已保存的内容，但无法在此处显示或编辑。如果是从文件导入的，请保留该文件。"
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "无法显示此笔记的部分详细信息。"
 
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."

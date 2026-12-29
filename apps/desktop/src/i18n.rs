@@ -506,6 +506,7 @@ pub const PATH_VARIABLE_UPDATE_FAILED: &str = "Could not update the user PATH: {
 pub const USER_ENVIRONMENT_OPEN_FAILED: &str = "Could not open the user environment: {error}";
 
 pub const IMPORT_STOPPED_BY_LARGE_NOTE: &str = "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again.";
+pub const IMPORT_STOPPED_BY_NESTED_NOTE: &str = "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again.";
 pub const WEBHOOK_LIMIT_REACHED: &str = "at most {max} webhook endpoints can be configured";
 pub const WEBHOOK_NOT_FOUND: &str = "webhook '{id}' not found";
 pub const INTEGRATION_SIGN_IN_TIMED_OUT: &str = "{name} sign-in timed out. Try again.";
@@ -576,6 +577,7 @@ const MESSAGE_TEMPLATES: &[&str] = &[
     PATH_VARIABLE_UPDATE_FAILED,
     USER_ENVIRONMENT_OPEN_FAILED,
     IMPORT_STOPPED_BY_LARGE_NOTE,
+    IMPORT_STOPPED_BY_NESTED_NOTE,
     WEBHOOK_LIMIT_REACHED,
     WEBHOOK_NOT_FOUND,
     INTEGRATION_SIGN_IN_TIMED_OUT,
@@ -644,7 +646,11 @@ pub fn message_resolved_for(locale: &str, message: &str) -> (String, &'static st
     {
         return (text.to_owned(), resolved);
     }
-    if let Some(reason) = message.strip_prefix("Unsupported: ") {
+    let names_imported_file = [IMPORT_STOPPED_BY_LARGE_NOTE, IMPORT_STOPPED_BY_NESTED_NOTE]
+        .iter()
+        .filter_map(|template| template.strip_prefix("{file}"))
+        .any(|advice| message.ends_with(advice));
+    if !names_imported_file && let Some(reason) = message.strip_prefix("Unsupported: ") {
         return service_error_for(
             locale,
             &desktop_runtime::ServiceError::Unsupported(reason.into()),
@@ -786,6 +792,7 @@ const ACTION_REASONS: &[&str] = &[
     "Choose an existing folder",
     "Document is read-only",
     "Finish composition before restoring.",
+    "Something was changed or deleted in the meantime. Check it, then try again.",
     "The note changed while restoring. Try again.",
     "The note is still loading.",
     "This note has no folder on this device.",
@@ -837,6 +844,11 @@ pub fn action_error_or(
         ServiceError::Failed(message) if is_storage_denied(message) => {
             "Anarlog can't use its data folder. Check the folder's permissions, then try again."
         }
+        ServiceError::Failed(message)
+            if message.starts_with(crate::workspace::calendar::UNREADABLE_EVENT) =>
+        {
+            "Anarlog can't read this event. Create a new note instead."
+        }
         ServiceError::Failed(message) => ACTION_REASONS
             .iter()
             .copied()
@@ -887,6 +899,23 @@ fn with_reason(
         (reason, locale)
     } else {
         (format!("{reason} {}", shown.text), shown.locale)
+    }
+}
+
+pub fn save_error(
+    error: &desktop_runtime::ServiceError,
+    unsaved_text: bool,
+    cx: &App,
+) -> (String, &'static str) {
+    let (reason, locale) = action_error(error, cx);
+    if !unsaved_text {
+        return (reason, locale);
+    }
+    let (advice, locale) = unsaved_text_error(error, cx);
+    if matches!(error, desktop_runtime::ServiceError::Conflict) {
+        (format!("{reason} {advice}"), locale)
+    } else {
+        (advice, locale)
     }
 }
 
@@ -1699,6 +1728,18 @@ mod tests {
             message_resolved_for("ko", &unsupported.to_string()),
             service_error_for("ko", &unsupported)
         );
+    }
+
+    #[test]
+    fn a_refused_import_is_translated_when_its_file_name_starts_like_another_error() {
+        let file = "Unsupported: notes.md";
+        for template in [IMPORT_STOPPED_BY_LARGE_NOTE, IMPORT_STOPPED_BY_NESTED_NOTE] {
+            let args = [("file", file)];
+            assert_eq!(
+                message_resolved_for("ko", &source_message(template, &args)),
+                (t_for("ko", template).replace("{file}", file), "ko")
+            );
+        }
     }
 
     #[test]

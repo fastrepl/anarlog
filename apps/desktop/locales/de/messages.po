@@ -3601,6 +3601,14 @@ msgstr "Die Datei {file} ist zu groß, um sie als Notiz zu öffnen. Deshalb wurd
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "Die Datei {file} ist zu groß, um sie als Notiz zu öffnen. Deshalb wurde nichts importiert. Teilen Sie sie in kleinere Dateien auf und starten Sie den Import erneut."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "Die Datei {file} enthält zu tief verschachtelte Listen oder Zitate und lässt sich nicht als Notiz öffnen. Deshalb wurde sie nicht importiert. Verringern Sie die Verschachtelungstiefe und starten Sie den Import erneut."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "Die Datei {file} enthält zu tief verschachtelte Listen oder Zitate und lässt sich nicht als Notiz öffnen. Deshalb wurde nichts importiert. Verringern Sie die Verschachtelungstiefe und starten Sie den Import erneut."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Kein passender Kontakt in {providers} gefunden."
@@ -9178,6 +9186,10 @@ msgstr "Notiz konnte nicht verschoben werden: {error}"
 msgid "Could not open event: {error}"
 msgstr "Termin konnte nicht geöffnet werden: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Die Terminnotiz konnte nicht in einem Ordner abgelegt werden: {error}"
+
 #: src/workspace/shell.rs
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Das Ziel konnte nicht geöffnet werden. Der aktuelle Tab bleibt unverändert."
@@ -9256,6 +9268,10 @@ msgstr "Ihr Speicherplatz ist voll. Geben Sie Speicherplatz frei und versuchen S
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog kann seinen Datenordner nicht verwenden. Prüfen Sie die Berechtigungen des Ordners und versuchen Sie es dann erneut."
 
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog kann diesen Termin nicht lesen. Erstellen Sie stattdessen eine neue Notiz."
+
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
 msgstr "Diese Version von Anarlog kann sie nicht lesen. Ein Update von Anarlog kann helfen."
@@ -9323,6 +9339,26 @@ msgstr "Die Notiz wird noch geladen."
 #: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Die neuesten Details zur Notiz konnten nicht geladen werden. Öffnen Sie diese Notiz erneut, um es noch einmal zu versuchen."
+
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "Dieser Text ist zu groß, um ihn zu öffnen."
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Er ist weiterhin gespeichert, kann hier aber nicht angezeigt oder bearbeitet werden. Wenn Sie ihn aus einer Datei importiert haben, behalten Sie diese Datei."
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "Dieser Text konnte nicht geöffnet werden."
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Der Versuch, ihn zu öffnen, hat am gespeicherten Inhalt nichts geändert, aber der Text kann hier nicht angezeigt oder bearbeitet werden. Wenn Sie ihn aus einer Datei importiert haben, behalten Sie diese Datei."
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "Einige Details dieser Notiz können nicht angezeigt werden."
 
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."

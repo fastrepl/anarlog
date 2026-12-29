@@ -287,10 +287,15 @@ impl Toast {
         }
         .into()
     }
+
+    fn enter_id(&self) -> SharedString {
+        format!("toast-enter-{}", self.id).into()
+    }
 }
 
 struct Item {
     toast: Toast,
+    fronted: bool,
     remaining: Option<Duration>,
     deadline: Option<Instant>,
     expanded: bool,
@@ -365,6 +370,7 @@ struct Kept {
     fields: Vec<Bounds<Pixels>>,
     draft: Option<Bounds<Pixels>>,
     side_panel: Option<Bounds<Pixels>>,
+    behind_chat: Option<Bounds<Pixels>>,
 }
 
 impl Global for KeptClear {}
@@ -414,6 +420,19 @@ pub fn keep_draft_clear() -> impl IntoElement {
 
 pub fn keep_beside() -> impl IntoElement {
     keep(|kept, bounds| kept.side_panel = Some(bounds))
+}
+
+pub(crate) fn keep_clickable_behind_chat() -> impl IntoElement {
+    keep(|kept, bounds| kept.behind_chat = Some(bounds))
+}
+
+pub(crate) fn take_clickable_behind_chat(window: &Window, cx: &App) -> Option<Bounds<Pixels>> {
+    cx.try_global::<KeptClear>()?
+        .0
+        .borrow_mut()
+        .get_mut(&window.window_handle().window_id())?
+        .behind_chat
+        .take()
 }
 
 fn keep(record: impl FnOnce(&mut Kept, Bounds<Pixels>) + 'static) -> impl IntoElement {
@@ -677,6 +696,7 @@ impl Toasts {
             leaving: None,
             counting: None,
             submitted: false,
+            fronted: false,
             toast,
         };
         match self
@@ -690,6 +710,7 @@ impl Toasts {
                     item.deadline = existing.deadline;
                 }
                 item.expanded = existing.expanded;
+                item.fronted = existing.fronted;
                 *existing = item;
             }
             None => self.items.push(item),
@@ -1361,7 +1382,7 @@ impl Toasts {
         let toast = &item.toast;
         let offset = STACK_OFFSET * depth as f32;
         let inset = (depth as f32 * STACK_SCALE_STEP).min(0.12) / 2.;
-        div()
+        let shell = div()
             .id(toast.element_id())
             .a11y_status_language(
                 toast.message.clone(),
@@ -1377,7 +1398,15 @@ impl Toasts {
             .border(floating::BORDER)
             .border_color(colors.border)
             .bg(colors.popover)
-            .child(tint(toast.tone, card_radius() - floating::BORDER, colors))
+            .child(tint(toast.tone, card_radius() - floating::BORDER, colors));
+        if !item.fronted {
+            return shell.into_any_element();
+        }
+        div()
+            .id(toast.enter_id())
+            .absolute()
+            .inset_0()
+            .child(shell)
             .into_any_element()
     }
 
@@ -1861,6 +1890,7 @@ impl Toasts {
         let wrapper = div().relative().flex().justify_end().child(card);
         if reduce_motion {
             return wrapper
+                .id(toast.enter_id())
                 .when(item.leaving.is_some(), |wrapper| wrapper.opacity(0.))
                 .into_any_element();
         }
@@ -1883,7 +1913,7 @@ impl Toasts {
             }
             None => wrapper
                 .with_animation(
-                    ElementId::Name(format!("toast-enter-{id}").into()),
+                    ElementId::Name(toast.enter_id()),
                     Animation::new(ENTER).with_easing(ease_out_quint()),
                     |wrapper, delta| wrapper.opacity(delta).top(px(20. * (1. - delta))),
                 )
@@ -1948,6 +1978,9 @@ impl Render for Toasts {
         let stacked = count > 1 && !self.hovered;
         let peek = STACK_OFFSET * count.saturating_sub(1) as f32;
         let newest_live = live.last().copied();
+        for &index in visible {
+            self.items[index].fronted |= !stacked || newest_live == Some(index);
+        }
         let overlays = (first..self.items.len())
             .filter(|&index| {
                 self.items[index].leaving.is_some()

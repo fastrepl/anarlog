@@ -3589,6 +3589,14 @@ msgstr "{file} файлы жазма катары ачууга өтө чоң, о
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "{file} файлы жазма катары ачууга өтө чоң, ошондуктан эч нерсе импорттолгон жок. Аны кичирээк файлдарга бөлүп, кайра импорттоңуз."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "{file} файлын жазма катары ачууга болбойт: тизмелер же цитаталар бири-биринин ичине өтө терең жайгашкан, ошондуктан ал импорттолгон жок. Деңгээлдердин санын азайтып, кайра импорттоңуз."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "{file} файлын жазма катары ачууга болбойт: тизмелер же цитаталар бири-биринин ичине өтө терең жайгашкан, ошондуктан эч нерсе импорттолгон жок. Деңгээлдердин санын азайтып, кайра импорттоңуз."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "{providers} ичинде дал келген контакт табылган жок."
@@ -9781,6 +9789,10 @@ msgstr "Дискиңиз толуп калды. Бир аз орун бошот�
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog өзүнүн дайындар папкасын колдоно албай жатат. Папканын уруксаттарын текшерип, кайра аракет кылыңыз."
 
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog бул иш-чараны окуй албайт. Анын ордуна жаңы жазма түзүңүз."
+
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
 msgstr "Anarlog колдонмосунун бул версиясы аны окуй албайт. Anarlog'ду жаңыртуу жардам бериши мүмкүн."
@@ -9848,6 +9860,26 @@ msgstr "Жазма дагы эле жүктөлүп жатат."
 #: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Жазманын акыркы маалыматын жүктөө мүмкүн болбоду. Кайра аракет кылуу үчүн ушул жазманы кайра ачыңыз."
+
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "Бул текст ачууга өтө чоң."
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Ал дагы эле сакталган, бирок аны бул жерде көрсөтүүгө же түзөтүүгө болбойт. Эгер аны файлдан импорттогон болсоңуз, ал файлды жок кылбаңыз."
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "Бул текстти ачуу мүмкүн болбоду."
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Ачуу аракети сакталганды өзгөрткөн жок, бирок текстти бул жерде көрсөтүүгө же түзөтүүгө болбойт. Эгер аны файлдан импорттогон болсоңуз, ал файлды жок кылбаңыз."
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "Бул жазманын айрым маалыматын көрсөтүүгө болбойт."
 
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."
@@ -10066,6 +10098,10 @@ msgstr "{title} алмашуу буферине көчүрүлдү"
 
 msgid "Could not open event: {error}"
 msgstr "Иш-чараны ачуу мүмкүн болбоду: {error}"
+
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Иш-чаранын жазмасын папкага салуу мүмкүн болбоду: {error}"
 
 msgid "Could not update default template: {error}"
 msgstr "Демейки үлгүнү жаңыртуу мүмкүн болбоду: {error}"

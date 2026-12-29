@@ -3589,6 +3589,14 @@ msgstr "Filen {file} er for stor til å åpnes som et notat, så den ble ikke im
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "Filen {file} er for stor til å åpnes som et notat, så ingenting ble importert. Del den opp i mindre filer, og importer på nytt."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "Filen {file} har lister eller sitater som er nøstet for dypt til at den kan åpnes som et notat, så den ble ikke importert. Bruk færre nøstede nivåer, og importer på nytt."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "Filen {file} har lister eller sitater som er nøstet for dypt til at den kan åpnes som et notat, så ingenting ble importert. Bruk færre nøstede nivåer, og importer på nytt."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Fant ingen samsvarende kontakt i {providers}."
@@ -8412,6 +8420,10 @@ msgstr "Kunne ikke flytte notatet: {error}"
 msgid "Could not open event: {error}"
 msgstr "Kunne ikke åpne hendelsen: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Kunne ikke legge hendelsesnotatet i mappen: {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Kunne ikke åpne målet. Den gjeldende fanen er uendret."
 
@@ -8580,6 +8592,10 @@ msgstr "Disken din er full. Frigjør plass, og prøv igjen."
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog kan ikke bruke datamappen sin. Sjekk mappens tillatelser, og prøv igjen."
 
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog kan ikke lese denne hendelsen. Opprett et nytt notat i stedet."
+
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
 msgstr "Denne versjonen av Anarlog kan ikke lese den. Det kan hjelpe å oppdatere Anarlog."
@@ -8647,6 +8663,26 @@ msgstr "Notatet lastes fortsatt inn."
 #: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Kunne ikke laste inn de nyeste detaljene om notatet. Åpne dette notatet på nytt for å prøve igjen."
+
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "Denne teksten er for stor til å åpnes."
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Teksten er fortsatt lagret, men kan ikke vises eller redigeres her. Hvis du importerte teksten fra en fil, må du ta vare på filen."
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "Kunne ikke åpne denne teksten."
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Forsøket på å åpne teksten endret ikke det som er lagret, men teksten kan ikke vises eller redigeres her. Hvis du importerte teksten fra en fil, må du ta vare på filen."
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "Noen detaljer om dette notatet kan ikke vises."
 
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."

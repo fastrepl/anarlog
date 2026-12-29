@@ -3581,6 +3581,14 @@ msgstr "Файл {file} завялікі, каб адкрыць яго як на
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "Файл {file} завялікі, каб адкрыць яго як нататку, таму нічога не імпартавана. Падзяліце яго на меншыя файлы і паўтарыце імпарт."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "У файле {file} спісы або цытаты ўкладзены занадта глыбока, каб адкрыць яго як нататку, таму ён не імпартаваны. Зменшыце колькасць узроўняў укладзенасці і паўтарыце імпарт."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "У файле {file} спісы або цытаты ўкладзены занадта глыбока, каб адкрыць яго як нататку, таму нічога не імпартавана. Зменшыце колькасць узроўняў укладзенасці і паўтарыце імпарт."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "У {providers} не знойдзена адпаведнага кантакту."
@@ -9260,6 +9268,10 @@ msgstr "Не ўдалося перамясціць нататку: {error}"
 msgid "Could not open event: {error}"
 msgstr "Не ўдалося адкрыць падзею: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Не ўдалося змясціць нататку падзеі ў папку: {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Не ўдалося адкрыць месца прызначэння. Бягучая ўкладка не змянілася."
 
@@ -9326,6 +9338,10 @@ msgstr "На дыску няма месца. Вызваліце месца і п
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog не можа выкарыстоўваць сваю папку з данымі. Праверце дазволы папкі і паспрабуйце яшчэ раз."
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog не можа прачытаць гэту падзею. Замест гэтага стварыце новую нататку."
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
@@ -9394,6 +9410,26 @@ msgstr "Нататка яшчэ загружаецца."
 #: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Не ўдалося загрузіць апошнія звесткі пра нататку. Адкрыйце гэту нататку зноў."
+
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "Гэты тэкст завялікі, каб яго адкрыць."
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Ён па-ранейшаму захаваны, але паказаць або рэдагаваць яго тут нельга. Калі вы імпартавалі яго з файла, не выдаляйце гэты файл."
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "Не ўдалося адкрыць гэты тэкст."
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Спроба адкрыць яго не змяніла захаванае, але паказаць або рэдагаваць тэкст тут нельга. Калі вы імпартавалі яго з файла, не выдаляйце гэты файл."
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "Некаторыя звесткі пра гэту нататку паказаць немагчыма."
 
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."

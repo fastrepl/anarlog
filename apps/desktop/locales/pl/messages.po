@@ -2700,6 +2700,10 @@ msgstr "Nie udało się przenieść notatki: {error}"
 msgid "Could not open event: {error}"
 msgstr "Nie udało się otworzyć wydarzenia: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Nie udało się umieścić notatki z wydarzenia w folderze: {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Nie udało się otworzyć miejsca docelowego. Bieżąca karta pozostaje bez zmian."
 
@@ -2903,6 +2907,10 @@ msgstr "Dysk jest pełny. Zwolnij trochę miejsca i spróbuj ponownie."
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog nie może korzystać ze swojego folderu danych. Sprawdź uprawnienia folderu i spróbuj ponownie."
 
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog nie może odczytać tego wydarzenia. Zamiast tego utwórz nową notatkę."
+
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
 msgstr "Ta wersja Anarlog nie może jej odczytać. Może pomóc aktualizacja Anarlog."
@@ -2970,6 +2978,26 @@ msgstr "Notatka wciąż się wczytuje."
 #: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Nie udało się wczytać najnowszych szczegółów notatki. Otwórz tę notatkę ponownie, aby spróbować jeszcze raz."
+
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "Ten tekst jest za duży, aby go otworzyć."
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Nadal jest zapisany, ale nie można go tu pokazać ani edytować. Jeśli został zaimportowany z pliku, nie usuwaj tego pliku."
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "Nie udało się otworzyć tego tekstu."
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Próba otwarcia nie zmieniła tego, co jest zapisane, ale tekstu nie można tu pokazać ani edytować. Jeśli został zaimportowany z pliku, nie usuwaj tego pliku."
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "Nie można pokazać niektórych szczegółów tej notatki."
 
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."
@@ -6381,6 +6409,14 @@ msgstr "Plik {file} jest za duży, aby otworzyć go jako notatkę, więc nie zos
 #: src/i18n.rs
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "Plik {file} jest za duży, aby otworzyć go jako notatkę, więc nic nie zostało zaimportowane. Podziel go na mniejsze pliki i zaimportuj ponownie."
+
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "Plik {file} zawiera zbyt głęboko zagnieżdżone listy lub cytaty, aby otworzyć go jako notatkę, więc nie został zaimportowany. Zmniejsz liczbę poziomów zagnieżdżenia i zaimportuj ponownie."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "Plik {file} zawiera zbyt głęboko zagnieżdżone listy lub cytaty, aby otworzyć go jako notatkę, więc nic nie zostało zaimportowane. Zmniejsz liczbę poziomów zagnieżdżenia i zaimportuj ponownie."
 
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."

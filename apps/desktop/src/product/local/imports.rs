@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::{data, failure};
+use crate::editor::document::Refusal;
 
 const IMPORTER_VERSION: i64 = 2;
 pub const EXTENSIONS: &[&str] = &["csv", "json", "md", "markdown", "srt", "txt", "vtt"];
@@ -293,6 +294,7 @@ pub struct ImportResult {
     pub conflicts: i64,
     pub errors: i64,
     pub too_large: Vec<String>,
+    pub too_nested: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -342,6 +344,7 @@ pub async fn history(runtime: &RuntimeHandle) -> Result<Vec<ImportRun>> {
                 conflicts: row["conflict_count"].as_i64().unwrap_or(0),
                 errors: row["error_count"].as_i64().unwrap_or(0),
                 too_large: Vec::new(),
+                too_nested: Vec::new(),
             },
         })
         .collect())
@@ -446,7 +449,7 @@ pub async fn run(
             &sha,
             &source_kind,
             mode,
-            &mut totals.too_large,
+            &mut totals,
         )
         .await
         {
@@ -489,7 +492,7 @@ async fn import_file(
     sha: &str,
     source_kind: &str,
     mode: Mode,
-    too_large: &mut Vec<String>,
+    totals: &mut ImportResult,
 ) -> Result<ImportResult> {
     let path = std::path::Path::new(&file.path);
     let extension = path
@@ -501,10 +504,25 @@ async fn import_file(
         .file_stem()
         .and_then(|value| value.to_str())
         .unwrap_or("Imported meeting");
-    let mut meetings = data::parse(&extension, title, &file.content)?;
-    if data::markdown_too_large(&extension, &meetings) {
-        too_large.push(data::file_name(path));
-        return Err(failure("The converted note is too large to open"));
+    let mut meetings = match mode {
+        Mode::Connection => data::parse(&extension, title, &file.content)?,
+        Mode::Export => {
+            data::parse_file(&extension, title, &file.content, &CancellationToken::new())?
+        }
+    };
+    if let Some(refusal) = data::markdown_refusal(&extension, &meetings) {
+        let (files, reason) = match refusal {
+            Refusal::TooLarge => (
+                &mut totals.too_large,
+                "The converted note is too large to open",
+            ),
+            Refusal::TooNested => (
+                &mut totals.too_nested,
+                "The converted note is nested too deeply to open",
+            ),
+        };
+        files.push(data::file_name(path));
+        return Err(failure(reason));
     }
     let external = external_ids(&extension, &file.content, meetings.len());
     let mut targets = Vec::new();
@@ -574,6 +592,7 @@ async fn import_file(
         conflicts,
         errors: 0,
         too_large: Vec::new(),
+        too_nested: Vec::new(),
     })
 }
 
@@ -725,6 +744,7 @@ mod tests {
     use desktop_runtime::Profile;
 
     use super::*;
+    use crate::editor::document::{Document, NodeRef};
 
     #[test]
     fn detection_matches_names_and_bundle_ids_and_always_offers_google_meet() {
@@ -852,6 +872,149 @@ mod tests {
             let retried = import(&parts).await;
             assert_eq!((retried.imported, retried.errors), (2, 0));
             assert_eq!(stored().await, json!({"notes": 3, "documents": 3}));
+            runtime.shutdown().await.unwrap();
+        });
+    }
+
+    #[test]
+    fn tasks_finished_in_a_markdown_file_open_as_done() {
+        let directory = tempfile::tempdir().unwrap();
+        let markdown =
+            "- [x] Send agenda\n- [ ] Book room\n  - [X] Ask Mina\n\n> 1. [x] Pay invoice\n";
+        let write = |name: &str, content: &str| {
+            let path = directory.path().join(name);
+            std::fs::write(&path, content).unwrap();
+            path
+        };
+        let paths = vec![
+            write("markdown.md", markdown),
+            write("json.json", &json!({"notes": markdown}).to_string()),
+        ];
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(async {
+            ready.receive().await.unwrap();
+            data::import_files(&runtime, paths.clone(), CancellationToken::new())
+                .await
+                .unwrap();
+            run(
+                &runtime,
+                "granola",
+                read_files(paths).unwrap(),
+                Mode::Export,
+            )
+            .await
+            .unwrap();
+            let notes = runtime
+                .read_rows(
+                    "SELECT s.title, d.body FROM sessions s JOIN session_documents d ON d.session_id = s.id".into(),
+                    vec![],
+                )
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+            assert_eq!(notes.len(), 4);
+            for note in notes {
+                fn tasks(node: &NodeRef, found: &mut Vec<(bool, Value)>) {
+                    if node.kind() == "taskItem" {
+                        found.push((node.task_done(), json!(node.attrs())));
+                    }
+                    node.children.visit(&mut |child| tasks(child, found));
+                }
+                let mut found = Vec::new();
+                let body = note["body"].as_str().unwrap();
+                tasks(&Document::parse(body.into()).unwrap().root, &mut found);
+                let open = (false, json!({"checked": false}));
+                let checked = if note["title"] == "markdown" {
+                    (true, json!({"checked": true, "status": "done"}))
+                } else {
+                    (false, json!({"checked": true}))
+                };
+                assert_eq!(found, [checked.clone(), open, checked.clone(), checked]);
+            }
+            runtime.shutdown().await.unwrap();
+        });
+    }
+
+    #[test]
+    fn a_markdown_note_nested_too_deeply_to_open_is_refused_and_shallower_files_still_import() {
+        let list = |levels: usize| {
+            (0..levels)
+                .map(|level| format!("{}- item\n", "  ".repeat(level)))
+                .collect::<String>()
+        };
+        let quote = |levels: usize| format!("{} text\n", ">".repeat(levels));
+        let opens = |body: &str| crate::editor::document::Document::parse(body.into()).is_ok();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        let write = |name: &str, content: &str| {
+            let path = directory.path().join(name);
+            std::fs::write(&path, content).unwrap();
+            path
+        };
+        let deep = [("list.md", list(31)), ("quote.md", quote(62))].map(|(name, content)| {
+            let meeting = data::parse("md", "Deep", &content).unwrap().remove(0);
+            assert!(!opens(meeting.documents[0]["body"].as_str().unwrap()));
+            (write(name, &content), content)
+        });
+        let shallow = [
+            write("shallow-list.md", &list(30)),
+            write("shallow-quote.md", &quote(61)),
+        ];
+        futures::executor::block_on(async {
+            ready.receive().await.unwrap();
+            let stored = async || {
+                runtime
+                    .read_rows(
+                        "SELECT s.id, d.body FROM sessions s LEFT JOIN session_documents d ON d.session_id = s.id".into(),
+                        vec![],
+                    )
+                    .unwrap()
+                    .receive()
+                    .await
+                    .unwrap()
+            };
+            for (path, content) in &deep {
+                let error = data::import_files(
+                    &runtime,
+                    vec![shallow[0].clone(), path.clone()],
+                    CancellationToken::new(),
+                )
+                .await
+                .unwrap_err()
+                .to_string();
+                assert!(error.contains(&data::file_name(path)), "{error}");
+                assert!(error.contains("nested too deeply"), "{error}");
+                assert!(stored().await.is_empty());
+                assert_eq!(&std::fs::read_to_string(path).unwrap(), content);
+            }
+
+            let [list, quote] = deep.map(|(path, _)| path);
+            let [shallow_list, shallow_quote] = shallow;
+            let result = run(
+                &runtime,
+                "granola",
+                read_files(vec![list, shallow_list, quote, shallow_quote]).unwrap(),
+                Mode::Export,
+            )
+            .await
+            .unwrap();
+            assert_eq!((result.imported, result.errors), (2, 2));
+            assert_eq!(result.too_nested, ["list.md", "quote.md"]);
+            assert!(result.too_large.is_empty());
+            let notes = stored().await;
+            assert_eq!(notes.len(), 2);
+            assert!(
+                notes
+                    .iter()
+                    .all(|note| opens(note["body"].as_str().unwrap()))
+            );
             runtime.shutdown().await.unwrap();
         });
     }
