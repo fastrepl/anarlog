@@ -365,6 +365,7 @@ struct Kept {
     fields: Vec<Bounds<Pixels>>,
     draft: Option<Bounds<Pixels>>,
     side_panel: Option<Bounds<Pixels>>,
+    behind_chat: Option<Bounds<Pixels>>,
 }
 
 impl Global for KeptClear {}
@@ -414,6 +415,19 @@ pub fn keep_draft_clear() -> impl IntoElement {
 
 pub fn keep_beside() -> impl IntoElement {
     keep(|kept, bounds| kept.side_panel = Some(bounds))
+}
+
+pub(crate) fn keep_clickable_behind_chat() -> impl IntoElement {
+    keep(|kept, bounds| kept.behind_chat = Some(bounds))
+}
+
+pub(crate) fn take_clickable_behind_chat(window: &Window, cx: &App) -> Option<Bounds<Pixels>> {
+    cx.try_global::<KeptClear>()?
+        .0
+        .borrow_mut()
+        .get_mut(&window.window_handle().window_id())?
+        .behind_chat
+        .take()
 }
 
 fn keep(record: impl FnOnce(&mut Kept, Bounds<Pixels>) + 'static) -> impl IntoElement {

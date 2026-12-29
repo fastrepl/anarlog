@@ -8792,6 +8792,148 @@ fn a_note_window_announces_every_close_refused_until_the_title_saves() {
     });
 }
 
+#[test]
+fn retry_save_behind_an_open_chat_saves_the_note_and_nothing_else_there_takes_clicks() {
+    use gpui::{
+        AppContext as _, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, PlatformInput, Point,
+        accesskit::{Action, ActionData, ActionRequest, TreeId},
+    };
+
+    const RETRY: &str = "Unsaved · Retry save";
+    const DRAFT: &str = "Chat draft";
+
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-hiring".into())));
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |root, _, cx| {
+                root.workspace().clone().update(cx, |_, cx| {
+                    cx.emit(desktop_gpui::workspace::WorkspaceAction::OpenNoteWindow(
+                        SessionId("s-sync".into()),
+                    ))
+                })
+            })
+            .unwrap()
+    });
+    app.settle();
+    let main: gpui::AnyWindowHandle = app.window.into();
+    let note = app
+        .app
+        .update(|cx| cx.windows().into_iter().find(|window| *window != main))
+        .expect("the note window");
+
+    for (window, clicks, text) in [
+        (note, true, "Clicked in the note window"),
+        (note, false, "Pressed in the note window"),
+        (main, true, "Clicked in the main window"),
+    ] {
+        let tree = || app.window_tree(window);
+        let act = |role: Role, label: &str, action: Action, value: Option<&str>| {
+            let target_node = tree().find(role, label).id;
+            let state = app.platform.window(window);
+            (state.borrow().callbacks.as_ref().unwrap().action)(ActionRequest {
+                action,
+                target_tree: TreeId::ROOT,
+                target_node,
+                data: value.map(|value| ActionData::Value(value.into())),
+            });
+            app.settle();
+        };
+        let press = |down: Point<Pixels>, up: Point<Pixels>| {
+            for event in [
+                PlatformInput::MouseDown(MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: down,
+                    click_count: 1,
+                    ..Default::default()
+                }),
+                PlatformInput::MouseUp(MouseUpEvent {
+                    button: MouseButton::Left,
+                    position: up,
+                    click_count: 1,
+                    ..Default::default()
+                }),
+            ] {
+                app.app.update(|cx| {
+                    cx.update_window(window, |_, window, cx| {
+                        window.draw(cx).clear(cx);
+                        window.dispatch_event(event, cx);
+                    })
+                    .unwrap()
+                });
+            }
+            app.settle();
+        };
+        let stored = || {
+            folder_rows(&app, "SELECT body FROM session_documents")
+                .iter()
+                .any(|row| row["body"].as_str().unwrap().contains(text))
+        };
+        run_sql(
+            &app,
+            "CREATE TRIGGER hold_new BEFORE INSERT ON session_documents
+             BEGIN SELECT RAISE(ABORT, 'held'); END;
+             CREATE TRIGGER hold_text BEFORE UPDATE ON session_documents
+             BEGIN SELECT RAISE(ABORT, 'held'); END;",
+        );
+        let memo = tree().root().items(Role::MultilineTextInput)[0]
+            .label()
+            .to_owned();
+        act(
+            Role::MultilineTextInput,
+            &memo,
+            Action::SetValue,
+            Some(text),
+        );
+        if tree().try_find(Role::Complementary, "Chat").is_none() {
+            act(Role::Button, "Ask anything", Action::Click, None);
+        }
+        act(Role::MultilineTextInput, DRAFT, Action::Focus, None);
+        app.app.update(|cx| {
+            cx.update_window(window, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                window.dispatch_keystroke(gpui::Keystroke::parse("q").unwrap(), cx);
+            })
+            .unwrap()
+        });
+        let question = || {
+            tree()
+                .find(Role::MultilineTextInput, DRAFT)
+                .value()
+                .unwrap()
+                .to_owned()
+        };
+        let asked = question();
+        assert!(asked.ends_with('q'), "{asked}");
+        let retry = app.until("the unsaved text", |_| {
+            tree()
+                .try_find(Role::Button, RETRY)
+                .map(|retry| center(retry.raw().bounds().unwrap()))
+        });
+        run_sql(&app, "DROP TRIGGER hold_new; DROP TRIGGER hold_text;");
+
+        if clicks {
+            press(retry, retry + gpui::point(gpui::px(0.), gpui::px(60.)));
+            assert!(
+                tree().try_find(Role::Button, RETRY).is_some(),
+                "released off the button"
+            );
+            press(retry, retry);
+        } else {
+            act(Role::Button, RETRY, Action::Click, None);
+        }
+        app.until(text, |_| stored().then_some(()));
+        app.until("the settled note", |_| {
+            tree().try_find(Role::Button, RETRY).is_none().then_some(())
+        });
+        assert_eq!(question(), asked);
+
+        assert_eq!(tree().focused().label(), DRAFT);
+        press(retry, retry);
+        assert_eq!(tree().focused().label(), DRAFT, "the button is gone");
+    }
+}
+
 fn hold_runtime(app: &Harness) -> impl FnOnce() {
     let (release, held) = futures::channel::oneshot::channel::<()>();
     let hold = app
