@@ -2729,19 +2729,27 @@ impl EditorModel {
                     .children
                     .splice(nested_index..nested_index + 1, &nested),
             );
+            let emptied = parent_item.children.len() == 0
+                && parent_item.kind() == "listItem"
+                && parent_item.fields.len() == 1;
+            let kept_parent = if emptied {
+                Sequence::default()
+            } else {
+                Sequence::one(parent_item)
+            };
             caret = self
                 .document
                 .position_at_path(outer_path)
                 .expect("outer list")
                 + 1
                 + outer.children.prefix(parent_index)
-                + super::sequence::Measured::units(&parent_item)
+                + kept_parent.units()
                 + paragraph_offset;
             self.document.replace_node(
                 outer_path,
                 outer.with_children(outer.children.splice(
                     parent_index..parent_index + 1,
-                    &Sequence::from_items([parent_item, item]),
+                    &kept_parent.concat(&Sequence::one(item)),
                 )),
             );
         }
