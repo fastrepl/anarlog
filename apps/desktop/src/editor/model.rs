@@ -543,6 +543,10 @@ impl EditorModel {
         if in_code {
             return None;
         }
+        let typed_link = marks
+            .into_iter()
+            .flatten()
+            .find(|mark| mark["type"] == "link");
 
         if resolved.node.kind() == "paragraph" && resolved.offset <= 64 {
             let prefix_slice = split_inline(&resolved.node.children, resolved.offset)
@@ -555,7 +559,7 @@ impl EditorModel {
                         all_text = false;
                     }
                 });
-                if all_text {
+                if all_text && mask_links_and_code(&prefix_slice, typed_link).1 == resolved.offset {
                     let prefix = inline_text(&prefix_slice);
                     let candidate = format!("{prefix}{text}");
                     if let Some(res) =
@@ -568,20 +572,28 @@ impl EditorModel {
         }
 
         let mut offset = resolved.offset.saturating_sub(128);
-        let tail = loop {
+        let left = loop {
             match split_inline(&resolved.node.children, offset) {
                 Ok((_, right)) => {
                     let Ok((left, _)) = split_inline(&right, resolved.offset - offset) else {
                         return None;
                     };
-                    break inline_text(&left);
+                    break left;
                 }
                 Err(_) if offset < resolved.offset => offset += 1,
                 Err(_) => return None,
             }
         };
         let tail_at_block_start = offset == 0;
-        self.try_inline_input_rule(&range, &tail, tail_at_block_start, text)
+        let (masked_tail, unlinked_units) = mask_links_and_code(&left, typed_link);
+        self.try_inline_input_rule(
+            &range,
+            &left,
+            &masked_tail,
+            unlinked_units,
+            tail_at_block_start,
+            text,
+        )
     }
 
     fn try_block_input_rule(
@@ -891,10 +903,13 @@ impl EditorModel {
     fn try_inline_input_rule(
         &mut self,
         range: &Range<usize>,
-        tail: &str,
+        left: &Sequence<NodeRef>,
+        masked_tail: &str,
+        unlinked_units: usize,
         tail_at_block_start: bool,
         text: &str,
     ) -> Option<EditResult<()>> {
+        let tail = inline_text(left);
         let candidate = format!("{tail}{text}");
         let trigger_units = text.encode_utf16().count();
 
@@ -913,13 +928,16 @@ impl EditorModel {
         for (pat, replacement) in SYMBOLS {
             if candidate.ends_with(pat) {
                 let remove_before = pat.encode_utf16().count().saturating_sub(trigger_units);
-                if range.start >= remove_before {
+                if unlinked_units >= remove_before {
                     return Some(self.replace(range.start - remove_before..range.end, replacement));
                 }
             }
         }
 
-        if text == "-" && tail.ends_with('-') && tail.chars().rev().nth(1).is_some_and(|c| c != '-')
+        if text == "-"
+            && unlinked_units >= 1
+            && tail.ends_with('-')
+            && tail.chars().rev().nth(1).is_some_and(|c| c != '-')
         {
             return Some(self.replace(range.start - 1..range.end, "—"));
         }
@@ -940,7 +958,7 @@ impl EditorModel {
                     if boundary {
                         let remove_before =
                             pat.encode_utf16().count().saturating_sub(trigger_units);
-                        if range.start >= remove_before {
+                        if unlinked_units >= remove_before {
                             return Some(
                                 self.replace(range.start - remove_before..range.end, replacement),
                             );
@@ -986,7 +1004,7 @@ impl EditorModel {
                     };
                     if boundary {
                         let remove_before = pat.encode_utf16().count();
-                        if range.start >= remove_before {
+                        if unlinked_units >= remove_before {
                             let mut out = String::from(replacement);
                             out.push_str(text);
                             return Some(
@@ -998,7 +1016,7 @@ impl EditorModel {
             }
         }
 
-        if text == "." && tail.ends_with("..") {
+        if text == "." && unlinked_units >= 2 && tail.ends_with("..") {
             return Some(self.replace(range.start - 2..range.end, "…"));
         }
 
@@ -1016,6 +1034,8 @@ impl EditorModel {
             return Some(self.replace(range.clone(), quote));
         }
 
+        let unmasked = candidate;
+        let candidate = format!("{masked_tail}{text}");
         const MARK_RULES: [(&str, &str); 8] = [
             ("**", "bold"),
             ("__", "bold"),
@@ -1035,7 +1055,11 @@ impl EditorModel {
                 let delim_units = delim.encode_utf16().count();
                 let content_units = content.encode_utf16().count();
                 let in_doc_units = delim_units + content_units + (delim_units - 1);
-                if range.start >= in_doc_units {
+                let clears_marks = mark == "code"
+                    && match_delimited_suffix(&unmasked, delim, tail_at_block_start)
+                        .is_none_or(|content| content.encode_utf16().count() != content_units)
+                    && has_marks(left, in_doc_units);
+                if range.start >= in_doc_units && !clears_marks {
                     let open_start = range.start - in_doc_units;
                     let close_in_doc = delim_units - 1;
                     let range_end = range.end;
@@ -3396,6 +3420,46 @@ fn block_boundary_path(document: &Document, boundary: usize) -> Option<(Vec<usiz
         offset = inner.checked_sub(1)?;
         node = child.clone();
     }
+}
+
+fn mask_links_and_code(
+    children: &Sequence<NodeRef>,
+    typed_link: Option<&Value>,
+) -> (String, usize) {
+    let mut nodes = Vec::new();
+    children.visit(&mut |node| nodes.push(node.clone()));
+    let mut in_typed_link = typed_link.is_some();
+    let mut masked = Vec::new();
+    let mut unlinked_units = None;
+    let mut units = 0;
+    for node in nodes.into_iter().rev() {
+        let link = node.marks().iter().find(|mark| mark["type"] == "link");
+        in_typed_link &= link == typed_link;
+        let text = inline_text(&Sequence::one(node.clone()));
+        let off_limits = text.encode_utf16().count() != node.units()
+            || node.marks().iter().any(|mark| mark["type"] == "code");
+        if off_limits || (link.is_some() && !in_typed_link) {
+            unlinked_units.get_or_insert(units);
+            masked.push("\u{fffc}".repeat(node.units()));
+        } else {
+            masked.push(text);
+        }
+        if off_limits {
+            break;
+        }
+        units += node.units();
+    }
+    masked.reverse();
+    (masked.concat(), unlinked_units.unwrap_or(units))
+}
+
+fn has_marks(children: &Sequence<NodeRef>, units: usize) -> bool {
+    let Ok((_, span)) = split_inline(children, children.units().saturating_sub(units)) else {
+        return true;
+    };
+    let mut marked = false;
+    span.visit(&mut |node| marked |= !node.marks().is_empty());
+    marked
 }
 
 fn match_delimited_suffix<'a>(
